@@ -296,7 +296,10 @@ export const createAIChatRepository = (
     },
     appendMessage: async (message) => {
       const messages = await readAllMessages();
-      const nextMessages = retainLatestMessagesPerSession([...messages, message]);
+      // 幂等追加（阶段 1 落库重试的前提）：同 id 消息先移除再追加，重试保存
+      // 不会产生重复消息；正常路径（新 id）行为不变。
+      const deduped = messages.filter((item) => item.id !== message.id);
+      const nextMessages = retainLatestMessagesPerSession([...deduped, message]);
       await appRepo.writeCollection('aiChatMessages', nextMessages);
       return nextMessages;
     },

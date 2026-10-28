@@ -5,6 +5,17 @@ import { markStartupTrace } from './services/startupTrace';
 
 markStartupTrace('lm:renderer:entry-start');
 
+// 阶段 1（H1 诊断兜底）：页面层 void 掉的 Promise（如回合收尾）若被拒绝，
+// 此前完全静默——「改了数据但界面装作没发生」的窗口之一。这里至少留下可见日志，
+// 不改变既有错误传播语义（各链路自身的 catch 仍优先）。
+window.addEventListener('unhandledrejection', (event) => {
+  const reason = event.reason;
+  console.error(
+    '[LifeManager] 未处理的 Promise 拒绝：',
+    reason instanceof Error ? `${reason.message}\n${reason.stack ?? ''}` : reason,
+  );
+});
+
 const NotesExportApp = lazy(() => import('./pages/Notes/NotesExportApp.tsx'))
 const FocusFloatingWindowApp = lazy(() => import('./focus-floating/FocusFloatingWindowApp.tsx'))
 

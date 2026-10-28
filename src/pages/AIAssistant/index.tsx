@@ -1286,6 +1286,16 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     return nextSession;
   };
 
+  // 阶段 1（根治 H1）：落库失败的重试载荷；notice 条的重试保存入口消费。
+  const chatPersistRetryRef = useRef<{
+    userMessage: AIChatMessage;
+    assistantMessage: AIChatMessage;
+    proposals?: AIActionProposal[];
+    executions?: AIActionExecution[];
+    clarifications?: AIClarificationState[];
+  } | null>(null);
+  const [chatPersistWarning, setChatPersistWarning] = useState(false);
+
   const persistChatTurnResult = async (result: {
     userMessage: AIChatMessage;
     assistantMessage: AIChatMessage;
@@ -1298,46 +1308,112 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     const autoTitle = shouldDeriveConversationTitle(baseSession)
       ? deriveConversationTitle(result.userMessage.text ?? '')
       : undefined;
-    const session = await persistChatSessionPatch({
-      ...(autoTitle ? { title: autoTitle } : {}),
-      runtimeSettings: chatRuntimeSettings,
-      toolState: chatToolState,
-      ...(result.clarifications && result.clarifications.length > 0
-        ? { clarifications: result.clarifications }
-        : {}),
-    });
+    // H1（阶段 1）落库时序合同：executions 最先落盘 → proposals → messages →
+    // session。sessionId 不依赖补丁结果（upsert 以 base 会话 id 为键），前置取定；
+    // 任何后续段失败都不再丢「已发生写入的可撤销性」。全程分段容错：任一段失败
+    // 不中断后续段，失败段汇总冒泡（控制器合同：上屏保留 + 可见警告 + 可重试）。
+    const persistFailures: string[] = [];
+    const describeError = (error: unknown): string =>
+      error instanceof Error && error.message.trim() ? error.message : '未知原因';
+
     const userMessage = {
       ...result.userMessage,
-      sessionId: session.id,
+      sessionId: baseSession.id,
     };
     const assistantMessage = {
       ...result.assistantMessage,
-      sessionId: session.id,
+      sessionId: baseSession.id,
     };
     const proposals = replacePendingProposalMessageId(
       (result.proposals ?? []).map((proposal) => ({
         ...proposal,
-        sessionId: session.id,
+        sessionId: baseSession.id,
       })),
       assistantMessage.id,
     );
     const executions = result.executions ?? [];
 
-    await aiChatRepository.appendMessage(userMessage);
-    await aiChatRepository.appendMessage(assistantMessage);
-    if (proposals.length > 0) {
-      await aiChatRepository.saveProposals(proposals);
-    }
     for (const execution of executions) {
-      await aiChatRepository.saveExecution(execution);
+      try {
+        await aiChatRepository.saveExecution(execution);
+      } catch (error) {
+        persistFailures.push(`执行记录「${execution.resultSummary}」保存失败：${describeError(error)}`);
+      }
+    }
+    if (proposals.length > 0) {
+      try {
+        await aiChatRepository.saveProposals(proposals);
+      } catch (error) {
+        persistFailures.push(`动作提案保存失败：${describeError(error)}`);
+      }
+    }
+    try {
+      await aiChatRepository.appendMessage(userMessage);
+      await aiChatRepository.appendMessage(assistantMessage);
+    } catch (error) {
+      persistFailures.push(`对话消息保存失败：${describeError(error)}`);
+    }
+    try {
+      await persistChatSessionPatch({
+        ...(autoTitle ? { title: autoTitle } : {}),
+        runtimeSettings: chatRuntimeSettings,
+        toolState: chatToolState,
+        ...(result.clarifications && result.clarifications.length > 0
+          ? { clarifications: result.clarifications }
+          : {}),
+      });
+    } catch (error) {
+      persistFailures.push(`会话状态保存失败：${describeError(error)}`);
     }
 
+    if (persistFailures.length > 0) {
+      // 失败分型（控制器合同联动）：落库失败不回滚上屏——正式消息保留显示，
+      // 附可见警告块与顶部重试入口；重试载荷留存（各段 upsert 幂等，可重复执行）。
+      chatPersistRetryRef.current = {
+        userMessage,
+        assistantMessage,
+        proposals,
+        executions,
+        ...(result.clarifications && result.clarifications.length > 0
+          ? { clarifications: result.clarifications }
+          : {}),
+      };
+      setChatPersistWarning(true);
+      return {
+        userMessage,
+        assistantMessage: {
+          ...assistantMessage,
+          blocks: [
+            ...assistantMessage.blocks,
+            {
+              kind: 'warning' as const,
+              warnings: ['本轮内容已生成，但保存到本地记录时部分失败（已执行动作的撤销凭据已优先保存）。可点击顶部通知条的「重试保存」。'],
+            },
+          ],
+        },
+        proposals,
+        executions,
+        persistFailures,
+      };
+    }
+
+    chatPersistRetryRef.current = null;
+    setChatPersistWarning(false);
     return {
       userMessage,
       assistantMessage,
       proposals,
       executions,
     };
+  };
+
+  const retryChatPersist = async () => {
+    const bundle = chatPersistRetryRef.current;
+    if (!bundle) {
+      setChatPersistWarning(false);
+      return;
+    }
+    await persistChatTurnResult(bundle);
   };
 
   // 澄清状态只在此处集中写入：同步刷新 ref 镜像，再触发渲染与持久化由调用方负责。
@@ -1486,6 +1562,89 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     });
   };
 
+  // 阶段 1（T6）：提案确认执行体——状态守卫 → 幂等查重（先于一切校验）→ 执行落库。
+  // 在途互斥由 onConfirmProposal 的 inFlight 守卫承担（并发双击防线）。
+  const confirmChatProposal = async (proposalId: string) => {
+    const proposal = chatController.proposals.find((item) => item.id === proposalId);
+    if (
+      !proposal
+      || proposal.status === 'executed'
+      || proposal.status === 'rejected'
+      || proposal.executionMode === 'blocked'
+      || proposal.riskLevel === 'blocked'
+    ) {
+      return;
+    }
+
+    // 幂等键：同一提案已存在执行记录时直接返回——重复确认（执行后状态更新失败 /
+    // 刷新复活）不得二次写库。内存态先查（常态路径零开销），未命中再查库
+    // （覆盖刷新/切会话后内存丢失的窗口）。
+    const existingExecution = chatController.executions.find(
+      (execution) => execution.proposalId === proposalId,
+    ) ?? (await aiChatRepository.readAllExecutions()).find(
+      (execution) => execution.proposalId === proposalId,
+    );
+    if (existingExecution) {
+      chatController.hydrate({
+        proposals: chatController.proposals.map((item) => (
+          item.id === proposalId ? { ...item, status: 'executed' as const } : item)),
+        ...(chatController.executions.some((execution) => execution.id === existingExecution.id)
+          ? {}
+          : { executions: [...chatController.executions, existingExecution] }),
+      });
+      setWriteFeedback({
+        type: 'success',
+        text: '该操作此前已执行，未重复写入。',
+      });
+      return;
+    }
+
+    try {
+      const result = await executeAIActionProposal({
+        proposal,
+        activeDate: effectiveActiveDate,
+        weekRange: effectiveWeekRange,
+        executor: 'user-confirmed',
+        nowIso: new Date().toISOString(),
+      });
+      await aiChatRepository.saveProposals([result.proposal]);
+      await aiChatRepository.saveExecution(result.execution);
+      if (isReflectionProposalId(proposalId)) {
+        const letterId = parseReflectionLetterId(proposalId);
+        if (letterId) {
+          await applyReflectionProposalConfirmed({ letterId, execution: result.execution });
+          await refreshReflectionLetters();
+        }
+      }
+      chatController.hydrate({
+        proposals: chatController.proposals.map((item) => (
+          item.id === proposalId ? result.proposal : item)),
+        executions: [...chatController.executions, result.execution],
+      });
+      setWriteFeedback({
+        type: 'success',
+        text: result.execution.resultSummary,
+      });
+    } catch (error) {
+      const failureText = error instanceof Error ? error.message : '动作执行失败';
+      await aiChatRepository.updateProposalStatus(proposalId, {
+        status: 'failed',
+        failureMessage: failureText,
+      });
+      chatController.hydrate({
+        proposals: chatController.proposals.map((item) => (
+          item.id === proposalId
+            ? { ...item, status: 'failed', failureMessage: failureText }
+            : item)),
+      });
+      setWriteFeedback({ type: 'error', text: failureText });
+    }
+  };
+
+  // 阶段 1（T6）：同一提案的确认执行在途互斥——状态守卫与执行记录查重都是
+  // 「事后」防线，挡不住在途窗口内的第二次点击（并发双击会双重写库）。
+  const inFlightConfirmProposalIdsRef = useRef<Set<string>>(new Set());
+
   const chatController = useAIChatController({
     initialSession: chatSession,
     runtimeSettings: chatRuntimeSettings,
@@ -1518,56 +1677,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       setWriteFeedback(null);
     },
     onConfirmProposal: async (proposalId) => {
-      const proposal = chatController.proposals.find((item) => item.id === proposalId);
-      if (
-        !proposal
-        || proposal.status === 'executed'
-        || proposal.status === 'rejected'
-        || proposal.executionMode === 'blocked'
-        || proposal.riskLevel === 'blocked'
-      ) {
+      // 在途互斥（并发双击防线）：同一提案确认在途时后续点击直接返回。
+      if (inFlightConfirmProposalIdsRef.current.has(proposalId)) {
         return;
       }
-
+      inFlightConfirmProposalIdsRef.current.add(proposalId);
       try {
-        const result = await executeAIActionProposal({
-          proposal,
-          activeDate: effectiveActiveDate,
-          weekRange: effectiveWeekRange,
-          executor: 'user-confirmed',
-          nowIso: new Date().toISOString(),
-        });
-        await aiChatRepository.saveProposals([result.proposal]);
-        await aiChatRepository.saveExecution(result.execution);
-        if (isReflectionProposalId(proposalId)) {
-          const letterId = parseReflectionLetterId(proposalId);
-          if (letterId) {
-            await applyReflectionProposalConfirmed({ letterId, execution: result.execution });
-            await refreshReflectionLetters();
-          }
-        }
-        chatController.hydrate({
-          proposals: chatController.proposals.map((item) => (
-            item.id === proposalId ? result.proposal : item)),
-          executions: [...chatController.executions, result.execution],
-        });
-        setWriteFeedback({
-          type: 'success',
-          text: result.execution.resultSummary,
-        });
-      } catch (error) {
-        const failureText = error instanceof Error ? error.message : '动作执行失败';
-        await aiChatRepository.updateProposalStatus(proposalId, {
-          status: 'failed',
-          failureMessage: failureText,
-        });
-        chatController.hydrate({
-          proposals: chatController.proposals.map((item) => (
-            item.id === proposalId
-              ? { ...item, status: 'failed', failureMessage: failureText }
-              : item)),
-        });
-        setWriteFeedback({ type: 'error', text: failureText });
+        await confirmChatProposal(proposalId);
+      } finally {
+        inFlightConfirmProposalIdsRef.current.delete(proposalId);
       }
     },
     onRejectProposal: async (proposalId) => {
@@ -4459,6 +4577,31 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             <span className="aiwb-notice__text">
               <span className="aiwb-notice__title">{writeFeedback.text}</span>
             </span>
+          </div>
+        ) : null}
+
+        {chatPersistWarning ? (
+          <div
+            className="aiwb-notice aiwb-notice--error"
+            role="alert"
+            data-testid="ai-chat-persist-warning"
+          >
+            <span className="aiwb-notice__text">
+              <span className="aiwb-notice__title">对话记录保存失败</span>
+              <span className="aiwb-notice__desc">
+                本轮内容已生成并展示，已执行动作的撤销凭据已优先保存；其余记录可重试写入。
+              </span>
+            </span>
+            <button
+              type="button"
+              className="aiwb-btn aiwb-btn--undo"
+              data-testid="ai-chat-persist-retry"
+              onClick={() => {
+                void retryChatPersist();
+              }}
+            >
+              重试保存
+            </button>
           </div>
         ) : null}
 

@@ -424,6 +424,18 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - 测试：`aiChatOrchestrator.test.ts` H3 五负例三正例 + M3 四用例、`aiActionRiskPolicy.test.ts` 四用例、`aiActionExecutor.test.ts` 四用例（schedule 缺省保留/显式替换/复验拦截/undoable 信号）、`aiActionProposalBuilder.test.ts` 课表提案合同更新 + 完整对比用例、`index.test.tsx` H2 清空消费用例；`reflectionActionBridge.test.ts` / `Calendar.weeklyReflectionLauncher.test.tsx` 补 mock 新导出。
 - 环境备注：本轮全量 `test:renderer` 在本工作树存在间歇性 worker spawn 缺损（部分文件未获执行，属环境而非代码，复跑即过），判读口径见 `docs/testing/renderer-flake-ledger.md`。
 
+#### 2.1.28 阶段 1：回合事务收口 turnSink（根治 H1，2026-10-28，当前生效形态）
+
+结构性重构阶段 1，落地「每条执行产生即落库、执行记录最先落盘、persist 失败转可见反馈可重试」：
+
+- **turnSink 模块**（`src/services/aiChat/turnSink.ts`）：编排器可选持久化出口 `AITurnSink`（`recordExecution` / `recordProposal` / `getFailures` / `retry`）——落库失败不抛穿业务链，转内部失败清单（同 item 去重，成功后移除），重试幂等。评测合同不变：run-eval.mjs 直调默认实例、永不装配 turnSink，本模块保障由 `turnSink.test.ts` 承担。
+- **编排器接线**（`aiChatOrchestrator.ts`）：`deps.turnSink` 可选注入；`executeAutoProposals` 每条执行完成后即时 `recordExecution`（撤销凭据最先落盘）；三条提案产出路径（动作提案 blocked/澄清/主体、capture 升级提案）即时 `recordProposal`；sink 调用带防御性兜底（实现异常不得被误判为执行失败或掀翻回合）。
+- **落库时序重排 + 分段容错**（`index.tsx` `persistChatTurnResult`）：顺序改为 **executions → proposals → messages → session**（sessionId 前置取定，不依赖补丁结果）；任一段失败不中断后续段，失败段汇总随返回值冒泡。
+- **失败分型合同**（控制器零改动实现）：落库失败不回滚上屏——正式消息保留显示 + assistant 消息追加可见警告块 + 页面顶部通知条 `ai-chat-persist-warning` 与「重试保存」按钮（`ai-chat-persist-retry`）；重试载荷留存 ref，各段 upsert 幂等可重复执行；`appendMessage` 改幂等追加（同 id 去重），`main.tsx` 增 `unhandledrejection` 诊断日志兜底。
+- **提案确认三重防线**（T6）：①既有状态守卫（executed/rejected/blocked 早退）；②幂等查重先于执行（内存 executions → 未命中查库 readAllExecutions，命中直接返回并提示「该操作此前已执行，未重复写入」）；③**在途互斥**（`inFlightConfirmProposalIdsRef`，同一提案确认在途时后续点击直接返回——实测并发双击会穿透「事后」防线双重写库，此为在途窗口的唯一关闭手段）。
+- 测试：`turnSink.test.ts` 5 例（即时落库/失败记账/互不干扰/重试清队/去重）、`aiChatOrchestrator.test.ts` 3 例（即时落库/失败不掀翻/不注入行为一致）、`index.test.tsx` 2 例（落库失败不回滚+重试修复、双击确认单次写库）、`aiChatRepository.test.ts` 1 例（appendMessage 幂等）。
+- 已知边界：并发双击防线是页面层在途互斥（单窗口有效）；跨窗口/跨进程的确认竞态收敛属阶段 4 存储下沉单写者范畴；「执行记录彻底丢失后的重复写库」需业务命令幂等键（已按 §4.3.7 定位为服务端命令合同预备形态，随阶段 2 合同设计）。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：

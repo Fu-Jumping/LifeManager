@@ -300,3 +300,17 @@ describe('aiChatRepository', () => {
     expect(state.aiChatMessages?.some((message) => message.id === 'message-a-001')).toBe(true);
   });
 });
+
+describe('阶段 1（2026-10-28）：appendMessage 幂等追加（落库重试前提）', () => {
+  it('同 id 消息重复追加只保留一条（重试保存不产生重复消息）', async () => {
+    const { repository, state } = createRepository();
+
+    const message = createMessage('message-retry-1', 'session-1');
+    await repository.appendMessage(message);
+    await repository.appendMessage({ ...message, text: '重试写入的同一消息' });
+
+    const same = (state.aiChatMessages ?? []).filter((item) => item.id === 'message-retry-1');
+    expect(same).toHaveLength(1);
+    expect(same[0].text).toBe('重试写入的同一消息');
+  });
+});

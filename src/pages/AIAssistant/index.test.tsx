@@ -839,6 +839,99 @@ describe('AIAssistantPage', () => {
     expect(within(stream).getAllByText('这是助手的自由回复。').length).toBeGreaterThan(0);
   });
 
+  it('落库失败不回滚上屏，出现可重试的保存警告（失败分型合同）', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    // 仅让 aiChatMessages 写入失败：执行/提案/会话段不受影响（分段容错隔离）。
+    let failMessageWrites = true;
+    const electronAPI = (window as typeof window & {
+      electronAPI: { dbUpdate: (key: string, value: unknown) => Promise<unknown> };
+    }).electronAPI;
+    const originalDbUpdate = electronAPI.dbUpdate.bind(electronAPI);
+    electronAPI.dbUpdate = vi.fn(async (key: string, value: unknown) => {
+      if (failMessageWrites && key === 'aiChatMessages') {
+        throw new Error('simulated persistence failure');
+      }
+      return originalDbUpdate(key, value);
+    });
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '你好',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    // 本轮内容保留显示（不回滚），出现保存警告条与重试入口。
+    expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
+    const warning = await screen.findByTestId('ai-chat-persist-warning');
+    expect(within(warning).getByRole('button', { name: '重试保存' })).toBeInTheDocument();
+
+    // 重试成功后警告条消失，消息仍完整显示。
+    failMessageWrites = false;
+    await clickWithAct(within(warning).getByRole('button', { name: '重试保存' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('ai-chat-persist-warning')).not.toBeInTheDocument();
+    });
+    expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
+  });
+
+  it('重复确认已执行的提案不二次写库（T6 幂等键，查重先于一切校验）', async () => {
+    findByIdTaskMock.mockResolvedValue({
+      id: 'task-export-1',
+      title: '统计页导出',
+      status: 'todo',
+      planDate: '2026-05-24',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-05-24T08:00:00.000Z',
+      updatedAt: '2026-05-24T08:00:00.000Z',
+    });
+    // 场景：待确认提案（无执行记录）——快速连点两次「确认」，第二次必须被
+    // 幂等防线拦下（状态守卫 + T6 执行记录查重），业务写命令只发生一次。
+    let snapshot = createDefaultDbSnapshot({
+      aiChatSessions: [createPersistedChatSession()],
+      aiChatMessages: [
+        createPersistedChatMessage({
+          id: 'persisted-message-action',
+          role: 'assistant',
+          text: '我整理出一个动作。',
+          blocks: [
+            { kind: 'text', text: '我整理出一个动作。' },
+            { kind: 'action-proposal', proposalIds: ['persisted-proposal-1'] },
+          ],
+        }),
+      ],
+      aiActionProposals: [createPersistedActionProposal({ status: 'pending' })],
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: vi.fn(async (key: string, value: unknown) => {
+        snapshot = { ...snapshot, [key]: value };
+        return snapshot;
+      }),
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    expect(
+      await screen.findByRole('group', { name: '动作摘要 调整任务日期' }),
+    ).toBeInTheDocument();
+
+    // 同一 act 批内连点两次（重渲染前两个 handler 都会启动），验证幂等防线。
+    const confirmButton = screen.getByRole('button', { name: '确认' });
+    await act(async () => {
+      fireEvent.click(confirmButton);
+      fireEvent.click(confirmButton);
+      await Promise.resolve();
+    });
+
+    // 全量并发下确认链路完成时间波动大，放宽等待窗口（单跑与全量都须稳定）。
+    await waitFor(() => {
+      expect(updateTaskFieldsMock).toHaveBeenCalledTimes(1);
+    }, { timeout: 8000 });
+  });
+
   it('renders the conversation sidebar with sessions sorted by latest activity', async () => {
     let snapshot = createDefaultDbSnapshot({
       aiChatSessions: [

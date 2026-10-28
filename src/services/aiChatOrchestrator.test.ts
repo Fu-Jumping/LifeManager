@@ -198,6 +198,7 @@ const createHarness = (overrides: {
   omitRunAIWebSearch?: boolean;
   runReflection?: ReturnType<typeof vi.fn>;
   buildReflectionPack?: ReturnType<typeof vi.fn>;
+  turnSink?: import('./aiChat/turnSink').AITurnSink;
 } = {}) => {
   const snapshot = overrides.snapshot ?? createAIChatScenarioSnapshot();
   const parseInput = overrides.parseInput ?? vi.fn(async () => createParseResult());
@@ -280,6 +281,7 @@ const createHarness = (overrides: {
     runReflection,
     buildReflectionPack,
     ...(overrides.omitRunAIWebSearch ? {} : { runAIWebSearch }),
+    ...(overrides.turnSink ? { turnSink: overrides.turnSink } : {}),
     createId: (() => {
       let index = 0;
       return () => {
@@ -1984,5 +1986,80 @@ describe('高危速修 2026-10-28：外搜词收窄与本地查询直答（M3）
 
     expect(result.assistantMessage.text).toContain('联网搜索');
     expect(harness.parseInput).not.toHaveBeenCalled();
+  });
+});
+
+describe('阶段 1（2026-10-28）：turnSink 回合事务收口（H1）', () => {
+  const buildAutoProposal = (): AIActionProposal => ({
+    id: 'proposal-turnsink-1',
+    sessionId: 'session-1',
+    messageId: 'assistant-message-pending',
+    toolName: 'task.markStatus',
+    title: '标记任务完成',
+    summary: '低风险自动执行',
+    arguments: { taskId: 'task-export-1', status: 'completed' },
+    riskLevel: 'low',
+    executionMode: 'auto',
+    confidence: 0.95,
+    targetRefs: [],
+    createdAt: AI_CHAT_FIXTURE_NOW,
+    status: 'pending',
+  });
+
+  it('自动执行的每条执行产生即经 turnSink 落库（执行记录最先落盘）', async () => {
+    const recordExecution = vi.fn(async () => undefined);
+    const recordProposal = vi.fn(async () => undefined);
+    const harness = createHarness({
+      buildActionProposals: vi.fn(() => [buildAutoProposal()]),
+      turnSink: {
+        recordExecution,
+        recordProposal,
+        getFailures: () => [],
+        retry: vi.fn(async () => []),
+      },
+    });
+
+    const result = await runTurn(harness, '把统计页导出标记为完成');
+
+    expect(result.executions).toHaveLength(1);
+    expect(recordExecution).toHaveBeenCalledTimes(1);
+    expect(recordExecution).toHaveBeenCalledWith(
+      expect.objectContaining({ proposalId: 'proposal-turnsink-1' }),
+    );
+    expect(recordProposal).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'proposal-turnsink-1' }),
+    );
+  });
+
+  it('turnSink 落库失败不掀翻整轮（失败由 sink 记账，回合结果照常返回）', async () => {
+    const harness = createHarness({
+      buildActionProposals: vi.fn(() => [buildAutoProposal()]),
+      turnSink: {
+        recordExecution: vi.fn(async () => {
+          throw new Error('db unavailable');
+        }),
+        recordProposal: vi.fn(async () => {
+          throw new Error('db unavailable');
+        }),
+        getFailures: () => [],
+        retry: vi.fn(async () => []),
+      },
+    });
+
+    const result = await runTurn(harness, '把统计页导出标记为完成');
+
+    expect(result.executions).toHaveLength(1);
+    expect(result.assistantMessage.status).not.toBe('failed');
+  });
+
+  it('不注入 turnSink 时行为与现状完全一致（评测路径合同）', async () => {
+    const harness = createHarness({
+      buildActionProposals: vi.fn(() => [buildAutoProposal()]),
+    });
+
+    const result = await runTurn(harness, '把统计页导出标记为完成');
+
+    expect(result.executions).toHaveLength(1);
+    expect(result.proposals).toHaveLength(1);
   });
 });

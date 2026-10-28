@@ -43,6 +43,7 @@ import type { DBData } from '../types';
 import type { AIChatStreamEvent } from '../types/aiStream';
 import { getElectronAPIWithAIStream } from '../types/aiStream';
 import type { AIProviderPreset } from '../shared/ai/providerTypes';
+import type { AITurnSink } from './aiChat/turnSink';
 
 export interface RunAIChatTurnInput {
   sessionId: string;
@@ -108,6 +109,13 @@ export interface AIChatOrchestratorDeps {
     query: string;
     sendLocalContext: boolean;
   }) => Promise<AIWebSearchResult>;
+  /**
+   * 阶段 1 回合事务收口（根治 H1）：可选持久化出口——每条执行/提案产生即落库，
+   * 执行记录最先落盘；落库失败不抛穿业务链（转 sink 内部失败清单供页面反馈重试）。
+   * 不注入时行为与现状完全一致；评测路径（run-eval.mjs 直调默认实例）永不装配，
+   * 本出口的保障由 turnSink 单测承担。
+   */
+  turnSink?: AITurnSink;
   createId?: () => string;
 }
 
@@ -489,6 +497,18 @@ export const createAIChatOrchestrator = (
     ...(extras.reflectionLetter ? { reflectionLetter: extras.reflectionLetter } : {}),
   });
 
+  /** 阶段 1：提案产生即经 turnSink 落库（best-effort，失败由 sink 记账；
+   * 与执行同款防御性兜底——sink 实现异常不得掀翻回合语义）。 */
+  const recordProposalsViaSink = async (proposals: AIActionProposal[]): Promise<void> => {
+    for (const proposal of proposals) {
+      try {
+        await deps.turnSink?.recordProposal(proposal);
+      } catch {
+        // sink 合同为「不抛穿」；此处兜底防御实现异常。
+      }
+    }
+  };
+
   /**
    * 自动执行低风险提案。写入失败不掀翻整轮：失败原因以警告呈现，提案保留
    * 供手动确认（评测种子与真实库 id 不一致等环境差异也会走到这里，行为与
@@ -520,6 +540,15 @@ export const createAIChatOrchestrator = (
           nowIso: getNowIso(input),
         });
         executions.push(result.execution);
+        // 阶段 1（根治 H1）：执行凭据产生即落库，执行记录最先落盘——
+        // 中途崩溃/收尾失败时「做了什么、怎么撤销」不再丢失。
+        // turnSink 合同为「不抛穿」（失败在 sink 内记账）；此处防御性兜底，
+        // sink 实现异常不得被下方 catch 误判为「自动执行失败」。
+        try {
+          await deps.turnSink?.recordExecution(result.execution);
+        } catch {
+          // sink 异常吞掉：业务写入已成功，回合语义不受影响。
+        }
       } catch (error) {
         failedProposalIds.add(proposal.id);
         failureWarnings.push(
@@ -646,6 +675,7 @@ export const createAIChatOrchestrator = (
     const blockedProposals = proposals.filter((proposal) =>
       proposal.riskLevel === 'blocked' || proposal.executionMode === 'blocked');
     if (blockedProposals.length === proposals.length) {
+      await recordProposalsViaSink(proposals);
       return complete(input, [
         {
           kind: 'warning',
@@ -658,6 +688,7 @@ export const createAIChatOrchestrator = (
 
     const clarifications = buildClarifications({ proposals });
     if (clarifications.length > 0) {
+      await recordProposalsViaSink(proposals);
       return complete(input, [
         {
           kind: 'text',
@@ -672,6 +703,7 @@ export const createAIChatOrchestrator = (
 
     const { executions, failureWarnings, proposals: effectiveProposals } =
       await executeAutoProposals(input, proposals);
+    await recordProposalsViaSink(effectiveProposals);
 
     const blocks: AIChatBlock[] = [
       {
@@ -1019,6 +1051,7 @@ export const createAIChatOrchestrator = (
       failureWarnings: updateFailureWarnings,
       proposals: effectiveUpdateProposals,
     } = await executeAutoProposals(input, updateProposals);
+    await recordProposalsViaSink(effectiveUpdateProposals);
 
     if (effectiveUpdateProposals.length > 0) {
       blocks.push({
