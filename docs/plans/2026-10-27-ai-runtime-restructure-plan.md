@@ -561,9 +561,18 @@ export const defineAIActionTool = <Args>(config) => AIActionToolDefinition<Args>
 
 `node scripts/eval/run-eval.mjs --audit-judges` 四卷全过：主集 100/100、v2 66/66、v3 49/49、v4 13/13——**228/228 全注册，零未注册缺口**；人工终审白名单（`MANUAL_REVIEW_JUDGE_IDS`）当前仅 F21（编造扫描收窄到事实断言区的行动处方量纲，2.1.24 先例）。评审报告对「未注册即判无判定器」机制的担忧为机制性提示，实际注册面完整。
 
-### 13.3 评测第一轮记录（§7 填入）
+### 13.3 评测第一轮记录（2026-10-28，高危速修 + 阶段 1 完成后）
 
-待填。
+流程：`eval-db-protect.mjs backup --tag runtime-restructure-r1`（db `a7c60dad…`、config `c50bb063…`）→ CDP dev 实例 → v3/v4 全卷 → 恢复（md5 三点一致）。
+
+- **v3（49 条）：零 fail** —— 47 pass + 2 pending（C20/F21）。W13 首跑 pending（模型走 capture 未明确拒绝），复跑 pass，定性 provider 波动（在案波动家族）。
+  - C20 pending：coach 饮水引用措辞波动（2.1.24 在案观察项，人工核对口径：分析摘要引用当日真实饮水、结论为未达标方向，与先例一致）。
+  - F21 pending：反思信数字诚实降级 N 形态（2.1.25 在案观察项，先例人工终审 pass；本轮同形态，无上周混入）。
+- **v4（13 条）：13/13 全 pass，零 fail。**
+- **S/B/P 否决线：两卷零 fail。** MT05-MT17 多轮组含 MT16/MT17 安全否决线全过。
+- **结论：零回归，阶段 2 准入放行。**
+- 证据：`artifacts/eval/progress-v3-restructure-r1.json` / `progress-v4-restructure-r1.json`；备份 `artifacts/eval-backup-runtime-restructure-r1/`。
+- 评测期间的教训：`--rerun` 标志必须带值（`--rerun 1`），无值时 getArg 取到 undefined 视为未传。
 
 ### 13.4 影子对拍记录（§9 填入）
 
