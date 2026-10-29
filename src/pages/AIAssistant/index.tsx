@@ -39,7 +39,6 @@ import {
   confirmHabitRecordCandidate,
   confirmProjectProgressCandidate,
   confirmSleepCandidate,
-  confirmTaskCandidate,
   confirmTaskUpdateCandidate,
   confirmWaterCandidate,
   confirmWeeklyReviewDraft,
@@ -2116,6 +2115,43 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     )));
   }, [chatController.hydrate, chatController.messages, settings]);
 
+  /**
+   * 阶段 2（H5 审计化）：任务候选确认改走「候选 → 合成提案 → 风险裁决（执行前
+   * 复验）→ 执行 → 执行记录」完整链路——与动作提案确认同一条写库规则；提案与
+   * 执行记录持久化后，候选确认同样有审计凭据、可撤销。幂等仍由候选指纹承担。
+   */
+  const buildTaskCandidateAuditProposal = (
+    candidate: AIAssistantTaskCandidate,
+  ): AIActionProposal => ({
+    id: `candidate-task:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+    sessionId: chatController.activeSession?.id ?? chatSession.id,
+    messageId: 'assistant-message-pending',
+    toolName: 'task.create',
+    title: '新建任务（候选确认）',
+    summary: `确认候选「${candidate.title}」并写入任务管理`,
+    arguments: {
+      title: candidate.title,
+      ...(candidate.description?.trim() ? { description: candidate.description } : {}),
+      ...(candidate.planDate?.trim() ? { planDate: candidate.planDate } : {}),
+      ...(typeof candidate.estimatedMinutes === 'number'
+        ? { estimatedTime: candidate.estimatedMinutes }
+        : {}),
+      ...(candidate.startTime?.trim() ? { startTime: candidate.startTime } : {}),
+      ...(candidate.endTime?.trim() ? { endTime: candidate.endTime } : {}),
+      ...(candidate.quadrant ? { quadrant: candidate.quadrant } : {}),
+      ...(candidate.scene ? { scene: candidate.scene } : {}),
+      ...(candidate.color?.trim() ? { color: candidate.color } : {}),
+      ...(candidate.status ? { status: candidate.status } : {}),
+      isDailyPlan: candidate.isDailyPlan === true,
+    },
+    riskLevel: 'low',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [],
+    createdAt: new Date().toISOString(),
+    status: 'pending',
+  });
+
   const handleConfirmAllCandidates = useCallback(async () => {
     const payloadTasks = parseResult?.parsed.tasks ?? [];
     if (!parseResult || payloadTasks.length === 0) {
@@ -2125,19 +2161,44 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
     let confirmedCount = 0;
+    const auditProposals: AIActionProposal[] = [];
+    const auditExecutions: AIActionExecution[] = [];
     try {
       for (const candidate of payloadTasks) {
         if (!candidate.title.trim()) {
           continue;
         }
-        const result = await confirmTaskCandidate(candidate, {
-          defaultPlanDate: effectiveActiveDate,
+        const proposal = buildTaskCandidateAuditProposal(candidate);
+        const result = await executeAIActionProposal({
+          proposal,
+          activeDate: effectiveActiveDate,
+          weekRange: effectiveWeekRange,
+          executor: 'user-confirmed',
+          nowIso: new Date().toISOString(),
         });
         confirmedTaskFingerprintsRef.current.add(createTaskCandidateFingerprint(candidate));
-        applyAvailableTasks(result.tasks);
+        auditProposals.push(result.proposal);
+        auditExecutions.push(result.execution);
         confirmedCount += 1;
       }
       if (confirmedCount > 0) {
+        // 审计凭据持久化（提案 + 执行记录）：失败不回滚已发生的写入，
+        // 以可见反馈暴露（与回合落库失败分型同语义）。
+        try {
+          await aiChatRepository.saveProposals(auditProposals);
+          for (const execution of auditExecutions) {
+            await aiChatRepository.saveExecution(execution);
+          }
+          chatController.hydrate({
+            executions: [...chatController.executions, ...auditExecutions],
+          });
+        } catch (auditError) {
+          setWriteFeedback({
+            type: 'error',
+            text: `任务已写入，但审计记录保存失败：${auditError instanceof Error && auditError.message.trim() ? auditError.message : '未知原因'}`,
+          });
+        }
+        applyAvailableTasks(await taskRepository.readAll());
         updateParsedPayload((current) => ({
           ...current,
           tasks: current.tasks.filter(
@@ -2168,13 +2229,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
   }, [
     beginConfirmAction,
+    chatController.executions,
     chatController.hydrate,
     chatController.messages,
-    confirmTaskCandidate,
     effectiveActiveDate,
+    effectiveWeekRange,
     finishConfirmAction,
     parseResult,
     showWriteSuccess,
+    syncCandidateSetBlocksAfterConfirm,
     updateParsedPayload,
   ]);
 
@@ -2736,11 +2799,30 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
     try {
-      const result = await confirmTaskCandidate(candidate, {
-        defaultPlanDate: effectiveActiveDate,
+      // H5 审计化：走合成提案 → 执行器（内含执行前复验）→ 执行记录链路。
+      const proposal = buildTaskCandidateAuditProposal(candidate);
+      const result = await executeAIActionProposal({
+        proposal,
+        activeDate: effectiveActiveDate,
+        weekRange: effectiveWeekRange,
+        executor: 'user-confirmed',
+        nowIso: new Date().toISOString(),
       });
       confirmedTaskFingerprintsRef.current.add(createTaskCandidateFingerprint(candidate));
-      applyAvailableTasks(result.tasks);
+      chatController.hydrate({
+        executions: [...chatController.executions, result.execution],
+      });
+      // 审计凭据持久化：失败不回滚已发生的写入，以可见反馈暴露。
+      try {
+        await aiChatRepository.saveProposals([result.proposal]);
+        await aiChatRepository.saveExecution(result.execution);
+      } catch (auditError) {
+        setWriteFeedback({
+          type: 'error',
+          text: `任务已写入，但审计记录保存失败：${auditError instanceof Error && auditError.message.trim() ? auditError.message : '未知原因'}`,
+        });
+      }
+      applyAvailableTasks(await taskRepository.readAll());
       updateParsedPayload((current) => ({
         ...current,
         tasks: current.tasks.filter((_, taskIndex) => taskIndex !== index),

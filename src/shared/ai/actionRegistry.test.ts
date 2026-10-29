@@ -42,6 +42,10 @@ const EXECUTOR_ARGUMENT_SURFACE: Record<string, ReadonlySet<string>> = {
     'scene',
     'dateMode',
     'recurringRule',
+    // H5 审计化：候选卡确认的合成提案透传字段（executor task.create 消费）。
+    'isDailyPlan',
+    'color',
+    'status',
   ]),
   'task.softDelete': new Set(['taskId']),
   'sleep.upsert': new Set([

@@ -68,7 +68,8 @@ const {
   upsertJournalEntryMock: vi.fn(async () => ({ success: true, journals: {} })),
   saveWeeklyReviewMock: vi.fn(async () => ({ review: { id: 'review-1' }, reviews: [], created: false })),
   softDeleteWeeklyReviewMock: vi.fn(async () => ({ changed: true })),
-  confirmTaskCandidateMock: vi.fn(async () => ({})),
+  // H5 审计化后经执行器 task.create 分支：须返回含 task 的命令结果形状。
+  confirmTaskCandidateMock: vi.fn(async () => ({ task: { id: 'created-task-1', title: 'Created task' }, tasks: [], created: true })),
   confirmTaskUpdateCandidateMock: vi.fn(async () => ({})),
   confirmProjectProgressCandidateMock: vi.fn(async () => ({ changed: true, tasks: [], reopened: false })),
   confirmFocusCandidateMock: vi.fn(async () => ({})),
@@ -876,6 +877,67 @@ describe('AIAssistantPage', () => {
     expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
   });
 
+  it('任务候选确认落审计凭据：提案与执行记录持久化且可撤销（H5 审计化）', async () => {
+    confirmTaskCandidateMock.mockResolvedValue({ task: { id: 'created-task-1', title: 'Created task' }, tasks: [], created: true });
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      tasks: [
+        {
+          title: 'Audit trail task',
+          isDailyPlan: false,
+        },
+      ],
+    }));
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    const dbUpdateCalls: Array<{ key: string; value: unknown }> = [];
+    const electronAPI = (window as typeof window & {
+      electronAPI: { dbUpdate: (key: string, value: unknown) => Promise<unknown> };
+    }).electronAPI;
+    const originalDbUpdate = electronAPI.dbUpdate.bind(electronAPI);
+    electronAPI.dbUpdate = vi.fn(async (key: string, value: unknown) => {
+      dbUpdateCalls.push({ key, value });
+      return originalDbUpdate(key, value);
+    });
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '帮我记录一个任务',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
+    expect(await screen.findByText('Audit trail task')).toBeInTheDocument();
+    await clickWithAct(screen.getByRole('button', { name: '创建任务' }));
+
+    await waitFor(() => {
+      expect(confirmTaskCandidateMock).toHaveBeenCalled();
+    }, { timeout: 8000 });
+
+    await waitFor(() => {
+      const proposalsCall = [...dbUpdateCalls]
+        .reverse()
+        .find((call) => call.key === 'aiActionProposals');
+      const executionsCall = [...dbUpdateCalls]
+        .reverse()
+        .find((call) => call.key === 'aiActionExecutions');
+      expect(proposalsCall).toBeDefined();
+      expect(executionsCall).toBeDefined();
+      const proposals = (proposalsCall!.value as Array<{ id: string; toolName: string; status: string }>)
+        .filter((proposal) => proposal.toolName === 'task.create');
+      expect(proposals.length).toBeGreaterThan(0);
+      expect(proposals[0].status).toBe('executed');
+      const executions = executionsCall!.value as Array<{
+        proposalId: string;
+        undoAvailable: boolean;
+        commandName: string;
+      }>;
+      const candidateExecution = executions.find(
+        (execution) => execution.proposalId === proposals[0].id,
+      ) ?? executions.find((execution) => execution.commandName === 'task.create');
+      expect(candidateExecution).toBeDefined();
+      expect(candidateExecution!.undoAvailable).toBe(true);
+    }, { timeout: 8000 });
+  });
+
   it('重复确认已执行的提案不二次写库（T6 幂等键，查重先于一切校验）', async () => {
     findByIdTaskMock.mockResolvedValue({
       id: 'task-export-1',
@@ -933,7 +995,7 @@ describe('AIAssistantPage', () => {
   });
 
   it('确认任务候选后持久化消息的 candidate-set 同步移除（H5：刷新不复活）', async () => {
-    confirmTaskCandidateMock.mockResolvedValue({ tasks: [] });
+    confirmTaskCandidateMock.mockResolvedValue({ task: { id: 'created-task-1', title: 'Created task' }, tasks: [], created: true });
     parseInputMock.mockResolvedValue(createParseSuccessResult({
       tasks: [
         {
@@ -1845,7 +1907,7 @@ describe('AIAssistantPage', () => {
 
   it('uses a global toast instead of an inline success alert after confirming a task candidate', async () => {
     const showGlobalToastSpy = vi.spyOn(globalToast, 'showGlobalToast').mockImplementation(() => {});
-    confirmTaskCandidateMock.mockResolvedValue({ tasks: [] });
+    confirmTaskCandidateMock.mockResolvedValue({ task: { id: 'created-task-1', title: 'Created task' }, tasks: [], created: true });
 
     parseInputMock.mockResolvedValue(createParseSuccessResult({
       tasks: [
@@ -2306,7 +2368,7 @@ describe('AIAssistantPage', () => {
   });
 
   it('passes edited task candidate timing and color fields to task confirmation', async () => {
-    confirmTaskCandidateMock.mockResolvedValue({ tasks: [] });
+    confirmTaskCandidateMock.mockResolvedValue({ task: { id: 'created-task-1', title: 'Created task' }, tasks: [], created: true });
 
     await parseIntoWorkbench({
       tasks: [
@@ -2339,7 +2401,7 @@ describe('AIAssistantPage', () => {
   });
 
   it('keeps the workbench layout stable after confirming a task candidate', async () => {
-    confirmTaskCandidateMock.mockResolvedValue({ tasks: [] });
+    confirmTaskCandidateMock.mockResolvedValue({ task: { id: 'created-task-1', title: 'Created task' }, tasks: [], created: true });
 
     parseInputMock.mockResolvedValue(createParseSuccessResult({
       tasks: [
@@ -2378,7 +2440,7 @@ describe('AIAssistantPage', () => {
   });
 
   it('keeps the parse input interactive while confirming a task candidate', async () => {
-    let resolveConfirmation: ((value: { tasks: [] }) => void) | undefined;
+    let resolveConfirmation: ((value: { task: { id: string; title: string }; tasks: [] }) => void) | undefined;
     confirmTaskCandidateMock.mockImplementation(
       () => new Promise((resolve) => {
         resolveConfirmation = resolve as typeof resolveConfirmation;
@@ -2413,7 +2475,7 @@ describe('AIAssistantPage', () => {
     expect(input).not.toBeDisabled();
     expect(parseButton).not.toBeDisabled();
 
-    resolveConfirmation?.({ tasks: [] });
+    resolveConfirmation?.({ task: { id: 'created-task-1', title: 'Candidate task' }, tasks: [] });
 
     await waitFor(() => {
       expect(screen.queryByText('Candidate task')).not.toBeInTheDocument();
@@ -2466,7 +2528,7 @@ describe('AIAssistantPage', () => {
   });
 
   it('shows non-empty default task metadata and passes it when confirming an unedited AI task candidate', async () => {
-    confirmTaskCandidateMock.mockResolvedValue({ tasks: [] });
+    confirmTaskCandidateMock.mockResolvedValue({ task: { id: 'created-task-1', title: 'Created task' }, tasks: [], created: true });
 
     await parseIntoWorkbench({
       tasks: [

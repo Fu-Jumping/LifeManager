@@ -328,6 +328,10 @@ const ACTION_REGISTRY_ENTRIES = {
       endTime: { type: 'string' },
       quadrant: { type: 'string' },
       scene: { type: 'string' },
+      // H5 审计化：候选卡确认的合成提案透传每日计划归属与外观/状态编辑值。
+      isDailyPlan: { type: 'boolean' },
+      color: { type: 'string' },
+      status: { type: 'string' },
       dateMode: { type: 'string', enum: ['single', 'recurring'] },
       recurringRule: {
         type: 'object',
