@@ -727,3 +727,109 @@ describe('useAIChatController', () => {
     });
   });
 });
+
+describe('useAIChatController 会话级候选池（P4-S2）', () => {
+  const candidatePayload = {
+    ...createEmptyAIAssistantParsePayload(),
+    tasks: [{ title: '组会', planDate: '2026-05-26', startTime: '09:00', isDailyPlan: false }],
+  };
+
+  const buildTurnResult = (payload: typeof candidatePayload) => ({
+    userMessage: {
+      id: 'user-turn',
+      sessionId: session.id,
+      role: 'user' as const,
+      createdAt: NOW,
+      text: '帮我记个组会',
+      status: 'complete' as const,
+      blocks: [{ kind: 'text' as const, text: '帮我记个组会' }],
+    },
+    assistantMessage: {
+      id: 'assistant-turn',
+      sessionId: session.id,
+      role: 'assistant' as const,
+      createdAt: NOW,
+      status: 'complete' as const,
+      blocks: [{ kind: 'candidate-set' as const, payload }],
+    },
+  });
+
+  const renderPoolController = (
+    overrides: Partial<Parameters<typeof useAIChatController>[0]> = {},
+  ) => renderHook(() => useAIChatController({
+    initialSession: session,
+    runtimeSettings,
+    toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+    ...overrides,
+  }));
+
+  it('每轮 capture 候选入池；同类型同摘要去重；不同候选累加', async () => {
+    const onSendMessage = vi.fn(async () => buildTurnResult(candidatePayload));
+    const { result } = renderPoolController({ onSendMessage });
+
+    expect(result.current.pendingCandidates).toEqual([]);
+
+    await act(async () => result.current.sendMessage('帮我记个组会'));
+    expect(result.current.pendingCandidates).toHaveLength(1);
+    expect(result.current.pendingCandidates[0]).toMatchObject({ kind: 'tasks', index: 0 });
+    expect(result.current.pendingCandidates[0].summary).toContain('组会');
+
+    // 同候选再来一轮：去重不加。
+    await act(async () => result.current.sendMessage('帮我记个组会'));
+    expect(result.current.pendingCandidates).toHaveLength(1);
+
+    // 不同候选：累加（保留最近 10 条语义见 mergePendingCandidateRefs 单测）。
+    const nextPayload = {
+      ...createEmptyAIAssistantParsePayload(),
+      tasks: [{ title: '交作业', isDailyPlan: false }],
+    };
+    (onSendMessage as ReturnType<typeof vi.fn>).mockResolvedValue(buildTurnResult(nextPayload));
+    await act(async () => result.current.sendMessage('帮我记个交作业'));
+    expect(result.current.pendingCandidates).toHaveLength(2);
+  });
+
+  it('清空上下文清空候选池；切会话 hydrate 恢复该会话快照', async () => {
+    const onSendMessage = vi.fn(async () => buildTurnResult(candidatePayload));
+    const { result } = renderPoolController({ onSendMessage });
+
+    await act(async () => result.current.sendMessage('帮我记个组会'));
+    expect(result.current.pendingCandidates).toHaveLength(1);
+
+    await act(async () => result.current.clearContext());
+    expect(result.current.pendingCandidates).toEqual([]);
+
+    // 切会话：恢复目标会话快照。
+    const otherSession: AIChatSession = {
+      ...session,
+      id: 'session-2',
+      lastPendingCandidates: [{
+        kind: 'tasks',
+        index: 0,
+        payload: { title: '快照候选', isDailyPlan: false },
+        summary: '新建任务「快照候选」',
+        createdAt: NOW,
+      }],
+    };
+    act(() => result.current.hydrate({ session: otherSession }));
+    expect(result.current.pendingCandidates).toHaveLength(1);
+    expect(result.current.pendingCandidates[0].summary).toContain('快照候选');
+
+    // 旧数据（无快照字段）缺省空池。
+    act(() => result.current.hydrate({ session }));
+    expect(result.current.pendingCandidates).toEqual([]);
+  });
+
+  it('removePendingCandidates 按谓词移除（S5 确认后移除的控制器半边）', async () => {
+    const onSendMessage = vi.fn(async () => buildTurnResult(candidatePayload));
+    const { result } = renderPoolController({ onSendMessage });
+
+    await act(async () => result.current.sendMessage('帮我记个组会'));
+    expect(result.current.pendingCandidates).toHaveLength(1);
+
+    act(() => result.current.removePendingCandidates((ref) => {
+      const payload = ref.payload as { title?: string };
+      return ref.kind === 'tasks' && payload.title === '组会';
+    }));
+    expect(result.current.pendingCandidates).toEqual([]);
+  });
+});

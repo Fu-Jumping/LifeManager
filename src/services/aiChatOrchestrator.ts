@@ -44,6 +44,8 @@ import type { AIChatStreamEvent } from '../types/aiStream';
 import { getElectronAPIWithAIStream } from '../types/aiStream';
 import type { AIProviderPreset } from '../shared/ai/providerTypes';
 import type { AITurnSink } from './aiChat/turnSink';
+import type { AIChatPendingCandidateRef } from '../types/ai';
+import { applyPendingCandidateFieldCarryOver } from './aiChat/pendingCandidateCarryOver';
 
 export interface RunAIChatTurnInput {
   sessionId: string;
@@ -62,6 +64,8 @@ export interface RunAIChatTurnInput {
   weekRange: { start: string; end: string };
   /** 自由对话兜底专用：最近会话历史（user/assistant 文本，页面侧裁剪）。 */
   chatHistory?: AIFreeformChatHistoryEntry[];
+  /** 会话级候选池（P4-S3/S4）：上一轮未确认候选——提示词注入 + 空字段确定性沿用。 */
+  recentCandidates?: AIChatPendingCandidateRef[];
   /** 周复盘分支专用：外发确认弹层的用户选择（日记摘要是否随发）。 */
   reflectionOptions?: {
     includeJournalExcerpts: boolean;
@@ -319,6 +323,10 @@ const createParseInput = (
   input: input.text,
   // 多轮指代消解（MT02）：历史随载荷进主进程提示词，只在理解上下文时使用。
   chatHistory: input.chatHistory?.slice(-6),
+  // 会话级候选池（P4-S3）：最多注入 8 条，每条摘要 ≤200 字（渲染侧再截断）。
+  ...(input.recentCandidates && input.recentCandidates.length > 0
+    ? { recentCandidates: input.recentCandidates.slice(-8) }
+    : {}),
   context: {
     currentDate: input.activeDate,
     timezone: 'Asia/Shanghai',
@@ -1035,6 +1043,12 @@ export const createAIChatOrchestrator = (
       tasks: input.snapshot.tasks,
       activeDate: input.activeDate,
     });
+    // 会话级候选池（P4-S4）：先相对偏移、后字段沿用——第二轮只改时间/标题时，
+    // planDate 等空字段从池中同实体候选确定性补齐，不再依赖提示词软约束。
+    result.parsed = applyPendingCandidateFieldCarryOver(
+      result.parsed,
+      input.recentCandidates ?? [],
+    );
     const updateProposals = result.parsed.taskUpdates
       .map((candidate) => buildTaskUpdateProposalFromCandidate({
         candidate,

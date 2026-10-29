@@ -4,10 +4,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';import type {
   AIActionProposal,
   AIChatBlock,
   AIChatMessage,
+  AIChatPendingCandidateRef,
   AIChatSession,
+  AIAssistantParsePayload,
   AIModelRuntimeSettings,
 } from '../../types/ai';
 import type { AIChatStreamEvent } from '../../types/aiStream';
+import {
+  buildPendingCandidateRefs,
+  mergePendingCandidateRefs,
+} from '../../services/aiChat/pendingCandidateCarryOver';
 
 export type AIInspectorTab = 'candidates' | 'actions' | 'evidence' | 'tools' | 'history';
 
@@ -88,6 +94,11 @@ export interface UseAIChatControllerResult {
   messages: AIChatMessage[];
   proposals: AIActionProposal[];
   executions: AIActionExecution[];
+  /** 会话级候选池内存态（S2）：每轮 capture 候选入池，确认/清上下文/切会话增删。 */
+  pendingCandidates: AIChatPendingCandidateRef[];
+  removePendingCandidates: (
+    predicate: (ref: AIChatPendingCandidateRef) => boolean,
+  ) => void;
   runtimeSettings: AIModelRuntimeSettings;
   toolState: AIAssistantDefaultToolState;
   composerText: string;
@@ -129,6 +140,12 @@ export const useAIChatController = (
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [inspectorSelection, setInspectorSelection] =
     useState<AIInspectorSelection | null>(null);
+  // 会话级候选池内存态（S2）：source of truth 在 controller；会话实体上的
+  // lastPendingCandidates 只是恢复快照。切换会话/新会话重置为该会话快照，
+  // 清空上下文整池清空（与上下文水位同语义：被排除候选不再沿用）。
+  const [pendingCandidates, setPendingCandidates] = useState<AIChatPendingCandidateRef[]>(
+    options.initialSession?.lastPendingCandidates ?? [],
+  );
 
   // 挂载态（流式#5）：flush 定时器回调与轮次收口在卸载后不再触发 setState。
   const mountedRef = useRef(true);
@@ -149,6 +166,8 @@ export const useAIChatController = (
   const hydrate = useCallback((input: AIChatHydrationInput) => {
     if ('session' in input) {
       setActiveSession(input.session ?? null);
+      // S2：会话切换/恢复时候选池重置为目标会话快照（旧数据缺省空池）。
+      setPendingCandidates(input.session?.lastPendingCandidates ?? []);
     }
     if (input.messages) {
       setMessages(input.messages);
@@ -319,6 +338,17 @@ export const useAIChatController = (
         if (result.executions) {
           setExecutions((current) => [...current, ...result.executions!]);
         }
+        // S2：本轮 capture 产出的候选入池（同类型同摘要去重、保留最近 10 条）；
+        // 无候选的轮次不动池。
+        const candidatePayloads = result.assistantMessage.blocks.flatMap(
+          (block) => (block.kind === 'candidate-set' ? [block.payload as AIAssistantParsePayload] : []),
+        );
+        const incomingRefs = candidatePayloads.flatMap(
+          (payload) => buildPendingCandidateRefs(payload, new Date().toISOString()),
+        );
+        if (incomingRefs.length > 0) {
+          setPendingCandidates((current) => mergePendingCandidateRefs(current, incomingRefs));
+        }
       }
     } catch (error) {
       removeTransientMessages();
@@ -344,7 +374,16 @@ export const useAIChatController = (
       ...message,
       contextExcluded: true,
     })));
+    // S2：清空上下文同时清空候选池——被排除候选不再进入模型上下文与沿用。
+    setPendingCandidates([]);
   }, []);
+
+  const removePendingCandidates = useCallback(
+    (predicate: (ref: AIChatPendingCandidateRef) => boolean) => {
+      setPendingCandidates((current) => current.filter((ref) => !predicate(ref)));
+    },
+    [],
+  );
 
   const confirmProposal = useCallback(async (proposalId: string) => {
     await optionsRef.current.onConfirmProposal?.(proposalId);
@@ -367,6 +406,8 @@ export const useAIChatController = (
     messages,
     proposals,
     executions,
+    pendingCandidates,
+    removePendingCandidates,
     runtimeSettings: options.runtimeSettings,
     toolState: options.toolState,
     composerText,

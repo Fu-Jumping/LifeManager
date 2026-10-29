@@ -98,6 +98,7 @@ import {
 } from '../../services/wellnessTrends';
 import { createEmptyAIAssistantParsePayload } from '../../shared/ai/schemas';
 import { normalizeAIReasoningEffort } from '../../shared/ai/modelRuntimeSettings';
+import { buildPendingCandidateRefs, mergePendingCandidateRefs } from '../../services/aiChat/pendingCandidateCarryOver';
 import { doesAIValidationMatchConfig } from '../../services/aiConnectionValidation';
 import { getAIAssistantEntrySourceUi } from '../../shared/ai/entrySourceUi';
 import { getAIProviderPreset } from '../../shared/ai/providerPresets';
@@ -137,6 +138,7 @@ import type {
   AIActionProposal,
   AIChatBlock,
   AIChatMessage,
+  AIChatPendingCandidateRef,
   AIChatSession,
   AIClarificationState,
   AIFreeformChatHistoryEntry,
@@ -912,6 +914,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   // 澄清状态的同步镜像：回答点击与回合落库在同一条异步链上分两次保存会话，
   // 闭包里的 useState 值会滞后；ref 保证 merge 恒读到最新集合。
   const chatClarificationsRef = useRef<AIClarificationState[]>([]);
+  // 会话级候选池镜像（P4-S5）：回合落库时随会话保存恢复快照；state 由 controller 持有，
+  // effect 同步到 ref 供异步落库链读取。
+  const chatPendingCandidatesRef = useRef<AIChatPendingCandidateRef[]>([]);
 
   const showWriteSuccess = (text: string) => {
     setWriteFeedback(null);
@@ -1354,10 +1359,21 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       persistFailures.push(`对话消息保存失败：${describeError(error)}`);
     }
     try {
+      // P4-S5：候选池恢复快照随回合落库——含本轮新入池候选（controller 的 state
+      // 在本函数返回后才更新，这里从回合结果同源重算，快照与内存态一致）。
+      const turnCandidateRefs = result.assistantMessage.blocks.flatMap(
+        (block) => (block.kind === 'candidate-set'
+          ? buildPendingCandidateRefs(block.payload, new Date().toISOString())
+          : []),
+      );
+      const pendingSnapshot = turnCandidateRefs.length > 0
+        ? mergePendingCandidateRefs(chatPendingCandidatesRef.current, turnCandidateRefs)
+        : chatPendingCandidatesRef.current;
       await persistChatSessionPatch({
         ...(autoTitle ? { title: autoTitle } : {}),
         runtimeSettings: chatRuntimeSettings,
         toolState: chatToolState,
+        lastPendingCandidates: pendingSnapshot,
         ...(result.clarifications && result.clarifications.length > 0
           ? { clarifications: result.clarifications }
           : {}),
@@ -1500,6 +1516,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       weekRange: effectiveWeekRange,
       ...(stream ? { runId: stream.runId, onDelta: stream.onDelta } : {}),
       chatHistory,
+      // P4-S3/S4：候选池注入——提示词渲染上一轮未确认候选 + 本地空字段确定性沿用。
+      ...(chatController.pendingCandidates.length > 0
+        ? { recentCandidates: chatController.pendingCandidates }
+        : {}),
       ...(reflectionConsent
         ? {
           reflectionOptions: {
@@ -1763,6 +1783,30 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       }
     },
   });
+
+  // P4-S5：候选池 state → ref 镜像（回合落库链读取）。
+  useEffect(() => {
+    chatPendingCandidatesRef.current = chatController.pendingCandidates;
+  }, [chatController.pendingCandidates]);
+
+  // P4-S5：确认成功后从池中移除同实体候选（任务建/任务改共用）。
+  const removePoolCandidatesByEntity = (kind: 'tasks' | 'taskUpdates', entityTitle: string) => {
+    const name = entityTitle.trim().replace(/\s+/g, ' ').toLowerCase();
+    if (!name) {
+      return;
+    }
+    chatController.removePendingCandidates((ref) => {
+      if (ref.kind !== kind) {
+        return false;
+      }
+      const payload = ref.payload as Record<string, unknown> | null;
+      const target = kind === 'tasks'
+        ? payload?.title
+        : (payload?.targetHint ?? payload?.targetTitle ?? payload?.taskTitle ?? payload?.title);
+      return typeof target === 'string'
+        && target.trim().replace(/\s+/g, ' ').toLowerCase() === name;
+    });
+  };
 
   // 发起一次复盘对话：已确认过外发范围则直接发送，否则打开一次性确认弹层。
   const startWeeklyReflectionConversation = React.useCallback(async () => {
@@ -2177,6 +2221,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           nowIso: new Date().toISOString(),
         });
         confirmedTaskFingerprintsRef.current.add(createTaskCandidateFingerprint(candidate));
+        // P4-S5：确认成功后从池中移除同实体任务候选。
+        removePoolCandidatesByEntity('tasks', candidate.title);
         auditProposals.push(result.proposal);
         auditExecutions.push(result.execution);
         confirmedCount += 1;
@@ -2809,6 +2855,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         nowIso: new Date().toISOString(),
       });
       confirmedTaskFingerprintsRef.current.add(createTaskCandidateFingerprint(candidate));
+      // P4-S5：确认成功后从池中移除同实体任务候选。
+      removePoolCandidatesByEntity('tasks', candidate.title);
       chatController.hydrate({
         executions: [...chatController.executions, result.execution],
       });
@@ -2860,6 +2908,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       const result = await confirmTaskUpdateCandidate(candidate, {
         taskId,
       });
+      // P4-S5：确认成功后移除池中同实体候选（任务改候选项与同名任务候选都已被消费）。
+      removePoolCandidatesByEntity(
+        'taskUpdates',
+        candidate.targetHint ?? candidate.title ?? '',
+      );
+      removePoolCandidatesByEntity('tasks', candidate.targetHint ?? '');
       applyAvailableTasks(result.tasks);
       updateParsedPayload((current) => ({
         ...current,

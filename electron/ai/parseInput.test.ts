@@ -1838,3 +1838,62 @@ describe('parseAIInput chat-history wiring', () => {
     }));
   });
 });
+
+// P4-S3：会话级候选池随载荷透传，渲染「上一轮未确认候选」块。
+describe('parseAIInput recent-candidates wiring', () => {
+  it('renders the pending-candidate block when recentCandidates are provided', async () => {
+    const parseInputMock = vi.fn(async () => ({
+      surface: 'responses' as const,
+      message: '解析完成',
+      rawResult: {
+        clarifications: [],
+        tasks: [],
+        taskUpdates: [],
+        dailySummaryDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        focusCandidates: [],
+        dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
+        waterCandidate: null,
+        memoryDrafts: [],
+        unclassifiedText: '',
+      },
+    }));
+
+    await parseAIInput(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1/',
+        model: 'gpt-4.1-mini',
+        enableStreaming: false,
+        input: '改到十点半',
+        recentCandidates: [{
+          kind: 'tasks',
+          index: 0,
+          payload: { title: '组会', planDate: '2026-05-26', startTime: '09:00', isDailyPlan: false },
+          summary: '新建任务「组会」，planDate=2026-05-26，startTime=09:00',
+          createdAt: '2026-05-24T09:00:00.000Z',
+        }],
+        context: {
+          currentDate: '2026-10-12',
+          timezone: 'Asia/Shanghai',
+          activeDate: '2026-10-12',
+        },
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-10-12T12:00:00.000Z',
+        registry: createRegistry({ parseInput: parseInputMock }),
+      },
+    );
+
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('上一轮未确认候选'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('新建任务「组会」，planDate=2026-05-26'),
+    }));
+  });
+});

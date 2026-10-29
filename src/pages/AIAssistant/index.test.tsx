@@ -938,6 +938,64 @@ describe('AIAssistantPage', () => {
     }, { timeout: 8000 });
   });
 
+  it('候选确认后退出候选池：下轮不再注入 recentCandidates；未确认时持续注入（P4-S5）', async () => {
+    confirmTaskCandidateMock.mockResolvedValue({ task: { id: 'created-task-1', title: 'Pool task' }, tasks: [], created: true });
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      tasks: [
+        {
+          title: 'Pool task',
+          isDailyPlan: false,
+        },
+      ],
+    }));
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    // 第一轮：候选入池。
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '记个 Pool task',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+    expect(await screen.findByText('我已把这段内容整理成候选项，你可以继续确认或编辑。')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenLastCalledWith(expect.not.objectContaining({
+        recentCandidates: expect.anything(),
+      }), undefined);
+    });
+
+    // 第二轮（未确认候选仍在池）：注入 recentCandidates。
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '看看现在的候选',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenLastCalledWith(expect.objectContaining({
+        recentCandidates: expect.arrayContaining([
+          expect.objectContaining({ kind: 'tasks' }),
+        ]),
+      }), undefined);
+    });
+
+    // 确认候选 → 池移除。
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
+    expect(await screen.findByText('Pool task')).toBeInTheDocument();
+    await clickWithAct(screen.getByRole('button', { name: '创建任务' }));
+    await waitFor(() => {
+      expect(confirmTaskCandidateMock).toHaveBeenCalled();
+    }, { timeout: 8000 });
+
+    // 第三轮：池已空，不再注入。
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '再看看候选',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenLastCalledWith(expect.not.objectContaining({
+        recentCandidates: expect.anything(),
+      }), undefined);
+    });
+  });
+
   it('重复确认已执行的提案不二次写库（T6 幂等键，查重先于一切校验）', async () => {
     findByIdTaskMock.mockResolvedValue({
       id: 'task-export-1',

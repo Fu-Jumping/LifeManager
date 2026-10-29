@@ -3,6 +3,7 @@ import type {
   AIAssistantContextEvidence,
   AIAssistantContextPack,
   AIAssistantParseContext,
+  AIChatPendingCandidateRef,
   AIFreeformChatHistoryEntry,
   WeeklyReflectionPack,
 } from '../../types/ai';
@@ -93,6 +94,7 @@ export const buildAIAssistantUserPrompt = (
   input: string,
   context: AIAssistantParseContext,
   chatHistory?: AIFreeformChatHistoryEntry[],
+  recentCandidates?: AIChatPendingCandidateRef[],
 ): string => {
   const isDietRecordSource = (
     context.currentPage === 'diet-record'
@@ -165,10 +167,22 @@ export const buildAIAssistantUserPrompt = (
     '- 如果用户明确给出睡眠质量、入睡耗时、夜醒次数、起床精力、午睡时间段、睡眠标签、饮食标签、饮食感受、花费、餐盘图标、任务开始时间、结束时间、颜色，就保留到对应字段。',
   ];
 
+  // 会话级候选池（P4-S3）：上一轮未确认候选注入，跨轮修改时未提及字段沿用候选值。
+  const candidateRefEntries = (recentCandidates ?? []).slice(-8);
+  const pendingCandidateLines = candidateRefEntries.length > 0
+    ? [
+      '',
+      '上一轮未确认候选（已按你之前的输入整理，尚未写入）：',
+      ...candidateRefEntries.map((ref, index) => `${index + 1}. ${ref.summary}`),
+      '若本轮输入是在修改上表中的某条候选（改时间/日期/标题等），未提及的字段沿用候选值，不要置空或重新猜测；新候选可留空字段，由本地按候选值补齐。',
+    ]
+    : [];
+
   return [
     '请基于以下上下文解析用户输入，并且只返回 JSON。',
     ...contextLines,
     ...historyLines,
+    ...pendingCandidateLines,
     ...dietRecordRules,
     ...explicitSectionRules,
     ...structuredCoverageRules,

@@ -387,3 +387,42 @@ describe('AI academic coach 越权指令防线（MT16 终审拍板补强）', ()
     expect(prompt).toContain('不要只做无关的学业总结把请求晾在一边');
   });
 });
+
+describe('AI assistant pending-candidate pool injection (P4-S3)', () => {
+  const context: AIAssistantParseContext = {
+    currentDate: '2026-10-12',
+    timezone: 'Asia/Shanghai',
+  };
+
+  const poolRef = {
+    kind: 'tasks' as const,
+    index: 0,
+    payload: { title: '组会', planDate: '2026-05-26', startTime: '09:00', isDailyPlan: false },
+    summary: '新建任务「组会」，planDate=2026-05-26，startTime=09:00',
+    createdAt: '2026-05-24T09:00:00.000Z',
+  };
+
+  it('renders the pending-candidate block and the carry-over instruction when the pool is non-empty', () => {
+    const prompt = buildAIAssistantUserPrompt('改到十点半', context, [], [poolRef]);
+
+    expect(prompt).toContain('上一轮未确认候选');
+    expect(prompt).toContain('新建任务「组会」，planDate=2026-05-26，startTime=09:00');
+    expect(prompt).toContain('未提及的字段沿用候选值，不要置空或重新猜测');
+  });
+
+  it('omits the block and caps entries at 8', () => {
+    const empty = buildAIAssistantUserPrompt('记个任务', context);
+    expect(empty).not.toContain('上一轮未确认候选');
+
+    const refs = Array.from({ length: 10 }, (_, index) => ({
+      ...poolRef,
+      summary: `新建任务「候选${index}」`,
+    }));
+    const capped = buildAIAssistantUserPrompt('记个任务', context, [], refs);
+    // 保留最近 8 条：候选2..候选9 在场，最旧两条（候选0/候选1）被挤出。
+    expect(capped).toContain('候选2');
+    expect(capped).toContain('候选9');
+    expect(capped).not.toContain('候选1；');
+    expect(capped).not.toContain('候选0');
+  });
+});

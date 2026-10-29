@@ -718,7 +718,8 @@ export const parseAIInput = async (
     timeoutMs,
     reasoningEffort: input.reasoningEffort,
     systemPrompt: buildAIAssistantSystemPrompt(),
-    userPrompt: buildAIAssistantUserPrompt(normalizedInput, input.context, input.chatHistory),
+    // P4-S3：上一轮未确认候选随载荷透传（IPC 对象零改动），渲染「未确认候选」块。
+    userPrompt: buildAIAssistantUserPrompt(normalizedInput, input.context, input.chatHistory, input.recentCandidates),
     schemaName: AI_ASSISTANT_PARSE_SCHEMA_NAME,
     schema: AI_ASSISTANT_PARSE_JSON_SCHEMA as unknown as Record<string, unknown>,
   };

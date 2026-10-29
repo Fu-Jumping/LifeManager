@@ -442,6 +442,35 @@ export interface AIAssistantParseContext {
   recentWellnessDigest?: string;
 }
 
+/**
+ * 会话级候选池条目（2026-10-25 立项计划 S1）：上一轮未确认候选的引用——
+ * 原始载荷供本地确定性补全（S4 空字段沿用），summary 供提示词渲染（S3）。
+ * 会话实体上的 lastPendingCandidates 只是恢复快照，内存态池为准。
+ */
+export type AIChatPendingCandidateKind =
+  | 'tasks'
+  | 'taskUpdates'
+  | 'dietCandidates'
+  | 'sleepCandidate'
+  | 'waterCandidate'
+  | 'habitCandidates'
+  | 'habitRecordCandidates'
+  | 'focusCandidates'
+  | 'projectProgressCandidates'
+  | 'weeklyReviewDraft'
+  | 'memoryDrafts';
+
+export interface AIChatPendingCandidateRef {
+  kind: AIChatPendingCandidateKind;
+  /** 候选在本轮载荷内的序号（同轮定位）。 */
+  index: number;
+  /** 原始候选载荷（JSON 兼容，确定性补全消费）。 */
+  payload: unknown;
+  /** 渲染用紧凑摘要（≤200 字）。 */
+  summary: string;
+  createdAt: string;
+}
+
 export interface AIAssistantParseInput {
   providerPreset: AIProviderPreset;
   baseUrl?: string;
@@ -452,6 +481,8 @@ export interface AIAssistantParseInput {
   context: AIAssistantParseContext;
   /** 多轮指代消解（MT02）：近期会话历史，仅用于提示词理解上下文。 */
   chatHistory?: AIFreeformChatHistoryEntry[];
+  /** 会话级候选池（S3）：上一轮未确认候选注入提示词，支撑跨轮字段沿用。 */
+  recentCandidates?: AIChatPendingCandidateRef[];
 }
 
 export interface AIAssistantCoachContext {
@@ -788,6 +819,8 @@ export interface AIChatSession {
   toolState?: AIAssistantDefaultToolState;
   /** 会话级澄清状态留存：capture/动作澄清的 pending→answered 生命周期随会话持久化。 */
   clarifications?: AIClarificationState[];
+  /** 会话级候选池恢复快照（S1）：内存态池为准，旧数据缺省视为空、零迁移。 */
+  lastPendingCandidates?: AIChatPendingCandidateRef[];
   contextClearedAt?: string | null;
   createdAt: string;
   updatedAt: string;

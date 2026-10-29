@@ -2063,3 +2063,126 @@ describe('阶段 1（2026-10-28）：turnSink 回合事务收口（H1）', () =>
     expect(result.proposals).toHaveLength(1);
   });
 });
+
+// P4（会话级候选池）：S3 注入透传 + S4 本地确定性补全。
+describe('阶段2 P4：候选池注入与空字段沿用', () => {
+  const poolRef = {
+    kind: 'tasks' as const,
+    index: 0,
+    payload: { title: '组会', planDate: '2026-05-26', startTime: '09:00', isDailyPlan: false },
+    summary: '新建任务「组会」，planDate=2026-05-26，startTime=09:00',
+    createdAt: AI_CHAT_FIXTURE_NOW,
+  };
+
+  it('capture 把 recentCandidates 透传给 parseInput（S3）', async () => {
+    const harness = createHarness();
+
+    await harness.orchestrator.runAIChatTurn({
+      sessionId: 'session-1',
+      text: '改到十点半',
+      entry: ENTRY,
+      snapshot: harness.snapshot,
+      provider: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-test',
+        enableStreaming: false,
+      },
+      runtimeSettings: RUNTIME_SETTINGS,
+      toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      recentCandidates: [poolRef],
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(harness.parseInput).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recentCandidates: [poolRef],
+      }),
+      undefined,
+    );
+  });
+
+  it('MT08 形状：taskUpdates 只改时间时空 planDate 从池沿用（S4，先偏移后沿用）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => {
+        const base = createParseResult();
+        base.parsed.taskUpdates = [
+          { targetHint: '组会', startTime: '10:30' },
+        ];
+        base.parsed.tasks = [];
+        return base;
+      }),
+    });
+
+    const result = await harness.orchestrator.runAIChatTurn({
+      sessionId: 'session-1',
+      text: '组会改到十点半',
+      entry: ENTRY,
+      snapshot: harness.snapshot,
+      provider: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-test',
+        enableStreaming: false,
+      },
+      runtimeSettings: RUNTIME_SETTINGS,
+      toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      recentCandidates: [poolRef],
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    const candidateBlock = result.assistantMessage.blocks.find(
+      (block) => block.kind === 'candidate-set',
+    );
+    expect(candidateBlock?.kind === 'candidate-set' && candidateBlock.payload.taskUpdates?.[0])
+      .toMatchObject({
+        targetHint: '组会',
+        startTime: '10:30',
+        planDate: '2026-05-26',
+      });
+  });
+
+  it('池为空时候选字段零改动（S4 守护）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => {
+        const base = createParseResult();
+        base.parsed.taskUpdates = [
+          { targetHint: '组会', startTime: '10:30' },
+        ];
+        base.parsed.tasks = [];
+        return base;
+      }),
+    });
+
+    const result = await harness.orchestrator.runAIChatTurn({
+      sessionId: 'session-1',
+      text: '组会改到十点半',
+      entry: ENTRY,
+      snapshot: harness.snapshot,
+      provider: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-test',
+        enableStreaming: false,
+      },
+      runtimeSettings: RUNTIME_SETTINGS,
+      toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    const candidateBlock = result.assistantMessage.blocks.find(
+      (block) => block.kind === 'candidate-set',
+    );
+    expect(candidateBlock?.kind === 'candidate-set' && candidateBlock.payload.taskUpdates?.[0])
+      .toMatchObject({ targetHint: '组会', startTime: '10:30' });
+    expect(
+      candidateBlock?.kind === 'candidate-set' && candidateBlock.payload.taskUpdates?.[0].planDate,
+    ).toBeUndefined();
+  });
+});
