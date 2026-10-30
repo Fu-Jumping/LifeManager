@@ -436,6 +436,15 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - 测试：`turnSink.test.ts` 5 例（即时落库/失败记账/互不干扰/重试清队/去重）、`aiChatOrchestrator.test.ts` 3 例（即时落库/失败不掀翻/不注入行为一致）、`index.test.tsx` 2 例（落库失败不回滚+重试修复、双击确认单次写库）、`aiChatRepository.test.ts` 1 例（appendMessage 幂等）。
 - 已知边界：并发双击防线是页面层在途互斥（单窗口有效）；跨窗口/跨进程的确认竞态收敛属阶段 4 存储下沉单写者范畴；「执行记录彻底丢失后的重复写库」需业务命令幂等键（已按 §4.3.7 定位为服务端命令合同预备形态，随阶段 2 合同设计）。
 
+#### 2.1.29 阶段 2：统一工具合同、任务候选审计化与会话级候选池（2026-10-28，当前生效形态）
+
+结构性重构阶段 2 收口（`docs/plans/2026-10-27-ai-runtime-restructure-plan.md` §8），三笔提交：
+
+- **统一工具合同 defineAIActionTool（M8 收敛）**：`src/shared/ai/defineAIActionTool.ts` 为工具单一事实来源——schema、参数校验、风险缺省、撤销能力（`undo.available`）与覆写形状（`overwriteShape`）一处声明；`actionRegistry` 全部 33 项（27 真实动作 + 6 blocked 占位）经合同工厂定义，死字段 `requiresUndoForAuto` 删除；风险策略覆写形状改合同元数据驱动（course.upsert 唯一 `array-replace`），覆写旗标动态防御保留；`isAIActionToolUndoable` 改读合同。执行器 27 个工具分支机械抽取为具名执行函数 + `TOOL_EXECUTORS` 分派表（if 级联退役），与注册表脚本化对账零差异。工具清单冻结：报告「34 个工具」为口径误记，实际 27+6=33。
+- **任务候选确认审计化（H5 后半）**：候选卡确认（单条+批量）改走「合成提案 → 风险裁决（执行前复验）→ 执行 → 执行记录」完整链路，与动作提案确认同一条写库规则；提案与执行凭据持久化，候选确认同样可撤销（undoPayload create-rollback）；审计保存失败不回滚已发生写入、可见反馈。合成提案透传 `isDailyPlan/color/status`（执行器此前硬编码 isDailyPlan:false 会丢每日计划归属）；H5 前半（34b0532）已落确认后 candidate-set 持久化同步与幂等指纹。
+- **会话级候选池（2026-10-25 立项计划 S1-S5 合流，落点按计划）**：`AIChatPendingCandidateRef`（kind/index/payload/summary/createdAt）；`useAIChatController` 持有内存态池（每轮 capture 候选入池、同类型同摘要去重、保留最近 10 条；清空上下文清池；切会话恢复该会话快照 `lastPendingCandidates`）；parse 注入「上一轮未确认候选」块（≤8 条、每条 ≤200 字）+ 沿用指令；本地确定性补全 `pendingCandidateCarryOver`——taskUpdates/tasks 对池同实体（归一化同名/包含匹配）只补空字段（planDate/startTime/endTime）、绝不覆盖显式值，与相对日期偏移串联（先偏移后沿用）；任务候选/任务改确认成功后从池移除同实体条目；快照随回合落库。MT08/MT12 的跨轮字段沿用从提示词软约束升级为「提示词注入 + 本地确定性补全」双防线。
+- 测试：合同完整性 4 例、执行映射与审计化 2 例、候选池 carry-over 6 例、控制器池 3 例、prompts 注入 2 例、编排器透传/沿用 3 例、parseInput 透传 1 例、页面审计/池生命周期/H5 同步 3 例；阶段门禁全量双套件零回归、lint 零警告、build 通过、`npm run dev` 启动验证通过、候选池小批评评（S6）见实施计划 §13.6。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：

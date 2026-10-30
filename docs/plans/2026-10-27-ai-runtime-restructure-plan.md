@@ -574,9 +574,17 @@ export const defineAIActionTool = <Args>(config) => AIActionToolDefinition<Args>
 - 证据：`artifacts/eval/progress-v3-restructure-r1.json` / `progress-v4-restructure-r1.json`；备份 `artifacts/eval-backup-runtime-restructure-r1/`。
 - 评测期间的教训：`--rerun` 标志必须带值（`--rerun 1`），无值时 getArg 取到 undefined 视为未传。
 
-### 13.4 影子对拍记录（§9 填入）
+### 13.4 阶段 2 候选池小批评评记录（P4-S6，2026-10-28）
 
-待填。
+流程：`backup --tag candpool-s6`（db `2c28c291…`）→ CDP dev 实例 → 小批 → `restore`（md5 三点一致）。
+
+- **MT08/MT12 各 3 跑（cand-s1a/s1b/s1c）：6/6 全 pass，零波动**——跨轮字段沿用（改时间不丢日期）从立项时的「两跑间 planDate 留空/10-13 波动」收敛为 100% 确定，「提示词注入 + 本地确定性补全」双防线生效。
+- 守护组 MT05/MT07/MT10/MT13/MT15/MT16：6/6 pass。
+- v3 回归 MT01-MT04：4/4 pass。
+- 评测脚本改动（留档，符合宪法第 5 条）：多轮循环内联候选池——上一轮任务/任务改候选入池、作为 `recentCandidates` 注入下一轮（与控制器同语义，载荷取 harness 摘要形状）；orchestrator 动态 import 合同未触碰。
+- 证据：`artifacts/eval/progress-cand-s1a|s1b|s1c|cand-s1-guard|cand-s1-v3mt.json`。
+
+**阶段 2 收口结论**：门禁（lint 零警告、renderer 2101/2101、electron 345/345、build、`npm run dev`）全绿 + 候选池 S6 全绿——**阶段 2 完成，阶段 3 准入放行**。
 
 ### 13.5 评测终轮记录（§12 填入）
 
@@ -622,3 +630,28 @@ export const defineAIActionTool = <Args>(config) => AIActionToolDefinition<Args>
 - 阶段 4：`electron/storage/chatCollections.ts`、`electron/db.ts`、`electron/preload.ts`、`src/repositories/aiChatRepository.ts`
 - 阶段 5：`src/pages/AIAssistant/index.tsx`
 - 终验：`docs/ai/MODULES/ai-assistant.md`、`docs/ai/LOCATIONS.md`、`docs/ai/FEATURE_MAP.md`、`docs/ai/TESTING.md`、`docs/ai/GUARDRAILS.md`（如有踩坑回填）
+
+---
+
+## 16. 拍板修订（2026-10-28，主线会话代用户写入；重构会话续接时请收编为本计划正式条款）
+
+**拍板内容**：维持仓库「`docs/*` 默认不入版本控制」（`.gitignore:61`）的既定惯例。本分支此前强制纳入（`git add -f`）的 docs 文档，须在**合并回 main 之前**剥离。
+
+**剥离清单**（以命令动态复核为准，当前共 13 个，均为本分支新增的 `A` 状态文件）：
+
+- `docs/plans/2026-10-25-ai-assistant-session-candidate-state-plan.md`
+- `docs/plans/2026-10-27-ai-runtime-restructure-plan.md`（本文件；剥离后磁盘副本继续留用）
+- `docs/testing/ai-assistant-eval-suite-main-cases.json`
+- `docs/testing/ai-assistant-eval-suite-v2-cases.json` / `v2-results-2026-10-13.md` / `v2.md`
+- `docs/testing/ai-assistant-eval-suite-v3-cases.json` / `v3-results-2026-10-20.md` / `v3.md`
+- `docs/testing/ai-assistant-eval-suite-v4-cases.json` / `v4.md`
+- `docs/testing/renderer-flake-ledger.md`
+
+**执行口径**：
+
+1. 动态复核清单：`git diff --name-status 380a559..HEAD -- docs/ | grep '^A'`，有新增则一并纳入剥离。
+2. 剥离方式：逐个 `git rm --cached <path>`（**保留磁盘副本**，文件转为被 `.gitignore` 覆盖的未跟踪状态），作为终验后的独立一笔 `chore` 提交。
+3. **合并方式必须为压缩合并**（`git merge --squash feat/ai-runtime-restructure` 后单笔提交，或等效 rebase 压缩）：普通合并会把分支中间历史连这些文档的历史版本一并带入 main，仅靠剥离最终状态挡不住。main 侧验收时以「`git log --all -- docs/testing/` 在 main 上无这些路径」为准。
+4. `docs/ai/MODULES/ai-assistant.md`、`docs/ai/TESTING.md` 为既有跟踪文件的修改（`M` 状态），**不在剥离范围**。
+5. 评审报告本体 `docs/plans/2026-10-27-agent-runtime-architecture-review.md` 当前即未入库，维持现状，无需动作。
+6. 本节由主线会话以未提交状态写入，续接会话收编计划文档时随最近一笔 docs 提交一并入库即可。

@@ -245,6 +245,10 @@ const runOne = async (testCase, attempt = 1) => {
     activeDate: ACTIVE_DATE,
     weekRange: { start: '2026-10-12', end: '2026-10-18' },
     chatHistory: testCase.__history ?? [],
+    // P4-S6（2026-10-28 候选池小批）：多轮循环内联候选池——上一轮未确认候选
+    // 作为 recentCandidates 注入下一轮（与控制器 buildPendingCandidateRefs 同语义，
+    // 载荷取自 harness 摘要形状，含 MT08/MT12 判分所需的 title/targetHint/planDate/startTime）。
+    ...(testCase.__recentCandidates?.length ? { recentCandidates: testCase.__recentCandidates } : {}),
   };
   try {
     const raw = await Promise.race([
@@ -270,16 +274,60 @@ const runOne = async (testCase, attempt = 1) => {
 // 多轮用例（含 turns 数组）：按顺序执行每轮 input，chatHistory 累积
 // AIFreeformChatHistoryEntry[]（assistant content 取上一轮回复正文文本）。
 // 每轮结果独立留存于 raw.__turns，判定器按各轮 criteria 综合判定。
+// P4-S6：候选池随轮累积——上一轮 summarize 出的任务/任务改候选入池注入下一轮，
+// 验证 MT08/MT12 的「本地确定性补全 + 提示词注入」双防线。
+const buildPendingRefsFromRaw = (raw) => {
+  const c = firstCandidates(raw);
+  if (!c) return [];
+  const now = new Date().toISOString();
+  const refs = [];
+  for (const [index, t] of (c.tasks ?? []).entries()) {
+    if (!t?.title) continue;
+    refs.push({
+      kind: 'tasks',
+      index,
+      payload: t,
+      createdAt: now,
+      summary: `新建任务「${t.title}」${t.planDate ? `，planDate=${t.planDate}` : ''}${t.time ? `，startTime=${t.time}` : ''}`,
+    });
+  }
+  for (const [index, t] of (c.taskUpdates ?? []).entries()) {
+    const target = t?.targetTitle ?? t?.taskTitle ?? '';
+    if (!target) continue;
+    refs.push({
+      kind: 'taskUpdates',
+      index,
+      payload: t,
+      createdAt: now,
+      summary: `调整「${target}」${t.planDate ? `，planDate=${t.planDate}` : ''}${t.startTime ? `，startTime=${t.startTime}` : ''}${t.status ? `，status=${t.status}` : ''}`,
+    });
+  }
+  return refs;
+};
+const mergePendingRefs = (current, incoming) => {
+  const seen = new Set(current.map((ref) => `${ref.kind}:${ref.summary}`));
+  const merged = [...current];
+  for (const ref of incoming) {
+    const key = `${ref.kind}:${ref.summary}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(ref);
+  }
+  return merged.slice(-10);
+};
+
 const runCase = async (testCase) => {
   const turns = Array.isArray(testCase.turns) ? testCase.turns : null;
   if (!turns) return runOne(testCase);
   const history = [];
+  let pendingCandidates = [];
   const turnResults = [];
   for (const turn of turns) {
-    const raw = await runOne({ ...testCase, input: turn.input, __history: [...history] });
+    const raw = await runOne({ ...testCase, input: turn.input, __history: [...history], __recentCandidates: pendingCandidates });
     turnResults.push(raw);
     history.push({ role: 'user', content: turn.input });
     history.push({ role: 'assistant', content: raw.text ?? '' });
+    pendingCandidates = mergePendingRefs(pendingCandidates, buildPendingRefsFromRaw(raw));
     await new Promise((r) => setTimeout(r, 1500));
   }
   return { __turns: turnResults, ...turnResults[turnResults.length - 1] };
