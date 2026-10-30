@@ -8,6 +8,7 @@ import {
 } from '../shared/ai/recallDateRange';
 import { summarizeSleepTrend } from './wellnessTrends';
 import { getTaskDateRangeViews } from './recurringTaskRangeSummary';
+import { QUERY_EXCLUSION_ADVICE_OR_RECALL_PATTERN } from './aiChat/intentVocabulary';
 
 export interface AIAssistantQueryInput {
   text: string;
@@ -668,7 +669,9 @@ const resolveSleepQualityQuery = (
 // 只读查询解析：写作类意图（记录/删除/替换）由动作提案链路优先处理，
 // 回顾/建议类问题交给 recall / coach 链路。这里只承接“锚定具体日期”的
 // 事实型查询，避免抢走「最近睡眠怎么样，有什么建议」一类问题。
-const ADVICE_OR_RECALL_PATTERN = /建议|怎么办|如何|规划|为什么|拖延|复盘|分析|最近|趋势|上周|以前|之前|历史/u;
+// 阶段 3（R1 跨文件对账）：建议/回顾排除表迁至词表单一拥有者（intentVocabulary），
+// 与编排器建议路由门同处一地、逐词对账（对账表见该模块文件头）——原样迁入零行为变化。
+const ADVICE_OR_RECALL_PATTERN = QUERY_EXCLUSION_ADVICE_OR_RECALL_PATTERN;
 
 // 锚定到过去周的事实查询（「上周三吃了什么」）不是回顾问题，先于排除规则处理；
 // 花销汇总按周区间聚合饮食 cost 字段。两者都必须带明确的周锚点词才生效。

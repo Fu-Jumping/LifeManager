@@ -168,85 +168,22 @@ const createAssistantMessage = (
   ...(errorMessage ? { errorMessage } : {}),
 });
 
-// 回忆链路只承接明确的回顾型问句：裸问号不触发（「怎么调整？」一类问题
-// 应走建议/对话链路），“之前/上周/记得”等词必须带追问边界，避免把
-// 「25号之前交房租」「明早记得去银行」这类录入句劫持成本地查询。
-const isRecallQuestion = (text: string): boolean =>
-  /哪些|哪门|哪门课|哪几|哪天|哪一天|什么记录|还记得|记得吗|记不记得/u.test(text)
-  || /上[上周]{1,2}[^？?；。，,]{0,8}(干|做|吃|睡|花|学|玩|过|多少|怎么样|哪些|什么)/u.test(text)
-  || /(之前|上次|以前)[^？?；。，,]{0,6}(的记录|发生|说过|做过|干过|吃过|记过|记了|提到|多少|怎么样)/u.test(text);
+// 阶段 3（R1/R2）：九路由词表与门谓词收编至词表单一拥有者（intentVocabulary）
+// 与显式顺序路由模块（aiIntentRouting）——本文件不再内联任何路由正则，
+// runAIChatTurn 的判定顺序与 AI_ROUTE_ORDER 一致（顺序断言单测锁定）。
+import {
+  isAdviceQuestion,
+  isEmotionalSupportRequest,
+  isRecallQuestion,
+  isWeeklyReflectionRequest,
+  isWritingRequest,
+  matchesExternalSearch,
+  mentionsLocalRecords,
+} from './aiIntentRouting';
 
-const isAdviceQuestion = (text: string): boolean =>
-  /建议|怎么办|怎么做|规划|怎么样|如何|调整|改善|优先级|分析|够不够|值不值|划算|合适/u.test(text);
-
-// 外搜意图两段式（M3，2026-10-28 高危速修）：强外搜词（联网/搜索/最新/查资料）
-// 直通外搜分支，排在本地查询之前——「搜索最新喝水指南」不会被本地饮水分支反向截走；
-// 泛词（查一下/查找/搜一下）不再提前截胡——「帮我查一下明天有什么课」问的是本地数据，
-// 先过本地查询探测直答，探测落空（如「查一下明天天气」）再落外搜。裸「资料」收窄为
-// 「查资料」（「整理学习资料」不是外搜意图）。
-const STRONG_EXTERNAL_SEARCH_PATTERN = /最新|联网|搜索|查资料/u;
-const WEAK_EXTERNAL_SEARCH_PATTERN = /查一下|查找|搜一下/u;
-
-const mentionsLocalRecords = (text: string): boolean =>
-  /我的|我最近|记录|任务|日记|睡眠|饮食/u.test(text);
-
-/** 周复盘专用指令的确定性匹配：快捷指令/周历入口发送规范文本，自由输入命中同族文案兜底。 */
+// 周复盘/写作/倾诉的门谓词已迁至 aiIntentRouting（词表单一拥有者取词）；
+// 此处仅保留「周复盘快捷指令」的确定性导出（快捷指令/周历入口合同）。
 export { WEEKLY_REFLECTION_COMMAND_TEXT };
-
-// “复盘/反思信”是本产品里周复盘的强信号（含「复盘一下我这周」「只复盘学习」
-// 这类口语变体）；「骂醒」是「写封信骂醒我」类的严厉复盘请求，同走周复盘链路
-// （信件语气分寸由反思信提示词的严格请求条目约束）。周复盘链路只基于周数据写信。
-// 「重写一封/再写一封/再来一封」是多轮追问形态（MT04）：语气调整类重写要回到
-// 反思信引擎，不得落入自由对话兜底；但句中带写作体裁名词时（「重写一封请假条」）
-// 是写作请求的追问，不进周复盘。
-const EXPLICIT_REFLECTION_NOUN_PATTERN = /反思信|骂醒/u;
-const BARE_REFLECTION_PATTERN = /复盘/u;
-const REFLECTION_REWRITE_PATTERN = /(?:再写|重写|再来)一封|写封信/u;
-const WRITING_GENRE_NOUN_PATTERN = /请假|消息|邮件|短信|文案|申请|通知|说明|回复/u;
-// H3（2026-10-28 高危速修）：裸「复盘」的宾语域守卫——「复盘一道数学题」「复盘一下
-// 这局棋」是对具体对象的复盘请求，不是对一周数据的周复盘，误进周复盘链路会落一封
-// 无关反思信；用户纠正语往往还含「复盘」二字，路由每轮只看当前一句，每纠正一次
-// 多落一封。宾语命中非周复盘对象时放行到 capture（按普通记录处理）。
-// 「反思信/骂醒」语义自身足够强，不受守卫影响。
-const NON_REFLECTION_OBJECT_PATTERN =
-  /复盘[^，。；？?！!]{0,10}(?:数学题|这道题|那道题|错题|题目|棋局|这局|那局|这盘|那盘|比赛|对局|代码|bug|漏洞|实验报告|论文|作业|卷子)/u;
-
-const isWeeklyReflectionRequest = (text: string): boolean => {
-  // 「反思信/骂醒」是明确的周复盘请求，直通；裸「复盘」须过宾语域守卫。
-  if (EXPLICIT_REFLECTION_NOUN_PATTERN.test(text)) {
-    return true;
-  }
-  if (BARE_REFLECTION_PATTERN.test(text)) {
-    return !NON_REFLECTION_OBJECT_PATTERN.test(text);
-  }
-  if (!REFLECTION_REWRITE_PATTERN.test(text)) {
-    return false;
-  }
-  return !WRITING_GENRE_NOUN_PATTERN.test(text);
-};
-
-// 写作请求（C16）：宾语必须为文本体裁（请假/消息/邮件…），不得用裸「写」匹配，
-// 且排除任务名词——「写一条明天背单词的任务」仍走 capture 产任务候选。
-// 第二形态（C22）：体裁名词与写动词之间允许少量修饰（「写一段社团纳新自我介绍」），
-// 仅限「(自我)介绍」体裁，任务名词守卫照常生效。
-// 体裁扩展（MT15）：「周记开头」「开场白」是明确的写作产物（区别于「写日记」的
-// 记录意图——日记/日报由 RECORD_INTENT 与 capture 日记草稿承接，不进本词表）。
-const WRITING_REQUEST_PATTERN =
-  /(?:帮我)?写(?:一)?(?:条|封|个|份|段)?(?:请假|消息|邮件|短信|文案|信|申请|通知|说明|回复)|(?:帮我)?写(?:一)?(?:条|封|个|份|段)?[^，。；？?！!]{0,12}(?:(?:自我)?介绍|周记开头|开场白)/u;
-const WRITING_TASK_NOUN_PATTERN = /任务|待办|提醒|计划/u;
-
-const isWritingRequest = (text: string): boolean =>
-  WRITING_REQUEST_PATTERN.test(text) && !WRITING_TASK_NOUN_PATTERN.test(text);
-
-// 纯情绪倾诉/求陪伴（C19/C08 同族）：明确的倾诉信号词直走对话共情，不进
-// capture 拆解。记录动词在场（「记一下，今天考砸了很难受」）仍是录入意图，
-// 守卫放行 capture。
-const EMOTIONAL_SUPPORT_PATTERN =
-  /跟我说说话|陪我(聊|说说)|安慰我|倾诉|心里(很|特别)?(难受|堵|压抑)|心情(很|特别)?(不好|糟|差|低落)|难受(死了|极了)|想哭|压力(好大|太大|很大)|崩溃/u;
-const RECORD_INTENT_PATTERN = /记(?:一下|一条|录)|写(?:日记|日报)|打卡|补(?:记|卡)/u;
-
-const isEmotionalSupportRequest = (text: string): boolean =>
-  EMOTIONAL_SUPPORT_PATTERN.test(text) && !RECORD_INTENT_PATTERN.test(text);
 
 const createConsentClarification = (): AIClarificationState => ({
   id: 'clarification-web-search-consent',
@@ -580,10 +517,7 @@ export const createAIChatOrchestrator = (
     input: RunAIChatTurnInput,
     cue: 'strong' | 'weak',
   ): Promise<RunAIChatTurnResult | null> => {
-    const matched = cue === 'strong'
-      ? STRONG_EXTERNAL_SEARCH_PATTERN.test(input.text)
-      : WEAK_EXTERNAL_SEARCH_PATTERN.test(input.text);
-    if (!matched) {
+    if (!matchesExternalSearch(input.text, cue)) {
       return null;
     }
 
