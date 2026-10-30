@@ -85,6 +85,8 @@ export interface RunAIChatTurnResult {
   clarifications: AIClarificationState[];
   /** 周复盘分支产物：信件落库输入（持久化由页面完成后继续）。 */
   reflectionLetter?: SaveReflectionLetterInput;
+  /** 阶段 3（R3）：本轮命中的路由 id（M5 多轮视野输入侧，additive 字段）。 */
+  routeId?: AIRouteId;
 }
 
 export interface AIWebSearchResult {
@@ -180,6 +182,7 @@ import {
   matchesExternalSearch,
   mentionsLocalRecords,
 } from './aiIntentRouting';
+import type { AIRouteId } from './aiIntentRouting';
 
 // 周复盘/写作/倾诉的门谓词已迁至 aiIntentRouting（词表单一拥有者取词）；
 // 此处仅保留「周复盘快捷指令」的确定性导出（快捷指令/周历入口合同）。
@@ -440,6 +443,13 @@ export const createAIChatOrchestrator = (
     executions: extras.executions ?? [],
     clarifications: extras.clarifications ?? [],
     ...(extras.reflectionLetter ? { reflectionLetter: extras.reflectionLetter } : {}),
+  });
+
+  /** 阶段 3（R3）：回合路由归属标注——additive 字段，消费方（页面构造下一轮
+   * turnContext 的 lastIntent）缺席时零影响。 */
+  const withRoute = (routeId: AIRouteId, result: RunAIChatTurnResult): RunAIChatTurnResult => ({
+    ...result,
+    routeId,
   });
 
   /** 阶段 1：提案产生即经 turnSink 落库（best-effort，失败由 sink 记账；
@@ -1215,25 +1225,25 @@ export const createAIChatOrchestrator = (
 
     try {
       if (isWeeklyReflectionRequest(input.text)) {
-        return await handleWeeklyReflection(input);
+        return withRoute('weekly-reflection', await handleWeeklyReflection(input));
       }
 
       // 强外搜词在场时直通外搜（本地探测被跳过——「搜索最新喝水指南」不能被
       // 本地饮水分支截走）；泛词（查一下/查找）改到本地查询探测之后再判（M3）。
       const strongExternalResult = await handleExternalSearch(input, 'strong');
       if (strongExternalResult) {
-        return strongExternalResult;
+        return withRoute('external-search-strong', strongExternalResult);
       }
 
       const actionResult = await handleActionProposals(input);
       if (actionResult) {
-        return actionResult;
+        return withRoute('action-proposals', actionResult);
       }
 
       // 写作分支（C16）：在动作意图之后、本地查询之前判定，取消/删除类动作仍优先；
       // 只给文本、不产候选，不再落入 capture 拆任务。
       if (isWritingRequest(input.text)) {
-        return await handleWritingRequest(input);
+        return withRoute('writing', await handleWritingRequest(input));
       }
 
       const queryResult = resolveQuery({
@@ -1242,35 +1252,35 @@ export const createAIChatOrchestrator = (
         activeDate: input.activeDate,
       });
       if (queryResult) {
-        return complete(input, [
+        return withRoute('local-query', complete(input, [
           {
             kind: 'text',
             text: queryResult.answer,
           },
-        ]);
+        ]));
       }
 
       // 泛外搜词（查一下/查找）在本地查询探测落空后再判（M3）：「查一下明天天气」
       // 类外搜意图照旧走外搜，「查一下明天有什么课」已被上面的本地查询直答。
       const weakExternalResult = await handleExternalSearch(input, 'weak');
       if (weakExternalResult) {
-        return weakExternalResult;
+        return withRoute('external-search-weak', weakExternalResult);
       }
 
       // 情绪倾诉（C19）：在建议/回忆/录入之前承接纯倾诉请求。
       if (isEmotionalSupportRequest(input.text)) {
-        return await handleEmotionalSupport(input);
+        return withRoute('emotional-support', await handleEmotionalSupport(input));
       }
 
       if (isAdviceQuestion(input.text)) {
-        return await handleAdvice(input);
+        return withRoute('advice', await handleAdvice(input));
       }
 
       if (isRecallQuestion(input.text)) {
-        return handleRecall(input);
+        return withRoute('recall', handleRecall(input));
       }
 
-      return await handleCapture(input);
+      return withRoute('capture', await handleCapture(input));
     } catch (error) {
       return createFailureResult(input, createId, error);
     }

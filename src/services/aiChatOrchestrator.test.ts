@@ -2186,3 +2186,24 @@ describe('阶段2 P4：候选池注入与空字段沿用', () => {
     ).toBeUndefined();
   });
 });
+
+// 阶段 3 R3：回合路由归属标注（additive）。
+describe('阶段3 R3：runAIChatTurn 返回 routeId', () => {
+  it.each([
+    ['生成本周反思信', 'weekly-reflection'],
+    ['搜索最新喝水指南', 'external-search-strong'],
+    ['那明天我该专注多久合适？', 'advice'],
+    ['上上周我干了啥', 'recall'],
+    ['最近压力好大', 'emotional-support'],
+  ])('「%s」命中路由 %s 并随结果返回', async (text, expectedRouteId) => {
+    const harness = createHarness();
+    const result = await runTurn(harness, text);
+    expect(result.routeId).toBe(expectedRouteId);
+  });
+
+  it('不命中任何专用分支时归属 capture 兜底', async () => {
+    const harness = createHarness();
+    const result = await runTurn(harness, '帮我记录一个任务，明天上午十点开会');
+    expect(result.routeId).toBe('capture');
+  });
+});
