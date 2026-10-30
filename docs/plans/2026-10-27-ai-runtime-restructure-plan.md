@@ -574,7 +574,16 @@ export const defineAIActionTool = <Args>(config) => AIActionToolDefinition<Args>
 - 证据：`artifacts/eval/progress-v3-restructure-r1.json` / `progress-v4-restructure-r1.json`；备份 `artifacts/eval-backup-runtime-restructure-r1/`。
 - 评测期间的教训：`--rerun` 标志必须带值（`--rerun 1`），无值时 getArg 取到 undefined 视为未传。
 
-### 13.4 阶段 2 候选池小批评评记录（P4-S6，2026-10-28）
+### 13.4 影子对拍记录（阶段 3 R4，2026-10-28）
+
+说明：本阶段的 R1/R2 采用「原样迁入」而非双实现并行——门谓词与词表是旧 if 链的逐字搬家，不存在第二套路由心智需要对拍；影子两轮因此按「迁移前后行为一致性」执行：
+
+- **第一轮（单测全量）**：`test:renderer` 2113 例，2112 通过 + 1 失败（Calendar.weeklyReviewEntry 懒模态框冷转换超时——二分定位阶段 2 收口树同样失败、预热验证同跑 8/8 全过，定性在案 lazy 家族非回归，台账入账）。**迁移零行为漂移确认**。
+- **第二轮（真实链路全卷）**：`backup --tag routing-shadow-r2` → CDP 实例 → v3 49 条（47 pass + 2 pending：Q22 天数人工核对/W13 拒绝形态，均为已知 pending 家族，**零 fail**）+ v4 13 条（MT15 首跑 fail 为模型生成波动——开头缺校园语境词，复跑 pass，最终 **13/13 零 fail**）→ `restore` md5 三点一致。
+- **R5 收编确认**：编排器已无任何内联路由正则（R1/R2 迁入 aiIntentRouting + intentVocabulary）；`aiAssistantQuery` 排除表改引词表拥有者；体裁词两抄删除；默认实现即新模块，「旧链」因原样迁入而不存在独立副本、无需删除。
+- **阶段 3 收口结论**：影子两轮全绿 + 门禁（lint 零警告、renderer 2113 例零回归、electron 345/345、build、`npm run dev`）——**阶段 3 完成，阶段 4 准入放行**。
+
+### 13.4a 阶段 2 候选池小批评评记录（P4-S6，2026-10-28）
 
 流程：`backup --tag candpool-s6`（db `2c28c291…`）→ CDP dev 实例 → 小批 → `restore`（md5 三点一致）。
 

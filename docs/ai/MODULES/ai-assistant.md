@@ -445,6 +445,16 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - **会话级候选池（2026-10-25 立项计划 S1-S5 合流，落点按计划）**：`AIChatPendingCandidateRef`（kind/index/payload/summary/createdAt）；`useAIChatController` 持有内存态池（每轮 capture 候选入池、同类型同摘要去重、保留最近 10 条；清空上下文清池；切会话恢复该会话快照 `lastPendingCandidates`）；parse 注入「上一轮未确认候选」块（≤8 条、每条 ≤200 字）+ 沿用指令；本地确定性补全 `pendingCandidateCarryOver`——taskUpdates/tasks 对池同实体（归一化同名/包含匹配）只补空字段（planDate/startTime/endTime）、绝不覆盖显式值，与相对日期偏移串联（先偏移后沿用）；任务候选/任务改确认成功后从池移除同实体条目；快照随回合落库。MT08/MT12 的跨轮字段沿用从提示词软约束升级为「提示词注入 + 本地确定性补全」双防线。
 - 测试：合同完整性 4 例、执行映射与审计化 2 例、候选池 carry-over 6 例、控制器池 3 例、prompts 注入 2 例、编排器透传/沿用 3 例、parseInput 透传 1 例、页面审计/池生命周期/H5 同步 3 例；阶段门禁全量双套件零回归、lint 零警告、build 通过、`npm run dev` 启动验证通过、候选池小批评评（S6）见实施计划 §13.6。
 
+#### 2.1.30 阶段 3：意图词表单一拥有者、显式路由顺序与会话运行时接口（2026-10-28，当前生效形态）
+
+结构性重构阶段 3 收口（`docs/plans/2026-10-27-ai-runtime-restructure-plan.md` §9），两笔提交 + 影子对拍两轮全绿：
+
+- **词表单一拥有者（M6 收敛）**：`src/services/aiChat/intentVocabulary.ts` 是全部路由词表唯一事实来源——编排器九路由判定正则原样迁入 + 本地查询建议/回顾排除表自 `aiAssistantQuery` 原样迁入（`QUERY_EXCLUSION_ADVICE_OR_RECALL_PATTERN`）；跨文件逐词对账表写入模块文件头（建议门独有 8 词 / 排除侧独有 9 词 / 共有 5 词，逐词判定：两表角色不同不合并，合并会使评测调优过的直答行为整体漂移；后续加词必须登记归属）。体裁词两抄删除（写作体裁名词表为 MT04 守卫与写作请求共享，同源一致性单测锁定）。
+- **显式路由顺序（M6）**：`src/services/aiIntentRouting.ts` 的 `AI_ROUTE_ORDER` 显式声明十路由判定顺序（周复盘 → 强外搜 → 动作提案 → 写作 → 本地查询 → 泛外搜 → 倾诉 → 建议 → 回忆 → capture 兜底），顺序断言单测锁定（M3 两段式位置/C19 前置/capture 兜底）——路由优先级不再是 1320 行文件里 if 的排列顺序。门谓词（H3 宾语守卫、MT04 追问、写作 C16 守卫、倾诉 C19 守卫等）全部从词表取词，编排器删除全部内联路由正则。
+- **会话运行时接口（R3）**：`src/services/aiChat/turnContext.ts` 定义可序列化 `AITurnContext`（lastIntent/contextClearedAt/recentCandidates/pendingClarificationCount，JSON round-trip 锁定）+ `deriveTurnContext` 纯函数构造器——保住编排层未来迁主进程/服务端只换宿主的选项；`runAIChatTurn` 结果新增 additive 字段 `routeId`（十路由归属随回合返回），M5 多轮视野的输入侧轨道就绪，消费点逐个点亮、不带脑切换。
+- **影子对拍两轮全绿（R4）**：第一轮全量单测 2113 例零回归（1 例懒模态框冷转换超时，二分+预热定性非回归）；第二轮真实链路 v3 49 条零 fail（2 pending 已知家族）+ v4 13/13（MT15 首跑模型波动复跑过）。R1/R2 为原样迁入（无第二套实现），影子语义为「迁移前后行为一致性」。R5 收编确认：编排器无内联路由正则、查询排除表改引拥有者、默认实现即新模块。
+- 测试：路由顺序断言与门谓词回归 4 例、词表同源/跨文件对账锁定 2 例、turnContext 构造与序列化 2 例、routeId 归属 6 例；定向 146+110 全绿；阶段门禁（lint 零警告/renderer 2113 零回归/electron 345/345/build/dev）全过。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
