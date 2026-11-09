@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-10-17（流式渲染强化与输入框上方提问卡片：分块增量解析、代码块高亮、mermaid、澄清 dock）
+最后更新时间：2026-11-10（日期机制全面优化：词法单一拥有者、两侧补词、改期统一、过去日期防线、逾期感知、跨天对话与日期基准统一）
 
 ## 1. 模块边界
 
@@ -455,6 +455,22 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - **影子对拍两轮全绿（R4）**：第一轮全量单测 2113 例零回归（1 例懒模态框冷转换超时，二分+预热定性非回归）；第二轮真实链路 v3 49 条零 fail（2 pending 已知家族）+ v4 13/13（MT15 首跑模型波动复跑过）。R1/R2 为原样迁入（无第二套实现），影子语义为「迁移前后行为一致性」。R5 收编确认：编排器无内联路由正则、查询排除表改引拥有者、默认实现即新模块。
 - 测试：路由顺序断言与门谓词回归 4 例、词表同源/跨文件对账锁定 2 例、turnContext 构造与序列化 2 例、routeId 归属 6 例；定向 146+110 全绿；阶段门禁（lint 零警告/renderer 2113 零回归/electron 345/345/build/dev）全过。
 
+#### 2.1.31 日期机制全面优化：词法单一拥有者、两侧补词、过去日期防线、逾期感知与跨天对话（2026-11-10，当前生效形态）
+
+实施计划 `docs/plans/2026-11-09-ai-assistant-date-mechanism-optimization-plan.md`（按先例留磁盘不入库）。原计划四个实现切片因 prompts/orchestrator/query 三文件跨包共享合并为一笔 feat 提交（提交频次 Gate：完整可验证功能阶段）。
+
+- **日期词法单一拥有者（G2，M6 词表收编先例）**：新建 `src/shared/ai/datePhraseLexicon.ts`——原样迁入 taskDateResolution 的词表/收集器/基元（`parseDateKey` / `addDays` / `getWeekdayNumber` / `getUtcWeekday` / `parseChineseNumber` / `collectDatePhraseMatches` / `resolveFirstDatePhrase`，导出名对应旧 `collectRelativeDateMatches` / `resolveFromText`），`taskDateResolution.ts` 改为消费方（全部既有导出签名零变化，`parseChineseNumber` re-export 维持导入路径）；模块尾注释登记三处消费面对账口径（capture 词表 / 查询词表 / 改期词表）。**迁移等价性由 `taskDateResolution.test.ts` 零改全绿承担**（实施中曾漏迁「下周X」词类导致 R14 回归，即由该测试当场拦截——测试先行价值实证）。
+- **两侧词表补齐（G1）**：录入侧新增词类 上上周X → 上周X → 这周X|本周X（自然周周一起算，插入「下周X」之后、「N天后」之前）与 上上周末 → 上周末（先于「下周末/周末」），补记场景（「补记上周三的午餐」）与「这周三」按自然周锚定；查询侧 `resolveQueryDate` 新增 `resolveRelativeOffsetDate`（前天/昨天|昨晚|昨夜/今天/明天|明日/后天/大后天/N天后，「大后天」先于「后天」）、裸 D号 就近取日（当月/前月/次月合法者，平距取过去）、上上周末/上周末 过去周周六，周锚定问法补 本周X；任务查询分支扩 前天/后天/大后天/N天后，睡眠/饮食分支补 前天。`ANCHORED_PAST_WEEK_DIET_PATTERN` 补 `上上?周末`（「上周末」含排除词「上周」字面量，必须先于排除规则命中）。
+- **改期词表统一（G3）**：`extractPlanDateChange` 日期捕获词族扩至完整词表（12月31日/3天后/元旦/上周三/周末等此前解析不出）；`resolveDateWord` 非平凡词委托 `resolveFirstDatePhrase`，裸「下周/下下周」（该周周一）保留本地解析；行为差异：`\d{2}-\d{2}` 短横日期由补当年年份改为未来就近（与录入侧同源，改期语义指向下一次）。
+- **过去日期防线（G4，A08 硬化）**：`decideAIActionExecutionMode` options 增可选 `activeDate`——`task.updateFields` 的 `changes.planDate` 指向过去 → confirm「目标日期在过去，需要用户确认」，缺省时规则跳过（向后兼容）；`finalizeProposal` options 透传，词面/相对改期（`buildTaskPlanDateProposal`）与候选升级（`buildTaskUpdateProposalFromCandidate` 增 `activeDate` 入参）两个构建点携带锚点。capture 新建任务日期在过去 → 警告块提示（补记合法，不阻断确认），`buildPastDateTaskWarnings` 在编排器候选卡前注入。
+- **逾期感知（G5）**：查询侧新增逾期清单分支（`OVERDUE_TASK_PATTERN` 逾期/超期/过期/拖着/拖了 × 任务类词共现 + 建议语守卫，先于问句门与排除规则），`resolveOverdueQuery` 列出未完成单次任务（按原计划日期升序，周期任务不展开并注明口径），空态如实；改期提案目标任务已过期时摘要追加「（该任务原计划 X 已过期）」。
+- **跨天对话（G6/G7/G8）**：①AI 页日期锚点改 state——无入口日期时 60s 定时 + `visibilitychange` 双触发自动翻日（日期胶囊/周区间/会话落库随之），带入口日期冻结（评测锚点合同不变）；②会话隔天提示——`AIAssistantParseContext.sessionLastActiveDate` + `AIFreeformChatHistoryEntry.createdAt`（optional 向后兼容），页面每回合落库更新会话 `activeDate` 为「上次活跃日期」并随输入透传，提示词渲染「会话上次活跃: X（间隔 N 天）」行、历史条目 `[YYYY-MM-DD]` 前缀与隔天重解释指令（相对词以当前锚点为准、前文对象沿用绝对日期）；同日/缺省不渲染（评测零变化）；③候选池单候选日期沿用——sleep/water 的空 `date` 在用户文本命中指代词（那个|之前|上一?(条|个|次)|刚才说的，「刚才/刚刚」指向现实事件刻意不入表）时沿用池条目日期，显式日期绝不覆盖；饮食多候选明确不做（实体名重复率高，误沿用风险大于收益）。
+- **日期基准统一（G9）**：`dateFormatting.ts` 新增 `formatIsoDateLocal`（本地时区 ISO，与用户 dateFormat 设置无关）；`App.tsx` `formatCurrentDate` 由 UTC 切片改本地时区（修东八区午夜 0–8 点错日）；`wellnessTrends` 两个默认兜底改 `formatIsoDateLocal`（原 UTC 切片同病）；编排器 `recentWellnessDigest` 兜底日期由 `getNowIso()`（UTC）改锚点 `activeDate`。
+- 明确不做（计划 §2 记录）：turnContext.lastIntent/routeId 消费点亮（M5 轨道正交）、解析侧 M月D日 改过去就近（R16 判分器锁定，须先重新拍板）、饮食候选池日期沿用、freeform 通道日期注入。
+- 测试：`datePhraseLexicon.test.ts` 新建 12 例（迁移等价锁定 + 新词 + offset 直查）+ `taskDateResolution.test.ts` 零改全绿 + `aiAssistantQuery.test.ts` 补 9 例（前天/后天/N天后/D号 双向/上周末/前天睡眠 + 逾期 3 例）+ `aiActionRiskPolicy.test.ts` 补 4 例（过去 confirm/未来 auto/缺省跳过/形状异常）+ `aiActionProposalBuilder.test.ts` 补 5 例（词族/过去 confirm/逾期摘要/候选升级锚点）+ `aiChatOrchestrator.test.ts` 补 3 例（警告块两态 + sessionLastActiveDate 透传）+ `pendingCandidateCarryOver.test.ts` 补 3 例 + `prompts.system.test.ts` 补 4 例 + `wellnessTrends.test.ts` 补 1 例 + `index.test.tsx` 补 2 例（无入口跨天翻日/入口冻结，fake timers）并适配 1 例（自由对话历史带 createdAt）。
+- 验证：lint 零警告；`test:renderer` 2158/2158 全绿（首轮两次单失败按台账复跑定性环境波动）；`test:electron` 345/345；`tsc -b` + vite build 三阶段（renderer/main/preload）通过；electron-builder 打包步骤被 `release/2.3.0/win-unpacked/resources/app.asar`（10-30 遗留产物）的进程锁阻断（三轮重试 + 无相关进程 + 删除受阻，定性环境锁非代码问题），打包待锁释放后复跑确认。
+- 真实链路评测定向复跑（v3 日期组 + v4 MT05-08/MT12）为待拍板项，见计划 §7。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
@@ -614,14 +630,11 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 
 ### 3.3 相对日期到绝对日期
 
-`src/shared/ai/taskDateResolution.ts` 负责：
+日期词法的唯一事实来源是 `src/shared/ai/datePhraseLexicon.ts`（2.1.31，M6 词表收编先例；新增词面必须在此登记并对账三处消费面），`src/shared/ai/taskDateResolution.ts` 负责把它应用到候选：
 
-- 今天/明天/后天/大后天
-- `N天后`
-- `下周X` / `下下周X`
-- `M月D日` / `M-D` / `D号`
-
-并把任务候选、任务更新候选、sleep/diet/focus/habit/water 的日期字段做一致化。
+- 词表（capture 策略：未来就近）：今天/明天/后天/大后天/前天/昨天|昨晚/`N天后`、下周X/下下周X/上周X/上上周X/这周X|本周X、周末/下周末/上周末/上上周末、裸周X、`M月D日|号` / `M-D` / `D号`、节令词 元旦/跨年
+- 候选应用面：任务候选（就近锚定 R35/自我更正 R38）、任务更新候选，以及 sleep/diet/focus/habit/water 的日期字段一致化
+- 查询侧（`aiAssistantQuery.resolveQueryDate`）与改期侧（`extractPlanDateChange` → `resolveDateWord`）消费同一词法，各自保留锚定策略（query 就近年份、裸下周=该周周一保留本地解析）
 
 ### 3.4 候选确认与自动动作
 
@@ -719,7 +732,8 @@ DailySummary / 健康记录类输入在提示词中也有额外拆分约束：
 
 `resolveAIAssistantQuery`（`src/services/aiAssistantQuery.ts`）承接「锚定具体日期」的事实型查询，路由顺序为：锚定过去周饮食 → 花销 → 课表（先于建议/回顾排除）→ 习惯打卡回看（先于建议/回顾排除）→ 建议与回顾排除（命中即 return null 交给 advice / recall 链路）→ 本周饮食区间 → 任务 → 睡眠质量 → 一般睡眠 → 专注 → 一般饮食 → 饮水。主题联合为 `tasks / sleep / diet / water / spend / focus / course / habit`：
 
-- 日期锚定（`resolveQueryDate`）支持 上上周X/上周X/下下周X/下周X/这周X（按自然周周一偏移）、昨天/明天、显式 `YYYY-MM-DD`/`MM-DD`、裸 `周X`（自锚点日起最近一次该星期几、含当天）；无日期短语默认当天。
+- 日期锚定（`resolveQueryDate`）支持 上上周X/上周X/下下周X/下周X/这周X|本周X（按自然周周一偏移）、相对偏移词（前天/昨天/昨晚/昨夜/今天/明天|明日/后天/大后天/N天后，经词法拥有者 `resolveRelativeOffsetDate`）、显式 `YYYY-MM-DD`/`MM-DD`、`M月D日|号` 与裸 `D号`（就近取日，平距取过去）、上周末/上上周末（过去周周六）、裸 `周X`（自锚点日起最近一次该星期几、含当天）；无日期短语默认当天。
+- 逾期任务清单（`resolveOverdueQuery`，2.1.31）：逾期/超期/过期/拖着/拖了 × 任务类词共现直答未完成单次任务（按原计划日期升序）；「拖了怎么办」类建议问句让给 coach；先于问句门与建议/回顾排除。
 - 任务查询经 `getTaskDateRangeViews` 取当天视图：单次任务按 startDate/planDate 命中，周期任务按 recurringRule 展开为当天 occurrence（含状态覆写）——「今天有什么任务」对周期任务不再误答「没有任务」（2026-10-17 第二轮）。
 - 课表按「星期规则 + 学期周次（startWeek/endWeek/weekType）+ 该日 courseExceptions」输出当日课程；「下周五有什么课？」必须按解析出的日期作答。
 - 习惯打卡回看（`resolveHabitQuery`，2026-10-17 第二轮）：「背单词习惯上次打卡是什么时候」「这周打卡了几天」类问法答最近一次打卡日期、区间打卡天数与缺失日；`HABIT_RECALL_PATTERN` 置于建议/回顾排除之前但受 `isQuestionish` 门约束，「帮我打卡」类录入仍走动作/候选链路。
@@ -740,10 +754,13 @@ DailySummary / 健康记录类输入在提示词中也有额外拆分约束：
 
 ### 4.2 调整时间解析规则
 
-先看：
+先看（词法唯一事实来源 + 各消费面；新增词面须在拥有者登记并对账）：
 
-- `src/shared/ai/taskDateResolution.ts`
+- `src/shared/ai/datePhraseLexicon.ts`（词法单一拥有者，2.1.31）
+- `src/shared/ai/datePhraseLexicon.test.ts`
+- `src/shared/ai/taskDateResolution.ts`（capture 候选应用面）
 - `src/shared/ai/taskDateResolution.test.ts`
+- `src/services/aiAssistantQuery.ts`（查询锚定，2.1.31 补词与逾期分支）
 - `electron/ai/parseInput.test.ts`
 
 ### 4.3 调整提示词策略
@@ -891,4 +908,12 @@ UI 实现注意：
 - `RECALL_DATED_SOURCE_TYPES`
 - `habit-record:`
 - `已于` `到期`
+- `datePhraseLexicon`
+- `resolveRelativeOffsetDate`
+- `resolveFirstDatePhrase`
+- `resolveOverdueQuery`
+- `sessionLastActiveDate`
+- `formatIsoDateLocal`
+- `buildPastDateTaskWarnings`
+- `目标日期在过去`
 - `WELLNESS_TREND_QUERY_HINTS`
