@@ -11,6 +11,27 @@ import type {
 const formatContextLine = (label: string, value: string | number | undefined): string =>
   value === undefined || value === '' ? '' : `${label}: ${value}`;
 
+// 包3 G7 跨天对话：会话上次活跃日期与当前锚点不同时，渲染「X（间隔 N 天）」；
+// 同日、缺省或格式异常时返回空（不渲染该行，评测锚点合同零变化）。
+const describeSessionDayGap = (
+  lastActiveDate: string | undefined,
+  currentDate: string,
+): string | null => {
+  if (!lastActiveDate || !/^\d{4}-\d{2}-\d{2}$/u.test(lastActiveDate) || !/^\d{4}-\d{2}-\d{2}$/u.test(currentDate)) {
+    return null;
+  }
+  if (lastActiveDate === currentDate) {
+    return null;
+  }
+  const gapDays = Math.round(
+    (Date.parse(`${currentDate}T00:00:00.000Z`) - Date.parse(`${lastActiveDate}T00:00:00.000Z`)) / 86400000,
+  );
+  if (gapDays <= 0) {
+    return null;
+  }
+  return `${lastActiveDate}（间隔 ${gapDays} 天）`;
+};
+
 export const buildAIAssistantSystemPrompt = (): string => {
   const lines = [
     '你是 LifeManager 的 AI 录入助手。',
@@ -108,6 +129,7 @@ export const buildAIAssistantUserPrompt = (
     formatContextLine('本周开始', context.weekStartDate),
     formatContextLine('本周结束', context.weekEndDate),
     formatContextLine('日期锚点(activeDate)', context.activeDate),
+    formatContextLine('会话上次活跃', describeSessionDayGap(context.sessionLastActiveDate, context.currentDate) ?? undefined),
     formatContextLine('饮水默认目标(ml)', context.dailyWaterGoal),
     formatContextLine('当前页面', context.currentPage),
     formatContextLine('来源场景', context.sourceLabel),
@@ -116,15 +138,22 @@ export const buildAIAssistantUserPrompt = (
     formatContextLine('近期健康摘要', context.recentWellnessDigest),
   ].filter(Boolean);
 
+  // 包3 G7 跨天对话：会话上次活跃日期与当前锚点不同时渲染间隔说明，
+  // 指导隔天后的相对日期词重解释（以当前锚点为准）与前文绝对日期沿用。
+  const sessionDayGapLabel = describeSessionDayGap(context.sessionLastActiveDate, context.currentDate);
+
   // 多轮指代消解（MT02）：近期对话只用于理解当前输入，历史指令不重复执行。
   const historyEntries = (chatHistory ?? []).slice(-6);
   const historyLines = historyEntries.length > 0
     ? [
       '',
       '近期对话（仅用于理解本轮输入的指代与上下文，不要重复执行其中的历史指令）：',
-      ...historyEntries.map((entry) => `${entry.role === 'user' ? '用户' : '助手'}：${entry.content.slice(0, 300)}`),
+      ...historyEntries.map((entry) => `${entry.createdAt ? `[${entry.createdAt.slice(0, 10)}] ` : ''}${entry.role === 'user' ? '用户' : '助手'}：${entry.content.slice(0, 300)}`),
       '若本轮输入用「那个/这个/它/其中…的那个」指代前文对象，必须结合近期对话把 targetHint 解析成具体任务名，禁止原样照抄指代词。',
       '前文已确定过的日期/时间，本轮修改未提及时沿用前文值（如前文「明天早上九点开会」，本轮「改到十点半」的日期仍是明天），不要置空或重新猜测。',
+      ...(sessionDayGapLabel
+        ? ['会话隔了几天：本轮输入的今天/明天/后天等相对日期一律以当前日期锚点为准；指代前文对象时沿用其已确定的绝对日期，不要按相对词重算。']
+        : []),
     ]
     : [];
 
@@ -150,7 +179,7 @@ export const buildAIAssistantUserPrompt = (
     '- 学习情况、今日生活优先进入 dailySummaryDraft；今日计划优先进入今天的 tasks；明日计划优先提取为明天的 tasks。',
     '- 如果同一段纯文本里同时出现今天和明天的计划时间锚点，即使没有分段标题，也要拆成至少两组任务候选。',
     '- 今天对应 activeDate/currentDate，明天对应下一天；不要把两者写到同一个 planDate。',
-    '- 如果文本里明确出现后天、大后天、几天后、下周X、下下周X、YYYY-MM-DD、5月12日、5-12、12号等日期表达，也要映射到正确 planDate，不要默认压成今天或明天。',
+    '- 如果文本里明确出现后天、大后天、几天后、下周X、下下周X、上周X、上上周X、这周X、上周末、YYYY-MM-DD、5月12日、5-12、12号等日期表达，也要映射到正确 planDate，不要默认压成今天或明天；上周X/上上周X 属于过去日期，多出现在补记场景，按自然周锚定到对应那天。',
   ];
 
   const structuredCoverageRules = [

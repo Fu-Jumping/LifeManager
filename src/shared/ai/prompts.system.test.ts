@@ -426,3 +426,50 @@ describe('AI assistant pending-candidate pool injection (P4-S3)', () => {
     expect(capped).not.toContain('候选0');
   });
 });
+
+describe('包3 G7：跨天对话提示词（会话上次活跃行 / 历史日期标注 / 隔天指令）', () => {
+  const baseContext = { currentDate: '2026-11-09', timezone: 'Asia/Shanghai' } as AIAssistantParseContext;
+
+  it('sessionLastActiveDate 与当前锚点不同时渲染间隔行与隔天指令', () => {
+    const prompt = buildAIAssistantUserPrompt('今天吃了什么', {
+      ...baseContext,
+      sessionLastActiveDate: '2026-11-07',
+    });
+
+    expect(prompt).toContain('会话上次活跃: 2026-11-07（间隔 2 天）');
+  });
+
+  it('sessionLastActiveDate 与锚点同日或缺省时不渲染', () => {
+    const sameDay = buildAIAssistantUserPrompt('今天吃了什么', {
+      ...baseContext,
+      sessionLastActiveDate: '2026-11-09',
+    });
+    expect(sameDay).not.toContain('会话上次活跃');
+
+    const absent = buildAIAssistantUserPrompt('今天吃了什么', baseContext);
+    expect(absent).not.toContain('会话上次活跃');
+  });
+
+  it('历史条目带 createdAt 时渲染日期前缀；隔天指令仅在间隔行在场时出现', () => {
+    const prompt = buildAIAssistantUserPrompt('那个改成八小时', {
+      ...baseContext,
+      sessionLastActiveDate: '2026-11-07',
+    }, [
+      { role: 'user', content: '昨晚睡了 7 小时记一下', createdAt: '2026-11-07T22:00:00.000Z' },
+      { role: 'assistant', content: '已整理成候选。', createdAt: '2026-11-07T22:00:05.000Z' },
+    ]);
+
+    expect(prompt).toContain('[2026-11-07] 用户：昨晚睡了 7 小时记一下');
+    expect(prompt).toContain('会话隔了几天');
+    expect(prompt).toContain('相对日期一律以当前日期锚点为准');
+  });
+
+  it('历史条目无 createdAt 时保持旧形态，隔天指令不出现', () => {
+    const prompt = buildAIAssistantUserPrompt('继续', baseContext, [
+      { role: 'user', content: '你好' },
+    ]);
+
+    expect(prompt).not.toContain('[20');
+    expect(prompt).not.toContain('会话隔了几天');
+  });
+});

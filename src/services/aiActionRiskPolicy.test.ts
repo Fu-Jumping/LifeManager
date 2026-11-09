@@ -196,3 +196,59 @@ describe('高危速修 2026-10-28：数组整体替换覆写形状（H4）与撤
     });
   });
 });
+
+describe('包2 G4：过去日期改期防线（decideAIActionExecutionMode）', () => {
+  const dateChangeProposal = (planDate: string) => createProposal({
+    toolName: 'task.updateFields',
+    arguments: {
+      taskId: 'task-1',
+      changes: { planDate },
+    },
+  });
+
+  it('改期目标在过去时升级为 confirm（A08 口径：不得静默执行）', () => {
+    expect(decideAIActionExecutionMode(
+      dateChangeProposal('2026-05-23'),
+      { undoAvailable: true, activeDate: '2026-05-24' },
+    )).toMatchObject({
+      riskLevel: 'low',
+      executionMode: 'confirm',
+      reason: '目标日期在过去，需要用户确认',
+    });
+  });
+
+  it('改期目标在当天或未来时保持 auto', () => {
+    expect(decideAIActionExecutionMode(
+      dateChangeProposal('2026-05-24'),
+      { undoAvailable: true, activeDate: '2026-05-24' },
+    ).executionMode).toBe('auto');
+    expect(decideAIActionExecutionMode(
+      dateChangeProposal('2026-05-26'),
+      { undoAvailable: true, activeDate: '2026-05-24' },
+    ).executionMode).toBe('auto');
+  });
+
+  it('未提供 activeDate 时规则跳过（向后兼容）', () => {
+    expect(decideAIActionExecutionMode(
+      dateChangeProposal('2020-01-01'),
+      { undoAvailable: true },
+    ).executionMode).toBe('auto');
+  });
+
+  it('其他工具带过去日期参数不受影响；形状异常不触发', () => {
+    expect(decideAIActionExecutionMode(
+      createProposal({
+        toolName: 'task.create',
+        arguments: { title: '新任务', planDate: '2020-01-01' },
+      }),
+      { undoAvailable: true, activeDate: '2026-05-24' },
+    ).executionMode).toBe('auto');
+    expect(decideAIActionExecutionMode(
+      createProposal({
+        toolName: 'task.updateFields',
+        arguments: { taskId: 'task-1', changes: { planDate: 'not-a-date' } },
+      }),
+      { undoAvailable: true, activeDate: '2026-05-24' },
+    ).executionMode).toBe('auto');
+  });
+});

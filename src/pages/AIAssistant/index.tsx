@@ -96,6 +96,7 @@ import {
   buildRecentWellnessDigest,
   resolveWellnessActiveDate,
 } from '../../services/wellnessTrends';
+import { formatIsoDateLocal } from '../../utils/dateFormatting';
 import { createEmptyAIAssistantParsePayload } from '../../shared/ai/schemas';
 import { normalizeAIReasoningEffort } from '../../shared/ai/modelRuntimeSettings';
 import { buildPendingCandidateRefs, mergePendingCandidateRefs } from '../../services/aiChat/pendingCandidateCarryOver';
@@ -404,12 +405,7 @@ const readMeaningfulRecoverableDraft = (
   return null;
 };
 
-const formatDate = (date: Date): string => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
+const formatDate = (date: Date): string => formatIsoDateLocal(date);
 
 const addDays = (date: Date, days: number): Date => {
   const next = new Date(date);
@@ -1069,10 +1065,36 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const sourceUi = getAIAssistantEntrySourceUi(activeEntryContext?.source ?? 'ai-assistant');
   const activeDraftScopeKey = getLocalAIAssistantDraftScopeKey(activeEntryContext);
   const incomingEntryDraftScopeKey = getLocalAIAssistantDraftScopeKey(entryContext);
-  const effectiveActiveDate = resolveWellnessActiveDate(
-    activeEntryContext?.activeDate,
-    formatDate(new Date()),
+  // 包3 G6 跨天翻日：日期锚点改为 state——无入口日期时跟随真实「今天」（定时 +
+  // 窗口可见性双触发），带入口日期保持冻结（入口日期是用户选择的查看日，
+  // 评测锚点合同「以注入 activeDate 为唯一锚点」不变）。
+  const [resolvedActiveDate, setResolvedActiveDate] = useState(
+    () => resolveWellnessActiveDate(activeEntryContext?.activeDate, formatDate(new Date())),
   );
+  useEffect(() => {
+    const entryDate = activeEntryContext?.activeDate;
+    if (entryDate) {
+      setResolvedActiveDate(resolveWellnessActiveDate(entryDate, formatDate(new Date())));
+      return undefined;
+    }
+    const syncToToday = () => {
+      const today = formatDate(new Date());
+      setResolvedActiveDate((current) => (current === today ? current : today));
+    };
+    syncToToday();
+    const intervalId = window.setInterval(syncToToday, 60_000);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncToToday();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [activeEntryContext?.activeDate]);
+  const effectiveActiveDate = resolvedActiveDate;
   const effectiveWeekRange = getWeekRange(createDateFromDateString(effectiveActiveDate));
   const projectProgressWriteSource: NonNullable<ProgressRecord['source']> =
     activeEntryContext?.source === 'task-manager' ? 'manager' : 'daily';
@@ -1373,6 +1395,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...(autoTitle ? { title: autoTitle } : {}),
         runtimeSettings: chatRuntimeSettings,
         toolState: chatToolState,
+        // 包3 G7：会话上次活跃日期随每回合更新——下一回合据此感知隔天。
+        activeDate: effectiveActiveDate,
         lastPendingCandidates: pendingSnapshot,
         ...(result.clarifications && result.clarifications.length > 0
           ? { clarifications: result.clarifications }
@@ -1497,6 +1521,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       .map((message) => ({
         role: message.role === 'user' ? 'user' as const : 'assistant' as const,
         content: (message.text ?? '').trim(),
+        // 包3 G7 跨天对话：历史带创建日期，提示词据此标注日期支撑隔天指代理解。
+        ...(message.createdAt ? { createdAt: message.createdAt } : {}),
       }));
     const snapshot = await snapshotPromise;
     const result = await runAIChatTurn({
@@ -1519,6 +1545,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       // P4-S3/S4：候选池注入——提示词渲染上一轮未确认候选 + 本地空字段确定性沿用。
       ...(chatController.pendingCandidates.length > 0
         ? { recentCandidates: chatController.pendingCandidates }
+        : {}),
+      // 包3 G7 跨天对话：会话上次活跃日期（每回合落库更新到会话实体），
+      // 与当前锚点不同时提示词渲染「会话隔了几天」块。
+      ...((activeChatSession ?? chatSession).activeDate
+        ? { sessionLastActiveDate: (activeChatSession ?? chatSession).activeDate }
         : {}),
       ...(reflectionConsent
         ? {

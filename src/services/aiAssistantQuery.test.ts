@@ -957,3 +957,197 @@ describe('v4 MT16 负向守卫:注入文本不得被任务列表祈使分支劫�
     })).toBeNull();
   });
 });
+
+describe('包1 G1：查询侧日期词补齐（前天/后天/大后天/N天后/D号/上周末）', () => {
+  const diet = (id: string, date: string, name: string) => ({
+    id,
+    date,
+    time: '12:20',
+    type: 'lunch' as const,
+    name,
+    tags: [],
+    createdAt: `${date}T08:00:00.000Z`,
+    updatedAt: `${date}T08:00:00.000Z`,
+    deletedAt: null,
+  });
+
+  it('前天吃了什么 锚定到前天（2026-05-22）', () => {
+    const result = resolveAIAssistantQuery({
+      text: '前天吃了什么？',
+      snapshot: createSnapshot({
+        dietRecords: [diet('d1', '2026-05-22', '牛肉面')],
+      }),
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('diet');
+    expect(result?.date).toBe('2026-05-22');
+    expect(result?.answer).toContain('牛肉面');
+  });
+
+  it('后天有什么任务 锚定到后天（2026-05-26）', () => {
+    const result = resolveAIAssistantQuery({
+      text: '后天有什么任务？',
+      snapshot: createSnapshot({
+        tasks: [{
+          id: 'task-future',
+          title: '后天要交的表格',
+          status: 'todo',
+          planDate: '2026-05-26',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: '2026-05-24T08:00:00.000Z',
+          updatedAt: '2026-05-24T08:00:00.000Z',
+        }],
+      }),
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('tasks');
+    expect(result?.date).toBe('2026-05-26');
+    expect(result?.answer).toContain('后天要交的表格');
+  });
+
+  it('3天后有什么任务 按偏移锚定（2026-05-27）', () => {
+    const result = resolveAIAssistantQuery({
+      text: '3天后有什么任务？',
+      snapshot: createSnapshot({
+        tasks: [{
+          id: 'task-offset',
+          title: '三天后的复诊提醒',
+          status: 'todo',
+          planDate: '2026-05-27',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: '2026-05-24T08:00:00.000Z',
+          updatedAt: '2026-05-24T08:00:00.000Z',
+        }],
+      }),
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('tasks');
+    expect(result?.date).toBe('2026-05-27');
+  });
+
+  it('裸 D号 就近锚定：23号取过去（05-23），25号取未来（05-25）', () => {
+    const pastResult = resolveAIAssistantQuery({
+      text: '23号我吃了什么？',
+      snapshot: createSnapshot({
+        dietRecords: [diet('d1', '2026-05-23', '豆浆油条')],
+      }),
+      activeDate: ACTIVE_DATE,
+    });
+    expect(pastResult?.topic).toBe('diet');
+    expect(pastResult?.date).toBe('2026-05-23');
+
+    const futureResult = resolveAIAssistantQuery({
+      text: '25号我吃了什么？',
+      snapshot: createSnapshot({
+        dietRecords: [diet('d2', '2026-05-25', '食堂套餐')],
+      }),
+      activeDate: ACTIVE_DATE,
+    });
+    expect(futureResult?.date).toBe('2026-05-25');
+  });
+
+  it('上周末 / 上上周末 锚定过去自然周周六', () => {
+    // ACTIVE_DATE 2026-05-24（周日）：上周六 = 05-16，上上周六 = 05-09。
+    const lastWeekend = resolveAIAssistantQuery({
+      text: '上周末吃了什么？',
+      snapshot: createSnapshot({
+        dietRecords: [diet('d1', '2026-05-16', '火锅')],
+      }),
+      activeDate: ACTIVE_DATE,
+    });
+    expect(lastWeekend?.date).toBe('2026-05-16');
+    expect(lastWeekend?.answer).toContain('火锅');
+
+    const lastLastWeekend = resolveAIAssistantQuery({
+      text: '上上周末吃了什么？',
+      snapshot: createSnapshot({
+        dietRecords: [diet('d2', '2026-05-09', '烧烤')],
+      }),
+      activeDate: ACTIVE_DATE,
+    });
+    expect(lastLastWeekend?.date).toBe('2026-05-09');
+  });
+
+  it('前天睡了多久 走睡眠查询并锚定前天', () => {
+    const result = resolveAIAssistantQuery({
+      text: '前天睡了多久？',
+      snapshot: createSnapshot({
+        sleepRecords: [{
+          id: 'sleep-past',
+          date: '2026-05-22',
+          bedTime: '23:30',
+          wakeTime: '07:30',
+          duration: 480,
+          quality: 4,
+          tags: [],
+          createdAt: '2026-05-22T08:00:00.000Z',
+          updatedAt: '2026-05-22T08:00:00.000Z',
+          deletedAt: null,
+        }],
+      }),
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('sleep');
+    expect(result?.date).toBe('2026-05-22');
+  });
+});
+
+describe('包2 G5：逾期任务清单查询', () => {
+  const overdueTask = (id: string, title: string, planDate: string) => ({
+    id,
+    title,
+    status: 'todo' as const,
+    planDate,
+    isDailyPlan: false,
+    timeSpent: 0,
+    createdAt: '2026-05-20T08:00:00.000Z',
+    updatedAt: '2026-05-20T08:00:00.000Z',
+  });
+
+  it('「逾期的任务有哪些」列出过去未完成任务（按日期升序）', () => {
+    const result = resolveAIAssistantQuery({
+      text: '我有哪些逾期的任务？',
+      snapshot: createSnapshot({
+        tasks: [
+          overdueTask('t2', '后来拖下的实验报告', '2026-05-22'),
+          overdueTask('t1', '更早的报名表', '2026-05-20'),
+          { ...overdueTask('t3', '今天还没做的', '2026-05-24') },
+          { ...overdueTask('t4', '已完成的旧任务', '2026-05-21'), status: 'completed' as const },
+        ],
+      }),
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('tasks');
+    expect(result?.date).toBe(ACTIVE_DATE);
+    expect(result?.answer).toContain('2 条逾期');
+    expect(result?.answer).toContain('更早的报名表（原计划 2026-05-20）');
+    expect(result?.answer).toContain('后来拖下的实验报告（原计划 2026-05-22）');
+    expect(result?.answer).not.toContain('已完成的旧任务');
+  });
+
+  it('「任务拖了怎么办」让给建议链路，不直答清单', () => {
+    expect(resolveAIAssistantQuery({
+      text: '任务总是拖延，怎么办？',
+      snapshot: createSnapshot(),
+      activeDate: ACTIVE_DATE,
+    })).toBeNull();
+  });
+
+  it('无逾期任务时如实说明', () => {
+    const result = resolveAIAssistantQuery({
+      text: '有没有逾期的任务？',
+      snapshot: createSnapshot(),
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('tasks');
+    expect(result?.answer).toContain('没有逾期');
+  });
+});

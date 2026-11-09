@@ -66,6 +66,11 @@ export interface RunAIChatTurnInput {
   chatHistory?: AIFreeformChatHistoryEntry[];
   /** 会话级候选池（P4-S3/S4）：上一轮未确认候选——提示词注入 + 空字段确定性沿用。 */
   recentCandidates?: AIChatPendingCandidateRef[];
+  /**
+   * 会话上次活跃日期（包3 G7 跨天对话）：与会话实体 activeDate 同源（每回合落库
+   * 更新）。与 activeDate 不同时提示词渲染「会话隔了几天」，供相对日期词重解释。
+   */
+  sessionLastActiveDate?: string;
   /** 周复盘分支专用：外发确认弹层的用户选择（日记摘要是否随发）。 */
   reflectionOptions?: {
     includeJournalExcerpts: boolean;
@@ -275,6 +280,8 @@ const createParseInput = (
     weekStartDate: input.weekRange.start,
     weekEndDate: input.weekRange.end,
     activeDate: input.activeDate,
+    // 包3 G7 跨天对话：会话上次活跃日期（缺省不渲染，评测锚点合同零变化）。
+    ...(input.sessionLastActiveDate ? { sessionLastActiveDate: input.sessionLastActiveDate } : {}),
     // settings.diet 为可选节（评测种子 settings:{} 即命中），diet 本身也须可选链，
     // 否则 capture 链路在解析上下文构建处即抛 TypeError。
     dailyWaterGoal: input.snapshot.settings?.diet?.dailyWaterGoal,
@@ -282,10 +289,12 @@ const createParseInput = (
     sourceLabel: input.entry.sourceLabel,
     sourceIntent: input.entry.initialIntent,
     contextSummary: input.entry.contextSummary,
+    // 包3 G9：digest 兜底日期统一用锚点 activeDate（原 getNowIso 为 UTC 切片，
+    // 与 activeDate 可分裂；activeDate 恒为合法锚点，兜底仅在其非法时才生效）。
     recentWellnessDigest: buildRecentWellnessDigest(
       input.snapshot,
       input.activeDate,
-      getNowIso(input).slice(0, 10),
+      input.activeDate,
     ),
   },
 });
@@ -352,6 +361,27 @@ const toThinkingBlock = (reasoning?: string): AIChatBlock | null => {
       ? trimmed.slice(0, MAX_THINKING_BLOCK_CHARS) + THINKING_TRUNCATION_SUFFIX
       : trimmed,
   };
+};
+
+// 包2 G4（capture 提示层）：新建任务候选的 planDate 指向锚点之前时生成警告文案。
+// 补记合法，不阻断确认；锚点非法时不提示。
+const buildPastDateTaskWarnings = (
+  tasks: ReadonlyArray<{ planDate?: string }>,
+  activeDate: string,
+): string[] => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(activeDate)) {
+    return [];
+  }
+  const pastDates = tasks
+    .map((task) => task.planDate?.trim() ?? '')
+    .filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date) && date < activeDate)
+    .sort();
+  if (pastDates.length === 0) {
+    return [];
+  }
+  return [
+    `有 ${pastDates.length} 条任务的日期在过去（最早 ${pastDates[0]}）。如是有意补记可直接确认，否则请在候选卡中修改日期。`,
+  ];
 };
 
 const createFailureResult = (
@@ -989,9 +1019,11 @@ export const createAIChatOrchestrator = (
     });
     // 会话级候选池（P4-S4）：先相对偏移、后字段沿用——第二轮只改时间/标题时，
     // planDate 等空字段从池中同实体候选确定性补齐，不再依赖提示词软约束。
+    // 包3 G8：睡眠/饮水单候选的日期沿用需指代词守卫，透传原始输入。
     result.parsed = applyPendingCandidateFieldCarryOver(
       result.parsed,
       input.recentCandidates ?? [],
+      { userText: input.text },
     );
     const updateProposals = result.parsed.taskUpdates
       .map((candidate) => buildTaskUpdateProposalFromCandidate({
@@ -1001,6 +1033,7 @@ export const createAIChatOrchestrator = (
         messageId: 'assistant-message-pending',
         nowIso: getNowIso(input),
         createId,
+        activeDate: input.activeDate,
       }))
       .filter((proposal): proposal is AIActionProposal => proposal !== null);
 
@@ -1027,6 +1060,16 @@ export const createAIChatOrchestrator = (
       blocks.push({
         kind: 'execution-status',
         executionIds: updateExecutions.map((execution) => execution.id),
+      });
+    }
+
+    // 包2 G4（capture 提示层）：新建任务的日期落在过去时给出可见提示。
+    // 补记是合法场景（如「补记上周三交的作业」），因此只提示不阻断确认。
+    const pastDateTaskWarnings = buildPastDateTaskWarnings(result.parsed.tasks, input.activeDate);
+    if (pastDateTaskWarnings.length > 0) {
+      blocks.push({
+        kind: 'warning',
+        warnings: pastDateTaskWarnings,
       });
     }
 

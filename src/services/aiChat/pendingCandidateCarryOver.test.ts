@@ -155,3 +155,63 @@ describe('会话级候选池（阶段 2 P4）', () => {
     expect(next.tasks[0]).toMatchObject({ title: '交周报', planDate: '2026-05-25' });
   });
 });
+
+describe('包3 G8：睡眠/饮水单候选跨轮日期沿用（指代守卫）', () => {
+  const poolWithSleepAndWater = (): AIChatPendingCandidateRef[] => [
+    {
+      kind: 'sleepCandidate',
+      index: 0,
+      payload: { date: '2026-05-23', bedTime: '23:00', wakeTime: '07:00' },
+      summary: '睡眠候选：2026-05-23',
+      createdAt: NOW,
+    },
+    {
+      kind: 'waterCandidate',
+      index: 0,
+      payload: { date: '2026-05-23', amount: 500, goal: 2000 },
+      summary: '饮水候选：2026-05-23',
+      createdAt: NOW,
+    },
+  ];
+
+  it('本轮命中指代词且 date 为空时沿用池日期', () => {
+    const payload = emptyPayload();
+    payload.sleepCandidate = { bedTime: '23:30', wakeTime: '07:10' };
+
+    const next = applyPendingCandidateFieldCarryOver(
+      payload,
+      poolWithSleepAndWater(),
+      { userText: '昨晚那个睡眠改成 8 小时' },
+    );
+
+    expect(next.sleepCandidate?.date).toBe('2026-05-23');
+  });
+
+  it('无指代词时不沿用（今天的喝水不能记到昨天）', () => {
+    const payload = emptyPayload();
+    payload.waterCandidate = { amount: 300, goal: 2000 };
+
+    const next = applyPendingCandidateFieldCarryOver(
+      payload,
+      poolWithSleepAndWater(),
+      { userText: '刚才喝了 300ml 水' },
+    );
+
+    expect(next.waterCandidate?.date).toBeUndefined();
+  });
+
+  it('显式日期绝不覆盖；未传 userText 时行为不变', () => {
+    const payload = emptyPayload();
+    payload.waterCandidate = { date: '2026-05-24', amount: 300, goal: 2000 };
+
+    const explicit = applyPendingCandidateFieldCarryOver(
+      payload,
+      poolWithSleepAndWater(),
+      { userText: '之前那个改成 200ml' },
+    );
+    expect(explicit.waterCandidate?.date).toBe('2026-05-24');
+
+    const legacy = applyPendingCandidateFieldCarryOver(payload, poolWithSleepAndWater());
+    expect(legacy.waterCandidate?.date).toBe('2026-05-24');
+  });
+});

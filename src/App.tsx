@@ -66,6 +66,7 @@ import {
   buildHealthRecordAIContextSummary,
 } from './shared/ai/entryContextSummary';
 import { resolveAppAssetUrl } from './utils/urlUtils';
+import { formatIsoDateLocal } from './utils/dateFormatting';
 import type { SidebarDragResult } from './components/sidebarMenuTypes';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { greenhouseModalCompatClassNames } from './components/greenhouse-modal';
@@ -205,7 +206,8 @@ const preloadSharedGreenhousePages = () => {
 
 type SharedGreenhouseTransitionPhase = 'idle' | 'exiting' | 'entering';
 
-const formatCurrentDate = (): string => new Date().toISOString().slice(0, 10);
+// 包3 G9：本地时区日期（原 UTC 切片在东八区午夜 0–8 点会错日）。
+const formatCurrentDate = (): string => formatIsoDateLocal(new Date());
 
 const readVisualPreviewPage = (): string | null => {
   if (!import.meta.env.DEV || typeof window === 'undefined') {

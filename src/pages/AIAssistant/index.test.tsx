@@ -743,11 +743,14 @@ describe('AIAssistantPage', () => {
       expect(runFreeformChatMock).toHaveBeenLastCalledWith(expect.objectContaining({
         input: '继续聊',
         history: [
-          { role: 'user', content: '你好' },
-          { role: 'assistant', content: '这是助手的自由回复。' },
+          // 包3 G7：历史条目带 createdAt（供提示词日期标注），内容断言不变。
+          expect.objectContaining({ role: 'user', content: '你好' }),
+          expect.objectContaining({ role: 'assistant', content: '这是助手的自由回复。' }),
         ],
       }), undefined);
     });
+    const lastHistory = runFreeformChatMock.mock.calls.at(-1)?.[0]?.history ?? [];
+    expect(lastHistory[0]?.createdAt).toEqual(expect.any(String));
   });
 
   it('未验证状态下解析失败会把真实错误作为助手消息自然展示', async () => {
@@ -3141,5 +3144,60 @@ describe('AI 助手工作过程：思考过程与工具页签', () => {
     expect(toolsPanel).toHaveTextContent('联网搜索');
     expect(toolsPanel).toHaveTextContent('番茄工作法 最新实践');
     expect(toolsPanel).toHaveTextContent('3 条来源');
+  });
+});
+
+describe('包3 G6：AI 页无入口日期跨天自动翻日', () => {
+  it('无入口日期时日期胶囊跟随真实今天，跨天后窗口重新可见即更新', async () => {
+    vi.useFakeTimers({ now: new Date('2026-11-09T10:00:00'), shouldAdvanceTime: true });
+    try {
+      renderPage();
+
+      const infoBar = await waitFor(() => {
+        const node = document.querySelector('.aiwb-header-bar');
+        expect(node).not.toBeNull();
+        return node as HTMLElement;
+      });
+      expect(infoBar.textContent).toContain('2026-11-09');
+
+      // 系统时间跨天 + 窗口重新可见 → 日期胶囊更新为当天（含隐藏的 60s 轮询语义）。
+      vi.setSystemTime(new Date('2026-11-10T10:00:00'));
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(infoBar.textContent).toContain('2026-11-10');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('带入口日期时锚点冻结在入口日期，不随真实今天翻日', async () => {
+    vi.useFakeTimers({ now: new Date('2026-11-09T10:00:00'), shouldAdvanceTime: true });
+    try {
+      renderPage({
+        entryContext: {
+          source: 'daily-summary',
+          currentPage: 'daily-summary',
+          description: '每日总结陪跑',
+          activeDate: '2026-11-05',
+        },
+      });
+
+      const infoBar = await waitFor(() => {
+        const node = document.querySelector('.aiwb-header-bar');
+        expect(node).not.toBeNull();
+        return node as HTMLElement;
+      });
+      expect(infoBar.textContent).toContain('2026-11-05');
+
+      vi.setSystemTime(new Date('2026-11-10T10:00:00'));
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(infoBar.textContent).toContain('2026-11-05');
+      expect(infoBar.textContent).not.toContain('2026-11-10');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

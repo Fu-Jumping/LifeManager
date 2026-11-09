@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest';
+import {
+  collectDatePhraseMatches,
+  parseChineseNumber,
+  resolveFirstDatePhrase,
+  resolveRelativeOffsetDate,
+} from './datePhraseLexicon';
+
+// 锚点固定 2026-10-12（周一），与 taskDateResolution.test.ts 主锚点一致，
+// 便于迁移等价性对照。
+const ANCHOR = '2026-10-12';
+
+describe('datePhraseLexicon 迁移等价（原 taskDateResolution 词法）', () => {
+  it('resolveFirstDatePhrase 保留词类优先级（R14/裸周X/R26）', () => {
+    // 下周X 优先于裸周X 兜底：下周五 = 10-23。
+    expect(resolveFirstDatePhrase('下周五之前要把简历改完', ANCHOR)).toBe('2026-10-23');
+    // 裸周X = 自锚点日起最近该星期几（含当天）。
+    expect(resolveFirstDatePhrase('周五交作业', ANCHOR)).toBe('2026-10-16');
+  });
+
+  it('M月D号 与节令词（R42）', () => {
+    expect(resolveFirstDatePhrase('12月31号提交材料', ANCHOR)).toBe('2026-12-31');
+    expect(resolveFirstDatePhrase('元旦聚餐', ANCHOR)).toBe('2027-01-01');
+    expect(resolveFirstDatePhrase('跨年那天', ANCHOR)).toBe('2026-12-31');
+  });
+
+  it('相对偏移词与 N天后（中文数字）', () => {
+    expect(resolveFirstDatePhrase('明天交作业', ANCHOR)).toBe('2026-10-13');
+    expect(resolveFirstDatePhrase('前天开始不舒服', ANCHOR)).toBe('2026-10-10');
+    expect(resolveFirstDatePhrase('3天后复诊', ANCHOR)).toBe('2026-10-15');
+    expect(resolveFirstDatePhrase('十天后答辩', ANCHOR)).toBe('2026-10-22');
+  });
+
+  it('周末词族（R26 语义）', () => {
+    // 周一锚点：最近周六 = 本周六。
+    expect(resolveFirstDatePhrase('周末打扫卫生', ANCHOR)).toBe('2026-10-17');
+    expect(resolveFirstDatePhrase('这周末大扫除', ANCHOR)).toBe('2026-10-17');
+    expect(resolveFirstDatePhrase('下周末出游', ANCHOR)).toBe('2026-10-24');
+  });
+
+  it('收集器重叠跳过：上上周三 不被 上周X/裸周X 吞掉', () => {
+    const matches = collectDatePhraseMatches('上上周三的会议', ANCHOR);
+    expect(matches).toHaveLength(1);
+    expect(matches[0]).toMatchObject({ index: 0, date: '2026-09-30' });
+  });
+
+  it('锚点非法时收集为空', () => {
+    expect(collectDatePhraseMatches('明天交作业', 'not-a-date')).toEqual([]);
+    expect(resolveFirstDatePhrase('明天交作业', '2026-13-40')).toBeNull();
+  });
+});
+
+describe('datePhraseLexicon 包1 新增词类（G1 补词）', () => {
+  it('上周X / 上上周X：过去自然周锚定（补记场景）', () => {
+    expect(resolveFirstDatePhrase('补记上周三的午餐', ANCHOR)).toBe('2026-10-07');
+    expect(resolveFirstDatePhrase('上上周五的周报补一下', ANCHOR)).toBe('2026-10-02');
+    expect(resolveFirstDatePhrase('上周周天的自习', ANCHOR)).toBe('2026-10-11');
+  });
+
+  it('这周X / 本周X：本周自然周锚定（与查询侧同语义）', () => {
+    expect(resolveFirstDatePhrase('这周三组会', ANCHOR)).toBe('2026-10-14');
+    expect(resolveFirstDatePhrase('本周六取快递', ANCHOR)).toBe('2026-10-17');
+  });
+
+  it('上周末 / 上上周末：过去自然周周六，先于周末兜底命中', () => {
+    expect(resolveFirstDatePhrase('上周末爬山', ANCHOR)).toBe('2026-10-10');
+    expect(resolveFirstDatePhrase('上上周末的聚会', ANCHOR)).toBe('2026-10-03');
+  });
+
+  it('新增词类不破坏既有词类优先级（下周X 仍先于新增过去词）', () => {
+    // 周一锚点：下周五 = 2026-10-23（下周词类先于新增过去周词类，互不重叠）。
+    expect(resolveFirstDatePhrase('下周五交表', ANCHOR)).toBe('2026-10-23');
+  });
+});
+
+describe('resolveRelativeOffsetDate（查询侧 offset 词直查）', () => {
+  it('全词表命中', () => {
+    expect(resolveRelativeOffsetDate('前天吃了什么', ANCHOR)).toBe('2026-10-10');
+    expect(resolveRelativeOffsetDate('昨天睡了多久', ANCHOR)).toBe('2026-10-11');
+    expect(resolveRelativeOffsetDate('昨晚睡得如何', ANCHOR)).toBe('2026-10-11');
+    expect(resolveRelativeOffsetDate('昨夜有没有翻身', ANCHOR)).toBe('2026-10-11');
+    expect(resolveRelativeOffsetDate('今天有什么任务', ANCHOR)).toBe(ANCHOR);
+    expect(resolveRelativeOffsetDate('明天要干嘛', ANCHOR)).toBe('2026-10-13');
+    expect(resolveRelativeOffsetDate('明日日程', ANCHOR)).toBe('2026-10-13');
+    expect(resolveRelativeOffsetDate('后天有什么课', ANCHOR)).toBe('2026-10-14');
+    expect(resolveRelativeOffsetDate('大后天答辩', ANCHOR)).toBe('2026-10-15');
+    expect(resolveRelativeOffsetDate('3天后有什么任务', ANCHOR)).toBe('2026-10-15');
+    expect(resolveRelativeOffsetDate('十天以后不算', ANCHOR)).toBeNull();
+  });
+
+  it('大后天 先于 后天 匹配（字面量包含）', () => {
+    expect(resolveRelativeOffsetDate('大后天', ANCHOR)).toBe('2026-10-15');
+  });
+
+  it('无 offset 词时返回 null（不越权解析其它词类）', () => {
+    expect(resolveRelativeOffsetDate('下周五交表', ANCHOR)).toBeNull();
+    expect(resolveRelativeOffsetDate('10月20日交表', ANCHOR)).toBeNull();
+    expect(resolveRelativeOffsetDate('随便说点什么', ANCHOR)).toBeNull();
+  });
+});
+
+describe('parseChineseNumber（词法所有权在 lexicon，保持既有导出）', () => {
+  it('数字与中文数字', () => {
+    expect(parseChineseNumber('12')).toBe(12);
+    expect(parseChineseNumber('十')).toBe(10);
+    expect(parseChineseNumber('二十三')).toBe(23);
+    expect(parseChineseNumber('两')).toBe(2);
+    expect(parseChineseNumber('abc')).toBeNull();
+  });
+});

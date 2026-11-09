@@ -2207,3 +2207,83 @@ describe('阶段3 R3：runAIChatTurn 返回 routeId', () => {
     expect(result.routeId).toBe('capture');
   });
 });
+
+describe('包2 G4：capture 新建任务过去日期提示', () => {
+  it('候选日期在过去时追加警告块，不阻断候选卡', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          tasks: [{ title: '补记的周报', planDate: '2026-05-20', isDailyPlan: false }],
+        },
+      })),
+    });
+
+    const result = await runTurn(harness, '补记一下上周的周报');
+
+    const warningBlock = result.assistantMessage.blocks.find((block) => block.kind === 'warning');
+    expect(warningBlock).toBeDefined();
+    if (warningBlock?.kind === 'warning') {
+      expect(warningBlock.warnings[0]).toContain('日期在过去');
+      expect(warningBlock.warnings[0]).toContain('2026-05-20');
+    }
+    expect(blockKinds(result)).toContain('candidate-set');
+  });
+
+  it('候选日期在当天或未来时不追加警告块', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          tasks: [{ title: '正常任务', planDate: AI_CHAT_FIXTURE_TOMORROW, isDailyPlan: true }],
+        },
+      })),
+    });
+
+    const result = await runTurn(harness, '明天记得写周报');
+
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'warning')).toBe(false);
+  });
+});
+
+describe('包3 G7：会话上次活跃日期透传', () => {
+  const runTurnWithSessionDate = async (
+    harness: ReturnType<typeof createHarness>,
+    sessionLastActiveDate?: string,
+  ) => harness.orchestrator.runAIChatTurn({
+    sessionId: 'session-1',
+    text: '记一下今天喝水 300ml',
+    entry: ENTRY,
+    snapshot: harness.snapshot,
+    provider: {
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-test',
+      enableStreaming: false,
+    },
+    runtimeSettings: RUNTIME_SETTINGS,
+    toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+    activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+    weekRange: WEEK_RANGE,
+    nowIso: AI_CHAT_FIXTURE_NOW,
+    ...(sessionLastActiveDate ? { sessionLastActiveDate } : {}),
+  });
+
+  it('提供时写入 parse 上下文；缺省时上下文不带该字段', async () => {
+    const harnessWithDate = createHarness({
+      parseInput: vi.fn(async () => createParseResult()),
+    });
+    await runTurnWithSessionDate(harnessWithDate, '2026-05-22');
+    const callArg = harnessWithDate.parseInput.mock.calls[0][0];
+    expect(callArg.context.sessionLastActiveDate).toBe('2026-05-22');
+
+    const harnessWithout = createHarness({
+      parseInput: vi.fn(async () => createParseResult()),
+    });
+    await runTurnWithSessionDate(harnessWithout);
+    const callArgWithout = harnessWithout.parseInput.mock.calls[0][0];
+    expect(callArgWithout.context.sessionLastActiveDate).toBeUndefined();
+  });
+});

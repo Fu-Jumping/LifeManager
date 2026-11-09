@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { summarizeSleepTrend } from './wellnessTrends';
+import { buildWellnessTrendWindow, resolveWellnessActiveDate, summarizeSleepTrend } from './wellnessTrends';
 import type { SleepRecord } from '../types';
 
 const iso = (date: string) => `${date}T08:00:00.000Z`;
@@ -139,5 +139,15 @@ describe('per-day sleep quality detail', () => {
     expect(summary.perDayQuality).toEqual([]);
     expect(summary.summary).not.toContain('逐日质量');
     expect(summary.summary).toContain('记录天数 0');
+  });
+});
+
+describe('包3 G9：日期兜底统一为本地时区 ISO', () => {
+  it('resolveWellnessActiveDate / buildWellnessTrendWindow 默认兜底为 YYYY-MM-DD', () => {
+    expect(resolveWellnessActiveDate()).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
+    const window = buildWellnessTrendWindow();
+    expect(window.activeDate).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
+    expect(window.startDate).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
+    expect(window.endDate).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
   });
 });

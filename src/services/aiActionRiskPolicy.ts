@@ -1,5 +1,6 @@
 import { getAIActionDefinition } from '../shared/ai/actionRegistry';
 import { ARRAY_REPLACE_ARGUMENT_KEYS } from '../shared/ai/defineAIActionTool';
+import { parseDateKey } from '../shared/ai/datePhraseLexicon';
 import type {
   AIActionExecutionMode,
   AIActionProposal,
@@ -20,6 +21,12 @@ export interface AIActionRiskDecisionOptions {
    * 保证「缺数值必须确认」这类 builder 层治理不会被低风险自动执行穿透。
    */
   forceConfirmReason?: string;
+  /**
+   * 当前日期锚点（YYYY-MM-DD，包2 G4 过去日期防线）。提供且合法时：
+   * task.updateFields 将计划日期改到过去 → confirm（A08 口径：改期到过去
+   * 不得静默执行）。缺省时规则跳过（旧调用方 / 无锚点场景行为不变）。
+   */
+  activeDate?: string;
 }
 
 type RiskOrderedLevel = Exclude<AIActionRiskLevel, 'blocked'>;
@@ -108,6 +115,23 @@ const maxRiskLevel = (
     : defaultRisk;
 };
 
+// 包2 G4：task.updateFields 的 changes.planDate 是否指向锚点之前的日期。
+// 仅认合法 ISO 日期；参数形状异常一律视为不触发（交由参数合同校验负责）。
+const isPastDatePlanChange = (
+  toolName: string,
+  args: unknown,
+  activeDate: string,
+): boolean => {
+  if (toolName !== 'task.updateFields' || !isRecord(args) || !isRecord(args.changes)) {
+    return false;
+  }
+  const planDate = args.changes.planDate;
+  if (typeof planDate !== 'string' || !parseDateKey(planDate.trim()) || !parseDateKey(activeDate)) {
+    return false;
+  }
+  return planDate.trim() < activeDate;
+};
+
 const createDecision = (
   riskLevel: AIActionRiskLevel,
   executionMode: AIActionExecutionMode,
@@ -182,6 +206,12 @@ export const decideAIActionExecutionMode = (
 
   if (options.externalDataUsed) {
     return createDecision('low', 'confirm', '外部搜索结果参与写动作，需要用户确认');
+  }
+
+  // 包2 G4 过去日期防线：改期目标在过去语义低置信（可能是补记，也可能是理解
+  // 错误），一律升级为确认，不做自动执行。锚点缺省时跳过（向后兼容）。
+  if (options.activeDate && isPastDatePlanChange(proposal.toolName, proposal.arguments, options.activeDate)) {
+    return createDecision('low', 'confirm', '目标日期在过去，需要用户确认');
   }
 
   if (!options.undoAvailable) {

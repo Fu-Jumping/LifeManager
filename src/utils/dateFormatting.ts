@@ -3,6 +3,18 @@ import type { AppSettings } from '../types';
 
 type DateInput = string | Date | dayjs.Dayjs;
 
+/**
+ * 本地时区 ISO 日期（YYYY-MM-DD），与用户 dateFormat 设置无关。
+ * 供「今天」锚点、比较与持久化等必须稳定为 ISO 形态的场景使用——
+ * formatDate 会随 dateFormat 设置变形（如 MM/DD/YYYY），不能作锚点。
+ */
+export const formatIsoDateLocal = (date: Date): string => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 export const formatTime = (timeStr: string, settings?: AppSettings): string => {
   if (!timeStr) return '';
 

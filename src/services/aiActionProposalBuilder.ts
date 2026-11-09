@@ -3,6 +3,7 @@ import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
 import { isAIActionToolUndoable } from './aiActionExecutor';
 import { isProjectTask } from './projectRules';
 import { parseChineseNumber } from '../shared/ai/taskDateResolution';
+import { resolveFirstDatePhrase } from '../shared/ai/datePhraseLexicon';
 import type {
   Course,
   DailyJournal,
@@ -87,18 +88,14 @@ const WEEKDAY_NAME_MAP: Record<string, number> = {
   星期天: 0,
 };
 
-// “改到周五”一类周几表达：从 activeDate 起找最近的该星期几（含当天）。
-const resolveWeekdayDate = (value: string, activeDate: string): string | null => {
-  const targetDow = WEEKDAY_NAME_MAP[value];
-  if (targetDow === undefined) {
-    return null;
-  }
-
-  const base = new Date(`${activeDate}T00:00:00.000Z`);
-  const offset = (targetDow - base.getUTCDay() + 7) % 7;
-  return addDays(activeDate, offset);
-};
-
+// 改期侧日期词解析（包2 G3 词表统一）：
+// - 显式 ISO 原样返回；裸「下周/下下周」（无星期几）保留本地解析（该自然周
+//   周一，词法拥有者不覆盖此形态）；
+// - 其余日期词统一委托 datePhraseLexicon（capture 策略：未来就近），新增覆盖
+//   前天/大后天/昨夜/M月D日/号/D号/N天后/元旦/跨年/周末族/上周X/这周X——
+//   「把任务改到 12月31日」「改到 3 天后」「改到元旦」此前解析不出。
+// 既有行为差异说明：\d{2}-\d{2} 短横日期由「补当年年份」改为词法拥有者的
+// 未来就近（改期语义下指向下一次该日期更合理，且与录入侧同源）。
 const resolveDateWord = (
   value: string,
   activeDate: string,
@@ -107,32 +104,12 @@ const resolveDateWord = (
     return value;
   }
 
-  if (value === '今天') {
-    return activeDate;
-  }
-
-  if (value === '明天') {
-    return addDays(activeDate, 1);
-  }
-
-  if (value === '后天') {
-    return addDays(activeDate, 2);
-  }
-
-  if (value === '昨天' || value === '昨晚' || value === '昨夜') {
-    return addDays(activeDate, -1);
-  }
-
-  if (/^\d{2}-\d{2}$/u.test(value)) {
-    return `${activeDate.slice(0, 4)}-${value}`;
-  }
-
   const nextWeekDate = resolveNextWeekDate(value, activeDate);
   if (nextWeekDate) {
     return nextWeekDate;
   }
 
-  return resolveWeekdayDate(value, activeDate);
+  return resolveFirstDatePhrase(value, activeDate);
 };
 
 // 「下周/下下周（周X）」：以自然周（周一起算）锚定，bare 下周/下下周 落到该周周一。
@@ -792,8 +769,11 @@ const extractPlanDateChange = (
   text: string,
   activeDate: string,
 ): { targetHint: string; planDate: string } | null => {
+  // 日期捕获词族（包2 G3）：与 datePhraseLexicon 词表同源对齐——新增 前天/大后天/
+  // 上周X/上上周X/这周X/M月D日/号/D号/N天后/元旦/跨年/周末族；长词在前防字面量
+  // 包含误吞（大后天>后天、下下周>下周、上上周>上周、下周末/上上周末>周末）。
   const match = text.match(
-    /^(?:把)?(?<target>.+?)(?:从(?:今天|明天|后天|昨天|昨晚|周[一二三四五六日天]|星期[一二三四五六日天]|\d{4}-\d{2}-\d{2}))?(?:改到|调整到|移到)\s*(?<date>今天|明天|后天|下下周[一二三四五六日天]?|下周[一二三四五六日天]?|周[一二三四五六日天]|星期[一二三四五六日天]|\d{4}-\d{2}-\d{2})$/u,
+    /^(?:把)?(?<target>.+?)(?:从(?:今天|明天|后天|昨天|昨晚|周[一二三四五六日天]|星期[一二三四五六日天]|\d{4}-\d{2}-\d{2}))?(?:改到|调整到|移到)\s*(?<date>今天|明天|大后天|后天|昨天|昨晚|前天|下下周[一二三四五六日天]?|下周[一二三四五六日天]?|上上周[一二三四五六日天]|上周[一二三四五六日天]|这周[一二三四五六日天]|[0-9一二两三四五六七八九十]+天后|[0-9]{1,2}月[0-9]{1,2}[日号]|[0-9]{1,2}号|元旦|跨年|下周末|上上周末|上周末|周[一二三四五六日天]|星期[一二三四五六日天]|周末|\d{4}-\d{2}-\d{2})$/u,
   );
   const targetHint = match?.groups?.target;
   const dateWord = match?.groups?.date;
@@ -1001,7 +981,7 @@ const finalizeProposal = (
   // M7（2026-10-28 高危速修）：默认撤销能力由执行器真实信号派生（此前恒 true，
   // 使「自动执行仅限可撤销」防线形同虚设）；显式传参仍可覆盖。
   undoAvailable: boolean = isAIActionToolUndoable(proposal.toolName),
-  options: { forceConfirmReason?: string } = {},
+  options: { forceConfirmReason?: string; activeDate?: string } = {},
 ): AIActionProposal => {
   const decision = decideAIActionExecutionMode(proposal, {
     undoAvailable,
@@ -1061,6 +1041,17 @@ const buildTaskPlanDateProposal = (
 
   const isUnique = resolution.targets.length === 1;
   const task = isUnique ? resolution.targets[0] : null;
+  // 包2 G5 逾期感知：目标任务原计划日期已过去时在摘要中如实说明（用户改期
+  // 前能看到「该任务其实已经过期」；风险裁决仍由 decideAIActionExecutionMode 统一管）。
+  const taskEffectiveDate = (task?.planDate?.trim() || task?.startDate?.trim() || '');
+  const isTaskOverdue = Boolean(
+    isUnique
+    && taskEffectiveDate
+    && /^\d{4}-\d{2}-\d{2}$/u.test(taskEffectiveDate)
+    && /^\d{4}-\d{2}-\d{2}$/u.test(input.activeDate)
+    && taskEffectiveDate < input.activeDate,
+  );
+  const overdueSuffix = isTaskOverdue ? `（该任务原计划 ${taskEffectiveDate} 已过期）` : '';
   const proposal: AIActionProposal = {
     id: createProposalId(input, index),
     sessionId: input.sessionId,
@@ -1068,7 +1059,7 @@ const buildTaskPlanDateProposal = (
     toolName: 'task.updateFields',
     title: '调整任务日期',
     summary: isUnique
-      ? `将“${task?.title}”改到 ${change.planDate}`
+      ? `将“${task?.title}”改到 ${change.planDate}${overdueSuffix}`
       : `需要确认要修改哪个“${change.targetHint}”任务`,
     arguments: isUnique
       ? {
@@ -1092,7 +1083,9 @@ const buildTaskPlanDateProposal = (
     status: 'pending',
   };
 
-  return [finalizeProposal(proposal)];
+  // 包2 G4：改期提案经风险裁决时携带日期锚点——目标日期在过去时由裁决层
+  // 升级为 confirm（不得静默自动执行）。
+  return [finalizeProposal(proposal, undefined, { activeDate: input.activeDate })];
 };
 
 const buildTaskCreateProposal = (
@@ -2604,6 +2597,8 @@ export interface BuildTaskUpdateProposalFromCandidateInput {
   messageId: string;
   nowIso: string;
   createId?: () => string;
+  /** 当前日期锚点（包2 G4）：提供时过去日期改期经裁决升级为 confirm。 */
+  activeDate?: string;
 }
 
 /**
@@ -2699,7 +2694,8 @@ export const buildTaskUpdateProposalFromCandidate = (
     status: 'pending',
   };
 
-  return finalizeProposal(proposal);
+  // 包2 G4：携带锚点（候选改期目标在过去时由裁决层升级为 confirm）。
+  return finalizeProposal(proposal, undefined, input.activeDate ? { activeDate: input.activeDate } : {});
 };
 
 // 「推/延 N 天」类相对改期（MT05）：本地确定性补全。模型看不到本地任务列表

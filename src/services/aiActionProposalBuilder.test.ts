@@ -1513,3 +1513,84 @@ describe('MT05: 「推/延 N 天」相对改期动作管线确定性提案', () 
     expect(proposals).toHaveLength(0);
   });
 });
+
+describe('包2 G3/G4/G5：改期词族、过去日期防线与逾期感知', () => {
+  it('改期到 12月31日 / 3天后 / 元旦 均可解析（G3 词族扩展）', () => {
+    expect(build({ text: '把统计页导出改到12月31日' })[0]?.arguments).toMatchObject({
+      taskId: 'task-export-1',
+      changes: { planDate: '2026-12-31' },
+    });
+    expect(build({ text: '把统计页导出改到3天后' })[0]?.arguments).toMatchObject({
+      changes: { planDate: '2026-05-27' },
+    });
+    expect(build({ text: '把统计页导出改到元旦' })[0]?.arguments).toMatchObject({
+      changes: { planDate: '2027-01-01' },
+    });
+  });
+
+  it('改期到过去（上周末）产出 confirm 提案，不再自动执行（G4）', () => {
+    // 锚点 2026-05-24（周日）：上周六 = 2026-05-16，在过去。
+    const [proposal] = build({ text: '把统计页导出改到上周末' });
+    expect(proposal?.toolName).toBe('task.updateFields');
+    expect(proposal?.arguments).toMatchObject({ changes: { planDate: '2026-05-16' } });
+    expect(proposal?.executionMode).toBe('confirm');
+  });
+
+  it('改期到未来日期保持 auto（防线不误伤）', () => {
+    expect(build({ text: '把统计页导出改到明天' })[0]?.executionMode).toBe('auto');
+  });
+
+  it('目标已逾期时提案摘要带逾期说明（G5），改期目标在过去则 confirm', () => {
+    const overdueTask: Task = {
+      id: 'task-overdue',
+      title: '逾期作业',
+      status: 'todo',
+      planDate: '2026-05-20',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      updatedAt: AI_CHAT_FIXTURE_NOW,
+    };
+    const [proposal] = build({ text: '把逾期作业改到明天', tasks: [overdueTask] });
+    expect(proposal?.summary).toContain('已过期');
+    expect(proposal?.summary).toContain('2026-05-20');
+    // 改到明天（未来）→ 过去日期防线不触发 → auto；逾期说明仅为提示。
+    expect(proposal?.executionMode).toBe('auto');
+
+    const [pastReschedule] = build({ text: '把逾期作业改到上周三', tasks: [overdueTask] });
+    // 锚点 2026-05-24（周日）：上周三 = 2026-05-13。
+    expect(pastReschedule?.arguments).toMatchObject({ changes: { planDate: '2026-05-13' } });
+    expect(pastReschedule?.executionMode).toBe('confirm');
+  });
+
+  it('候选升级提案携带 activeDate 时过去日期改期升级为 confirm（G4）', () => {
+    const tasks: Task[] = [{
+      id: 't20',
+      title: '统计页导出',
+      status: 'todo',
+      planDate: '2026-05-26',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      updatedAt: AI_CHAT_FIXTURE_NOW,
+    }];
+    const withAnchor = buildTaskUpdateProposalFromCandidate({
+      sessionId: 'session-1',
+      messageId: 'message-1',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+      candidate: { targetHint: '统计页导出', planDate: '2026-05-20' },
+      tasks,
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+    });
+    expect(withAnchor?.executionMode).toBe('confirm');
+
+    const withoutAnchor = buildTaskUpdateProposalFromCandidate({
+      sessionId: 'session-1',
+      messageId: 'message-1',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+      candidate: { targetHint: '统计页导出', planDate: '2026-05-20' },
+      tasks,
+    });
+    expect(withoutAnchor?.executionMode).toBe('auto');
+  });
+});

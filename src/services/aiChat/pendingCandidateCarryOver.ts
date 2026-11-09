@@ -154,6 +154,51 @@ const isEmptyField = (value: unknown): boolean =>
 
 const CARRY_OVER_FIELDS = ['planDate', 'startTime', 'endTime'] as const;
 
+// 包3 G8：睡眠/饮水单候选跨轮日期沿用的指代守卫——用户本轮文本明确指代前文
+// （「昨晚那个改成 8 小时」「之前那个改一下」）才沿用池条目日期。「刚才/刚刚」
+// 指向现实中的近期事件而非前文候选，刻意不入表（「刚才喝了 300ml」指刚才喝水
+// 这个动作，日期就是今天）；饮食多候选不做沿用（实体名重复率高，如「牛奶」，
+// 名称包含匹配会把今天的记录误沿用成昨天）。
+const SINGLE_CANDIDATE_ANAPHORA_PATTERN = /那个|之前|上一?(?:条|个|次)|刚才说的/u;
+
+const SINGLE_CANDIDATE_KINDS = ['sleepCandidate', 'waterCandidate'] as const;
+
+type SingleCandidateKind = (typeof SINGLE_CANDIDATE_KINDS)[number];
+
+const carryOverSingleCandidateDate = (
+  payload: AIAssistantParsePayload,
+  pendingCandidates: AIChatPendingCandidateRef[],
+  userText: string | undefined,
+): boolean => {
+  const normalizedText = userText?.trim() ?? '';
+  if (!normalizedText || !SINGLE_CANDIDATE_ANAPHORA_PATTERN.test(normalizedText)) {
+    return false;
+  }
+
+  let changed = false;
+  for (const kind of SINGLE_CANDIDATE_KINDS) {
+    const target = payload[kind];
+    if (!target || typeof target !== 'object') {
+      continue;
+    }
+    const record = target as unknown as Record<string, unknown>;
+    if (!isEmptyField(record.date)) {
+      continue;
+    }
+    const poolEntry = pendingCandidates.find((ref) => ref.kind === kind);
+    const poolPayload = poolEntry?.payload;
+    if (!poolPayload || typeof poolPayload !== 'object') {
+      continue;
+    }
+    const poolDate = (poolPayload as Record<string, unknown>).date;
+    if (!isEmptyField(poolDate) && typeof poolDate === 'string') {
+      record.date = poolDate;
+      changed = true;
+    }
+  }
+  return changed;
+};
+
 type CarryOverTarget = Record<string, unknown> & {
   planDate?: string;
   startTime?: string;
@@ -182,12 +227,17 @@ const carryOverFromPool = (
 };
 
 /**
- * S4 核心：对新一轮 parse 载荷做池字段沿用。返回新载荷（不修改入参）。
- * 仅补空字段；池为空或无同实体命中时原样返回。
+ * S4 核心：对新一轮 parse 载荷做池字段沿用。tasks/taskUpdates 沿用走克隆改写、
+ * 不修改入参候选；sleep/water 单候选 date 沿用（包3 G8）直接改写候选对象——
+ * 该载荷由当轮 parse 结果所有，与 applyRelativeDateShiftToTaskUpdateCandidates
+ * 的就地修正同风格。池为空或无命中时原样返回。
+ * 包3 G8：options.userText 提供且命中指代词时，sleep/water 单候选的空 date
+ * 可沿用池条目日期（跨天「昨晚那个…」场景）；显式日期绝不覆盖。
  */
 export const applyPendingCandidateFieldCarryOver = (
   payload: AIAssistantParsePayload,
   pendingCandidates: AIChatPendingCandidateRef[],
+  options: { userText?: string } = {},
 ): AIAssistantParsePayload => {
   if (pendingCandidates.length === 0) {
     return payload;
@@ -195,8 +245,9 @@ export const applyPendingCandidateFieldCarryOver = (
   const poolEntityEntries = pendingCandidates.filter(
     (ref) => ref.kind === 'tasks' || ref.kind === 'taskUpdates',
   );
+  const singleCandidateChanged = carryOverSingleCandidateDate(payload, pendingCandidates, options.userText);
   if (poolEntityEntries.length === 0) {
-    return payload;
+    return singleCandidateChanged ? { ...payload } : payload;
   }
 
   let changed = false;

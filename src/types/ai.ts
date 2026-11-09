@@ -434,6 +434,11 @@ export interface AIAssistantParseContext {
   weekStartDate?: string;
   weekEndDate?: string;
   activeDate?: string;
+  /**
+   * 会话上次活跃日期（包3 G7 跨天对话）：与 currentDate 不同时提示词渲染
+   * 「会话隔了几天」块——相对日期词以当前锚点为准，前文对象沿用绝对日期。
+   */
+  sessionLastActiveDate?: string;
   dailyWaterGoal?: number;
   currentPage?: string;
   sourceLabel?: string;
@@ -613,6 +618,11 @@ export interface AIFreeformChatContext {
 export interface AIFreeformChatHistoryEntry {
   role: 'user' | 'assistant';
   content: string;
+  /**
+   * 消息创建时间（包3 G7，可选）：parse 链路提示词据此为近期对话标注日期，
+   * 支撑跨天指代理解；freeform 通道 normalizeHistory 忽略该字段（向后兼容）。
+   */
+  createdAt?: string;
 }
 
 export interface AIFreeformChatInput {

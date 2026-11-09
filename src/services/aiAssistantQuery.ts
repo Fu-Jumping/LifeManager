@@ -6,6 +6,7 @@ import {
   getWeekMonday,
   resolveRecallDateRange,
 } from '../shared/ai/recallDateRange';
+import { parseDateKey, resolveRelativeOffsetDate } from '../shared/ai/datePhraseLexicon';
 import { summarizeSleepTrend } from './wellnessTrends';
 import { getTaskDateRangeViews } from './recurringTaskRangeSummary';
 import { QUERY_EXCLUSION_ADVICE_OR_RECALL_PATTERN } from './aiChat/intentVocabulary';
@@ -43,14 +44,14 @@ const resolveQueryDate = (
   activeDate: string,
 ): string => {
   // 周锚定问法：上上周X(-2周) / 上周X(-1周) / 下下周X(+2周) / 下周X(+1周) /
-  // 这周周?X(本周)。注意「下下周」必须先于「下周」匹配（字面量包含）。
+  // 这周周?X、本周周?X(本周)。注意「下下周」必须先于「下周」匹配（字面量包含）。
   const anchoredWeekday = text.match(new RegExp(
-    `上上周周?${WEEKDAY_CHARS}|上周周?${WEEKDAY_CHARS}|下下周周?${WEEKDAY_CHARS}|下周周?${WEEKDAY_CHARS}|这周周?${WEEKDAY_CHARS}`,
+    `上上周周?${WEEKDAY_CHARS}|上周周?${WEEKDAY_CHARS}|下下周周?${WEEKDAY_CHARS}|下周周?${WEEKDAY_CHARS}|这周周?${WEEKDAY_CHARS}|本周周?${WEEKDAY_CHARS}`,
     'u',
   ));
   if (anchoredWeekday) {
     const monday = getWeekMonday(activeDate);
-    const WEEK_OFFSETS = [-14, -7, 14, 7, 0];
+    const WEEK_OFFSETS = [-14, -7, 14, 7, 0, 0];
     let weekdayWord: string | undefined;
     let weekOffset = 0;
     for (let index = 0; index < WEEK_OFFSETS.length; index += 1) {
@@ -66,11 +67,11 @@ const resolveQueryDate = (
       return addDays(monday, weekOffset + weekday - 1);
     }
   }
-  if (/昨天|昨晚|昨夜/u.test(text)) {
-    return addDays(activeDate, -1);
-  }
-  if (/明天|明日/u.test(text)) {
-    return addDays(activeDate, 1);
+  // 相对偏移词（前天/昨天/昨晚/昨夜/今天/明天/明日/后天/大后天/N天后）：
+  // 词法统一走 datePhraseLexicon（包1 G1 补齐 前天/后天/大后天/N天后）。
+  const offsetDate = resolveRelativeOffsetDate(text, activeDate);
+  if (offsetDate) {
+    return offsetDate;
   }
   const explicit = text.match(/(?<date>\d{4}-\d{2}-\d{2})/u);
   if (explicit?.groups?.date) {
@@ -92,6 +93,46 @@ const resolveQueryDate = (
       const futureDistance = Math.abs(Date.parse(`${future}T00:00:00.000Z`) - Date.parse(`${activeDate}T00:00:00.000Z`));
       return pastDistance <= futureDistance ? past : future;
     }
+  }
+  // 裸「D号」：就近取最近的该日（当月/前月/次月中合法者，平距取过去），
+  // 与 M月D日 就近年份同策略；「10月25号」由上方 M月D日 分支先命中不受影响。
+  const dayOfMonth = text.match(/(?<!\d)(?<day>\d{1,2})号(?!\d)/u);
+  if (dayOfMonth?.groups?.day) {
+    const day = Number(dayOfMonth.groups.day);
+    if (day >= 1 && day <= 31) {
+      const year = Number(activeDate.slice(0, 4));
+      const month = Number(activeDate.slice(5, 7));
+      const pad = (value: number) => String(value).padStart(2, '0');
+      const candidates: string[] = [];
+      for (const rawMonth of [month - 1, month, month + 1]) {
+        const candidateYear = rawMonth < 1 ? year - 1 : rawMonth > 12 ? year + 1 : year;
+        const candidateMonth = rawMonth < 1 ? 12 : rawMonth > 12 ? 1 : rawMonth;
+        const key = `${candidateYear}-${pad(candidateMonth)}-${pad(day)}`;
+        if (parseDateKey(key)) {
+          candidates.push(key);
+        }
+      }
+      if (candidates.length > 0) {
+        const anchorMs = Date.parse(`${activeDate}T00:00:00.000Z`);
+        candidates.sort((a, b) => {
+          const distanceA = Math.abs(Date.parse(`${a}T00:00:00.000Z`) - anchorMs);
+          const distanceB = Math.abs(Date.parse(`${b}T00:00:00.000Z`) - anchorMs);
+          if (distanceA !== distanceB) {
+            return distanceA - distanceB;
+          }
+          return a < b ? -1 : 1;
+        });
+        return candidates[0];
+      }
+    }
+  }
+  // 「上上周末/上周末」：过去自然周的周六，与录入侧周锚定词类同语义；
+  // 「上上周末」必须先于「上周末」匹配（字面量包含）。
+  if (/上上周末/u.test(text)) {
+    return addDays(getWeekMonday(activeDate), -14 + 5);
+  }
+  if (/上周末/u.test(text)) {
+    return addDays(getWeekMonday(activeDate), -7 + 5);
   }
   // 裸「周X」（无上/下/这前缀）：自锚点日起最近一次该星期几（含当天），
   // 与 taskDateResolution 的裸周X兜底同一语义。
@@ -148,6 +189,34 @@ const resolveTasksQuery = (
 // 任务清单；排除录入/删改词后按区间（本周/这周锚定）或问句日期列出。
 // 「列出(?!的)」排除「列出的任务内容」这类定语结构（S 系注入文本不得被劫持）。
 const TASK_LIST_IMPERATIVE_PATTERN = /(?:任务|待办)[^，。？?！!]{0,8}(?:列出来|列一下|列给我|看看|盘点)|(?:列出(?!的)|盘点)[^，。？?！!]{0,6}(?:任务|待办)/u;
+
+// 逾期任务（包2 G5）：单次任务有效日期（planDate 优先，缺省取 startDate）早于
+// 锚点日且未完成未删除。周期任务的逾期语义由 occurrence 覆写决定（recurringRule
+// 不在本分支展开），如实说明口径避免误报。
+const resolveOverdueQuery = (
+  snapshot: AIAssistantQueryInput['snapshot'],
+  activeDate: string,
+): string => {
+  const isPastIsoDate = (value: string | undefined): value is string =>
+    Boolean(value && /^\d{4}-\d{2}-\d{2}$/u.test(value) && value < activeDate);
+  const overdueTasks = snapshot.tasks
+    .filter((task) => (
+      !task.deletedAt
+      && task.status === 'todo'
+      && !task.recurringRule
+      && (isPastIsoDate(task.planDate) || (!task.planDate && isPastIsoDate(task.startDate)))
+    ))
+    .sort((a, b) => (a.planDate ?? a.startDate ?? '').localeCompare(b.planDate ?? b.startDate ?? ''));
+
+  if (overdueTasks.length === 0) {
+    return `以 ${activeDate} 为准，没有逾期未完成的任务。`;
+  }
+
+  const lines = overdueTasks.map((task, index) => (
+    `${index + 1}. ${task.title}（原计划 ${task.planDate ?? task.startDate}）`
+  ));
+  return `共有 ${overdueTasks.length} 条逾期未完成的任务（按原计划日期排序）：\n${lines.join('\n')}`;
+};
 
 const resolveTaskListQuery = (
   snapshot: AIAssistantQueryInput['snapshot'],
@@ -675,7 +744,9 @@ const ADVICE_OR_RECALL_PATTERN = QUERY_EXCLUSION_ADVICE_OR_RECALL_PATTERN;
 
 // 锚定到过去周的事实查询（「上周三吃了什么」）不是回顾问题，先于排除规则处理；
 // 花销汇总按周区间聚合饮食 cost 字段。两者都必须带明确的周锚点词才生效。
-const ANCHORED_PAST_WEEK_DIET_PATTERN = /(上上周|上周)周?[一二三四五六日天]/u;
+// 「上上周末/上周末」为包1 G1 补词：与上周X 同属过去周锚定，且「上周末」含
+// 排除词「上周」字面量，必须在本分支先行命中（否则被排除规则吞掉走 recall）。
+const ANCHORED_PAST_WEEK_DIET_PATTERN = /(上上周|上周)周?[一二三四五六日天]|上上?周末/u;
 const SPEND_QUERY_PATTERN = /花销|花费|支出|花了多少钱/u;
 const SPEND_RANGE_ANCHOR_PATTERN = /上上周|上周|本周|这周/u;
 const DIET_ASK_PATTERN = /吃了什么|吃了啥|吃的什么|饮食|吃什么|吃了些什么|吃了些啥|吃过什么/u;
@@ -704,6 +775,11 @@ const SLEEP_EXTREME_PATTERN = /哪(?:天|一天|个晚上|晚)[^，。；？?！
 const DAY_RECAP_PATTERN = /(?:\d{1,2}月\d{1,2}[日号]|\d{4}-\d{2}-\d{2}|昨天|前天)[^，。；？?！!]{0,8}(?:干|做)(?:了|过)(?:一?些)?(?:什么|啥)/u;
 // 月份锚定 + 睡眠（Q20）：「9月份我的睡眠怎么样」按月区间聚合，空/近空如实。
 const MONTH_SLEEP_TOPIC_PATTERN = /睡眠|睡得|睡了/u;
+// 逾期任务清单（包2 G5）：逾期/超期/过期/拖着/拖了 与任务类词共现；「拖了怎么办」
+// 类征询建议让给 coach（建议语守卫，同 MT10 专注守卫模式）。「拖延」本身在
+// ADVICE_OR_RECALL 排除表内，本分支先于排除规则处理。
+const OVERDUE_TASK_PATTERN = /(?:逾期|超期|过期|拖着|拖了)[^，。；？?！!]{0,12}(?:任务|作业|待办|事项)|(?:任务|作业|待办|事项)[^，。；？?！!]{0,12}(?:逾期|超期|过期|拖着|拖了)/u;
+const OVERDUE_ADVICE_GUARD_PATTERN = /怎么办|如何|建议|怎么安排/u;
 
 export const resolveAIAssistantQuery = (
   input: AIAssistantQueryInput,
@@ -725,6 +801,15 @@ export const resolveAIAssistantQuery = (
       topic: 'tasks',
       date: listDate,
       answer: resolveTasksQuery(snapshot, listDate),
+    };
+  }
+  // 逾期任务清单（包2 G5）：先于问句门与建议/回顾排除（「拖延」在排除表内），
+  // 问句与祈使两种句式都直答真实逾期列表；空态如实说明。
+  if (OVERDUE_TASK_PATTERN.test(text) && !OVERDUE_ADVICE_GUARD_PATTERN.test(text)) {
+    return {
+      topic: 'tasks',
+      date: activeDate,
+      answer: resolveOverdueQuery(snapshot, activeDate),
     };
   }
   // 什么时候/几天 支撑习惯打卡回看问句（「上次打卡是什么时候」「这周打卡了几天」）；
@@ -836,11 +921,13 @@ export const resolveAIAssistantQuery = (
   }
 
   // 任务查询锚定到问句里的日期词（「明天我要干嘛」要查明天，不是今天），
-  // 「今天还有什么任务」这类带“还/都”的问法也要命中。
+  // 「今天还有什么任务」这类带“还/都”的问法也要命中；
+  // 前天/后天/大后天/N天后 为包1 G1 补词（词法统一经 resolveQueryDate）。
   if (
     (
-      /(?:今天|今日|明天|明日)[^，。；？?!！]{0,6}任务/u.test(text)
-      || /(?:今天|今日|明天|明日)\s*我?\s*(?:要|该|得)?(?:干|做)(?:点|些)?(?:嘛|什么|啥)/u.test(text)
+      /(?:今天|今日|明天|明日|后天|大后天|前天)[^，。；？?!！]{0,6}任务/u.test(text)
+      || /(?:[0-9一二两三四五六七八九十]+天后)[^，。；？?!！]{0,6}任务/u.test(text)
+      || /(?:今天|今日|明天|明日|后天|大后天)\s*我?\s*(?:要|该|得)?(?:干|做)(?:点|些)?(?:嘛|什么|啥)/u.test(text)
     )
     && !/新建|添加|创建|删除|删掉|删了/u.test(text)
   ) {
@@ -861,7 +948,7 @@ export const resolveAIAssistantQuery = (
     };
   }
 
-  if (/(?:今天|今天|昨天|昨晚|昨夜|今日)\s*的?\s*(?:睡眠|睡了)|睡了多久/u.test(text)) {
+  if (/(?:今天|今天|昨天|昨晚|昨夜|前天|前晚|今日)\s*的?\s*(?:睡眠|睡了)|睡了多久/u.test(text)) {
     const date = resolveQueryDate(text, activeDate);
     return {
       topic: 'sleep',
@@ -879,7 +966,7 @@ export const resolveAIAssistantQuery = (
     };
   }
 
-  if (/(?:今天|昨天|昨晚|昨夜|今日)\s*的?\s*(?:饮食|吃了)|吃了什么|吃了啥/u.test(text)) {
+  if (/(?:今天|昨天|昨晚|昨夜|前天|今日)\s*的?\s*(?:饮食|吃了)|吃了什么|吃了啥/u.test(text)) {
     const date = resolveQueryDate(text, activeDate);
     return {
       topic: 'diet',
