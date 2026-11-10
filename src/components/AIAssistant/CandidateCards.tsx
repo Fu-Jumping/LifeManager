@@ -13,6 +13,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
+import { describeRecurring } from '../../shared/ai/recurringPhraseLexicon';
 import type {
   AIAssistantClarificationQuestion,
   AIAssistantDietCandidate,
@@ -1150,6 +1151,13 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
               return (
                 <div key={taskId}>
                   <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                    {task.recurring ? (
+                      <Space wrap size={4}>
+                        <Tag data-testid={`ai-task-recurring-${index}`} color="green">
+                          {`周期：${describeRecurring(task.recurring)}${task.recurringPhrase ? `（${task.recurringPhrase}）` : ''}`}
+                        </Tag>
+                      </Space>
+                    ) : null}
                     {editing ? (
                       <Space orientation="vertical" size={8} style={{ width: '100%' }}>
                         <Input
@@ -2811,6 +2819,13 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
               return (
                 <div key={dietId}>
                   <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                    {item.quantityText ? (
+                      <Space wrap size={4}>
+                        <Tag data-testid={`ai-diet-quantity-${index}`}>
+                          {`数量：${item.quantityText}`}
+                        </Tag>
+                      </Space>
+                    ) : null}
                     {editing ? (
                       <Space orientation="vertical" size={8} style={{ width: '100%' }}>
                         <Input

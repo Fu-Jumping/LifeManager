@@ -8,6 +8,40 @@ import {
   normalizeAIReflectionLetterResult,
 } from './schemas';
 
+describe('2026-11-10 G3：周期短语换算与饮食数量透传', () => {
+  it('recurringPhrase 原样保留并由本地词法换算出 recurring', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      tasks: [
+        { title: '给工位的多肉浇水', planDate: '明天', recurringPhrase: '每隔一天', isDailyPlan: false },
+        { title: '背单词', recurringPhrase: '工作日', isDailyPlan: false },
+        { title: '普通任务', isDailyPlan: false },
+      ],
+    });
+
+    expect(normalized.tasks[0].recurringPhrase).toBe('每隔一天');
+    expect(normalized.tasks[0].recurring).toEqual({ frequency: 'daily', interval: 2 });
+    expect(normalized.tasks[1].recurring).toEqual({
+      frequency: 'weekly',
+      interval: 1,
+      byDay: [1, 2, 3, 4, 5],
+    });
+    expect(normalized.tasks[2].recurringPhrase).toBeUndefined();
+    expect(normalized.tasks[2].recurring).toBeUndefined();
+  });
+
+  it('quantityText 原样透传且空值丢弃', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      dietCandidates: [
+        { name: '米饭', quantityText: ' 两碗 ' },
+        { name: '奶茶', quantityText: '   ' },
+      ],
+    });
+
+    expect(normalized.dietCandidates[0].quantityText).toBe('两碗');
+    expect(normalized.dietCandidates[1].quantityText).toBeUndefined();
+  });
+});
+
 describe('normalizeAIAssistantParsePayload', () => {
   it('keeps supported fields and drops invalid entries', () => {
     const normalized = normalizeAIAssistantParsePayload({

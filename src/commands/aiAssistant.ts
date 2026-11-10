@@ -648,6 +648,15 @@ export const createAIAssistantCommands = (
         ? `未能解析日期「${candidatePlanDate}」，已改用${planDate ?? '（空）'}；请补充具体日期（YYYY-MM-DD）`
         : undefined;
 
+      // 2026-11-10 G3 立项①：周期候选落库 dateMode/recurringRule/startDate
+      //（结构化规则由本地词法 parseRecurringPhrase 换算，startDate 用已解析 planDate 锚定）。
+      const recurringRule = candidate.recurring
+        ? {
+          frequency: candidate.recurring.frequency,
+          interval: candidate.recurring.interval,
+          ...(candidate.recurring.byDay?.length ? { byDay: candidate.recurring.byDay } : {}),
+        }
+        : undefined;
       const saved = await taskCommands.saveTask(
         {
           id: createId(),
@@ -657,6 +666,13 @@ export const createAIAssistantCommands = (
           scene: resolveTaskSceneForWrite(candidate),
           quadrant: candidate.quadrant ?? getFallbackTaskQuadrant(),
           planDate,
+          ...(recurringRule
+            ? {
+              dateMode: 'recurring' as const,
+              recurringRule,
+              startDate: planDate,
+            }
+            : {}),
           isDailyPlan: candidate.isDailyPlan,
           estimatedTime: candidate.estimatedMinutes,
           ...(candidate.startTime?.trim() ? { startTime: candidate.startTime.trim() } : {}),
@@ -1002,7 +1018,13 @@ export const createAIAssistantCommands = (
       const requestedTime = normalizeTime(candidate.time, fallbackTime);
       const existingDietRecords = await wellnessRepo.readDietRecords();
       const time = resolveAvailableDietTime(existingDietRecords, date, requestedTime);
-      const name = candidate.name.trim();
+      // 2026-11-10 G3 立项②：数量文本（quantityText）确认写入时折入 name
+      //（「米饭」+「两碗」→「米饭（两碗）」）；name 已含同数量词时不重复折叠。
+      const rawName = candidate.name.trim();
+      const quantity = candidate.quantityText?.trim();
+      const name = quantity && !rawName.includes(quantity)
+        ? `${rawName}（${quantity}）`
+        : rawName;
 
       return wellnessCommands.saveDietRecord(
         {

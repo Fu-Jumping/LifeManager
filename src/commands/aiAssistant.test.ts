@@ -56,6 +56,138 @@ describe('ai assistant commands', () => {
     );
   });
 
+  // 2026-11-10 G3 立项①：周期候选落库 dateMode/recurringRule/startDate。
+  it('persists recurring candidates as dateMode recurring with the parsed rule', async () => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => 'ai-task-r1',
+    });
+
+    await commands.confirmTaskCandidate(
+      {
+        title: '给工位的多肉浇水',
+        planDate: '2026-10-13',
+        isDailyPlan: false,
+        recurringPhrase: '每隔一天',
+        recurring: { frequency: 'daily', interval: 2 },
+      },
+      {
+        defaultPlanDate: '2026-10-12',
+        nowIso: '2026-10-12T10:00:00.000Z',
+      },
+    );
+
+    expect(saveTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '给工位的多肉浇水',
+        dateMode: 'recurring',
+        recurringRule: { frequency: 'daily', interval: 2 },
+        startDate: '2026-10-13',
+        planDate: '2026-10-13',
+      }),
+      '2026-10-12T10:00:00.000Z',
+    );
+  });
+
+  it('keeps non-recurring candidates free of dateMode fields (回归)', async () => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => 'ai-task-s1',
+    });
+
+    await commands.confirmTaskCandidate(
+      { title: '交作业', isDailyPlan: false },
+      { defaultPlanDate: '2026-10-12', nowIso: '2026-10-12T10:00:00.000Z' },
+    );
+
+    const payload = saveTask.mock.calls[0][0];
+    expect(payload.dateMode).toBeUndefined();
+    expect(payload.recurringRule).toBeUndefined();
+  });
+
+  // 2026-11-10 G3 立项②：数量文本折入 name（不重复折叠）。
+  it('folds quantityText into the diet record name once', async () => {
+    const saveDietRecord = vi.fn(async (record) => ({ record }));
+    const commands = createAIAssistantCommands({
+      wellnessCommands: {
+        saveDietRecord,
+      },
+      wellnessRepo: {
+        readDietRecords: vi.fn(async () => []),
+      },
+      createId: () => 'diet-1',
+    });
+
+    await commands.confirmDietCandidate(
+      {
+        name: '米饭',
+        quantityText: '两碗',
+        mealType: 'lunch',
+        date: '2026-10-12',
+        time: '12:10',
+      },
+      {
+        defaultDate: '2026-10-12',
+        nowIso: '2026-10-12T12:00:00.000Z',
+      },
+    );
+    expect(saveDietRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ name: '米饭（两碗）' }),
+      '2026-10-12T12:00:00.000Z',
+    );
+
+    await commands.confirmDietCandidate(
+      {
+        name: '米饭（两碗）',
+        quantityText: '两碗',
+        mealType: 'lunch',
+        date: '2026-10-12',
+        time: '12:10',
+      },
+      {
+        defaultDate: '2026-10-12',
+        nowIso: '2026-10-12T12:05:00.000Z',
+      },
+    );
+    expect(saveDietRecord).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: '米饭（两碗）' }),
+      '2026-10-12T12:05:00.000Z',
+    );
+  });
   it('defaults non-daily task candidates onto the provided active plan date when the AI omits planDate', async () => {
     const saveTask = vi.fn(async (task) => ({
       task,

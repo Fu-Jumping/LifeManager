@@ -2218,6 +2218,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       ...(candidate.color?.trim() ? { color: candidate.color } : {}),
       ...(candidate.status ? { status: candidate.status } : {}),
       isDailyPlan: candidate.isDailyPlan === true,
+      // 2026-11-10 G3 立项①：周期候选经本地词法换算后随提案透传（task.create 合同已支持）。
+      ...(candidate.recurring
+        ? {
+          dateMode: 'recurring' as const,
+          recurringRule: {
+            frequency: candidate.recurring.frequency,
+            interval: candidate.recurring.interval,
+            ...(candidate.recurring.byDay?.length ? { byDay: candidate.recurring.byDay } : {}),
+          },
+        }
+        : {}),
+      ...(candidate.recurringPhrase ? { recurringPhrase: candidate.recurringPhrase } : {}),
     },
     riskLevel: 'low',
     executionMode: 'confirm',

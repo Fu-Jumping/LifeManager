@@ -1052,6 +1052,39 @@ describe('aiActionExecutor', () => {
     );
   });
 
+  // 2026-11-10 G3 立项①：周期候选参数（dateMode/recurringRule/recurringPhrase）透传候选。
+  it('passes recurring args through task.create into the candidate', async () => {
+    const { executor, aiAssistantCommands } = createHarness();
+
+    await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'task.create',
+        title: '新建周期任务',
+        summary: '新建任务「给多肉浇水」',
+        arguments: {
+          title: '给多肉浇水',
+          planDate: '2026-10-13',
+          dateMode: 'recurring',
+          recurringRule: { frequency: 'daily', interval: 2 },
+          recurringPhrase: '每隔一天',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(aiAssistantCommands.confirmTaskCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '给多肉浇水',
+        recurringPhrase: '每隔一天',
+        recurring: { frequency: 'daily', interval: 2 },
+      }),
+      expect.anything(),
+    );
+  });
+
   it('soft-deletes a task via task.softDelete and restores the snapshot on undo', async () => {
     const { executor, taskCommands } = createHarness();
 

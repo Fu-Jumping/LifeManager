@@ -880,6 +880,65 @@ describe('AIAssistantPage', () => {
     expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
   });
 
+  // 2026-11-10 G3 立项①：周期候选确认时，合成提案透传 dateMode/recurringRule/recurringPhrase。
+  it('recurring task candidates synthesize audit proposals carrying the recurring rule', async () => {
+    confirmTaskCandidateMock.mockResolvedValue({ task: { id: 'created-recurring-1', title: 'Recurring task' }, tasks: [], created: true });
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      tasks: [
+        {
+          title: '给多肉浇水',
+          planDate: '2026-10-13',
+          isDailyPlan: false,
+          recurringPhrase: '每隔一天',
+          recurring: { frequency: 'daily', interval: 2 },
+        },
+      ],
+    }));
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    const dbUpdateCalls: Array<{ key: string; value: unknown }> = [];
+    const electronAPI = (window as typeof window & {
+      electronAPI: { dbUpdate: (key: string, value: unknown) => Promise<unknown> };
+    }).electronAPI;
+    const originalDbUpdate = electronAPI.dbUpdate.bind(electronAPI);
+    electronAPI.dbUpdate = vi.fn(async (key: string, value: unknown) => {
+      dbUpdateCalls.push({ key, value });
+      return originalDbUpdate(key, value);
+    });
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '帮我记录一个周期任务',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
+    expect(await screen.findByText('给多肉浇水')).toBeInTheDocument();
+    await clickWithAct(screen.getByRole('button', { name: '创建任务' }));
+
+    await waitFor(() => {
+      expect(confirmTaskCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: '给多肉浇水',
+          recurringPhrase: '每隔一天',
+          recurring: { frequency: 'daily', interval: 2 },
+        }),
+        expect.anything(),
+      );
+      const proposalsCall = [...dbUpdateCalls]
+        .reverse()
+        .find((call) => call.key === 'aiActionProposals');
+      expect(proposalsCall).toBeDefined();
+      const proposals = (proposalsCall!.value as Array<{ toolName: string; arguments: Record<string, unknown> }>)
+        .filter((proposal) => proposal.toolName === 'task.create');
+      expect(proposals.length).toBeGreaterThan(0);
+      expect(proposals[0].arguments).toMatchObject({
+        dateMode: 'recurring',
+        recurringRule: { frequency: 'daily', interval: 2 },
+        recurringPhrase: '每隔一天',
+      });
+    }, { timeout: 8000 });
+  });
+
   it('任务候选确认落审计凭据：提案与执行记录持久化且可撤销（H5 审计化）', async () => {
     confirmTaskCandidateMock.mockResolvedValue({ task: { id: 'created-task-1', title: 'Created task' }, tasks: [], created: true });
     parseInputMock.mockResolvedValue(createParseSuccessResult({

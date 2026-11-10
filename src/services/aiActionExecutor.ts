@@ -731,6 +731,31 @@ export const createAIActionExecutor = (
     color: readOptionalString(args, 'color'),
     status: readOptionalString(args, 'status') as Task['status'] | undefined,
     isDailyPlan: args.isDailyPlan === true,
+    // 2026-11-10 G3 立项①：周期候选（dateMode/recurringRule 为合同字段；
+    // recurringPhrase 为审计原短语，仅透传展示）。合同名 recurringRule → 候选字段 recurring。
+    ...(args.dateMode === 'recurring' && readOptionalString(args, 'recurringPhrase')
+      ? { recurringPhrase: readOptionalString(args, 'recurringPhrase') }
+      : {}),
+    ...((() => {
+      const rule = args.recurringRule;
+      if (!rule || typeof rule !== 'object') {
+        return {};
+      }
+      const typed = rule as { frequency?: string; interval?: number; byDay?: number[] };
+      if (typed.frequency !== 'daily' && typed.frequency !== 'weekly' && typed.frequency !== 'monthly') {
+        return {};
+      }
+      if (typeof typed.interval !== 'number' || typed.interval < 1) {
+        return {};
+      }
+      return {
+        recurring: {
+          frequency: typed.frequency,
+          interval: typed.interval,
+          ...(Array.isArray(typed.byDay) && typed.byDay.length > 0 ? { byDay: typed.byDay } : {}),
+        } as NonNullable<AIAssistantTaskCandidate['recurring']>,
+      };
+    })()),
   };
   const result = await aiAssistantCommands.confirmTaskCandidate(
     candidate,

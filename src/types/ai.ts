@@ -5,6 +5,7 @@ import type {
   AIProviderReadiness,
   AIValidationSurface,
 } from '../shared/ai/providerTypes';
+import type { AIAssistantRecurringRule } from '../shared/ai/recurringPhraseLexicon';
 import type {
   DietFeeling,
   FoodSource,
@@ -31,6 +32,10 @@ export interface AIAssistantTaskCandidate {
   quadrant?: TaskQuadrant;
   status?: TaskStatus;
   isDailyPlan: boolean;
+  /** 模型原样透传的周期短语（「每隔一天」「每两周」「工作日」），本地词法换算，禁止模型自算。 */
+  recurringPhrase?: string;
+  /** 本地 parseRecurringPhrase 换算结果；phrase 解析失败时为空。 */
+  recurring?: AIAssistantRecurringRule;
 }
 
 export interface AIAssistantTaskUpdateCandidate {
@@ -114,6 +119,8 @@ export interface AIAssistantDietCandidate {
   time?: string;
   mealType?: 'breakfast' | 'lunch' | 'dinner' | 'snack';
   name: string;
+  /** 数量文本（「两碗」「一大杯」），候选层字段；确认写入时折入 DietRecord.name。 */
+  quantityText?: string;
   icons?: string[];
   tags?: FoodSource[];
   feeling?: DietFeeling;

@@ -151,7 +151,7 @@ describe('AI assistant parse extraction and intent-layering entries (P2-3)', () 
   it('treats plan creation with a check-in remark as a task candidate, not a check-in', () => {
     const prompt = buildAIAssistantSystemPrompt();
 
-    expect(prompt).toContain('「从明天开始每天X」「以后每周X」是计划创建');
+    expect(prompt).toContain('「从明天开始每天X」「以后每周X」「每隔一天X」「工作日每天X」是计划创建');
     expect(prompt).toContain('不要当成一次已发生的打卡');
   });
 

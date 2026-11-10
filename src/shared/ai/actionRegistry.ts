@@ -343,6 +343,8 @@ const ACTION_REGISTRY_ENTRIES = {
         },
         required: ['frequency', 'interval'],
       },
+      // 2026-11-10 G3 立项①：候选确认的周期原短语（审计摘要展示用，换算由本地词法负责）。
+      recurringPhrase: { type: 'string' },
     }),
     validateArguments: validators.taskCreate,
   }),
