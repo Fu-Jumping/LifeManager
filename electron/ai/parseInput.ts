@@ -16,6 +16,7 @@ import {
   applyAIAssistantCandidateDateResolution,
   applyAIAssistantTaskPlanDateResolution,
 } from '../../src/shared/ai/taskDateResolution';
+import { applyCapturePhraseFallback } from '../../src/shared/ai/capturePhraseLexicon';
 import type {
   AIAssistantParsePayload,
   AIAssistantParseError,
@@ -472,6 +473,36 @@ const applyDeterministicTaskDateResolution = (
     getEffectiveTodayDate(context),
   );
 
+// 2026-11-10 G3 立项①②收敛兜底：周期短语/数量/中文数字金额即使有提示词条目，
+// 模型填写收敛率仍不稳定（真实链路三轮回归实证 E13/E14/E17/E18 未收敛）。
+// 按「本地词表优于模型自觉」同款哲学，从原文确定性提取并就近标题锚定挂载到
+// 缺失字段；模型已填的字段一律不覆盖。
+const applyDeterministicCapturePhraseFallback = (
+  payload: AIAssistantParsePayload,
+  userText?: string,
+): AIAssistantParsePayload => {
+  const normalizedUserText = userText?.trim();
+  if (!normalizedUserText) {
+    return payload;
+  }
+  if (!payload.tasks.some((task) => !task.recurring)
+    && !payload.dietCandidates.some((diet) => !diet.quantityText)
+    && !payload.dietCandidates.some((diet) => diet.cost === undefined)) {
+    return payload;
+  }
+
+  const fallback = applyCapturePhraseFallback(payload.tasks, payload.dietCandidates, normalizedUserText);
+  if (fallback.tasks === payload.tasks && fallback.dietCandidates === payload.dietCandidates) {
+    return payload;
+  }
+
+  return {
+    ...payload,
+    tasks: [...fallback.tasks],
+    dietCandidates: [...fallback.dietCandidates],
+  };
+};
+
 const buildNormalizationWarnings = (
   issues: AIAssistantParseNormalizationIssue[],
 ): string[] => {
@@ -795,7 +826,10 @@ export const parseAIInput = async (
     const normalizedPayload = applyDailySummaryMarkdownFormatting(
       backfillExplicitSectionPayload(
         applyDeterministicTaskDateResolution(
-          normalizationReport.payload,
+          applyDeterministicCapturePhraseFallback(
+            normalizationReport.payload,
+            normalizedInput,
+          ),
           input.context,
           normalizedInput,
         ),

@@ -44,6 +44,115 @@ const createRegistry = (adapterOverrides: Partial<{
   }),
 });
 
+describe('parseAIInput capture phrase fallback', () => {
+  const baseInput = {
+    providerPreset: 'openai' as const,
+    baseUrl: 'https://api.openai.com/v1/',
+    model: 'gpt-4.1-mini',
+    enableStreaming: false,
+    input: '以后每隔一天给工位的多肉浇一次水，午饭两碗米饭花了二十三块五',
+    context: {
+      currentDate: '2026-10-12',
+      timezone: 'Asia/Shanghai',
+      weekStartDate: '2026-10-12',
+      weekEndDate: '2026-10-18',
+      dailyWaterGoal: 2000,
+    },
+  };
+
+  const registry = createRegistry({
+    parseInput: vi.fn(async () => ({
+      surface: 'responses' as const,
+      message: '解析完成',
+      rawResult: {
+        clarifications: [],
+        clarificationQuestions: [],
+        tasks: [
+          { title: '给工位的多肉浇水', planDate: '明天', isDailyPlan: false },
+        ],
+        taskUpdates: [],
+        dailySummaryDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        focusCandidates: [],
+        dietCandidates: [
+          { date: '2026-10-12', mealType: 'lunch', name: '米饭' },
+        ],
+        habitRecordCandidates: [],
+        habitCandidates: [],
+        waterCandidate: null,
+        memoryDrafts: [],
+        unclassifiedText: '',
+      },
+    })),
+  });
+
+  // 2026-11-10 G3 收敛兜底：模型漏填 recurringPhrase/quantityText/cost 时，
+  // 本地从原文确定性提取并就近锚定挂载（真实链路三轮实证模型填写不稳定）。
+  it('attaches recurring/quantity/cost deterministically when the model omits them', async () => {
+    const result = await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-10-12T12:00:00.000Z',
+      registry,
+    });
+
+    expect(result.parsed.tasks[0]).toMatchObject({
+      title: '给工位的多肉浇水',
+      recurringPhrase: '每隔一天',
+      recurring: { frequency: 'daily', interval: 2 },
+    });
+    expect(result.parsed.dietCandidates[0]).toMatchObject({
+      name: '米饭',
+      quantityText: '两碗',
+      cost: 23.5,
+    });
+  });
+
+  it('never overwrites fields the model already filled', async () => {
+    const filledRegistry = createRegistry({
+      parseInput: vi.fn(async () => ({
+        surface: 'responses' as const,
+        message: '解析完成',
+        rawResult: {
+          clarifications: [],
+          clarificationQuestions: [],
+          tasks: [
+            {
+              title: '给工位的多肉浇水',
+              planDate: '明天',
+              isDailyPlan: false,
+              recurringPhrase: '每三天',
+              recurring: { frequency: 'daily', interval: 3 },
+            },
+          ],
+          taskUpdates: [],
+          dailySummaryDraft: null,
+          weeklyReviewDraft: null,
+          sleepCandidate: null,
+          focusCandidates: [],
+          dietCandidates: [
+            { date: '2026-10-12', mealType: 'lunch', name: '米饭', cost: 12 },
+          ],
+          habitRecordCandidates: [],
+          habitCandidates: [],
+          waterCandidate: null,
+          memoryDrafts: [],
+          unclassifiedText: '',
+        },
+      })),
+    });
+
+    const result = await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-10-12T12:00:00.000Z',
+      registry: filledRegistry,
+    });
+
+    expect(result.parsed.tasks[0].recurring).toEqual({ frequency: 'daily', interval: 3 });
+    expect(result.parsed.dietCandidates[0].cost).toBe(12);
+  });
+});
+
 describe('parseAIInput', () => {
   const baseInput = {
     providerPreset: 'openai' as const,
