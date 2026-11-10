@@ -471,6 +471,21 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - 验证：lint 零警告；`test:renderer` 2158/2158 全绿（首轮两次单失败按台账复跑定性环境波动）；`test:electron` 345/345；`tsc -b` + vite build 三阶段（renderer/main/preload）通过；electron-builder 打包步骤被 `release/2.3.0/win-unpacked/resources/app.asar`（10-30 遗留产物）的进程锁阻断（三轮重试 + 无相关进程 + 删除受阻，定性环境锁非代码问题），打包待锁释放后复跑确认。
 - 真实链路定向评测（2026-11-10，用户拍板跑定向日期组，`--tag date-mech-*`，种子 DBData 入参隔离 + ACTIVE_DATE=2026-10-12）：**24/24 全过零失败零 pending**——main 日期组 8/8（R14/R16/R17/R18/R20/R21/A03/A08，含 A08「改到昨天」经新过去日期防线出确认、A03/R20 改期链路）、v2 日期组 6/6（R22/R23 锚点合同、R24/R26 周末词族、R25 昨晚补记、R35）、v3 日期组 5/5（A28 双改期、R38 自我更正、R42 跨年元旦、R43 星期矛盾澄清、M03 就近锚定）、v4 多轮 5/5（MT05 相对推迟、MT06 提前一天、MT07 澄清后日期、MT08/MT12 跨轮改时间不丢日期）。数据备份/恢复 md5 逐字节一致（`artifacts/eval-backup-date-mech-20261110/`，db `b568f84d…`、config `46269e33…`），逐批明细 `artifacts/eval/progress-date-mech-{main,v2,v3,v4}.json`。新增能力（前天/逾期查询/新词族）由单测锁定，未新增评测用例。
 
+#### 2.1.32 说法覆盖面全修：词面扩展、提示词硬约束与周期/数量/时段/月口径立项落地（2026-11-10，当前生效形态）
+
+依据同日「说法覆盖面」探索测试（12 方面 62 条真实链路 + 32 条复跑确认，坏例清单 `artifacts/exploratory-date-analog/findings.md` 31 条），用户拍板三组全修 + 三项立项（周期任务表达 / 饮食候选数量字段 / 花费月口径，课表时段筛选随没做类一并落地），实施计划 `docs/plans/2026-11-10-ai-assistant-phrase-coverage-full-fix-plan.md`（按先例留磁盘不入库）。三笔 feat 提交。
+
+- **G1 词面扩展（认词名单类）**：完成动词族补「刷完了/看完了/学完了/背完了/听完了/练完了/写完了/收工了/拿下了」（`extractCompletedTaskTarget` + prompts 完成词条目同源，E06/E07）；prompts 新增告吹/放弃/搁置三词条（黄了吹了泡汤了→澄清处置禁 completed、不干了→澄清禁 completed、先放一放→status=blocked，E08/E09/E10）；建议门新增名词守卫 `ADVICE_NOUN_GUARD_PATTERN`（职业规划书/数据分析类名词不再劫持记录与写作请求进 advice 路由，E25/E29，intentVocabulary 对账表登记）；写作词表补体裁（检讨/心得/读后感/求职信/推荐信/感谢信）并新增形态三（润色/改写/扩写可带一下；翻译须完整形状防劫持「翻译练习」，E28/E29/E31/E32）；花费问法词面补「花了多少/花多少/开销/伙食费/饭钱」+ 问句门补「多大」（E48/E49/E50）；课表问法补「有课吗/有没有课/满不满课/课多不多」+ 问句门补「有课/没课/满不满」（E58/E59）。
+- **G3 立项③ 花费月口径**：`recallDateRange.ts` 新增 `resolveMonthDateRange`（本月/上月自然月，label 联合类型扩展）；花费分支周锚点优先、月锚点次之、「伙食费/开销」类笼统问法无锚点默认本月并在答案明示口径（E52）。
+- **G3 立项④ 课表时段筛选**：`resolveCourseQuery` 增可选时段参数（上午<12 / 中午 11-13 / 下午 13-18 / 晚上≥18 按 startHour 过滤），时段问法空态如实（「明天下午没有课程安排」），不把全天课当时段答案（E58-E61 根因，此前被种子布局掩盖）。
+- **G2 提示词硬约束词条**：睡眠边界（通宵/没睡不建常规候选不逼问入睡起床时间、眯了N分钟→naps 禁只评论，E38/E39/E42）；俗称绑定（运动类口语归位现有习惯、绑定失败必须候选或澄清禁纯闲聊禁幻影任务禁重复建习惯，E53/E55/E19/E45）+ `candidateTargetSuggestions.scoreHabitFromSourceText` 同域词表加分（撸铁/健身/晨跑/夜跑/跑步/打球/游泳/跳绳→运动、背词→背单词、起床→早起，剥离「了/会儿/一下」填充词后比对）；序号/跨类型指认条目随候选池注入（第N个/第N顿必须解析成实体与类型，E26）；中文数字金额换算（二十三块五=23.5）、容器单位折算明示（杯≈250ml 瓶≈500ml）、正餐+饮品跨餐次拆分（E14/E12/E47）；整数时刻歧义追问（七点半无上下午→澄清）、时段词禁原样填 startTime/endTime + `normalizeOptionalTimeString` 非时刻形收口为 undefined（E01/E24 根因，宁缺勿错）。
+- **G3 立项① 周期规则候选表达**：新建 `src/shared/ai/recurringPhraseLexicon.ts` 词法单一拥有者——模型原样透传周期短语 `recurringPhrase`，本地 `parseRecurringPhrase` 确定性换算 `{frequency, interval, byDay}`（工作日=周一至五、隔天/每隔一天=daily·2、每两周=weekly·2、每周X=byDay[dayjs 惯例 0=周日]、每N天/每N周中文数字、每周区间展开），`describeRecurring` 供卡片展示；链路打通：schemas tasks 候选增 `recurringPhrase/recurring` → `confirmTaskCandidate` 落库 `dateMode='recurring' + recurringRule + startDate`（task.create 合同既有周期形状，本轮打通候选→提案→执行→落库断点，提案层 `recurringRule` 合同名与候选名 `recurring` 的映射由 executeTaskCreate 承担）→ 页面审计提案透传 → 任务候选卡周期徽标；prompts 周期词条（周期说法原样填 recurringPhrase 禁自算+具体示例；习惯侧工作日=weekly days[1-5]、隔天=custom interval·2，E19 频率实证收敛）。
+- **G3 立项② 饮食数量字段**：dietCandidates 增 `quantityText`（候选层字段，不改 DietRecord 合同）；`confirmDietCandidate` 确认写入时折入 name（「米饭」+「两碗」→「米饭（两碗）」，已含数量词不重复折叠）；饮食候选卡数量徽标。
+- **本地确定性兜底（收敛强化后仍必要的保险层）**：新建 `src/shared/ai/capturePhraseLexicon.ts`——真实链路三轮回归实证模型对 recurringPhrase/quantityText/cost 三类新字段填写收敛不稳定（E13/E14/E17/E18 词条在列表中未收敛），按「本地词表优于模型自觉」哲学（G1 先例）从原文确定性提取并就近主文本锚定挂载缺失字段（模型已填一律不覆盖；金额短语与数量短语区间重叠时优先金额，防「二十三块五」的「块」误挂数量）；接线 `parseInput` 归一化链（applyDeterministicCapturePhraseFallback）。注意：饮食候选主文本字段是 name 不是 title（首版按 title 取值抛错致兜底整体失效，由主进程流单测当场拦截）。
+- 测试：新增 `recurringPhraseLexicon.test.ts`（10 例）、`capturePhraseLexicon.test.ts`（7 例：提取/就近锚定/不覆盖/单候选）、parseInput 主进程流兜底两态 2 例（挂载+不覆盖）、executor 周期透传 1 例、commands 周期落库/非周期回归/数量折入 3 例、schemas 周期换算与数量透传 2 例、页面审计提案周期映射 1 例、actionRegistry 合同 surface 登记 recurringPhrase；prompts.system 断言扩展（完成词族/告吹/放弃/搁置/睡眠边界/俗称绑定/金额容器/跨餐次/时刻歧义/周期词条）；aiAssistantQuery 补花费四问法/课表三问法/月口径/时段筛选/裸周五对照 6 例；aiIntentRouting 建议守卫与写作新形态 2 例；recallDateRange 月区间 3 例；proposalBuilder 完成新词族+告吹负向 2 例；candidateTargetSuggestions 同域加分 2 例。
+- 验证：lint 零警告；`test:electron` 347/347（345 旧 + 新增）；`test:renderer` 2196 例（首轮 1 失败为 actionRegistry 合同测试缺 recurringPhrase 登记，修复后定向 5 套件全绿；二轮 8 失败全部为台账已知懒加载时序家族（TaskManager/Sleep/Journal/Notes lazy），复跑 11/11 全绿定性环境波动，零代码回归——同 `docs/testing/renderer-flake-ledger.md` 口径）；`tsc -b` 通过；vite build 通过，electron-builder 打包步骤再次被 `release/2.3.0/win-unpacked/resources/app.asar`（10-30 遗留产物）进程锁阻断（重试+直接删除均受阻，与 2.1.31 同源定性环境锁，待锁释放后复跑确认）。
+- 真实链路回归（`--tag fixfix/fixguard/fixfix2-7/phrase-reg-*`，种子隔离 + 数据备份/恢复 md5 一致 `artifacts/eval-backup-phrase-coverage-fix/`）：修复组 32 条一轮翻正 19 + 半翻正 3（E07 拿下识别✓/E19 频率✓重复建✗/E45 后半保住✓归位✗）；提示词条目收敛强化后二批翻正 E01（七点半出澄清）/E26（第二顿→麻辣香锅 10-11）/E55（晨跑五公里→运动打卡 value 5）；本地兜底上线后 E13（quantityText=两碗）/E14（cost=23.5，金额重叠排除后不再误挂数量）/E17（recurringPhrase=每隔一天→daily·2）翻正，E18 同机制由词法单测锁定（每两周→weekly·2）。守护组 30 条零实质回归（E11 半杯静默 125 记轻微口径观察）；日期机制回归 24/24 零回归（main 8/v2 6/v3 5/v4 5，`--tag phrase-reg-*`）。残余待观察（模型自由发挥类收敛慢，未再迭代）：E03（慢跑仍落 focus）/E12（一瓶静默 500）/E42（眯二十分钟仍闲聊）/E45（仍重复建新习惯但已出正确澄清）/E19（仍产重复 habitNew 候选但确认层有审计）。评测基建：`scripts/eval/run-explore-date-analog.mjs`（run-eval 同款合同 + routeId/候选周期数量字段采集，临时评测脚本不入库）。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
@@ -914,6 +929,14 @@ UI 实现注意：
 - `resolveOverdueQuery`
 - `sessionLastActiveDate`
 - `formatIsoDateLocal`
+- `recurringPhraseLexicon`
+- `capturePhraseLexicon`
+- `parseRecurringPhrase`
+- `describeRecurring`
+- `recurringPhrase`
+- `quantityText`
+- `ADVICE_NOUN_GUARD_PATTERN`
+- `resolveMonthDateRange`
 - `buildPastDateTaskWarnings`
 - `目标日期在过去`
 - `WELLNESS_TREND_QUERY_HINTS`
