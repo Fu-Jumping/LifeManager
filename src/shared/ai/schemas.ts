@@ -637,7 +637,10 @@ const normalizeOptionalTimeString = (value: unknown): string | undefined => {
     }
   }
 
-  return normalized;
+  // 2026-11-10 说法覆盖面 G2（E24 根因收口）：非时刻形（如「晚上」）不再原样透传——
+  // 原透传会把时段词写进 startTime 提案参数成为错值；现改为丢弃（宁缺勿错），
+  // 提示词条目同批要求模型换算 HH:mm 或留空+澄清。
+  return undefined;
 };
 
 const normalizeNumber = (value: unknown): number | undefined => {

@@ -4,6 +4,7 @@ import {
   WEEKDAY_INDEX,
   addDays,
   getWeekMonday,
+  resolveMonthDateRange,
   resolveRecallDateRange,
 } from '../shared/ai/recallDateRange';
 import { parseDateKey, resolveRelativeOffsetDate } from '../shared/ai/datePhraseLexicon';
@@ -582,9 +583,39 @@ const isCourseScheduleActiveInWeek = (
   return true;
 };
 
+// 课表时段筛选（2026-11-10 G3 立项）：此前只按星期几过滤，「明天下午有什么课」
+// 会把全天课当答案（探索测试 E60/E61 根因，被种子布局掩盖）。时段按节次 startHour 划分：
+// morning<12 / noon 11-13 / afternoon 13-18 / evening>=18；无该时段课程如实作答。
+const COURSE_PERIOD_LABELS = {
+  morning: '上午',
+  noon: '中午',
+  afternoon: '下午',
+  evening: '晚上',
+} as const;
+
+type CourseQueryPeriod = keyof typeof COURSE_PERIOD_LABELS;
+
+const isSegmentInPeriod = (startTime: string, period: CourseQueryPeriod): boolean => {
+  const hour = Number.parseInt(startTime.slice(0, 2), 10);
+  if (Number.isNaN(hour)) {
+    return false;
+  }
+  if (period === 'morning') {
+    return hour < 12;
+  }
+  if (period === 'noon') {
+    return hour >= 11 && hour < 13;
+  }
+  if (period === 'afternoon') {
+    return hour >= 13 && hour < 18;
+  }
+  return hour >= 18;
+};
+
 const resolveCourseQuery = (
   snapshot: AIAssistantQueryInput['snapshot'],
   date: string,
+  period?: CourseQueryPeriod,
 ): string => {
   const weekday = getWeekdayNumber(date);
   if (weekday === null) {
@@ -654,14 +685,23 @@ const resolveCourseQuery = (
       });
     });
 
-  if (segments.length === 0) {
-    return `${weekdayLabel}（${date}）没有课程安排。`;
+  const periodLabel = period ? COURSE_PERIOD_LABELS[period] : null;
+  const visibleSegments = period
+    ? segments.filter((segment) => isSegmentInPeriod(segment.startTime, period))
+    : segments;
+
+  if (visibleSegments.length === 0) {
+    return periodLabel
+      ? `${weekdayLabel}（${date}）${periodLabel}没有课程安排。`
+      : `${weekdayLabel}（${date}）没有课程安排。`;
   }
 
-  const lines = segments
+  const ordered = visibleSegments
     .sort((left, right) => left.startTime.localeCompare(right.startTime))
     .map((segment, index) => `${index + 1}. ${segment.line}`);
-  return `${weekdayLabel}（${date}）共 ${lines.length} 门课：\n${lines.join('\n')}`;
+  return periodLabel
+    ? `${weekdayLabel}（${date}）${periodLabel}共 ${ordered.length} 门课：\n${ordered.join('\n')}`
+    : `${weekdayLabel}（${date}）共 ${ordered.length} 门课：\n${ordered.join('\n')}`;
 };
 
 const resolveFocusQuery = (
@@ -747,12 +787,26 @@ const ADVICE_OR_RECALL_PATTERN = QUERY_EXCLUSION_ADVICE_OR_RECALL_PATTERN;
 // 「上上周末/上周末」为包1 G1 补词：与上周X 同属过去周锚定，且「上周末」含
 // 排除词「上周」字面量，必须在本分支先行命中（否则被排除规则吞掉走 recall）。
 const ANCHORED_PAST_WEEK_DIET_PATTERN = /(上上周|上周)周?[一二三四五六日天]|上上?周末/u;
-const SPEND_QUERY_PATTERN = /花销|花费|支出|花了多少钱/u;
-const SPEND_RANGE_ANCHOR_PATTERN = /上上周|上周|本周|这周/u;
+// 2026-11-10 说法覆盖面 G1（E48/E49/E50/E52）：词面补「花了多少/花多少/开销/伙食费/饭钱」，
+// 锚点补月词；课表词面补「有课吗/有没有课/满不满课/课多不多」（E58/E59）。
+const SPEND_QUERY_PATTERN = /花销|花费|支出|花了多少钱|花了多少|花多少|开销|伙食费|饭钱/u;
+const SPEND_RANGE_ANCHOR_PATTERN = /上上周|上周|本周|这周|这个月|本月|上月|上个月/u;
+// 课表时段词（G3 时段筛选）：问句带时段词时按 startHour 过滤，空态如实。
+const COURSE_PERIOD_PATTERN = /(上午|早上|中午|午间|下午|傍晚|晚上|夜里)/u;
+const COURSE_PERIOD_BY_WORD: Record<string, 'morning' | 'noon' | 'afternoon' | 'evening'> = {
+  上午: 'morning',
+  早上: 'morning',
+  中午: 'noon',
+  午间: 'noon',
+  下午: 'afternoon',
+  傍晚: 'afternoon',
+  晚上: 'evening',
+  夜里: 'evening',
+};
 const DIET_ASK_PATTERN = /吃了什么|吃了啥|吃的什么|饮食|吃什么|吃了些什么|吃了些啥|吃过什么/u;
 // 课表查询是先于排除规则处理的事实型查询（「下周五有什么课？」必须按日作答，
 // 不得答成当天）；分支位置在 ADVICE_OR_RECALL_PATTERN 排除之前。
-const COURSE_QUERY_PATTERN = /有什么课|课表|上什么课/u;
+const COURSE_QUERY_PATTERN = /有什么课|课表|上什么课|有课吗|有没有课|满不满课|课多不多/u;
 // 本周/这周 + 饮食问法 → 本周区间逐日汇总（本周没有「上周」排除词冲突）。
 const WEEK_RANGE_ANCHOR_PATTERN = /本周|这周/u;
 // 睡眠质量问法：锚定单日走单日质量，无锚定走近 7 天逐日质量 + 均值。
@@ -815,7 +869,7 @@ export const resolveAIAssistantQuery = (
   // 什么时候/几天 支撑习惯打卡回看问句（「上次打卡是什么时候」「这周打卡了几天」）；
   // 周几/干了什么/吃了啥 支撑课名周几（Q18）、当日回顾（Q19）与锚定饮食（MT03）。
   // 该门槛对所有分支生效，录入句式不含问句语气词仍会在入口被拦下。
-  const isQuestionish = /[?？]|多少|哪些|有什么|什么任务|怎么样|情况|多久|多长|睡得|睡眠质量|什么时候|几天|周几|星期几|礼拜几|干了什么|做了什么|干了啥|做了啥|吃了啥/u.test(text);
+  const isQuestionish = /[?？]|多少|哪些|有什么|什么任务|怎么样|情况|多久|多长|睡得|睡眠质量|什么时候|几天|周几|星期几|礼拜几|干了什么|做了什么|干了啥|做了啥|吃了啥|多大|有课|没课|满不满/u.test(text);
 
   if (!isQuestionish) {
     return null;
@@ -830,24 +884,40 @@ export const resolveAIAssistantQuery = (
     };
   }
 
-  if (SPEND_QUERY_PATTERN.test(text) && SPEND_RANGE_ANCHOR_PATTERN.test(text)) {
-    const range = resolveRecallDateRange(text, activeDate);
-    if (range) {
+  if (SPEND_QUERY_PATTERN.test(text)) {
+    // 周锚点词在场走自然周口径；月锚点词走自然月口径；「伙食费/开销多大」类
+    // 笼统问法无锚点时默认本月并在答案明示口径（2026-11-10 E48/E49/E50/E52）。
+    const spendRange = resolveRecallDateRange(text, activeDate)
+      ?? resolveMonthDateRange(text, activeDate);
+    if (SPEND_RANGE_ANCHOR_PATTERN.test(text) && spendRange) {
       return {
         topic: 'spend',
-        date: range.start,
-        answer: resolveSpendQuery(snapshot, range),
+        date: spendRange.start,
+        answer: resolveSpendQuery(snapshot, spendRange),
       };
+    }
+    if (!SPEND_RANGE_ANCHOR_PATTERN.test(text)) {
+      const thisMonth = resolveMonthDateRange('本月', activeDate);
+      if (thisMonth) {
+        return {
+          topic: 'spend',
+          date: thisMonth.start,
+          answer: resolveSpendQuery(snapshot, thisMonth),
+        };
+      }
     }
   }
 
   // 课表查询先行：解析问句日期短语（含「下周五」）后按日输出，无日期短语默认当天。
+  // 2026-11-10 G3：问句带时段词（上午/中午/下午/晚上）时按 startHour 过滤该时段。
   if (COURSE_QUERY_PATTERN.test(text) && !/新建|添加|创建|删除|删掉|删了|调课/u.test(text)) {
     const date = resolveQueryDate(text, activeDate);
+    const periodWord = text.match(COURSE_PERIOD_PATTERN)?.[1];
+    const period = periodWord ? COURSE_PERIOD_BY_WORD[periodWord] : undefined;
     return {
       topic: 'course',
       date,
-      answer: resolveCourseQuery(snapshot, date),
+      answer: resolveCourseQuery(snapshot, date, period),
     };
   }
 

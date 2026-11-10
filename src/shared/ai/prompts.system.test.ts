@@ -108,8 +108,13 @@ describe('AI assistant parse extraction and intent-layering entries (P2-3)', () 
   it('treats colloquial completion phrases as status completed updates', () => {
     const prompt = buildAIAssistantSystemPrompt();
 
-    expect(prompt).toContain('「X搞完了/弄完了/做完了/干完了/搞定了」表示把已有任务标记完成');
+    // 2026-11-10 G1：完成词面扩族（刷完了/收工了/拿下了等，E06/E07），
+    // 并新增告吹/放弃/搁置处置词条（E08/E09/E10）。
+    expect(prompt).toContain('「X搞完了/弄完了/做完了/干完了/刷完了/看完了/学完了/背完了/听完了/练完了/写完了/收工了/拿下了」表示把已有任务标记完成');
     expect(prompt).toContain('status 填 completed');
+    expect(prompt).toContain('「黄了/吹了/泡汤了/告吹了」表示计划告吹，不是完成');
+    expect(prompt).toContain('「不干了/不坚持了/算了不做了/放弃打卡」表示放弃');
+    expect(prompt).toContain('「先放一放/先搁置/缓缓再说」表示暂停不丢弃');
   });
 
   it('keeps relative date words verbatim instead of letting the model compute them', () => {
@@ -408,6 +413,8 @@ describe('AI assistant pending-candidate pool injection (P4-S3)', () => {
     expect(prompt).toContain('上一轮未确认候选');
     expect(prompt).toContain('新建任务「组会」，planDate=2026-05-26，startTime=09:00');
     expect(prompt).toContain('未提及的字段沿用候选值，不要置空或重新猜测');
+    // 2026-11-10 G2（E26）：序号/跨类型指认条目随池注入。
+    expect(prompt).toContain('禁止照抄序号词、禁止把序号当成任务名');
   });
 
   it('omits the block and caps entries at 8', () => {
@@ -471,5 +478,42 @@ describe('包3 G7：跨天对话提示词（会话上次活跃行 / 历史日期
 
     expect(prompt).not.toContain('[20');
     expect(prompt).not.toContain('会话隔了几天');
+  });
+});
+
+describe('2026-11-10 说法覆盖面 G2：睡眠边界、俗称绑定、金额容器、时刻歧义词条', () => {
+  const system = () => buildAIAssistantSystemPrompt();
+
+  it('通宵/没睡不建常规候选且不逼问入睡起床时间（E38/E39）', () => {
+    const prompt = system();
+    expect(prompt).toContain('「通宵了/一晚上没合眼/根本没睡/没睡着」不是一次有效睡眠');
+    expect(prompt).toContain('不要追问「几点入睡、几点起床」');
+  });
+
+  it('小睡进 naps 不污染主睡眠（E42）', () => {
+    expect(system()).toContain('「眯了/小睡了/打了个盹N分钟」是午睡/小睡');
+  });
+
+  it('俗称绑定失败必须候选或澄清，禁闲聊禁幻影任务禁重复建习惯（E53/E55/E19/E45）', () => {
+    const prompt = system();
+    expect(prompt).toContain('俗称与同域活动必须归位到现有习惯');
+    expect(prompt).toContain('禁止只回复闲聊');
+    expect(prompt).toContain('禁止再产出该习惯的新建候选');
+  });
+
+  it('中文数字金额换算与容器单位明示（E14/E12）', () => {
+    const prompt = system();
+    expect(prompt).toContain('中文数字金额必须换算成阿拉伯数字填进 cost');
+    expect(prompt).toContain('按常见量折算成毫升并在候选里明示');
+  });
+
+  it('正餐与饮品跨餐次拆分（E47）', () => {
+    expect(system()).toContain('拆成两条 dietCandidates');
+  });
+
+  it('整数时刻歧义追问与时段词禁入 startTime（E01/E24）', () => {
+    const prompt = system();
+    expect(prompt).toContain('属于歧义：用 clarificationQuestions 追问');
+    expect(prompt).toContain('「晚上/下午/傍晚」这类时段词禁止原样填进 startTime/endTime');
   });
 });

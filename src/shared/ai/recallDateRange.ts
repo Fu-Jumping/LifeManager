@@ -25,7 +25,7 @@ export const WEEKDAY_INDEX: Record<string, number> = {
 };
 
 export interface RecallDateRange {
-  label: '上上周' | '上周' | '本周';
+  label: '上上周' | '上周' | '本周' | '本月' | '上月';
   start: string;
   end: string;
 }
@@ -70,6 +70,42 @@ export const resolveRecallDateRange = (
       start: monday,
       end: addDays(monday, 6),
     };
+  }
+
+  return null;
+};
+
+// 月区间（2026-11-10 花费月口径立项）：「这个月/本月」「上个月/上月」按自然月聚合。
+// 与周分支互斥——周锚点词在场时由 resolveRecallDateRange 周分支优先命中。
+export const resolveMonthDateRange = (
+  text: string,
+  activeDate: string,
+): RecallDateRange | null => {
+  if (!isValidIsoDate(activeDate)) {
+    return null;
+  }
+
+  const anchor = new Date(`${activeDate}T00:00:00.000Z`);
+  const buildMonthRange = (year: number, monthIndex: number, label: '本月' | '上月'): RecallDateRange => {
+    const start = new Date(Date.UTC(year, monthIndex, 1));
+    const end = new Date(Date.UTC(year, monthIndex + 1, 0));
+    return {
+      label,
+      start: start.toISOString().slice(0, 10),
+      end: end.toISOString().slice(0, 10),
+    };
+  };
+
+  if (/上个月|上月/u.test(text)) {
+    return buildMonthRange(
+      anchor.getUTCFullYear(),
+      anchor.getUTCMonth() - 1,
+      '上月',
+    );
+  }
+
+  if (/这个月|本月/u.test(text)) {
+    return buildMonthRange(anchor.getUTCFullYear(), anchor.getUTCMonth(), '本月');
   }
 
   return null;

@@ -880,6 +880,27 @@ describe('P2-3 action intents: colloquial completion, next-week words, target th
     expect(proposals[0].arguments).toMatchObject({ taskId: 't08', status: 'completed' });
   });
 
+  // 2026-11-10 说法覆盖面 G1（E06/E07/E08）：完成词族扩「刷完了/收工了/拿下了」等；
+  // 「黄了」是告吹不是完成，不得产出完成提案。
+  it('G1: recognizes expanded colloquial completion verbs (刷完了/收工了/拿下了)', () => {
+    const brushed = run('统计页数据导出刷完了');
+    expect(brushed).toHaveLength(1);
+    expect(brushed[0].arguments).toMatchObject({ taskId: 't08', status: 'completed' });
+
+    const wrapped = run('统计页数据导出收工了');
+    expect(wrapped).toHaveLength(1);
+    expect(wrapped[0].arguments).toMatchObject({ taskId: 't08', status: 'completed' });
+
+    const nailed = run('统计页数据导出拿下了');
+    expect(nailed).toHaveLength(1);
+    expect(nailed[0].arguments).toMatchObject({ taskId: 't08', status: 'completed' });
+  });
+
+  it('G1: collapse verbs (黄了/吹了) never produce completed proposals', () => {
+    expect(run('统计页数据导出黄了')).toEqual([]);
+    expect(run('统计页数据导出吹了')).toEqual([]);
+  });
+
   it('A06: keeps a multi-target next-week move as a confirm-by-hint proposal', () => {
     const proposals = run('把作业改到下周');
 

@@ -83,3 +83,24 @@ describe('意图路由表（阶段 3 R2）', () => {
     }
   });
 });
+
+describe('2026-11-10 说法覆盖面 G1：建议门名词守卫与写作词表扩展', () => {
+  it('E25/E29：任务/领域名词不触发建议路由，真建议问句仍命中', () => {
+    expect(isAdviceQuestion('周五前要交职业规划书，记一下')).toBe(false);
+    expect(isAdviceQuestion('帮我写封求职信，投那家数据分析实习')).toBe(false);
+    expect(isAdviceQuestion('把规划书改到周五')).toBe(false);
+    expect(isAdviceQuestion('帮我规划一下这周怎么安排')).toBe(true);
+    expect(isAdviceQuestion('分析一下我的睡眠趋势')).toBe(true);
+    expect(isAdviceQuestion('明天该专注多久合适')).toBe(true);
+  });
+
+  it('E28/E29/E31/E32：补词体裁与改写/翻译形态命中写作路由，非请求语境不误命中', () => {
+    expect(isWritingRequest('帮我写个检讨，课上玩手机被逮到了')).toBe(true);
+    expect(isWritingRequest('帮我写封求职信，投那家数据分析实习')).toBe(true);
+    expect(isWritingRequest('这段帮我润色一下：今天在图书馆肝了四小时开题')).toBe(true);
+    expect(isWritingRequest('把这句翻成英文：下周三之前交实习报告')).toBe(true);
+    expect(isWritingRequest('帮我翻译一下这段话')).toBe(true);
+    expect(isWritingRequest('刚连做了两个番茄钟的翻译练习')).toBe(false);
+    expect(isWritingRequest('背了50个词，打卡')).toBe(false);
+  });
+});

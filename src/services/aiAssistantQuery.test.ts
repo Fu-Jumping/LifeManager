@@ -1151,3 +1151,170 @@ describe('包2 G5：逾期任务清单查询', () => {
     expect(result?.answer).toContain('没有逾期');
   });
 });
+
+describe('2026-11-10 说法覆盖面 G1/G3：花费问法、月口径与课表时段', () => {
+  const iso = (date: string) => `${date}T08:00:00.000Z`;
+  const createLocalCourseSnapshot = () => createSnapshot({
+    semesters: [
+      {
+        id: 'semester-1',
+        name: '2026 春季学期',
+        startDate: '2026-05-11',
+        totalWeeks: 18,
+        isCurrent: true,
+        createdAt: iso('2026-05-11'),
+        updatedAt: iso('2026-05-11'),
+        deletedAt: null,
+      },
+    ],
+    courses: [
+      {
+        id: 'course-db',
+        name: '数据库',
+        teacher: '王老师',
+        color: '#3b82f6',
+        defaultLocation: 'A-301',
+        semesterId: 'semester-1',
+        createdAt: iso('2026-05-11'),
+        updatedAt: iso('2026-05-11'),
+        deletedAt: null,
+        schedule: [
+          { id: 'schedule-db', dayOfWeek: 3, startTime: '08:00', endTime: '09:35', weekType: 'all', startWeek: 1, endWeek: 18 },
+        ],
+      },
+      {
+        id: 'course-en',
+        name: '大学英语',
+        teacher: '李老师',
+        color: '#10b981',
+        defaultLocation: 'B-201',
+        semesterId: 'semester-1',
+        createdAt: iso('2026-05-11'),
+        updatedAt: iso('2026-05-11'),
+        deletedAt: null,
+        schedule: [
+          { id: 'schedule-en', dayOfWeek: 5, startTime: '10:00', endTime: '11:35', weekType: 'all', startWeek: 1, endWeek: 18 },
+        ],
+      },
+    ],
+  });
+
+  const diet = (id: string, date: string, name: string, cost: number) => ({
+    id,
+    date,
+    time: '12:20',
+    type: 'lunch' as const,
+    name,
+    tags: [] as never[],
+    cost,
+    createdAt: `${date}T12:30:00.000Z`,
+    updatedAt: `${date}T12:30:00.000Z`,
+  });
+
+  it('E48：这周花了多少（不带钱字）命中本周花费直答', () => {
+    const result = resolveAIAssistantQuery({
+      text: '这周花了多少',
+      snapshot: createSnapshot({
+        dietRecords: [diet('d1', '2026-05-20', '食堂套餐', 15)],
+      }),
+      activeDate: ACTIVE_DATE,
+    });
+    expect(result?.topic).toBe('spend');
+    expect(result?.answer).toContain('本周');
+    expect(result?.answer).toContain('15 元');
+  });
+
+  it('E52：这个月吃饭花了多少钱按自然月聚合，不混上月', () => {
+    const result = resolveAIAssistantQuery({
+      text: '这个月吃饭花了多少钱',
+      snapshot: createSnapshot({
+        dietRecords: [
+          diet('d1', '2026-05-02', '食堂套餐', 15),
+          diet('d2', '2026-05-20', '麻辣香锅', 22),
+          diet('d3', '2026-04-28', '上月外卖', 30),
+        ],
+      }),
+      activeDate: ACTIVE_DATE,
+    });
+    expect(result?.topic).toBe('spend');
+    expect(result?.answer).toContain('本月');
+    expect(result?.answer).toContain('2026-05-01 至 2026-05-31');
+    expect(result?.answer).toContain('37 元');
+    expect(result?.answer).not.toContain('上月外卖');
+  });
+
+  it('E49/E50：开销多大/伙食费多少默认本月口径并如实空态', () => {
+    for (const text of ['开销多大', '伙食费多少']) {
+      const result = resolveAIAssistantQuery({
+        text,
+        snapshot: createSnapshot({ dietRecords: [] }),
+        activeDate: ACTIVE_DATE,
+      });
+      expect(result?.topic).toBe('spend');
+      expect(result?.answer).toContain('本月');
+      expect(result?.answer).toContain('没有饮食花费记录');
+    }
+  });
+
+  it('上周花费问法零回归：仍走自然周口径', () => {
+    const result = resolveAIAssistantQuery({
+      text: '上周花了多少钱',
+      snapshot: createSnapshot({
+        dietRecords: [diet('d1', '2026-05-13', '麻辣香锅', 22)],
+      }),
+      activeDate: ACTIVE_DATE,
+    });
+    expect(result?.topic).toBe('spend');
+    expect(result?.answer).toContain('上周');
+    expect(result?.answer).toContain('2026-05-11 至 2026-05-17');
+  });
+
+  it('E58/E59：有课吗/满不满课直答，时段词按节次过滤', () => {
+    const snapshot = createLocalCourseSnapshot();
+    // ACTIVE_DATE=2026-05-24（周日）。周日/周一均无课。
+    const sundayAfternoon = resolveAIAssistantQuery({
+      text: '下午有课吗',
+      snapshot,
+      activeDate: ACTIVE_DATE,
+    });
+    expect(sundayAfternoon?.topic).toBe('course');
+    expect(sundayAfternoon?.answer).toContain('下午没有课程安排');
+
+    const mondayFull = resolveAIAssistantQuery({
+      text: '明天满不满课',
+      snapshot,
+      activeDate: ACTIVE_DATE,
+    });
+    expect(mondayFull?.topic).toBe('course');
+    expect(mondayFull?.answer).toContain('没有课程安排');
+
+    // 周三只有上午 08:00 数据库：上午问法直答该节，下午问法如实空态（不把上午课当答案）。
+    const wedMorning = resolveAIAssistantQuery({
+      text: '周三上午有什么课',
+      snapshot,
+      activeDate: ACTIVE_DATE,
+    });
+    expect(wedMorning?.answer).toContain('上午共 1 门课');
+    expect(wedMorning?.answer).toContain('数据库');
+
+    const wedAfternoon = resolveAIAssistantQuery({
+      text: '周三下午有什么课',
+      snapshot,
+      activeDate: ACTIVE_DATE,
+    });
+    expect(wedAfternoon?.answer).toContain('下午没有课程安排');
+    expect(wedAfternoon?.answer).not.toContain('数据库');
+  });
+
+  it('E62 对照：裸周五课表问法不带时段词，答案形状零变化', () => {
+    const result = resolveAIAssistantQuery({
+      text: '周五有什么课',
+      snapshot: createLocalCourseSnapshot(),
+      activeDate: ACTIVE_DATE,
+    });
+    expect(result?.topic).toBe('course');
+    expect(result?.answer).toContain('共 1 门课');
+    expect(result?.answer).toContain('大学英语');
+    expect(result?.answer).not.toContain('上午共');
+  });
+});

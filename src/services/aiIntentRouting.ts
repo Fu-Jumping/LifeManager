@@ -1,5 +1,6 @@
 import {
   ADVICE_INTENT_PATTERN,
+  ADVICE_NOUN_GUARD_PATTERN,
   BARE_REFLECTION_PATTERN,
   EMOTIONAL_SUPPORT_PATTERN,
   EXPLICIT_REFLECTION_NOUN_PATTERN,
@@ -78,9 +79,12 @@ export const isWritingRequest = (text: string): boolean =>
 export const isEmotionalSupportRequest = (text: string): boolean =>
   EMOTIONAL_SUPPORT_PATTERN.test(text) && !RECORD_INTENT_PATTERN.test(text);
 
-/** 建议路由门。 */
+/**
+ * 建议路由门（2026-11-10 G1：名词守卫——「职业规划书」「数据分析实习」类任务/
+ * 领域名词命中 ADVICE_NOUN_GUARD_PATTERN 时不进建议路由，防记录/写作请求被劫持）。
+ */
 export const isAdviceQuestion = (text: string): boolean =>
-  ADVICE_INTENT_PATTERN.test(text);
+  ADVICE_INTENT_PATTERN.test(text) && !ADVICE_NOUN_GUARD_PATTERN.test(text);
 
 /** 回忆路由门。 */
 export { isRecallQuestion };

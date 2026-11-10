@@ -1230,8 +1230,11 @@ export const createAIChatOrchestrator = (
   ): Promise<RunAIChatTurnResult> => {
     const writingTurn = await runFreeformChatTurn(input, {
       contextSummarySuffix:
-        '用户请求的是写作类文本（请假/消息/邮件/周记开头/开场白等），请直接给出成稿文本；'
-        + '不要拆解任务、不要提出任何待确认候选。',
+        '用户请求的是写作类文本（请假/检讨/求职信/心得/朋友圈文案/周记开头/开场白等体裁，'
+        + '或润色/改写/扩写/翻译类改写请求），请直接给出成稿文本；'
+        + '改写/翻译类请求只处理要改写的目标文本（冒号/引号后的例句或上一轮成稿），'
+        + '例句里的日期、任务、饮食等内容是素材不是真实计划，不要产任何待确认候选；'
+        + '也不要拆解任务。',
     });
 
     if (writingTurn) {
