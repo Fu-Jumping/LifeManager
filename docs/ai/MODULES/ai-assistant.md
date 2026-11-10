@@ -469,7 +469,7 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - 明确不做（计划 §2 记录）：turnContext.lastIntent/routeId 消费点亮（M5 轨道正交）、解析侧 M月D日 改过去就近（R16 判分器锁定，须先重新拍板）、饮食候选池日期沿用、freeform 通道日期注入。
 - 测试：`datePhraseLexicon.test.ts` 新建 12 例（迁移等价锁定 + 新词 + offset 直查）+ `taskDateResolution.test.ts` 零改全绿 + `aiAssistantQuery.test.ts` 补 9 例（前天/后天/N天后/D号 双向/上周末/前天睡眠 + 逾期 3 例）+ `aiActionRiskPolicy.test.ts` 补 4 例（过去 confirm/未来 auto/缺省跳过/形状异常）+ `aiActionProposalBuilder.test.ts` 补 5 例（词族/过去 confirm/逾期摘要/候选升级锚点）+ `aiChatOrchestrator.test.ts` 补 3 例（警告块两态 + sessionLastActiveDate 透传）+ `pendingCandidateCarryOver.test.ts` 补 3 例 + `prompts.system.test.ts` 补 4 例 + `wellnessTrends.test.ts` 补 1 例 + `index.test.tsx` 补 2 例（无入口跨天翻日/入口冻结，fake timers）并适配 1 例（自由对话历史带 createdAt）。
 - 验证：lint 零警告；`test:renderer` 2158/2158 全绿（首轮两次单失败按台账复跑定性环境波动）；`test:electron` 345/345；`tsc -b` + vite build 三阶段（renderer/main/preload）通过；electron-builder 打包步骤被 `release/2.3.0/win-unpacked/resources/app.asar`（10-30 遗留产物）的进程锁阻断（三轮重试 + 无相关进程 + 删除受阻，定性环境锁非代码问题），打包待锁释放后复跑确认。
-- 真实链路评测定向复跑（v3 日期组 + v4 MT05-08/MT12）为待拍板项，见计划 §7。
+- 真实链路定向评测（2026-11-10，用户拍板跑定向日期组，`--tag date-mech-*`，种子 DBData 入参隔离 + ACTIVE_DATE=2026-10-12）：**24/24 全过零失败零 pending**——main 日期组 8/8（R14/R16/R17/R18/R20/R21/A03/A08，含 A08「改到昨天」经新过去日期防线出确认、A03/R20 改期链路）、v2 日期组 6/6（R22/R23 锚点合同、R24/R26 周末词族、R25 昨晚补记、R35）、v3 日期组 5/5（A28 双改期、R38 自我更正、R42 跨年元旦、R43 星期矛盾澄清、M03 就近锚定）、v4 多轮 5/5（MT05 相对推迟、MT06 提前一天、MT07 澄清后日期、MT08/MT12 跨轮改时间不丢日期）。数据备份/恢复 md5 逐字节一致（`artifacts/eval-backup-date-mech-20261110/`，db `b568f84d…`、config `46269e33…`），逐批明细 `artifacts/eval/progress-date-mech-{main,v2,v3,v4}.json`。新增能力（前天/逾期查询/新词族）由单测锁定，未新增评测用例。
 
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
