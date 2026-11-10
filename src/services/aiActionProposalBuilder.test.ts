@@ -5,7 +5,7 @@ import {
   AI_CHAT_FIXTURE_TOMORROW,
   createAIChatTaskFixtures,
 } from '../shared/ai/chatScenarioFixtures';
-import { buildAIActionProposalsFromUserText, buildTaskUpdateProposalFromCandidate, applyRelativeDateShiftToTaskUpdateCandidates } from './aiActionProposalBuilder';
+import { buildAIActionProposalsFromUserText, buildTaskUpdateProposalFromCandidate, applyRelativeDateShiftToTaskUpdateCandidates, resolveUniqueTaskUpdateTarget } from './aiActionProposalBuilder';
 import type { DailyWater, DietRecord, FocusLog, Habit, SleepRecord, Task } from '../types';
 
 const BASE_INPUT = {
@@ -1019,6 +1019,85 @@ describe('buildTaskUpdateProposalFromCandidate (capture upgrade)', () => {
       candidate: { targetHint: '日语课', planDate: '2026-10-16' },
       tasks,
     })).toBeNull();
+  });
+});
+
+// JT09（内容分拣专项）：目标错认防线——「开题报告改完了」只与种子任务「实验
+// 报告」共享通用词眼「报告」，不得升级为对实验报告的自动更新；真实同名任务
+// 的完成更新不受影响。升级候选保留在载荷里由用户人工确认。
+describe('buildTaskUpdateProposalFromCandidate 通用词眼目标错认防线 (JT09)', () => {
+  const ACTIVE = '2026-10-12';
+  const task = (overrides: Partial<Task> & { id: string; title: string }): Task => ({
+    status: 'todo',
+    planDate: ACTIVE,
+    dateMode: 'single',
+    startDate: ACTIVE,
+    quadrant: 'q2',
+    isDailyPlan: false,
+    timeSpent: 0,
+    createdAt: '2026-10-01T09:00:00.000Z',
+    updatedAt: '2026-10-01T09:00:00.000Z',
+    deletedAt: null,
+    ...overrides,
+  });
+
+  const baseInput = {
+    sessionId: 'session-1',
+    messageId: 'message-1',
+    nowIso: '2026-10-12T10:00:00.000Z',
+    createId: () => 'update-proposal-jt09',
+  };
+
+  it('开题报告的完成陈述不再升级为对实验报告的更新提案', () => {
+    const tasks = [task({ id: 't07', title: '实验报告', planDate: '2026-10-15', scene: 'study' })];
+
+    expect(buildTaskUpdateProposalFromCandidate({
+      ...baseInput,
+      candidate: { targetHint: '开题报告', planDate: ACTIVE, status: 'completed' },
+      tasks,
+    })).toBeNull();
+
+    expect(resolveUniqueTaskUpdateTarget('开题报告', tasks)).toBeNull();
+  });
+
+  it('实验报告本人的完成更新仍正常生成提案', () => {
+    const tasks = [task({ id: 't07', title: '实验报告', planDate: '2026-10-15', scene: 'study' })];
+
+    const proposal = buildTaskUpdateProposalFromCandidate({
+      ...baseInput,
+      candidate: { targetHint: '实验报告', planDate: '2026-10-11', status: 'completed' },
+      tasks,
+    });
+
+    expect(proposal).not.toBeNull();
+    expect(proposal?.arguments).toMatchObject({
+      taskId: 't07',
+      changes: { planDate: '2026-10-11', status: 'completed' },
+    });
+    expect(resolveUniqueTaskUpdateTarget('实验报告', tasks)?.id).toBe('t07');
+  });
+
+  it('纯通用词眼唯一命中同样不指认；多目标歧义通道保留（A06）', () => {
+    const both = [
+      task({ id: 't05', title: '高数作业' }),
+      task({ id: 't06', title: '数据库作业' }),
+    ];
+
+    // 唯一通用命中：与开题报告同款形状，绝不指认。
+    expect(resolveUniqueTaskUpdateTarget('报告', [task({ id: 't07', title: '实验报告' })])).toBeNull();
+
+    // 多目标歧义：确认类提案通道仍在（confirm-by-hint，由用户挑选目标）。
+    const proposals = buildAIActionProposalsFromUserText({
+      sessionId: baseInput.sessionId,
+      messageId: baseInput.messageId,
+      activeDate: ACTIVE,
+      nowIso: baseInput.nowIso,
+      createId: baseInput.createId,
+      tasks: both,
+      text: '把作业改到下周',
+    });
+    expect(proposals.length).toBeGreaterThanOrEqual(1);
+    expect(proposals[0].toolName).toBe('task.updateFields');
   });
 });
 

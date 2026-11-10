@@ -1,4 +1,4 @@
-import { rankTaskUpdateTargets } from '../components/AIAssistant/taskUpdateTargetSuggestions';
+import { isGenericTargetKeyword, rankTaskUpdateTargets } from '../components/AIAssistant/taskUpdateTargetSuggestions';
 import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
 import { isAIActionToolUndoable } from './aiActionExecutor';
 import { isProjectTask } from './projectRules';
@@ -825,6 +825,50 @@ const extractRelativeDateShift = (
   return { targetHint: stripLeadingBa(targetHint), shift };
 };
 
+// 通用词眼弱信号歧义通道（JT09）：具体词眼零命中、但提示词与若干任务标题共享
+// 停用名单词眼（如「作业」↔ 高数作业/数据库作业）时，按「多目标歧义」返回，
+// 由确认类提案（confirm-by-hint）承接供用户挑选。命中数量必须 ≥2——通用词眼
+// 恰好只碰到一个任务时（开题报告 → 实验报告）不构成把握，返回 null 绝不自动
+// 指认；此通道产出的多目标解析也永远不会走唯一目标自动执行分支。
+const resolveGenericAmbiguousTargets = (
+  targetHint: string,
+  tasks: Task[],
+): TaskTargetResolution | null => {
+  const normalizedHint = targetHint.trim().toLocaleLowerCase();
+  if (!normalizedHint) {
+    return null;
+  }
+  const genericKeywords = Array.from(new Set(
+    normalizedHint
+      .split(/[\s,，。！？!?:：;；、/\\|()[\]{}"'“”‘’<>《》]+/u)
+      .flatMap((segment) => {
+        const normalized = segment.trim();
+        if (normalized.length < 2) {
+          return [];
+        }
+        const fragments: string[] = [normalized];
+        for (let index = 0; index < normalized.length - 1; index += 1) {
+          fragments.push(normalized.slice(index, index + 2));
+        }
+        return fragments;
+      })
+      .filter((keyword) => isGenericTargetKeyword(keyword)),
+  ));
+  if (genericKeywords.length === 0) {
+    return null;
+  }
+  const matching = tasks.filter((task) => genericKeywords.some(
+    (keyword) => task.title.trim().toLocaleLowerCase().includes(keyword),
+  ));
+  if (matching.length < 2) {
+    return null;
+  }
+  return {
+    targetHint,
+    targets: matching,
+  };
+};
+
 const resolveTaskTargets = (
   targetHint: string,
   tasks: Task[],
@@ -838,7 +882,8 @@ const resolveTaskTargets = (
 
   const top = ranked[0];
   if (!top) {
-    return null;
+    // 具体词眼零命中：通用词眼只在真歧义（≥2 个共享任务）时保留确认通道。
+    return resolveGenericAmbiguousTargets(targetHint, tasks);
   }
 
   const targets = ranked
