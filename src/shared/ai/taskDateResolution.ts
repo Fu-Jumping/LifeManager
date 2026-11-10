@@ -16,6 +16,7 @@ import {
   getWeekdayNumber,
   parseDateKey,
   resolveFirstDatePhrase,
+  TIME_OF_DAY_ANCHOR_PATTERN,
 } from './datePhraseLexicon';
 
 // parseChineseNumber 的词法所有权在 datePhraseLexicon（N天后 与改期侧共享）；
@@ -34,16 +35,10 @@ const normalizeCandidateText = (...parts: Array<string | undefined>): string =>
 
 // 就近锚定（v3 批次1，M03/A28/R42）：多意图输入下，为候选挑选与它在句中
 // 位置最近的日期词，而不是整句第一个日期词——后者常属于其它意图。
-const resolveNearestDateFromText = (
-  text: string,
-  anchorDate: string,
+const pickNearestMatch = <T extends { index: number; date: string }>(
+  matches: T[],
   hintIndex: number,
-): string | null => {
-  const matches = collectDatePhraseMatches(text, anchorDate);
-  if (matches.length === 0) {
-    return null;
-  }
-
+): string => {
   let best = matches[0];
   for (const candidate of matches.slice(1)) {
     const bestDistance = Math.abs(best.index - hintIndex);
@@ -53,6 +48,18 @@ const resolveNearestDateFromText = (
     }
   }
   return best.date;
+};
+
+const resolveNearestDateFromText = (
+  text: string,
+  anchorDate: string,
+  hintIndex: number,
+): string | null => {
+  const matches = collectDatePhraseMatches(text, anchorDate);
+  if (matches.length === 0) {
+    return null;
+  }
+  return pickNearestMatch(matches, hintIndex);
 };
 
 // 候选标题在原始输入中的锚点：先精确匹配，未命中再按尾串逐级缩短（中文任务
@@ -83,6 +90,32 @@ const locateCandidateTextAnchor = (userText: string, title: string): number => {
 const SELF_CORRECTION_CUE_PATTERN =
   /等等|不对|还是放|还是改|还是挪|还是选|还是定|算了|记岔|记错|说错|搞错|弄错/u;
 
+// 子句边界（JT11）：候选锚点所在子句内的日期词/时段词优先于整句其它位置。
+// 逗号/句号/问叹号/分号与换行切子句；顿号是列举语义不切（「明天买苹果、香蕉」
+// 不把「香蕉」切出「明天」作用域），边缘情况由整句就近回退兜底。
+const CLAUSE_SEPARATOR_PATTERN = /[，。！？；!?\n]/u;
+
+const locateClauseBounds = (
+  text: string,
+  hintIndex: number,
+): { start: number; end: number } => {
+  let start = 0;
+  for (let index = hintIndex - 1; index >= 0; index -= 1) {
+    if (CLAUSE_SEPARATOR_PATTERN.test(text[index])) {
+      start = index + 1;
+      break;
+    }
+  }
+  let end = text.length;
+  for (let index = hintIndex; index < text.length; index += 1) {
+    if (CLAUSE_SEPARATOR_PATTERN.test(text[index])) {
+      end = index;
+      break;
+    }
+  }
+  return { start, end };
+};
+
 const resolveUserTextDateForCandidate = (
   userText: string | undefined,
   title: string,
@@ -104,6 +137,19 @@ const resolveUserTextDateForCandidate = (
   const hintIndex = locateCandidateTextAnchor(normalizedUserText, title);
   if (hintIndex < 0) {
     return matches[0].date;
+  }
+  // 子句级锚定（JT11）：候选所在子句内的显式日期词优先（「明天下午三点开会」
+  // 不会被时段词抢走）；子句内无日期词但命中同日时段锚点（「下午要补上…」）
+  // 时锚定当天——时段词不是日期词，参与整句就近会被更远的「后天」赢过；
+  // 两者都没有则回退整句就近（旧行为零变化）。
+  const clause = locateClauseBounds(normalizedUserText, hintIndex);
+  const clauseText = normalizedUserText.slice(clause.start, clause.end);
+  const clauseMatches = collectDatePhraseMatches(clauseText, anchorDate);
+  if (clauseMatches.length > 0) {
+    return pickNearestMatch(clauseMatches, hintIndex - clause.start);
+  }
+  if (TIME_OF_DAY_ANCHOR_PATTERN.test(clauseText)) {
+    return anchorDate;
   }
   return resolveNearestDateFromText(normalizedUserText, anchorDate, hintIndex);
 };

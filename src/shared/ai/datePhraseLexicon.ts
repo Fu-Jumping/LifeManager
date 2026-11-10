@@ -488,6 +488,15 @@ export const resolveRelativeOffsetDate = (
   return null;
 };
 
+// 同日时段锚点词（JT11）：「下午要补实验数据整理，后天还有组会」里，时段词
+// 明确把候选钉在「当天」，但它不是日期词——不在 relativeDateMatchers 里（否则
+// 会改变三处消费面语义：查询侧「下午有什么课」属课表时段筛选自有解析、改期侧
+// 「改到下午」不是日期）。仅供 capture 候选的就近锚定在「子句内无显式日期词」
+// 时消费（taskDateResolution），语义 = 锚定当天（anchorDate）。
+// 已知缺口：「明晚」（明天晚上）不是同日锚点也尚无日期词类，行为与旧版一致
+// （解析不出），留后续词表批次。
+export const TIME_OF_DAY_ANCHOR_PATTERN = /早上|上午|中午|下午|傍晚|晚上|今晚/u;
+
 // 词表对账口径（后续加词必读）：
 // - capture 词表：本模块 relativeDateMatchers（taskDateResolution 消费）。
 // - 查询词表：本模块 OFFSET_WORD_RESOLVERS（offset 词）+ aiAssistantQuery.resolveQueryDate
@@ -495,4 +504,6 @@ export const resolveRelativeOffsetDate = (
 //   query 就近年份）。
 // - 改期词表：aiActionProposalBuilder.extractPlanDateChange 捕获词族 → resolveDateWord
 //   委托本模块 resolveFirstDatePhrase（非平凡词）。
+// - 同日时段锚点：本模块 TIME_OF_DAY_ANCHOR_PATTERN，仅 taskDateResolution 候选
+//   锚定消费；查询侧与改期侧刻意不消费（防劫持课表时段筛选与改期语义）。
 // 新增词面时三处消费面需同步评估并在各自测试登记用例。

@@ -350,3 +350,73 @@ describe('taskDateResolution v3 批次1：今天星期矛盾检测（R43）', ()
     expect(extractTodayWeekdayConflict('今天周三，照常上课', '2026-10-14')).toBeNull();
   });
 });
+
+// JT11（内容分拣专项）：同日时段词子句锚定。「下午要补实验数据整理，后天还有
+// 组会」里时段词明确把候选钉在当天，但它不是日期词——整句就近会让更远的
+// 「后天」赢走。修复语义：候选所在子句内显式日期词 > 同日时段词（锚定当天）
+// > 回退整句就近（旧行为零变化）。
+describe('taskDateResolution 内容分拣专项：同日时段词子句锚定 (JT11)', () => {
+  const JT11_USER_TEXT = '今天状态一般。上午效率不高，刷了会儿手机有点自责。下午要补上落下的实验数据整理，后天还有组会要汇报';
+
+  it('「下午」子句锚定当天，「后天」子句各自锚定（JT11 原句形状）', () => {
+    const payload = createPayload([
+      { title: '补上落下的实验数据整理', planDate: '', isDailyPlan: false },
+      { title: '组会汇报', planDate: '', isDailyPlan: false },
+    ]);
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(payload, '2026-10-12', {
+      userText: JT11_USER_TEXT,
+    });
+
+    expect(resolved.tasks[0]?.planDate).toBe('2026-10-12');
+    expect(resolved.tasks[1]?.planDate).toBe('2026-10-14');
+  });
+
+  it('子句内显式日期词优先于时段词（明天下午 → 明天）', () => {
+    const payload = createPayload([
+      { title: '会议室开会', planDate: '', isDailyPlan: false },
+    ]);
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(payload, '2026-10-12', {
+      userText: '明天下午三点去会议室开会',
+    });
+
+    expect(resolved.tasks[0]?.planDate).toBe('2026-10-13');
+  });
+
+  it('子句无日期无时段词时回退整句就近（旧行为兜底）', () => {
+    const payload = createPayload([
+      { title: '给小王带书', planDate: '', isDailyPlan: false },
+    ]);
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(payload, '2026-10-12', {
+      userText: '周五交周报，另外记得给小王带书',
+    });
+
+    expect(resolved.tasks[0]?.planDate).toBe('2026-10-16');
+  });
+
+  it('时段词子句不再被邻近日期词抢走（跨句防串）', () => {
+    const payload = createPayload([
+      { title: '打印店取件', planDate: '', isDailyPlan: false },
+    ]);
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(payload, '2026-10-12', {
+      userText: '周五要交季度总结。晚上去打印店取件',
+    });
+
+    expect(resolved.tasks[0]?.planDate).toBe('2026-10-12');
+  });
+
+  it('顿号是列举语义不切子句（明天买苹果、香蕉 → 香蕉仍明天）', () => {
+    const payload = createPayload([
+      { title: '香蕉', planDate: '', isDailyPlan: false },
+    ]);
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(payload, '2026-10-12', {
+      userText: '明天买苹果、香蕉和橙子',
+    });
+
+    expect(resolved.tasks[0]?.planDate).toBe('2026-10-13');
+  });
+});

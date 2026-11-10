@@ -4,6 +4,7 @@ import {
   parseChineseNumber,
   resolveFirstDatePhrase,
   resolveRelativeOffsetDate,
+  TIME_OF_DAY_ANCHOR_PATTERN,
 } from './datePhraseLexicon';
 
 // 锚点固定 2026-10-12（周一），与 taskDateResolution.test.ts 主锚点一致，
@@ -106,5 +107,19 @@ describe('parseChineseNumber（词法所有权在 lexicon，保持既有导出�
     expect(parseChineseNumber('二十三')).toBe(23);
     expect(parseChineseNumber('两')).toBe(2);
     expect(parseChineseNumber('abc')).toBeNull();
+  });
+});
+
+// JT11：同日时段锚点词（单一拥有者登记）。仅供 capture 候选锚定消费；
+// 查询侧与改期侧刻意不消费（课表时段筛选与改期语义各有自己的解析）。
+describe('TIME_OF_DAY_ANCHOR_PATTERN（同日时段锚点词面锁定）', () => {
+  it('七个同日时段词各自命中', () => {
+    for (const word of ['早上', '上午', '中午', '下午', '傍晚', '晚上', '今晚']) {
+      expect(TIME_OF_DAY_ANCHOR_PATTERN.test(`记得${word}交材料`)).toBe(true);
+    }
+  });
+
+  it('「明晚」不在同日锚点表（已知缺口，行为与旧版一致）', () => {
+    expect(TIME_OF_DAY_ANCHOR_PATTERN.test('明晚交周报')).toBe(false);
   });
 });
