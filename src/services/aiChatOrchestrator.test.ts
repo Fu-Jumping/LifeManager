@@ -2209,6 +2209,65 @@ describe('阶段3 R3：runAIChatTurn 返回 routeId', () => {
 });
 
 describe('包2 G4：capture 新建任务过去日期提示', () => {
+  // 2026-11-10 S6 去重守卫（展示层）：habitCandidates 与现有习惯同名时出可见警告，
+  // 确认层（confirmHabitCandidate）不会重复创建；无同名时不警告。
+  it('habitCandidates 与现有习惯同名时追加重复警告块（S6）', async () => {
+    const baseSnapshot = createAIChatScenarioSnapshot();
+    const harness = createHarness({
+      snapshot: {
+        ...baseSnapshot,
+        habits: [
+          {
+            id: 'h3', title: '背单词', type: 'count', goal: 50, unit: '个',
+            frequency: { type: 'daily' }, timeOfDay: 'any', icon: 'Book', color: '#3b82f6',
+            archived: false, createdAt: '2026-09-01T00:00:00.000Z', updatedAt: '2026-09-01T00:00:00.000Z', deletedAt: null,
+          },
+        ],
+      },
+      parseInput: vi.fn(async () => ({
+        ...createParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          habitCandidates: [
+            { title: '背单词', type: 'count', goal: 20, unit: '个', frequency: { type: 'weekly', days: [1, 2, 3, 4, 5] }, timeOfDay: 'morning' },
+          ],
+        },
+      })),
+    });
+
+    const result = await runTurn(harness, '工作日每天早上背二十个单词');
+
+    const warningBlock = result.assistantMessage.blocks.find((block) => block.kind === 'warning');
+    expect(warningBlock).toBeDefined();
+    if (warningBlock?.kind === 'warning') {
+      expect(warningBlock.warnings[0]).toContain('已存在同名习惯');
+      expect(warningBlock.warnings[0]).toContain('背单词');
+    }
+    expect(blockKinds(result)).toContain('candidate-set');
+  });
+
+  it('habitCandidates 无同名习惯时不追加重复警告块（S6 负向）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          habitCandidates: [
+            { title: '冥想', type: 'time', goal: 10, unit: '分钟', frequency: { type: 'daily' }, timeOfDay: 'evening' },
+          ],
+        },
+      })),
+    });
+
+    const result = await runTurn(harness, '想养成每天冥想十分钟的习惯');
+
+    const warningBlock = result.assistantMessage.blocks.find((block) => block.kind === 'warning');
+    if (warningBlock?.kind === 'warning') {
+      expect(warningBlock.warnings.join('; ')).not.toContain('已存在同名习惯');
+    }
+    expect(blockKinds(result)).toContain('candidate-set');
+  });
+
   it('候选日期在过去时追加警告块，不阻断候选卡', async () => {
     const harness = createHarness({
       parseInput: vi.fn(async () => ({

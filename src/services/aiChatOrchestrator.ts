@@ -384,6 +384,34 @@ const buildPastDateTaskWarnings = (
   ];
 };
 
+// 2026-11-10 S6 去重守卫（展示层）：habitCandidates 与现有未删除未归档习惯同名时
+// 生成可见警告——确认时确认层守卫（confirmHabitCandidate）不会重复创建，供确认前
+// 自行改名或撤回。同名判定与命令侧 normalizeHabitTitleForDedupe 同口径。
+const normalizeHabitTitleForDuplicateWarning = (value: string): string =>
+  value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+
+const buildDuplicateHabitWarnings = (
+  habitCandidates: ReadonlyArray<{ title: string }>,
+  habits: ReadonlyArray<{ title: string; archived?: boolean; deletedAt?: string | null }>,
+): string[] => {
+  const activeHabits = habits.filter((habit) => !habit.deletedAt && !habit.archived);
+  const duplicates = habitCandidates.filter((candidate) => (
+    activeHabits.some((habit) => (
+      normalizeHabitTitleForDuplicateWarning(habit.title)
+      === normalizeHabitTitleForDuplicateWarning(candidate.title)
+    ))
+  ));
+  if (duplicates.length === 0) {
+    return [];
+  }
+  const titles = [...new Set(duplicates.map((candidate) => candidate.title.trim()))]
+    .map((title) => `「${title}」`)
+    .join('、');
+  return [
+    `已存在同名习惯（${titles}），确认创建时不会重复新建；如想打卡请说打卡，如想调整频率请说改频率。`,
+  ];
+};
+
 const createFailureResult = (
   input: RunAIChatTurnInput,
   createId: () => string,
@@ -1070,6 +1098,16 @@ export const createAIChatOrchestrator = (
       blocks.push({
         kind: 'warning',
         warnings: pastDateTaskWarnings,
+      });
+    }
+    const duplicateHabitWarnings = buildDuplicateHabitWarnings(
+      result.parsed.habitCandidates,
+      input.snapshot.habits,
+    );
+    if (duplicateHabitWarnings.length > 0) {
+      blocks.push({
+        kind: 'warning',
+        warnings: duplicateHabitWarnings,
       });
     }
 

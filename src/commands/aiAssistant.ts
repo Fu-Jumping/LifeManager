@@ -608,6 +608,11 @@ const assertHabitFrequencyIsComplete = (candidate: AIAssistantHabitCandidate): v
   }
 };
 
+// 2026-11-10 S6 去重守卫：同名判定与 candidateTargetSuggestions.normalizeText 同口径
+//（trim + 压缩空白 + 小写），避免「背单词/背单词 」绕过。
+const normalizeHabitTitleForDedupe = (value: string): string =>
+  value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+
 export const createAIAssistantCommands = (
   deps: AIAssistantCommandDeps = {},
 ): AIAssistantCommands => {
@@ -951,6 +956,22 @@ export const createAIAssistantCommands = (
       const nowIso = options.nowIso ?? new Date().toISOString();
       assertHabitCandidateBasics(candidate);
       assertHabitFrequencyIsComplete(candidate);
+
+      // 2026-11-10 S6 去重守卫（E19/E45 收敛残余）：已存在同名（未删除且未归档）
+      // 习惯时拒绝重复创建，反馈引导打卡/改频率；候选确认与动作提案两条写库路径
+      // 都汇聚于此，单点覆盖。归档与软删的同名不算重复（允许重建）。
+      const existingHabits = (await readSnapshot()).habits;
+      const normalizedCandidateTitle = normalizeHabitTitleForDedupe(candidate.title);
+      const duplicateHabit = existingHabits.find((habit) => (
+        !habit.deletedAt
+        && !habit.archived
+        && normalizeHabitTitleForDedupe(habit.title) === normalizedCandidateTitle
+      ));
+      if (duplicateHabit) {
+        throw new Error(
+          `已存在同名习惯「${duplicateHabit.title}」，未重复创建。如想记录一次打卡请直接说打卡；如想调整频率或目标请说改频率。`,
+        );
+      }
       let initialValue: number | undefined;
       if (candidate.initialRecord) {
         initialValue = requireCandidateHabitValue(

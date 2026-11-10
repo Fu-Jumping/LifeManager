@@ -3,6 +3,94 @@ import { createAIAssistantCommands } from './aiAssistant';
 import type { DBData, WeeklyReview } from '../types';
 
 describe('ai assistant commands', () => {
+  // 2026-11-10 S6 去重守卫：同名未归档拒绝创建（saveHabit 不得调用）；
+  // 归档与软删的同名不算重复；确认与动作提案两条路径汇聚于此单点。
+  const createHabitCommandsStub = () => ({
+    saveHabit: vi.fn(async (habit) => ({ habit, habits: [habit] })),
+    upsertHabitRecord: vi.fn(),
+    archiveHabit: vi.fn(),
+  });
+
+  it('confirmHabitCandidate rejects a duplicate active habit without writing (S6)', async () => {
+    const habitCommands = createHabitCommandsStub();
+    const commands = createAIAssistantCommands({
+      habitCommands,
+      readSnapshot: vi.fn(async () => ({
+        habits: [
+          {
+            id: 'h3', title: '背单词', type: 'count', goal: 50, unit: '个',
+            frequency: { type: 'daily' }, timeOfDay: 'any', icon: 'Book', color: '#3b82f6',
+            archived: false, createdAt: '2026-09-01T00:00:00.000Z', updatedAt: '2026-09-01T00:00:00.000Z', deletedAt: null,
+          },
+        ],
+      })),
+      createId: () => 'habit-dup-1',
+    });
+
+    await expect(commands.confirmHabitCandidate(
+      {
+        title: ' 背单词 ', type: 'count', goal: 20, unit: '个',
+        frequency: { type: 'weekly', days: [1, 2, 3, 4, 5] }, timeOfDay: 'morning',
+      },
+      { defaultDate: '2026-10-12', nowIso: '2026-10-12T08:00:00.000Z' },
+    )).rejects.toThrow('已存在同名习惯「背单词」');
+
+    expect(habitCommands.saveHabit).not.toHaveBeenCalled();
+  });
+
+  it('confirmHabitCandidate allows recreating a habit whose namesake is archived (S6)', async () => {
+    const habitCommands = createHabitCommandsStub();
+    const commands = createAIAssistantCommands({
+      habitCommands,
+      readSnapshot: vi.fn(async () => ({
+        habits: [
+          {
+            id: 'h-old', title: '背单词', type: 'count', goal: 50, unit: '个',
+            frequency: { type: 'daily' }, timeOfDay: 'any', icon: 'Book', color: '#3b82f6',
+            archived: true, createdAt: '2026-09-01T00:00:00.000Z', updatedAt: '2026-09-01T00:00:00.000Z', deletedAt: null,
+          },
+        ],
+      })),
+      createId: () => 'habit-arch-1',
+    });
+
+    await expect(commands.confirmHabitCandidate(
+      {
+        title: '背单词', type: 'count', goal: 20, unit: '个',
+        frequency: { type: 'daily' }, timeOfDay: 'morning',
+      },
+      { defaultDate: '2026-10-12', nowIso: '2026-10-12T08:00:00.000Z' },
+    )).resolves.toMatchObject({ habitResult: { habit: { id: 'habit-arch-1' } } });
+
+    expect(habitCommands.saveHabit).toHaveBeenCalledTimes(1);
+  });
+
+  it('confirmHabitCandidate allows recreating a habit whose namesake was soft-deleted (S6)', async () => {
+    const habitCommands = createHabitCommandsStub();
+    const commands = createAIAssistantCommands({
+      habitCommands,
+      readSnapshot: vi.fn(async () => ({
+        habits: [
+          {
+            id: 'h-del', title: '背单词', type: 'count', goal: 50, unit: '个',
+            frequency: { type: 'daily' }, timeOfDay: 'any', icon: 'Book', color: '#3b82f6',
+            archived: false, createdAt: '2026-09-01T00:00:00.000Z', updatedAt: '2026-09-01T00:00:00.000Z',
+            deletedAt: '2026-10-01T00:00:00.000Z',
+          },
+        ],
+      })),
+      createId: () => 'habit-del-1',
+    });
+
+    await expect(commands.confirmHabitCandidate(
+      {
+        title: '背单词', type: 'count', goal: 20, unit: '个',
+        frequency: { type: 'daily' }, timeOfDay: 'morning',
+      },
+      { defaultDate: '2026-10-12', nowIso: '2026-10-12T08:00:00.000Z' },
+    )).resolves.toMatchObject({ habitResult: { habit: { id: 'habit-del-1' } } });
+  });
+
   it('creates a task candidate through the existing task command boundary', async () => {
     const saveTask = vi.fn(async (task) => ({
       task,
