@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { AIAssistantTaskUpdateCandidate } from '../../types/ai';
 import type { Task } from '../../types';
-import { GENERIC_TARGET_KEYWORDS, rankTaskUpdateTargets } from './taskUpdateTargetSuggestions';
+import { GENERIC_TARGET_KEYWORDS } from '../../shared/ai/genericTargetKeywords';
+import { rankTaskUpdateTargets } from './taskUpdateTargetSuggestions';
 
 const createTask = (overrides: Partial<Task> & Pick<Task, 'id' | 'title'>): Task => ({
   id: overrides.id,

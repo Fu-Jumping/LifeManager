@@ -1,4 +1,5 @@
-import { isGenericTargetKeyword, rankTaskUpdateTargets } from '../components/AIAssistant/taskUpdateTargetSuggestions';
+import { isGenericTargetKeyword } from '../shared/ai/genericTargetKeywords';
+import { rankTaskUpdateTargets } from '../components/AIAssistant/taskUpdateTargetSuggestions';
 import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
 import { isAIActionToolUndoable } from './aiActionExecutor';
 import { isProjectTask } from './projectRules';

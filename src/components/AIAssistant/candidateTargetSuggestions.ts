@@ -3,6 +3,7 @@ import type {
   AIAssistantHabitRecordCandidate,
 } from '../../types/ai';
 import type { Habit, Task } from '../../types';
+import { isGenericOnlyHint, isGenericTargetKeyword } from '../../shared/ai/genericTargetKeywords';
 
 export interface RankedTaskTarget {
   task: Task;
@@ -41,15 +42,22 @@ const splitKeywords = (value: string): string[] => Array.from(new Set(
 
       return [normalized, ...buildFragments(normalized)];
     }),
-));
+    // 通用词眼停用名单（2.1.34）：与任务目标评分同语义，单独命中不构成把握，
+    // 避免零依据的习惯/任务仅靠「打卡/练习」类词缀上榜确认推荐。
+)).filter((keyword) => !isGenericTargetKeyword(keyword));
 
-const scoreTextMatch = (needle: string, haystack: string): number => {
+const scoreTextMatch = (needle: string, haystack: string, exactOnly = false): number => {
   if (!needle || !haystack) {
     return 0;
   }
 
   if (haystack === needle) {
     return 1000;
+  }
+
+  // 纯通用提示词只认精确相等：包含/被含关系对通用词眼不构成把握（JT09 同款）。
+  if (exactOnly) {
+    return 0;
   }
 
   if (haystack.includes(needle)) {
@@ -91,8 +99,8 @@ const scoreFocusTask = (
   const keywords = splitKeywords(sourceText);
 
   let score = 0;
-  score += scoreTextMatch(hint, title);
-  score += scoreTextMatch(sourceText, title);
+  score += scoreTextMatch(hint, title, isGenericOnlyHint(hint));
+  score += scoreTextMatch(sourceText, title, isGenericOnlyHint(sourceText));
   score += scoreKeywordMatches(keywords, title, 180);
   score += scoreKeywordMatches(keywords, description, 35);
 
@@ -132,7 +140,7 @@ const scoreHabitFromSourceText = (sourceText: string, habit: Habit): number => {
   const keywords = splitKeywords(sourceText);
 
   let score = 0;
-  score += scoreTextMatch(sourceText, title);
+  score += scoreTextMatch(sourceText, title, isGenericOnlyHint(sourceText));
   score += scoreKeywordMatches(keywords, title, 210);
   score += habitDomainBoost(sourceText, habit.title);
 

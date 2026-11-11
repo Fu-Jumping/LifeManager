@@ -1,5 +1,6 @@
 import type { AIAssistantTaskUpdateCandidate } from '../../types/ai';
 import type { Task } from '../../types';
+import { isGenericOnlyHint, isGenericTargetKeyword } from '../../shared/ai/genericTargetKeywords';
 
 export interface RankedTaskUpdateTarget {
   task: Task;
@@ -9,42 +10,8 @@ export interface RankedTaskUpdateTarget {
 const normalizeText = (value: string | undefined): string =>
   (value ?? '').trim().toLocaleLowerCase();
 
-// 通用词眼停用名单（JT09）：任务名里高频出现的词缀类词眼（「报告」「作业」…）。
-// 它们单独命中任务标题不构成目标把握——「开题报告」与「实验报告」只共享
-// 「报告」就被判为同一任务并自动改库，是内容分拣专项探索的高危坏例。
-// 单一拥有者：本文件的碎片打分与纯通用 hint 判定都消费这里；加词/删词先改
-// 这里并同步本文件测试（名单是数据不是逻辑，误伤时按词回退）。
-export const GENERIC_TARGET_KEYWORDS = [
-  '报告',
-  '作业',
-  '论文',
-  '练习',
-  '复习',
-  '考试',
-  '汇报',
-  '总结',
-  '打卡',
-] as const;
-
-const GENERIC_TARGET_KEYWORD_SET = new Set<string>(GENERIC_TARGET_KEYWORDS);
-
-// 供提案构建器的通用词眼弱信号歧义通道复用（resolveGenericAmbiguousTargets）：
-// 判定一个关键词是否属于停用名单。
-export const isGenericTargetKeyword = (keyword: string): boolean =>
-  GENERIC_TARGET_KEYWORD_SET.has(keyword.trim().toLocaleLowerCase());
-
-// 纯通用 hint：按标点切分后每个非空语段本身都是停用词（如「报告」「作业」）。
-// 混合语段（如「交报告」）不算——它仍保留碎片外的整段匹配通道。
-const isGenericOnlyHint = (hint: string): boolean => {
-  const segments = hint
-    .split(/[\s,，。！？!?:：;；、/\\|()[\]{}"'“”‘’<>《》]+/u)
-    .map((item) => normalizeText(item))
-    .filter(Boolean);
-  if (segments.length === 0) {
-    return false;
-  }
-  return segments.every((segment) => GENERIC_TARGET_KEYWORD_SET.has(segment));
-};
+// 通用词眼停用名单的单一拥有者在 src/shared/ai/genericTargetKeywords.ts
+// （2.1.34 迁入：任务侧、习惯/专注侧评分与提案构建器三方共用）。
 
 const buildFragments = (value: string): string[] => {
   if (value.length < 3) {
@@ -71,7 +38,7 @@ const splitKeywords = (value: string): string[] => Array.from(new Set(
       return [normalized, ...buildFragments(normalized)];
     }),
     // 停用名单条目（整段或碎片）不进入关键词打分：单独命中不构成把握。
-)).filter((keyword) => !GENERIC_TARGET_KEYWORD_SET.has(keyword));
+)).filter((keyword) => !isGenericTargetKeyword(keyword));
 
 const scoreTextMatch = (needle: string, haystack: string, exactOnly = false): number => {
   if (!needle || !haystack) {
