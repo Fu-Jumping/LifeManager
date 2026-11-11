@@ -168,11 +168,6 @@ export interface AIAssistantPageProps {
   entryContext?: AIAssistantEntryContext | null;
 }
 
-interface ClarificationThreadState {
-  baseInput: string;
-  followUps: string[];
-}
-
 interface CandidateUiMeta {
   taskIds: string[];
   taskUpdateIds: string[];
@@ -184,16 +179,11 @@ interface CandidateUiMeta {
   waterIntakeIds: string[];
 }
 
-type ClarificationSelectionState = Record<string, string[]>;
-
 type MemorySectionKey = 'active' | 'pending' | 'archived';
 type MemoryFilterKey = 'all' | MemorySectionKey;
 type WorkingDraftSnapshot = Pick<
   AIAssistantLocalDraftSnapshot,
   | 'input'
-  | 'followUpInput'
-  | 'clarificationThread'
-  | 'clarificationSelections'
   | 'parseResult'
   | 'recallQuery'
   | 'recallResult'
@@ -204,10 +194,14 @@ type WorkingDraftSnapshot = Pick<
   | 'chatInspectorSelection'
 >;
 
-const EMPTY_CLARIFICATION_THREAD: ClarificationThreadState = {
+// 双澄清面收口（2026-11-11 拍板）：解析面板的追问交互已下线，草稿留存合同
+// 保留旧字段形状（兼容已存草稿），页面侧恒写入空值、恢复时忽略。
+const EMPTY_CLARIFICATION_THREAD_DRAFT = {
   baseInput: '',
-  followUps: [],
+  followUps: [] as string[],
 };
+
+const EMPTY_CLARIFICATION_SELECTION_DRAFT: Record<string, string[]> = {};
 
 const EMPTY_CANDIDATE_UI_META: CandidateUiMeta = {
   taskIds: [],
@@ -304,14 +298,7 @@ const EXECUTION_HISTORY_KIND_RULES: ReadonlyArray<{
 
 const resolveExecutionHistoryKind = (commandName: string): AIAssistantUndoableAutoAction['kind'] =>
   EXECUTION_HISTORY_KIND_RULES.find((rule) => rule.match(commandName))?.kind
-    ?? 'task-status-update';
-
-const isClarificationThreadEmpty = (thread: ClarificationThreadState): boolean =>
-  !thread.baseInput.trim() && thread.followUps.length === 0;
-
-const isClarificationSelectionEmpty = (
-  selections: ClarificationSelectionState,
-): boolean => Object.values(selections).every((selectedOptionIds) => selectedOptionIds.length === 0);
+  ?? 'task-status-update';
 
 const normalizeDraftText = (value?: string | null): string => value?.trim() ?? '';
 
@@ -331,23 +318,6 @@ const resolveEntryDraftBaseline = (
     intent: entryContext.initialIntent ?? 'parse',
     text: normalizedSuggestedInput,
   };
-};
-
-const hasClarificationThreadDraftContent = (
-  thread: ClarificationThreadState,
-  entryContext?: AIAssistantEntryContext | null,
-): boolean => {
-  if (thread.followUps.length > 0) {
-    return true;
-  }
-
-  const normalizedBaseInput = normalizeDraftText(thread.baseInput);
-  if (!normalizedBaseInput) {
-    return false;
-  }
-
-  const baseline = resolveEntryDraftBaseline(entryContext);
-  return !(baseline?.intent === 'parse' && normalizedBaseInput === baseline.text);
 };
 
 const hasMeaningfulWorkingDraftContent = (
@@ -380,9 +350,6 @@ const hasMeaningfulWorkingDraftContent = (
   return (
     hasParseInput
     || hasChatComposerInput
-    || Boolean(normalizeDraftText(draft.followUpInput))
-    || hasClarificationThreadDraftContent(draft.clarificationThread, entryContext)
-    || !isClarificationSelectionEmpty(draft.clarificationSelections)
     || Boolean(draft.parseResult)
     || hasRecallInput
     || Boolean(draft.recallResult)
@@ -575,81 +542,6 @@ const filterConfirmedTaskCandidates = (
       (candidate) => !confirmedTaskFingerprints.has(createTaskCandidateFingerprint(candidate)),
     ),
   };
-};
-
-const buildClarificationParseInput = (
-  baseInput: string,
-  followUps: string[],
-): string => followUps.reduce(
-  (current, followUp) => `${current}\n\n补充信息（回答上一轮追问）：\n${followUp}`,
-  baseInput,
-);
-
-const filterClarificationSelections = (
-  parseResult: AIAssistantParseResult | null,
-  selections: ClarificationSelectionState,
-): ClarificationSelectionState => {
-  if (!parseResult) {
-    return {};
-  }
-
-  const clarificationQuestions = parseResult.parsed.clarificationQuestions ?? [];
-
-  return Object.fromEntries(
-    clarificationQuestions.flatMap((question) => {
-      const validOptionIds = new Set(question.options.map((option) => option.id));
-      const selectedOptionIds = (selections[question.id] ?? [])
-        .map((optionId) => optionId.trim())
-        .filter(Boolean)
-        .filter((optionId, index, array) => array.indexOf(optionId) === index)
-        .filter((optionId) => validOptionIds.has(optionId));
-      const normalizedSelectedOptionIds = question.selectionMode === 'single'
-        ? selectedOptionIds.slice(0, 1)
-        : selectedOptionIds;
-
-      return normalizedSelectedOptionIds.length > 0
-        ? [[question.id, normalizedSelectedOptionIds] as const]
-        : [];
-    }),
-  );
-};
-
-const buildStructuredClarificationFollowUp = (
-  parseResult: NonNullable<AIAssistantParseResult>,
-  clarificationSelections: ClarificationSelectionState,
-  followUpInput: string,
-): string => {
-  const normalizedSelections = filterClarificationSelections(parseResult, clarificationSelections);
-  const clarificationQuestions = parseResult.parsed.clarificationQuestions ?? [];
-  const structuredQuestionBlocks = clarificationQuestions.flatMap((question) => {
-    const selectedOptionIds = normalizedSelections[question.id] ?? [];
-    if (selectedOptionIds.length === 0) {
-      return [];
-    }
-
-    const selectedOptions = question.options.filter((option) => selectedOptionIds.includes(option.id));
-    if (selectedOptions.length === 0) {
-      return [];
-    }
-
-    return [[
-      `\u95ee\u9898\uff1a${question.question}`,
-      `\u5df2\u9009\uff1a${selectedOptions.map((option) => option.label).join('\u3001')}`,
-      ...selectedOptions.map((option) => `\u89e3\u6790\u63d0\u793a\uff1a${option.contextAppend}`),
-    ].join('\n')];
-  });
-  const sections: string[] = [];
-
-  if (structuredQuestionBlocks.length > 0) {
-    sections.push(`\u8865\u5145\u4fe1\u606f\uff08\u7ed3\u6784\u5316\u6f84\u6e05\uff09\uff1a\n${structuredQuestionBlocks.join('\n\n')}`);
-  }
-
-  const trimmedFollowUp = followUpInput.trim();
-  if (trimmedFollowUp) {
-    sections.push(`\u8865\u5145\u4fe1\u606f\uff08\u81ea\u7531\u8865\u5145\uff09\uff1a\n\u8865\u5145\u8bf4\u660e\uff1a${trimmedFollowUp}`);
-  }
-
-  return sections.join('\n\n');
 };
 
 const cloneEntryContext = (
@@ -869,14 +761,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const [sidebarOpen, setSidebarOpen] = useState(() => !readAIChatSidebarCollapsed());
   const [isParsing, setIsParsing] = useState(false);
   const [parseResult, setParseResult] = useState<AIAssistantParseResult | null>(null);
-  const [clarificationThread, setClarificationThread] = useState<ClarificationThreadState>(
-    EMPTY_CLARIFICATION_THREAD,
-  );
-  const [clarificationSelections, setClarificationSelections] = useState<ClarificationSelectionState>(
-    {},
-  );
   const [candidateUiMeta, setCandidateUiMeta] = useState<CandidateUiMeta>(EMPTY_CANDIDATE_UI_META);
-  const [followUpInput, setFollowUpInput] = useState('');
   const [coachInput, setCoachInput] = useState('');
   const [coachResult, setCoachResult] = useState<AIAssistantCoachResponse | null>(null);
   const [coachError, setCoachError] = useState<string | null>(null);
@@ -919,9 +804,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const [reflectionBusy, setReflectionBusy] = useState(false);
   const parseInFlightRef = useRef(false);
   const coachInFlightRef = useRef(false);
+  // 双澄清面收口：解析重试只剩输入文本（追问线程随交互下线一并移除）。
   const lastParseAttemptRef = useRef<{
     input: string;
-    clarificationThread: ClarificationThreadState;
   } | null>(null);
   const nextUiIdRef = useRef(0);
   const appliedEntryRequestIdRef = useRef<string | null>(null);
@@ -1139,14 +1024,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const isDrawerSurface = surfaceMode === 'drawer';
   const showWorkbenchPanels = !isDrawerSurface;
   const showLegacyWorkbenchPanels = false;
-  const clarificationQuestions = parseResult?.parsed.clarificationQuestions ?? [];
-  const hasStructuredClarificationQuestions = clarificationQuestions.length > 0;
-  const hasStructuredClarificationSelection = !isClarificationSelectionEmpty(
-    filterClarificationSelections(parseResult, clarificationSelections),
-  );
-  const canSubmitClarification = hasStructuredClarificationQuestions
-    ? hasStructuredClarificationSelection || Boolean(followUpInput.trim())
-    : Boolean(followUpInput.trim());
 
   const updateParseResult = (
     updater: (current: NonNullable<AIAssistantParseResult>) => AIAssistantParseResult,
@@ -2444,9 +2321,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   const createWorkingDraftSnapshot = (): WorkingDraftSnapshot => ({
     input,
-    followUpInput,
-    clarificationThread,
-    clarificationSelections: filterClarificationSelections(parseResult, clarificationSelections),
     parseResult,
     recallQuery,
     recallResult,
@@ -2457,8 +2331,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     chatInspectorSelection: chatController.inspectorSelection,
   });
 
+  // 草稿留存合同保留旧澄清字段形状（兼容已存草稿）；交互下线后恒写空值。
   const createLocalDraftSnapshot = (): AIAssistantLocalDraftSnapshot => ({
     savedAt: new Date().toISOString(),
+    followUpInput: '',
+    clarificationThread: EMPTY_CLARIFICATION_THREAD_DRAFT,
+    clarificationSelections: EMPTY_CLARIFICATION_SELECTION_DRAFT,
     ...createWorkingDraftSnapshot(),
   });
 
@@ -2482,9 +2360,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     chatController.composerText,
     chatController.inspectorOpen,
     chatController.inspectorSelection,
-    clarificationSelections,
-    clarificationThread,
-    followUpInput,
     input,
     parseResult,
     recallQuery,
@@ -2496,9 +2371,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     if (!entryContext) {
       if (hasMeaningfulWorkingDraftContent({
         input,
-        followUpInput,
-        clarificationThread,
-        clarificationSelections,
         parseResult,
         recallQuery,
         recallResult,
@@ -2522,9 +2394,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
     if (hasMeaningfulWorkingDraftContent({
       input,
-      followUpInput,
-      clarificationThread,
-      clarificationSelections,
       parseResult,
       recallQuery,
       recallResult,
@@ -2546,9 +2415,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     setCoachInput('');
     setParseResult(null);
     setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
-    setClarificationThread(EMPTY_CLARIFICATION_THREAD);
-    setClarificationSelections({});
-    setFollowUpInput('');
     setRecallResult(null);
     setRecallError(null);
     setCoachResult(null);
@@ -2576,12 +2442,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     setInput(nextSuggestedInput);
     chatController.setComposerText(nextSuggestedInput);
   }, [
-    clarificationThread,
-    clarificationSelections,
     coachInput,
     coachResult,
     entryContext,
-    followUpInput,
     incomingEntryDraftScopeKey,
     input,
     startWeeklyReflectionConversation,
@@ -2644,14 +2507,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       inspectorSelection: recoverableDraft.chatInspectorSelection ?? null,
     });
     setParseResult(normalizedParseResult);
-    setClarificationThread(recoverableDraft.clarificationThread);
-    setClarificationSelections(
-      filterClarificationSelections(
-        normalizedParseResult,
-        recoverableDraft.clarificationSelections,
-      ),
-    );
-    setFollowUpInput(recoverableDraft.followUpInput);
     setRecallQuery(recoverableDraft.recallQuery ?? '');
     setRecallResult(recoverableDraft.recallResult ?? null);
     setRecallError(null);
@@ -2683,9 +2538,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     chatController.setComposerText('');
     setParseResult(null);
     setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
-    setClarificationThread(EMPTY_CLARIFICATION_THREAD);
-    setClarificationSelections({});
-    setFollowUpInput('');
     setWriteFeedback(null);
   };
 
@@ -2695,13 +2547,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
 
-    await runParse(lastParseAttempt.input, lastParseAttempt.clarificationThread);
+    await runParse(lastParseAttempt.input);
   };
 
-  const runParse = async (
-    submittedInput: string,
-    nextClarificationThread: ClarificationThreadState,
-  ) => {
+  const runParse = async (submittedInput: string) => {
     if (parseInFlightRef.current || pendingActionKey !== null) {
       return;
     }
@@ -2720,13 +2569,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     const now = new Date();
     lastParseAttemptRef.current = {
       input: submittedInput,
-      clarificationThread: nextClarificationThread,
     };
 
     parseInFlightRef.current = true;
     setIsParsing(true);
     setWriteFeedback(null);
-    setClarificationThread(nextClarificationThread);
     try {
       const recentWellnessDigest = sourcePage === 'diet-record' || sourcePage === 'health-record'
         ? buildRecentWellnessDigest(await getDB(), effectiveActiveDate, formatDate(now))
@@ -2804,9 +2651,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           ...filteredResult,
           parsed: nextParsedPayload,
         });
-        setClarificationSelections({});
         setCandidateUiMeta(createCandidateUiMeta(nextParsedPayload));
-        setFollowUpInput('');
         if (autoActionExecution?.updatedTasks) {
           applyAvailableTasks(autoActionExecution.updatedTasks);
         }
@@ -2849,81 +2694,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             message,
           },
         });
-        setClarificationSelections({});
         setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
       });
     } finally {
       parseInFlightRef.current = false;
       setIsParsing(false);
     }
-  };
-
-  const handleParse = async () => {
-    const trimmedInput = input.trim();
-    confirmedTaskFingerprintsRef.current.clear();
-    await runParse(trimmedInput, {
-      baseInput: trimmedInput,
-      followUps: [],
-    });
-  };
-
-  const handleClarificationParse = async () => {
-    const currentParseResult = parseResult;
-    if (!clarificationThread.baseInput || !currentParseResult) {
-      return;
-    }
-
-    const nextFollowUp = hasStructuredClarificationQuestions
-      ? buildStructuredClarificationFollowUp(
-        currentParseResult,
-        clarificationSelections,
-        followUpInput,
-      )
-      : followUpInput.trim();
-    if (!nextFollowUp.trim()) {
-      return;
-    }
-
-    const nextFollowUps = [...clarificationThread.followUps, nextFollowUp];
-
-    await runParse(
-      buildClarificationParseInput(clarificationThread.baseInput, nextFollowUps),
-      {
-        baseInput: clarificationThread.baseInput,
-        followUps: nextFollowUps,
-      },
-    );
-  };
-
-  const handleClarificationSelectionChange = (
-    questionId: string,
-    selectedOptionIds: string[],
-  ) => {
-    const question = clarificationQuestions.find((item) => item.id === questionId);
-    if (!question) {
-      return;
-    }
-
-    const validOptionIds = new Set(question.options.map((option) => option.id));
-    const normalizedSelectedOptionIds = selectedOptionIds
-      .map((optionId) => optionId.trim())
-      .filter(Boolean)
-      .filter((optionId, index, array) => array.indexOf(optionId) === index)
-      .filter((optionId) => validOptionIds.has(optionId));
-    const nextSelectedOptionIds = question.selectionMode === 'single'
-      ? normalizedSelectedOptionIds.slice(0, 1)
-      : normalizedSelectedOptionIds;
-
-    setClarificationSelections((current) => {
-      const next = { ...current };
-      if (nextSelectedOptionIds.length === 0) {
-        delete next[questionId];
-      } else {
-        next[questionId] = nextSelectedOptionIds;
-      }
-
-      return filterClarificationSelections(parseResult, next);
-    });
   };
 
   const handleConfirmTask = async (index: number) => {
@@ -4202,13 +3978,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     parsing={isParsing}
     wellnessWriteEnabled={allowWellnessWrites}
     pendingActionKey={pendingActionKey}
-    clarificationSelections={clarificationSelections}
-    followUpValue={followUpInput}
-    followUpSubmitDisabled={!canSubmitClarification}
-    onFollowUpChange={setFollowUpInput}
-    onFollowUpSubmit={handleClarificationParse}
     onRetryParse={handleRetryParse}
-    onClarificationSelectionChange={handleClarificationSelectionChange}
     onConfirmTask={handleConfirmTask}
     onTaskChange={handleTaskChange}
     onDismissTask={handleDismissTask}

@@ -7,7 +7,6 @@ import {
   Empty,
   Input,
   InputNumber,
-  Radio,
   Select,
   Space,
   Tag,
@@ -80,13 +79,7 @@ interface CandidateCardsProps {
   parsing?: boolean;
   wellnessWriteEnabled?: boolean;
   pendingActionKey?: string | null;
-  clarificationSelections?: Record<string, string[]>;
-  followUpValue?: string;
-  followUpSubmitDisabled?: boolean;
-  onFollowUpChange?: (value: string) => void;
-  onFollowUpSubmit?: () => void;
   onRetryParse?: () => void;
-  onClarificationSelectionChange?: (questionId: string, selectedOptionIds: string[]) => void;
   onConfirmTask?: (index: number) => void;
   onTaskChange?: (index: number, patch: Partial<AIAssistantTaskCandidate>) => void;
   onDismissTask?: (index: number) => void;
@@ -758,13 +751,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
   parsing = false,
   wellnessWriteEnabled = true,
   pendingActionKey,
-  clarificationSelections = {},
-  followUpValue = '',
-  followUpSubmitDisabled,
-  onFollowUpChange,
-  onFollowUpSubmit,
   onRetryParse,
-  onClarificationSelectionChange,
   onConfirmTask,
   onTaskChange,
   onDismissTask,
@@ -860,7 +847,6 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
   const isDietRecordSource = entrySource === 'diet-record' || entrySource === 'health-record';
   const clarificationQuestions = parsed.clarificationQuestions ?? [];
   const hasStructuredClarificationQuestions = clarificationQuestions.length > 0;
-  const isFollowUpSubmitDisabled = followUpSubmitDisabled ?? !followUpValue.trim();
   const focusCandidates = parsed.focusCandidates ?? [];
   const projectProgressCandidates = parsed.projectProgressCandidates ?? [];
   const habitRecordCandidates = parsed.habitRecordCandidates ?? [];
@@ -975,69 +961,32 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
     busy || !wellnessWriteEnabled || !waterValidationResult?.ok,
   );
 
+  // 双澄清面收口（2026-11-11 拍板）：候选页签只读展示澄清问题，
+  // 回答入口唯一为对话输入框上方的提问卡片（Dock），这里不再渲染可交互控件。
   const renderClarificationQuestions = (
     questions: AIAssistantClarificationQuestion[],
   ): React.ReactNode => (
     <Card size="small" title="AI 需要你先补几个判断">
-      <Space orientation="vertical" size={16} style={{ width: '100%' }}>
-        {questions.map((question) => {
-          const selectedOptionIds = clarificationSelections[question.id] ?? [];
-
-          return (
-            <div key={question.id}>
-              <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-                <Text strong>{question.question}</Text>
-                {question.selectionMode === 'single' ? (
-                  <Radio.Group
-                    value={selectedOptionIds[0]}
-                    onChange={(event) => onClarificationSelectionChange?.(question.id, [event.target.value])}
-                    disabled={busy}
-                  >
-                    <Space orientation="vertical">
-                      {question.options.map((option) => (
-                        <Radio
-                          key={option.id}
-                          value={option.id}
-                          data-testid={`ai-clarification-option-${question.id}-${option.id}`}
-                        >
-                          {option.label}
-                        </Radio>
-                      ))}
-                    </Space>
-                  </Radio.Group>
-                ) : (
-                  <Space orientation="vertical">
-                    {question.options.map((option) => {
-                      const checked = selectedOptionIds.includes(option.id);
-
-                      return (
-                        <Checkbox
-                          key={option.id}
-                          checked={checked}
-                          disabled={busy}
-                          data-testid={`ai-clarification-option-${question.id}-${option.id}`}
-                          onChange={(event) => {
-                            const nextSelectedOptionIds = event.target.checked
-                              ? [...selectedOptionIds, option.id]
-                              : selectedOptionIds.filter((optionId) => optionId !== option.id);
-                            onClarificationSelectionChange?.(
-                              question.id,
-                              nextSelectedOptionIds.filter(
-                                (optionId, index, array) => array.indexOf(optionId) === index,
-                              ),
-                            );
-                          }}
-                        >
-                          {option.label}
-                        </Checkbox>
-                      );
-                    })}
-                  </Space>
-                )}
-              </Space>
-            </div>
-          );
-        })}
+      <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+        <Paragraph type="secondary" style={{ marginBottom: 0 }}>
+          请在对话输入框上方的提问卡片中回答；回答后会连同本轮内容重新整理。
+        </Paragraph>
+        {questions.map((question) => (
+          <div
+            key={question.id}
+            data-testid="ai-clarification-readonly-question"
+            data-question-id={question.id}
+          >
+            <Space orientation="vertical" size={4} style={{ width: '100%' }}>
+              <Text strong>{question.question}</Text>
+              {question.options.length > 0 ? (
+                <Text type="secondary">
+                  {`可选项：${question.options.map((option) => option.label).join(' / ')}`}
+                </Text>
+              ) : null}
+            </Space>
+          </div>
+        ))}
       </Space>
     </Card>
   );
@@ -1073,52 +1022,6 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
 
       {hasStructuredClarificationQuestions ? renderClarificationQuestions(clarificationQuestions) : null}
 
-      {(parsed.clarifications.length > 0 || hasStructuredClarificationQuestions)
-      && onFollowUpChange
-      && onFollowUpSubmit ? (
-        <Card size="small" title={isDietRecordSource ? '补充信息后继续补记' : '补充信息后继续解析'}>
-          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-            <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-              {hasStructuredClarificationQuestions
-                ? isDietRecordSource
-                  ? '先选更接近的情况，再按需补一句说明；系统会把这些回答连同上一轮输入继续整理成补记候选，不会直接写入正式数据。'
-                  : '先选更接近的情况，再按需补一句说明；系统会把这些回答连同上一轮输入一起重新整理，不会直接写入正式数据。'
-                : isDietRecordSource
-                  ? '把漏掉的时间、餐次或饮水信息补在这里，系统会连同上一轮输入继续整理补记候选，不会直接写入正式数据。'
-                  : '把回答补在这里，系统会连同上一轮输入一起重新整理，不会直接写入正式数据。'}
-            </Paragraph>
-            <TextArea
-              data-testid="ai-follow-up-input"
-              value={followUpValue}
-              onChange={(event) => onFollowUpChange(event.target.value)}
-              disabled={busy}
-              rows={4}
-              placeholder={hasStructuredClarificationQuestions
-                ? '补充说明（可选），例如：时间是下午 15:00；这里说的是已有任务调整。'
-                : isDietRecordSource
-                ? '例如：午饭大约 12:30；下午 15:00 和 17:30 各喝了 300ml；昨晚 01:00 睡、08:30 起。'
-                : '例如：明天下午联系导师；午饭大约 12:30；昨晚 01:00 睡、08:30 起。'}
-            />
-            <div>
-              <Button
-                data-testid="ai-follow-up-submit"
-                type="primary"
-                onClick={onFollowUpSubmit}
-                disabled={busy || isFollowUpSubmitDisabled}
-                loading={parsing}
-              >
-                {hasStructuredClarificationQuestions
-                  ? isDietRecordSource
-                    ? '带着这些回答继续补记'
-                    : '带着这些回答继续解析'
-                  : isDietRecordSource
-                    ? '带着补充继续补记'
-                    : '带着补充重新解析'}
-              </Button>
-            </div>
-          </Space>
-        </Card>
-      ) : null}
 
       {!wellnessWriteEnabled && hasWellnessCandidates ? (
         <Alert

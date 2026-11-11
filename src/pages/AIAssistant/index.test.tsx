@@ -2458,6 +2458,43 @@ describe('AIAssistantPage', () => {
     expect(await screen.findByText('Clarified task')).toBeInTheDocument();
   });
 
+  it('shows clarification questions read-only in the candidates tab while the dock stays the only answer entry', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      tasks: [
+        { title: '联系导师', isDailyPlan: false },
+      ],
+      clarificationQuestions: [
+        {
+          id: 'question-1',
+          question: '什么时候联系导师？',
+          selectionMode: 'single',
+          options: [
+            { id: 'option-1', label: '明天下午', contextAppend: '明天下午' },
+          ],
+        },
+      ],
+    }));
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    const input = await screen.findByRole('textbox', { name: 'AI 输入' });
+    await changeWithAct(input, { value: '帮我安排联系导师' });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    // 回答入口唯一：dock 提供交互。
+    expect(await screen.findByTestId('ai-chat-clarification-dock')).toBeInTheDocument();
+
+    // 详情栏候选页签：同一问题只读展示，无可点选控件、无追问输入。
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
+    const readonlyQuestions = await screen.findAllByTestId('ai-clarification-readonly-question');
+    expect(readonlyQuestions[0]).toHaveAttribute('data-question-id', 'question-1');
+    expect(readonlyQuestions[0]).toHaveTextContent('什么时候联系导师？');
+    expect(screen.getByText('可选项：明天下午')).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: '明天下午' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ai-follow-up-input')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ai-follow-up-submit')).not.toBeInTheDocument();
+  });
+
   it('writes low-risk drawer summary drafts through candidate confirmation and shows undo affordance', async () => {
     parseInputMock.mockResolvedValue(createParseSuccessResult({
       dailySummaryDraft: {

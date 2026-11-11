@@ -523,7 +523,8 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - **选项 label 查找源改 state**：回答选项的 label 从命中澄清 state 自身的 `question.options` 读取（原来翻消息流 blocks 反查——消息被清空时找不到、跨消息同 optionId 时找错，fallback 会把英文 optionId 发给模型）。
 - **Dock 草稿 key 改 state.id**：同题文本跨轮复现（哈希 id 同 id）不再继承旧轮草稿。
 - 测试：`aiChatOrchestrator.test.ts` 新增 6 例（originTurnText / 双授权跳询问与 sendLocalContext 两态 / 含「周」无关问题不吞矛盾 / 真星期澄清仍去重 / risk-confirm 话术）；`index.test.tsx` 更新 1 例（确认回答改断言原查询重发 + 搜索执行链）+ 新增 2 例（同 id 澄清 dock 复现、risk-confirm 取消拒绝提案落库）；`ClarificationDock.test.tsx` 改写 busy 用例 + 新增草稿 key 用例（9 例）。
-- 观察项（待拍板）：聊天模式下 capture 候选进 `parseResult` 后，右侧详情栏候选页签 `CandidateCards` 仍渲染同一批 clarificationQuestions 的可交互选择 + 「回答追问」（runParse 结构化补充语义），与 Dock（新消息语义）双澄清面并存；`AIClarificationStatus` 的 `dismissed` 值仍无 UI 触发（合同字段保留）。
+- **双澄清面收口（同日拍板，选项1：只留提问卡片）**：排查确认旧解析面板入口（`AssistantInputPanel`「开始解析」）已无渲染点、`handleParse` 为死代码，`runParse` 仅剩「重试解析」与「回答追问」两个 CandidateCards 内入口——详情栏候选页签是旧交互流的唯一存活面。收口后：`CandidateCards` 澄清问题改只读展示（问题文本 + 「可选项：…」纯文本 + 「请在对话输入框上方的提问卡片中回答」提示，testid `ai-clarification-readonly-question` 带 `data-question-id`）；删除「补充信息后继续解析」追问卡与 6 个交互 props（`clarificationSelections` / `followUpValue` / `followUpSubmitDisabled` / `onFollowUpChange` / `onFollowUpSubmit` / `onClarificationSelectionChange`）；页面删除 `clarificationThread` / `clarificationSelections` / `followUpInput` 三态与 `handleParse` / `handleClarificationParse` / `handleClarificationSelectionChange` 及 `buildStructuredClarificationFollowUp` / `filterClarificationSelections` / `buildClarificationParseInput` 等 wiring；`runParse` 去掉追问线程参数（唯一剩余调用方为重试，followUps 恒空）。草稿留存合同（`aiAssistantDraftStorage`）字段形状保留兼容已存草稿，页面恒写空值、恢复时忽略。`parsed.clarifications` 只读信息 Alert 与「重试」按钮保留。测试：`CandidateCards.clarification.test.tsx` 重写为只读断言（3 例）+ `index.test.tsx` 新增候选页签只读用例（dock 唯一交互入口）。
+- 观察项（待拍板）：~~聊天模式双澄清面~~（已收口，见上条）；`AIClarificationStatus` 的 `dismissed` 值仍无 UI 触发（合同字段保留）。
 
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
