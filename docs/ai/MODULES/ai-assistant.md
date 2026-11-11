@@ -498,6 +498,18 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - 真实链路验收（`--tag jt-fix-*`，种子隔离 + 数据备份/恢复 md5 一致 `artifacts/eval-backup-jt-fix-20261110/`）：**修复组 2/2 翻正**——JT09 取件任务✅日记✅且不再产出错误目标提案（修复前的 task.updateFields t07 自动执行提案与「Task not found」警告均消失，开题报告候选保留人工确认）；JT11 实验数据整理=当天✅组会汇报=后天✅。**守护批 16/16 零回归**：主集日期 8/8（R14/R16/R17/R18/R20/R21/A03/A08）、v3 日期 4/4（A28/R38/R42/M03）、v4 多轮 4/4（MT05/MT06/MT08/MT12）。波动记录：首轮 R16/R42/MT08 三条「解析失败」，经 stash/pop 双向对照（暂存改动复跑过、恢复改动复跑也过）定性为**服务商时段性不稳**（约 23:00 前恢复），非本轮改动引起——判读三分类中「provider 波动复跑」家族的新增实证。
 - 观察项（本轮未动，拍板参考）：①习惯侧 `candidateTargetSuggestions.ts` 存在同款碎片打分模式（S6 确认层去重守卫已兜底，失败经济学不同）；②「明晚」词面缺口；③JT06 轻微——任务正确落候选时载荷附带空日记草稿卡（`appendTextBlock` 保底空追加安全，危害限界面空卡，可挂后续候选卡治理）；④JT12 轻微——「昨天交了」的完成更新顺手改写 planDate 被过去日期防线（2.1.31 G4）正确挡为确认，防线生效实证。
 
+#### 2.1.34 内容分拣三项观察处理：习惯侧通用词眼防线 + 今晚/明晚词面补齐 + 空日记草稿噪音守卫（2026-11-11，当前生效形态）
+
+2.1.33 登记的三个观察项用户拍板当日处理，实施计划 `docs/plans/2026-11-11-ai-assistant-observations-cleanup-plan.md`（留磁盘不入库）。前置观测（`--tag obs-probe/obs-variants*`）：JT06 空草稿实证为 `showInLibrary:false` 形态（落 2.1.11 visibility-only 语义，规范化层不能一刀切）；「练习打卡」模型先追问不错绑；「背单词打卡 value=50」绑定正常。三笔 fix 提交。
+
+- **①习惯侧通用词眼防线**：通用词眼名单从 `taskUpdateTargetSuggestions.ts` 迁至新单一拥有者 `src/shared/ai/genericTargetKeywords.ts`（`GENERIC_TARGET_KEYWORDS` 九词 + `isGenericTargetKeyword` + `isGenericOnlyHint`，任务侧评分、习惯/专注侧评分、提案构建器弱信号歧义通道三方消费）；`candidateTargetSuggestions.ts` 的 `splitKeywords` 同步过滤停用词眼（整段与碎片同治），`scoreHabitFromSourceText` 与 `scoreFocusTask` 的整串匹配加纯通用精确相等限定——纯通用提示词（「打卡」「练习」类）不再产生推荐分（消费方 `filter(score>0)` 不再把零依据习惯顶上确认推荐榜），具体词命中与同域加分（晨跑→运动 150）不受影响，习惯名含通用词且用户精确说出全名仍 1000 档。
+- **②今晚/明晚词面补齐**：`datePhraseLexicon.relativeDateMatchers` 新增 `今晚`（→当天）与 `明晚`（→明天）日期词类（与「昨晚」对称），查询侧 `OFFSET_WORD_RESOLVERS` 同步补齐，改期侧经 `resolveFirstDatePhrase` 委托自动生效；`TIME_OF_DAY_ANCHOR_PATTERN` 移除「今晚」（升格为日期词，避免同一词面双语义），锚点表余六词。2.1.33 记录的「明晚缺口」就此关闭；capture 候选锚定对今晚/明晚获得确定性兜底（此前只靠模型自算）。
+- **③空日记草稿噪音守卫**：不动 `schemas.normalizeTextAppendDraft`（无标记空草稿→null 既有行为）与 2.1.11 visibility-only 语义；`capturePhraseLexicon.ts` 新增 `JOURNAL_VISIBILITY_INTENT_PATTERN`（日记|隐藏|可见|显示，窄词面）与 `stripSpuriousEmptyJournalDraft`——空文本 + 显式 `showInLibrary:false` 且输入不含意图词才置空（JT06/PB01 噪音形状），含意图词的 visibility-only 原样保留；`parseInput` 归一化链接线 `applyDeterministicEmptyJournalDraftGuard`。提示词同步软防线条目（无日记内容的输入不得产出空草稿，可见性调整只在用户明确提到日记时进行）。
+- 测试：`genericTargetKeywords.test.ts` 新建（迁移等价 + 判定语义）+ `candidateTargetSuggestions.test.ts` 新增 4 例（纯通用归零/具体词不受影响/精确相等保留/专注候选同款）+ `datePhraseLexicon.test.ts` 锚点表更新为六词 + 今晚/明晚双表断言 + `taskDateResolution.test.ts` 新增 2 例（今晚/明晚锚定 + 子句兼容）+ `capturePhraseLexicon.test.ts` 新增 4 例（噪音置空/意图保留/非空与无标记不受影响/意图词表锁定）+ `parseInput.test.ts` 主进程流两态 2 例 + `prompts.system.test.ts` 断言。
+- 验证：lint 零警告；`test:renderer` 2233/2233（首轮 6 失败为台账懒加载家族，复跑全绿定性）；`test:electron` 349/349；`tsc -b` + vite 三阶段通过，electron-builder 打包仍被 `release/2.3.0/win-unpacked/resources/app.asar` 遗留锁阻断（与 2.1.31–2.1.33 同源）。
+- 真实链路验收（`--tag obs-fix-*`，种子隔离 + 备份/恢复 md5 一致 `artifacts/eval-backup-obs-fix-20261111/`）：**修复验收**——JT06 任务候选不再附带空日记草稿（daily=null，处理③生效实证）；AC02「明晚交周报」→10-13、AC03「今晚去机场接朋友」→10-12（处理②确定性锚定）；**守护**——JT03 跑步归位运动 value=5、JT11 时段词锚定保持（今天/后天）、PB03「练习打卡」仍先追问不错绑、PB04 背单词 value=50；守护批主集日期 7/8 + v3 日期 3/4，唯二 fail（R16「5月1日回家」/R42「跨年元旦电影」）均为「解析失败」形态，R42 经 stash/pop 双向对照（改动暂存态同样失败）定性为**既有模型退化输出**——特定词序的提示词反复产出不合规格内容，与本轮改动无关（2.1.33 stash/pop 先例的第二次应用；该家族成员：PB02「明晚要交周报，帮我记一下」3/3、AC01「今晚要去机场接朋友，记一下」2/2、R16/R42，全部有可解析的近邻变体）。
+- 观察项：AC01/PB02 式措辞退化输出属 provider 侧家族（有变体兜底，未修）；「明天晚上」类展开说法是可靠替代写法。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
