@@ -16,7 +16,7 @@ import {
   applyAIAssistantCandidateDateResolution,
   applyAIAssistantTaskPlanDateResolution,
 } from '../../src/shared/ai/taskDateResolution';
-import { applyCapturePhraseFallback } from '../../src/shared/ai/capturePhraseLexicon';
+import { applyCapturePhraseFallback, stripSpuriousEmptyJournalDraft } from '../../src/shared/ai/capturePhraseLexicon';
 import type {
   AIAssistantParsePayload,
   AIAssistantParseError,
@@ -503,6 +503,22 @@ const applyDeterministicCapturePhraseFallback = (
   };
 };
 
+// 空日记草稿噪音守卫（2.1.34 观察处理③）：任务/健康类输入偶发附带空
+// dailySummaryDraft（showInLibrary:false 形态，落在 2.1.11 visibility-only 语义
+// 上，规范化层不能一刀切置空）。确定性窄判定——空文本 + 显式 false 且输入无
+// 日记/可见性意图词才置空；语义拥有者在 capturePhraseLexicon
+// （stripSpuriousEmptyJournalDraft），此处只做接线与空文本早退。
+const applyDeterministicEmptyJournalDraftGuard = (
+  payload: AIAssistantParsePayload,
+  userText?: string,
+): AIAssistantParsePayload => {
+  const normalizedUserText = userText?.trim();
+  if (!normalizedUserText) {
+    return payload;
+  }
+  return stripSpuriousEmptyJournalDraft(payload, normalizedUserText);
+};
+
 const buildNormalizationWarnings = (
   issues: AIAssistantParseNormalizationIssue[],
 ): string[] => {
@@ -827,7 +843,10 @@ export const parseAIInput = async (
       backfillExplicitSectionPayload(
         applyDeterministicTaskDateResolution(
           applyDeterministicCapturePhraseFallback(
-            normalizationReport.payload,
+            applyDeterministicEmptyJournalDraftGuard(
+              normalizationReport.payload,
+              normalizedInput,
+            ),
             normalizedInput,
           ),
           input.context,

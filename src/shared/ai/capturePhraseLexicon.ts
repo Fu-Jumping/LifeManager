@@ -228,3 +228,38 @@ export const applyCapturePhraseFallback = <
 
   return { tasks: nextTasks, dietCandidates: nextDiet };
 };
+
+/**
+ * 空日记草稿噪音守卫（2026-11-11 内容分拣三项观察处理③）。
+ *
+ * 真实链路观测（JT06/PB01）：任务类输入会偶发附带空 appendText 的
+ * dailySummaryDraft（showInLibrary:false 形态）——落在 2.1.11 拍板保留的
+ * 「仅可见性标记」语义上，不能在规范化层一刀切置空。本守卫按「本地词表优于
+ * 模型自觉」哲学做窄判定：空文本 + 显式 showInLibrary:false 且用户输入不含
+ * 日记/可见性意图词时，判为模型噪音并置空；含意图词（用户明确提到日记或
+ * 可见性）的 visibility-only 语义原样保留。非空草稿、无标记空草稿（归
+ * schemas.normalizeTextAppendDraft 管）均不受影响。
+ */
+export const JOURNAL_VISIBILITY_INTENT_PATTERN = /日记|隐藏|可见|显示/u;
+
+export const stripSpuriousEmptyJournalDraft = <
+  P extends { dailySummaryDraft?: { appendText?: string; showInLibrary?: boolean } | null },
+>(
+  payload: P,
+  userText: string,
+): P => {
+  const draft = payload.dailySummaryDraft;
+  if (!draft) {
+    return payload;
+  }
+  if (draft.appendText?.trim()) {
+    return payload;
+  }
+  if (draft.showInLibrary !== false) {
+    return payload;
+  }
+  if (JOURNAL_VISIBILITY_INTENT_PATTERN.test(userText)) {
+    return payload;
+  }
+  return { ...payload, dailySummaryDraft: null };
+};

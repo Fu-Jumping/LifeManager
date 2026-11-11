@@ -2006,3 +2006,67 @@ describe('parseAIInput recent-candidates wiring', () => {
     }));
   });
 });
+
+// 2.1.34 观察处理③：空日记草稿噪音守卫主进程流两态。任务类输入附带的空
+// visibility-only 草稿被确定性置空；含日记意图词的输入原样保留（2.1.11）。
+describe('parseAIInput empty journal draft guard (2.1.34)', () => {
+  const baseInput = {
+    providerPreset: 'openai' as const,
+    baseUrl: 'https://api.openai.com/v1/',
+    model: 'gpt-4.1-mini',
+    enableStreaming: false,
+    context: {
+      currentDate: '2026-10-12',
+      timezone: 'Asia/Shanghai',
+      weekStartDate: '2026-10-12',
+      weekEndDate: '2026-10-18',
+      dailyWaterGoal: 2000,
+    },
+  };
+
+  const registryWithDraft = (draft: unknown) => createRegistry({
+    parseInput: vi.fn(async () => ({
+      surface: 'responses' as const,
+      message: '解析完成',
+      rawResult: {
+        clarifications: [],
+        clarificationQuestions: [],
+        tasks: [
+          { title: '把中期报告初稿发给导师', isDailyPlan: false },
+        ],
+        taskUpdates: [],
+        dailySummaryDraft: draft,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        focusCandidates: [],
+        dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
+        waterCandidate: null,
+        memoryDrafts: [],
+        unclassifiedText: '',
+      },
+    })),
+  });
+
+  it('strips the spurious empty visibility-only draft on task-only input', async () => {
+    const result = await parseAIInput(
+      { ...baseInput, input: '周五之前要把中期报告初稿发给导师，帮我记一下' },
+      { apiKey: 'sk-openai', now: () => '2026-10-12T12:00:00.000Z', registry: registryWithDraft({ appendText: '', showInLibrary: false }) },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.parsed.dailySummaryDraft).toBeNull();
+    expect(result.parsed.tasks[0]?.title).toBe('把中期报告初稿发给导师');
+  });
+
+  it('keeps the visibility-only draft when the input mentions journal intent', async () => {
+    const result = await parseAIInput(
+      { ...baseInput, input: '今天的日记先隐藏掉' },
+      { apiKey: 'sk-openai', now: () => '2026-10-12T12:00:00.000Z', registry: registryWithDraft({ appendText: '', showInLibrary: false }) },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.parsed.dailySummaryDraft).toMatchObject({ appendText: '', showInLibrary: false });
+  });
+});

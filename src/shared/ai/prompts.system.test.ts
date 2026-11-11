@@ -516,4 +516,11 @@ describe('2026-11-10 说法覆盖面 G2：睡眠边界、俗称绑定、金额�
     expect(prompt).toContain('属于歧义：用 clarificationQuestions 追问');
     expect(prompt).toContain('「晚上/下午/傍晚」这类时段词禁止原样填进 startTime/endTime');
   });
+
+  it('劝阻无日记内容输入产出空草稿（2.1.34 观察处理③软防线）', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+    expect(prompt).toContain('没有可写日记内容的输入');
+    expect(prompt).toContain('不要产出空 appendText 的 dailySummaryDraft');
+    expect(prompt).toContain('只有用户明确提到日记或要求调整日记可见性时');
+  });
 });

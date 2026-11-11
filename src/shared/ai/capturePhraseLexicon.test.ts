@@ -4,6 +4,8 @@ import {
   findAmountPhrase,
   findFirstRecurringPhrase,
   findQuantityPhrase,
+  JOURNAL_VISIBILITY_INTENT_PATTERN,
+  stripSpuriousEmptyJournalDraft,
 } from './capturePhraseLexicon';
 
 describe('capturePhraseLexicon', () => {
@@ -78,5 +80,46 @@ describe('capturePhraseLexicon', () => {
     const result = applyCapturePhraseFallback(tasks, [], '每隔一天浇水');
     expect(result.tasks[0].recurringPhrase).toBe('每隔一天');
     expect(result.tasks[0].recurring).toEqual({ frequency: 'daily', interval: 2 });
+  });
+});
+
+// 2.1.34 观察处理③：空日记草稿噪音守卫。空文本 + 显式 showInLibrary:false 且
+// 输入无日记/可见性意图词 → 置空；含意图词的 visibility-only（2.1.11 拍板）与
+// 非空草稿原样保留。
+describe('stripSpuriousEmptyJournalDraft（空日记草稿噪音守卫）', () => {
+  const makePayload = (draft) => ({
+    tasks: [],
+    dailySummaryDraft: draft,
+  });
+
+  it('任务类输入的空 visibility-only 草稿置空（JT06/PB01 噪音形状）', () => {
+    const payload = makePayload({ appendText: '', showInLibrary: false });
+    const next = stripSpuriousEmptyJournalDraft(payload, '周五之前要把中期报告初稿发给导师，帮我记一下');
+    expect(next.dailySummaryDraft).toBeNull();
+  });
+
+  it('含日记/可见性意图词时保留（visibility-only 语义不动）', () => {
+    for (const text of ['把今天的日记隐藏掉', '今天日记先不显示在时间线里']) {
+      const payload = makePayload({ appendText: '', showInLibrary: false });
+      const next = stripSpuriousEmptyJournalDraft(payload, text);
+      expect(next.dailySummaryDraft).toEqual({ appendText: '', showInLibrary: false });
+    }
+  });
+
+  it('非空草稿与无标记空草稿不受影响', () => {
+    const withText = makePayload({ appendText: '今天很累', showInLibrary: false });
+    expect(stripSpuriousEmptyJournalDraft(withText, '记任务').dailySummaryDraft).toEqual({ appendText: '今天很累', showInLibrary: false });
+
+    const unmarked = makePayload({ appendText: '' });
+    expect(stripSpuriousEmptyJournalDraft(unmarked, '记任务').dailySummaryDraft).toEqual({ appendText: '' });
+
+    const noDraft = makePayload(null);
+    expect(stripSpuriousEmptyJournalDraft(noDraft, '记任务').dailySummaryDraft).toBeNull();
+  });
+
+  it('意图词表锁定（窄词面，避免「帮我记一下」误伤）', () => {
+    expect(JOURNAL_VISIBILITY_INTENT_PATTERN.test('帮我记一下明天的事')).toBe(false);
+    expect(JOURNAL_VISIBILITY_INTENT_PATTERN.test('日记里加一笔')).toBe(true);
+    expect(JOURNAL_VISIBILITY_INTENT_PATTERN.test('那条记录隐藏了吧')).toBe(true);
   });
 });
