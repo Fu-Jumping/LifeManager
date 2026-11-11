@@ -420,3 +420,33 @@ describe('taskDateResolution 内容分拣专项：同日时段词子句锚定 (J
     expect(resolved.tasks[0]?.planDate).toBe('2026-10-13');
   });
 });
+
+// 2.1.34 观察处理②：今晚/明晚 升格为日期词后，capture 候选锚定可确定性兜底
+// （此前只靠模型自算，「明晚」词面在词法层无兜底）。
+describe('taskDateResolution 内容分拣专项：今晚/明晚日期词 (2.1.34)', () => {
+  it('今晚锚定当天、明晚锚定明天', () => {
+    const payload = createPayload([
+      { title: '去机场接朋友', planDate: '', isDailyPlan: false },
+      { title: '交周报', planDate: '', isDailyPlan: false },
+    ]);
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(payload, '2026-10-12', {
+      userText: '今晚要去机场接朋友，明晚还要交周报',
+    });
+
+    expect(resolved.tasks[0]?.planDate).toBe('2026-10-12');
+    expect(resolved.tasks[1]?.planDate).toBe('2026-10-13');
+  });
+
+  it('子句级锚定兼容：今晚子句不串给其他候选', () => {
+    const payload = createPayload([
+      { title: '打印店取件', planDate: '', isDailyPlan: false },
+    ]);
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(payload, '2026-10-12', {
+      userText: '周五要交季度总结。今晚顺路去打印店取件',
+    });
+
+    expect(resolved.tasks[0]?.planDate).toBe('2026-10-12');
+  });
+});

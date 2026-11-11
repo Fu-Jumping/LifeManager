@@ -113,13 +113,25 @@ describe('parseChineseNumber（词法所有权在 lexicon，保持既有导出�
 // JT11：同日时段锚点词（单一拥有者登记）。仅供 capture 候选锚定消费；
 // 查询侧与改期侧刻意不消费（课表时段筛选与改期语义各有自己的解析）。
 describe('TIME_OF_DAY_ANCHOR_PATTERN（同日时段锚点词面锁定）', () => {
-  it('七个同日时段词各自命中', () => {
-    for (const word of ['早上', '上午', '中午', '下午', '傍晚', '晚上', '今晚']) {
+  it('六个同日时段词各自命中（「今晚」已升格为日期词移出本表）', () => {
+    for (const word of ['早上', '上午', '中午', '下午', '傍晚', '晚上']) {
       expect(TIME_OF_DAY_ANCHOR_PATTERN.test(`记得${word}交材料`)).toBe(true);
     }
+    expect(TIME_OF_DAY_ANCHOR_PATTERN.test('今晚交周报')).toBe(false);
+  });
+});
+
+// 2.1.34 观察处理②：今晚/明晚 升格为日期词（capture 收集器 + 查询偏移双表登记）。
+describe('今晚/明晚 日期词（2.1.34 观察处理②）', () => {
+  it('capture 收集器：今晚→当天、明晚→明天（2026-10-12 周一锚点）', () => {
+    expect(resolveFirstDatePhrase('今晚要交周报', ANCHOR)).toBe('2026-10-12');
+    expect(resolveFirstDatePhrase('明晚要交周报', ANCHOR)).toBe('2026-10-13');
+    // 收集器按词类优先序而非文本序返回，排序后比较。
+    expect(collectDatePhraseMatches('今晚买蛋糕，明晚送人', ANCHOR).map((m) => m.date).sort()).toEqual(['2026-10-12', '2026-10-13']);
   });
 
-  it('「明晚」不在同日锚点表（已知缺口，行为与旧版一致）', () => {
-    expect(TIME_OF_DAY_ANCHOR_PATTERN.test('明晚交周报')).toBe(false);
+  it('查询偏移直查：今晚/明晚', () => {
+    expect(resolveRelativeOffsetDate('今晚吃了啥', ANCHOR)).toBe('2026-10-12');
+    expect(resolveRelativeOffsetDate('明晚有课吗', ANCHOR)).toBe('2026-10-13');
   });
 });

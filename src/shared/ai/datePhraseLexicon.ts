@@ -368,7 +368,12 @@ const relativeDateMatchers = (anchorDate: string): RelativeDateMatcher[] => [
   { pattern: /昨天|昨晚/gu, resolve: (_match, anchor) => addDays(anchor, -1) },
   { pattern: /大后天/gu, resolve: (_match, anchor) => addDays(anchor, 3) },
   { pattern: /后天/gu, resolve: (_match, anchor) => addDays(anchor, 2) },
+  // 2.1.34 观察处理②：「今晚/明晚」升格为日期词（今晚→当天、明晚→明天），
+  // 与「昨晚」对称；此前只靠模型自算，词法层无兜底。同时段锚点表中的「今晚」
+  // 相应移除（避免同一词面双语义）。
+  { pattern: /明晚/gu, resolve: (_match, anchor) => addDays(anchor, 1) },
   { pattern: /明天/gu, resolve: (_match, anchor) => addDays(anchor, 1) },
+  { pattern: /今晚/gu, resolve: (_match, anchor) => anchor },
   { pattern: /今天/gu, resolve: (_match, anchor) => anchor },
   // 包1 新增词类（G1）：上上周末 → 上周末（过去自然周的周六），先于「下周末/周末」。
   {
@@ -458,6 +463,9 @@ const OFFSET_WORD_RESOLVERS: Array<{
   { pattern: /昨天|昨晚|昨夜/u, resolve: (anchor) => addDays(anchor, -1) },
   { pattern: /今天/u, resolve: (anchor) => anchor },
   { pattern: /明天|明日/u, resolve: (anchor) => addDays(anchor, 1) },
+  // 2.1.34 观察处理②：今晚/明晚 升格日期词后查询侧偏移直查同步补齐。
+  { pattern: /明晚/u, resolve: (anchor) => addDays(anchor, 1) },
+  { pattern: /今晚/u, resolve: (anchor) => anchor },
   // 「大后天」必须先于「后天」匹配（字面量包含）。
   { pattern: /大后天/u, resolve: (anchor) => addDays(anchor, 3) },
   { pattern: /后天/u, resolve: (anchor) => addDays(anchor, 2) },
@@ -493,9 +501,9 @@ export const resolveRelativeOffsetDate = (
 // 会改变三处消费面语义：查询侧「下午有什么课」属课表时段筛选自有解析、改期侧
 // 「改到下午」不是日期）。仅供 capture 候选的就近锚定在「子句内无显式日期词」
 // 时消费（taskDateResolution），语义 = 锚定当天（anchorDate）。
-// 已知缺口：「明晚」（明天晚上）不是同日锚点也尚无日期词类，行为与旧版一致
-// （解析不出），留后续词表批次。
-export const TIME_OF_DAY_ANCHOR_PATTERN = /早上|上午|中午|下午|傍晚|晚上|今晚/u;
+// 2.1.34 观察处理②：「今晚」升格为日期词（relativeDateMatchers），从本表移除；
+// 「明晚」同步升格为日期词（→明天）。2.1.33 记录的「明晚缺口」就此关闭。
+export const TIME_OF_DAY_ANCHOR_PATTERN = /早上|上午|中午|下午|傍晚|晚上/u;
 
 // 词表对账口径（后续加词必读）：
 // - capture 词表：本模块 relativeDateMatchers（taskDateResolution 消费）。
