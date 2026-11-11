@@ -152,7 +152,7 @@ const ensurePage = async () => {
       })),
       memoryDrafts: (payload.memoryDrafts ?? []).map((m) => ({ content: m.content ?? m.text ?? null })),
       dailySummaryDraft: payload.dailySummaryDraft
-        ? { appendText: (payload.dailySummaryDraft.appendText ?? '').slice(0, 400) }
+        ? { appendText: (payload.dailySummaryDraft.appendText ?? '').slice(0, 400), showInLibrary: payload.dailySummaryDraft.showInLibrary ?? null }
         : null,
       weeklyReviewDraft: payload.weeklyReviewDraft
         ? {
