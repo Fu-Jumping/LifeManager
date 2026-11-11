@@ -179,19 +179,38 @@ describe('ClarificationDock', () => {
     expect(getSubmitButton()).toBeEnabled();
   });
 
-  it('keeps submit enabled while busy and only surfaces busy as a data marker', () => {
+  it('disables submit while busy to avoid silently losing answers, but keeps drafts editable', () => {
     const onAnswer = vi.fn();
-    render(<ClarificationDock states={[singleState]} onAnswer={onAnswer} busy />);
+    render(<ClarificationDock states={[singleState]} onAnswer={vi.fn()} busy />);
 
     expect(screen.getByTestId('ai-chat-clarification-dock')).toHaveAttribute('data-busy', 'true');
 
-    // busy 不禁用提交：回答即发新消息，防重入由控制器负责。
+    // busy 禁用提交：回答作为新消息发送，控制器忙碌期会静默丢弃新消息，
+    // 而回答标记已先落库——不禁用会造成「回答永久丢失」（2026-11-11 修复）。
     fireEvent.click(getDockOption('使用当前日期'));
-    expect(getSubmitButton()).toBeEnabled();
+    expect(getSubmitButton()).toBeDisabled();
     fireEvent.click(getSubmitButton());
-    expect(onAnswer).toHaveBeenCalledWith({
-      questionId: 'question-single',
-      optionId: 'option-a',
-    });
+    expect(onAnswer).not.toHaveBeenCalled();
+
+    // 草稿仍可起草（勾选保留），busy 结束即可提交。
+    expect(getDockOption('使用当前日期')).toHaveAttribute('data-selected', 'true');
+  });
+
+  it('keys per-question drafts by state id so a re-asked same-text question starts fresh', () => {
+    // 同题文本跨轮复现（哈希合成 id 同 id）：state.id 相同即同一条澄清，
+    // 草稿按 state.id 归属——换 state.id（不同澄清实例）不继承旧草稿。
+    const reAsked: AIClarificationState = {
+      ...singleState,
+      id: 'clarification-field-missing-question-single-r2',
+    };
+    const { rerender } = render(
+      <ClarificationDock states={[singleState]} onAnswer={vi.fn()} />,
+    );
+
+    fireEvent.click(getDockOption('使用当前日期'));
+    expect(getDockOption('使用当前日期')).toHaveAttribute('data-selected', 'true');
+
+    rerender(<ClarificationDock states={[reAsked]} onAnswer={vi.fn()} />);
+    expect(getDockOption('使用当前日期')).toHaveAttribute('data-selected', 'false');
   });
 });

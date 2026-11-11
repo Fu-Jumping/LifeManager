@@ -1329,12 +1329,21 @@ describe('AIAssistantPage', () => {
     expect(optionButtons[0]).toHaveAttribute('data-selected', 'true');
     await clickWithAct(within(dock).getByTestId('ai-chat-dock-submit'));
 
-    // 回答语义不变：选项 label 作为新消息重新走一轮。
-    await waitFor(() => {
-      expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
-        input: '只发送问题',
-      }), undefined);
-    });
+    // 回答闭环（2026-11-11）：选项回答后自动重发原始查询（不再发送裸 label）；
+    // 重发轮注入会话级授权直接走联网搜索（本测试环境未配置搜索服务，
+    // 如实提示不可用，而不是再次弹确认澄清死循环）。
+    const persistStream2 = screen.getByTestId('ai-chat-stream');
+    expect(
+      await within(persistStream2).findByText(/联网搜索还没有就绪/),
+    ).toBeInTheDocument();
+    expect(parseInputMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ input: '只发送问题' }),
+      undefined,
+    );
+    // 原始查询作为第二条用户消息重发（确认后重试语义）。
+    expect(
+      within(persistStream2).getAllByText('帮我搜索一下我的任务记录').length,
+    ).toBeGreaterThanOrEqual(2);
 
     await waitFor(() => {
       const persistedSessions = snapshot.aiChatSessions as Array<{
@@ -1446,6 +1455,144 @@ describe('AIAssistantPage', () => {
         }),
       ]);
     });
+  });
+
+  it('re-shows a same-id clarification in the dock when a new turn asks it again', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+    let snapshot = createDefaultDbSnapshot();
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: vi.fn(async (key: string, value: unknown) => {
+        snapshot = { ...snapshot, [key]: value };
+        return snapshot;
+      }),
+    };
+
+    // 用「明天才可能是的星期」构造必然矛盾的说法，避免测试日期落在同一天。
+    const weekdayLabels = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    const wrongWeekday = weekdayLabels[(new Date().getDay() + 1) % 7];
+    const wrongWeekday2 = weekdayLabels[(new Date().getDay() + 2) % 7];
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    // 第一轮：星期矛盾澄清出现在 dock（空会话为启动态，无消息流，等待输入框即可）。
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: `今天${wrongWeekday}，我去了趟图书馆`,
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    const composerZone = screen.getByTestId('ai-chat-composer');
+    const dock = await within(composerZone).findByTestId('ai-chat-clarification-dock');
+    expect(within(dock).getByTestId('ai-chat-dock-question')).toHaveAttribute(
+      'data-question-id',
+      'capture-today-weekday-conflict',
+    );
+
+    // 自由文本回答：标记 answered 并作为新消息发送。
+    await changeWithAct(within(dock).getByTestId('ai-chat-dock-freeform'), {
+      value: '就按今天',
+    });
+    await clickWithAct(within(dock).getByTestId('ai-chat-dock-submit'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('ai-chat-clarification-dock')).not.toBeInTheDocument();
+    });
+
+    // 第二轮：再次出现星期矛盾（同一固定 id）——新 pending 覆盖 answered，
+    // dock 复现可答（旧合并规则会吞掉新一轮问题造成无法回答）。
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: `今天${wrongWeekday2}，又去了趟图书馆`,
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    const dockAgain = await within(composerZone).findByTestId('ai-chat-clarification-dock');
+    const questionAgain = within(dockAgain).getByTestId('ai-chat-dock-question');
+    expect(questionAgain).toHaveAttribute('data-question-id', 'capture-today-weekday-conflict');
+    expect(questionAgain).toHaveTextContent(wrongWeekday2);
+
+    await waitFor(() => {
+      const sessions = snapshot.aiChatSessions as Array<{
+        clarifications?: Array<{ id: string; status: string }>;
+      }>;
+      const conflict = sessions[0]?.clarifications?.find(
+        (state) => state.id === 'clarification-today-weekday-conflict',
+      );
+      expect(conflict?.status).toBe('pending');
+    });
+  });
+
+  it('rejects related proposals when answering a risk-confirm clarification with 取消操作', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+    const riskConfirmClarification = {
+      id: 'clarification-risk-confirm-proposal-risky',
+      kind: 'risk-confirm',
+      question: {
+        id: 'proposal-risky',
+        question: '这个操作风险较高，我不会直接执行。你想怎么处理？',
+        selectionMode: 'single',
+        options: [
+          { id: 'reject', label: '取消操作', contextAppend: 'reject' },
+          { id: 'explain', label: '解释风险', contextAppend: 'explain' },
+        ],
+      },
+      relatedProposalIds: ['proposal-risky'],
+      relatedCandidatePaths: [],
+      status: 'pending',
+      allowFreeform: true,
+    };
+    let snapshot = createDefaultDbSnapshot({
+      aiChatSessions: [
+        createPersistedChatSession({
+          id: 'session-a',
+          title: '风险确认会话',
+          updatedAt: '2026-05-24T11:00:00.000Z',
+          clarifications: [riskConfirmClarification],
+        }),
+      ],
+      aiChatMessages: [
+        createPersistedChatMessage({
+          id: 'message-a',
+          sessionId: 'session-a',
+          text: '会话A的消息',
+          blocks: [{ kind: 'text', text: '会话A的消息' }],
+        }),
+      ],
+      aiActionProposals: [
+        createPersistedActionProposal({
+          id: 'proposal-risky',
+          sessionId: 'session-a',
+          messageId: 'assistant-message-pending',
+          title: '删除旧任务',
+          riskLevel: 'high',
+        }),
+      ],
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: vi.fn(async (key: string, value: unknown) => {
+        snapshot = { ...snapshot, [key]: value };
+        return snapshot;
+      }),
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    // 先确认会话恢复完成（消息上屏、非启动态），再找 dock。
+    expect(await screen.findByText('会话A的消息')).toBeInTheDocument();
+
+    const composerZone = screen.getByTestId('ai-chat-composer');
+    const dock = await within(composerZone).findByTestId('ai-chat-clarification-dock');
+    await clickWithAct(within(dock).getByRole('button', { name: '取消操作' }));
+    await clickWithAct(within(dock).getByTestId('ai-chat-dock-submit'));
+
+    // 「取消操作」直接拒绝关联提案（不发送新消息），状态落库。
+    await waitFor(() => {
+      const proposals = snapshot.aiActionProposals as Array<{ id: string; status: string }>;
+      expect(proposals.find((proposal) => proposal.id === 'proposal-risky')?.status).toBe('rejected');
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('ai-chat-clarification-dock')).not.toBeInTheDocument();
+    });
+    expect(parseInputMock).not.toHaveBeenCalled();
   });
 
   it('creates a new conversation and derives its title from the first message', async () => {

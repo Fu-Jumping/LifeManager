@@ -8,7 +8,7 @@ import {
   AI_CHAT_SCENARIO_MATRIX,
   createAIChatScenarioSnapshot,
 } from '../shared/ai/chatScenarioFixtures';
-import { createAIChatOrchestrator } from './aiChatOrchestrator';
+import { createAIChatOrchestrator, WEB_SEARCH_CONSENT_CLARIFICATION_ID } from './aiChatOrchestrator';
 import type {
   AIAssistantCoachResponse,
   AIAssistantEntryContext,
@@ -2344,5 +2344,178 @@ describe('包3 G7：会话上次活跃日期透传', () => {
     await runTurnWithSessionDate(harnessWithout);
     const callArgWithout = harnessWithout.parseInput.mock.calls[0][0];
     expect(callArgWithout.context.sessionLastActiveDate).toBeUndefined();
+  });
+});
+
+// 澄清链路体检修复（2026-11-11）：外搜确认闭环、星期矛盾去重收窄、风险澄清话术。
+describe('澄清链路体检：外搜确认闭环与星期矛盾去重收窄', () => {
+  const WEB_TOOL_STATE = {
+    localRecords: true,
+    webSearch: true,
+    knowledgeBase: false,
+    mcp: false,
+  };
+
+  const runTurnWithExtras = async (
+    harness: ReturnType<typeof createHarness>,
+    text: string,
+    extra: Partial<Parameters<ReturnType<typeof createAIChatOrchestrator>['runAIChatTurn']>[0]> = {},
+    toolState = WEB_TOOL_STATE,
+  ) => harness.orchestrator.runAIChatTurn({
+    sessionId: 'session-1',
+    text,
+    entry: ENTRY,
+    snapshot: harness.snapshot,
+    provider: {
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-test',
+      enableStreaming: false,
+    },
+    runtimeSettings: RUNTIME_SETTINGS,
+    toolState,
+    activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+    weekRange: WEEK_RANGE,
+    nowIso: AI_CHAT_FIXTURE_NOW,
+    ...extra,
+  });
+
+  it('外搜确认澄清携带发起轮次的原始输入（originTurnText）', async () => {
+    const harness = createHarness();
+    const text = '结合我最近的记录，查一下最新的睡眠建议。';
+
+    const result = await runTurnWithExtras(harness, text);
+
+    const consent = result.clarifications.find(
+      (state) => state.id === WEB_SEARCH_CONSENT_CLARIFICATION_ID,
+    );
+    expect(consent).toBeDefined();
+    expect(consent?.originTurnText).toBe(text);
+    expect(harness.runAIWebSearch).not.toHaveBeenCalled();
+  });
+
+  it('已授权 query-only 时跳过确认澄清直接搜索，且不携带本地摘要', async () => {
+    const harness = createHarness();
+
+    const result = await runTurnWithExtras(
+      harness,
+      '结合我最近的记录，查一下最新的睡眠建议。',
+      { webSearchConsent: 'query-only' },
+    );
+
+    expect(harness.runAIWebSearch).toHaveBeenCalledTimes(1);
+    expect(harness.runAIWebSearch.mock.calls[0][0]).toMatchObject({ sendLocalContext: false });
+    expect(result.clarifications).toHaveLength(0);
+    expect(blockKinds(result)).toContain('tool-call');
+  });
+
+  it('已授权 allow-local-context 时搜索携带本地摘要', async () => {
+    const harness = createHarness();
+
+    await runTurnWithExtras(
+      harness,
+      '结合我最近的记录，查一下最新的睡眠建议。',
+      { webSearchConsent: 'allow-local-context' },
+    );
+
+    expect(harness.runAIWebSearch).toHaveBeenCalledTimes(1);
+    expect(harness.runAIWebSearch.mock.calls[0][0]).toMatchObject({ sendLocalContext: true });
+  });
+
+  it('含「周」字的无关澄清问题不再吞掉星期矛盾澄清', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createParseResult(),
+        parsed: {
+          ...createParseResult().parsed,
+          clarificationQuestions: [
+            {
+              id: 'q-repeat',
+              question: '这周要重复几次？',
+              selectionMode: 'single',
+              options: [],
+            },
+          ],
+        },
+      })),
+    });
+
+    // 夹具锚点 2026-05-24 为周日：声称「今天周一」构成矛盾。
+    const result = await runTurnWithExtras(
+      harness,
+      '今天周一，我去了趟医院',
+      {},
+      { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+    );
+
+    // parse 澄清 + 注入的矛盾澄清同轮共存（旧口径 JSON 全量含「周」即吞掉后者）。
+    expect(result.clarifications).toHaveLength(2);
+    expect(result.clarifications.some(
+      (state) => state.id === 'clarification-today-weekday-conflict',
+    )).toBe(true);
+  });
+
+  it('parse 已就今天星期出澄清时矛盾澄清仍去重', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createParseResult(),
+        parsed: {
+          ...createParseResult().parsed,
+          clarificationQuestions: [
+            {
+              id: 'q-weekday',
+              question: '你说的是今天周一还是周日？',
+              selectionMode: 'single',
+              options: [],
+            },
+          ],
+        },
+      })),
+    });
+
+    const result = await runTurnWithExtras(
+      harness,
+      '今天周一，我去了趟医院',
+      {},
+      { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+    );
+
+    expect(result.clarifications).toHaveLength(1);
+    expect(result.clarifications[0]?.question.id).toBe('q-weekday');
+  });
+
+  it('risk-confirm 澄清分支话术不再说「多个可能目标」', async () => {
+    const riskyProposal: AIActionProposal = {
+      id: 'proposal-risky',
+      sessionId: 'session-1',
+      messageId: 'message-1',
+      toolName: 'task.delete',
+      title: '删除旧任务',
+      summary: '高风险：删除不可自动执行',
+      arguments: {},
+      riskLevel: 'high',
+      executionMode: 'confirm',
+      confidence: 0.9,
+      targetRefs: [],
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      status: 'pending',
+    };
+    const harness = createHarness({
+      buildActionProposals: vi.fn(() => [riskyProposal]),
+    });
+
+    const result = await runTurnWithExtras(
+      harness,
+      '把任务改一下',
+      {},
+      { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+    );
+
+    expect(result.assistantMessage.blocks[0]).toMatchObject({
+      kind: 'text',
+      text: '其中有些操作风险较高，我不会直接执行，先确认一下你想怎么处理。',
+    });
+    expect(result.clarifications[0]?.kind).toBe('risk-confirm');
+    expect(result.clarifications[0]?.relatedProposalIds).toEqual(['proposal-risky']);
   });
 });

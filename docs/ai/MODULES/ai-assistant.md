@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-11-10（日期机制全面优化：词法单一拥有者、两侧补词、改期统一、过去日期防线、逾期感知、跨天对话与日期基准统一）
+最后更新时间：2026-11-11（澄清链路全面体检：外搜确认闭环、同 id 澄清复活、risk-confirm 回答驱动与 busy 防丢）
 
 ## 1. 模块边界
 
@@ -509,6 +509,21 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - 验证：lint 零警告；`test:renderer` 2233/2233（首轮 6 失败为台账懒加载家族，复跑全绿定性）；`test:electron` 349/349；`tsc -b` + vite 三阶段通过，electron-builder 打包仍被 `release/2.3.0/win-unpacked/resources/app.asar` 遗留锁阻断（与 2.1.31–2.1.33 同源）。
 - 真实链路验收（`--tag obs-fix-*`，种子隔离 + 备份/恢复 md5 一致 `artifacts/eval-backup-obs-fix-20261111/`）：**修复验收**——JT06 任务候选不再附带空日记草稿（daily=null，处理③生效实证）；AC02「明晚交周报」→10-13、AC03「今晚去机场接朋友」→10-12（处理②确定性锚定）；**守护**——JT03 跑步归位运动 value=5、JT11 时段词锚定保持（今天/后天）、PB03「练习打卡」仍先追问不错绑、PB04 背单词 value=50；守护批主集日期 7/8 + v3 日期 3/4，唯二 fail（R16「5月1日回家」/R42「跨年元旦电影」）均为「解析失败」形态，R42 经 stash/pop 双向对照（改动暂存态同样失败）定性为**既有模型退化输出**——特定词序的提示词反复产出不合规格内容，与本轮改动无关（2.1.33 stash/pop 先例的第二次应用；该家族成员：PB02「明晚要交周报，帮我记一下」3/3、AC01「今晚要去机场接朋友，记一下」2/2、R16/R42，全部有可解析的近邻变体）。
 - 观察项：AC01/PB02 式措辞退化输出属 provider 侧家族（有变体兜底，未修）；「明天晚上」类展开说法是可靠替代写法。
+
+#### 2.1.35 澄清链路全面体检：外搜确认闭环、同 id 澄清复活、risk-confirm 回答驱动与 busy 防丢（2026-11-11，当前生效形态）
+
+对「向用户提问澄清」全链路（编排器四个澄清出口 → `aiClarificationFlow` 状态流 → 会话留存合并 → Dock/流内卡片 → 回答闭环）做主动体检，核实 8 项缺陷并全部修复。实施计划 `docs/plans/2026-11-11-ai-assistant-clarification-overhaul-plan.md`（按先例留磁盘不入库）。
+
+- **外搜确认闭环（修死胡同）**：原链路「提及本地记录的外搜 → 出确认澄清 → 回答裸 label 作为新消息重发 → 不再命中外搜路由」永不执行搜索，且确认 state id 固定被合并规则吞掉后彻底死锁。修复：`RunAIChatTurnInput` 增可选 `webSearchConsent`（会话级授权，页面从 answered 确认澄清读取注入）；`AIClarificationState` 增可选 `originTurnText`（发起轮原始输入，additive 向后兼容）；编排器有授权时跳过询问直接搜索（`allow-local-context` 才 `sendLocalContext: true`）；页面选项回答确认澄清时自动以原查询重发（与「重试」按钮重发语义同款），同会话不再重复问。自由文本回答确认澄清保留发送文本语义（无法映射授权值）。
+- **同 id 澄清二次出现复活（修合并吞没）**：`mergeChatClarificationStates` 由「已留存（含 answered）优先、incoming 同 id 丢弃」反转为 **incoming 覆盖同 id**——incoming 恒为新一轮产出的 pending（唯一调用点每轮一次，已核实无同轮二次投递路径），固定 id（星期矛盾/外搜确认）与同题哈希 id 复现即「新一轮又问了」，必须重新可答；覆盖后流内旧消息静态卡按 question.id 查状态表回到「请在下方卡片中回答」。
+- **risk-confirm 回答驱动提案生命周期**：「取消操作」逐个 `rejectProposal(relatedProposalIds)`（幂等状态守卫既有）+ 成功反馈，不发消息；「解释风险」发送 `请解释这个操作的风险：「标题」（摘要）`（从 controller.proposals 按 relatedProposalIds 取），模型有据可解释（该分支提案无流内动作卡）。其余 kind 维持「回答作为新消息重发」语义。
+- **busy 防丢（Dock 提交禁用）**：原「busy 只透传 data 标记不禁用提交」依赖控制器防重入，但防重入是静默 return，而回答标记已先落库——忙碌中提交会永久丢失回答。现 busy 时提交按钮 disabled（选项/草稿仍可起草，busy 结束即可提交）。
+- **星期矛盾去重收窄**：`parseAlreadyClarifiesWeekday` 由「问题 JSON 全量含 周/星期/礼拜 即去重」收窄为「问题文本同时含今天类锚词（今天/今日/当前日期/按哪天）与具体星期词（周X/星期X/礼拜X）」——「这周要重复几次？」类含「周」无关问题不再吞掉矛盾澄清（旁路 R43 必须澄清拍板）。
+- **提案澄清话术分 kind**：`handleActionProposals` 澄清分支按是否含 risk-confirm 选话术——风险场景说「其中有些操作风险较高，我不会直接执行…」，不再一律「我找到多个可能目标」。
+- **选项 label 查找源改 state**：回答选项的 label 从命中澄清 state 自身的 `question.options` 读取（原来翻消息流 blocks 反查——消息被清空时找不到、跨消息同 optionId 时找错，fallback 会把英文 optionId 发给模型）。
+- **Dock 草稿 key 改 state.id**：同题文本跨轮复现（哈希 id 同 id）不再继承旧轮草稿。
+- 测试：`aiChatOrchestrator.test.ts` 新增 6 例（originTurnText / 双授权跳询问与 sendLocalContext 两态 / 含「周」无关问题不吞矛盾 / 真星期澄清仍去重 / risk-confirm 话术）；`index.test.tsx` 更新 1 例（确认回答改断言原查询重发 + 搜索执行链）+ 新增 2 例（同 id 澄清 dock 复现、risk-confirm 取消拒绝提案落库）；`ClarificationDock.test.tsx` 改写 busy 用例 + 新增草稿 key 用例（9 例）。
+- 观察项（待拍板）：聊天模式下 capture 候选进 `parseResult` 后，右侧详情栏候选页签 `CandidateCards` 仍渲染同一批 clarificationQuestions 的可交互选择 + 「回答追问」（runParse 结构化补充语义），与 Dock（新消息语义）双澄清面并存；`AIClarificationStatus` 的 `dismissed` 值仍无 UI 触发（合同字段保留）。
 
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 

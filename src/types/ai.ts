@@ -200,6 +200,11 @@ export interface AIClarificationState {
   relatedCandidatePaths: string[];
   status: AIClarificationStatus;
   allowFreeform: boolean;
+  /**
+   * 澄清发起时所在轮次的用户原始输入（可选，additive）。
+   * 外搜确认澄清用它支撑「回答后自动重发原查询」的闭环；旧会话数据无此字段。
+   */
+  originTurnText?: string;
   selectedOptionIds?: string[];
   freeformAnswer?: string;
   answeredAt?: string;

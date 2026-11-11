@@ -72,7 +72,9 @@ import {
 import { aiClientService } from '../../services/aiClient';
 import {
   runAIChatTurn,
+  WEB_SEARCH_CONSENT_CLARIFICATION_ID,
   WEEKLY_REFLECTION_COMMAND_TEXT,
+  type RunAIChatTurnInput,
 } from '../../services/aiChatOrchestrator';
 import {
   executeAIActionProposal,
@@ -766,20 +768,38 @@ const replacePendingProposalMessageId = (
     : proposal
 ));
 
-// 会话级澄清状态合并：按 state.id 去重，已留存（含已 answered）的状态优先，
-// 同 id 的重复澄清不回退生命周期。
+// 会话级澄清状态合并：incoming 为最新一轮产出的澄清（每轮 merge 一次，无同轮
+// 二次投递路径），同 id 复现即「新一轮又问了同一问题」——incoming 覆盖旧状态，
+// 让新一轮 pending 重新可答（固定 id 的星期矛盾/外搜确认与同题哈希 id 均适用）；
+// 覆盖后流内旧消息的静态卡按 question.id 查状态表，回到「请在下方卡片中回答」。
 const mergeChatClarificationStates = (
   current: AIClarificationState[],
   incoming: AIClarificationState[],
 ): AIClarificationState[] => {
   const merged = new Map(current.map((state) => [state.id, state]));
   for (const state of incoming) {
-    if (!merged.has(state.id)) {
-      merged.set(state.id, state);
-    }
+    merged.set(state.id, state);
   }
 
   return [...merged.values()];
+};
+
+// 会话级联网搜索授权：读取已回答的外搜确认澄清（answered + 选项）。
+// 'allow-local-context' → 允许带摘要；'send-query-only' → 只发问题；其余视为未授权。
+const readWebSearchConsent = (
+  states: AIClarificationState[],
+): RunAIChatTurnInput['webSearchConsent'] => {
+  const consent = states.find(
+    (state) => state.id === WEB_SEARCH_CONSENT_CLARIFICATION_ID && state.status === 'answered',
+  );
+  const optionId = consent?.selectedOptionIds?.[0];
+  if (optionId === 'allow-local-context') {
+    return 'allow-local-context';
+  }
+  if (optionId === 'send-query-only') {
+    return 'query-only';
+  }
+  return undefined;
 };
 
 const createChatMessageId = (role: AIChatMessage['role']): string =>
@@ -1464,18 +1484,19 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   // 回答澄清时叠加生命周期：命中会话澄清集合的 pending 状态标记 answered 并随会话留存，
   // 回答语义（选项 label/自由文本作为新消息重发）由 onAnswerClarification 保持不变。
+  // 返回命中的 state（供回答闭环读取 kind/关联提案/原轮输入），未命中返回 null。
   const markChatClarificationAnswered = async (input: {
     questionId: string;
     optionId?: string;
     text?: string;
-  }) => {
+  }): Promise<AIClarificationState | null> => {
     const answeredAt = new Date().toISOString();
-    let changed = false;
+    let matched: AIClarificationState | null = null;
     const nextStates = chatClarificationsRef.current.map((state) => {
       if (state.question.id !== input.questionId || state.status !== 'pending') {
         return state;
       }
-      changed = true;
+      matched = state;
       return {
         ...state,
         status: 'answered' as const,
@@ -1485,12 +1506,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       };
     });
 
-    if (!changed) {
-      return;
+    if (!matched) {
+      return null;
     }
 
     applyChatClarifications(nextStates);
     await persistChatSessionPatch({ clarifications: nextStates });
+    return matched;
   };
 
   const handleSendChatMessage = async (text: string, stream?: AIChatTurnStreamHandle) => {
@@ -1525,6 +1547,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...(message.createdAt ? { createdAt: message.createdAt } : {}),
       }));
     const snapshot = await snapshotPromise;
+    // 外搜确认闭环：会话内已回答过确认澄清时注入会话级授权，联网搜索提及
+    // 本地记录不再重复询问（'allow-local-context' 才携带摘要外发）。
+    const webSearchConsent = readWebSearchConsent(chatClarificationsRef.current);
     const result = await runAIChatTurn({
       sessionId: activeChatId,
       text,
@@ -1551,6 +1576,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       ...((activeChatSession ?? chatSession).activeDate
         ? { sessionLastActiveDate: (activeChatSession ?? chatSession).activeDate }
         : {}),
+      ...(webSearchConsent ? { webSearchConsent } : {}),
       ...(reflectionConsent
         ? {
           reflectionOptions: {
@@ -1795,20 +1821,51 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     },
     onAnswerClarification: async (input) => {
       // 状态生命周期：命中会话澄清集合的 pending 状态标记 answered 并随会话留存。
-      await markChatClarificationAnswered(input);
+      const answeredState = await markChatClarificationAnswered(input);
+
+      // 外搜确认闭环（选项回答）：授权已随 answered 留存，自动重发原查询——
+      // 重发的轮次由 readWebSearchConsent 注入会话级授权，编排器直接执行搜索。
+      if (
+        answeredState?.id === WEB_SEARCH_CONSENT_CLARIFICATION_ID
+        && input.optionId
+        && answeredState.originTurnText?.trim()
+      ) {
+        await chatController.sendMessage(answeredState.originTurnText.trim());
+        return;
+      }
+
+      // risk-confirm 闭环：「取消操作」直接拒绝关联提案（不发消息）；「解释风险」
+      // 带上提案标题与摘要发送，让模型有据可解释（该分支提案无流内动作卡）。
+      if (answeredState?.kind === 'risk-confirm' && input.optionId) {
+        if (input.optionId === 'reject') {
+          for (const proposalId of answeredState.relatedProposalIds) {
+            await chatController.rejectProposal(proposalId);
+          }
+          setWriteFeedback({ type: 'success', text: '已取消该操作' });
+          return;
+        }
+        if (input.optionId === 'explain') {
+          const relatedProposals = chatController.proposals.filter((proposal) =>
+            answeredState.relatedProposalIds.includes(proposal.id));
+          const explainText = relatedProposals.length > 0
+            ? `请解释这个操作的风险：${relatedProposals
+              .map((proposal) => `「${proposal.title}」（${proposal.summary}）`)
+              .join('；')}`
+            : '请解释刚才那个操作的风险。';
+          await chatController.sendMessage(explainText);
+          return;
+        }
+      }
+
       // 对话式澄清：选项/补充作为新的对话消息发送，走既有 runAIChatTurn 重新解析。
       if (input.text && input.text.trim()) {
         await chatController.sendMessage(input.text.trim());
         return;
       }
       if (input.optionId) {
-        const clarificationBlocks = [...chatController.messages]
-          .reverse()
-          .flatMap((message) => message.blocks)
-          .filter((block): block is Extract<AIChatBlock, { kind: 'clarification' }> => block.kind === 'clarification');
-        const optionLabel = clarificationBlocks
-          .flatMap((block) => block.questions)
-          .flatMap((question) => question.options)
+        // 选项 label 优先取自澄清 state 自身的 options（消息可能已被清空，
+        // 且跨消息同 optionId 时翻消息流可能找错）。
+        const optionLabel = answeredState?.question.options
           .find((option) => option.id === input.optionId)?.label;
         await chatController.sendMessage(optionLabel ?? input.optionId);
       }

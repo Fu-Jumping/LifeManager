@@ -75,6 +75,11 @@ export interface RunAIChatTurnInput {
   reflectionOptions?: {
     includeJournalExcerpts: boolean;
   };
+  /**
+   * 联网搜索本地摘要外发授权（会话级）：页面从已回答的外搜确认澄清读取注入。
+   * 提供时跳过确认澄清直接搜索；'allow-local-context' 表示允许携带本地摘要。
+   */
+  webSearchConsent?: 'query-only' | 'allow-local-context';
   /** 流式轮次关联 id：存在时 provider 增量经 aiClient 订阅转发给 onDelta。 */
   runId?: string;
   /** 流式事件出口（正文/思考增量与过程状态）。缺省走整段语义。 */
@@ -193,8 +198,11 @@ import type { AIRouteId } from './aiIntentRouting';
 // 此处仅保留「周复盘快捷指令」的确定性导出（快捷指令/周历入口合同）。
 export { WEEKLY_REFLECTION_COMMAND_TEXT };
 
-const createConsentClarification = (): AIClarificationState => ({
-  id: 'clarification-web-search-consent',
+// 外搜确认澄清的固定 id：页面回答闭环（重发原查询）与会话级授权读取按此定位。
+export const WEB_SEARCH_CONSENT_CLARIFICATION_ID = 'clarification-web-search-consent';
+
+const createConsentClarification = (originTurnText: string): AIClarificationState => ({
+  id: WEB_SEARCH_CONSENT_CLARIFICATION_ID,
   kind: 'freeform-followup',
   question: {
     id: 'web-search-consent',
@@ -217,6 +225,8 @@ const createConsentClarification = (): AIClarificationState => ({
   relatedCandidatePaths: [],
   status: 'pending',
   allowFreeform: true,
+  // 外搜确认闭环：记录发起轮次的原始输入，回答选项后页面据此自动重发原查询。
+  originTurnText,
 });
 
 // R43（拍板口径：星期矛盾必须澄清才算过）：用户声称「今天周X」与当前日期
@@ -256,6 +266,14 @@ const createTodayWeekdayConflictStates = (
     allowFreeform: true,
   },
 ];
+
+// 问题文本同时提到「今天/按哪天」类锚词与星期词才算 parse 已就星期出澄清；
+// 旧口径对问题 JSON 全量匹配 /周|星期|礼拜/，任何含「周」字的无关问题
+// （如「这周要重复几次？」）都会吞掉矛盾澄清，旁路 R43 必须澄清的拍板。
+const TODAY_REFERENCE_PATTERN = /今天|今日|当前日期|按哪天/u;
+const WEEKDAY_WORD_PATTERN = /周[一二三四五六日天]|星期[一二三四五六日天]|礼拜[一二三四五六日天]/u;
+const questionClarifiesTodayWeekday = (questionText: string): boolean =>
+  TODAY_REFERENCE_PATTERN.test(questionText) && WEEKDAY_WORD_PATTERN.test(questionText);
 
 const createParseInput = (
   input: RunAIChatTurnInput,
@@ -598,8 +616,14 @@ export const createAIChatOrchestrator = (
       ]);
     }
 
-    if (input.toolState.localRecords && mentionsLocalRecords(input.text)) {
-      const clarification = createConsentClarification();
+    // 已有会话级授权（用户此前回答过确认澄清）时跳过询问直接搜索，
+    // 授权值决定是否携带本地摘要；否则先出确认澄清，等用户回答。
+    if (
+      input.toolState.localRecords
+      && mentionsLocalRecords(input.text)
+      && !input.webSearchConsent
+    ) {
+      const clarification = createConsentClarification(input.text);
       return complete(input, [
         {
           kind: 'text',
@@ -614,7 +638,7 @@ export const createAIChatOrchestrator = (
     const searchStartedAt = getNowIso(input);
     const result = await deps.runAIWebSearch?.({
       query: input.text,
-      sendLocalContext: false,
+      sendLocalContext: input.webSearchConsent === 'allow-local-context',
     });
     const searchFinishedAt = getNowIso(input);
 
@@ -699,10 +723,15 @@ export const createAIChatOrchestrator = (
     const clarifications = buildClarifications({ proposals });
     if (clarifications.length > 0) {
       await recordProposalsViaSink(proposals);
+      // 话术按澄清类型区分：risk-confirm（高风险/删除类）没有「多个目标」，
+      // 统一说「多个可能目标」会答非所问。
+      const hasRiskConfirm = clarifications.some((state) => state.kind === 'risk-confirm');
       return complete(input, [
         {
           kind: 'text',
-          text: '我找到多个可能目标，需要你先确认。',
+          text: hasRiskConfirm
+            ? '其中有些操作风险较高，我不会直接执行，先确认一下你想怎么处理。'
+            : '我找到多个可能目标，需要你先确认。',
         },
         toClarificationBlock(clarifications),
       ], {
@@ -957,8 +986,8 @@ export const createAIChatOrchestrator = (
     // 星期矛盾澄清（R43）：「今天周X」与实际不符时必出澄清（拍板口径）；
     // parse 已自行就星期出澄清时去重，避免同题两问。
     const weekdayConflict = extractTodayWeekdayConflict(input.text, input.activeDate);
-    const parseAlreadyClarifiesWeekday = /周|星期|礼拜/u.test(
-      JSON.stringify(result.parsed.clarificationQuestions),
+    const parseAlreadyClarifiesWeekday = result.parsed.clarificationQuestions.some(
+      (question) => questionClarifiesTodayWeekday(question.question),
     );
     const weekdayConflictStates = weekdayConflict && !parseAlreadyClarifiesWeekday
       ? createTodayWeekdayConflictStates(weekdayConflict)
