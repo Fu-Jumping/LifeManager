@@ -9,7 +9,6 @@ import {
   ClockIcon,
   CloseIcon,
   FileTextIcon,
-  WrenchIcon,
 } from './aiWorkbenchIcons';
 import type { AIInspectorSelection } from './useAIChatController';
 import type { ReflectionLetter } from '../../types';
@@ -45,11 +44,13 @@ export interface InspectorPanelProps {
   open: boolean;
   selection: AIInspectorSelection | null;
   /**
-   * 候选快照索引（侧边栏#2）：页面按消息流 candidate-set 块派生（blockId → payload），
+   * 候选快照索引（侧边栏#2）：页面按消息流 candidate-set 块派生（消息 id → payload），
    * 引用经块对象身份浅比较缓存。selection.blockId 命中时候选页签渲染该消息轮次
    * 的只读候选快照；未命中回退页面注入的 candidatesContent。
    */
   candidateSnapshots?: ReadonlyArray<{ blockId: string; payload: AIAssistantParsePayload }>;
+  /** 最新一轮候选的消息 id：用于区分「历史只读快照」与「最新一轮可编辑候选」。 */
+  latestCandidateBlockId?: string | null;
   proposals: AIActionProposal[];
   executions: AIActionExecution[];
   /** 复盘信数据源：selection.citationId 命中 letterId 时在依据页显示全文。 */
@@ -59,10 +60,9 @@ export interface InspectorPanelProps {
    * selection.citationId 未命中复盘信时按 evidenceId 在此定位证据详情。
    */
   citations?: AIAssistantCitation[];
-  /** 各页签内容由页面注入（候选编辑器 / 记忆中心+回看 / 工具 / 执行记录）。 */
+  /** 各页签内容由页面注入（候选编辑器 / 记忆中心+回看 / 执行记录）。 */
   candidatesContent?: ReactNode;
   evidenceContent?: ReactNode;
-  toolsContent?: ReactNode;
   historyContent?: ReactNode;
   onTabSelect?: (tab: AIInspectorSelection['tab']) => void;
   onCloseInspector?: () => void;
@@ -75,7 +75,6 @@ const TAB_LABELS: Record<AIInspectorSelection['tab'], string> = {
   candidates: '候选',
   actions: '动作',
   evidence: '依据',
-  tools: '工具',
   history: '历史',
 };
 
@@ -83,7 +82,6 @@ const TAB_ICONS: Record<AIInspectorSelection['tab'], typeof ClipboardIcon> = {
   candidates: ClipboardIcon,
   actions: BoltIcon,
   evidence: FileTextIcon,
-  tools: WrenchIcon,
   history: ClockIcon,
 };
 
@@ -91,7 +89,6 @@ const EMPTY_HINTS: Record<AIInspectorSelection['tab'], string> = {
   candidates: '暂无待确认候选',
   actions: '暂无动作提案',
   evidence: '暂无依据内容',
-  tools: '暂无工具调用记录',
   history: '暂无执行记录',
 };
 
@@ -99,14 +96,22 @@ const EMPTY_HINTS: Record<AIInspectorSelection['tab'], string> = {
  * （流式#2 验收线；组件文件不能承载非组件导出，见该处注释）。 */
 
 /** 历史候选只读快照（侧边栏#2）：按块定位的候选摘要，不提供任何写入动作。 */
-const CandidateSnapshotBody = ({ payload }: { payload: AIAssistantParsePayload }) => {
+const CandidateSnapshotBody = ({
+  payload,
+  isLatest,
+}: {
+  payload: AIAssistantParsePayload;
+  isLatest: boolean;
+}) => {
   const rows = buildCandidateSummaryRows(payload);
 
   return (
     <div className="aiwb-card-stack">
-      <p className="ai-inspector-empty" data-testid="ai-inspector-candidate-snapshot-note">
-        历史候选，编辑请以最新一轮为准
-      </p>
+      {!isLatest ? (
+        <p className="ai-inspector-empty" data-testid="ai-inspector-candidate-snapshot-note">
+          历史候选，编辑请以最新一轮为准
+        </p>
+      ) : null}
       {rows.length > 0 ? (
         <ul className="aiwb-summary-list" data-testid="ai-inspector-candidate-snapshot-rows">
           {rows.map((row) => (
@@ -128,13 +133,13 @@ export const InspectorPanel = memo(function InspectorPanel ({
   open,
   selection,
   candidateSnapshots,
+  latestCandidateBlockId,
   proposals,
   executions,
   reflectionLetters,
   citations,
   candidatesContent,
   evidenceContent,
-  toolsContent,
   historyContent,
   onTabSelect,
   onCloseInspector,
@@ -147,10 +152,12 @@ export const InspectorPanel = memo(function InspectorPanel ({
   useEffect(() => {
     aiAssistantRenderCounters.inspectorPanel += 1;
   });
-  const activeKey = selection?.tab ?? 'history';
+  const activeKey = selection?.tab ?? 'candidates';
+  // 定位字段指向已处理 / 不存在的提案时回退全量列表，避免「有提案却显示空态」。
   const selectedProposal = selection?.proposalId
     ? proposals.filter((proposal) => proposal.id === selection.proposalId)
-    : proposals;
+    : [];
+  const visibleProposals = selectedProposal.length > 0 ? selectedProposal : proposals;
 
   const selectedLetter = selection?.citationId
     ? (reflectionLetters ?? []).find((letter) => letter.id === selection.citationId)
@@ -162,7 +169,7 @@ export const InspectorPanel = memo(function InspectorPanel ({
     ? (citations ?? []).find((citation) => citation.evidenceId === selection.citationId)
     : undefined;
 
-  // 候选页签按 blockId 定位（侧边栏#2）：候选卡「查看」携带消息块 id，
+  // 候选页签按消息 id 定位（侧边栏#2）：候选卡「查看」携带该轮消息 id，
   // 命中候选快照时只读渲染该消息轮次的候选；未命中回退页面注入内容。
   const selectedCandidateSnapshot = selection?.blockId
     ? (candidateSnapshots ?? []).find((snapshot) => snapshot.blockId === selection.blockId)
@@ -170,19 +177,21 @@ export const InspectorPanel = memo(function InspectorPanel ({
 
   const tabBodies: Record<AIInspectorSelection['tab'], ReactNode> = {
     candidates: selectedCandidateSnapshot ? (
-      <CandidateSnapshotBody payload={selectedCandidateSnapshot.payload} />
+      <CandidateSnapshotBody
+        payload={selectedCandidateSnapshot.payload}
+        isLatest={Boolean(latestCandidateBlockId && selection?.blockId === latestCandidateBlockId)}
+      />
     ) : (
       candidatesContent ?? <p className="aiwb-empty">{EMPTY_HINTS.candidates}</p>
     ),
-    actions: selectedProposal.length ? (
+    actions: visibleProposals.length ? (
       <ActionProposalCards
-        proposals={selectedProposal}
+        proposals={visibleProposals}
         executions={executions}
         selectedProposalId={selection?.proposalId}
         onConfirm={onConfirmProposal}
         onReject={onRejectProposal}
         onUndo={onUndoExecution}
-        onInspect={() => undefined}
       />
     ) : (
       <p className="aiwb-empty">{EMPTY_HINTS.actions}</p>
@@ -239,9 +248,6 @@ export const InspectorPanel = memo(function InspectorPanel ({
       </article>
     ) : (
       evidenceContent ?? <p className="aiwb-empty">{EMPTY_HINTS.evidence}</p>
-    ),
-    tools: toolsContent ?? (
-      <p className="aiwb-empty">{EMPTY_HINTS.tools}</p>
     ),
     history: historyContent ?? (
       <p className="aiwb-empty">{EMPTY_HINTS.history}</p>

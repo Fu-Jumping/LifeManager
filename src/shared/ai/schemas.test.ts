@@ -29,6 +29,79 @@ describe('2026-11-10 G3：周期短语换算与饮食数量透传', () => {
     expect(normalized.tasks[2].recurring).toBeUndefined();
   });
 
+  // 2026-11-11 R2：有限跨天区间（「11月12日到15日」「连续四天」）必须换算成
+  // 起止日期，否则多天任务会被压成单日。
+  it('dateRangePhrase 由本地词法换算出起止日期', () => {
+    const normalized = normalizeAIAssistantParsePayload(
+      {
+        tasks: [
+          { title: '去杭州出差', dateRangePhrase: '11月12日到15日', isDailyPlan: false },
+          { title: '赶毕设', dateRangePhrase: '连续四天', planDate: '明天', isDailyPlan: false },
+          { title: '普通任务', isDailyPlan: false },
+        ],
+      },
+      { activeDate: '2026-11-11' },
+    );
+
+    expect(normalized.tasks[0].dateRangePhrase).toBe('11月12日到15日');
+    expect(normalized.tasks[0].dateRange).toEqual({
+      startDate: '2026-11-12',
+      endDate: '2026-11-15',
+      days: 4,
+    });
+    // 归一化层只有 activeDate 可当锚点（「明天」此时尚未解析成 ISO）；
+    // 「明天起连续四天」由 taskDateResolution 校准 planDate 后再重算区间。
+    expect(normalized.tasks[1].dateRange).toEqual({
+      startDate: '2026-11-11',
+      endDate: '2026-11-14',
+      days: 4,
+    });
+    expect(normalized.tasks[2].dateRangePhrase).toBeUndefined();
+    expect(normalized.tasks[2].dateRange).toBeUndefined();
+  });
+
+  it('dateRange 在缺锚点时保留已换算对象，并与周期语义互斥', () => {
+    // 草稿恢复 / 提案回放：没有 activeDate，但对象已算过，必须原样保住。
+    const restored = normalizeAIAssistantParsePayload({
+      tasks: [{
+        title: '去杭州出差',
+        dateRange: { startDate: '2026-11-12', endDate: '2026-11-15', days: 4 },
+        isDailyPlan: false,
+      }],
+    });
+    expect(restored.tasks[0].dateRange).toEqual({
+      startDate: '2026-11-12',
+      endDate: '2026-11-15',
+      days: 4,
+    });
+
+    // 区间对象被篡改（端点倒置 / 天数造假）时按起止重算或直接丢弃。
+    const tampered = normalizeAIAssistantParsePayload({
+      tasks: [{
+        title: '去杭州出差',
+        dateRange: { startDate: '2026-11-15', endDate: '2026-11-12', days: 99 },
+        isDailyPlan: false,
+      }],
+    });
+    expect(tampered.tasks[0].dateRange).toBeUndefined();
+
+    // 周期优先：「11月12到15日每天」按周期处理，不产生区间。
+    const recurringWins = normalizeAIAssistantParsePayload(
+      {
+        tasks: [{
+          title: '跑步',
+          recurringPhrase: '每天',
+          dateRangePhrase: '11月12日到15日',
+          isDailyPlan: false,
+        }],
+      },
+      { activeDate: '2026-11-11' },
+    );
+    expect(recurringWins.tasks[0].recurringPhrase).toBe('每天');
+    expect(recurringWins.tasks[0].recurring).toBeTruthy();
+    expect(recurringWins.tasks[0].dateRange).toBeUndefined();
+  });
+
   it('quantityText 原样透传且空值丢弃', () => {
     const normalized = normalizeAIAssistantParsePayload({
       dietCandidates: [

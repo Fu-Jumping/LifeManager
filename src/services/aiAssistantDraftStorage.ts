@@ -50,7 +50,6 @@ export type AIAssistantChatInspectorTabDraft =
   | 'candidates'
   | 'actions'
   | 'evidence'
-  | 'tools'
   | 'history';
 
 export interface AIAssistantChatInspectorSelectionDraft {
@@ -60,7 +59,6 @@ export interface AIAssistantChatInspectorSelectionDraft {
   proposalId?: string;
   executionId?: string;
   citationId?: string;
-  toolCallId?: string;
 }
 
 interface AIAssistantDraftStorageEnvelope {
@@ -87,7 +85,6 @@ const isChatInspectorTab = (
   value === 'candidates'
   || value === 'actions'
   || value === 'evidence'
-  || value === 'tools'
   || value === 'history';
 
 const normalizeOptionalDraftString = (value: unknown): string | undefined => {
@@ -109,7 +106,6 @@ const normalizeChatInspectorSelection = (
     ...(normalizeOptionalDraftString(value.proposalId) ? { proposalId: normalizeOptionalDraftString(value.proposalId) } : {}),
     ...(normalizeOptionalDraftString(value.executionId) ? { executionId: normalizeOptionalDraftString(value.executionId) } : {}),
     ...(normalizeOptionalDraftString(value.citationId) ? { citationId: normalizeOptionalDraftString(value.citationId) } : {}),
-    ...(normalizeOptionalDraftString(value.toolCallId) ? { toolCallId: normalizeOptionalDraftString(value.toolCallId) } : {}),
   };
 };
 

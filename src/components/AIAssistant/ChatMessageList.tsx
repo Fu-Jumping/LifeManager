@@ -45,10 +45,6 @@ export interface ChatMessageListProps {
   reflectionLetters?: ReflectionLetter[];
   /** 消息头模式徽章（只展示，不可切换）。 */
   runtimeMode: AIModelRuntimeMode;
-  /** 本轮是否正在生成：为 true 时在消息流末尾渲染进行时指示行。 */
-  busy?: boolean;
-  /** 进行时阶段文案（按已开启工具定制），缺省为通用三段。 */
-  pendingPhases?: string[];
   /**
    * 候选组批量确认/忽略：通知型回调（侧边栏#4）——页面读取右栏当前编辑值
    * （parseResult.parsed）执行确认，不信任消息块内的快照 payload。
@@ -112,54 +108,14 @@ const getStatusMetaText = (
   status: AIChatMessage['status'],
   runtimeMode: AIModelRuntimeMode,
 ): string => {
+  // 生成中的过程状态统一由消息内「工作过程」时间线承载，页脚不再重复显示。
   if (status === 'streaming') {
-    return `${getModelModeLabel(runtimeMode)} · 生成中`;
+    return '';
   }
   if (status === 'failed') {
     return '发送失败';
   }
   return `${getModelModeLabel(runtimeMode)} · 已完成`;
-};
-
-/* ---------- 进行时指示（忙碌占位行，纯渲染层，不产生消息实体） ---------- */
-
-const PENDING_PHASES = [
-  '正在理解你的请求…',
-  '正在检索本地记录…',
-  '正在整理结果…',
-] as const;
-
-const PendingIndicator = ({ phases }: { phases: string[] }) => {
-  const cycle = phases.length > 0 ? phases : [...PENDING_PHASES];
-  const [phase, setPhase] = useState(0);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setPhase((current) => (current + 1) % cycle.length);
-    }, 1800);
-    return () => window.clearInterval(timer);
-  }, [cycle.length]);
-
-  return (
-    <article
-      className="aiwb-msg--assistant aiwb-msg--pending"
-      aria-label="AI 助手 处理中"
-    >
-      <span className="aiwb-avatar aiwb-avatar--assistant" aria-hidden="true">
-        <LeafIcon size={18} strokeWidth={2.1} />
-      </span>
-      <div className="aiwb-msg__content">
-        <div className="aiwb-pending" role="status" data-testid="ai-chat-pending">
-          <span className="aiwb-pending__dots" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-          </span>
-          <span className="aiwb-pending__text">{cycle[phase]}</span>
-        </div>
-      </div>
-    </article>
-  );
 };
 
 /* ---------- 工作过程（时间线整体开合 + 每个步骤独立展开收起，过程内容唯一展示位） ---------- */
@@ -306,15 +262,13 @@ const buildProcessSteps = (
         content: (
           <div className="aiwb-cite">
             {block.toolCalls.map((toolCall) => (
-              <button
+              <span
                 key={toolCall.id}
-                type="button"
                 className="aiwb-chip"
-                aria-label={`查看工具调用 ${toolCall.toolName}`}
-                onClick={() => shared.onInspect({ tab: 'tools', toolCallId: toolCall.id })}
+                data-testid={`ai-chat-tool-call-${toolCall.id}`}
               >
                 {toolCall.toolName}
-              </button>
+              </span>
             ))}
           </div>
         ),
@@ -786,7 +740,7 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
  * 在本层直接命中缓存；isLatest 在列表层预计算，行组件不依赖整个消息数组。
  */
 export const ChatMessageList = memo(function ChatMessageList (props: ChatMessageListProps) {
-  // 行间共享 props 派生：不含 messages/busy/pendingPhases（行组件不需要），
+  // 行间共享 props 派生：不含 messages（行组件不需要），
   // 流式 flush 只改 messages 时 shared 引用不变 → 非流式历史行全部命中 memo。
   const shared = useMemo<ChatMessageRowSharedProps>(() => ({
     proposals: props.proposals,
@@ -835,9 +789,6 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
           shared={shared}
         />
       ))}
-      {props.busy ? (
-        <PendingIndicator key="ai-chat-pending-row" phases={props.pendingPhases ?? [...PENDING_PHASES]} />
-      ) : null}
     </div>
   );
 });

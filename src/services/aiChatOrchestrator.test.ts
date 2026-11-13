@@ -1133,6 +1133,22 @@ describe('aiChatOrchestrator', () => {
     expect(blockKinds(result)).toEqual(['text', 'citations']);
   });
 
+  // 2026-11-11 R7：记录密度问句必须走确定性 local-query 直答，不能再落 freeform
+  // （此前 freeform 系统提示词声明「看不到本地记录」，答不出真实日期）。
+  it('answers record-density questions from local aggregation instead of freeform', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createEmptyParseResult()),
+    });
+
+    const result = await runTurn(harness, '我最近一次记录比较多的日期是什么');
+
+    expect(harness.parseInput).not.toHaveBeenCalled();
+    expect(harness.freeformChat).not.toHaveBeenCalled();
+    expect(harness.searchContextPack).not.toHaveBeenCalled();
+    expect(result.routeId).toBe('local-query');
+    expect(result.assistantMessage.text).toMatch(/记录最多|没有找到任何本地记录/u);
+  });
+
   it('admits web search is not configured when the search service is absent', async () => {
     const harness = createHarness({ omitRunAIWebSearch: true });
 
@@ -1691,6 +1707,32 @@ describe('v3 批次2：多轮上下文与 coach 证据注入', () => {
     const writingCall = harness.freeformChat.mock.calls
       .find((call) => String(call[0]?.context?.contextSummary ?? '').includes('写作类文本'));
     expect(writingCall).toBeUndefined();
+  });
+
+  // 2026-11-11 R7：开放式记录类问法落到 freeform 时，上下文必须带按日聚合摘要，
+  // 让对话层能引用真实日期与条数；非记录意图不注入（控制 token）。
+  it('injects a local record-density digest into freeform context for record questions', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createEmptyParseResult()),
+    });
+
+    await runTurnWith(harness, '我这段时间记录得多不多，帮我看看');
+
+    expect(harness.freeformChat).toHaveBeenCalled();
+    const call = harness.freeformChat.mock.calls[0][0];
+    expect(call.context.contextSummary).toContain('本地记录摘要（应用实时统计，可直接引用）');
+  });
+
+  it('does not inject the record-density digest for unrelated chat', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createEmptyParseResult()),
+    });
+
+    await runTurnWith(harness, '陪我随便聊聊今天的心情');
+
+    const recordCall = harness.freeformChat.mock.calls
+      .find((call) => String(call[0]?.context?.contextSummary ?? '').includes('本地记录摘要'));
+    expect(recordCall).toBeUndefined();
   });
 
   it('C20：handleAdvice 向 coach 传今日饮水确定性数据', async () => {

@@ -659,7 +659,8 @@ describe('AIAssistantPage', () => {
 
     expect(screen.getByRole('tab', { name: '候选' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '动作' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: '工具' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: '工具' })).toBeNull();
+    expect(screen.getAllByRole('tab')).toHaveLength(4);
   });
 
   it('sends a chat capture turn and opens candidate details from the summary card', async () => {
@@ -2540,7 +2541,7 @@ describe('AIAssistantPage', () => {
 
     const input = (await screen.findAllByRole('textbox'))[0] as HTMLTextAreaElement;
     await waitFor(() => {
-      expect(input.value).toBe('请帮我整理今天的内容\n\n');
+      expect(input.value).toBe('');
     });
 
     expect(setItemSpy).not.toHaveBeenCalledWith(
@@ -2572,11 +2573,11 @@ describe('AIAssistantPage', () => {
 
     const input = (await screen.findAllByRole('textbox'))[0] as HTMLTextAreaElement;
     await waitFor(() => {
-      expect(input.value).toBe('请帮我整理今天的内容\n\n');
+      expect(input.value).toBe('');
     });
 
     await changeWithAct(input, {
-      value: '请帮我整理今天的内容\n\n另外补一句新的总结',
+      value: '另外补一句新的总结',
     });
     // ComposerBar 受控输入在失焦时才把草稿提交给页面状态，这里模拟失焦完成编辑提交。
     await act(async () => {
@@ -3381,12 +3382,11 @@ describe('AI 助手工作过程：思考过程与工具页签', () => {
     // 最新回复时间线自动展开；调用工具步骤仍需手动展开。
     expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
     await clickWithAct(screen.getByRole('button', { name: '展开调用工具' }));
-    await clickWithAct(screen.getByRole('button', { name: '查看工具调用 联网搜索' }));
 
-    const toolsPanel = await screen.findByTestId('ai-inspector-tab-tools');
-    expect(toolsPanel).toHaveTextContent('联网搜索');
-    expect(toolsPanel).toHaveTextContent('番茄工作法 最新实践');
-    expect(toolsPanel).toHaveTextContent('3 条来源');
+    // 工具调用细节只在上方工作过程内静态展示，右栏不再提供工具页签。
+    expect(screen.getByText('联网搜索')).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: '工具' })).toBeNull();
+    expect(screen.queryByTestId('ai-inspector-tab-tools')).toBeNull();
   });
 });
 

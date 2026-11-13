@@ -12,6 +12,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
+import { describeDateRange } from '../../shared/ai/dateRangePhraseLexicon';
 import { describeRecurring } from '../../shared/ai/recurringPhraseLexicon';
 import type {
   AIAssistantClarificationQuestion,
@@ -1058,6 +1059,13 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                       <Space wrap size={4}>
                         <Tag data-testid={`ai-task-recurring-${index}`} color="green">
                           {`周期：${describeRecurring(task.recurring)}${task.recurringPhrase ? `（${task.recurringPhrase}）` : ''}`}
+                        </Tag>
+                      </Space>
+                    ) : null}
+                    {!task.recurring && task.dateRange ? (
+                      <Space wrap size={4}>
+                        <Tag data-testid={`ai-task-date-range-${index}`} color="blue">
+                          {`跨天：${describeDateRange(task.dateRange)}`}
                         </Tag>
                       </Space>
                     ) : null}

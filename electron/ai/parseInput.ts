@@ -479,19 +479,26 @@ const applyDeterministicTaskDateResolution = (
 // 缺失字段；模型已填的字段一律不覆盖。
 const applyDeterministicCapturePhraseFallback = (
   payload: AIAssistantParsePayload,
-  userText?: string,
+  userText: string | undefined,
+  context: AIAssistantParseInput['context'],
 ): AIAssistantParsePayload => {
   const normalizedUserText = userText?.trim();
   if (!normalizedUserText) {
     return payload;
   }
-  if (!payload.tasks.some((task) => !task.recurring)
+  if (!payload.tasks.some((task) => !task.recurring || !task.dateRange)
     && !payload.dietCandidates.some((diet) => !diet.quantityText)
     && !payload.dietCandidates.some((diet) => diet.cost === undefined)) {
     return payload;
   }
 
-  const fallback = applyCapturePhraseFallback(payload.tasks, payload.dietCandidates, normalizedUserText);
+  const fallback = applyCapturePhraseFallback(
+    payload.tasks,
+    payload.dietCandidates,
+    normalizedUserText,
+    // 区间短语需要「今天」当锚点才能换算起止日期（周期 / 数量 / 金额不需要）。
+    { anchorDate: getEffectiveTodayDate(context) },
+  );
   if (fallback.tasks === payload.tasks && fallback.dietCandidates === payload.dietCandidates) {
     return payload;
   }
@@ -848,6 +855,7 @@ export const parseAIInput = async (
               normalizedInput,
             ),
             normalizedInput,
+            input.context,
           ),
           input.context,
           normalizedInput,

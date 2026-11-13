@@ -54,6 +54,22 @@ describe('ChatShell', () => {
     expect(inspector).toHaveAttribute('data-open', 'false');
     expect(screen.getByText('Persistent Message')).toBeInTheDocument();
   });
+
+  it('never renders a floating back-to-bottom button', () => {
+    render(
+      <ChatShell
+        header={<div>Header</div>}
+        stream={<div>Stream</div>}
+        inspector={<div>Inspector</div>}
+        composer={<div>Composer</div>}
+        inspectorOpen
+        scrollSignal="1:busy:1"
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: '回到底部' })).toBeNull();
+    expect(document.querySelector('.aiwb-jump')).toBeNull();
+  });
 });
 
 describe('ChatShell clarificationDock 插槽（输入框上方提问卡片）', () => {

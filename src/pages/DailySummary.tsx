@@ -1011,7 +1011,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
     onOpenAIAssistant(buildAIAssistantLaunchRequest('daily-summary', {
       activeDate: currentDate,
-      suggestedInput: `请结合 ${currentDate} 的每日总结上下文，帮我记录、回看或调整今天和明天的安排：\n\n`,
+      suggestedInput: '',
       contextSummary: dailySummaryAIContextSummary,
       sourceState: {
         activeDate: currentDate,

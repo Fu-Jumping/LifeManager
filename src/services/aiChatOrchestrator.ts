@@ -46,6 +46,7 @@ import type { AIProviderPreset } from '../shared/ai/providerTypes';
 import type { AITurnSink } from './aiChat/turnSink';
 import type { AIChatPendingCandidateRef } from '../types/ai';
 import { applyPendingCandidateFieldCarryOver } from './aiChat/pendingCandidateCarryOver';
+import { describeRecordDensity, summarizeRecordDensity } from './recordDensity';
 
 export interface RunAIChatTurnInput {
   sessionId: string;
@@ -899,6 +900,24 @@ export const createAIChatOrchestrator = (
     ]);
   };
 
+  /**
+   * R7：本地记录密度摘要。用户问「最近记录得多不多 / 哪天记的最多」时把按日聚合
+   * 结果随上下文注入，freeform 才能引用真实日期与条数——此前这类开放问法只能
+   * 得到「我看不到你的本地记录数据」。只在命中记录类意图时注入，避免每轮加 token。
+   */
+  const RECORD_DENSITY_CONTEXT_INTENT_PATTERN =
+    /记录|日记|打卡|日志|写得|记的|多不多|多少天|哪天|哪一天|最近.{0,4}多/u;
+
+  const buildRecordDensityContextSuffix = (
+    input: RunAIChatTurnInput,
+  ): string | undefined => {
+    if (!RECORD_DENSITY_CONTEXT_INTENT_PATTERN.test(input.text)) {
+      return undefined;
+    }
+    const density = summarizeRecordDensity(input.snapshot, { activeDate: input.activeDate });
+    return `本地记录摘要（应用实时统计，可直接引用）：\n${describeRecordDensity(density)}`;
+  };
+
   const runFreeformChatTurn = async (
     input: RunAIChatTurnInput,
     options?: { contextSummarySuffix?: string },
@@ -917,11 +936,13 @@ export const createAIChatOrchestrator = (
           timezone: 'Asia/Shanghai',
           currentPage: input.entry.currentPage,
           sourceLabel: input.entry.sourceLabel,
-          contextSummary: options?.contextSummarySuffix
-            ? [input.entry.contextSummary, options.contextSummarySuffix]
-              .filter((part): part is string => Boolean(part?.trim()))
-              .join('\n')
-            : input.entry.contextSummary,
+          contextSummary: [
+            input.entry.contextSummary,
+            buildRecordDensityContextSuffix(input),
+            options?.contextSummarySuffix,
+          ]
+            .filter((part): part is string => Boolean(part?.trim()))
+            .join('\n'),
         },
       }, resolveStreamOptions(input));
 

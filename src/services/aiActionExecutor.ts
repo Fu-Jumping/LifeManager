@@ -60,6 +60,7 @@ import {
   softDeleteWeeklyReview as defaultSoftDeleteWeeklyReview,
 } from '../commands/weeklyReviews';
 import { getAIActionDefinition } from '../shared/ai/actionRegistry';
+import { normalizeDateRange } from '../shared/ai/dateRangePhraseLexicon';
 import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
 import { taskRepository } from '../repositories/taskRepository';
 import { journalRepository } from '../repositories/journalRepository';
@@ -714,6 +715,11 @@ export const createAIActionExecutor = (
     args: Record<string, unknown>,
   ): Promise<ExecuteAIActionProposalResult> => {
   const nowIso = input.nowIso ?? new Date().toISOString();
+  // 2026-11-11 R2：有限区间任务（dateMode:'range' + 起止日期）还原成候选区间对象，
+  // 由 confirmTaskCandidate 落 dateMode/startDate/endDate；非区间任务为 undefined。
+  const dateRange = args.dateMode === 'range'
+    ? normalizeDateRange({ startDate: args.startDate, endDate: args.endDate }) ?? undefined
+    : undefined;
   const candidate: AIAssistantTaskCandidate = {
     title: readRequiredString(args, 'title'),
     description: readOptionalString(args, 'description'),
@@ -756,6 +762,8 @@ export const createAIActionExecutor = (
         } as NonNullable<AIAssistantTaskCandidate['recurring']>,
       };
     })()),
+    // 2026-11-11 R2：区间任务随候选透传（dateMode/startDate/endDate 由命令层写入）。
+    ...(dateRange ? { dateRange } : {}),
   };
   const result = await aiAssistantCommands.confirmTaskCandidate(
     candidate,

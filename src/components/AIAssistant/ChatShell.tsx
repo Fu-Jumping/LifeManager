@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
-import { ArrowDownIcon } from './aiWorkbenchIcons';
 
 export interface ChatShellProps {
   /** 规格 AREA-03：信息胶囊行。 */
@@ -24,9 +23,8 @@ export interface ChatShellProps {
   scrollSignal?: string | number;
 }
 
-/** 距底不超过该值视为「贴近底部」，自动跟随；超过该值显示「回到底部」。 */
+/** 距底不超过该值视为「贴近底部」，自动跟随；用户主动上翻后不再强制拉回。 */
 const NEAR_BOTTOM_THRESHOLD = 120;
-const JUMP_BUTTON_THRESHOLD = 240;
 
 /** 满屏工作台壳层——白色工作区直接铺满内容区，无页头、无悬浮大卡片。 */
 export const ChatShell = ({
@@ -42,18 +40,13 @@ export const ChatShell = ({
 }: ChatShellProps) => {
   const streamRef = useRef<HTMLElement | null>(null);
   const nearBottomRef = useRef(true);
-  const [showJump, setShowJump] = useState(false);
 
-  const scrollToBottom = useCallback((smooth: boolean) => {
+  const scrollToBottom = useCallback(() => {
     const node = streamRef.current;
     if (!node) {
       return;
     }
-    if (smooth && typeof node.scrollTo === 'function') {
-      node.scrollTo({ top: node.scrollHeight, behavior: 'smooth' });
-    } else {
-      node.scrollTop = node.scrollHeight;
-    }
+    node.scrollTop = node.scrollHeight;
   }, []);
 
   const handleStreamScroll = useCallback(() => {
@@ -63,7 +56,6 @@ export const ChatShell = ({
     }
     const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
     nearBottomRef.current = distanceFromBottom <= NEAR_BOTTOM_THRESHOLD;
-    setShowJump(distanceFromBottom > JUMP_BUTTON_THRESHOLD);
   }, []);
 
   useEffect(() => {
@@ -71,7 +63,7 @@ export const ChatShell = ({
       return;
     }
     if (nearBottomRef.current) {
-      scrollToBottom(false);
+      scrollToBottom();
     }
   }, [scrollSignal, isEmpty, scrollToBottom]);
 
@@ -125,16 +117,6 @@ export const ChatShell = ({
         >
           {stream}
         </main>
-        {showJump ? (
-          <button
-            type="button"
-            className="aiwb-jump"
-            aria-label="回到底部"
-            onClick={() => scrollToBottom(true)}
-          >
-            <ArrowDownIcon size={13} strokeWidth={2.4} />
-          </button>
-        ) : null}
         <footer
           className="aiwb-composer-zone"
           aria-label="输入区"

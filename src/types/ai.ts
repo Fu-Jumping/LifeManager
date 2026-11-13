@@ -5,6 +5,7 @@ import type {
   AIProviderReadiness,
   AIValidationSurface,
 } from '../shared/ai/providerTypes';
+import type { AIAssistantDateRange } from '../shared/ai/dateRangePhraseLexicon';
 import type { AIAssistantRecurringRule } from '../shared/ai/recurringPhraseLexicon';
 import type {
   DietFeeling,
@@ -36,6 +37,10 @@ export interface AIAssistantTaskCandidate {
   recurringPhrase?: string;
   /** 本地 parseRecurringPhrase 换算结果；phrase 解析失败时为空。 */
   recurring?: AIAssistantRecurringRule;
+  /** 模型原样透传的有限区间短语（「11月12日到15日」「连续四天」），本地词法换算，禁止模型自算。 */
+  dateRangePhrase?: string;
+  /** 本地 parseDateRangePhrase 换算结果；phrase 解析失败时为空。与 recurring 互斥。 */
+  dateRange?: AIAssistantDateRange;
 }
 
 export interface AIAssistantTaskUpdateCandidate {

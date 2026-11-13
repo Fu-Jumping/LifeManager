@@ -148,7 +148,6 @@ import type {
   AIModelReasoningEffort,
   AIModelRuntimeSettings,
   AIMemoryCard,
-  AIToolCallTrace,
   WeeklyReflectionPack,
 } from '../../types/ai';
 import type { AppSettings, Habit, ProgressRecord, ReflectionLetter, Task } from '../../types';
@@ -1123,19 +1122,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     () => mergeAIModelOptions(chatModelOptionsState.models, activeChatModel),
     [activeChatModel, chatModelOptionsState.models],
   );
-  // 进行时阶段文案随已开启工具轮换（联网 / 本地知识库各占一个阶段）。
-  const chatPendingPhases = useMemo(() => {
-    const phases = ['正在理解你的请求…', '正在检索本地记录…'];
-    if (chatToolState.knowledgeBase) {
-      phases.push('正在检索本地知识库…');
-    }
-    if (chatToolState.webSearch) {
-      phases.push('正在联网检索…');
-    }
-    phases.push('正在整理结果…');
-    return phases;
-  }, [chatToolState.knowledgeBase, chatToolState.webSearch]);
-
   // 澄清状态表（questionId → pending/answered + 答案摘要）：驱动流内澄清卡静态化，
   // dock 是唯一回答入口；answerLabel = 已选选项 label 以「、」连接，否则取自由文本。
   const chatClarificationStatusByQuestionId = useMemo<ChatClarificationStatusByQuestionId>(() => {
@@ -1499,6 +1485,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         error: null,
       }, settings));
       setCandidateUiMeta(createCandidateUiMeta(candidateBlock.payload));
+    } else {
+      // 右栏候选以最新一轮为唯一数据源：本轮无候选时强制清空，
+      // 避免上一轮编辑值残留后被批量确认重复写库。
+      setParseResult(null);
+      setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
     }
 
     setInput('');
@@ -1934,6 +1925,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         messages,
         proposals,
         executions,
+        composerText: '',
         inspectorSelection: null,
       });
       setParseResult(null);
@@ -1963,6 +1955,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       messages: [],
       proposals: [],
       executions: [],
+      composerText: '',
       inspectorSelection: null,
     });
     setParseResult(null);
@@ -2053,10 +2046,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     void chatController.sendMessage(text);
   }, [chatController.sendMessage]);
 
-  /** 右栏页签切换（侧边栏#6）：openInspector 合并语义保留既有定位字段。 */
+  /** 右栏页签切换：清空旧定位字段，避免残留上一轮提案 / 依据 / 候选快照。 */
   const handleInspectorTabSelect = useCallback((tab: AIInspectorSelection['tab']) => {
-    chatController.openInspector({ tab });
-  }, [chatController.openInspector]);
+    chatController.selectTab(tab);
+  }, [chatController.selectTab]);
 
   /**
    * 候选组批量确认（侧边栏#4）：通知型入口——读右栏当前编辑值
@@ -2164,6 +2157,16 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         }
         : {}),
       ...(candidate.recurringPhrase ? { recurringPhrase: candidate.recurringPhrase } : {}),
+      // 2026-11-11 R2：有限区间候选（「11月12日到15日」「连续四天」）随提案透传，
+      // 执行层据此落 dateMode:'range' + 起止日期，避免多天任务退化成单日。
+      ...(candidate.dateRange
+        ? {
+          dateMode: 'range' as const,
+          startDate: candidate.dateRange.startDate,
+          endDate: candidate.dateRange.endDate,
+        }
+        : {}),
+      ...(candidate.dateRangePhrase ? { dateRangePhrase: candidate.dateRangePhrase } : {}),
     },
     riskLevel: 'low',
     executionMode: 'confirm',
@@ -2423,13 +2426,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
     if (entryContext.initialIntent === 'recall') {
       setRecallQuery(nextSuggestedInput);
-      chatController.setComposerText(nextSuggestedInput);
+      chatController.setComposerText('');
       return;
     }
 
     if (entryContext.initialIntent === 'coach') {
       setCoachInput(nextSuggestedInput);
-      chatController.setComposerText(nextSuggestedInput);
+      chatController.setComposerText('');
       return;
     }
 
@@ -2439,8 +2442,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
 
-    setInput(nextSuggestedInput);
-    chatController.setComposerText(nextSuggestedInput);
+    setInput('');
+    chatController.setComposerText('');
   }, [
     coachInput,
     coachResult,
@@ -4130,88 +4133,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     return next;
   }, [chatController.messages]);
 
-  // 工具页签内容：从消息流收集真实工具调用 trace；工具 chip 点击时按
-  // toolCallId 只显示该次调用，未指定时列出全部（空列表回退面板空提示）。
-  const formatToolCallTime = (iso: string): string => {
-    const date = new Date(iso);
-    return Number.isNaN(date.getTime())
-      ? iso
-      : date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
-  };
-  const toolCallTracesRef = useRef<AIToolCallTrace[] | null>(null);
-  const toolCallTraces = useMemo(() => {
-    const next = chatController.messages.flatMap((message) =>
-      message.blocks.flatMap((block) => (block.kind === 'tool-call' ? block.toolCalls : [])));
-    const previous = toolCallTracesRef.current;
-    if (
-      previous
-      && previous.length === next.length
-      && previous.every((toolCall, index) => toolCall === next[index])
-    ) {
-      return previous;
-    }
-    toolCallTracesRef.current = next;
-    return next;
-  }, [chatController.messages]);
-  const selectedToolCallId = chatController.inspectorSelection?.toolCallId;
-  const visibleToolCalls = useMemo(() => (selectedToolCallId
-    ? toolCallTraces.filter((toolCall) => toolCall.id === selectedToolCallId)
-    : toolCallTraces), [selectedToolCallId, toolCallTraces]);
-
-  // 侧边栏#6：工具状态中文映射 + 失败详情可见（AIToolCallTrace.errorMessage）。
-  const TOOL_CALL_STATUS_LABELS: Record<typeof toolCallTraces[number]['status'], string> = {
-    pending: '处理中',
-    running: '进行中',
-    succeeded: '成功',
-    failed: '失败',
-    blocked: '已阻止',
-  };
-  const TOOL_CALL_STATUS_COLORS: Record<typeof toolCallTraces[number]['status'], string> = {
-    pending: 'blue',
-    running: 'processing',
-    succeeded: 'green',
-    failed: 'red',
-    blocked: 'default',
-  };
-  const toolsInspectorContent = useMemo(() => (visibleToolCalls.length > 0 ? (
-    <Card
-      title={selectedToolCallId ? '工具调用详情' : '工具调用记录'}
-      extra={<Tag color="green">{visibleToolCalls.length} 次</Tag>}
-    >
-      <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-        {visibleToolCalls.map((toolCall) => (
-          <div key={toolCall.id} data-testid={`ai-inspector-tool-call-${toolCall.id}`}>
-            <Paragraph style={{ marginBottom: 4 }}>
-              <Text strong>{toolCall.toolName}</Text>
-              <Tag style={{ marginLeft: 8 }} color={TOOL_CALL_STATUS_COLORS[toolCall.status]}>
-                {TOOL_CALL_STATUS_LABELS[toolCall.status]}
-              </Tag>
-              {toolCall.externalDataUsed ? <Tag>使用了外部数据</Tag> : null}
-            </Paragraph>
-            {toolCall.argumentSummary ? (
-              <Paragraph type="secondary" style={{ marginBottom: 2 }}>
-                输入：{toolCall.argumentSummary}
-              </Paragraph>
-            ) : null}
-            {toolCall.resultSummary ? (
-              <Paragraph type="secondary" style={{ marginBottom: 2 }}>
-                结果：{toolCall.resultSummary}
-              </Paragraph>
-            ) : null}
-            {toolCall.errorMessage ? (
-              <Paragraph type="danger" style={{ marginBottom: 2 }} data-testid="ai-inspector-tool-error">
-                失败详情：{toolCall.errorMessage}
-              </Paragraph>
-            ) : null}
-            <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-              时间：{formatToolCallTime(toolCall.startedAt)}
-              {toolCall.finishedAt ? ` → ${formatToolCallTime(toolCall.finishedAt)}` : ''}
-            </Paragraph>
-          </div>
-        ))}
-      </Space>
-    </Card>
-  ) : undefined), [selectedToolCallId, visibleToolCalls]);
+  // 最新一轮候选消息 id：右栏据此区分「历史只读快照」与「最新一轮可编辑候选」。
+  const latestCandidateBlockId = candidateSnapshots.length > 0
+    ? candidateSnapshots[candidateSnapshots.length - 1].blockId
+    : null;
 
   const evidenceInspectorContent = (
     <>
@@ -4774,8 +4699,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             executions={chatController.executions}
             reflectionLetters={reflectionLetters}
             runtimeMode={chatRuntimeSettings.mode}
-            busy={chatController.chatBusy}
-            pendingPhases={chatPendingPhases}
             onConfirmAllCandidates={handleConfirmAllCandidates}
             onIgnoreAllCandidates={handleIgnoreAllCandidates}
             onInspect={chatController.openInspector}
@@ -4793,13 +4716,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             open={chatController.inspectorOpen}
             selection={chatController.inspectorSelection}
             candidateSnapshots={candidateSnapshots}
+            latestCandidateBlockId={latestCandidateBlockId}
             proposals={chatController.proposals}
             executions={chatController.executions}
             reflectionLetters={reflectionLetters}
             citations={inspectorCitations}
             candidatesContent={candidateInspectorContent}
             evidenceContent={evidenceInspectorContent}
-            toolsContent={toolsInspectorContent}
             historyContent={historyInspectorContent}
             onTabSelect={handleInspectorTabSelect}
             onCloseInspector={chatController.closeInspector}
@@ -4822,9 +4745,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             quickPhrases={CHAT_COMPOSER_QUICK_PHRASES}
             busy={chatController.chatBusy}
             focusSignal={composerFocusSignal}
-            placeholder={activeEntryContext
-              ? `请结合当前${sourceLabel ?? '页面'}上下文，帮我记录、回看或调整今天和明天的安排：`
-              : '继续追问，或输入指令（如：把周五的任务移到上午）...'}
+            placeholder="继续追问，或输入指令（如：把周五的任务移到上午）..."
             onChange={handleChatComposerChange}
             onSend={handleSendComposerMessage}
             onModelChange={handleChatModelChange}

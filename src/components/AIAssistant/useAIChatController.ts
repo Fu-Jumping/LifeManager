@@ -15,16 +15,16 @@ import {
   mergePendingCandidateRefs,
 } from '../../services/aiChat/pendingCandidateCarryOver';
 
-export type AIInspectorTab = 'candidates' | 'actions' | 'evidence' | 'tools' | 'history';
+export type AIInspectorTab = 'candidates' | 'actions' | 'evidence' | 'history';
 
 export interface AIInspectorSelection {
   tab: AIInspectorTab;
+  /** 候选快照定位键：承载消息 id（历史字段名沿用，避免破坏草稿 / 持久化合同）。 */
   blockId?: string;
   candidatePath?: string;
   proposalId?: string;
   executionId?: string;
   citationId?: string;
-  toolCallId?: string;
 }
 
 export interface AIClarificationAnswerInput {
@@ -112,7 +112,10 @@ export interface UseAIChatControllerResult {
   sendMessage: (overrideText?: string) => Promise<void>;
   clearMessages: () => Promise<void>;
   clearContext: () => Promise<void>;
+  /** 打开具体项：合并语义，保留当前定位字段。 */
   openInspector: (selection: AIInspectorSelection) => void;
+  /** 只切换页签：清空全部定位字段，避免旧提案 / 依据 / 候选轮次残留。 */
+  selectTab: (tab: AIInspectorTab) => void;
   closeInspector: () => void;
   confirmProposal: (proposalId: string) => Promise<void>;
   rejectProposal: (proposalId: string) => Promise<void>;
@@ -190,10 +193,15 @@ export const useAIChatController = (
   }, []);
 
   const openInspector = useCallback((selection: AIInspectorSelection) => {
-    // 侧边栏#6：页签切换改合并语义——新 selection 未显式给出的定位字段
-    // （citationId/toolCallId/blockId/proposalId 等）从当前 selection 保留，
-    // 显式传 undefined 可清除；来回切换页签不再丢失已有定位。
+    // 打开具体项时才用合并语义：新 selection 未显式给出的定位字段
+    // （citationId/blockId/proposalId 等）从当前 selection 保留。
     setInspectorSelection((current) => ({ ...current, ...selection }));
+    setInspectorOpen(true);
+  }, []);
+
+  /** 页签切换与「打开具体项」解耦：只写 tab，清空定位字段。 */
+  const selectTab = useCallback((tab: AIInspectorTab) => {
+    setInspectorSelection({ tab });
     setInspectorOpen(true);
   }, []);
 
@@ -421,6 +429,7 @@ export const useAIChatController = (
     clearMessages,
     clearContext,
     openInspector,
+    selectTab,
     closeInspector,
     confirmProposal,
     rejectProposal,

@@ -31,9 +31,10 @@ const hasNonEmptyString = (
   return typeof property === 'string' && property.trim().length > 0;
 };
 
-// 周期任务字段（能力#6）：dateMode 仅开放数据模型里可安全写入的两态，
+// 周期任务字段（能力#6）：dateMode 仅开放数据模型里可安全写入的三态，
 // recurringRule 与 Task['recurringRule'] 的对象形状对齐。
-const AI_ACTION_DATE_MODES: readonly string[] = ['single', 'recurring'];
+// 2026-11-11 R2：新增 'range'——有限跨天任务（「11月12日到15日」「连续四天」）。
+const AI_ACTION_DATE_MODES: readonly string[] = ['single', 'recurring', 'range'];
 
 const RECURRING_FREQUENCIES: readonly string[] = ['daily', 'weekly', 'monthly', 'yearly'];
 
@@ -62,8 +63,42 @@ const hasValidRecurringRule = (args: Record<string, unknown>, key: string): bool
     && interval > 0;
 };
 
-const hasValidRecurringTaskFields = (args: Record<string, unknown>): boolean =>
-  hasValidDateMode(args, 'dateMode') && hasValidRecurringRule(args, 'recurringRule');
+const ISO_DATE_KEY_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
+
+// 有限区间字段（R2）：起止日期必须成对出现且为 ISO 日期，endDate 不早于 startDate
+//（ISO 字典序即时间序，无需再解析）。缺省视为未使用区间。
+const hasValidDateRangeFields = (args: Record<string, unknown>): boolean => {
+  const startDate = args.startDate;
+  const endDate = args.endDate;
+  if (startDate === undefined && endDate === undefined) {
+    return true;
+  }
+  if (typeof startDate !== 'string' || typeof endDate !== 'string') {
+    return false;
+  }
+  if (!ISO_DATE_KEY_PATTERN.test(startDate) || !ISO_DATE_KEY_PATTERN.test(endDate)) {
+    return false;
+  }
+  return endDate >= startDate;
+};
+
+const hasValidRecurringTaskFields = (args: Record<string, unknown>): boolean => {
+  if (!hasValidDateMode(args, 'dateMode') || !hasValidRecurringRule(args, 'recurringRule')) {
+    return false;
+  }
+  if (!hasValidDateRangeFields(args)) {
+    return false;
+  }
+  // range 必须自带起止日期，否则落库会退化成单日任务。
+  if (args.dateMode === 'range') {
+    return typeof args.startDate === 'string' && typeof args.endDate === 'string';
+  }
+  // 周期模式不得混入区间字段，避免「既周期又有限期」的二义落库。
+  if (args.dateMode === 'recurring') {
+    return args.startDate === undefined && args.endDate === undefined;
+  }
+  return true;
+};
 
 const COURSE_EXCEPTION_ACTIONS: readonly string[] = ['cancel', 'modify', 'note'];
 
@@ -332,7 +367,11 @@ const ACTION_REGISTRY_ENTRIES = {
       isDailyPlan: { type: 'boolean' },
       color: { type: 'string' },
       status: { type: 'string' },
-      dateMode: { type: 'string', enum: ['single', 'recurring'] },
+      dateMode: { type: 'string', enum: ['single', 'recurring', 'range'] },
+      // 2026-11-11 R2：有限区间任务的起止日期（本地词法换算结果，模型禁止自算）。
+      startDate: { type: 'string' },
+      endDate: { type: 'string' },
+      dateRangePhrase: { type: 'string' },
       recurringRule: {
         type: 'object',
         properties: {

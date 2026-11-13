@@ -18,6 +18,7 @@ import {
   resolveFirstDatePhrase,
   TIME_OF_DAY_ANCHOR_PATTERN,
 } from './datePhraseLexicon';
+import { parseDateRangePhrase } from './dateRangePhraseLexicon';
 
 // parseChineseNumber 的词法所有权在 datePhraseLexicon（N天后 与改期侧共享）；
 // 此处 re-export 维持既有导入路径（aiActionProposalBuilder 等消费方）。
@@ -217,10 +218,16 @@ const resolveTaskCandidatePlanDate = (
   }
 
   const tomorrowDate = addDays(anchorDate, 1);
+  // 2026-11-11 R2：区间短语必须用候选自身的开始日当锚点重算——「从明天起连续四天」
+  // 的起点是明天而不是今天。归一化阶段只有 activeDate 可用，校准 planDate 后在此校正。
+  const recalibratedRange = candidate.dateRangePhrase && !candidate.recurring
+    ? parseDateRangePhrase(candidate.dateRangePhrase, resolvedDate)
+    : null;
   return {
     ...candidate,
     planDate: resolvedDate,
     isDailyPlan: resolvedDate === tomorrowDate,
+    ...(recalibratedRange ? { dateRange: recalibratedRange } : {}),
   };
 };
 

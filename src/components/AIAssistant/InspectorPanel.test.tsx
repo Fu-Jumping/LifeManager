@@ -128,8 +128,9 @@ describe('InspectorPanel', () => {
     expect(screen.getAllByText('候选').length).toBeGreaterThan(0);
     expect(screen.getAllByText('动作').length).toBeGreaterThan(0);
     expect(screen.getAllByText('依据').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('工具').length).toBeGreaterThan(0);
+    expect(screen.queryByText('工具')).toBeNull();
     expect(screen.getAllByText('历史').length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('tab')).toHaveLength(4);
     expect(screen.getByText('调整任务日期')).toBeInTheDocument();
   });
 
@@ -153,6 +154,23 @@ describe('InspectorPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '确认' }));
 
     expect(onConfirmProposal).toHaveBeenCalledWith('proposal-1');
+  });
+
+  it('falls back to the full proposal list when the selected proposal no longer exists', () => {
+    render(
+      <InspectorPanel
+        open
+        selection={{ tab: 'actions', proposalId: 'stale-proposal' }}
+        proposals={[proposal]}
+        executions={[]}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('调整任务日期')).toBeInTheDocument();
+    expect(screen.queryByText('暂无动作提案')).toBeNull();
   });
 });
 
@@ -185,6 +203,27 @@ describe('InspectorPanel 候选页签按 blockId 定位（侧边栏#2）', () =>
     // 只读快照不提供写入动作入口。
     expect(screen.queryByRole('button', { name: '确认全部' })).toBeNull();
     expect(screen.queryByRole('button', { name: '忽略' })).toBeNull();
+  });
+
+  it('does not label the latest candidate round as a historical read-only snapshot', () => {
+    render(
+      <InspectorPanel
+        open
+        selection={{ tab: 'candidates', blockId: 'message-candidate-1' }}
+        candidateSnapshots={[
+          { blockId: 'message-candidate-1', payload: snapshotPayload },
+        ]}
+        latestCandidateBlockId="message-candidate-1"
+        proposals={[]}
+        executions={[]}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId('ai-inspector-candidate-snapshot-note')).toBeNull();
+    expect(screen.getByText('写周报')).toBeInTheDocument();
   });
 
   it('falls back to the page-injected candidates content when blockId misses', () => {

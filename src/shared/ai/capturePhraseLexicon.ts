@@ -12,6 +12,7 @@
  */
 
 import { parseChineseNumber } from './datePhraseLexicon';
+import { findFirstDateRangePhrase } from './dateRangePhraseLexicon';
 import { parseRecurringPhrase, type AIAssistantRecurringRule } from './recurringPhraseLexicon';
 
 export interface MatchedPhrase<T> {
@@ -160,12 +161,19 @@ const pickNearestCandidateIndex = (
 
 /** 就近挂载结果（payload 不变式：模型已填字段一律不覆盖）。 */
 export const applyCapturePhraseFallback = <
-  Task extends { title: string; recurring?: unknown },
+  Task extends {
+    title: string;
+    recurring?: unknown;
+    planDate?: string;
+    dateRange?: unknown;
+    dateRangePhrase?: string;
+  },
   Diet extends { name: string; quantityText?: string; cost?: number },
 >(
   tasks: readonly Task[],
   dietCandidates: readonly Diet[],
   userText: string,
+  options?: { anchorDate?: string },
 ): {
   tasks: readonly Task[];
   dietCandidates: readonly Diet[];
@@ -186,6 +194,40 @@ export const applyCapturePhraseFallback = <
           ? { ...task, recurringPhrase: recurring.phrase, recurring: recurring.value }
           : task
       ));
+    }
+  }
+
+  // 2026-11-11 R2：有限区间短语兜底（「11月12日到15日」「连续四天」）。
+  // 与周期互斥：已被 recurring 占用的候选不挂区间（「每周一到周五」属周期语义）；
+  // 候选自带 planDate 且与区间起点不同者视为另一件事，同样跳过。
+  const anchorDate = options?.anchorDate?.trim();
+  if (anchorDate) {
+    const range = findFirstDateRangePhrase(userText, anchorDate);
+    if (range) {
+      const flags = nextTasks.map((task) => {
+        const existingPlanDate = task.planDate?.trim();
+        const conflictsPlanDate = Boolean(
+          existingPlanDate && existingPlanDate !== range.value.startDate,
+        );
+        return {
+          label: task.title,
+          taken: Boolean(task.recurring || task.dateRange || conflictsPlanDate),
+        };
+      });
+      const target = pickNearestCandidateIndex(userText, range.index, flags);
+      if (target >= 0) {
+        nextTasks = nextTasks.map((task, index) => (
+          index === target
+            ? {
+              ...task,
+              dateRangePhrase: range.phrase,
+              dateRange: range.value,
+              // 区间任务以开始日为计划日期，保证列表 / 日历按开始日归档。
+              ...(task.planDate?.trim() ? {} : { planDate: range.value.startDate }),
+            }
+            : task
+        ));
+      }
     }
   }
 

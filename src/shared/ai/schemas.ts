@@ -35,6 +35,7 @@ import type {
   SleepQuality,
 } from '../../types';
 import { DIET_ICON_CATEGORIES } from '../../data/dietIcons';
+import { normalizeDateRange, parseDateRangePhrase } from './dateRangePhraseLexicon';
 import { parseRecurringPhrase } from './recurringPhraseLexicon';
 
 export const AI_ASSISTANT_PARSE_SCHEMA_NAME = 'life_manager_ai_assistant_parse';
@@ -127,6 +128,10 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
           recurringPhrase: {
             type: 'string',
             description: '周期说法原样填入本字段（如「每天」「隔天」「每隔一天」「每两周」「每周三」「工作日」「每个月」）；禁止自行换算频率或间隔，本地会精确换算',
+          },
+          dateRangePhrase: {
+            type: 'string',
+            description: '有限跨天区间原样填入本字段（如「11月12日到15日」「从明天起连续四天」「接下来三天」）；禁止自行换算起止日期，本地会精确换算。无限重复请填 recurringPhrase，不要填本字段',
           },
         },
       },
@@ -1415,7 +1420,10 @@ const normalizeMonthdayArray = (value: unknown): number[] | undefined => {
   return normalized.length > 0 ? normalized : undefined;
 };
 
-const normalizeTask = (value: unknown): AIAssistantTaskCandidate | null => {
+const normalizeTask = (
+  value: unknown,
+  options?: { activeDate?: string },
+): AIAssistantTaskCandidate | null => {
   if (!isPlainObject(value)) {
     return null;
   }
@@ -1437,6 +1445,16 @@ const normalizeTask = (value: unknown): AIAssistantTaskCandidate | null => {
   // 2026-11-10 G3 立项①：周期短语原样保留 + 本地词法换算（词表外保留短语、recurring 置空）。
   const recurringPhrase = normalizeOptionalString(value.recurringPhrase);
   const recurring = recurringPhrase ? parseRecurringPhrase(recurringPhrase) : undefined;
+  // 2026-11-11 R2：有限区间短语原样保留 + 本地词法换算。
+  // ① 草稿恢复 / 提案透传时对象已换算过，直接校验复用（不依赖锚点）；
+  // ② 语义互斥时周期优先：「11月12到15日每天」按周期处理，避免与既有 recurring 冲突。
+  const dateRangePhrase = normalizeOptionalString(value.dateRangePhrase);
+  const parsedFromPhrase = !recurring && dateRangePhrase && options?.activeDate
+    ? parseDateRangePhrase(dateRangePhrase, options.activeDate)
+    : null;
+  const dateRange = recurring
+    ? undefined
+    : normalizeDateRange(value.dateRange) ?? parsedFromPhrase ?? undefined;
 
   return {
     title,
@@ -1451,6 +1469,8 @@ const normalizeTask = (value: unknown): AIAssistantTaskCandidate | null => {
     ...(status ? { status } : {}),
     ...(recurringPhrase ? { recurringPhrase } : {}),
     ...(recurring ? { recurring } : {}),
+    ...(dateRangePhrase ? { dateRangePhrase } : {}),
+    ...(dateRange ? { dateRange } : {}),
     isDailyPlan: normalizeBoolean(value.isDailyPlan),
   };
 };
@@ -2139,7 +2159,7 @@ export const normalizeAIAssistantParsePayload = (
       : [],
     tasks: Array.isArray(value.tasks)
       ? value.tasks
-        .map((item) => normalizeTask(item))
+        .map((item) => normalizeTask(item, options))
         .filter((item): item is AIAssistantTaskCandidate => Boolean(item))
       : [],
     taskUpdates: Array.isArray(value.taskUpdates)

@@ -1318,3 +1318,60 @@ describe('2026-11-10 说法覆盖面 G1/G3：花费问法、月口径与课表�
     expect(result?.answer).not.toContain('上午共');
   });
 });
+
+// 2026-11-11 R7：「我最近一次记录比较多的日期是什么」过去落到 freeform 对话，
+// 得到「我看不到你的本地记录数据」；现在由确定性按日聚合直答。
+describe('R7 记录密度查询：按日期聚合直答', () => {
+  it('「我最近一次记录比较多的日期是什么」给出真实日期与条数', () => {
+    const result = resolveAIAssistantQuery({
+      text: '我最近一次记录比较多的日期是什么',
+      snapshot: createSnapshot(),
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('records');
+    expect(result?.date).toBe(ACTIVE_DATE);
+    expect(result?.answer).toContain('2026-05-24');
+    // 关键回归：不得再出现「看不到本地记录」类拒答。
+    expect(result?.answer).not.toContain('看不到');
+  });
+
+  it('「最近哪一天记录得最多」按同口径作答', () => {
+    const result = resolveAIAssistantQuery({
+      text: '最近哪一天记录得最多',
+      snapshot: createSnapshot(),
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('records');
+    expect(result?.date).toBe(ACTIVE_DATE);
+  });
+
+  it('窗口内没有记录时如实说明为空，不编造日期', () => {
+    const result = resolveAIAssistantQuery({
+      text: '最近哪天记录得最多',
+      snapshot: createSnapshot({
+        dietRecords: [],
+        waterRecords: [],
+        sleepRecords: [],
+        habitRecords: [],
+        focusLogs: [],
+        journals: {},
+      }),
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('records');
+    expect(result?.answer).toContain('没有找到任何本地记录');
+  });
+
+  it('负向：录入陈述与建议问法不被密度分支抢走', () => {
+    for (const text of ['我记录一下今天的午餐', '最近记录太多了，怎么精简']) {
+      expect(resolveAIAssistantQuery({
+        text,
+        snapshot: createSnapshot(),
+        activeDate: ACTIVE_DATE,
+      })).toBeNull();
+    }
+  });
+});

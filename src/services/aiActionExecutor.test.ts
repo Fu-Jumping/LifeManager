@@ -1085,6 +1085,39 @@ describe('aiActionExecutor', () => {
     );
   });
 
+  // 2026-11-11 R2：dateMode:'range' 的起止日期必须还原成候选 dateRange，
+  // 否则执行层会把多天任务写成单日任务。
+  it('passes finite date range args through task.create into the candidate', async () => {
+    const { executor, aiAssistantCommands } = createHarness();
+
+    await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'task.create',
+        title: '新建跨天任务',
+        summary: '新建任务「去杭州出差」',
+        arguments: {
+          title: '去杭州出差',
+          dateMode: 'range',
+          startDate: '2026-11-12',
+          endDate: '2026-11-15',
+          dateRangePhrase: '11月12日到15日',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(aiAssistantCommands.confirmTaskCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '去杭州出差',
+        dateRange: { startDate: '2026-11-12', endDate: '2026-11-15', days: 4 },
+      }),
+      expect.anything(),
+    );
+  });
+
   it('soft-deletes a task via task.softDelete and restores the snapshot on undo', async () => {
     const { executor, taskCommands } = createHarness();
 

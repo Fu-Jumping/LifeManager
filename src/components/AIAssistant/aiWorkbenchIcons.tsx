@@ -19,8 +19,11 @@ const base = (size: number, strokeWidth: number, style?: CSSProperties) => ({
   fill: 'none' as const,
   stroke: 'currentColor',
   strokeWidth,
-  strokeLineCap: 'round' as const,
-  strokeLineJoin: 'round' as const,
+  // 注意：React 的 SVG 属性名是 strokeLinecap / strokeLinejoin（小写 c/j）。
+  // 写成 strokeLineCap / strokeLineJoin 会触发「Invalid DOM property」并被丢弃，
+  // 圆线帽/圆角接合实际不生效，图标观感与设计稿不一致。
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
   'aria-hidden': true,
   style,
 });

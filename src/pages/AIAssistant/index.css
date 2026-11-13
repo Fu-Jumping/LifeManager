@@ -374,31 +374,6 @@
   margin: 0 auto;
 }
 
-/* 回到底部悬浮按钮（远离底部时出现） */
-
-.aiwb-jump {
-  position: absolute;
-  bottom: 150px;
-  left: 50%;
-  z-index: 6;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border: 1px solid var(--awb-border-strong);
-  border-radius: var(--awb-radius-pill);
-  background: var(--awb-surface);
-  box-shadow: 0 4px 14px 0 #3a4e361f;
-  color: #5f745c;
-  cursor: pointer;
-}
-
-.aiwb-jump:hover {
-  border-color: #cfe3c9;
-  color: var(--awb-primary);
-}
-
 /* ---------- 规格 AREA-05：用户消息（右对齐胶囊气泡） ---------- */
 
 .aiwb-msg--user {
@@ -1335,7 +1310,6 @@ button.aiwb-trace__steprow:focus-visible {
 
 .aiwb-composer-zone {
   flex-shrink: 0;
-  border-top: 1px solid var(--awb-divider);
   background: var(--awb-surface);
   padding: 18px 28px 20px;
 }
@@ -1958,7 +1932,6 @@ button.aiwb-trace__steprow:focus-visible {
 }
 
 .aiwb-composer-zone--startup {
-  border-top: 0;
   width: 100%;
   padding: 0;
 }

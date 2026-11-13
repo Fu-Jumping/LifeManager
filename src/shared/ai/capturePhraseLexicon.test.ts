@@ -81,6 +81,56 @@ describe('capturePhraseLexicon', () => {
     expect(result.tasks[0].recurringPhrase).toBe('每隔一天');
     expect(result.tasks[0].recurring).toEqual({ frequency: 'daily', interval: 2 });
   });
+
+  // 2026-11-11 R2：有限区间短语兜底——模型漏填 dateRangePhrase 时从原文确定性挂载。
+  it('区间短语就近挂载并把 planDate 锚定到开始日', () => {
+    const tasks = [{ title: '去杭州出差', planDate: undefined }];
+    const result = applyCapturePhraseFallback(
+      tasks,
+      [],
+      '11月12日到15日去杭州出差',
+      { anchorDate: '2026-11-11' },
+    );
+
+    expect(result.tasks[0].dateRangePhrase).toBe('11月12日到15日');
+    expect(result.tasks[0].dateRange).toEqual({
+      startDate: '2026-11-12',
+      endDate: '2026-11-15',
+      days: 4,
+    });
+    expect(result.tasks[0].planDate).toBe('2026-11-12');
+  });
+
+  it('缺锚点时不挂区间（向后兼容：无锚点无法换算）', () => {
+    const tasks = [{ title: '去杭州出差', planDate: undefined }];
+    const result = applyCapturePhraseFallback(tasks, [], '11月12日到15日去杭州出差');
+    expect(result.tasks[0].dateRange).toBeUndefined();
+    expect(result.tasks[0].dateRangePhrase).toBeUndefined();
+  });
+
+  it('周期语义优先：已被周期占用的候选不再挂区间', () => {
+    const tasks = [{ title: '跑步', planDate: undefined }];
+    const result = applyCapturePhraseFallback(
+      tasks,
+      [],
+      '每周一到周五跑步',
+      { anchorDate: '2026-11-11' },
+    );
+
+    expect(result.tasks[0].recurringPhrase).toBe('每周一到周五');
+    expect(result.tasks[0].dateRange).toBeUndefined();
+  });
+
+  it('候选自带冲突 planDate 时视为另一件事，不误挂区间', () => {
+    const tasks = [{ title: '写周报', planDate: '2026-11-11' }];
+    const result = applyCapturePhraseFallback(
+      tasks,
+      [],
+      '今天写周报',
+      { anchorDate: '2026-11-11' },
+    );
+    expect(result.tasks[0].dateRange).toBeUndefined();
+  });
 });
 
 // 2.1.34 观察处理③：空日记草稿噪音守卫。空文本 + 显式 showInLibrary:false 且

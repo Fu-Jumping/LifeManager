@@ -97,6 +97,7 @@ import {
   inferTaskSceneFromText,
   normalizeAIAssistantTaskScene,
 } from '../shared/taskDefaults';
+import { normalizeDateRange } from '../shared/ai/dateRangePhraseLexicon';
 
 export interface AppendJournalDraftInput {
   date: string;
@@ -648,10 +649,20 @@ export const createAIAssistantCommands = (
         : undefined;
       const isIsoPlanDate = typeof candidatePlanDate === 'string'
         && /^\d{4}-\d{2}-\d{2}$/.test(candidatePlanDate);
-      const planDate = isIsoPlanDate ? candidatePlanDate : options.defaultPlanDate;
-      const planDateWarning = candidatePlanDate && !isIsoPlanDate
-        ? `未能解析日期「${candidatePlanDate}」，已改用${planDate ?? '（空）'}；请补充具体日期（YYYY-MM-DD）`
-        : undefined;
+
+      // 2026-11-11 R2：有限区间候选（「11月12日到15日」「连续四天」）优先落
+      // dateMode:'range'——起止日期由本地词法换算，planDate 锚定开始日。
+      // 纵深防御：直接调用本命令时可跳过 schema 归一化，这里再校验一次。
+      const dateRange = candidate.recurring ? undefined : normalizeDateRange(candidate.dateRange) ?? undefined;
+      // 区间候选自带确定起止日，模糊 planDate 不再触发回退警告。
+      const planDate = dateRange
+        ? dateRange.startDate
+        : isIsoPlanDate ? candidatePlanDate : options.defaultPlanDate;
+      const planDateWarning = isIsoPlanDate || dateRange
+        ? undefined
+        : candidatePlanDate
+          ? `未能解析日期「${candidatePlanDate}」，已改用${planDate ?? '（空）'}；请补充具体日期（YYYY-MM-DD）`
+          : undefined;
 
       // 2026-11-10 G3 立项①：周期候选落库 dateMode/recurringRule/startDate
       //（结构化规则由本地词法 parseRecurringPhrase 换算，startDate 用已解析 planDate 锚定）。
@@ -671,13 +682,19 @@ export const createAIAssistantCommands = (
           scene: resolveTaskSceneForWrite(candidate),
           quadrant: candidate.quadrant ?? getFallbackTaskQuadrant(),
           planDate,
-          ...(recurringRule
+          ...(dateRange
             ? {
-              dateMode: 'recurring' as const,
-              recurringRule,
-              startDate: planDate,
+              dateMode: 'range' as const,
+              startDate: dateRange.startDate,
+              endDate: dateRange.endDate,
             }
-            : {}),
+            : recurringRule
+              ? {
+                dateMode: 'recurring' as const,
+                recurringRule,
+                startDate: planDate,
+              }
+              : {}),
           isDailyPlan: candidate.isDailyPlan,
           estimatedTime: candidate.estimatedMinutes,
           ...(candidate.startTime?.trim() ? { startTime: candidate.startTime.trim() } : {}),

@@ -227,6 +227,136 @@ describe('ai assistant commands', () => {
     expect(payload.recurringRule).toBeUndefined();
   });
 
+  // 2026-11-11 R2：有限区间候选落库 dateMode:'range' + 起止日期，
+  // planDate 锚定开始日，且不产生周期字段。
+  it('persists finite date range candidates as dateMode range', async () => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => 'ai-task-range-1',
+    });
+
+    await commands.confirmTaskCandidate(
+      {
+        title: '去杭州出差',
+        isDailyPlan: false,
+        dateRangePhrase: '11月12日到15日',
+        dateRange: { startDate: '2026-11-12', endDate: '2026-11-15', days: 4 },
+      },
+      {
+        defaultPlanDate: '2026-11-11',
+        nowIso: '2026-11-11T10:00:00.000Z',
+      },
+    );
+
+    expect(saveTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '去杭州出差',
+        dateMode: 'range',
+        startDate: '2026-11-12',
+        endDate: '2026-11-15',
+        planDate: '2026-11-12',
+      }),
+      '2026-11-11T10:00:00.000Z',
+    );
+    const payload = saveTask.mock.calls[0][0];
+    expect(payload.recurringRule).toBeUndefined();
+  });
+
+  it('drops an unusable range object and falls back to the single-day path (纵深防御)', async () => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => 'ai-task-range-2',
+    });
+
+    await commands.confirmTaskCandidate(
+      {
+        title: '去杭州出差',
+        isDailyPlan: false,
+        // 端点倒置：直调命令绕过 schema 归一化时也必须被拒绝。
+        dateRange: { startDate: '2026-11-15', endDate: '2026-11-12', days: 4 },
+      },
+      { defaultPlanDate: '2026-11-11', nowIso: '2026-11-11T10:00:00.000Z' },
+    );
+
+    const payload = saveTask.mock.calls[0][0];
+    expect(payload.dateMode).toBeUndefined();
+    expect(payload.startDate).toBeUndefined();
+    expect(payload.endDate).toBeUndefined();
+    expect(payload.planDate).toBe('2026-11-11');
+  });
+
+  it('does not warn about an unparsed planDate when the range supplies the start day', async () => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => 'ai-task-range-3',
+    });
+
+    const result = await commands.confirmTaskCandidate(
+      {
+        title: '去杭州出差',
+        isDailyPlan: false,
+        // 模型把区间短语误写进 planDate 时，区间本身已给出确定起点，不应回退告警。
+        planDate: '11月12日到15日',
+        dateRange: { startDate: '2026-11-12', endDate: '2026-11-15', days: 4 },
+      },
+      { defaultPlanDate: '2026-11-11', nowIso: '2026-11-11T10:00:00.000Z' },
+    );
+
+    expect(result.planDateWarning).toBeUndefined();
+    expect(saveTask.mock.calls[0][0].planDate).toBe('2026-11-12');
+  });
+
   // 2026-11-10 G3 立项②：数量文本折入 name（不重复折叠）。
   it('folds quantityText into the diet record name once', async () => {
     const saveDietRecord = vi.fn(async (record) => ({ record }));

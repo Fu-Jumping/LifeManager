@@ -10,6 +10,7 @@ import {
 import { parseDateKey, resolveRelativeOffsetDate } from '../shared/ai/datePhraseLexicon';
 import { summarizeSleepTrend } from './wellnessTrends';
 import { getTaskDateRangeViews } from './recurringTaskRangeSummary';
+import { describeRecordDensity, summarizeRecordDensity } from './recordDensity';
 import { QUERY_EXCLUSION_ADVICE_OR_RECALL_PATTERN } from './aiChat/intentVocabulary';
 
 export interface AIAssistantQueryInput {
@@ -33,7 +34,7 @@ export interface AIAssistantQueryInput {
 }
 
 export interface AIAssistantQueryResult {
-  topic: 'tasks' | 'sleep' | 'diet' | 'water' | 'spend' | 'focus' | 'course' | 'habit' | 'day';
+  topic: 'tasks' | 'sleep' | 'diet' | 'water' | 'spend' | 'focus' | 'course' | 'habit' | 'day' | 'records';
   date: string;
   answer: string;
 }
@@ -834,6 +835,15 @@ const MONTH_SLEEP_TOPIC_PATTERN = /睡眠|睡得|睡了/u;
 // ADVICE_OR_RECALL 排除表内，本分支先于排除规则处理。
 const OVERDUE_TASK_PATTERN = /(?:逾期|超期|过期|拖着|拖了)[^，。；？?！!]{0,12}(?:任务|作业|待办|事项)|(?:任务|作业|待办|事项)[^，。；？?！!]{0,12}(?:逾期|超期|过期|拖着|拖了)/u;
 const OVERDUE_ADVICE_GUARD_PATTERN = /怎么办|如何|建议|怎么安排/u;
+// 记录密度（R7）：「最近哪一天记录得最多」「我最近一次记录比较多的日期是什么」。
+// 三种问法：①哪(一)天…记录…多 ②记录…最多/比较多…+哪/日期/天 ③记录…多…+日期。
+// 位置必须早于 ADVICE_OR_RECALL_PATTERN（「最近」在排除词表内）。
+const RECORD_DENSITY_PATTERN = new RegExp(
+  '哪(?:一)?[天日][^，。；？?！!]{0,10}(?:记录|记)[^，。；？?！!]{0,6}(?:多|密集)'
+  + '|(?:记录|记)[^，。；？?！!]{0,10}(?:最多|比较多|最密集|更密集)[^，。；？?！!]{0,8}(?:哪|日期|天)'
+  + '|(?:记录|记)[^，。；？?！!]{0,6}(?:得)?(?:多|密集)[^，。；？?！!]{0,6}(?:日期|哪天|哪一天|哪日)',
+  'u',
+);
 
 export const resolveAIAssistantQuery = (
   input: AIAssistantQueryInput,
@@ -868,8 +878,10 @@ export const resolveAIAssistantQuery = (
   }
   // 什么时候/几天 支撑习惯打卡回看问句（「上次打卡是什么时候」「这周打卡了几天」）；
   // 周几/干了什么/吃了啥 支撑课名周几（Q18）、当日回顾（Q19）与锚定饮食（MT03）。
+  // 哪天/哪日/最多 支撑记录密度问句（R7：「记录比较多的日期是什么」不带「?」也不含
+  // 「有什么/多少」这类标准疑问词，不补词会在入口被拦下、退回 freeform 对话）。
   // 该门槛对所有分支生效，录入句式不含问句语气词仍会在入口被拦下。
-  const isQuestionish = /[?？]|多少|哪些|有什么|什么任务|怎么样|情况|多久|多长|睡得|睡眠质量|什么时候|几天|周几|星期几|礼拜几|干了什么|做了什么|干了啥|做了啥|吃了啥|多大|有课|没课|满不满/u.test(text);
+  const isQuestionish = /[?？]|多少|哪些|有什么|什么任务|怎么样|情况|多久|多长|睡得|睡眠质量|什么时候|几天|周几|星期几|礼拜几|干了什么|做了什么|干了啥|做了啥|吃了啥|多大|有课|没课|满不满|哪一天|哪天|哪日|最多|比较多/u.test(text);
 
   if (!isQuestionish) {
     return null;
@@ -971,6 +983,18 @@ export const resolveAIAssistantQuery = (
       topic: 'sleep',
       date: monthRange.start,
       answer: resolveMonthSleepQuery(snapshot, monthRange),
+    };
+  }
+
+  // 记录密度（R7）：「我最近一次记录比较多的日期是什么」「哪天记录得最多」。
+  // 「最近」在排除词表里，必须置于排除规则之前做确定性按日聚合直答；
+  // 此前该问法落到 freeform 对话，得到「我看不到本地记录数据」的错误回答。
+  if (RECORD_DENSITY_PATTERN.test(text)) {
+    const density = summarizeRecordDensity(snapshot, { activeDate });
+    return {
+      topic: 'records',
+      date: density.topDays[0]?.date ?? activeDate,
+      answer: describeRecordDensity(density),
     };
   }
 

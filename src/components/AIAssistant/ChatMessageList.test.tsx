@@ -406,10 +406,10 @@ describe('ChatMessageList 渲染性能（流式#6 memo 治理）', () => {
       />,
     );
     expect(screen.getByText('部分正文')).toBeInTheDocument();
-    // status:'streaming' 元信息分支激活（data-status 标记 + 生成中文案）。
+    // 生成中状态不在页脚重复显示，过程反馈统一由消息内工作过程时间线承载。
     const statusNode = document.querySelector('[data-status="streaming"]');
     expect(statusNode).not.toBeNull();
-    expect(statusNode?.textContent).toContain('生成中');
+    expect(statusNode?.textContent).not.toContain('生成中');
   });
 });
 
@@ -449,13 +449,15 @@ describe('ChatMessageList', () => {
     fireEvent.click(screen.getByRole('button', { name: '展开查看内容' }));
     fireEvent.click(screen.getByRole('button', { name: '展开调用工具' }));
     expect(screen.getByRole('button', { name: '查看依据 统计页导出' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '查看工具调用 web.search' })).toBeInTheDocument();
+    // 工具调用细节只在上方工作过程里静态展示，不再跳右栏工具页签。
+    expect(screen.getByText('web.search')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /查看工具调用/u })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '查看依据 统计页导出' }));
-    fireEvent.click(screen.getByRole('button', { name: '查看工具调用 web.search' }));
 
     expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({ tab: 'evidence' }));
-    expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({ tab: 'tools' }));
+    // 防回加：右栏 tools 页签已移除，任何入口都不应再跳到该页签。
+    expect(onInspect).not.toHaveBeenCalledWith(expect.objectContaining({ tab: 'tools' }));
 
     // 流程内运营卡不受影响。
     expect(screen.getByText('已阻止删除')).toBeInTheDocument();
@@ -617,18 +619,18 @@ describe('ChatMessageList 澄清静态化（状态表命中渲染静态卡，doc
 });
 
 describe('ChatMessageList agent working-process affordances', () => {
-  it('renders a live pending indicator while the turn is busy', () => {
+  it('keeps working-process feedback only in the message trace while busy', () => {
     render(
       <ChatMessageList
         {...baseProps}
         messages={[message]}
         onInspect={vi.fn()}
-        busy
       />,
     );
 
-    expect(screen.getByTestId('ai-chat-pending')).toBeInTheDocument();
-    expect(screen.getByText('正在理解你的请求…')).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-chat-pending')).toBeNull();
+    expect(screen.queryByText('正在理解你的请求…')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '收起工作过程' })).toBeInTheDocument();
   });
 
   it('derives a collapsible working-process trace with process content only', () => {
@@ -839,19 +841,17 @@ describe('ChatMessageList agent working-process affordances', () => {
     expect(onEditUserMessage).toHaveBeenCalledWith('帮我整理任务');
   });
 
-  it('cycles tool-aware pending phases when provided', () => {
+  it('does not render a second status row with rotating phase text', () => {
     render(
       <ChatMessageList
         {...baseProps}
         messages={[message]}
         onInspect={vi.fn()}
-        busy
-        pendingPhases={['正在理解你的请求…', '正在联网检索…']}
       />,
     );
 
-    expect(screen.getByTestId('ai-chat-pending')).toBeInTheDocument();
-    expect(screen.getByText('正在理解你的请求…')).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-chat-pending')).toBeNull();
+    expect(screen.queryByText('正在理解你的请求…')).not.toBeInTheDocument();
     expect(screen.queryByText('正在检索本地记录…')).not.toBeInTheDocument();
   });
 });

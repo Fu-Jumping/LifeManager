@@ -175,6 +175,45 @@ describe('useAIChatController', () => {
     expect(result.current.inspectorSelection).toEqual({ tab: 'candidates' });
   });
 
+  it('selectTab clears stale locator fields when switching inspector tabs', () => {
+    const { result } = renderHook(() => useAIChatController({
+      runtimeSettings,
+      toolState: {
+        localRecords: true,
+        webSearch: false,
+        knowledgeBase: false,
+        mcp: false,
+      },
+    }));
+
+    act(() => result.current.openInspector({
+      tab: 'actions',
+      proposalId: 'proposal-1',
+      citationId: 'citation-1',
+    }));
+    act(() => result.current.selectTab('candidates'));
+
+    expect(result.current.inspectorSelection).toEqual({ tab: 'candidates' });
+    expect(result.current.inspectorOpen).toBe(true);
+  });
+
+  it('hydrate can clear composer text when switching sessions', () => {
+    const { result } = renderHook(() => useAIChatController({
+      runtimeSettings,
+      toolState: {
+        localRecords: true,
+        webSearch: false,
+        knowledgeBase: false,
+        mcp: false,
+      },
+    }));
+
+    act(() => result.current.setComposerText('上一会话的草稿'));
+    act(() => result.current.hydrate({ composerText: '' }));
+
+    expect(result.current.composerText).toBe('');
+  });
+
   it('routes commands through callbacks', async () => {
     const callbacks = {
       onSendMessage: vi.fn(async () => ({

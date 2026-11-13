@@ -127,6 +127,51 @@ describe('taskDateResolution user-text anchor cross validation (R35)', () => {
     expect(resolved.tasks[0]?.planDate).toBe('2026-10-16');
   });
 
+  // 2026-11-11 R2：「明天起连续四天」的区间起点是明天，不是今天——归一化阶段
+  // 只有 activeDate 可当锚点，校准 planDate 后必须在此重算 dateRange。
+  it('recalibrates a finite date range against the resolved planDate (R2)', () => {
+    const payload = createPayload([
+      {
+        title: '赶毕设',
+        planDate: '明天',
+        dateRangePhrase: '连续四天',
+        dateRange: { startDate: '2026-11-11', endDate: '2026-11-14', days: 4 },
+        isDailyPlan: false,
+      },
+    ]);
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(payload, '2026-11-11');
+
+    expect(resolved.tasks[0]?.planDate).toBe('2026-11-12');
+    expect(resolved.tasks[0]?.dateRange).toEqual({
+      startDate: '2026-11-12',
+      endDate: '2026-11-15',
+      days: 4,
+    });
+  });
+
+  it('keeps an explicit range phrase stable when the start day is already resolved (R2)', () => {
+    const payload = createPayload([
+      {
+        title: '去杭州出差',
+        dateRangePhrase: '11月12日到15日',
+        dateRange: { startDate: '2026-11-12', endDate: '2026-11-15', days: 4 },
+        isDailyPlan: false,
+      },
+    ]);
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(payload, '2026-11-11', {
+      userText: '11月12日到15日去杭州出差',
+    });
+
+    expect(resolved.tasks[0]?.planDate).toBe('2026-11-12');
+    expect(resolved.tasks[0]?.dateRange).toEqual({
+      startDate: '2026-11-12',
+      endDate: '2026-11-15',
+      days: 4,
+    });
+  });
+
   it('resolves task update candidates against the raw user text anchor', () => {
     const payload = createPayload([]);
     payload.taskUpdates = [

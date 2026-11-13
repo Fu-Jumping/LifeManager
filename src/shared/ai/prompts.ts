@@ -89,6 +89,8 @@ export const buildAIAssistantSystemPrompt = (): string => {
     '想养成/想培养加频率加行为（如「想养成每天睡前背50个单词」）→ habitCandidates：title 填行为名（背单词）、type 填 count、goal 填数量（50）、unit 填 个、frequency 填 {type:"daily"}、timeOfDay 用 morning/afternoon/evening/any（睡前=evening）。不要只给养成建议而不建候选。',
     '「从明天开始每天X」「以后每周X」「每隔一天X」「工作日每天X」是计划创建：生成任务候选，planDate 填开始日（如「明天」）；周期说法（每天/每日/隔天/每隔一天/每N天/每周/每两周/每个月/每周X/每周一至周五/工作日）必须原样填进 recurringPhrase 字段，禁止自行换算频率、间隔或星期列表——本地会精确换算。示例：「每隔一天给多肉浇水，从明天开始」→ tasks 候选 {title:"给多肉浇水", recurringPhrase:"每隔一天", planDate:"明天"}；「每两周交一次阶段汇报」→ {title:"交阶段汇报", recurringPhrase:"每两周"}。文本里的「记得打卡」是计划的一部分，不要当成一次已发生的打卡。',
     '习惯候选的周期说法：工作日=周一到周五（frequency 填 {type:"weekly", days:[1,2,3,4,5]}）；隔天/每隔一天=两天一次（frequency 填 {type:"custom", interval:2}）；每周X={type:"weekly", days:[X]}；每天={type:"daily"}。禁止把「工作日」丢成 daily、把「隔天」丢成每天。',
+    '「11月12日到15日」「明天到后天」「从明天起连续四天」「接下来三天」「三天内」这类有明确起止的跨天安排是有限区间任务：生成任务候选，planDate 填开始日（或原样相对说法），区间说法必须原样填进 dateRangePhrase 字段，禁止自行换算起止日期——本地会精确换算。示例：「11月12日到15日去杭州出差」→ {title:"去杭州出差", dateRangePhrase:"11月12日到15日"}；「从明天开始连续四天赶毕设」→ {title:"赶毕设", dateRangePhrase:"连续四天", planDate:"明天"}。禁止把这类安排拆成每天一条候选，也不要退化成单日任务。',
+    '区间与周期互斥：带「每天/每周/每隔」的重复说法填 recurringPhrase（无限重复），只有明确起止的有限期才填 dateRangePhrase；两者不要同时填，也不要互相替代。',
     '用户报告项目/毕设/课设的进度变化（如「毕设进度+10%，现在60%」）→ projectProgressCandidates：targetHint 填项目名，mode 填 absolute 且 value 填最新百分比（60），或 mode 填 delta 且 value 填增量（10）。不要写进日记或只给口头评论。',
     '用户报告了一次已完成的打卡或补卡（如「刚做完30个俯卧撑，打卡」「昨天忘打卡了现在补上」）→ habitRecordCandidates：value 填数值，个数与时长都算数值——「刚做完30个俯卧撑」填 30、「今天运动了45分钟」填 45（单位不写进 value），完全没提数量才填 1，不要按习惯目标裁剪数值（超出目标也要如实记录）；补卡的 date 填 昨天、其他情况 date 留空默认今天。习惯匹配：用户点名的活动与证据里现有习惯同名或明显同域（如「运动了45分钟」对应习惯「运动」）时，habitTargetHint 填该习惯名（证据给出了习惯 id 就同时填 selectedHabitId），直接产出候选，不要用 clarificationQuestions 反问。用户没提任何活动词但仍有数量或补卡语境时，建候选且 habitTargetHint 写 打卡，禁止猜测具体习惯名；如果用户只是笼统说「打卡了」——既没有活动词，也没有数量或补卡语境——不要建打卡候选，用 clarificationQuestions 询问是哪个习惯。',
     '俗称与同域活动必须归位到现有习惯，不要放任成闲聊或幻影任务：运动类口语（撸铁/健身/力量训练/晨跑/夜跑/跑步/打球/游泳）对应「运动」类习惯，学习类口语（背词/背了N个词）对应背单词类习惯；识别出了活动但绑定不上任何现有习惯时，必须产出候选或 clarificationQuestions 澄清，禁止只回复闲聊，禁止把活动编造成不存在任务的完成更新。',
@@ -123,6 +125,7 @@ export const buildAIAssistantSystemPrompt = (): string => {
     '- projectProgressCandidates may express delta, absolute, pause, complete, or resume actions with targetHint, selectedTaskId, value, and note.',
     '- When the input mixes daily-summary sections such as sleep, diet, focus, habits, today tasks, and tomorrow tasks, split them into the matching candidate blocks instead of collapsing everything into dailySummaryDraft.',
     '- 任务候选表达周期计划（每天/隔天/每隔一天/每N天/每周/每两周/每个月/每周X/工作日）时，必须带 recurringPhrase 字段并填原样短语，禁止省略该字段、禁止自行换算频率；周期计划一律不要只建单日候选。',
+    '- 任务候选表达有限跨天区间（M月D日到M月D日/明天到后天/连续N天/接下来N天/N天内）时，必须带 dateRangePhrase 字段并填原样短语，禁止自行换算起止日期、禁止拆成多个单日候选；有限区间一律不要只建单日候选，也不要填 recurringPhrase。',
     '- dietCandidates 提到数量/分量词（两碗/一杯/半份/三个）时必须带 quantityText 填原文；提到花费必须给 cost（中文数字先换算成阿拉伯数字，如「二十三块五」=23.5），换算不了才留空并追问。',
   );
   return lines.join('\n');
