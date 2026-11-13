@@ -78,6 +78,10 @@ export interface RecordDensityOptions {
   lookbackDays?: number;
   /** 返回前 N 天，默认 5。 */
   topN?: number;
+  /** 显式窗口（2026-11-12 D10 锚点收窄）：提供时覆盖 lookbackDays 推导。 */
+  window?: { from: string; to: string };
+  /** 只聚合指定来源（2026-11-12 D10 日记专项问法）；缺省全部六源。 */
+  sources?: readonly RecordDensitySource[];
 }
 
 export const DEFAULT_RECORD_DENSITY_LOOKBACK_DAYS = 90;
@@ -161,16 +165,20 @@ export const summarizeRecordDensity = (
     : new Date().toISOString().slice(0, 10);
   const lookbackDays = Math.max(1, options.lookbackDays ?? DEFAULT_RECORD_DENSITY_LOOKBACK_DAYS);
   const topN = Math.max(1, options.topN ?? 5);
-  const from = addDays(activeDate, -(lookbackDays - 1)) ?? activeDate;
-  const to = activeDate;
+  const from = options.window?.from ?? (addDays(activeDate, -(lookbackDays - 1)) ?? activeDate);
+  const to = options.window?.to ?? activeDate;
+
+  const selectedSources = options.sources && options.sources.length > 0
+    ? SOURCE_ORDER.filter((source) => options.sources!.includes(source))
+    : SOURCE_ORDER;
 
   const perSource: Record<RecordDensitySource, Map<string, number>> = {
-    journal: countJournals(snapshot, from, to),
-    sleep: countByDate(snapshot.sleepRecords, from, to),
-    diet: countByDate(snapshot.dietRecords, from, to),
-    water: countWater(snapshot, from, to),
-    habit: countByDate(snapshot.habitRecords, from, to),
-    focus: countByDate(snapshot.focusLogs, from, to),
+    journal: selectedSources.includes('journal') ? countJournals(snapshot, from, to) : new Map(),
+    sleep: selectedSources.includes('sleep') ? countByDate(snapshot.sleepRecords, from, to) : new Map(),
+    diet: selectedSources.includes('diet') ? countByDate(snapshot.dietRecords, from, to) : new Map(),
+    water: selectedSources.includes('water') ? countWater(snapshot, from, to) : new Map(),
+    habit: selectedSources.includes('habit') ? countByDate(snapshot.habitRecords, from, to) : new Map(),
+    focus: selectedSources.includes('focus') ? countByDate(snapshot.focusLogs, from, to) : new Map(),
   };
 
   const days = new Map<string, RecordDensityDay>();
@@ -232,8 +240,13 @@ const describeDaySources = (day: RecordDensityDay): string => SOURCE_ORDER
 /**
  * 摘要文案（确定性直答与 freeform 上下文共用，保证两条链路口径一致）。
  * 空态如实说明窗口内没有记录，并给出窗口长度。
+ * topicLabel（2026-11-12 D10）：日记专项问法用「日记」替换「记录」口径词。
  */
-export const describeRecordDensity = (result: RecordDensityResult): string => {
+export const describeRecordDensity = (
+  result: RecordDensityResult,
+  options: { topicLabel?: string } = {},
+): string => {
+  const topicLabel = options.topicLabel ?? '记录';
   const windowDays = Math.max(
     1,
     Math.round(
@@ -242,13 +255,13 @@ export const describeRecordDensity = (result: RecordDensityResult): string => {
   );
 
   if (result.topDays.length === 0) {
-    return `最近 ${windowDays} 天（${result.from} 至 ${result.to}）没有找到任何本地记录。`;
+    return `最近 ${windowDays} 天（${result.from} 至 ${result.to}）没有找到任何本地${topicLabel}。`;
   }
 
   const [first, ...rest] = result.topDays;
   const lines: string[] = [
-    `最近 ${windowDays} 天里有 ${result.daysWithRecords} 天留下记录，共 ${result.totalRecords} 条。`,
-    `记录最多的是 ${formatDateLabel(first.date)}（${first.date}）：${first.total} 条（${describeDaySources(first)}）。`,
+    `最近 ${windowDays} 天里有 ${result.daysWithRecords} 天留下${topicLabel}，共 ${result.totalRecords} 条。`,
+    `${topicLabel}最多的是 ${formatDateLabel(first.date)}（${first.date}）：${first.total} 条（${describeDaySources(first)}）。`,
   ];
 
   if (rest.length > 0) {

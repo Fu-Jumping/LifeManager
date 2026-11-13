@@ -1715,3 +1715,33 @@ describe('normalizeAIAssistantParsePayload habit record date defaulting', () => 
     expect(report.payload.habitRecordCandidates[0].date).toBe('2026-10-12');
   });
 });
+
+describe('2026-11-12 D9：越界日期收口', () => {
+  it('越界日期丢弃为 undefined（宁缺勿错，不再透传进候选）', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      sleepCandidate: { bedTime: '23:00', wakeTime: '07:00', date: '2026-02-30' },
+      tasks: [{ title: '写周报', planDate: '2026-13-05', isDailyPlan: false }],
+    });
+    expect(normalized.sleepCandidate?.date).toBeUndefined();
+    expect(normalized.tasks[0]?.planDate).toBeUndefined();
+  });
+
+  it('合法日期不受影响', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      sleepCandidate: { bedTime: '23:00', wakeTime: '07:00', date: '2026-02-28' },
+    });
+    expect(normalized.sleepCandidate?.date).toBe('2026-02-28');
+  });
+
+  it('归一化报告产出 invalid-date 问题码，但不误报相对时间词', () => {
+    const report = normalizeAIAssistantParsePayloadWithReport({
+      tasks: [
+        { title: '写周报', planDate: '2026-02-30', isDailyPlan: false },
+        { title: '交作业', planDate: '下周五', isDailyPlan: false },
+      ],
+    });
+    const invalidDates = report.issues.filter((issue) => issue.code === 'invalid-date');
+    expect(invalidDates).toHaveLength(1);
+    expect(invalidDates[0]?.message).toContain('2026-02-30');
+  });
+});

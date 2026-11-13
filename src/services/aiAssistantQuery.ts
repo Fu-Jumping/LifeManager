@@ -136,8 +136,9 @@ const resolveQueryDate = (
   if (/上周末/u.test(text)) {
     return addDays(getWeekMonday(activeDate), -7 + 5);
   }
-  // 裸「周X」（无上/下/这前缀）：自锚点日起最近一次该星期几（含当天），
-  // 与 taskDateResolution 的裸周X兜底同一语义。
+  // 裸「周X」（无上/下/这前缀）：向前解析到最近一次该星期几（含当天；周四问「周三」
+  // 答的是下周三）。这是既定策略（词表文件 datePhraseLexicon 508-516 有同款标注），
+  // 不是「最近过去一次」——注释曾误写为后者，2026-11-12 修正。
   const bareWeekday = text.match(new RegExp(`周${WEEKDAY_CHARS}`, 'u'));
   if (bareWeekday?.[1]) {
     const anchor = new Date(`${activeDate}T00:00:00.000Z`);
@@ -459,14 +460,21 @@ const resolveCourseWeekdayQuery = (
 };
 
 // 当日跨模块回顾（Q19）：日记/任务/饮食/睡眠/饮水/专注按节组装，全空如实。
+// journalOnly（D6）：问句明确点名「日记」时只组装日记节，避免答非所问。
 const resolveDayRecapQuery = (
   snapshot: AIAssistantQueryInput['snapshot'],
   date: string,
+  options: { journalOnly?: boolean } = {},
 ): string => {
   const sections: string[] = [];
-  const lifeLog = snapshot.journals[date]?.lifeLog.trim() ?? '';
+  const lifeLog = snapshot.journals[date]?.lifeLog?.trim() ?? '';
   if (lifeLog) {
     sections.push(`- 日记：${lifeLog.length > 60 ? `${lifeLog.slice(0, 60)}…` : lifeLog}`);
+  }
+  if (options.journalOnly) {
+    return lifeLog
+      ? `${date} 的日记：\n- 日记：${lifeLog.length > 200 ? `${lifeLog.slice(0, 200)}…` : lifeLog}`
+      : `${date} 没有留下日记。`;
   }
   const dayTasks = getTaskDateRangeViews(snapshot, { startDate: date, endDate: date });
   if (dayTasks.length > 0) {
@@ -827,7 +835,11 @@ const COURSE_WEEKDAY_QUERY_PATTERN = /^(?:我的|我)?(?<name>[一-龥A-Za-z0-9]
 // 必须先于排除规则（「上周」在 ADVICE_OR_RECALL_PATTERN 排除词表）。
 const SLEEP_EXTREME_PATTERN = /哪(?:天|一天|个晚上|晚)[^，。；？?！!]{0,6}睡(?:得)?最(?:久|长|多)/u;
 // 当日跨模块回顾（Q19）：「10月1日那天我干了什么」；明天/今天类问法仍走任务分支。
-const DAY_RECAP_PATTERN = /(?:\d{1,2}月\d{1,2}[日号]|\d{4}-\d{2}-\d{2}|昨天|前天)[^，。；？?！!]{0,8}(?:干|做)(?:了|过)(?:一?些)?(?:什么|啥)/u;
+// 动词表含 写|记（D6）：「昨天的日记写了什么」「前天记了啥」此前漏进 capture→freeform，
+// 只能拿到条数摘要答不上内容（「上周的日记写了什么」经 recall 反而能答，词面不对称）。
+const DAY_RECAP_PATTERN = /(?:\d{1,2}月\d{1,2}[日号]|\d{4}-\d{2}-\d{2}|昨天|前天)[^，。；？?！!]{0,8}(?:干|做|写|记)(?:了|过)(?:一?些)?(?:什么|啥)/u;
+// 今天类日记问法（D6）：「今天的日记写了什么」——非日记的今天问法仍走任务分支不劫持。
+const DAY_RECAP_JOURNAL_TODAY_PATTERN = /(?:今天|今日)[^，。；？?！!]{0,8}日记/u;
 // 月份锚定 + 睡眠（Q20）：「9月份我的睡眠怎么样」按月区间聚合，空/近空如实。
 const MONTH_SLEEP_TOPIC_PATTERN = /睡眠|睡得|睡了/u;
 // 逾期任务清单（包2 G5）：逾期/超期/过期/拖着/拖了 与任务类词共现；「拖了怎么办」
@@ -844,6 +856,32 @@ const RECORD_DENSITY_PATTERN = new RegExp(
   + '|(?:记录|记)[^，。；？?！!]{0,6}(?:得)?(?:多|密集)[^，。；？?！!]{0,6}(?:日期|哪天|哪一天|哪日)',
   'u',
 );
+// 日记专项密度问法（D10）：「日记哪天写得多」「哪天写日记最多」「日记写得最多的是哪天」
+// ——三态语序各自成式；此前「写」动词不在通用词表里，问法落到 recall（无区间）叠
+// 加证据标题不互认，答非所问。
+const JOURNAL_DENSITY_PATTERN = new RegExp(
+  '日记[^，。；？?！!]{0,10}哪(?:一)?[天日][^，。；？?！!]{0,10}写[^，。；？?！!]{0,6}(?:最多|比较多|最密集|多|密集)'
+  + '|哪(?:一)?[天日][^，。；？?！!]{0,10}写[^，。；？?！!]{0,6}日记[^，。；？?！!]{0,6}(?:最多|比较多|多)'
+  + '|日记[^，。；？?！!]{0,10}写[^，。；？?！!]{0,10}(?:哪(?:一)?[天日]|日期)',
+  'u',
+);
+
+// 「上个月/上月」自然月区间（D10 锚点收窄）：密度与日记密度问法支持月窗口。
+const resolvePastMonthRange = (text: string, activeDate: string): { start: string; end: string } | null => {
+  if (!/上(?:个)?月/u.test(text)) {
+    return null;
+  }
+  const year = Number(activeDate.slice(0, 4));
+  const month = Number(activeDate.slice(5, 7));
+  const prevMonth = month === 1 ? 12 : month - 1;
+  const prevYear = month === 1 ? year - 1 : year;
+  const padded = String(prevMonth).padStart(2, '0');
+  const lastDay = new Date(Date.UTC(prevYear, prevMonth, 0)).getUTCDate();
+  return {
+    start: `${prevYear}-${padded}-01`,
+    end: `${prevYear}-${padded}-${String(lastDay).padStart(2, '0')}`,
+  };
+};
 
 export const resolveAIAssistantQuery = (
   input: AIAssistantQueryInput,
@@ -880,8 +918,9 @@ export const resolveAIAssistantQuery = (
   // 周几/干了什么/吃了啥 支撑课名周几（Q18）、当日回顾（Q19）与锚定饮食（MT03）。
   // 哪天/哪日/最多 支撑记录密度问句（R7：「记录比较多的日期是什么」不带「?」也不含
   // 「有什么/多少」这类标准疑问词，不补词会在入口被拦下、退回 freeform 对话）。
+  // 写了什么/记了什么 支撑日记内容问法（D6）。
   // 该门槛对所有分支生效，录入句式不含问句语气词仍会在入口被拦下。
-  const isQuestionish = /[?？]|多少|哪些|有什么|什么任务|怎么样|情况|多久|多长|睡得|睡眠质量|什么时候|几天|周几|星期几|礼拜几|干了什么|做了什么|干了啥|做了啥|吃了啥|多大|有课|没课|满不满|哪一天|哪天|哪日|最多|比较多/u.test(text);
+  const isQuestionish = /[?？]|多少|哪些|有什么|什么任务|怎么样|情况|多久|多长|睡得|睡眠质量|什么时候|几天|周几|星期几|礼拜几|干了什么|做了什么|干了啥|做了啥|吃了啥|写了什么|写了啥|记了什么|记了啥|多大|有课|没课|满不满|哪一天|哪天|哪日|最多|比较多/u.test(text);
 
   if (!isQuestionish) {
     return null;
@@ -966,12 +1005,14 @@ export const resolveAIAssistantQuery = (
   }
 
   // 当日跨模块回顾（Q19）：「10月1日那天我干了什么」按日直答真实记录要点。
-  if (DAY_RECAP_PATTERN.test(text)) {
+  // D6：问句点名「日记」时只组装日记节（含「今天的日记写了什么」）。
+  if (DAY_RECAP_PATTERN.test(text) || DAY_RECAP_JOURNAL_TODAY_PATTERN.test(text)) {
     const date = resolveQueryDate(text, activeDate);
+    const journalOnly = /日记/u.test(text);
     return {
       topic: 'day',
       date,
-      answer: resolveDayRecapQuery(snapshot, date),
+      answer: resolveDayRecapQuery(snapshot, date, { journalOnly }),
     };
   }
 
@@ -989,12 +1030,26 @@ export const resolveAIAssistantQuery = (
   // 记录密度（R7）：「我最近一次记录比较多的日期是什么」「哪天记录得最多」。
   // 「最近」在排除词表里，必须置于排除规则之前做确定性按日聚合直答；
   // 此前该问法落到 freeform 对话，得到「我看不到本地记录数据」的错误回答。
-  if (RECORD_DENSITY_PATTERN.test(text)) {
-    const density = summarizeRecordDensity(snapshot, { activeDate });
+  // D10：日记专项问法只聚合日记源；问句带周/月锚点时窗口收窄到锚点区间，
+  // 不再静默忽略锚点按 90 天回答。
+  const isJournalDensityTopic = JOURNAL_DENSITY_PATTERN.test(text);
+  if (RECORD_DENSITY_PATTERN.test(text) || isJournalDensityTopic) {
+    const weekRange = resolveRecallDateRange(text, activeDate);
+    const pastMonthRange = resolvePastMonthRange(text, activeDate);
+    const densityWindow = weekRange
+      ? { from: weekRange.start, to: weekRange.end }
+      : pastMonthRange
+        ? { from: pastMonthRange.start, to: pastMonthRange.end }
+        : undefined;
+    const density = summarizeRecordDensity(snapshot, {
+      activeDate,
+      ...(densityWindow ? { window: densityWindow } : {}),
+      ...(isJournalDensityTopic ? { sources: ['journal'] as const } : {}),
+    });
     return {
       topic: 'records',
       date: density.topDays[0]?.date ?? activeDate,
-      answer: describeRecordDensity(density),
+      answer: describeRecordDensity(density, isJournalDensityTopic ? { topicLabel: '日记' } : undefined),
     };
   }
 

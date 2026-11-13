@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AIAssistantTaskUpdateCandidate } from '../types/ai';
 import type { Task } from '../types';
-const { upsertJournalEntryMock } = vi.hoisted(() => ({
+const { upsertJournalEntryMock, journalReadAllMock } = vi.hoisted(() => ({
   upsertJournalEntryMock: vi.fn(async () => ({ success: true, journals: {} })),
+  journalReadAllMock: vi.fn(async () => ({})),
 }));
 
 vi.mock('../commands/journals', async (importOriginal) => {
@@ -12,6 +13,12 @@ vi.mock('../commands/journals', async (importOriginal) => {
     upsertJournalEntry: upsertJournalEntryMock,
   };
 });
+
+vi.mock('../repositories/journalRepository', () => ({
+  journalRepository: {
+    readAll: journalReadAllMock,
+  },
+}));
 
 import {
   buildAIAssistantAutoActionPlan,
@@ -173,6 +180,14 @@ describe('aiAssistantAutoActions', () => {
   });
 
   it('restores daily summary visibility metadata when undoing an auto append', async () => {
+    // 2026-11-12 撤销保护：日记仍处于「追加后原样」状态时才允许回滚。
+    journalReadAllMock.mockResolvedValue({
+      '2026-05-07': {
+        date: '2026-05-07',
+        lifeLog: 'existing text\n\nauto appended',
+        showInLibrary: false,
+      },
+    });
     await undoAIAssistantAutoAction({
       id: 'undo-1',
       kind: 'daily-summary-append',
@@ -180,6 +195,7 @@ describe('aiAssistantAutoActions', () => {
       date: '2026-05-07',
       previousLifeLog: 'existing text',
       previousShowInLibrary: false,
+      appendText: 'auto appended',
       executedAt: '2026-05-07T08:00:00.000Z',
     });
 
@@ -188,5 +204,28 @@ describe('aiAssistantAutoActions', () => {
       lifeLog: 'existing text',
       showInLibrary: false,
     });
+  });
+
+  it('refuses to undo a daily summary append when the journal was edited afterwards', async () => {
+    journalReadAllMock.mockResolvedValue({
+      '2026-05-07': {
+        date: '2026-05-07',
+        lifeLog: 'existing text\n\nauto appended\n\n手工补充',
+        showInLibrary: false,
+      },
+    });
+    await expect(
+      undoAIAssistantAutoAction({
+        id: 'undo-2',
+        kind: 'daily-summary-append',
+        label: 'undo daily summary append',
+        date: '2026-05-07',
+        previousLifeLog: 'existing text',
+        previousShowInLibrary: false,
+        appendText: 'auto appended',
+        executedAt: '2026-05-07T08:00:00.000Z',
+      }),
+    ).rejects.toThrow('日记在追加后已有修改，撤销未执行');
+    expect(upsertJournalEntryMock).not.toHaveBeenCalled();
   });
 });

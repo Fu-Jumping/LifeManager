@@ -896,6 +896,95 @@ describe('aiActionExecutor', () => {
     expect(journals[AI_CHAT_FIXTURE_ACTIVE_DATE]?.lifeLog).toBe('旧记录');
   });
 
+  it('keeps the proposal pending when the journal append reports failure', async () => {
+    const { executor, journals, aiAssistantCommands } = createHarness();
+
+    // 2026-11-12 写入失败防线：命令层把 success:false 转成异常后，
+    // 提案不得被标成 executed，日志也不得写入。
+    aiAssistantCommands.appendDailySummaryDraft.mockRejectedValueOnce(
+      new Error('磁盘写入失败'),
+    );
+
+    await expect(
+      executor.executeAIActionProposal({
+        proposal: createProposal({
+          toolName: 'journal.appendDailySummary',
+          arguments: {
+            date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+            appendText: '追加内容',
+          },
+        }),
+        activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+        weekRange: WEEK_RANGE,
+        executor: 'auto',
+        nowIso: AI_CHAT_FIXTURE_NOW,
+      }),
+    ).rejects.toThrow('磁盘写入失败');
+
+    expect(journals[AI_CHAT_FIXTURE_ACTIVE_DATE]?.lifeLog ?? '').not.toContain('追加内容');
+  });
+
+  it('does not blind-undo a journal append when the entry was edited afterwards', async () => {
+    const { executor, journals, journalCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'journal.appendDailySummary',
+        arguments: {
+          date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+          appendText: '追加内容',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    // 追加之后用户手工补写了一段：整篇快照覆盖会把它冲掉，撤销必须拒绝。
+    journals[AI_CHAT_FIXTURE_ACTIVE_DATE] = {
+      ...journals[AI_CHAT_FIXTURE_ACTIVE_DATE]!,
+      lifeLog: '旧记录\n\n追加内容\n\n手工补充',
+    };
+
+    await expect(
+      executor.undoAIActionExecution(result.execution, {
+        nowIso: '2026-05-24T10:00:00.000Z',
+      }),
+    ).rejects.toThrow('日记在追加后已有修改，撤销未执行');
+    expect(journalCommands.upsertJournalEntry).not.toHaveBeenCalled();
+    expect(journals[AI_CHAT_FIXTURE_ACTIVE_DATE]?.lifeLog).toBe('旧记录\n\n追加内容\n\n手工补充');
+  });
+
+  it('undoes a journal append to an empty log when no journal existed before', async () => {
+    const { executor, journals, journalCommands } = createHarness();
+    const emptyDate = '2026-05-25';
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'journal.appendDailySummary',
+        arguments: {
+          date: emptyDate,
+          appendText: '追加内容',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    // 追加前该日期没有日记：撤销回写到空正文（沿用「清空正文」语义，不留旧内容）。
+    expect(journalCommands.upsertJournalEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ date: emptyDate, lifeLog: '' }),
+    );
+    expect(journals[emptyDate]?.lifeLog).toBe('');
+  });
+
   it('executes weeklyReview.append through AI assistant commands', async () => {
     const { executor, weeklyReviews, aiAssistantCommands } = createHarness();
 

@@ -983,6 +983,24 @@ describe('aiChatOrchestrator', () => {
     expect(result.assistantMessage.text).not.toContain('整理成候选项');
   });
 
+  it('keeps a visibility-only empty draft as a candidate card without escalating to freeform', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          dailySummaryDraft: { appendText: '', showInLibrary: false },
+        },
+      })),
+      freeformChat: vi.fn(),
+    });
+
+    const result = await runTurn(harness, '把今天那条日记隐藏');
+
+    expect(harness.freeformChat).not.toHaveBeenCalled();
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'candidate-set')).toBe(true);
+  });
+
   it('still shows the candidate card when only a real draft appendText is present', async () => {
     const harness = createHarness({
       parseInput: vi.fn(async () => ({

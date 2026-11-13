@@ -1500,7 +1500,7 @@ describe('context pack evidence expansion and sleep-quality hints', () => {
     expect(pack.evidence).toEqual(expect.arrayContaining([
       expect.objectContaining({
         id: 'journal:2026-10-12:lifeLog',
-        title: '2026-10-12 生活记录',
+        title: '2026-10-12 日记',
       }),
       expect.objectContaining({
         id: 'task:task-zh',

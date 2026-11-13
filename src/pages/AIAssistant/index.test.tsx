@@ -3090,7 +3090,9 @@ describe('AIAssistantPage', () => {
       ],
     });
 
-    expect(await screen.findByText('今日总结草稿（不展示到日记库）')).toBeInTheDocument();
+    expect(await screen.findByText('今日总结草稿')).toBeInTheDocument();
+    // 2026-11-12 可见性一致性：有内容草稿不再展示「（不展示到日记库）」标题承诺。
+    expect(screen.queryByText('今日总结草稿（不展示到日记库）')).toBeNull();
 
     await clickWithAct(screen.getByTestId('ai-diet-toggle-edit-0'));
     fireEvent.mouseDown(getSelectTrigger(screen.getByTestId('ai-diet-tags-0')));
@@ -3258,7 +3260,84 @@ describe('AIAssistantPage', () => {
     });
   });
 
-  it('preserves daily summary visibility metadata during candidate confirmation', async () => {
+  it('keeps a daily summary draft visible when the journal write fails', async () => {
+    // 2026-11-12 写入失败防线：命令层把 success:false 转成异常后，
+    // 页面必须展示失败反馈且草稿卡保留（不得移卡假成功）。
+    appendDailySummaryDraftMock.mockRejectedValueOnce(new Error('日记写入失败'));
+
+    await parseIntoWorkbench({
+      dailySummaryDraft: {
+        appendText: '下午开始搭 AI 助手页面。',
+      },
+    });
+
+    expect(await screen.findByText('今日总结草稿')).toBeInTheDocument();
+    await clickWithAct(screen.getByRole('button', { name: '写入今日总结' }));
+
+    expect(await screen.findByText('日记写入失败')).toBeInTheDocument();
+    expect(screen.getByText('今日总结草稿')).toBeInTheDocument();
+    expect(screen.getByText('下午开始搭 AI 助手页面。')).toBeInTheDocument();
+  });
+
+  it('shows a cross-day notice when confirming a draft parsed on an earlier day', async () => {
+    // 2026-11-12 跨日草稿提示：草稿候选没有日期字段，确认恒写入「今天」；
+    // 跨零点后确认昨轮草稿必须提示写入日期，避免「昨晚的内容写进今天」错位。
+    // 用 visibility-only 草稿构造（有文本草稿在抽屉面会被低风险自动执行掉）。
+    vi.useFakeTimers({ now: new Date('2026-11-09T22:00:00'), shouldAdvanceTime: true });
+    try {
+      parseInputMock.mockResolvedValue({
+        ...createParseSuccessResult({
+          dailySummaryDraft: { appendText: '', showInLibrary: false },
+        }),
+        parsedAt: '2026-11-09T22:00:00.000Z',
+      });
+      renderPage({ surfaceMode: 'drawer' });
+
+      const input = await screen.findByRole('textbox', { name: 'AI 输入' });
+      const sendButton = await findMainParseActionButton();
+      await submitMainParseInput(input, sendButton as HTMLButtonElement, '把这条隐藏');
+
+      await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
+      // 解析当天：解析时间与生效日期同日，不提示。
+      expect(screen.queryByTestId('ai-restored-draft-date-notice')).toBeNull();
+
+      // 跨零点 + 窗口重新可见 → 生效日期翻到今天 → 主动提示写入日期。
+      vi.setSystemTime(new Date('2026-11-10T09:00:00'));
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+
+      expect(await screen.findByTestId('ai-restored-draft-date-notice')).toBeInTheDocument();
+
+      await clickWithAct(screen.getByRole('button', { name: '写入今日总结' }));
+      expect(appendDailySummaryDraftMock).toHaveBeenCalledWith(
+        expect.objectContaining({ appendText: '' }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not show the cross-day notice for a draft parsed today', async () => {
+    parseInputMock.mockResolvedValue({
+      ...createParseSuccessResult({
+        dailySummaryDraft: { appendText: '', showInLibrary: false },
+      }),
+      parsedAt: new Date().toISOString(),
+    });
+    renderPage({ surfaceMode: 'drawer' });
+
+    const input = await screen.findByRole('textbox', { name: 'AI 输入' });
+    const sendButton = await findMainParseActionButton();
+    await submitMainParseInput(input, sendButton as HTMLButtonElement, '把这条隐藏');
+
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
+    expect(screen.queryByTestId('ai-restored-draft-date-notice')).toBeNull();
+  });
+
+  it('passes non-empty daily summary drafts with inherited visibility during confirmation', async () => {
+    // 2026-11-12 可见性一致性：有内容草稿不再写 showInLibrary=false（该标记
+    // 只对空日记生效），确认时传 undefined 沿用目标日记现状。
     parseInputMock.mockResolvedValue(createParseSuccessResult({
       dailySummaryDraft: {
         appendText: 'Auto summary line',
@@ -3285,7 +3364,7 @@ describe('AIAssistantPage', () => {
       expect(appendDailySummaryDraftMock).toHaveBeenCalledWith({
         date: expect.any(String),
         appendText: 'Auto summary line',
-        showInLibrary: false,
+        showInLibrary: undefined,
       });
     });
   });

@@ -319,6 +319,10 @@ const formatDailySummaryAppendTextAsMarkdown = (
       content: trimSectionContent(section.content),
     }))
     .filter((section) => section.title && section.content);
+  // D11g（2026-11-12 行为锁定）：用户原文含显式分段时，preferredSections 会整体
+  // 替换模型的 appendText——这是「本地词表优于模型自觉」的既有取舍：模型对同一段
+  // 输入的无结构改写不比原文分段更可信；代价是模型基于上下文补充的句子会被丢弃，
+  // 属已知并接受的取舍（此前零注释零测试，现补齐防止误判为缺陷）。
   const matchedSections = preferredSections.length > 0
     ? preferredSections
     : resolveDailySummarySectionsFromText(normalized);
@@ -425,13 +429,23 @@ const backfillExplicitSectionPayload = (
   }
 
   const preferredSections = buildDailySummarySectionsFromExplicitMap(explicitSections);
-  const dailySummaryDraft = payload.dailySummaryDraft ?? buildAppendDraft(
+  const sectionDraft = buildAppendDraft(
     [explicitSections.study, explicitSections.todayLife]
       .map((section) => trimStructuredBlock(section))
       .filter(Boolean)
       .join('\n\n'),
     { preferredSections },
   );
+  // D8（2026-11-12）：空草稿守卫保留的「空文本 + 显式 showInLibrary」visibility-only
+  // 草稿不得挡住分段回填——appendText 为空时视同缺席，把原文分段内容并入草稿并
+  // 保留显式可见性标记；否则「学习情况：…（记到日记）」类输入的分段内容会被丢弃。
+  const existingDraft = payload.dailySummaryDraft;
+  const existingDraftIsEmptyShell = Boolean(existingDraft) && !existingDraft?.appendText?.trim();
+  const dailySummaryDraft = sectionDraft
+    ? (existingDraftIsEmptyShell
+      ? { ...sectionDraft, showInLibrary: existingDraft?.showInLibrary }
+      : (existingDraft ?? sectionDraft))
+    : existingDraft;
 
   return {
     ...payload,

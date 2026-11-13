@@ -1478,7 +1478,7 @@ export const createAIActionExecutor = (
     showInLibrary: typeof args.showInLibrary === 'boolean'
       ? args.showInLibrary
       : undefined,
-  }, input.nowIso);
+  });
 
   const execution = createExecution(input, createId, '已追加到今日总结', {
     kind: 'journal.appendDailySummary',
@@ -2208,6 +2208,15 @@ export const createAIActionExecutor = (
         }
       }
     } else if (undoPayload.kind === 'journal.appendDailySummary') {
+      // 2026-11-12 撤销保护：整篇快照覆盖会把追加之后的手工编辑一起冲掉。
+      // 只在「当前正文 = 追加前正文 + 本次追加段」时回滚；不匹配说明用户
+      // 在追加后编辑过日记，如实报错不写库，由调用方的 catch 展示反馈。
+      const journals = await journalRepo.readAll();
+      const currentLifeLog = journals[undoPayload.date]?.lifeLog ?? '';
+      const expectedLifeLog = appendTextBlock(undoPayload.previousLifeLog, undoPayload.appendText);
+      if (currentLifeLog !== expectedLifeLog) {
+        throw new Error('日记在追加后已有修改，撤销未执行');
+      }
       await journalCommands.upsertJournalEntry({
         date: undoPayload.date,
         lifeLog: undoPayload.previousLifeLog,

@@ -1375,3 +1375,149 @@ describe('R7 记录密度查询：按日期聚合直答', () => {
     }
   });
 });
+
+describe('D6 日记内容问法直答（2026-11-12）', () => {
+  const journalSnapshot = createSnapshot({
+    journals: {
+      '2026-05-23': { date: '2026-05-23', lifeLog: '昨天去了植物园，写生了一下午。' },
+      '2026-05-24': { date: '2026-05-24', lifeLog: '今天整理了 AI 助手日记链路。' },
+    },
+  });
+
+  it('「昨天的日记写了什么」直答日记内容，只组装日记节', () => {
+    const result = resolveAIAssistantQuery({
+      text: '昨天的日记写了什么？',
+      snapshot: journalSnapshot,
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('day');
+    expect(result?.date).toBe('2026-05-23');
+    expect(result?.answer).toContain('植物园');
+    expect(result?.answer).not.toContain('任务');
+  });
+
+  it('「前天的日记记了啥」命中日记节；无日记时如实说明', () => {
+    const result = resolveAIAssistantQuery({
+      text: '前天的日记记了啥',
+      snapshot: journalSnapshot,
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('day');
+    expect(result?.date).toBe('2026-05-22');
+    expect(result?.answer).toContain('没有留下日记');
+  });
+
+  it('「今天的日记写了什么」锚定当天日记', () => {
+    const result = resolveAIAssistantQuery({
+      text: '今天的日记写了什么？',
+      snapshot: journalSnapshot,
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('day');
+    expect(result?.date).toBe('2026-05-24');
+    expect(result?.answer).toContain('AI 助手日记链路');
+  });
+
+  it('负向：不点名日记的回顾仍组装全部节', () => {
+    const mixedSnapshot = createSnapshot({
+      journals: {
+        '2026-05-23': { date: '2026-05-23', lifeLog: '昨天去了植物园。' },
+      },
+      tasks: [
+        {
+          id: 'task-yesterday',
+          title: '交周报',
+          status: 'completed',
+          planDate: '2026-05-23',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: '2026-05-23T08:00:00.000Z',
+          updatedAt: '2026-05-23T08:00:00.000Z',
+        },
+      ],
+    });
+    const result = resolveAIAssistantQuery({
+      text: '昨天我干了什么？',
+      snapshot: mixedSnapshot,
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('day');
+    expect(result?.answer).toContain('植物园');
+    expect(result?.answer).toContain('交周报');
+  });
+});
+
+describe('D10 密度窗口收窄与日记专项密度', () => {
+  it('「日记哪天写得多」只聚合日记源，不受其它来源干扰', () => {
+    const snapshot = createSnapshot({
+      journals: {
+        '2026-05-20': { date: '2026-05-20', lifeLog: '第一条日记。' },
+        '2026-05-22': { date: '2026-05-22', lifeLog: '第二条日记。' },
+      },
+      dietRecords: [{
+        id: 'diet-0520',
+        date: '2026-05-20',
+        time: '12:00',
+        type: 'lunch' as const,
+        name: '鸡腿饭',
+        tags: [],
+        createdAt: '2026-05-20T12:00:00.000Z',
+        updatedAt: '2026-05-20T12:00:00.000Z',
+        deletedAt: null,
+      }],
+    });
+    const result = resolveAIAssistantQuery({
+      text: '日记哪天写得多',
+      snapshot,
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('records');
+    // 日记同分按日期降序 → 05-22 在前；若混入饮食源会被 05-20 反超。
+    expect(result?.date).toBe('2026-05-22');
+    expect(result?.answer).toContain('日记最多的是');
+    expect(result?.answer).not.toContain('饮食');
+  });
+
+  it('「上周哪天记录得最多」窗口收窄到上周区间，不按 90 天回答', () => {
+    const snapshot = createSnapshot({
+      journals: {
+        '2026-05-13': { date: '2026-05-13', lifeLog: '上周三的日记。' },
+        '2026-05-20': { date: '2026-05-20', lifeLog: '本周三的日记。' },
+      },
+    });
+    const result = resolveAIAssistantQuery({
+      text: '上周哪天记录得最多',
+      snapshot,
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('records');
+    // 2026-05-24 为周日：上周 = 2026-05-11 至 2026-05-17，窗口 7 天（非 90 天兜底）。
+    expect(result?.answer).toContain('最近 7 天');
+    expect(result?.answer).toContain('2026-05-13');
+    expect(result?.answer).not.toContain('2026-05-20');
+  });
+
+  it('「上个月哪天记录最多」按上个自然月聚合', () => {
+    const snapshot = createSnapshot({
+      journals: {
+        '2026-04-15': { date: '2026-04-15', lifeLog: '四月中旬的日记。' },
+      },
+    });
+    const result = resolveAIAssistantQuery({
+      text: '上个月哪天记录最多',
+      snapshot,
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('records');
+    // 2026 年 4 月为 30 天窗口（非 90 天兜底），且只含 4 月记录。
+    expect(result?.answer).toContain('最近 30 天');
+    expect(result?.answer).toContain('2026-04-15');
+  });
+});

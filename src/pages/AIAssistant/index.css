@@ -251,6 +251,12 @@
   color: #4d7340;
 }
 
+.aiwb-notice--info {
+  border-color: #d6e2ef;
+  background: #f4f8fc;
+  color: #3c5a76;
+}
+
 .aiwb-notice__text {
   flex: 1;
   min-width: 0;

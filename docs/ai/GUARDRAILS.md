@@ -139,6 +139,12 @@
 
 ## 3.2 用户硬性例外台账
 
+- 日期：2026-11-13
+- 非 bug：`showInLibrary` 的产品语义维持「只控制空日记是否保留在日记库」（`electron/journalLibrary.ts` 可见性规则与 `docs/ai/DATA_MODEL.md` 口径一致），不升级为「显式 false 隐藏有内容日记」。
+- 禁止自动纠偏：AI 候选卡已按此语义对齐（非空草稿不渲染该勾选、确认传 undefined），不得顺手改主进程规则。
+- 若后续要改必须先二次确认：升级会让既有「showInLibrary=false + 非空正文」记录从日记库消失，属数据可见性迁移。
+- 关联模块：AI 助手候选确认 / JournalLibrary / DATA_MODEL
+
 记录“用户明确强调必须保持现状”的点，并标注：
 
 - `非 bug`

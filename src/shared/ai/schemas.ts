@@ -581,9 +581,45 @@ const getDaysInMonth = (year: number, month: number): number => {
 const toDateKey = (year: number, month: number, day: number): string =>
   `${year}-${`${month}`.padStart(2, '0')}-${`${day}`.padStart(2, '0')}`;
 
+/** 形状是否为「年-月-日 / 年月日」日期字面量（不含分隔符强弱）。 */
+const hasDateLikeShape = (normalized: string): boolean => {
+  const compact = normalizeWideCharacters(normalized).replace(/\s+/g, '');
+  return /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/u.test(compact)
+    || /^(\d{4})年(\d{1,2})月(\d{1,2})(?:日)?$/u.test(compact);
+};
+
+/** 形状为「年-月-日 / 年月日」的字符串是否指向真实存在的日期（2026-11-12 D9 越界收口）。 */
+const isCalendarDateString = (normalized: string): boolean => {
+  const compact = normalizeWideCharacters(normalized).replace(/\s+/g, '');
+  const dashMatch = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/u.exec(compact);
+  if (dashMatch) {
+    const year = Number.parseInt(dashMatch[1], 10);
+    const month = Number.parseInt(dashMatch[2], 10);
+    const day = Number.parseInt(dashMatch[3], 10);
+    return month >= 1 && month <= 12 && day >= 1 && day <= getDaysInMonth(year, month);
+  }
+
+  const chineseMatch = /^(\d{4})年(\d{1,2})月(\d{1,2})(?:日)?$/u.exec(compact);
+  if (chineseMatch) {
+    const year = Number.parseInt(chineseMatch[1], 10);
+    const month = Number.parseInt(chineseMatch[2], 10);
+    const day = Number.parseInt(chineseMatch[3], 10);
+    return month >= 1 && month <= 12 && day >= 1 && day <= getDaysInMonth(year, month);
+  }
+
+  // 非标准形状（短语、相对词等）不在本函数判定范围，交由日期词法层处理。
+  return true;
+};
+
 const normalizeOptionalDateString = (value: unknown): string | undefined => {
   const normalized = normalizeOptionalString(value);
   if (!normalized) {
+    return undefined;
+  }
+
+  // D9（2026-11-12 宁缺勿错，同 2026-11-10 时间字段收口哲学）：越界日期
+  // （如 2026-02-30、2026-13-05）不再原样透传进候选，改回 undefined 丢弃。
+  if (!isCalendarDateString(normalized)) {
     return undefined;
   }
 
@@ -593,11 +629,7 @@ const normalizeOptionalDateString = (value: unknown): string | undefined => {
     const year = Number.parseInt(dashMatch[1], 10);
     const month = Number.parseInt(dashMatch[2], 10);
     const day = Number.parseInt(dashMatch[3], 10);
-    if (month >= 1 && month <= 12 && day >= 1 && day <= getDaysInMonth(year, month)) {
-      return toDateKey(year, month, day);
-    }
-
-    return normalized;
+    return toDateKey(year, month, day);
   }
 
   const chineseMatch = /^(\d{4})年(\d{1,2})月(\d{1,2})(?:日)?$/u.exec(compact);
@@ -605,11 +637,7 @@ const normalizeOptionalDateString = (value: unknown): string | undefined => {
     const year = Number.parseInt(chineseMatch[1], 10);
     const month = Number.parseInt(chineseMatch[2], 10);
     const day = Number.parseInt(chineseMatch[3], 10);
-    if (month >= 1 && month <= 12 && day >= 1 && day <= getDaysInMonth(year, month)) {
-      return toDateKey(year, month, day);
-    }
-
-    return normalized;
+    return toDateKey(year, month, day);
   }
 
   return normalized;
@@ -1263,6 +1291,34 @@ const collectHabitCandidateIssues = (
   });
 };
 
+/** 参与 invalid-date 巡检的日期字段名（D9：候选级日期字段，不含区间端点/嵌套明细）。 */
+const DATE_FIELD_NAMES = new Set(['date', 'planDate']);
+
+const collectDateStringIssues = (
+  container: unknown,
+  basePath: string,
+  issues: AIAssistantParseNormalizationIssue[],
+): void => {
+  if (Array.isArray(container)) {
+    container.forEach((item, index) => collectDateStringIssues(item, `${basePath}.${index}`, issues));
+    return;
+  }
+  if (!isPlainObject(container)) {
+    return;
+  }
+  for (const [key, raw] of Object.entries(container)) {
+    // 只报「长得像日期字面量但越界」的值——相对时间词（如「下周五」）允许原样
+    // 进 planDate 由确定性词法层换算，不得误报（2026-11-12 D9 收窄）。
+    if (typeof raw === 'string' && DATE_FIELD_NAMES.has(key) && hasDateLikeShape(raw) && !isCalendarDateString(raw)) {
+      issues.push(createNormalizationIssue(
+        `${basePath}.${key}`,
+        'invalid-date',
+        `日期字段 ${key} 的值「${raw}」不是真实存在的日期，已丢弃。`,
+      ));
+    }
+  }
+};
+
 const collectAIAssistantParseNormalizationIssues = (
   value: unknown,
 ): AIAssistantParseNormalizationIssue[] => {
@@ -1270,13 +1326,21 @@ const collectAIAssistantParseNormalizationIssues = (
     return [createNormalizationIssue('', 'invalid-type', 'AI 解析结果必须是对象。')];
   }
 
-  return [
+  const issues: AIAssistantParseNormalizationIssue[] = [
     ...collectDietCandidateIssues(value.dietCandidates),
     ...collectSleepNapIssues(isPlainObject(value.sleepCandidate) ? value.sleepCandidate.naps : undefined),
     ...collectWaterIntakeIssues(isPlainObject(value.waterCandidate) ? value.waterCandidate.intakes : undefined),
     ...collectHabitRecordIssues(value.habitRecordCandidates),
     ...collectHabitCandidateIssues(value.habitCandidates),
   ];
+  // D9（2026-11-12）：候选级日期字段越界时产出 invalid-date 问题码，
+  // 让 parseInput 的归一化警告把「已忽略 N 条不完整候选」如实提示给用户。
+  for (const [key, container] of Object.entries(value)) {
+    if (container !== null && container !== undefined) {
+      collectDateStringIssues(container, key, issues);
+    }
+  }
+  return issues;
 };
 
 const normalizeMealType = (value: unknown): AIAssistantDietCandidate['mealType'] => {

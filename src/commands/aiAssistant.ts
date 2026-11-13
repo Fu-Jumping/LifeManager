@@ -222,7 +222,6 @@ export interface AIAssistantCommands {
   ) => Promise<ConfirmProjectProgressCandidateResult>;
   appendDailySummaryDraft: (
     input: AppendJournalDraftInput,
-    nowIso?: string,
   ) => ReturnType<JournalCommands['upsertJournalEntry']>;
   confirmWeeklyReviewDraft: (
     input: ConfirmWeeklyReviewDraftInput,
@@ -275,7 +274,8 @@ interface AIAssistantCommandDeps {
   createId?: () => string;
 }
 
-const appendTextBlock = (existingText: string | undefined, appendText: string): string => {
+/** 追加合并的唯一实现：追加段以空行拼在既有正文之后；撤销回滚也用它反推「追加后应有正文」。 */
+export const appendTextBlock = (existingText: string | undefined, appendText: string): string => {
   const existing = existingText?.trim() ?? '';
   const incoming = appendText.trim();
 
@@ -818,17 +818,22 @@ export const createAIAssistantCommands = (
         reopened: false,
       };
     },
-    appendDailySummaryDraft: async (
-      input,
-    ) => {
+    appendDailySummaryDraft: async (input) => {
       const journals = await journalRepo.readAll();
       const existingJournal = journals[input.date];
 
-      return journalCommands.upsertJournalEntry({
+      const result = await journalCommands.upsertJournalEntry({
         date: input.date,
         lifeLog: appendTextBlock(existingJournal?.lifeLog, input.appendText),
         showInLibrary: input.showInLibrary ?? existingJournal?.showInLibrary,
       });
+      // 2026-11-12 写入失败防线：主进程把写入异常转成 success:false 的结果对象，
+      // 这里不检查会让三条消费方（候选确认 / 自动执行 / 提案执行）把失败当成功，
+      // 移除草稿卡导致草稿静默丢失。失败必须以异常上抛，消费方既有 catch 展示反馈。
+      if (!result?.success) {
+        throw new Error(result?.error || '日记写入失败');
+      }
+      return result;
     },
     confirmWeeklyReviewDraft: async (
       input,

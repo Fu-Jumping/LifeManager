@@ -364,6 +364,8 @@ const relativeDateMatchers = (anchorDate: string): RelativeDateMatcher[] => [
         : null;
     },
   },
+  // 「大前天」必须先于「前天」匹配（字面量包含）。
+  { pattern: /大前天/gu, resolve: (_match, anchor) => addDays(anchor, -3) },
   { pattern: /前天/gu, resolve: (_match, anchor) => addDays(anchor, -2) },
   { pattern: /昨天|昨晚/gu, resolve: (_match, anchor) => addDays(anchor, -1) },
   { pattern: /大后天/gu, resolve: (_match, anchor) => addDays(anchor, 3) },
@@ -459,6 +461,8 @@ const OFFSET_WORD_RESOLVERS: Array<{
   pattern: RegExp;
   resolve: (anchor: string, match: RegExpExecArray) => string | null;
 }> = [
+  // 「大前天」必须先于「前天」匹配（字面量包含）。
+  { pattern: /大前天/u, resolve: (anchor) => addDays(anchor, -3) },
   { pattern: /前天/u, resolve: (anchor) => addDays(anchor, -2) },
   { pattern: /昨天|昨晚|昨夜/u, resolve: (anchor) => addDays(anchor, -1) },
   { pattern: /今天/u, resolve: (anchor) => anchor },

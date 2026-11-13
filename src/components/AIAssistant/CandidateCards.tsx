@@ -875,6 +875,10 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
   const waterValidationResult = parsed.waterCandidate
     ? validateAIAssistantCandidateForConfirm('water', parsed.waterCandidate)
     : null;
+  // 2026-11-12：日记草稿接入共享候选校验，替代 handler 内重复实现的守卫（单一口径）。
+  const dailySummaryValidationResult = parsed.dailySummaryDraft
+    ? validateAIAssistantCandidateForConfirm('dailySummary', parsed.dailySummaryDraft)
+    : null;
 
   const hasContent = Boolean(
     parsed.clarifications.length
@@ -2267,7 +2271,9 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
 
       {parsed.dailySummaryDraft ? renderSection('dailySummary', (
         <DraftBlock
-          title={parsed.dailySummaryDraft.showInLibrary === false ? '今日总结草稿（不展示到日记库）' : '今日总结草稿'}
+          title={parsed.dailySummaryDraft.appendText.trim() || parsed.dailySummaryDraft.showInLibrary !== false
+            ? '今日总结草稿'
+            : '今日总结草稿（不展示到日记库）'}
           text={parsed.dailySummaryDraft.appendText}
           editor={(
             <Space orientation="vertical" size={8} style={{ width: '100%' }}>
@@ -2279,19 +2285,27 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                 rows={5}
                 placeholder="先调整草稿，再写入今日总结"
               />
-              <Checkbox
-                data-testid="ai-daily-summary-show-in-library"
-                checked={parsed.dailySummaryDraft.showInLibrary !== false}
-                onChange={(event) => onDailySummaryChange?.({ showInLibrary: event.target.checked })}
-                disabled={busy}
-              >
-                展示到日记库
-              </Checkbox>
-              <Text type="secondary">
-                {parsed.dailySummaryDraft.showInLibrary === false
-                  ? '当前建议：不展示到日记库。'
-                  : '当前建议：展示到日记库，或沿用现有可见性。'}
-              </Text>
+              {parsed.dailySummaryDraft.appendText.trim() ? (
+                // 2026-11-12 可见性一致性：showInLibrary 只控制「空日记是否保留入口」，
+                // 有内容日记始终展示在日记库（DATA_MODEL 口径），不提供无效的隐藏勾选。
+                <Text type="secondary">将写入每日总结，并同步展示到日记库。</Text>
+              ) : (
+                <>
+                  <Checkbox
+                    data-testid="ai-daily-summary-show-in-library"
+                    checked={parsed.dailySummaryDraft.showInLibrary !== false}
+                    onChange={(event) => onDailySummaryChange?.({ showInLibrary: event.target.checked })}
+                    disabled={busy}
+                  >
+                    展示到日记库
+                  </Checkbox>
+                  <Text type="secondary">
+                    {parsed.dailySummaryDraft.showInLibrary === false
+                      ? '当前建议：不展示到日记库。'
+                      : '当前建议：展示到日记库，或沿用现有可见性。'}
+                  </Text>
+                </>
+              )}
             </Space>
           )}
           editing={isEditing('daily-summary')}
@@ -2303,10 +2317,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
           onSecondaryAction={onDismissDailySummary}
           editActionLabel={onDailySummaryChange ? (isEditing('daily-summary') ? '收起编辑' : '调整后再写入') : undefined}
           onEditAction={onDailySummaryChange ? () => toggleEditing('daily-summary') : undefined}
-          confirmDisabled={
-            !parsed.dailySummaryDraft.appendText.trim()
-            && parsed.dailySummaryDraft.showInLibrary === undefined
-          }
+          confirmDisabled={!dailySummaryValidationResult?.ok}
         />
       )) : null}
 

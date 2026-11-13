@@ -375,6 +375,44 @@ const readMeaningfulRecoverableDraft = (
 
 const formatDate = (date: Date): string => formatIsoDateLocal(date);
 
+/**
+ * 2026-11-12 跨日草稿提示（D5）：日记草稿候选没有日期字段，确认恒写入当前生效日期
+ * （无入口日期时该日期跨零点自动翻到今天）。解析日期与生效日期不一致且有日记草稿时
+ * 返回提示文案，避免「昨晚解析的内容写进今天」或「写入冻结的入口查看日」错位。
+ */
+const buildCrossDayDraftNotice = (
+  parsedAt: string | null | undefined,
+  parsedResult: AIAssistantParseResult | null,
+  targetDate: string,
+): string | null => {
+  const draft = parsedResult?.parsed.dailySummaryDraft;
+  if (!draft || !parsedAt || !targetDate) {
+    return null;
+  }
+  const hasDraftContent = Boolean(draft.appendText?.trim())
+    || draft.showInLibrary === true
+    || draft.showInLibrary === false;
+  if (!hasDraftContent) {
+    return null;
+  }
+  const parsedTime = new Date(parsedAt).getTime();
+  if (!Number.isFinite(parsedTime)) {
+    return null;
+  }
+  const parsedDate = formatDate(new Date(parsedTime));
+  if (parsedDate === targetDate) {
+    return null;
+  }
+  const formatChineseDate = (isoDate: string): string => {
+    const [, month, day] = isoDate.split('-');
+    return `${Number(month)} 月 ${Number(day)} 日`;
+  };
+  const targetIsToday = targetDate === formatDate(new Date());
+  return targetIsToday
+    ? `草稿产生于 ${formatChineseDate(parsedDate)}，确认后将写入今天（${formatChineseDate(targetDate)}）的每日总结`
+    : `草稿产生于 ${formatChineseDate(parsedDate)}，确认后将写入 ${formatChineseDate(targetDate)} 的每日总结`;
+};
+
 const addDays = (date: Date, days: number): Date => {
   const next = new Date(date);
   next.setDate(next.getDate() + days);
@@ -770,6 +808,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  // 2026-11-12 跨日草稿提示：日记草稿候选没有日期字段，确认恒写入当前生效日期。
+  // 提示内容由下方生效日期声明后的副作用统一写入（随候选镜像与翻日变化刷新）。
+  const [restoredDraftDateNotice, setRestoredDraftDateNotice] = useState<string | null>(null);
   const [autoActionHistory, setAutoActionHistory] = useState<AIAssistantAutoActionExecutionHistoryItem[]>([]);
   // 侧边栏#3：持久化执行记录（aiActionExecutions 集合），刷新后历史页签仍有数据。
   const [persistedChatExecutions, setPersistedChatExecutions] = useState<AIActionExecution[]>([]);
@@ -1000,6 +1041,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   }, [activeEntryContext?.activeDate]);
   const effectiveActiveDate = resolvedActiveDate;
   const effectiveWeekRange = getWeekRange(createDateFromDateString(effectiveActiveDate));
+  // 2026-11-12 跨日草稿提示（D5）：单一写入点，随候选镜像与生效日期（含跨零点翻日）变化主动提示/清除。
+  useEffect(() => {
+    setRestoredDraftDateNotice(
+      buildCrossDayDraftNotice(parseResult?.parsedAt ?? null, parseResult, effectiveActiveDate),
+    );
+  }, [parseResult, effectiveActiveDate]);
   const projectProgressWriteSource: NonNullable<ProgressRecord['source']> =
     activeEntryContext?.source === 'task-manager' ? 'manager' : 'daily';
   const visibleMemoryCards = memoryCards.filter((card) => !card.deletedAt);
@@ -2489,40 +2536,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
   };
 
-  const handleRestoreDraft = () => {
-    if (!recoverableDraft || interactionBusy) {
-      return;
-    }
-
-    confirmedTaskFingerprintsRef.current.clear();
-    const normalizedParseResult = recoverableDraft.parseResult
-      ? normalizeParseResult(recoverableDraft.parseResult, settings)
-      : null;
-    const restoredChatComposerText = recoverableDraft.chatComposerText?.trim()
-      ? recoverableDraft.chatComposerText
-      : recoverableDraft.input;
-
-    draftScopeKeyRef.current = activeDraftScopeKey;
-    setInput(recoverableDraft.input);
-    chatController.hydrate({
-      composerText: restoredChatComposerText,
-      inspectorOpen: recoverableDraft.chatInspectorOpen,
-      inspectorSelection: recoverableDraft.chatInspectorSelection ?? null,
-    });
-    setParseResult(normalizedParseResult);
-    setRecallQuery(recoverableDraft.recallQuery ?? '');
-    setRecallResult(recoverableDraft.recallResult ?? null);
-    setRecallError(null);
-    setCoachInput(recoverableDraft.coachInput ?? '');
-    setCoachResult(recoverableDraft.coachResult ?? null);
-    setCoachError(null);
-    setCandidateUiMeta(
-      normalizedParseResult
-        ? createCandidateUiMeta(normalizedParseResult.parsed)
-        : EMPTY_CANDIDATE_UI_META,
-    );
-    setWriteFeedback(null);
-  };
+  // 2026-11-12：旧解析面板下线后 handleRestoreDraft 已无调用方，随本轮体检删除。
+  // 对话草稿的自动恢复仍由挂载时的 chatDraftRestore 副作用承担；右栏候选镜像
+  // 以最新一轮为唯一数据源，跨会话不恢复，跨日风险由 parseResult 副作用的提示承担。
 
   const handleClearParseWorkspace = () => {
     if (interactionBusy) {
@@ -2881,7 +2897,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       await appendDailySummaryDraft({
         date: effectiveActiveDate,
         appendText,
-        showInLibrary: draft.showInLibrary,
+        // 2026-11-12 可见性一致性：showInLibrary 只控制空日记的可见性标记；
+        // 有内容草稿始终展示在日记库，传 undefined 沿用目标日记现状。
+        showInLibrary: appendText ? undefined : draft.showInLibrary,
       });
       updateParsedPayload((current) => ({
         ...current,
@@ -4545,6 +4563,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           <div className="aiwb-notice aiwb-notice--error" role="alert">
             <span className="aiwb-notice__text">
               <span className="aiwb-notice__title">{writeFeedback.text}</span>
+            </span>
+          </div>
+        ) : null}
+
+        {restoredDraftDateNotice ? (
+          <div
+            className="aiwb-notice aiwb-notice--info"
+            role="status"
+            data-testid="ai-restored-draft-date-notice"
+          >
+            <span className="aiwb-notice__text">
+              <span className="aiwb-notice__title">{restoredDraftDateNotice}</span>
             </span>
           </div>
         ) : null}

@@ -1138,6 +1138,32 @@ describe('ai assistant commands', () => {
     });
   });
 
+  it('throws when the journal write reports failure so the draft is not silently dropped', async () => {
+    const upsertJournalEntry = vi.fn(async () => ({
+      success: false,
+      error: '磁盘写入失败',
+    }));
+    const commands = createAIAssistantCommands({
+      journalRepo: {
+        readAll: async () => ({}),
+        upsertEntry: upsertJournalEntry,
+      },
+      journalCommands: {
+        upsertJournalEntry,
+      },
+    });
+
+    // 2026-11-12 写入失败防线：主进程把异常转成 success:false 结果对象，
+    // 命令层必须转成异常上抛，否则消费方会移除草稿卡并提示成功（草稿静默丢失）。
+    await expect(
+      commands.appendDailySummaryDraft({
+        date: '2026-04-17',
+        appendText: '下午开始搭 AI 助手页面。',
+      }),
+    ).rejects.toThrow('磁盘写入失败');
+    expect(upsertJournalEntry).toHaveBeenCalledTimes(1);
+  });
+
   it('appends the weekly review draft into the same active weekly record', async () => {
     const existingReview: WeeklyReview = {
       id: 'review-1',

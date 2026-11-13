@@ -180,3 +180,41 @@ describe('recordDensity：摘要文案', () => {
     expect(text).toContain('期间各来源合计：日记 1 条、饮食 3 条。');
   });
 });
+
+describe('recordDensity：显式窗口与来源过滤（2026-11-12 D10）', () => {
+  it('window 显式窗口覆盖 lookback 推导', () => {
+    const snapshot = createSnapshot({
+      journals: { '2026-04-15': { date: '2026-04-15', lifeLog: '正文' } },
+    });
+    const result = summarizeRecordDensity(snapshot, {
+      activeDate: ACTIVE_DATE,
+      window: { from: '2026-04-01', to: '2026-04-30' },
+    });
+    expect(result.from).toBe('2026-04-01');
+    expect(result.to).toBe('2026-04-30');
+    expect(result.topDays[0]?.date).toBe('2026-04-15');
+  });
+
+  it('sources 限定日记源时其它来源不计入', () => {
+    const snapshot = createSnapshot({
+      dietRecords: [dietRecord('2026-05-24', 'diet-a')],
+      journals: { '2026-05-24': { date: '2026-05-24', lifeLog: '正文' } },
+    });
+    const result = summarizeRecordDensity(snapshot, {
+      activeDate: ACTIVE_DATE,
+      sources: ['journal'],
+    });
+    expect(result.sourceTotals).toEqual([{ source: 'journal', label: '日记', count: 1 }]);
+    expect(result.totalRecords).toBe(1);
+  });
+
+  it('describeRecordDensity topicLabel 替换口径词（日记专项问法）', () => {
+    const snapshot = createSnapshot({
+      journals: { '2026-05-24': { date: '2026-05-24', lifeLog: '正文' } },
+    });
+    const result = summarizeRecordDensity(snapshot, { activeDate: ACTIVE_DATE, sources: ['journal'] });
+    const text = describeRecordDensity(result, { topicLabel: '日记' });
+    expect(text).toContain('留下日记');
+    expect(text).toContain('日记最多的是 5 月 24 日（2026-05-24）：1 条（日记 1）。');
+  });
+});

@@ -211,7 +211,7 @@ export const buildAIAssistantUserPrompt = (
     '- 睡眠细节优先进入 sleepCandidate，只有复盘性质的残余文字再进入 dailySummaryDraft。',
     '- 饮食细节优先进入 dietCandidates；name 是主字段，itemsText 只作为兼容旧输出的 fallback，不要输出 healthScore。',
     '- 如果输入是在补项目进度、直接改当前值、暂停项目、完成项目、或重开项目，可以填写 projectProgressCandidates。',
-    '- 如果用户明确写了是否展示到日记库，可以填写 dailySummaryDraft.showInLibrary。',
+    '- 如果用户明确写了是否展示到日记库，可以填写 dailySummaryDraft.showInLibrary，但仅限空日记的可见性标记（appendText 为空、只调整「是否在日记库保留入口」）；appendText 有内容时不要写 showInLibrary=false——有内容的日记始终展示在日记库，写 false 会造成无法兑现的承诺。',
     '- dailySummaryDraft.appendText 优先整理为 markdown（`## 标题 + 列表`）；能识别学习情况/今日生活时优先拆分这两个小节。',
     '- 如果用户明确给出睡眠质量、入睡耗时、夜醒次数、起床精力、午睡时间段、睡眠标签、饮食标签、饮食感受、花费、餐盘图标、任务开始时间、结束时间、颜色，就保留到对应字段。',
   ];
