@@ -95,7 +95,8 @@ describe('AI assistant parse extraction and intent-layering entries (P2-3)', () 
     const prompt = buildAIAssistantSystemPrompt();
 
     expect(prompt).toContain('必须生成 taskUpdates 候选：targetHint 填用户提到的目标名');
-    expect(prompt).toContain('绝对不要把这类修改放进 tasks 新建一条同名任务');
+    expect(prompt).toContain('绝不要新建同名任务');
+    expect(prompt).toContain('「把X提前/挪到Y」（改期）与「X预计要/得花Y」（补预计时长）同属修改指令');
     expect(prompt).toContain('目标匹配由本地完成');
   });
 
@@ -522,5 +523,57 @@ describe('2026-11-10 说法覆盖面 G2：睡眠边界、俗称绑定、金额�
     expect(prompt).toContain('没有可写日记内容的输入');
     expect(prompt).toContain('不要产出空 appendText 的 dailySummaryDraft');
     expect(prompt).toContain('只有用户明确提到日记或要求调整日记可见性时');
+  });
+});
+
+describe('AI assistant parse task-field entries (任务字段修复 2026-11-16)', () => {
+  const system = () => buildAIAssistantSystemPrompt();
+
+  it('maps expected durations into estimatedMinutes (TF16/TF17/TF43)', () => {
+    const prompt = system();
+    expect(prompt).toContain('estimatedMinutes');
+    expect(prompt).toContain('一个半小时=90');
+    expect(prompt).toContain('禁止把耗时文字并进标题或 description');
+  });
+
+  it('maps quadrant word faces to enum values (TF22/TF49)', () => {
+    const prompt = system();
+    expect(prompt).toContain('重要紧急/必须立刻做→q1');
+    expect(prompt).toContain('待定/以后再说/先记着/不着急→someday');
+  });
+
+  it('maps scene word faces to enum values (TF19/TF20/TF21/TF49)', () => {
+    const prompt = system();
+    expect(prompt).toContain('学业/课程/作业/考试/复习→study');
+    expect(prompt).toContain('财务/银行/工资/缴费/学费→finance');
+    expect(prompt).toContain('社团/活动→club');
+  });
+
+  it('separates remarks into description instead of polluting the title (TF47)', () => {
+    const prompt = system();
+    expect(prompt).toContain('『附上X/附X/备注X/带上X/说明：X』这类补充说明优先填 description 字段');
+    expect(prompt).toContain('title 只保留事项名');
+  });
+
+  it('keeps quantity-goal frequency phrases habit-exclusive (TF29 双写)', () => {
+    const prompt = system();
+    expect(prompt).toContain('带明确数量目标（N个/N次）+频率');
+    expect(prompt).toContain('只产 habitCandidates');
+    expect(prompt).toContain('禁止双写');
+    expect(prompt).toContain('时长类说法（X分钟）不按此条判定');
+  });
+
+  it('covers advance/reschedule and duration-supplement update word faces (TF41/TF43)', () => {
+    const prompt = system();
+    expect(prompt).toContain('把X提前/挪到Y');
+    expect(prompt).toContain('X预计要/得花Y');
+    expect(prompt).toContain('修改指令没有提到日期时，禁止把 planDate 填成今天');
+    expect(prompt).toContain('「提前N天/往前N天」同理留空');
+  });
+
+  it('stops redundant week clarifications for bare weekday dates (TF12)', () => {
+    const prompt = system();
+    expect(prompt).toContain('裸周X（如「周五」「周日」）在该周当天还没过时默认指本周该天');
+    expect(prompt).toContain('不要再出「本周还是下周」的澄清问题');
   });
 });

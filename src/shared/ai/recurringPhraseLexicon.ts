@@ -46,7 +46,7 @@ const numberFromToken = (token: string): number | null => {
 
 /**
  * 解析周期短语为结构化规则；词表外返回 null（调用方保留原短语、recurring 置空）。
- * 优先级：工作日 > 隔天/每隔一天 > 每N天 > 每周区间 > 每两周 > 每周X > 每N周 > 每周 > 每月 > 每天。
+ * 优先级：工作日 > 隔天/每隔一天 > 每N天 > 每周区间 > 每两周 > 每N周 > 每周列举 > 每周X > 每月 > 每周 > 每天。
  */
 export const parseRecurringPhrase = (phrase: string): AIAssistantRecurringRule | null => {
   const compact = phrase.replace(/\s+/gu, '');
@@ -89,6 +89,22 @@ export const parseRecurringPhrase = (phrase: string): AIAssistantRecurringRule |
     const interval = numberFromToken(nWeeksMatch[1]);
     if (interval && interval >= 2) {
       return { frequency: 'weekly', interval };
+    }
+  }
+
+  // 每周多天列举（每周一、周三 / 每周一和周五 / 每周一三五）：收集全部星期字
+  // 去重排序。探索测试 TF28 实证单日每周X分支只抓第一个星期字会丢列举天。
+  // 置于每两周/每N周之后：「每两周的周一和周四」的 interval=2 语义不被抢走。
+  if (/每(?:周|星期)/u.test(compact)) {
+    const enumerated = new Set<number>();
+    for (const match of compact.matchAll(/[一二三四五六日天]/gu)) {
+      const day = WEEKDAY_BY_CHAR[match[0]];
+      if (day !== undefined) {
+        enumerated.add(day);
+      }
+    }
+    if (enumerated.size >= 2) {
+      return { frequency: 'weekly', interval: 1, byDay: [...enumerated].sort((a, b) => a - b) };
     }
   }
 

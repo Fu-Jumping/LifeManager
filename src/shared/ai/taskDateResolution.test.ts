@@ -495,3 +495,81 @@ describe('taskDateResolution 内容分拣专项：今晚/明晚日期词 (2.1.34
     expect(resolved.tasks[0]?.planDate).toBe('2026-10-12');
   });
 });
+
+describe('任务字段修复：更新候选日期污染防线（TF46，2026-11-16）', () => {
+  const ANCHOR = '2026-10-12';
+  const createUpdatePayload = (
+    taskUpdates: AIAssistantParsePayload['taskUpdates'],
+  ): AIAssistantParsePayload => ({
+    ...createPayload([]),
+    taskUpdates,
+  });
+
+  it('无日期词面的改时间指令不发明 planDate（时段词兜底对更新候选禁用）', () => {
+    const resolved = applyAIAssistantTaskPlanDateResolution(
+      createUpdatePayload([
+        { targetHint: '班会', startTime: '14:00' },
+      ]),
+      ANCHOR,
+      { userText: '班会改到下午2点' },
+    );
+    expect(resolved.taskUpdates[0]?.planDate).toBeUndefined();
+  });
+
+  it('候选自行幻觉的 planDate=今天 被剔除（子句无今天词面不背书）', () => {
+    const resolved = applyAIAssistantTaskPlanDateResolution(
+      createUpdatePayload([
+        { targetHint: '班会', startTime: '14:00', planDate: '今天' },
+      ]),
+      ANCHOR,
+      { userText: '班会改到下午2点' },
+    );
+    expect(resolved.taskUpdates[0]?.planDate).toBeUndefined();
+  });
+
+  it('跨子句日期词不串：其它子句的「周五」不得成为改期目标', () => {
+    const resolved = applyAIAssistantTaskPlanDateResolution(
+      createUpdatePayload([
+        { targetHint: '班会', startTime: '14:00', planDate: '今天' },
+      ]),
+      ANCHOR,
+      { userText: '班会改到下午2点，另外周五取快递' },
+    );
+    expect(resolved.taskUpdates[0]?.planDate).toBeUndefined();
+    expect(resolved.taskUpdates[0]?.startTime).toBe('14:00');
+  });
+
+  it('用户词面说今天时保留（把X提前到今天）', () => {
+    const resolved = applyAIAssistantTaskPlanDateResolution(
+      createUpdatePayload([
+        { targetHint: '买礼物', planDate: '今天' },
+      ]),
+      ANCHOR,
+      { userText: '把买礼物提前到今天' },
+    );
+    expect(resolved.taskUpdates[0]?.planDate).toBe('2026-10-12');
+  });
+
+  it('跨轮沿用的非今天日期保留（时间改到四点，planDate 沿用明天）', () => {
+    const resolved = applyAIAssistantTaskPlanDateResolution(
+      createUpdatePayload([
+        { targetHint: '开组会', startTime: '16:00', planDate: '2026-10-13' },
+      ]),
+      ANCHOR,
+      { userText: '时间改到四点' },
+    );
+    expect(resolved.taskUpdates[0]?.planDate).toBe('2026-10-13');
+    expect(resolved.taskUpdates[0]?.startTime).toBe('16:00');
+  });
+
+  it('tasks 路径回归：子句时段词锚定今天（JT11）不受更新候选防线影响', () => {
+    const resolved = applyAIAssistantTaskPlanDateResolution(
+      createPayload([
+        { title: '补实验记录', planDate: '', isDailyPlan: false },
+      ]),
+      ANCHOR,
+      { userText: '明天交周报。下午要补上实验记录' },
+    );
+    expect(resolved.tasks[0]?.planDate).toBe('2026-10-12');
+  });
+});

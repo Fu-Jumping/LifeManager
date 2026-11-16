@@ -153,3 +153,58 @@ describe('dateRangePhraseLexicon：原文定位', () => {
     expect(DATE_RANGE_ANCHOR_PATTERN.test('11月12日到15日')).toBe(true);
   });
 });
+
+describe('dateRangePhraseLexicon 本周端点与周级时长（任务字段修复 TF34/TF35，2026-11-16）', () => {
+  it('解析「本周一到本周五」（基线 DAY_TOKEN 无本周X 退化单日）', () => {
+    expect(parseDateRangePhrase('本周一到本周五', ANCHOR)).toEqual({
+      startDate: '2026-11-09',
+      endDate: '2026-11-13',
+      days: 5,
+    });
+  });
+
+  it('解析「这周六到这周日」', () => {
+    expect(parseDateRangePhrase('这周六到这周日', ANCHOR)).toEqual({
+      startDate: '2026-11-14',
+      endDate: '2026-11-15',
+      days: 2,
+    });
+  });
+
+  it('解析周级时长「接下来两周」= 14 天', () => {
+    expect(parseDateRangePhrase('接下来两周', ANCHOR)).toEqual({
+      startDate: '2026-11-11',
+      endDate: '2026-11-24',
+      days: 14,
+    });
+  });
+
+  it('解析后置限定周级「两周内」= 14 天', () => {
+    expect(parseDateRangePhrase('两周内', ANCHOR)).toEqual({
+      startDate: '2026-11-11',
+      endDate: '2026-11-24',
+      days: 14,
+    });
+  });
+
+  it('「接下来一周」= 7 天（周单位放宽 amount≥1）', () => {
+    expect(parseDateRangePhrase('接下来一周', ANCHOR)).toEqual({
+      startDate: '2026-11-11',
+      endDate: '2026-11-17',
+      days: 7,
+    });
+  });
+
+  it('天级时长回归不受单位扩展影响', () => {
+    expect(parseDateRangePhrase('接下来3天', ANCHOR)).toEqual({
+      startDate: '2026-11-11',
+      endDate: '2026-11-13',
+      days: 3,
+    });
+  });
+
+  it('findFirstDateRangePhrase 在整句中命中本周端点区间', () => {
+    const matched = findFirstDateRangePhrase('本周一到本周五都在准备期末考试', ANCHOR);
+    expect(matched?.phrase).toBe('本周一到本周五');
+  });
+});

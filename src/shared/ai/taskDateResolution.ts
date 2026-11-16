@@ -28,6 +28,22 @@ export { parseChineseNumber } from './datePhraseLexicon';
 // 不匹配「这周X/下周X/上周X/明天是周X」，只认对当天的直接声称。
 const TODAY_WEEKDAY_CLAIM_PATTERN = /今天(?:\s*是)?\s*(?:周|星期|礼拜)([一二三四五六日天])/u;
 
+// 「今天」词面（任务字段修复 TF46）：更新候选的改期目标落到锚点日时，必须有
+// 该词面在场（用户原文子句或候选自有文本）才允许保留 planDate=今天——
+// 防止「改到下午2点」这类无日期词面的修改指令被兜底逻辑无中生有改日期。
+export const TODAY_FACE_PATTERN = /今天|今日|今晚/u;
+
+// 更新候选解析的收紧选项（F4）：allowTimeOfDayTodayFallback=false 时子句内
+// 只有时段词（无日期词）不得锚定今天——那是 tasks 补记场景（JT11）的语义，
+// 更新指令借用它会发明日期；allowSentenceNearestFallback=false 时子句无日期词
+// 不得整句就近回退——跨子句日期词属于其它意图（「班会改到下午2点，另外周五
+// 取快递」不得把班会改到周五）。标题未命中时取句中首个日期词的 R35 语义不受
+// 本选项影响（两分支互斥，见 resolveUserTextDateForCandidate）。
+interface CandidateTextDateOptions {
+  allowTimeOfDayTodayFallback?: boolean;
+  allowSentenceNearestFallback?: boolean;
+}
+
 const normalizeCandidateText = (...parts: Array<string | undefined>): string =>
   parts
     .map((part) => part?.trim() ?? '')
@@ -121,6 +137,7 @@ const resolveUserTextDateForCandidate = (
   userText: string | undefined,
   title: string,
   anchorDate: string,
+  options?: CandidateTextDateOptions,
 ): string | null => {
   const normalizedUserText = userText?.trim();
   if (!normalizedUserText) {
@@ -137,6 +154,9 @@ const resolveUserTextDateForCandidate = (
   }
   const hintIndex = locateCandidateTextAnchor(normalizedUserText, title);
   if (hintIndex < 0) {
+    // R35 既有语义：候选标题未出现在原文（targetHint 常为其它任务名/改写）时，
+    // 取句中首个日期词——显式日期优先于候选相对词，更新候选同享此语义，
+    // 不受 allowSentenceNearestFallback 收紧影响（parseInput.test R35 组合用例锁定）。
     return matches[0].date;
   }
   // 子句级锚定（JT11）：候选所在子句内的显式日期词优先（「明天下午三点开会」
@@ -150,7 +170,12 @@ const resolveUserTextDateForCandidate = (
     return pickNearestMatch(clauseMatches, hintIndex - clause.start);
   }
   if (TIME_OF_DAY_ANCHOR_PATTERN.test(clauseText)) {
-    return anchorDate;
+    if (options?.allowTimeOfDayTodayFallback !== false) {
+      return anchorDate;
+    }
+  }
+  if (options?.allowSentenceNearestFallback === false) {
+    return null;
   }
   return resolveNearestDateFromText(normalizedUserText, anchorDate, hintIndex);
 };
@@ -200,6 +225,24 @@ export const extractTodayWeekdayConflict = (
   };
 };
 
+// 候选锚点所在子句的原文（F4 防线用）：供「今天词面背书」做子句级判定。
+// 标题在原文未命中时返回空串（保守方向：无词面背书 → 剔除 planDate=今天）。
+const locateCandidateClauseText = (
+  userText: string | undefined,
+  title: string,
+): string => {
+  const normalizedUserText = userText?.trim() ?? '';
+  if (!normalizedUserText) {
+    return '';
+  }
+  const hintIndex = locateCandidateTextAnchor(normalizedUserText, title);
+  if (hintIndex < 0) {
+    return '';
+  }
+  const clause = locateClauseBounds(normalizedUserText, hintIndex);
+  return normalizedUserText.slice(clause.start, clause.end);
+};
+
 const resolveTaskCandidatePlanDate = (
   candidate: AIAssistantTaskCandidate,
   anchorDate: string,
@@ -223,6 +266,10 @@ const resolveTaskCandidatePlanDate = (
   const recalibratedRange = candidate.dateRangePhrase && !candidate.recurring
     ? parseDateRangePhrase(candidate.dateRangePhrase, resolvedDate)
     : null;
+  // isDailyPlan 的产品语义是「明日计划」标记（非「每日计划清单」）：候选卡按它
+  // 渲染「明日计划」标签与独立分组（CandidateCards / 2.1.36 跨天任务候选），
+  // TomorrowPlanningModal 建任务同样置 true——因此按开始日=明天确定性派生。
+  // 今日计划分段的任务（planDate=今天）应为 false，属预期行为而非缺陷。
   return {
     ...candidate,
     planDate: resolvedDate,
@@ -237,13 +284,34 @@ const resolveTaskUpdateCandidatePlanDate = (
   userText?: string,
 ): AIAssistantTaskUpdateCandidate => {
   const ownTitle = candidate.targetHint?.trim() || candidate.title || '';
-  const resolvedDate = resolveFirstDatePhrase(
-    normalizeCandidateText(candidate.targetHint, candidate.title, candidate.description),
-    anchorDate,
-  ) ?? resolveUserTextDateForCandidate(userText, ownTitle, anchorDate)
+  const ownText = normalizeCandidateText(candidate.targetHint, candidate.title, candidate.description);
+  // 任务字段修复（TF46）：更新指令只允许三类日期来源——候选自有文本的日期词、
+  // 用户原文中该候选所在子句的日期词、候选 planDate 原文（模型按词面/跨轮沿用
+  // 填写）。禁用 tasks 补记场景的「时段词→今天」兜底与整句就近回退：跨子句
+  // 日期词属于其它意图，「班会改到下午2点，另外周五取快递」不得把班会改到周五。
+  const resolvedDate = resolveFirstDatePhrase(ownText, anchorDate)
+    ?? resolveUserTextDateForCandidate(userText, ownTitle, anchorDate, {
+      allowTimeOfDayTodayFallback: false,
+      allowSentenceNearestFallback: false,
+    })
     ?? resolveFirstDatePhrase(candidate.planDate?.trim() ?? '', anchorDate);
   if (!resolvedDate) {
     return candidate;
+  }
+
+  // 今天词面背书（TF46 防线）：改期目标落到锚点日时，子句文本或候选自有文本
+  // 必须含 今天/今日/今晚 词面才保留；否则视为无日期词面的修改指令，剔除
+  // planDate。剔除是结果等价的保守方向：提案不动日期 = 保持任务现值；候选
+  // 自身 planDate 原文里的「今天」不参与背书——模型自行幻觉的词面不能自我背书。
+  if (resolvedDate === anchorDate) {
+    const clauseText = locateCandidateClauseText(userText, ownTitle);
+    const todayJustified = TODAY_FACE_PATTERN.test(clauseText)
+      || TODAY_FACE_PATTERN.test(ownText);
+    if (!todayJustified) {
+      const stripped = { ...candidate };
+      delete stripped.planDate;
+      return stripped;
+    }
   }
 
   return {

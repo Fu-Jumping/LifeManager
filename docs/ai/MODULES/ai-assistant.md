@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-11-16（思考链路与前端展现全面体检：重试流重置、失败保留思考、占位同 id 不重挂载、过程状态上屏、ThinkingContent 加固）
+最后更新时间：2026-11-16（任务字段设定准确性体检修复：estimatedMinutes/quadrant/scene/description 提示词条目、习惯任务互斥、修改词面补齐、更新候选日期污染防线、周期列举与周级区间词表）
 
 ## 1. 模块边界
 
@@ -591,6 +591,39 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - 测试：`useAIChatController.test.tsx` +4（同 id 原地替换、reset 清空、status 上屏且正式消息不带、软上限）、`ChatMessageList.test.tsx` +6 改 2（同 id 收口保持手动收起核心用例、streamStatus 两态、尾注独立行、预览截断、aria-controls 存在性；既有两例按「用户消息入列不收起旧回复」新语义改构造）、`index.test.tsx` +1（in-flight 占位与收口后正式消息**同一 DOM 节点**断言）；三文件 134 例全过。
 
 **已知边界（记录不修）**：chat-completions 面流式「仅最终消息带思考」形态无兜底（responses 面有 completed 回退）；工作循环保持「确定性路由 + 单次请求 + 本地后处理」设计不改多轮工具循环；`enableStreaming` 页面缺省 `?? false` 与设置默认 true 的窗口期不可达（发送前有配置未加载守卫）。
+
+#### 2.1.39 任务字段设定准确性体检修复（2026-11-16，当前生效形态）
+
+用户目标「测试新建/修改任务链路对任务各属性字段的设定准确性，写测试集、记录问题」并拍板四批一起修复后统一回归。探索测试集 50 例（新建 9 类字段 + 修改 6 类字段，含 1 条多轮、1 条守护）走真实链路（`run-explore-task-fields.mjs`，仿日期专项探索驱动、全字段采集 summarize）：基线 27 过/20 挂/3 半过，问题清单与证据见 `artifacts/exploratory-task-fields/findings.md`（基线快照 `digest-baseline.txt`）。实施计划 `docs/plans/2026-11-16-task-fields-accuracy-fix-plan.md`（留磁盘）。修复后回归 47 全过/1 半过/2 观察，基线 20 挂实质清零、守护批零回归。
+
+**F2 重大更正（体检口径事故，记录防复犯）**：isDailyPlan 在 AI 候选链路的产品语义是「明日计划」标记（CandidateCards「明日计划」标签、TomorrowPlanningModal 置 true、`resolveTaskCandidatePlanDate` 按 planDate=明天确定性派生为 beb5445 起的有意设计，2.1.36 跨天任务候选收口）——体检初稿按字段名臆测为「每日计划清单」判为缺陷，查证消费方后更正为非缺陷；今日计划任务 false 为正确行为。消费方语义查证必须先于「字段语义颠倒」类定性。
+
+**批次① 提示词条目（prompts.ts，软约束层）**：
+
+- estimatedMinutes 映射条目：预计/大概/大约 + 时长 → estimatedMinutes 纯数字分钟（一个半小时=90），禁止并进标题或 description。
+- quadrant 词面映射（明确提到才填）：重要紧急→q1、重要不紧急→q2、紧急不重要→q3、不重要不紧急→q4、待定/以后再说/先记着/不着急→someday。
+- scene 词面映射（明确提到才填）：学业/课程/作业/考试/复习→study、实习/项目→internship、社团/活动→club、自我提升/成长→self_growth、财务/银行/工资/缴费/学费→finance、生活杂务→life。
+- description 分离条目：「附上X/备注X/带上X/说明：X」优先填 description，title 只保留事项名。
+- 习惯/任务互斥条目：数量目标（N个/N次）+频率+习惯性活动 → 只产 habitCandidates 禁双写；时长类（X分钟）不在互斥范围（TF26 泡脚十分钟保持 tasks+recurring）。
+- 修改词面补齐（F3）：「把X提前/挪到Y」「X预计要/得花Y」同为修改指令必须产 taskUpdates；「提前N天/往前N天」planDate 留空同推N天；修改指令未提日期禁止填 planDate=今天。
+- 裸周X 澄清约束（F11a）：本周未过默认指本周该天，日期已明确不再出「本周还是下周」澄清。
+
+**批次② 修改候选日期污染防线（taskDateResolution.ts，确定性层）**：
+
+- `resolveUserTextDateForCandidate` 增 options `CandidateTextDateOptions { allowTimeOfDayTodayFallback?; allowSentenceNearestFallback? }`（缺省 true，tasks 路径零变化）：更新候选禁用「子句时段词→今天」兜底（JT11 是补记语义，更新借用会发明日期）与「子句无日期词→整句就近」兜底（跨子句日期词属其它意图，「班会改到下午2点，另外周五取快递」不得把班会改到周五）。标题未命中取句中首个日期词的 R35 语义**保持不变**（首跑误伤 R35 组合用例已修正，两分支互斥）。
+- `resolveTaskUpdateCandidatePlanDate` 三级解析（自有文本 → 子句级 userScoped → 候选 planDate 原文）+ **今天词面背书**：改期目标=锚点日时，子句文本或候选自有文本须含 `TODAY_FACE_PATTERN`（今天/今日/今晚，导出）才保留 planDate，否则剔除（`delete stripped.planDate`）；候选自身 planDate 原文不参与背书（模型幻觉词面不能自我背书）。剔除为结果等价保守方向：提案不动日期=保持现值；跨轮「沿用到今天」窄形态被剔除属可接受代价。
+- 新增 `locateCandidateClauseText` helper（复用 locateCandidateTextAnchor+locateClauseBounds；标题未命中返回 ''，保守剔除方向）。
+
+**批次③ 词表缺口**：
+
+- `recurringPhraseLexicon.parseRecurringPhrase` 新增每周多天列举分支（「每周一、周三」/「每周一和周五」/「每周一三五」→ byDay 收集全部星期字去重排序），置于每两周/每N周之后、单日每周X之前（保「每两周的周一和周四」interval=2 不被抢走）；优先级注释链同步。
+- `dateRangePhraseLexicon`：DAY_TOKEN 补 `(?:本|这)周[一二三四五六日天]`（先于裸周X，交替顺序长者优先）；DURATION_PATTERN 扩单位捕获组（天|周|星期|个星期，组 1/2 前置、3/4 后置），周单位×7 折算、days<2 才拒绝（「接下来一周」=7 天合法）；「接下来两周」→14 天、「本周一到本周五」→5 天区间。
+
+**批次④ 观察项**：TF29 双候选（基线静默双写 → 澄清式双写，提示词内部张力：工作日计划创建条目 vs 数量目标习惯条目；确认侧有澄清兜底，硬收敛需归一化层同名去重提示，独立迭代）；TF20 非显式场景词不填（符合「明确提到才填」设计，预期口径过严非缺陷）；TF10「月底」原样透传兜底有效、澄清遵循有波动；TF28 周期开始日首个执行日语义可再对齐。
+
+- 测试：`prompts.system.test.ts` +7（六类条目断言 + 旧断言随条目改写同步）、`taskDateResolution.test.ts` +6（防线六形态：无词面不发明今天/幻觉今天剔除/跨子句不串/用户说今天保留/跨轮沿用保留/tasks JT11 回归）、`recurringPhraseLexicon.test.ts` +5（顿号/和连/连写/去重排序/每两周不抢）、`dateRangePhraseLexicon.test.ts` +7（本周端点两端点/周级时长三形态/天级回归/整句命中）。
+- 验证：四文件定向 144/144；`npm run lint` 零警告；renderer 2355/2356（1 例全量同跑资源偶发单跑复绿，台账家族）；electron 365/365（R35 组合用例首跑暴露候选解析误伤已修正）；`npm run build` 完整通过（含 nsis）；真实链路 50 例回归（tag reg-fix1）47 过/1 半过/2 观察；最终 `npm run dev` 启动验证通过；数据备份/恢复 md5 一致（`artifacts/eval-backup-task-fields-20261116/`）。
+- 明确不做（记录）：TF29 双写归一化层硬去重（提示词张力下的澄清兜底可接受，独立迭代）；TF28 周期开始日语义对齐（不影响规则正确性）；isDailyPlan 改名/加注释之外的行为变更（产品语义按设计）。
 
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 

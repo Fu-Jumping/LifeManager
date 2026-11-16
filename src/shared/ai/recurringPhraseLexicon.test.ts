@@ -82,3 +82,56 @@ describe('recurringPhraseLexicon', () => {
     expect(describeRecurring({ frequency: 'monthly', interval: 1 })).toBe('每月');
   });
 });
+
+describe('recurringPhraseLexicon 每周多天列举（任务字段修复 TF28，2026-11-16）', () => {
+  it('顿号列举展开全部星期字（基线只抓第一个星期字丢周三）', () => {
+    expect(parseRecurringPhrase('每周一、周三')).toEqual({
+      frequency: 'weekly',
+      interval: 1,
+      byDay: [1, 3],
+    });
+    expect(parseRecurringPhrase('每周一、周三晚上')).toEqual({
+      frequency: 'weekly',
+      interval: 1,
+      byDay: [1, 3],
+    });
+  });
+
+  it('「和」连接与连写列举同样展开', () => {
+    expect(parseRecurringPhrase('每周二和周五')).toEqual({
+      frequency: 'weekly',
+      interval: 1,
+      byDay: [2, 5],
+    });
+    expect(parseRecurringPhrase('每周一三五')).toEqual({
+      frequency: 'weekly',
+      interval: 1,
+      byDay: [1, 3, 5],
+    });
+    expect(parseRecurringPhrase('每星期六、星期日')).toEqual({
+      frequency: 'weekly',
+      interval: 1,
+      byDay: [0, 6],
+    });
+  });
+
+  it('去重排序：乱序列举按周序输出', () => {
+    expect(parseRecurringPhrase('每周五、周一')).toEqual({
+      frequency: 'weekly',
+      interval: 1,
+      byDay: [1, 5],
+    });
+  });
+
+  it('列举分支不抢每两周的间隔语义（每两周的周一和周四 interval=2）', () => {
+    expect(parseRecurringPhrase('每两周的周一和周四')).toEqual({
+      frequency: 'weekly',
+      interval: 2,
+    });
+  });
+
+  it('单日每周X与裸每周回归不受列举分支影响', () => {
+    expect(parseRecurringPhrase('每周三')).toEqual({ frequency: 'weekly', interval: 1, byDay: [3] });
+    expect(parseRecurringPhrase('每周')).toEqual({ frequency: 'weekly', interval: 1 });
+  });
+});

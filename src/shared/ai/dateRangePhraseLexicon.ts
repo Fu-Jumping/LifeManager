@@ -35,18 +35,20 @@ export interface AIAssistantDateRange {
 export const MAX_DATE_RANGE_DAYS = 90;
 
 const CN_NUM = '[0-9零〇一二两三四五六七八九十百]+';
-const DAY_TOKEN = '(?:\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}|\\d{1,2}月\\d{1,2}[日号]|\\d{1,4}[日号]|大后天|下下?周[一二三四五六日天]|下周[一二三四五六日天]|周[一二三四五六日天]|星期[一二三四五六日天]|礼拜[一二三四五六日天]|上上?周末|下周末|周末|明晚|今晚|昨晚|昨夜|前天|后天|明天|明日|昨天|今天|今日)';
+const DAY_TOKEN = '(?:\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}|\\d{1,2}月\\d{1,2}[日号]|\\d{1,4}[日号]|大后天|下下?周[一二三四五六日天]|(?:本|这)周[一二三四五六日天]|下周[一二三四五六日天]|周[一二三四五六日天]|星期[一二三四五六日天]|礼拜[一二三四五六日天]|上上?周末|下周末|周末|明晚|今晚|昨晚|昨夜|前天|后天|明天|明日|昨天|今天|今日)';
 const RANGE_CONNECTOR = '(?:到|至|~|～|—|－|-)';
 
 const EXPLICIT_RANGE_PATTERN = new RegExp(
   `(${DAY_TOKEN})\\s*${RANGE_CONNECTOR}\\s*(${DAY_TOKEN})`,
   'u',
 );
-// 「N 天」只有在带区间指示词（接下来/连续/为期…）或后置限定（内/里/时间）时
+// 「N 天/周」只有在带区间指示词（接下来/连续/为期…）或后置限定（内/里/时间）时
 // 才表示有限区间；裸「3天」可能是「3天后」这类偏移词，必须排除。
+// 单位捕获组：1 前置量 / 2 前置单位 / 3 后置量 / 4 后置单位（任务字段修复
+// TF34 实证「接下来两周」周级缺失会退化单日，2026-11-16 补周/星期单位）。
 const DURATION_PATTERN = new RegExp(
-  `(?:接下来(?:的)?|随后|连续|为期|一共|共|这)\\s*(${CN_NUM})\\s*天`
-  + `|(${CN_NUM})\\s*天(?:内|里|时间)`,
+  `(?:接下来(?:的)?|随后|连续|为期|一共|共|这)\\s*(${CN_NUM})\\s*(天|周|星期|个星期)`
+  + `|(${CN_NUM})\\s*(天|周|星期|个星期)(?:内|里|时间)`,
   'u',
 );
 
@@ -179,13 +181,19 @@ export const parseDateRangePhrase = (
   } else {
     const duration = DURATION_PATTERN.exec(normalizedPhrase);
     if (duration) {
-      // 前置指示词组 → 捕获组 1；后置限定组 → 捕获组 2（二者互斥）。
-      const amount = parseChineseNumber(duration[1] ?? duration[2] ?? '');
-      if (typeof amount !== 'number' || amount < 2) {
+      // 前置指示词组 → 捕获组 1/2；后置限定组 → 捕获组 3/4（二者互斥）。
+      const amount = parseChineseNumber(duration[1] ?? duration[3] ?? '');
+      const unit = duration[2] ?? duration[4] ?? '天';
+      if (typeof amount !== 'number') {
+        return null;
+      }
+      // 周/星期单位按 7 天折算；「接下来一周」= 7 天（amount=1 但 days≥2 合法）。
+      const days = unit === '天' ? amount : amount * 7;
+      if (days < 2) {
         return null;
       }
       startDate = anchor;
-      endDate = addDays(anchor, amount - 1);
+      endDate = addDays(anchor, days - 1);
     }
   }
 
