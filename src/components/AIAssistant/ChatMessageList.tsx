@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import {
   FileTextIcon,
@@ -24,6 +24,9 @@ import {
 import type { ChatClarificationStatusByQuestionId } from './chatCards';
 import { getModelModeLabel } from './chatCardUtils';
 import { isReflectionProposalId } from '../../services/reflectionActionBridge';
+// 思考超长截断尾注：与编排器（toThinkingBlock）共用同一常量，保证拆分判定与
+// 拼接来源是单一事实来源；服务模块不反向导入组件，不存在循环依赖。
+import { THINKING_TRUNCATION_SUFFIX } from '../../services/aiChatOrchestrator';
 import { aiAssistantRenderCounters } from './useAIChatController';
 import type { ReflectionLetter } from '../../types';
 import type { AIInspectorSelection } from './useAIChatController';
@@ -135,9 +138,15 @@ interface ProcessStep {
   content?: ReactNode;
 }
 
-/** 折叠态一行预览：思考文本取首个非空行（CSS ellipsis 截断）。 */
-const firstNonEmptyLine = (text: string): string =>
-  text.split('\n').map((line) => line.trim()).find(Boolean) ?? '';
+/** 折叠态一行预览：思考文本取首个非空行，超过 80 字符 JS 层截断（避免极端长行靠 CSS 撑布局）。 */
+const THINKING_PREVIEW_MAX_CHARS = 80;
+
+const firstNonEmptyLine = (text: string): string => {
+  const line = text.split('\n').map((item) => item.trim()).find(Boolean) ?? '';
+  return line.length > THINKING_PREVIEW_MAX_CHARS
+    ? `${line.slice(0, THINKING_PREVIEW_MAX_CHARS)}…`
+    : line;
+};
 
 /** 思考全文渐进披露：超长时默认收拢（底部渐隐），展开后限高内部滚动。 */
 const ThinkingContent = ({ text }: { text: string }) => {
@@ -145,19 +154,58 @@ const ThinkingContent = ({ text }: { text: string }) => {
   const [overflowing, setOverflowing] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
+  // 编排器超 8000 字符时拼入截断尾注；此处把主文本与尾注拆开：主文本走既有
+  // tail/全文与渐进披露逻辑，尾注作为独立弱化行渲染（不进滚动区域语义）。
+  const truncated = text.endsWith(THINKING_TRUNCATION_SUFFIX);
+  const mainText = truncated
+    ? text.slice(0, text.length - THINKING_TRUNCATION_SUFFIX.length)
+    : text;
+
   // 流式#6：未展开态只渲染思考文本最近 2000 字符（头部以省略号占位），
   // 每次思考 delta flush 只替换小体积文本节点；展开后渲染全量原文。
-  const displayText = expanded || text.length <= THINKING_TAIL_CHARS
-    ? text
-    : `……${text.slice(-THINKING_TAIL_CHARS)}`;
+  const displayText = expanded || mainText.length <= THINKING_TAIL_CHARS
+    ? mainText
+    : `……${mainText.slice(-THINKING_TAIL_CHARS)}`;
 
-  useLayoutEffect(() => {
+  // 高度测量抽为共用函数：初次渲染、文本变化、宽度变化、字体就绪四条路径共用。
+  const measureOverflow = useCallback(() => {
     const el = bodyRef.current;
     if (!el) {
       return;
     }
     setOverflowing(el.scrollHeight > THINKING_CLAMP_HEIGHT + 8);
-  }, [displayText]);
+  }, []);
+
+  useLayoutEffect(() => {
+    measureOverflow();
+  }, [displayText, measureOverflow]);
+
+  // 容器宽度变化（如侧栏开合、窗口缩放）触发重测；jsdom 无 ResizeObserver 时跳过。
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const observer = new ResizeObserver(() => measureOverflow());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [measureOverflow]);
+
+  // 字体加载完成后行高/字宽可能变化，触发一次重测；无 fonts 能力的环境跳过。
+  useEffect(() => {
+    if (typeof document === 'undefined' || !document.fonts?.ready) {
+      return;
+    }
+    let cancelled = false;
+    document.fonts.ready.then(() => {
+      if (!cancelled) {
+        measureOverflow();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [measureOverflow]);
 
   return (
     <>
@@ -174,6 +222,9 @@ const ThinkingContent = ({ text }: { text: string }) => {
         >
           {displayText}
         </div>
+        {truncated ? (
+          <span className="aiwb-trace__thinking-truncated">{THINKING_TRUNCATION_SUFFIX.trim()}</span>
+        ) : null}
       </div>
       {overflowing ? (
         <button
@@ -294,6 +345,13 @@ const ActivityTrace = memo(({ steps, autoExpand = false }: {
   const [traceTouched, setTraceTouched] = useState(false);
   const [stepsTouched, setStepsTouched] = useState(false);
   const thinkingKey = steps.find((step) => step.label === '思考过程')?.key;
+  const sectionRef = useRef<HTMLElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  // aria-controls 的实例级 id 前缀：同一文档会有多条消息各渲染一份时间线，
+  // 步骤 key（trace-thinking-0 等）跨消息重复，直接拼进 id 会撞车，必须带实例前缀。
+  const instanceId = useId();
+  const traceRevealId = `${instanceId}-trace-reveal`;
+  const stepRevealIdOf = (key: string) => `${instanceId}-trace-step-${key}`;
 
   // 非手动干预下，时间线与思考步骤跟随「是否为最新回复」自动开合。
   useEffect(() => {
@@ -307,6 +365,23 @@ const ActivityTrace = memo(({ steps, autoExpand = false }: {
       setOpenSteps(autoExpand && thinkingKey ? new Set([thinkingKey]) : new Set());
     }
   }, [autoExpand, stepsTouched, thinkingKey]);
+
+  // 外层收起时，若焦点还停在时间线内部（收起态 visibility:hidden 会把节点移出
+  // 可聚焦范围），把焦点归还到外层开关按钮，避免焦点丢失。
+  useEffect(() => {
+    if (open || typeof document === 'undefined') {
+      return;
+    }
+    const section = sectionRef.current;
+    const toggle = toggleRef.current;
+    if (!section || !toggle) {
+      return;
+    }
+    const active = document.activeElement;
+    if (active instanceof Node && section.contains(active)) {
+      toggle.focus();
+    }
+  }, [open]);
 
   const toggleTrace = () => {
     setTraceTouched(true);
@@ -327,23 +402,23 @@ const ActivityTrace = memo(({ steps, autoExpand = false }: {
   };
 
   return (
-    <section className="aiwb-trace" aria-label={`工作过程 ${steps.length} 步`}>
+    <section ref={sectionRef} className="aiwb-trace" aria-label={`工作过程 ${steps.length} 步`}>
       <button
+        ref={toggleRef}
         type="button"
         className="aiwb-trace__toggle"
         aria-expanded={open}
+        aria-controls={traceRevealId}
         aria-label={open ? '收起工作过程' : '展开工作过程'}
         onClick={toggleTrace}
       >
         <WrenchIcon size={12} strokeWidth={2.1} />
         <span className="aiwb-trace__summary">{`工作过程 · ${steps.length} 步`}</span>
-        <ChevronDownIcon
-          size={11}
-          strokeWidth={2.6}
-          style={open ? undefined : { transform: 'rotate(180deg)' }}
-        />
+        <span className="aiwb-trace__chevron" data-open={open || undefined} aria-hidden="true">
+          <ChevronDownIcon size={11} strokeWidth={2.6} />
+        </span>
       </button>
-      <div className="aiwb-trace__reveal" data-open={open || undefined}>
+      <div id={traceRevealId} className="aiwb-trace__reveal" data-open={open || undefined}>
         <ol className="aiwb-trace__steps">
           {steps.map((step) => {
             const StepIcon = step.icon;
@@ -375,6 +450,7 @@ const ActivityTrace = memo(({ steps, autoExpand = false }: {
                     type="button"
                     className="aiwb-trace__steprow"
                     aria-expanded={stepOpen}
+                    aria-controls={stepRevealIdOf(step.key)}
                     aria-label={`${stepOpen ? '收起' : '展开'}${step.label}`}
                     onClick={() => toggleStep(step.key)}
                   >
@@ -384,7 +460,11 @@ const ActivityTrace = memo(({ steps, autoExpand = false }: {
                   <div className="aiwb-trace__steprow">{stepRow}</div>
                 )}
                 {step.content ? (
-                  <div className="aiwb-trace__stepreveal" data-open={stepOpen || undefined}>
+                  <div
+                    id={stepRevealIdOf(step.key)}
+                    className="aiwb-trace__stepreveal"
+                    data-open={stepOpen || undefined}
+                  >
                     <div className="aiwb-trace__stepbody">{step.content}</div>
                   </div>
                 ) : null}
@@ -695,6 +775,9 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
               <span />
             </span>
             <span className="aiwb-pending__text">正在生成…</span>
+            {message.streamStatus ? (
+              <span className="aiwb-pending__status">{message.streamStatus}</span>
+            ) : null}
           </div>
         ) : null}
         <span className="aiwb-msg__foot">
@@ -774,13 +857,26 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     props.onEditUserMessage,
   ]);
 
+  // 「最新回复」按角色判定（非列表末位）：乐观用户消息入列不再让上一条 AI 回复
+  // 闪收；新的 assistant 消息（含流式占位）入列成为最新时，旧回复照常自动收回。
+  // 消息为空或没有 assistant 消息时无最新回复（全部不自动展开）。
+  const latestAssistantId = useMemo(() => {
+    for (let index = props.messages.length - 1; index >= 0; index -= 1) {
+      const message = props.messages[index];
+      if (message.role === 'assistant') {
+        return message.id;
+      }
+    }
+    return null;
+  }, [props.messages]);
+
   return (
     <div className="aiwb-thread">
       {props.messages.map((message, index) => (
         <ChatMessageItem
           key={message.id}
           message={message}
-          isLatest={index === props.messages.length - 1}
+          isLatest={message.role === 'assistant' && message.id === latestAssistantId}
           retryText={
             message.role === 'assistant' && message.status === 'failed'
               ? findPrecedingUserText(props.messages, index)

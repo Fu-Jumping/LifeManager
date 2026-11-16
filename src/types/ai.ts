@@ -900,6 +900,11 @@ export interface AIChatMessage {
   errorMessage?: string;
   contextExcluded?: boolean;
   clearedAt?: string | null;
+  /**
+   * 流式占位消息的最近过程状态文案（如「正在改用整段重试…」）。
+   * 仅流式占位消息携带，正式消息不带（additive 合同，2026-11-15）。
+   */
+  streamStatus?: string;
 }
 
 export interface AIActionPreview {

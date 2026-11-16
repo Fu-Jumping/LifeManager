@@ -740,8 +740,9 @@ const createLocalChatTextMessage = (
   text: string,
   status: AIChatMessage['status'] = 'complete',
   errorMessage?: string,
+  id?: string,
 ): AIChatMessage => ({
-  id: createChatMessageId(role),
+  id: id ?? createChatMessageId(role),
   sessionId,
   role,
   createdAt: new Date().toISOString(),
@@ -753,10 +754,13 @@ const createLocalChatTextMessage = (
   ...(errorMessage ? { errorMessage } : {}),
 });
 
+// 本地兜底失败轮次：assistantMessageId 传入时复用流式占位预指定的正式消息 id，
+// 失败消息原地替换占位（不重挂载）；缺省（非流式轮次）仍由页面生成。
 const createFailedChatTurn = (
   sessionId: string,
   userText: string,
   failureText: string,
+  assistantMessageId?: string,
 ) => ({
   userMessage: createLocalChatTextMessage(sessionId, 'user', userText),
   assistantMessage: createLocalChatTextMessage(
@@ -765,6 +769,7 @@ const createFailedChatTurn = (
     failureText,
     'failed',
     failureText,
+    assistantMessageId,
   ),
 });
 
@@ -1429,16 +1434,21 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     // 会话切换后所有写入都必须落在当前活跃会话，不能用 scope fallback 会话。
     const activeChatId = chatController.activeSession?.id ?? chatSession.id;
     if (!settings || !secretStatus) {
+      // 配置未就绪的失败轮次同样复用预指定 id：失败消息原地替换流式占位，
+      // 非流式轮次 stream 为空，行为与现状一致。
       return persistChatTurnResult(createFailedChatTurn(
         activeChatId,
         text,
         'AI 助手配置尚未加载完成，请稍候重试。',
+        stream?.assistantMessageId,
       ));
     }
 
     // 流式#7：快照获取与上下文构建并行——先发起 getDB，再在等待期间构建会话历史。
     const snapshotPromise = getDB();
-    // 自由对话兜底用：最近会话文本历史；排除乐观/流式占位消息（当前输入会作为 input 单独发送）。
+    // 自由对话兜底用：最近会话文本历史；排除乐观消息（当前输入会作为 input 单独发送）。
+    // 流式占位不再需要前缀过滤：占位与正式消息共用同一 id 且 status 为 'streaming'，
+    // 已被上方 status 过滤覆盖。乐观前缀过滤保留（乐观用户消息 status 就是 complete）。
     // 「清空上下文」（H2，2026-10-28 拍板语义）：被排除的历史不再进入模型上下文，
     // 但消息仍保留显示——过滤只发生在装配点，readMessages 不滤（界面仍渲染）。
     const chatHistory: AIFreeformChatHistoryEntry[] = chatController.messages
@@ -1446,7 +1456,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         message.status === 'complete'
         && message.contextExcluded !== true
         && !message.id.startsWith('ai-chat-optimistic:')
-        && !message.id.startsWith('ai-chat-streaming:')
         && (message.text ?? '').trim().length > 0
       ))
       .slice(-MAX_CHAT_HISTORY_ENTRIES)
@@ -1476,6 +1485,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       activeDate: effectiveActiveDate,
       weekRange: effectiveWeekRange,
       ...(stream ? { runId: stream.runId, onDelta: stream.onDelta } : {}),
+      // 占位与正式 assistant 消息共用同一 id（收口原地替换不重挂载）：
+      // 预指定 id 经编排器 createAssistantMessage 消费（complete 与失败结果均透传）。
+      ...(stream?.assistantMessageId ? { assistantMessageId: stream.assistantMessageId } : {}),
       chatHistory,
       // P4-S3/S4：候选池注入——提示词渲染上一轮未确认候选 + 本地空字段确定性沿用。
       ...(chatController.pendingCandidates.length > 0

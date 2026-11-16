@@ -85,6 +85,12 @@ export interface RunAIChatTurnInput {
   runId?: string;
   /** 流式事件出口（正文/思考增量与过程状态）。缺省走整段语义。 */
   onDelta?: (event: AIChatStreamEvent) => void;
+  /**
+   * 正式 assistant 消息 id 预指定（2026-11-15）：流式占位消息与正式消息共用同一
+   * id，轮次收口时原地替换不重挂载——时间线展开/收起状态得以保留。缺省仍由
+   * 编排器生成（评测路径与旧调用方零变化）。
+   */
+  assistantMessageId?: string;
   nowIso?: string;
 }
 
@@ -171,7 +177,7 @@ const createAssistantMessage = (
   status: AIChatMessage['status'] = 'complete',
   errorMessage?: string,
 ): AIChatMessage => ({
-  id: createId(),
+  id: input.assistantMessageId ?? createId(),
   sessionId: input.sessionId,
   role: 'assistant',
   createdAt: getNowIso(input),
@@ -361,7 +367,8 @@ const toClarificationBlock = (
 
 /** 思考块字符上限：防止单轮超长思考文本随消息持久化撑爆本地存储。 */
 const MAX_THINKING_BLOCK_CHARS = 8000;
-const THINKING_TRUNCATION_SUFFIX = '\n\n……（思考内容过长，已截断）';
+/** 超长截断尾注：渲染层（ChatMessageList ThinkingContent）消费同一常量做独立弱化行呈现。 */
+export const THINKING_TRUNCATION_SUFFIX = '\n\n……（思考内容过长，已截断）';
 
 /**
  * 把 provider 捕获的思考文本转成 thinking 块；无思考内容时返回 null，
@@ -948,7 +955,10 @@ export const createAIChatOrchestrator = (
 
       const replyText = result.ok ? result.replyText.trim() : '';
       if (!replyText) {
-        return null;
+        // 失败/空回复不再一律吞掉思考（2026-11-15）：失败结果已保留 reasoning 时
+        // 以空正文带出，供调用方失败分支在诚实提示上方展示思考过程。
+        const failureReasoning = result.ok ? undefined : result.reasoning?.trim() || undefined;
+        return failureReasoning ? { text: '', reasoning: failureReasoning } : null;
       }
 
       return {
@@ -990,7 +1000,10 @@ export const createAIChatOrchestrator = (
     const result = await parseInput(createParseInput(input), createStructuredStreamOptions(input));
 
     if (!result.ok) {
+      // 失败也保留思考（2026-11-15）：结构化失败时用户最需要看到模型想了什么。
+      const failureThinkingBlock = toThinkingBlock(result.reasoning);
       return complete(input, [
+        ...(failureThinkingBlock ? [failureThinkingBlock] : []),
         {
           kind: 'text',
           text: result.message,
@@ -1038,7 +1051,7 @@ export const createAIChatOrchestrator = (
       // 没有可提取内容时按对话兜底：模型自由回复（带会话历史），
       // 失败再降级为提取阶段的澄清文案，避免“0 条候选”的假成功。
       const freeformTurn = await runFreeformChatTurn(input);
-      if (freeformTurn) {
+      if (freeformTurn && freeformTurn.text) {
         const thinkingBlock = toThinkingBlock(freeformTurn.reasoning);
         return complete(input, [
           ...(thinkingBlock ? [thinkingBlock] : []),
@@ -1053,7 +1066,11 @@ export const createAIChatOrchestrator = (
         .map((item) => item.trim())
         .filter(Boolean)
         .join('\n');
+      // 兜底失败也带思考（2026-11-15）：优先自由对话失败保留的思考，缺省回退
+      // 解析阶段的思考（解析成功但无候选时该思考此前完全不展示）。
+      const fallbackThinkingBlock = toThinkingBlock(freeformTurn?.reasoning ?? result.reasoning);
       return complete(input, [
+        ...(fallbackThinkingBlock ? [fallbackThinkingBlock] : []),
         {
           kind: 'text',
           text: clarificationText
@@ -1179,7 +1196,7 @@ export const createAIChatOrchestrator = (
     input: RunAIChatTurnInput,
   ): Promise<RunAIChatTurnResult> => {
     const supportTurn = await runFreeformChatTurn(input);
-    if (supportTurn) {
+    if (supportTurn && supportTurn.text) {
       const thinkingBlock = toThinkingBlock(supportTurn.reasoning);
       return complete(input, [
         ...(thinkingBlock ? [thinkingBlock] : []),
@@ -1221,7 +1238,10 @@ export const createAIChatOrchestrator = (
     }, createStructuredStreamOptions(input));
 
     if (!result.ok) {
+      // 失败也保留思考（2026-11-15）：反思信结构化失败时展示模型思考过程。
+      const failureThinkingBlock = toThinkingBlock(result.reasoning);
       return complete(input, [
+        ...(failureThinkingBlock ? [failureThinkingBlock] : []),
         {
           kind: 'text',
           text: result.message?.trim() || '这次复盘没有生成成功，稍后可以再试一次。',
@@ -1325,7 +1345,7 @@ export const createAIChatOrchestrator = (
         + '也不要拆解任务。',
     });
 
-    if (writingTurn) {
+    if (writingTurn && writingTurn.text) {
       const thinkingBlock = toThinkingBlock(writingTurn.reasoning);
       return complete(input, [
         ...(thinkingBlock ? [thinkingBlock] : []),
@@ -1336,7 +1356,10 @@ export const createAIChatOrchestrator = (
       ]);
     }
 
+    // 写作失败也带思考（2026-11-15）：失败结果保留 reasoning 时如实展示。
+    const writingFailureThinkingBlock = toThinkingBlock(writingTurn?.reasoning);
     return complete(input, [
+      ...(writingFailureThinkingBlock ? [writingFailureThinkingBlock] : []),
       {
         kind: 'text',
         text: '这段写作内容暂时没有生成成功，可以换个说法或稍后再试。',

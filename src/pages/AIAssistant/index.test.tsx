@@ -3422,6 +3422,45 @@ describe('AI 助手工作过程：思考过程与工具页签', () => {
     expect(screen.getByRole('region', { name: '思考过程内容' })).toHaveTextContent('对话前的思考');
   });
 
+  it('流式轮次占位与正式消息共用同一 id：收口原地替换不重挂载（assistantMessageId 透传编排器）', async () => {
+    // 开启流式开关：控制器生成占位消息与预指定的正式 assistant 消息 id。
+    readSettingsSnapshotMock.mockResolvedValue(createSettingsSnapshot({ enableStreaming: true }));
+    let releaseFreeform: (() => void) | null = null;
+    const gate = new Promise<void>((resolve) => {
+      releaseFreeform = resolve;
+    });
+    runFreeformChatMock.mockImplementation(async () => {
+      await gate;
+      return createFreeformChatSuccessResult();
+    });
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '你好',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    // in-flight：流式占位消息出现，data-message-id 为控制器预指定的 ai-chat: 前缀 id。
+    const pending = await screen.findByTestId('ai-chat-streaming-empty');
+    const placeholderArticle = pending.closest('article');
+    const placeholderId = placeholderArticle?.getAttribute('data-message-id') ?? '';
+    expect(placeholderId).toMatch(/^ai-chat:/);
+
+    // 正式回复消息的 id 与占位一致，当且仅当页面把 streamHandle.assistantMessageId
+    // 透传给了编排器（否则编排器自生成的 id 后缀必不相同）——同 id 即透传证明。
+    await act(async () => {
+      releaseFreeform?.();
+    });
+    expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
+
+    const finalArticle = screen.getByText('这是助手的自由回复。').closest('article');
+    expect(finalArticle?.getAttribute('data-message-id')).toBe(placeholderId);
+    // 同一 DOM 节点保留：收口原地替换，未发生重挂载。
+    expect(finalArticle).toBe(placeholderArticle);
+  });
+
   it('工具 chip 点击后在详情栏工具页签展示该次调用详情', async () => {
     const session = createPersistedChatSession();
     const snapshot = createDefaultDbSnapshot({

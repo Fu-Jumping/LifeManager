@@ -653,6 +653,18 @@
   line-height: 18px;
 }
 
+/* 生成中的过程状态文字（status 事件上屏）：弱化展示，不与主提示文案抢视觉 */
+.aiwb-pending__status {
+  padding-left: 9px;
+  border-left: 1px solid var(--awb-divider);
+  color: var(--awb-text-faint);
+  font-size: 12px;
+  line-height: 17px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 工作过程摘要（从消息 block 派生的步骤时间线，默认收起） */
 
 .aiwb-trace {
@@ -686,6 +698,19 @@
 
 .aiwb-trace__toggle svg {
   display: block;
+}
+
+/* 外层开关开合指示：收起时朝上（rotate 180），展开时朝下——镜像步骤箭头写法，
+ * 旋转由 CSS 类 + data-open 承担（替代原 inline style，兼容动效降级） */
+.aiwb-trace__chevron {
+  display: inline-flex;
+  flex-shrink: 0;
+  transform: rotate(180deg);
+  transition: transform var(--awb-motion-enter) ease;
+}
+
+.aiwb-trace__chevron[data-open] {
+  transform: none;
 }
 
 /* 展开过渡：grid-template-rows 0fr→1fr，收起态顺带移出可聚焦范围 */
@@ -862,6 +887,14 @@ button.aiwb-trace__steprow:focus-visible {
   max-height: 480px;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+/* 思考超长截断尾注：独立弱化行，位于滚动内容区（thinking）之外，不参与滚动语义 */
+.aiwb-trace__thinking-truncated {
+  width: 100%;
+  color: var(--awb-text-faint);
+  font-size: 12px;
+  line-height: 17px;
 }
 
 .aiwb-trace__more {
@@ -2259,6 +2292,7 @@ button.aiwb-trace__steprow:focus-visible {
   .aiwb-trace__reveal,
   .aiwb-trace__stepreveal,
   .aiwb-trace__stepchevron,
+  .aiwb-trace__chevron,
   .aiwb-msg__actions {
     transition: none;
   }

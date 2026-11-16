@@ -47,9 +47,15 @@ export const aiAssistantRenderCounters = {
   composerBar: 0,
 };
 
-/** 流式轮次句柄：控制器生成 runId，页面把 runId/onDelta 传给编排器。 */
+/** 流式思考增量软上限：异常服务商无限吐思考时防撑爆渲染层；
+ * 终态以编排器 8000 字符截断收口（toThinkingBlock），此处只保实时展示不失控。 */
+const THINKING_STREAM_CAP = 20000;
+
+/** 流式轮次句柄：控制器生成 runId 与预指定的正式 assistant 消息 id，页面透传给编排器。 */
 export interface AIChatTurnStreamHandle {
   runId: string;
+  /** 正式 assistant 消息 id：流式占位消息与编排器正式结果共用，收口时原地替换不重挂载。 */
+  assistantMessageId: string;
   onDelta: (event: AIChatStreamEvent) => void;
 }
 
@@ -237,13 +243,15 @@ export const useAIChatController = (
 
     // 流式路径（真流式，非打字机模拟）：占位 assistant 消息即时进流（status:'streaming'
     // 激活既有第三态渲染分支），onDelta 以 ~100ms 批量节流增量拼接该消息 blocks；
-    // 完成后用编排器正式结果替换占位消息，失败回滚占位 + 乐观用户消息。
+    // 完成后用编排器正式结果原地替换占位消息，失败回滚占位 + 乐观用户消息。
+    // 占位消息与正式 assistant 消息共用同一 id（assistantMessageId 预指定）：
+    // 收口时 React 按 key 调和保留组件实例，「工作过程」时间线的展开/收起状态不丢。
     const streamingEnabled = optionsRef.current.streamingEnabled === true;
-    const streamingMessageId = `ai-chat-streaming:${turnId}`;
+    const assistantMessageId = `ai-chat:${turnId}`;
     const pendingStreamRef = {
       text: '',
       thinking: '',
-      hasContent: false,
+      statusText: '',
       dirty: false,
     };
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -263,11 +271,12 @@ export const useAIChatController = (
         { kind: 'text' as const, text: nextText },
       ];
       setMessages((current) => current.map((message) => (
-        message.id === streamingMessageId
+        message.id === assistantMessageId
           ? {
             ...message,
             text: nextText,
             blocks: nextBlocks,
+            streamStatus: pendingStreamRef.statusText || undefined,
           }
           : message
       )));
@@ -277,12 +286,22 @@ export const useAIChatController = (
     const handleStreamEvent = (event: AIChatStreamEvent) => {
       if (event.kind === 'text-delta') {
         pendingStreamRef.text += event.payload;
-        pendingStreamRef.hasContent = true;
       } else if (event.kind === 'reasoning-delta') {
-        pendingStreamRef.thinking += event.payload;
-        pendingStreamRef.hasContent = true;
+        // 思考累积软上限：达到上限后停止追加（slice 收口），防异常服务商撑爆渲染层。
+        pendingStreamRef.thinking = (pendingStreamRef.thinking + event.payload)
+          .slice(0, THINKING_STREAM_CAP);
+      } else if (event.kind === 'status') {
+        // 过程状态文案：随节流 flush 写入占位消息 streamStatus（空正文气泡旁弱化展示）。
+        pendingStreamRef.statusText = event.payload;
+      } else if (event.kind === 'reset') {
+        // 主进程重试前清空渲染端累积（保留 statusText），立即 flush 让气泡回到空态。
+        pendingStreamRef.text = '';
+        pendingStreamRef.thinking = '';
+        pendingStreamRef.dirty = true;
+        flushStreamingMessage();
+        return;
       } else {
-        // status/done/error 事件不拼正文；done/error 的收口由 invoke 结果决定。
+        // done/error 事件不拼正文；收口由 invoke 结果决定（返回值或抛错）。
         return;
       }
       pendingStreamRef.dirty = true;
@@ -301,6 +320,7 @@ export const useAIChatController = (
     const streamHandle: AIChatTurnStreamHandle | undefined = streamingEnabled
       ? {
         runId: `ai-run:${turnId}`,
+        assistantMessageId,
         onDelta: handleStreamEvent,
       }
       : undefined;
@@ -311,7 +331,7 @@ export const useAIChatController = (
         flushTimer = null;
       }
       setMessages((current) => current.filter((message) => (
-        message.id !== optimisticId && message.id !== streamingMessageId
+        message.id !== optimisticId && message.id !== assistantMessageId
       )));
     };
 
@@ -319,12 +339,13 @@ export const useAIChatController = (
       setMessages((current) => [
         ...current,
         {
-          id: streamingMessageId,
+          id: assistantMessageId,
           sessionId: activeSession?.id ?? 'session-pending',
           role: 'assistant',
           createdAt: new Date().toISOString(),
           text: '',
           status: 'streaming',
+          streamStatus: undefined,
           blocks: [{ kind: 'text', text: '' }],
         },
       ]);
@@ -333,13 +354,23 @@ export const useAIChatController = (
 
     try {
       const result = await optionsRef.current.onSendMessage?.(text, streamHandle);
-      removeTransientMessages();
+      // 收口前清掉未决 flush 定时器：占位消息即将原地替换为正式消息（同一 id），
+      // 迟到的 flush 只会空映射，不参与渲染。
+      if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
       if (result) {
-        setMessages((current) => [
-          ...current,
-          result.userMessage,
-          result.assistantMessage,
-        ]);
+        // 单次 setMessages 完成收口：同一回调里过滤乐观用户消息与流式占位消息，
+        // 再 push 编排器正式结果。占位与正式 assistant 消息共用同一 id，React 在
+        // 同一轮渲染里按 key 调和 → 组件实例保留、只更新 props，不重挂载，
+        // 「工作过程」时间线的展开/收起状态因此跨收口保留（本修复的机制本质）。
+        setMessages((current) => {
+          const settled = current.filter((message) => (
+            message.id !== optimisticId && message.id !== assistantMessageId
+          ));
+          return [...settled, result.userMessage, result.assistantMessage];
+        });
         if (result.proposals) {
           setProposals((current) => [...current, ...result.proposals!]);
         }
@@ -357,8 +388,14 @@ export const useAIChatController = (
         if (incomingRefs.length > 0) {
           setPendingCandidates((current) => mergePendingCandidateRefs(current, incomingRefs));
         }
+      } else {
+        // 无正式结果的轮次（页面自行管理上屏）：只清理临时消息。
+        removeTransientMessages();
       }
     } catch (error) {
+      // 抛错回滚乐观消息与占位消息（页面对抛错路径只做回滚与输入还原，不追加
+      // 失败消息；配置未就绪等「结果式失败」走上方 result 分支，失败消息复用
+      // 同一 assistantMessageId 原地替换占位）。
       removeTransientMessages();
       if (typeof overrideText !== 'string') {
         setComposerText(text);

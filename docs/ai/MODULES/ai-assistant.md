@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-11-12（写入日记链路全面体检：写入失败防线、撤销保护、可见性一致性、日记问答直答）
+最后更新时间：2026-11-16（思考链路与前端展现全面体检：重试流重置、失败保留思考、占位同 id 不重挂载、过程状态上屏、ThinkingContent 加固）
 
 ## 1. 模块边界
 
@@ -275,7 +275,7 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - **消息合同**：`AIChatBlock` 新增 `{ kind: 'thinking'; text: string }`（fixtures 类型同步）；编排器 `toThinkingBlock` 统一构造——8000 字符截断加尾注、空思考返回 null（无思考时界面与现状一致）；capture（含 freeform 升级）/ advice / weekly reflection 四条模型链路把 thinking 块放 blocks 首位，时间线顺序为 思考过程 → 分析摘要 → 查看内容 → 调用工具。`message.text` 仍只取 text 块，思考内容不进复制。
 - **查看内容与调用工具激活**：citations 步骤标签「引用依据」→「查看内容」（chips 点击进详情栏依据页签行为不变）；`handleExternalSearch` 搜索成功路径创建真实 `tool-call` 块（`AIToolCallTrace`：toolName 联网搜索、argumentSummary 为查询、resultSummary 为 N 条来源、externalDataUsed），激活既有死合同；页面 `toolsInspectorContent`（镜像 evidenceInspectorContent 模式）注入 InspectorPanel 既有 `toolsContent` 槽——工具 chip 点击按 `toolCallId` 显示该次调用详情（名称/状态/输入/结果/起止时间/外部数据标记），未指定时列出全部，空列表回退面板空提示。
 - **渲染层**：`buildProcessSteps` 新增思考步骤（SparkleIcon，折叠态 detail 为首个非空行，展开渲染 `.aiwb-trace__thinking` pre-wrap 全文，max-height 320 内部滚动）；thinking 块与 analysis-summary 同策略不进流内渲染（过程内容唯一展示位是时间线）。
-- **明确不做**：思考内容不做流式逐字上屏（当前轮次为整 await + 占位行，无渲染端流事件通道，留独立迭代）；capture/recall 不编造摘要步骤；知识库检索未接入对话轮次前不为它伪造工具调用。
+- **明确不做**：~~思考内容不做流式逐字上屏~~（**2026-11-16 更正：此记录已过时**——主进程→渲染进程真流式事件通道与思考增量上屏已在后续迭代落地，现状见 2.1.38 与 `useAIChatController` 流式路径）；capture/recall 不编造摘要步骤；知识库检索未接入对话轮次前不为它伪造工具调用。
 
 测试：`electron/ai/providers/structuredOutput.test.ts` 新建 8 例（双面思考提取/事件隔离/completed 兜底/别名/旧导出委托）+ `openaiCompatible.test.ts` / `azureOpenAI.test.ts` 透传各 2 例 + `parseInput.test.ts` / `coach.test.ts` / `reflection.test.ts` / `freeformChat.test.ts` 透传各 1 例 + `aiChatOrchestrator.test.ts` 7 例（四链路 thinking 前置/freeform 升级/外部搜索 tool-call/截断/无思考回退/text 不含思考）+ `ChatMessageList.test.tsx` 思考步骤 3 例（首步/预览首行/全文唯一）+ `index.test.tsx` 2 例（页面思考步骤/工具页签详情）。
 
@@ -302,7 +302,7 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - **最新回复自动展开**：`ActivityTrace` 新增 `autoExpand` prop，由消息流渲染时「该消息是否为 messages 末位」派生（纯渲染层初始态语义，不落库；刷新 / 切会话按同一规则重算）——最新回复时间线默认展开，步骤行仍保持各自收起（保留 2.1.18 的逐条控制）；用户新消息入列（含乐观上屏，busy 占位行不占 messages 数组）或更新的回复出现后，旧时间线自动收回。组件内 `traceTouched` / `stepsTouched` 手动标记：用户手动开合过外层或任意步骤后，自动逻辑对该维度不再干预（手动展开的旧回复在新轮次到来后保持展开）。
 - **思考步骤自动展开**：最新回复存在思考步骤时默认展开（key 由 `steps.find(label === '思考过程')` 派生），分析摘要 / 查看内容 / 调用工具仍逐条收起；手动收起后回到一行预览。
 - **思考渐进披露**：新增 `ThinkingContent` 组件——`useLayoutEffect` 测量 `scrollHeight > THINKING_CLAMP_HEIGHT(200) + 8` 判定超长；超长时 `.aiwb-trace__thinkingbox--clamped` 收拢到 200px、`::after` 底部 40px 白色渐隐（`--awb-surface` 渐变），并渲染 `.aiwb-trace__more` ghost 胶囊按钮（「展开全部思考内容 / 收起思考内容」，`aria-expanded`）；展开态 `.aiwb-trace__thinking--expanded` 480px 限高内部滚动；未超长不出现按钮。原 `.aiwb-trace__thinking` 固定 320px 滚动框废除（限高改由修饰类承担）。region 角色「思考过程内容」保留在思考文本节点上。
-- **明确不做**：流式实时思考上屏（需主进程→渲染进程流事件通道，跨进程改动，仍留独立迭代）。
+- **明确不做**：~~流式实时思考上屏~~（**2026-11-16 更正：此记录已过时**——真流式事件通道与思考增量上屏已在后续迭代落地，现状见 2.1.38）。
 
 测试：`ChatMessageList.test.tsx` 19 用例（主用例与思考用例翻新为自动展开口径；新增 非最新消息保持收起 / 新轮次到来自动收回 / 超长思考渐进披露 3 例——渐进披露用例以 `HTMLElement.prototype.scrollHeight` stub 模拟测量，用后恢复描述符）+ `index.test.tsx` 2 用例适配（自由对话思考自动展开断言、工具页签用例去掉外层展开点击）；lint 零警告；`test:renderer` 仅 Statistics 2 例基线既有失败；build 通过。
 
@@ -561,6 +561,36 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - 测试：`src/commands/aiAssistant.test.ts` +2（失败 throw、既有 2 例归并）、`src/services/aiActionExecutor.test.ts` +3（失败不标 executed / 手工修改拒绝撤销 / 无前值撤销回空）、`src/services/aiAssistantAutoActions.test.ts` +1 改 1（撤销读-判-摘两态）、`electron/journalLibrary.test.ts` +1（镜像失败降级）、`src/pages/AIAssistant/index.test.tsx` +3 改 2（失败反馈卡保留 / 跨日提示两态；非空草稿不再承诺隐藏的两处旧断言随 D4 更新）、`src/services/aiAssistantQuery.test.ts` +7（日记内容问法 4 + 密度窗口/专项 3）、`src/services/aiAssistantContextPack.test.ts` 标题断言同步、`src/shared/ai/datePhraseLexicon.test.ts` +2（大前天）、`src/services/recordDensity.test.ts` +3（window/sources/topicLabel）、`src/shared/ai/schemas.test.ts` +3（越界收口）、`electron/ai/parseInput.test.ts` +2（分段回填合并 / 替换行为锁定）、`src/services/aiChatOrchestrator.test.ts` +1（visibility-only 编排层）、`src/services/aiClarificationFlow.test.ts` 删 2（死分支用例）。
 - 验证：渲染层与 electron 全量、`npm run lint` 0 警告、`npx tsc -b`、`npm run build`、最后 `npm run dev`（见各命令实录）。
 - 明确不做（记录）：候选加 date 字段固化解析日期（合同变化，波及评测 harness，跨日提示已消除实际危害）；主进程可见性规则升级为「显式 false 隐藏有内容日记」（产品能力变化 + 数据迁移风险，待拍板）；upsert-entry 返回体的全量 journals 深拷贝（既有合同，消费方依赖，另立迭代）；渲染层 journalLibrary mock fallback 恒 success（测试环境依赖，记录不改动）。
+
+#### 2.1.38 思考链路与前端展现全面体检修复（2026-11-16，当前生效形态）
+
+用户目标「AI 助手 Agent Loop 工作循环中思考的处理与前端展现全面排查与优化」。排查首要发现：2.1.17/2.1.19 记录的「思考不做流式上屏」已过时——真流式事件通道（`ai:stream-delta`）与思考增量上屏（reasoning-delta → 占位消息 thinking 块 → 100ms 节流 flush）当时已落地，顺链路核查确认 12 项问题全部修复。实施计划 `docs/plans/2026-11-15-ai-assistant-thinking-stream-audit-plan.md`（留磁盘）。两域并行实施（主进程域 / 渲染层域，文件集不重叠），共享合同由主线先行落笔，一笔 fix + 一笔 feat 提交。
+
+**共享合同（主线）**：
+
+- 流事件合同 `AIChatStreamEventKind` 增 `'reset'` 种类（`src/types/aiStream.ts` + 主进程 `streamBridge.ts` 同步）：重试换新请求前清空渲染端已累积的正文/思考，避免新旧尝试增量重复串接；旧渲染端对未知种类自然忽略，additive 向后兼容。
+- `AIChatMessage` 增可选 `streamStatus?: string`：仅流式占位消息携带的最近过程状态文案，正式消息不带。
+- `RunAIChatTurnInput` 增可选 `assistantMessageId?: string`：正式 assistant 消息 id 预指定，`createAssistantMessage` 消费（complete 与失败结果均透传）；缺省仍由编排器生成，评测路径与旧调用方零变化。
+- 编排器失败分支补思考块：capture `!ok` / advice 失败正文 / weekly reflection `!ok` / capture 无候选兜底失败（优先 freeform 失败保留的思考，回退解析阶段思考）/ 写作失败 / 情绪倾诉失败——全部在正文前插 `toThinkingBlock`（8000 截断与空值处理沿用）；`runFreeformChatTurn` 失败/空回复不再一律吞思考，失败结果带 reasoning 时以空正文带出供失败分支展示；`THINKING_TRUNCATION_SUFFIX` 导出供渲染层做单一事实来源拆分。
+
+**域一（主进程，fix）**：
+
+- **provider 失败保留思考**：`structuredOutput.ts` 新增 `attachReasoningToError`——`accumulateFromSse` 的 finalize（JSON 解析）抛错时把已累积思考挂到错误对象 `reasoning` 属性再重抛；两个非流式 WithMeta 变体在「思考读取之后的 JSON 解析失败」同样挂上（更早的失败点发生在读思考之前，不挂，读取顺序零变化）；旧导出委托行为不变。四个模块（parseInput/coach/freeformChat/reflection）`buildFailureResult` 与 `normalizeThrownError` 增可选 reasoning 参数：parseInput 最外层 catch 与 coach catch 从 `error.reasoning` 读取；coach/reflection 的 invalid-schema 分支优先透传 `providerResult.reasoning`；preflight 失败无思考不透传。
+- **重试流重置**：parseInput 重试梯子三处、coach 两处结构纠偏重试，每次重试前先发 `{ kind:'reset' }` 再发既有状态文案（coach 补齐 status 发射，对齐 parseInput 既有做法）——渲染端清空后接续新尝试增量，流式期间不再出现重复串接的正文与思考。
+- **无订阅者强制非流式**：四模块归一化改为 `enableStreaming && Boolean(deps.runId)`——候选页签「重试解析」等旧入口无流式订阅 id 时不再按 SSE 发请求（省分帧开销，超时模型回到总超时语义）；parseInput 重试梯子的流式降级判断依赖同一局部变量，无 runId 时首次即非流式走结构纠偏分支，语义正确。
+- 测试：`structuredOutput.test.ts` +3（双面 finalize 抛错带思考/无思考不挂）、`parseInput.test.ts` +4 改 1（reset+status 顺序、无 runId 不发声且非流式、失败透传、有 runId 保持流式）、`coach.test.ts` +3（两处重试 reset+status 含 done 全序、invalid-schema 带 provider 思考、catch 走真实 SSE 全链路）、`freeformChat.test.ts` +3、`reflection.test.ts` +2；六个文件 93 例全过，electron 全量 365 例全过。
+
+**域二（渲染层，feat）**：
+
+- **占位与正式消息共用同一 id（核心修复）**：`useAIChatController` 占位消息 id 由 `ai-chat-streaming:${turnId}` 改为 `ai-chat:${turnId}`，`AIChatTurnStreamHandle` 新增 `assistantMessageId` 字段经页面透传编排器；完成路径改单次 setMessages（同一回调内过滤乐观消息与占位消息再 push 正式两条）——同一 id 在同一轮渲染里按 key 调和保留组件实例不重挂载，「工作过程」时间线的展开/收起状态跨收口保留（修掉流式中手动收起的思考步骤在回复完成后自己弹回的缺陷）。抛错路径回滚乐观+占位（页面抛错路径只回滚不追加失败消息）；配置未就绪的「结果式失败」经 `createFailedChatTurn` 新增可选 id 尾参复用同一 id，失败消息同样原地替换。
+- **过程状态上屏**：`handleStreamEvent` 新增 `'status'`（写 statusText 走节流 flush）与 `'reset'`（清空正文/思考、保留 statusText、立即 flush）分支；`flushStreamingMessage` 同次携带 `streamStatus`；空正文占位气泡在状态文字存在时渲染 `.aiwb-pending__status` 弱化行（三点动画旁）——重试等待（「正在改用整段重试…」「结构纠偏重试中…」）首次可见。属消息自身进度描述，与 2.1.36「双状态合一」方向一致。
+- **autoExpand 角色感知**：由「数组末位」改「最后一条 assistant 消息 id」（useMemo 派生）——乐观用户消息入列不再让上一条 AI 回复闪收；新 assistant（含流式占位）入列成为最新时旧回复照常收回（2.1.19 语义保持）。
+- **ThinkingContent 加固**：截断尾注经 `endsWith(THINKING_TRUNCATION_SUFFIX)` 拆分为独立弱化行 `.aiwb-trace__thinking-truncated`（滚动区外，不与收拢态头部省略号混淆）；折叠态预览 JS 层截 80 字符；溢出测量抽共用函数，新增 ResizeObserver 宽度重测（jsdom 无此 API 跳过）与 `document.fonts.ready` 字体就绪重测。
+- **无障碍**：外层 chevron 由 inline style 改 `.aiwb-trace__chevron` data-attr CSS 旋转（镜像 stepchevron 写法，reduced-motion 段补齐）；外层收起时焦点在时间线内部则归还到开关按钮；外层与步骤 reveal 容器用 `useId()` 实例前缀生成 id 并加按钮 `aria-controls`（解决多消息同 id 撞车）。
+- **顺带**：`pendingStreamRef.hasContent` 死字段删除；流式思考累积 20000 字符软上限（防异常服务商撑爆，终态仍由编排器 8000 截断收口）；页面历史装配删除 `ai-chat-streaming:` 前缀过滤（占位共用正式 id 且被 status 过滤覆盖）。
+- 测试：`useAIChatController.test.tsx` +4（同 id 原地替换、reset 清空、status 上屏且正式消息不带、软上限）、`ChatMessageList.test.tsx` +6 改 2（同 id 收口保持手动收起核心用例、streamStatus 两态、尾注独立行、预览截断、aria-controls 存在性；既有两例按「用户消息入列不收起旧回复」新语义改构造）、`index.test.tsx` +1（in-flight 占位与收口后正式消息**同一 DOM 节点**断言）；三文件 134 例全过。
+
+**已知边界（记录不修）**：chat-completions 面流式「仅最终消息带思考」形态无兜底（responses 面有 completed 回退）；工作循环保持「确定性路由 + 单次请求 + 本地后处理」设计不改多轮工具循环；`enableStreaming` 页面缺省 `?? false` 与设置默认 true 的窗口期不可达（发送前有配置未加载守卫）。
 
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 

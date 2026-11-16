@@ -764,6 +764,259 @@ describe('useAIChatController', () => {
       // 卸载后挂载组件的状态读取保持最后一次提交值（无异常即收口路径干净）。
       expect(result.current.streamVersion).toBe(versionAtUnmount);
     });
+
+    it('占位消息与正式 assistant 消息共用同一 id：in-flight 与完成后该 id 只出现一次且状态从 streaming 变 complete', async () => {
+      let sharedId = '';
+      let releaseTurn: (() => void) | null = null;
+      const gate = new Promise<void>((resolve) => {
+        releaseTurn = resolve;
+      });
+      const { result } = renderHook(() => useAIChatController({
+        initialSession: session,
+        runtimeSettings,
+        toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+        streamingEnabled: true,
+        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; assistantMessageId: string; onDelta: (event: { kind: string; payload: string }) => void }) => {
+          sharedId = stream?.assistantMessageId ?? '';
+          await gate;
+          return {
+            userMessage: {
+              id: 'user-same-id',
+              sessionId: session.id,
+              role: 'user',
+              createdAt: NOW,
+              status: 'complete',
+              text: '问题',
+              blocks: [{ kind: 'text', text: '问题' }],
+            },
+            // 正式 assistant 消息 id 与占位一致（编排器 assistantMessageId 预指定语义）。
+            assistantMessage: {
+              id: sharedId,
+              sessionId: session.id,
+              role: 'assistant',
+              createdAt: NOW,
+              status: 'complete',
+              text: '正式回复',
+              blocks: [{ kind: 'text', text: '正式回复' }],
+            },
+          };
+        }),
+      }));
+
+      let turnPromise: Promise<void> | null = null;
+      act(() => {
+        turnPromise = result.current.sendMessage('问题').then(() => undefined);
+      });
+
+      // in-flight：占位消息 id 就是 streamHandle 预指定的正式消息 id（ai-chat: 前缀）。
+      const streamingMessage = result.current.messages.find((item) => item.status === 'streaming');
+      expect(sharedId).toMatch(/^ai-chat:/);
+      expect(streamingMessage?.id).toBe(sharedId);
+      expect(result.current.messages.filter((item) => item.id === sharedId)).toHaveLength(1);
+
+      await act(async () => {
+        releaseTurn?.();
+        await turnPromise;
+      });
+
+      // 完成后：同 id 只出现一次（原地替换，不残留两份），状态已变 complete。
+      expect(result.current.messages.map((item) => item.id)).toEqual([
+        'user-same-id',
+        sharedId,
+      ]);
+      expect(result.current.messages.filter((item) => item.id === sharedId)).toHaveLength(1);
+      expect(result.current.messages.find((item) => item.id === sharedId)?.status).toBe('complete');
+    });
+
+    it('reset 事件清空已累积的正文与思考（保留过程状态）并立即上屏空态', async () => {
+      let capturedStream: { runId: string; onDelta: (event: { kind: string; payload: string }) => void } | undefined;
+      let releaseTurn: (() => void) | null = null;
+      const gate = new Promise<void>((resolve) => {
+        releaseTurn = resolve;
+      });
+      const { result } = renderHook(() => useAIChatController({
+        initialSession: session,
+        runtimeSettings,
+        toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+        streamingEnabled: true,
+        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; onDelta: (event: { kind: string; payload: string }) => void }) => {
+          capturedStream = stream;
+          await gate;
+          return {
+            userMessage: {
+              id: 'user-reset',
+              sessionId: session.id,
+              role: 'user',
+              createdAt: NOW,
+              status: 'complete',
+              text: '问题',
+              blocks: [{ kind: 'text', text: '问题' }],
+            },
+            assistantMessage: {
+              id: 'assistant-reset',
+              sessionId: session.id,
+              role: 'assistant',
+              createdAt: NOW,
+              status: 'complete',
+              text: '重试后的回复',
+              blocks: [{ kind: 'text', text: '重试后的回复' }],
+            },
+          };
+        }),
+      }));
+
+      let turnPromise: Promise<void> | null = null;
+      act(() => {
+        turnPromise = result.current.sendMessage('问题').then(() => undefined);
+      });
+
+      // 先积累正文/思考/状态并等节流 flush 落地。
+      act(() => {
+        capturedStream?.onDelta({ kind: 'status', payload: '正在检索本地记录…' } as never);
+        capturedStream?.onDelta({ kind: 'text-delta', payload: '半截正文' } as never);
+        capturedStream?.onDelta({ kind: 'reasoning-delta', payload: '思考片段' } as never);
+      });
+      await flushTimers();
+
+      const streaming = result.current.messages.find((item) => item.status === 'streaming');
+      expect(streaming?.text).toBe('半截正文');
+      expect(streaming?.blocks.find((block) => block.kind === 'thinking')?.text).toBe('思考片段');
+      expect(streaming?.streamStatus).toBe('正在检索本地记录…');
+
+      // 主进程重试前重置：正文与思考清空，statusText 保留；控制器侧立即 flush 上屏空态。
+      act(() => {
+        capturedStream?.onDelta({ kind: 'reset', payload: '' } as never);
+      });
+      const resetStreaming = result.current.messages.find((item) => item.status === 'streaming');
+      expect(resetStreaming?.text).toBe('');
+      expect(resetStreaming?.blocks.find((block) => block.kind === 'thinking')).toBeUndefined();
+      expect(resetStreaming?.streamStatus).toBe('正在检索本地记录…');
+
+      await act(async () => {
+        releaseTurn?.();
+        await turnPromise;
+      });
+      // 收口后流内只剩正式消息。
+      expect(result.current.messages.map((item) => item.id)).toEqual(['user-reset', 'assistant-reset']);
+    });
+
+    it('status 事件把过程状态写入占位消息 streamStatus，正式消息不携带', async () => {
+      let capturedStream: { runId: string; onDelta: (event: { kind: string; payload: string }) => void } | undefined;
+      let releaseTurn: (() => void) | null = null;
+      const gate = new Promise<void>((resolve) => {
+        releaseTurn = resolve;
+      });
+      const { result } = renderHook(() => useAIChatController({
+        initialSession: session,
+        runtimeSettings,
+        toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+        streamingEnabled: true,
+        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; onDelta: (event: { kind: string; payload: string }) => void }) => {
+          capturedStream = stream;
+          await gate;
+          return {
+            userMessage: {
+              id: 'user-status',
+              sessionId: session.id,
+              role: 'user',
+              createdAt: NOW,
+              status: 'complete',
+              text: '问题',
+              blocks: [{ kind: 'text', text: '问题' }],
+            },
+            assistantMessage: {
+              id: 'assistant-status',
+              sessionId: session.id,
+              role: 'assistant',
+              createdAt: NOW,
+              status: 'complete',
+              text: '回复',
+              blocks: [{ kind: 'text', text: '回复' }],
+            },
+          };
+        }),
+      }));
+
+      let turnPromise: Promise<void> | null = null;
+      act(() => {
+        turnPromise = result.current.sendMessage('问题').then(() => undefined);
+      });
+
+      act(() => {
+        capturedStream?.onDelta({ kind: 'status', payload: '正在整理你的请求…' } as never);
+      });
+      await flushTimers();
+
+      expect(result.current.messages.find((item) => item.status === 'streaming')?.streamStatus)
+        .toBe('正在整理你的请求…');
+
+      await act(async () => {
+        releaseTurn?.();
+        await turnPromise;
+      });
+      // 收口后流内只剩正式消息，正式消息不携带 streamStatus（过程状态只属于流式占位）。
+      expect(result.current.messages.every((item) => item.streamStatus === undefined)).toBe(true);
+    });
+
+    it('思考增量超过 20000 字符软上限后停止追加（终态由编排器 8000 截断收口）', async () => {
+      let capturedStream: { runId: string; onDelta: (event: { kind: string; payload: string }) => void } | undefined;
+      let releaseTurn: (() => void) | null = null;
+      const gate = new Promise<void>((resolve) => {
+        releaseTurn = resolve;
+      });
+      const { result } = renderHook(() => useAIChatController({
+        initialSession: session,
+        runtimeSettings,
+        toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+        streamingEnabled: true,
+        onSendMessage: vi.fn(async (_text: string, stream?: { runId: string; onDelta: (event: { kind: string; payload: string }) => void }) => {
+          capturedStream = stream;
+          await gate;
+          return {
+            userMessage: {
+              id: 'user-cap',
+              sessionId: session.id,
+              role: 'user',
+              createdAt: NOW,
+              status: 'complete',
+              text: '问题',
+              blocks: [{ kind: 'text', text: '问题' }],
+            },
+            assistantMessage: {
+              id: 'assistant-cap',
+              sessionId: session.id,
+              role: 'assistant',
+              createdAt: NOW,
+              status: 'complete',
+              text: '回复',
+              blocks: [{ kind: 'text', text: '回复' }],
+            },
+          };
+        }),
+      }));
+
+      let turnPromise: Promise<void> | null = null;
+      act(() => {
+        turnPromise = result.current.sendMessage('问题').then(() => undefined);
+      });
+
+      // 单个增量超上限：slice 收口到 20000；上限后再来增量：不再增长。
+      act(() => {
+        capturedStream?.onDelta({ kind: 'reasoning-delta', payload: '思'.repeat(25000) } as never);
+        capturedStream?.onDelta({ kind: 'reasoning-delta', payload: '新增思考' } as never);
+      });
+      await flushTimers();
+
+      const streaming = result.current.messages.find((item) => item.status === 'streaming');
+      const thinkingText = streaming?.blocks.find((block) => block.kind === 'thinking')?.text ?? '';
+      expect(thinkingText).toHaveLength(20000);
+
+      await act(async () => {
+        releaseTurn?.();
+        await turnPromise;
+      });
+      expect(result.current.messages.map((item) => item.id)).toEqual(['user-cap', 'assistant-cap']);
+    });
   });
 });
 
