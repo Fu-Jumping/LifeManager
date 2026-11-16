@@ -507,3 +507,91 @@ describe('AI weekly reflection letter reasoning capture', () => {
     });
   });
 });
+
+describe('AI weekly reflection letter failure reasoning and stream gating', () => {
+  it('carries accumulated reasoning into the failure result when parsing fails', async () => {
+    // 只有思考增量、没有正文增量：provider 解析抛错时把已累积思考挂到错误对象上，
+    // reflection 的 catch 路径透传进失败结果。
+    const sseBody = [
+      'event: response.reasoning_summary_text.delta',
+      'data: {"delta":"写信前先核对周数据"}',
+      '',
+      'event: response.completed',
+      'data: {"type":"response.completed","response":{}}',
+      '',
+    ].join('\n');
+    const fetchMock = vi.fn(async () =>
+      new Response(sseBody, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      }));
+
+    const result = await generateReflectionLetterWithAI(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+        currentDate: '2026-03-15',
+        timezone: 'Asia/Shanghai',
+        weekPack: createWeekPack(),
+      },
+      {
+        apiKey: 'sk-openai',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+      },
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: 'invalid-schema' },
+      reasoning: '写信前先核对周数据',
+    });
+  });
+
+  it('forces non-streaming when enableStreaming is set but no runId subscriber exists', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      // 流式为增量上屏服务：无 runId 无订阅者，请求体不得再带 stream 标记。
+      expect(body.stream).toBeUndefined();
+
+      return createJsonResponse(200, {
+        id: 'resp_reflection',
+        output_text: JSON.stringify({
+          observations: [
+            {
+              dimension: 'sleep',
+              text: '本周入睡时间整体提前。',
+              dataStatus: 'sufficient',
+              evidence: ['睡眠 03-09 至 03-15：记录 6 天'],
+            },
+          ],
+          suggestedAction: { title: '下周尝试 23:30 前入睡' },
+          lastWeekReviewComment: '',
+          encouragement: '坚持记录本身就值得肯定。',
+        }),
+      });
+    });
+
+    const result = await generateReflectionLetterWithAI(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+        enableStreaming: true,
+        currentDate: '2026-03-15',
+        timezone: 'Asia/Shanghai',
+        weekPack: createWeekPack(),
+      },
+      {
+        apiKey: 'sk-openai',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+      },
+    );
+
+    expect(result).toMatchObject({
+      ok: true,
+      error: null,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

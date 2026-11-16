@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
+import { ProviderValidationHttpError } from '../providerRegistry';
 import {
   createSseDeltaFeeder,
   extractChatPlainText,
@@ -291,5 +292,70 @@ describe('structured output streaming callback variant', () => {
     const feeder = createSseDeltaFeeder({ forResponses: true }, collectCallbacks().callbacks);
     // 错误事件在完整块就绪时立即抛出（push 阶段），与整段路径错误语义一致。
     expect(() => feeder.push('event: response.failed\ndata: {"error":{"message":"boom"}}\n\n')).toThrow('boom');
+  });
+});
+
+// 解析失败时已累积的思考不能随异常丢弃：挂到错误对象上供上层失败结果透传。
+describe('structured output error reasoning attachment', () => {
+  const captureThrow = (fn: () => unknown): unknown => {
+    try {
+      fn();
+    } catch (error) {
+      return error;
+    }
+    throw new Error('expected the call to throw');
+  };
+
+  it('carries accumulated reasoning on streaming finalize errors (chat-completions face)', () => {
+    const sse = [
+      'data: {"choices":[{"delta":{"reasoning_content":"先想一步"}}]}',
+      '',
+      'data: {"choices":[{"delta":{"content":"这不是"}}]}',
+      '',
+      'data: {"choices":[{"delta":{"content":"JSON"}}]}',
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\n');
+
+    const error = captureThrow(() => parseChatCompletionsStructuredBodyWithMeta(sse));
+    expect(error).toBeInstanceOf(ProviderValidationHttpError);
+    expect((error as { reasoning?: string }).reasoning).toBe('先想一步');
+  });
+
+  it('carries accumulated reasoning on streaming finalize errors (responses face)', () => {
+    const sse = [
+      'event: response.reasoning_summary_text.delta',
+      'data: {"delta":"推理一"}',
+      '',
+      'event: response.output_text.delta',
+      'data: {"delta":"也不是"}',
+      '',
+      'event: response.output_text.delta',
+      'data: {"delta":"JSON"}',
+      '',
+      'event: response.completed',
+      'data: {"type":"response.completed","response":{}}',
+      '',
+    ].join('\n');
+
+    const error = captureThrow(() => parseResponsesStructuredBodyWithMeta(sse));
+    expect(error).toBeInstanceOf(ProviderValidationHttpError);
+    expect((error as { reasoning?: string }).reasoning).toBe('推理一');
+  });
+
+  it('leaves the error object untouched when no reasoning was accumulated', () => {
+    const sse = [
+      'data: {"choices":[{"delta":{"content":"这不是"}}]}',
+      '',
+      'data: {"choices":[{"delta":{"content":"JSON"}}]}',
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\n');
+
+    const error = captureThrow(() => parseChatCompletionsStructuredBodyWithMeta(sse));
+    expect(error).toBeInstanceOf(ProviderValidationHttpError);
+    expect('reasoning' in (error as object)).toBe(false);
   });
 });

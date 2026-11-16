@@ -1,7 +1,11 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { sendAIStreamDelta } from './streamBridge';
 import { parseAIInput } from './parseInput';
 import { ProviderValidationHttpError } from './providerRegistry';
+
+// 流事件出口替换为可观测的 mock（渲染端订阅不在本文件测试范围）。
+vi.mock('./streamBridge', () => ({ sendAIStreamDelta: vi.fn() }));
 
 const createRegistry = (adapterOverrides: Partial<{
   parseInput: (request: unknown) => Promise<{
@@ -275,7 +279,7 @@ describe('parseAIInput', () => {
     });
   });
 
-  it('passes the streaming preference through to the provider adapter', async () => {
+  it('forces non-streaming when enableStreaming is set but no runId subscriber exists', async () => {
     const parseInputMock = vi.fn(async () => ({
       surface: 'responses' as const,
       message: '解析完成',
@@ -308,6 +312,51 @@ describe('parseAIInput', () => {
         registry: createRegistry({
           parseInput: parseInputMock,
         }),
+      },
+    );
+
+    expect(parseInputMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enableStreaming: false,
+      }),
+    );
+    expect(vi.mocked(sendAIStreamDelta)).not.toHaveBeenCalled();
+  });
+
+  it('keeps streaming on when enableStreaming is set and a runId subscriber exists', async () => {
+    const parseInputMock = vi.fn(async () => ({
+      surface: 'responses' as const,
+      message: '解析完成',
+      rawResult: {
+        clarifications: [],
+        clarificationQuestions: [],
+        tasks: [],
+        taskUpdates: [],
+        dailySummaryDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        focusCandidates: [],
+        dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
+        waterCandidate: null,
+        memoryDrafts: [],
+        unclassifiedText: '',
+      },
+    }));
+
+    await parseAIInput(
+      {
+        ...baseInput,
+        enableStreaming: true,
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-04-17T12:00:00.000Z',
+        registry: createRegistry({
+          parseInput: parseInputMock,
+        }),
+        runId: 'run-stream',
       },
     );
 
@@ -1646,6 +1695,7 @@ describe('parseAIInput', () => {
         registry: createRegistry({
           parseInput: parseInputMock,
         }),
+        runId: 'run-stream-retry',
       },
     );
 
@@ -1833,6 +1883,123 @@ describe('parseAIInput structure retry', () => {
     expect(parseInputMock).toHaveBeenCalledTimes(2);
     expect(result.ok).toBe(false);
     expect(result.error).toMatchObject({ code: 'invalid-json' });
+  });
+
+  it('carries error-attached reasoning into the failure result when the retry ladder is exhausted', async () => {
+    const reasoningError = new ProviderValidationHttpError(
+      200,
+      'Provider returned invalid JSON content',
+      'responses',
+    );
+    (reasoningError as { reasoning?: string }).reasoning = '解析前的思考';
+    const parseInputMock = vi.fn(async () => {
+      throw reasoningError;
+    });
+
+    const result = await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-04-17T12:00:00.000Z',
+      registry: createRegistry({ parseInput: parseInputMock as never }),
+    });
+
+    expect(parseInputMock).toHaveBeenCalledTimes(2);
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatchObject({ code: 'invalid-json' });
+    expect(result.reasoning).toBe('解析前的思考');
+  });
+});
+
+// 重试换新请求前先发 reset 清空渲染端已累积的正文/思考，再发本次尝试的状态文案。
+describe('parseAIInput stream reset events', () => {
+  const baseInput = {
+    providerPreset: 'openai' as const,
+    baseUrl: ' https://api.openai.com/v1/ ',
+    model: ' gpt-4.1-mini ',
+    enableStreaming: true,
+    input: '今天把统计页导出问题处理掉，顺便写进今日总结',
+    context: {
+      currentDate: '2026-04-17',
+      timezone: 'Asia/Shanghai',
+      weekStartDate: '2026-04-13',
+      weekEndDate: '2026-04-19',
+      dailyWaterGoal: 2000,
+    },
+  };
+
+  beforeEach(() => {
+    vi.mocked(sendAIStreamDelta).mockClear();
+  });
+
+  it('emits a reset event before each retry status across the retry ladder', async () => {
+    const parseInputMock = vi.fn()
+      .mockRejectedValueOnce(new Error('invalid-json'))
+      .mockRejectedValueOnce(
+        new ProviderValidationHttpError(200, 'Provider returned invalid JSON content', 'responses'),
+      )
+      .mockResolvedValueOnce({
+        surface: 'responses' as const,
+        message: '解析完成',
+        rawResult: {
+          clarifications: [],
+          clarificationQuestions: [],
+          tasks: [
+            { title: '第三次尝试成功', isDailyPlan: false },
+          ],
+          taskUpdates: [],
+          dailySummaryDraft: null,
+          weeklyReviewDraft: null,
+          sleepCandidate: null,
+          focusCandidates: [],
+          dietCandidates: [],
+          habitRecordCandidates: [],
+          habitCandidates: [],
+          waterCandidate: null,
+          memoryDrafts: [],
+          unclassifiedText: '',
+        },
+      });
+
+    const result = await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-04-17T12:00:00.000Z',
+      registry: createRegistry({ parseInput: parseInputMock as never }),
+      runId: 'run-reset',
+    });
+
+    expect(result.ok).toBe(true);
+    expect(parseInputMock).toHaveBeenCalledTimes(3);
+    const events = vi.mocked(sendAIStreamDelta).mock.calls.filter(
+      ([runId]) => runId === 'run-reset',
+    );
+    expect(events.map(([, input]) => input.kind)).toEqual(['reset', 'status', 'reset', 'status']);
+    expect(events.map(([, input]) => input.payload)).toEqual([
+      '',
+      '流式解析失败，正在改用整段重试…',
+      '',
+      '第 2 次结构纠偏重试中…',
+    ]);
+  });
+
+  it('emits no events when no runId subscriber exists even during retries', async () => {
+    const parseInputMock = vi.fn(async () => {
+      throw new ProviderValidationHttpError(200, 'Provider returned invalid JSON content', 'responses');
+    });
+
+    const result = await parseAIInput(
+      {
+        ...baseInput,
+        enableStreaming: false,
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-04-17T12:00:00.000Z',
+        registry: createRegistry({ parseInput: parseInputMock as never }),
+      },
+    );
+
+    expect(result.ok).toBe(false);
+    expect(parseInputMock).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(sendAIStreamDelta)).not.toHaveBeenCalled();
   });
 });
 

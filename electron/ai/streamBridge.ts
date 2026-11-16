@@ -13,13 +13,14 @@ export type AIStreamDeltaKind =
   | 'text-delta'
   | 'reasoning-delta'
   | 'status'
+  | 'reset'
   | 'done'
   | 'error';
 
 export interface AIStreamDeltaPayload {
   runId: string;
   kind: AIStreamDeltaKind;
-  /** 增量片段或状态文案；done/error 时为空串或错误信息。 */
+  /** 增量片段或状态文案；done/error/reset 时为空串或错误信息。 */
   payload: string;
   at: string;
 }

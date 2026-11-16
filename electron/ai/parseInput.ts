@@ -598,6 +598,8 @@ const buildFailureResult = (
   latencyMs: number,
   error: AIAssistantParseError,
   overrides: Partial<AIAssistantParseResult> = {},
+  /** provider 层挂在错误对象上的已累积思考（结构解析失败时保留），缺省不透传。 */
+  reasoning?: string,
 ): AIAssistantParseResult => {
   const preset = getAIProviderPreset(input.providerPreset);
 
@@ -612,6 +614,7 @@ const buildFailureResult = (
     parsedAt,
     latencyMs,
     message: overrides.message ?? '解析失败',
+    ...(reasoning?.trim() ? { reasoning: reasoning.trim() } : {}),
     warnings: overrides.warnings ?? [],
     parsed: overrides.parsed ?? createEmptyAIAssistantParsePayload(),
     error,
@@ -664,11 +667,22 @@ const isStructureParseError = (error: unknown): boolean => (
   error instanceof ProviderValidationHttpError && error.statusCode === 200
 );
 
+/** 读取 provider 层挂在错误对象上的已累积思考（见 structuredOutput 的 attachReasoningToError），无则空串。 */
+const readErrorReasoning = (error: unknown): string => {
+  if (typeof error !== 'object' || error === null) {
+    return '';
+  }
+  const reasoning = (error as { reasoning?: unknown }).reasoning;
+  return typeof reasoning === 'string' ? reasoning.trim() : '';
+};
+
 const normalizeThrownError = (
   error: unknown,
   input: AIAssistantParseInput,
   parsedAt: string,
   latencyMs: number,
+  /** 结构解析失败时从错误对象读到的已累积思考，透传进失败结果（缺省不透传）。 */
+  reasoning?: string,
 ): AIAssistantParseResult => {
   if (error instanceof ProviderValidationHttpError) {
     const code = mapStatusCodeToErrorCode(error.statusCode, error.message);
@@ -685,6 +699,7 @@ const normalizeThrownError = (
       {
         surface: error.surface,
       },
+      reasoning,
     );
   }
 
@@ -693,7 +708,7 @@ const normalizeThrownError = (
       code: 'timeout',
       retryable: true,
       message: '解析超时',
-    });
+    }, {}, reasoning);
   }
 
   if (
@@ -704,7 +719,7 @@ const normalizeThrownError = (
       code: 'timeout',
       retryable: true,
       message: '解析超时',
-    });
+    }, {}, reasoning);
   }
 
   if (error instanceof Error && error.message === 'invalid-json') {
@@ -712,7 +727,7 @@ const normalizeThrownError = (
       code: 'invalid-json',
       retryable: false,
       message: 'AI 返回的结构化结果无法解析',
-    });
+    }, {}, reasoning);
   }
 
   if (error instanceof Error && error.message === 'invalid-schema') {
@@ -720,7 +735,7 @@ const normalizeThrownError = (
       code: 'invalid-schema',
       retryable: false,
       message: 'AI 返回了不符合项目结构的结果',
-    });
+    }, {}, reasoning);
   }
 
   return buildFailureResult(input, parsedAt, latencyMs, {
@@ -730,7 +745,7 @@ const normalizeThrownError = (
       error instanceof Error && error.message.trim()
         ? error.message
         : '解析请求失败',
-  });
+  }, {}, reasoning);
 };
 
 export const parseAIInput = async (
@@ -747,7 +762,8 @@ export const parseAIInput = async (
   const apiKey = normalizeOptionalString(deps.apiKey);
   const normalizedBaseUrl = normalizeBaseUrl(input.baseUrl);
   const normalizedModel = normalizeOptionalString(input.model);
-  const enableStreaming = normalizeBoolean(input.enableStreaming);
+  // 流式是为增量上屏服务的：没有 runId 就没有订阅者，强制走整段路径省掉 SSE 分帧开销。
+  const enableStreaming = normalizeBoolean(input.enableStreaming) && Boolean(deps.runId);
   const normalizedInput = normalizeOptionalString(input.input);
   const preset = getAIProviderPreset(input.providerPreset);
 
@@ -808,6 +824,14 @@ export const parseAIInput = async (
     }
   };
 
+  // 重试换新请求前先发 reset 清空渲染端已累积的正文/思考，避免新旧尝试的增量重复串接。
+  const notifyRetryAttempt = (message: string) => {
+    if (deps.runId) {
+      sendAIStreamDelta(deps.runId, { kind: 'reset', payload: '' });
+      notifyParseStatus(message);
+    }
+  };
+
   const requestParse = (userPrompt: string, withStreaming: boolean) => {
     const parseRequest: ProviderParseRequestWithStream = {
       ...parseRequestBase,
@@ -825,22 +849,22 @@ export const parseAIInput = async (
       providerResult = await requestParse(parseRequestBase.userPrompt, enableStreaming);
     } catch (firstError) {
       if (enableStreaming && isInvalidJsonError(firstError)) {
-        // capture 阶段反馈（流式#8）：重试链路每次尝试发 status 事件，缓解长等待无反馈。
-        notifyParseStatus('流式解析失败，正在改用整段重试…');
+        // capture 阶段反馈（流式#8）：重试链路每次尝试前发 reset + status，缓解长等待无反馈。
+        notifyRetryAttempt('流式解析失败，正在改用整段重试…');
         try {
           providerResult = await requestParse(parseRequestBase.userPrompt, false);
         } catch (secondError) {
           if (!isStructureParseError(secondError)) {
             throw secondError;
           }
-          notifyParseStatus('第 2 次结构纠偏重试中…');
+          notifyRetryAttempt('第 2 次结构纠偏重试中…');
           providerResult = await requestParse(
             `${parseRequestBase.userPrompt}\n\n${PARSE_STRUCTURE_RETRY_NOTE}`,
             false,
           );
         }
       } else if (isStructureParseError(firstError)) {
-        notifyParseStatus('第 2 次结构纠偏重试中…');
+        notifyRetryAttempt('第 2 次结构纠偏重试中…');
         providerResult = await requestParse(
           `${parseRequestBase.userPrompt}\n\n${PARSE_STRUCTURE_RETRY_NOTE}`,
           false,
@@ -926,6 +950,8 @@ export const parseAIInput = async (
       },
       parsedAt,
       Date.now() - startedAt,
+      // 结构解析失败时保留 provider 已累积的思考（挂在错误对象上），供渲染端透出。
+      readErrorReasoning(error) || undefined,
     );
   }
 };

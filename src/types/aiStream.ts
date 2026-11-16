@@ -8,6 +8,7 @@ export type AIChatStreamEventKind =
   | 'text-delta'
   | 'reasoning-delta'
   | 'status'
+  | 'reset'
   | 'done'
   | 'error';
 

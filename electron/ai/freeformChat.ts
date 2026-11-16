@@ -14,6 +14,7 @@ import {
   createProviderRegistry,
   ProviderValidationHttpError,
   type AIProviderRegistry,
+  type ProviderChatSuccess,
 } from './providerRegistry';
 import type { ProviderChatRequestWithStream } from './providers/structuredOutput';
 import { sendAIStreamDelta } from './streamBridge';
@@ -122,6 +123,8 @@ const buildFailureResult = (
   latencyMs: number,
   error: AIFreeformChatError,
   overrides: Partial<AIFreeformChatResponse> = {},
+  /** provider 层已捕获的思考（响应解析失败时保留），缺省不透传。 */
+  reasoning?: string,
 ): AIFreeformChatResponse => {
   const preset = getAIProviderPreset(input.providerPreset);
 
@@ -137,6 +140,7 @@ const buildFailureResult = (
     latencyMs,
     message: overrides.message
       ?? (error.message.trim() || '对话生成失败'),
+    ...(reasoning?.trim() ? { reasoning: reasoning.trim() } : {}),
     replyText: overrides.replyText ?? '',
     error,
   };
@@ -154,11 +158,22 @@ const buildPreflightError = (
     message,
   });
 
+/** 读取 provider 层挂在错误对象上的已累积思考（见 structuredOutput 的 attachReasoningToError），无则空串。 */
+const readErrorReasoning = (error: unknown): string => {
+  if (typeof error !== 'object' || error === null) {
+    return '';
+  }
+  const reasoning = (error as { reasoning?: unknown }).reasoning;
+  return typeof reasoning === 'string' ? reasoning.trim() : '';
+};
+
 const normalizeThrownError = (
   error: unknown,
   input: AIFreeformChatInput,
   repliedAt: string,
   latencyMs: number,
+  /** 响应解析失败时保留的已捕获思考，透传进失败结果（缺省不透传）。 */
+  reasoning?: string,
 ): AIFreeformChatResponse => {
   if (error instanceof ProviderValidationHttpError) {
     const code = mapStatusCodeToErrorCode(error.statusCode, error.message);
@@ -175,6 +190,7 @@ const normalizeThrownError = (
       {
         surface: error.surface,
       },
+      reasoning,
     );
   }
 
@@ -186,7 +202,7 @@ const normalizeThrownError = (
       code: 'timeout',
       retryable: true,
       message: '对话生成超时',
-    });
+    }, {}, reasoning);
   }
 
   return buildFailureResult(input, repliedAt, latencyMs, {
@@ -196,7 +212,7 @@ const normalizeThrownError = (
       error instanceof Error && error.message.trim()
         ? error.message
         : '对话请求失败',
-  });
+  }, {}, reasoning);
 };
 
 export const freeformChatWithAI = async (
@@ -241,6 +257,8 @@ export const freeformChatWithAI = async (
   const timeoutMs = getFreeformChatTimeoutMs(input.providerPreset);
   const history = normalizeHistory(input.history);
 
+  // providerResult 提升到 try 外：归一化失败等 catch 路径也能取到已捕获的思考。
+  let providerResult: ProviderChatSuccess | null = null;
   try {
     const chatRequest: ProviderChatRequestWithStream = {
       providerPreset: input.providerPreset,
@@ -248,7 +266,8 @@ export const freeformChatWithAI = async (
       model: normalizedModel,
       apiKey,
       timeoutMs,
-      enableStreaming: input.enableStreaming === true,
+      // 流式是为增量上屏服务的：没有 runId 就没有订阅者，强制走整段路径省掉 SSE 分帧开销。
+      enableStreaming: input.enableStreaming === true && Boolean(deps.runId),
       reasoningEffort: input.reasoningEffort,
       systemPrompt: buildAIFreeformChatSystemPrompt(input.context),
       messages: [
@@ -257,7 +276,7 @@ export const freeformChatWithAI = async (
       ],
       onDelta: buildOnDeltaFromRunId(deps.runId),
     };
-    const providerResult = await registry.get(preset.kind).runChat(chatRequest);
+    providerResult = await registry.get(preset.kind).runChat(chatRequest);
     if (deps.runId) {
       sendAIStreamDelta(deps.runId, { kind: 'done', payload: '' });
     }
@@ -298,6 +317,8 @@ export const freeformChatWithAI = async (
       },
       repliedAt,
       Date.now() - startedAt,
+      // providerResult 在手（如归一化失败）优先用它的思考；否则读错误对象上挂的思考。
+      providerResult?.reasoning?.trim() || readErrorReasoning(error) || undefined,
     );
   }
 };
