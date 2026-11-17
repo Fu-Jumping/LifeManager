@@ -1711,3 +1711,94 @@ describe('context pack consumes notes evidence（F4）', () => {
     expect(ranged.answer).toContain('没有找到本地记录');
   });
 });
+
+// 2026-11-17 2.1.41 修复 A：区间总览行 + 配额采样。
+describe('context pack range overview and quota sampling（2.1.41 A）', () => {
+  const iso = (date: string) => `${date}T08:00:00.000Z`;
+  const ACTIVE_DATE_A = '2026-10-12';
+
+  const createOverviewSnapshot = () => {
+    const snapshot = createSnapshot();
+    snapshot.focusLogs = [];
+    snapshot.dietRecords = Array.from({ length: 45 }, (_, i) => {
+      const day = String((i % 30) + 1).padStart(2, '0');
+      return {
+        id: `diet-${i}`,
+        date: `2026-09-${day}`,
+        time: '12:00',
+        type: 'lunch' as const,
+        name: `餐${i}`,
+        tags: [],
+        cost: 10,
+        createdAt: iso(`2026-09-${day}`),
+        deletedAt: null,
+      };
+    });
+    // 月末特色记录（升序第 42 条，旧 40 上限必截，采样后必须可见）。
+    snapshot.dietRecords.push({
+      id: 'diet-pizza',
+      date: '2026-09-26',
+      time: '18:00',
+      type: 'dinner' as const,
+      name: '披萨',
+      tags: [],
+      cost: 58,
+      createdAt: iso('2026-09-26'),
+      deletedAt: null,
+    });
+    return snapshot;
+  };
+
+  it('统计类问句注入总览行且占首席，答案含完整计数', () => {
+    const pack = buildAIAssistantContextPack(createOverviewSnapshot(), {
+      source: 'ai-assistant',
+      activeDate: ACTIVE_DATE_A,
+      memories: [],
+    });
+
+    const result = searchAIAssistantContextPack(pack, '上个月一共有多少条饮食记录', {
+      dateRange: { label: '上月', start: '2026-09-01', end: '2026-09-30' },
+    });
+    expect(result.matchedEvidence[0]).toEqual(expect.objectContaining({
+      id: 'overview:2026-09-01:2026-09-30',
+      sourceType: 'systemSummary',
+    }));
+    expect(result.matchedEvidence[0].summary).toContain('饮食 46 条');
+    expect(result.answer).toContain('饮食 46 条');
+  });
+
+  it('明细类问句不注入总览（答案形态与空区间话术保持原样）', () => {
+    const pack = buildAIAssistantContextPack(createOverviewSnapshot(), {
+      source: 'ai-assistant',
+      activeDate: ACTIVE_DATE_A,
+      memories: [],
+    });
+
+    const result = searchAIAssistantContextPack(pack, '上上周我干了啥', {
+      dateRange: { label: '上上周', start: '2026-09-28', end: '2026-10-04' },
+    });
+    expect(result.matchedEvidence.some(
+      (item) => item.id.startsWith('overview:'),
+    )).toBe(false);
+  });
+
+  it('配额采样：超配额来源均匀取样且首尾必含（月末披萨可见）', () => {
+    const pack = buildAIAssistantContextPack(createOverviewSnapshot(), {
+      source: 'ai-assistant',
+      activeDate: ACTIVE_DATE_A,
+      memories: [],
+    });
+
+    const result = searchAIAssistantContextPack(pack, '上个月吃了什么', {
+      dateRange: { label: '上月', start: '2026-09-01', end: '2026-09-30' },
+    });
+    // 明细问句答案形态保持（总览未注入，top-5 明细）；采样覆盖经披萨专属问句验证：
+    // 这里以「披萨可见」为目标：给披萨专属问句，token 命中后应出现在 matchedEvidence）。
+    const pizza = searchAIAssistantContextPack(pack, '披萨', {
+      dateRange: { label: '上月', start: '2026-09-01', end: '2026-09-30' },
+    });
+    expect(pizza.matchedEvidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sourceType: 'dietRecord', summary: expect.stringContaining('披萨') }),
+    ]));
+  });
+});

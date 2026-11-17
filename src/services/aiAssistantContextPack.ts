@@ -1083,9 +1083,6 @@ const isEvidenceWithinDateRange = (
     && date <= range.end;
 };
 
-// 区间直查上限：防止超大库把区间证据撑爆（答案最终只取 top 5）。
-const MAX_RANGE_SCAN_EVIDENCE = 40;
-
 const buildRangeScanEvidence = (
   snapshot: DBData,
   range: RecallDateRange,
@@ -1243,12 +1240,71 @@ const buildRangeScanEvidence = (
       });
     });
 
+  // 区间明细直查（2026-11-17 2.1.41 修复 A 二版）：区间内全量返回、不在此处
+  // 截断——配额截断移到 search 层打分之后（每来源类型按分数取 top，token 强
+  // 命中的具体记录必然入选；首版「先盲采样再打分」会漏掉采样点之间的记录，
+  // RM41 披萨即在此暴露）。统计类提问的完整性由区间总览行独立承担。
   return datedItems
     .filter((item) => item.date >= range.start && item.date <= range.end)
     .sort((left, right) => left.date.localeCompare(right.date))
-    .slice(0, MAX_RANGE_SCAN_EVIDENCE)
     .map((item) => item.build());
 };
+
+// 区间总览（2026-11-17 2.1.41 修复 A）：统计类提问（多少条/花了多少/平均怎样）
+// 由一条全量聚合证据直接回答——汇总遍历无截断，统计完整性不再受明细采样上限
+// 影响。0 值类别不列，避免总览行稀释有效信息。
+export const buildRangeOverviewEvidence = (
+  snapshot: DBData,
+  range: RecallDateRange,
+): AIAssistantContextEvidence => {
+  const inRange = (date: string | undefined): boolean =>
+    typeof date === 'string' && date >= range.start && date <= range.end;
+
+  const journalCount = Object.values(snapshot.journals)
+    .filter((journal) => inRange(journal.date) && journal.lifeLog?.trim()).length;
+  const rangeTasks = getTaskDateRangeViews(snapshot, { startDate: range.start, endDate: range.end });
+  const taskDone = rangeTasks.filter((task) => task.status === 'completed').length;
+  const rangeDiet = snapshot.dietRecords.filter((record) => !record.deletedAt && inRange(record.date));
+  const dietCost = rangeDiet.reduce((sum, record) => sum + (typeof record.cost === 'number' ? record.cost : 0), 0);
+  const sleepDays = snapshot.sleepRecords.filter((record) => !record.deletedAt && inRange(record.date)).length;
+  const waterDays = snapshot.waterRecords.filter((record) => !record.deletedAt && inRange(record.date)).length;
+  const habitCount = snapshot.habitRecords.filter((record) => !record.deletedAt && inRange(record.date)).length;
+  const rangeFocus = snapshot.focusLogs.filter((log) => !log.deletedAt && inRange(log.date));
+  const focusMinutes = rangeFocus.reduce((sum, log) => sum + (Number.isFinite(log.duration) ? log.duration : 0), 0);
+  const reviewCount = snapshot.weeklyReviews
+    .filter((review) => !review.deletedAt && review.startDate <= range.end && review.endDate >= range.start)
+    .length;
+
+  const parts = [
+    journalCount > 0 ? `日记 ${journalCount} 篇` : '',
+    rangeTasks.length > 0 ? `任务 ${rangeTasks.length} 条（完成 ${taskDone}）` : '',
+    rangeDiet.length > 0 ? `饮食 ${rangeDiet.length} 条${dietCost > 0 ? `，花费合计 ${dietCost} 元` : ''}` : '',
+    sleepDays > 0 ? `睡眠 ${sleepDays} 天` : '',
+    waterDays > 0 ? `饮水 ${waterDays} 天` : '',
+    habitCount > 0 ? `习惯打卡 ${habitCount} 次` : '',
+    rangeFocus.length > 0 ? `专注 ${rangeFocus.length} 次共 ${Math.round(focusMinutes)} 分钟` : '',
+    reviewCount > 0 ? `周回顾 ${reviewCount} 篇` : '',
+  ].filter(Boolean);
+
+  return {
+    id: `overview:${range.start}:${range.end}`,
+    sourceType: 'systemSummary',
+    sourceId: `overview:${range.start}:${range.end}`,
+    title: `${range.label}（${range.start} 至 ${range.end}）总览`,
+    summary: parts.length > 0
+      ? `该区间全部记录统计（完整数字，非部分明细）：${parts.join('；')}`
+      : '该区间没有找到本地记录',
+    date: range.start,
+  };
+};
+
+// 统计类问句词面（2026-11-17 2.1.41 修复 A）：命中时区间检索才注入全量总览行
+// ——统计完整性由总览承担；明细问句不注入，保持既有「结论=最命中明细」的答案
+// 形态与空区间诚实话术（总览抢结论位/污染空区间话术是首版教训）。
+const RANGE_OVERVIEW_QUERY_PATTERN = /多少条|多少篇|多少次|多少天|一共|总共|合计|几次|几篇|几天|多少/u;
+
+// 区间明细的每来源类型配额（打分后按分数取 top；周回顾低频不设限）。
+const PER_SOURCE_MATCH_QUOTA = 8;
 
 export const searchAIAssistantContextPack = (
   pack: AIAssistantContextPack,
@@ -1306,7 +1362,15 @@ export const searchAIAssistantContextPack = (
           merged.set(item.id, item);
         }
       });
-      return [...merged.values()];
+      const candidates = [...merged.values()];
+      // 区间总览（2.1.41 修复 A）：仅统计类提问注入全量聚合行。
+      if (snapshot && RANGE_OVERVIEW_QUERY_PATTERN.test(normalizedQuery)) {
+        const overview = buildRangeOverviewEvidence(snapshot, dateRange);
+        if (!candidates.some((item) => item.id === overview.id)) {
+          candidates.unshift(overview);
+        }
+      }
+      return candidates;
     })()
     : null;
   const rankedInRange = rangeCandidates
@@ -1334,7 +1398,41 @@ export const searchAIAssistantContextPack = (
         return left.title.localeCompare(right.title);
       })
     : rankedEvidence;
-  const matchedEvidence = rankedInRange.slice(0, 5);
+  // 区间明细配额（2.1.41 修复 A 二版）：打分后每来源类型按分数取 top——
+  // token 强命中的具体记录必然入选，配额只控制答案的明细容量（每类 8）。
+  const applyPerSourceQuota = (
+    ranked: AIAssistantContextEvidence[],
+  ): AIAssistantContextEvidence[] => {
+    const counted = new Map<string, number>();
+    const picked: AIAssistantContextEvidence[] = [];
+    for (const item of ranked) {
+      const used = counted.get(item.sourceType) ?? 0;
+      if (item.sourceType !== 'weeklyReview' && used >= PER_SOURCE_MATCH_QUOTA) {
+        continue;
+      }
+      counted.set(item.sourceType, used + 1);
+      picked.push(item);
+    }
+    return picked;
+  };
+  const quotaRanked = dateRange ? applyPerSourceQuota(rankedInRange) : rankedInRange;
+
+  // 区间统计问句下总览行固定占首席（统计由它直接回答），其余席位给打分明细。
+  const overviewWanted = Boolean(
+    dateRange && RANGE_OVERVIEW_QUERY_PATTERN.test(normalizedQuery),
+  );
+  const overviewId = overviewWanted && dateRange
+    ? `overview:${dateRange.start}:${dateRange.end}`
+    : null;
+  const rankedWithoutOverview = overviewId
+    ? quotaRanked.filter((item) => item.id !== overviewId)
+    : quotaRanked;
+  const overviewEvidence = overviewId
+    ? quotaRanked.find((item) => item.id === overviewId)
+    : undefined;
+  const matchedEvidence = overviewEvidence
+    ? [overviewEvidence, ...rankedWithoutOverview.slice(0, 4)]
+    : quotaRanked.slice(0, 5);
 
   const memoryEvidence = matchedEvidence.filter((item) => item.sourceType === 'memory');
   const historyEvidence = matchedEvidence.filter((item) => item.sourceType !== 'memory');
