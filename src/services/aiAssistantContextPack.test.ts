@@ -1531,3 +1531,183 @@ describe('context pack evidence expansion and sleep-quality hints', () => {
     ]));
   });
 });
+
+// 2026-11-17 历史材料读取轮（FM5）：区间直查补专注与周回顾。
+describe('context pack range scan covers focus logs and weekly reviews（FM5）', () => {
+  const iso = (date: string) => `${date}T08:00:00.000Z`;
+  const ACTIVE_DATE = '2026-10-12';
+
+  it('上周专注时长问句经区间直查命中专注记录（基线 RM22 落兜底）', () => {
+    const snapshot = createSnapshot();
+    snapshot.focusLogs = [
+      {
+        id: 'focus-w1008',
+        date: '2026-10-08',
+        startTime: '19:00',
+        endTime: '21:00',
+        duration: 120,
+        tag: '学习',
+        content: '考研数学基础讲义',
+        createdAt: iso('2026-10-08'),
+        deletedAt: null,
+      },
+    ];
+
+    const pack = buildAIAssistantContextPack(snapshot, {
+      source: 'ai-assistant',
+      activeDate: ACTIVE_DATE,
+      memories: [],
+    });
+
+    const lastWeek = searchAIAssistantContextPack(pack, '我上周专注了多久', {
+      dateRange: { label: '上周', start: '2026-10-05', end: '2026-10-11' },
+    });
+    expect(lastWeek.matchedEvidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'focus:focus-w1008',
+        sourceType: 'focus',
+        date: '2026-10-08',
+        summary: expect.stringContaining('120 分钟'),
+      }),
+    ]));
+    expect(lastWeek.answer).not.toContain('没有找到本地记录');
+  });
+
+  it('上月的周回顾经区间直查命中跨月边界的回顾（基线 RM44 落兜底）', () => {
+    const snapshot = createSnapshot();
+    snapshot.weeklyReviews = [
+      {
+        id: 'wr-sep3',
+        startDate: '2026-09-21',
+        endDate: '2026-09-27',
+        content: '本周完成数据库实验二和机器学习论文精读。',
+        createdAt: iso('2026-09-27'),
+        updatedAt: iso('2026-09-27'),
+        deletedAt: null,
+      },
+      {
+        // 跨月边界：结束日在十月，但与九月区间有重叠。
+        id: 'wr-sep4',
+        startDate: '2026-09-28',
+        endDate: '2026-10-04',
+        content: '国庆假期，出行安排顺利。',
+        createdAt: iso('2026-10-04'),
+        updatedAt: iso('2026-10-04'),
+        deletedAt: null,
+      },
+    ];
+
+    const pack = buildAIAssistantContextPack(snapshot, {
+      source: 'ai-assistant',
+      activeDate: ACTIVE_DATE,
+      memories: [],
+    });
+
+    const lastMonth = searchAIAssistantContextPack(pack, '上个月的周回顾写了什么', {
+      dateRange: { label: '上月', start: '2026-09-01', end: '2026-09-30' },
+    });
+    const reviewIds = lastMonth.matchedEvidence
+      .filter((item) => item.sourceType === 'weeklyReview')
+      .map((item) => item.id);
+    expect(reviewIds).toContain('weekly-review:wr-sep3');
+    expect(reviewIds).toContain('weekly-review:wr-sep4');
+  });
+
+  it('倒计时证据摘要带「倒计时」标签词，回看检索可命中（基线 RM24 空答）', () => {
+    const snapshot = createSnapshot();
+    snapshot.countdowns = [
+      {
+        id: 'cd-kaoyan',
+        title: '考研报名截止',
+        targetDate: '2026-11-01',
+        category: '考试',
+        createdAt: iso('2026-09-15'),
+      },
+    ];
+
+    const pack = buildAIAssistantContextPack(snapshot, {
+      source: 'ai-assistant',
+      activeDate: ACTIVE_DATE,
+      memories: [],
+    });
+
+    const result = searchAIAssistantContextPack(pack, '我有哪些倒计时');
+    expect(result.matchedEvidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'countdown:cd-kaoyan',
+        summary: expect.stringContaining('倒计时'),
+      }),
+    ]));
+    expect(result.answer).not.toContain('没有足够依据');
+  });
+});
+
+// 2026-11-17 历史材料读取轮（F4）：笔记证据进入证据包。
+describe('context pack consumes notes evidence（F4）', () => {
+  const iso = (date: string) => `${date}T08:00:00.000Z`;
+  const ACTIVE_DATE_NOTES = '2026-10-12';
+
+  const createNotesSnapshot = () => {
+    const snapshot = createSnapshot();
+    snapshot.focusLogs = [];
+    return snapshot;
+  };
+
+  it('笔记证据进入证据池且检索可命中（基线 RM66 缺口）', () => {
+    const pack = buildAIAssistantContextPack(createNotesSnapshot(), {
+      source: 'ai-assistant',
+      activeDate: ACTIVE_DATE_NOTES,
+      memories: [],
+      notes: [
+        { path: '学习/考研复习计划.md', title: '考研复习计划', excerpt: '数学一复习计划：每天三小时，十月下旬开始做真题。' },
+      ],
+    });
+
+    const noteEvidence = pack.evidence.filter((item) => item.sourceType === 'note');
+    expect(noteEvidence).toEqual([expect.objectContaining({
+      id: 'note:学习/考研复习计划.md',
+      title: '考研复习计划',
+    })]);
+
+    const result = searchAIAssistantContextPack(pack, '笔记里有没有考研复习计划');
+    expect(result.matchedEvidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sourceType: 'note', title: '考研复习计划' }),
+    ]));
+  });
+
+  it('笔记摘要行进入 summary；无笔记时为 none', () => {
+    const withNotes = buildAIAssistantContextPack(createNotesSnapshot(), {
+      source: 'ai-assistant',
+      activeDate: ACTIVE_DATE_NOTES,
+      memories: [],
+      notes: [
+        { path: 'a.md', title: 'a', excerpt: '内容', modifiedTime: `${iso('2026-10-01').slice(0, 10)}T08:00:00.000Z` },
+      ],
+    });
+    expect(withNotes.summary).toContain('notes: 1 篇（a）');
+
+    const withoutNotes = buildAIAssistantContextPack(createNotesSnapshot(), {
+      source: 'ai-assistant',
+      activeDate: ACTIVE_DATE_NOTES,
+      memories: [],
+    });
+    expect(withoutNotes.summary).toContain('notes: none');
+  });
+
+  it('周/月区间过滤不含笔记（无日期语义不错归时段）', () => {
+    const pack = buildAIAssistantContextPack(createNotesSnapshot(), {
+      source: 'ai-assistant',
+      activeDate: ACTIVE_DATE_NOTES,
+      memories: [],
+      notes: [
+        { path: '灵感碎片.md', title: '灵感碎片', excerpt: '博客选题：数字极简主义' },
+      ],
+    });
+
+    const ranged = searchAIAssistantContextPack(pack, '灵感碎片 数字极简主义', {
+      dateRange: { label: '上周', start: '2026-10-05', end: '2026-10-11' },
+    });
+    // 区间召回语义下无区间内材料 → 诚实空答；笔记不被错归进时段。
+    expect(ranged.answer).toContain('没有找到本地记录');
+  });
+});

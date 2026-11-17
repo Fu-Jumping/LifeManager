@@ -11,6 +11,7 @@ import type {
 } from '../types/ai';
 import type { DBData, Task } from '../types';
 import type { RecallDateRange } from '../shared/ai/recallDateRange';
+import type { AIAssistantNoteEvidenceInput } from '../types/ai';
 import {
   buildWellnessTrendWindow,
   summarizeDietTrend,
@@ -653,6 +654,8 @@ export const buildAIAssistantContextPack = (
     source: AIAssistantEntrySource;
     activeDate?: string;
     memories?: AIMemoryCard[];
+    /** 笔记证据（2026-11-17 F4）：调用方异步取回后传入；构建函数保持纯函数。 */
+    notes?: AIAssistantNoteEvidenceInput[];
   },
 ): AIAssistantContextPack => {
   const allMemories = takeNonDeletedMemories(options.memories ?? snapshot.aiMemoryCards ?? []);
@@ -673,6 +676,21 @@ export const buildAIAssistantContextPack = (
       ...(card.lastConfirmedAt ? { date: card.lastConfirmedAt.slice(0, 10) } : {}),
       ...(card.sourceRefs[0]?.excerpt ? { excerpt: card.sourceRefs[0].excerpt } : {}),
       memoryId: card.id,
+    });
+  });
+
+  // 笔记证据（2026-11-17 F4）：无日期语义，不参与周/月区间过滤
+  // （RECALL_DATED_SOURCE_TYPES 不含 note），全库检索与建议上下文可见。
+  const noteEvidence = options.notes ?? [];
+  noteEvidence.forEach((note) => {
+    evidence.push({
+      id: `note:${note.path}`,
+      sourceType: 'note',
+      sourceId: note.path,
+      title: note.title,
+      summary: note.excerpt,
+      excerpt: note.excerpt,
+      ...(note.modifiedTime ? { date: note.modifiedTime.slice(0, 10) } : {}),
     });
   });
 
@@ -980,7 +998,10 @@ export const buildAIAssistantContextPack = (
         sourceType: 'countdown',
         sourceId: countdown.id,
         title: countdown.title,
+        // 「倒计时」标签词进摘要：回看问句「我有哪些倒计时」按 token 检索时
+        // 命中证据（2026-11-17 FM5 附带，基线 RM24 因零命中空答）。
         summary: [
+          '倒计时',
           countdown.category ? `分类 ${countdown.category}` : '',
           `目标日期 ${countdown.targetDate}`,
           timingLabel,
@@ -1016,6 +1037,9 @@ export const buildAIAssistantContextPack = (
     `wellness water: ${waterTrend.summary}`,
     `wellness diet: ${dietTrend.summary}`,
     `project progress: ${progressDigest}`,
+    noteEvidence.length > 0
+      ? `notes: ${noteEvidence.length} 篇（${noteEvidence.slice(0, 5).map((note) => note.title).join('、')}）`
+      : 'notes: none',
     `recent evidence count: ${evidence.length}`,
   ].filter(Boolean);
 
@@ -1173,6 +1197,48 @@ const buildRangeScanEvidence = (
           title: `${record.date} ${habit?.title ?? '习惯'}打卡`,
           summary: habit ? `${habit.title} 打卡 ${record.value}${habit.unit}` : `习惯打卡 ${record.value}`,
           date: record.date,
+        }),
+      });
+    });
+
+  // 2026-11-17 历史材料读取轮（FM5）：专注与周回顾补入区间直查——
+  // 此前「我上周专注了多久」「上个月的周回顾写了什么」在区间召回下读不到。
+  snapshot.focusLogs
+    .filter((log) => !log.deletedAt)
+    .forEach((log) => {
+      datedItems.push({
+        date: log.date,
+        build: () => ({
+          id: `focus:${log.id}`,
+          sourceType: 'focus',
+          sourceId: log.id,
+          title: `${log.date} 专注`,
+          summary: [
+            log.tag,
+            `${log.duration} 分钟`,
+            log.startTime && log.endTime ? `${log.startTime}-${log.endTime}` : '',
+            log.content,
+          ].filter(Boolean).join(' | '),
+          date: log.date,
+        }),
+      });
+    });
+
+  snapshot.weeklyReviews
+    .filter((review) => !review.deletedAt)
+    // 周回顾按「与区间有重叠」取，而非只看单日——跨月边界的周回顾
+    // （09-28～10-04 对「上个月」问句）同样属于该时段的回顾材料。
+    .filter((review) => review.startDate <= range.end && review.endDate >= range.start)
+    .forEach((review) => {
+      datedItems.push({
+        date: review.startDate,
+        build: () => ({
+          id: `weekly-review:${review.id}`,
+          sourceType: 'weeklyReview',
+          sourceId: review.id,
+          title: `${review.startDate} ~ ${review.endDate} 周回顾`,
+          summary: [review.content, review.nextWeekPlan].filter(Boolean).join('\n\n'),
+          date: review.startDate,
         }),
       });
     });

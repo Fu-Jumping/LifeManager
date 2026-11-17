@@ -62,6 +62,7 @@ import {
   buildAIAssistantContextPack,
   searchAIAssistantContextPack,
 } from '../../services/aiAssistantContextPack';
+import { collectAIAssistantNotesEvidence } from '../../services/aiAssistantNotesEvidence';
 import {
   buildAIAssistantAutoActionPlan,
   executeAIAssistantAutoActionPlan,
@@ -271,6 +272,7 @@ const EVIDENCE_SOURCE_TYPE_LABELS = {
   focus: '专注',
   semester: '学期',
   countdown: '倒计时',
+  note: '笔记',
   systemSummary: '系统摘要',
   web: '网页来源',
 } satisfies Record<AIAssistantRecallResult['matchedEvidence'][number]['sourceType'], string>;
@@ -3464,11 +3466,14 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
     try {
       const snapshot = await getDB();
+      // 笔记证据（2026-11-17 F4）：回看检索可见笔记材料；读取失败降级为空。
+      const notesEvidence = await collectAIAssistantNotesEvidence();
       const result = searchAIAssistantContextPack(
         buildAIAssistantContextPack(snapshot, {
           source: activeEntryContext?.source ?? 'ai-assistant',
           activeDate: effectiveActiveDate,
           memories: memoryCards,
+          notes: notesEvidence,
         }),
         normalizedQuery,
       );
@@ -3528,10 +3533,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
     try {
       const snapshot = await getDB();
+      // 笔记证据（2026-11-17 F4）：建议通道上下文可见笔记材料；读取失败降级为空。
+      const coachNotesEvidence = await collectAIAssistantNotesEvidence();
       const contextPack = buildAIAssistantContextPack(snapshot, {
         source: activeEntryContext?.source ?? 'ai-assistant',
         activeDate: effectiveActiveDate,
         memories: memoryCards,
+        notes: coachNotesEvidence,
       });
       const result = await aiClientService.runCoach({
         providerPreset: providerPresetId,

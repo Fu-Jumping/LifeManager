@@ -241,8 +241,24 @@ export type AIMemoryEvidenceSourceType =
   | 'focus'
   | 'semester'
   | 'countdown'
+  | 'note'
   | 'systemSummary'
   | 'web';
+
+/**
+ * 笔记证据入参（2026-11-17 历史材料读取轮）：由调用方经 notesAPI 异步取回后
+ * 传入证据包构建（构建函数保持纯函数）；笔记无可靠业务日期，date 刻意可选。
+ */
+export interface AIAssistantNoteEvidenceInput {
+  /** 笔记相对路径（如「学习/考研复习计划.md」）。 */
+  path: string;
+  /** 展示标题（文件名去扩展名）。 */
+  title: string;
+  /** 正文摘录（服务层已截断，建议 ≤200 字）。 */
+  excerpt: string;
+  /** 文件修改时间（ISO，可选；仅展示用，不参与日期区间过滤）。 */
+  modifiedTime?: string;
+}
 
 export interface AIMemoryEvidenceRef {
   sourceType: AIMemoryEvidenceSourceType;
@@ -691,6 +707,77 @@ export type AIFreeformChatResponse =
   | AIFreeformChatSuccessResult
   | AIFreeformChatFailureResult;
 export type AIAssistantCoachResultResponse = AIAssistantCoachResponse;
+
+// ── 回看作答通道（2026-11-17 历史材料读取轮 F3）────────────────────────────
+// 本地回看命中证据后由模型组织成自然回答；系统提示词钉死「只准引用给定证据」，
+// 引用清单仍由渲染层确定性检索生成（防编造依据链不变）。
+
+export interface AIRecallAnswerEvidenceItem {
+  /** 证据来源类型（task/journal/note/...，展示与对账用）。 */
+  sourceType: string;
+  /** 证据标题（引用清单同款 label）。 */
+  label: string;
+  /** 业务日期（YYYY-MM-DD，可选）。 */
+  date?: string;
+  /** 摘录（截断由调用方完成）。 */
+  excerpt?: string;
+  /** 证据摘要行（与摘录二选一或并存）。 */
+  summary?: string;
+}
+
+export interface AIRecallAnswerInput {
+  providerPreset: AIProviderPreset;
+  baseUrl?: string;
+  model?: string;
+  enableStreaming?: boolean;
+  reasoningEffort?: AIModelReasoningEffort;
+  /** 用户回看问题原文。 */
+  input: string;
+  /** 命中证据清单（确定性检索产出；为空时渲染层不调本通道）。 */
+  evidence: AIRecallAnswerEvidenceItem[];
+  /** 区间口径标签（如「上周（2026-10-05 至 2026-10-11）」）；全库检索时缺省。 */
+  rangeLabel?: string;
+  /** 最近会话历史（追问继承用，最多 12 条由主进程裁剪）。 */
+  history: AIFreeformChatHistoryEntry[];
+}
+
+export type AIRecallAnswerErrorCode = AIAssistantParseErrorCode;
+
+export interface AIRecallAnswerError {
+  code: AIRecallAnswerErrorCode;
+  statusCode?: number;
+  retryable: boolean;
+  message: string;
+}
+
+export interface AIRecallAnswerResultBase {
+  providerPreset: AIProviderPreset;
+  providerKind: AIProviderKind;
+  normalizedBaseUrl: string;
+  normalizedModel: string;
+  surface: AIValidationSurface;
+  readiness: AIProviderReadiness;
+  repliedAt: string;
+  latencyMs: number;
+  message: string;
+  /** 推理模型返回的思考文本（provider 捕获，缺省表示本轮没有思考内容）。 */
+  reasoning?: string;
+  replyText: string;
+}
+
+export interface AIRecallAnswerSuccessResult extends AIRecallAnswerResultBase {
+  ok: true;
+  error: null;
+}
+
+export interface AIRecallAnswerFailureResult extends AIRecallAnswerResultBase {
+  ok: false;
+  error: AIRecallAnswerError;
+}
+
+export type AIRecallAnswerResponse =
+  | AIRecallAnswerSuccessResult
+  | AIRecallAnswerFailureResult;
 
 export interface AIReflectionCoverage {
   task: number;

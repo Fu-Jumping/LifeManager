@@ -36,6 +36,7 @@ const CITATION_SOURCE_TYPE_LABELS: Record<AIMemoryEvidenceSourceType, string> = 
   focus: '专注',
   semester: '学期',
   countdown: '倒计时',
+  note: '笔记',
   systemSummary: '系统摘要',
   web: '网页来源',
 };
