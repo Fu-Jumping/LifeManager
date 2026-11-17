@@ -201,9 +201,15 @@ const createAssistantMessage = (
 // 与显式顺序路由模块（aiIntentRouting）——本文件不再内联任何路由正则，
 // runAIChatTurn 的判定顺序与 AI_ROUTE_ORDER 一致（顺序断言单测锁定）。
 import {
+  buildFollowupHonestAnswer,
+  buildFollowupRewrittenQuery,
+  extractFollowupTimeWord,
+  inheritFollowupTopic,
   isAdviceQuestion,
   isEmotionalSupportRequest,
+  isFutureFollowupAnchor,
   isRecallQuestion,
+  isShortFollowupQuestion,
   isWeeklyReflectionRequest,
   isWritingRequest,
   matchesExternalSearch,
@@ -977,6 +983,66 @@ export const createAIChatOrchestrator = (
   };
 
   /**
+   * 短追问继承（2026-11-17 2.1.41 修复 B，RM63 治本）：「明天呢」「那昨天呢」
+   * 类短追问继承上一轮直答的主题重写成完整问句走既有直答；任一层落空（非短
+   * 追问/无历史/主题不识别/重写探测不中）放行 capture 原流程。未来词 × 当日型
+   * 主题直接确定性诚实回答——模型不再参与从上一轮数据外推新日期（编造源）。
+   */
+  const FOLLOWUP_PRESENT_DAY_TOPIC_GUARD = (topic: string): boolean =>
+    topic === 'sleep' || topic === 'diet' || topic === 'spend'
+    || topic === 'habit' || topic === 'focus' || topic === 'day';
+
+  const handleFollowupInherit = async (
+    input: RunAIChatTurnInput,
+    notesEvidence: AIAssistantNoteEvidenceInput[] = [],
+  ): Promise<RunAIChatTurnResult | null> => {
+    if (!isShortFollowupQuestion(input.text)) {
+      return null;
+    }
+    const lastAssistantText = [...(input.chatHistory ?? [])]
+      .reverse()
+      .find((entry) => entry.role === 'assistant')
+      ?.content;
+    const topic = lastAssistantText ? inheritFollowupTopic(lastAssistantText) : null;
+    if (!topic) {
+      return null;
+    }
+    const timeWord = extractFollowupTimeWord(input.text);
+    if (!timeWord) {
+      return null;
+    }
+
+    // 未来日期 × 当日型主题（睡眠/饮食/花销/打卡/专注/当日）：还没有记录可答，
+    // 确定性话术直出，不进模型。
+    if (isFutureFollowupAnchor(timeWord) && FOLLOWUP_PRESENT_DAY_TOPIC_GUARD(topic)) {
+      return withRoute('followup-inherit', complete(input, [
+        { kind: 'text', text: buildFollowupHonestAnswer(timeWord, topic) },
+      ]));
+    }
+
+    const rewritten = buildFollowupRewrittenQuery(timeWord, topic);
+    if (!rewritten) {
+      return null;
+    }
+    const queryResult = resolveQuery({
+      text: rewritten,
+      snapshot: input.snapshot,
+      activeDate: input.activeDate,
+    });
+    if (queryResult) {
+      return withRoute('followup-inherit', complete(input, [
+        { kind: 'text', text: queryResult.answer },
+      ]));
+    }
+    // 重写问句是回看问法（「上上周我做了什么」）时交回回看路由（带区间召回），
+    // 不落兜底自由聊天——RM61 串周的最后一段路径。
+    if (isRecallQuestion(rewritten)) {
+      return withRoute('recall', await handleRecall(input, notesEvidence));
+    }
+    return null;
+  };
+
+  /**
    * R7：本地记录密度摘要。用户问「最近记录得多不多 / 哪天记的最多」时把按日聚合
    * 结果随上下文注入，freeform 才能引用真实日期与条数——此前这类开放问法只能
    * 得到「我看不到你的本地记录数据」。只在命中记录类意图时注入，避免每轮加 token。
@@ -1507,6 +1573,13 @@ export const createAIChatOrchestrator = (
 
       if (isRecallQuestion(input.text)) {
         return withRoute('recall', await handleRecall(input, notesEvidence));
+      }
+
+      // 短追问继承（2.1.41 B）：null 时落 capture 原流程；结果自带路由标注
+      // （直答/诚实回答→followup-inherit，重写交回区间召回→recall）。
+      const followupResult = await handleFollowupInherit(input, notesEvidence);
+      if (followupResult) {
+        return followupResult;
       }
 
       return withRoute('capture', await handleCapture(input));

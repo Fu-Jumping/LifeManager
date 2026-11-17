@@ -344,6 +344,29 @@ const runTurn = (
   nowIso: AI_CHAT_FIXTURE_NOW,
 });
 
+const runTurnWithHistory = (
+  harness: ReturnType<typeof createHarness>,
+  text: string,
+  chatHistory: Array<{ role: 'user' | 'assistant'; content: string }>,
+) => harness.orchestrator.runAIChatTurn({
+  sessionId: 'session-1',
+  text,
+  entry: ENTRY,
+  snapshot: harness.snapshot,
+  provider: {
+    providerPreset: 'openai',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-test',
+    enableStreaming: false,
+  },
+  runtimeSettings: RUNTIME_SETTINGS,
+  toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+  activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+  weekRange: WEEK_RANGE,
+  nowIso: AI_CHAT_FIXTURE_NOW,
+  chatHistory,
+});
+
 const blockKinds = (result: Awaited<ReturnType<typeof runTurn>>) =>
   result.assistantMessage.blocks.map((block) => block.kind);
 
@@ -2705,5 +2728,121 @@ describe('aiChatOrchestrator F3：recall 模型组织与模板保底', () => {
     await runTurn(harness, '上上周我干了啥');
 
     expect(recallAnswer.mock.calls[0][0].rangeLabel).toBe('上上周（2026-05-04 至 2026-05-10）');
+  });
+});
+
+// 2026-11-17 2.1.41 修复 B：短追问继承直答（RM63 治本）。
+describe('aiChatOrchestrator 2.1.41 B：followup-inherit 短追问继承', () => {
+  const COURSE_ANSWER = '周一（2026-05-18）共 1 门课：\n1. 高等数学 08:00-09:35 · 张老师';
+
+  const courseSnapshot = () => {
+    const snapshot = createAIChatScenarioSnapshot();
+    snapshot.courses = [
+      {
+        id: 'course-1',
+        name: '高等数学',
+        teacher: '张老师',
+        color: '#3b82f6',
+        schedule: [
+          {
+            id: 'schedule-1',
+            dayOfWeek: 1,
+            startTime: '08:00',
+            endTime: '09:35',
+            weekType: 'all' as const,
+            startWeek: 1,
+            endWeek: 16,
+          },
+        ],
+        semesterId: '',
+        createdAt: '2026-05-18T08:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    return snapshot;
+  };
+
+  it('课表直答后「明天呢」继承课程主题直答明天课表（RM63 治本）', async () => {
+    const harness = createHarness({ snapshot: courseSnapshot() });
+    const result = await runTurnWithHistory(harness, '明天呢', [
+      { role: 'user', content: '今天有什么课' },
+      { role: 'assistant', content: COURSE_ANSWER },
+    ]);
+
+    expect(result.routeId).toBe('followup-inherit');
+    const textBlock = result.assistantMessage.blocks.find((block) => block.kind === 'text');
+    // 锚点 2026-05-24 为周日，「明天」= 05-25 周一：直答应报周一的真实课表
+    // （恰好周一有高数课），不得像基线那样编造出不存在的课。
+    const answer = textBlock && textBlock.kind === 'text' ? textBlock.text : '';
+    expect(answer).toContain('2026-05-25');
+    expect(answer).toContain('高等数学');
+    expect(answer).not.toContain('大学物理');
+    expect(harness.parseInput).not.toHaveBeenCalled();
+    expect(harness.freeformChat).not.toHaveBeenCalled();
+  });
+
+  it('花销直答后「那上周呢」继承花销主题走周口径直答', async () => {
+    const harness = createHarness();
+    const result = await runTurnWithHistory(harness, '那上周呢', [
+      { role: 'user', content: '上个月花了多少钱' },
+      { role: 'assistant', content: '本月（2026-05-01 至 2026-05-31）没有饮食花费记录。' },
+    ]);
+
+    expect(result.routeId).toBe('followup-inherit');
+    const textBlock = result.assistantMessage.blocks.find((block) => block.kind === 'text');
+    expect(textBlock && textBlock.kind === 'text' ? textBlock.text : '').toContain('2026-05-11');
+  });
+
+  it('睡眠直答后「明天呢」未来×当日型主题确定性诚实回答不进模型', async () => {
+    const harness = createHarness();
+    const result = await runTurnWithHistory(harness, '明天呢', [
+      { role: 'user', content: '昨天睡得怎么样' },
+      { role: 'assistant', content: '2026-05-23 睡眠：23:10 入睡，06:50 起床，共 7 小时 40 分钟' },
+    ]);
+
+    expect(result.routeId).toBe('followup-inherit');
+    const textBlock = result.assistantMessage.blocks.find((block) => block.kind === 'text');
+    expect(textBlock && textBlock.kind === 'text' ? textBlock.text : '').toBe('明天还没有睡眠记录。');
+    expect(harness.freeformChat).not.toHaveBeenCalled();
+  });
+
+  it('回看组织回答后「那上上周呢」继承区间回看走 recall 路由（RM61 补强）', async () => {
+    const harness = createHarness({
+      recallAnswer: vi.fn(async () => ({
+        ok: true,
+        replyText: '上周（2026-10-05 至 2026-10-11）你完成了英语听力打卡五次，数据库作业推进过半 [1]。',
+      })),
+      recallMatchedEvidence: [{
+        id: 'journal-1',
+        sourceType: 'journal',
+        sourceId: 'journal-1',
+        title: '2026-05-10 日记',
+        summary: '记录',
+        date: '2026-05-10',
+        excerpt: '记录内容',
+      }],
+    });
+    const result = await runTurnWithHistory(harness, '那上上周呢', [
+      { role: 'user', content: '上周我做了什么' },
+      { role: 'assistant', content: '上周（2026-10-05 至 2026-10-11）你完成了英语听力打卡五次，数据库作业推进过半 [1]。' },
+    ]);
+
+    expect(result.routeId).toBe('recall');
+    expect(harness.freeformChat).not.toHaveBeenCalled();
+  });
+
+  it('守护：非短追问/无历史/主题不识别放行原流程', async () => {
+    const harness = createHarness();
+    const noHistory = await runTurnWithHistory(harness, '明天呢', []);
+    expect(noHistory.routeId).not.toBe('followup-inherit');
+
+    const unrecognized = await runTurnWithHistory(harness, '明天呢', [
+      { role: 'user', content: '随便聊聊' },
+      { role: 'assistant', content: '好呀，想聊点什么？' },
+    ]);
+    expect(unrecognized.routeId).not.toBe('followup-inherit');
+
+    const notFollowup = await runTurn(harness, '明天我该专注多久合适？');
+    expect(notFollowup.routeId).not.toBe('followup-inherit');
   });
 });

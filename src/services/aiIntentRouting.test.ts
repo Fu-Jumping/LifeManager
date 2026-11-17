@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AI_ROUTE_ORDER, isAdviceQuestion, isEmotionalSupportRequest, isRecallQuestion, isWeeklyReflectionRequest, isWritingRequest, matchesExternalSearch, mentionsLocalRecords } from './aiIntentRouting';
+import { AI_ROUTE_ORDER, isAdviceQuestion, isEmotionalSupportRequest, isRecallQuestion, isShortFollowupQuestion, isWeeklyReflectionRequest, isWritingRequest, matchesExternalSearch, mentionsLocalRecords, buildFollowupHonestAnswer, buildFollowupRewrittenQuery, extractFollowupTimeWord, inheritFollowupTopic, isFutureFollowupAnchor } from './aiIntentRouting';
 import {
   ADVICE_INTENT_PATTERN,
   QUERY_EXCLUSION_ADVICE_OR_RECALL_PATTERN,
@@ -150,5 +150,51 @@ describe('2026-11-17 回看门·录入句防线（三段式疑问边界）', () 
     expect(isRecallQuestion('今天学了三个小时')).toBe(false);
     expect(isRecallQuestion('昨天去游泳了')).toBe(false);
     expect(isRecallQuestion('9月12日吃了火锅')).toBe(false);
+  });
+});
+
+// 2026-11-17 2.1.41 修复 B：短追问继承路由门。
+describe('2026-11-17 短追问继承：路由门与构造函数', () => {
+  it('短句 + 时间锚词触发；泛指代与非短句不触发', () => {
+    expect(isShortFollowupQuestion('明天呢')).toBe(true);
+    expect(isShortFollowupQuestion('那昨天呢')).toBe(true);
+    expect(isShortFollowupQuestion('下周三呢？')).toBe(true);
+    expect(isShortFollowupQuestion('上个月呢')).toBe(true);
+    expect(isShortFollowupQuestion('后天怎么样')).toBe(true);
+    expect(isShortFollowupQuestion('它呢')).toBe(false);
+    expect(isShortFollowupQuestion('那个呢')).toBe(false);
+    expect(isShortFollowupQuestion('明天我该专注多久合适？')).toBe(false);
+    expect(isShortFollowupQuestion('上周我干了什么')).toBe(false);
+    expect(isShortFollowupQuestion('')).toBe(false);
+  });
+
+  it('时间锚词提取长词优先', () => {
+    expect(extractFollowupTimeWord('大前天呢')).toBe('大前天');
+    expect(extractFollowupTimeWord('上上周呢')).toBe('上上周');
+    expect(extractFollowupTimeWord('下周三呢')).toBe('下周三');
+    expect(extractFollowupTimeWord('三天后呢')).toBe('三天后');
+  });
+
+  it('主题继承按特异性排序（花销先于饮食）', () => {
+    expect(inheritFollowupTopic('上月（2026-09-01 至 2026-09-30）饮食花费共 891 元，共 45 条：')).toBe('spend');
+    expect(inheritFollowupTopic('周一（2026-05-18）共 1 门课：\n1. 高等数学 08:00-09:35 · 张老师')).toBe('course');
+    expect(inheritFollowupTopic('2026-10-11 没有饮食记录。')).toBe('diet');
+    expect(inheritFollowupTopic('2026-10-12 共 5 个任务（待办 4 个）：')).toBe('tasks');
+    expect(inheritFollowupTopic('这是很好的建议，注意休息。')).toBeNull();
+    expect(inheritFollowupTopic('')).toBeNull();
+    // 回看模型组织回答的区间头形态（RM61 补强）：区间头+「你/记录里」是最强
+    // 形态，优先于「打卡」等普通特征——继承为区间回看而非单主题直答。
+    expect(inheritFollowupTopic('上周（2026-10-05 至 2026-10-11）你完成了英语听力打卡五次。')).toBe('recall');
+    expect(inheritFollowupTopic('上上周（2026-09-28 至 2026-10-04）记录里主要是假期安排。')).toBe('recall');
+    // 直答的花销区间文本（区间头后跟名词）仍是 spend。
+    expect(inheritFollowupTopic('上月（2026-09-01 至 2026-09-30）饮食花费共 891 元，共 45 条：')).toBe('spend');
+  });
+
+  it('重写问句与诚实回答', () => {
+    expect(buildFollowupRewrittenQuery('明天', 'course')).toBe('明天有什么课');
+    expect(buildFollowupRewrittenQuery('昨天', 'spend')).toBe('昨天花了多少钱');
+    expect(buildFollowupHonestAnswer('明天', 'sleep')).toBe('明天还没有睡眠记录。');
+    expect(isFutureFollowupAnchor('明天')).toBe(true);
+    expect(isFutureFollowupAnchor('昨天')).toBe(false);
   });
 });

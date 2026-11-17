@@ -18,6 +18,13 @@ import {
   WRITING_GENRE_NOUN_PATTERN,
   WRITING_REQUEST_PATTERN,
   WRITING_TASK_NOUN_PATTERN,
+  FOLLOWUP_SHORT_PATTERN,
+  FOLLOWUP_TIME_ANCHOR_PATTERN,
+  FOLLOWUP_FUTURE_ANCHOR_PATTERN,
+  FOLLOWUP_TOPIC_HINT_PATTERNS,
+  FOLLOWUP_TOPIC_QUESTION_SUFFIX,
+  FOLLOWUP_PRESENT_DAY_TOPICS,
+  FOLLOWUP_TOPIC_LABELS,
 } from './aiChat/intentVocabulary';
 
 /**
@@ -39,6 +46,7 @@ export const AI_ROUTE_ORDER = [
   'emotional-support',
   'advice',
   'recall',
+  'followup-inherit',
   'capture',
 ] as const;
 
@@ -50,6 +58,52 @@ const isRecallQuestion = (text: string): boolean =>
   || RECALL_QUESTION_PATTERN_3.test(text)
   || RECALL_QUESTION_PATTERN_4.test(text)
   || RECALL_QUESTION_PATTERN_5.test(text);
+
+/**
+ * 短追问识别（2026-11-17 2.1.41 修复 B）：短句 + 时间锚词才触发；
+ * 泛指代（「它呢」「那个呢」）无时间锚，刻意不收。
+ */
+export const isShortFollowupQuestion = (text: string): boolean =>
+  FOLLOWUP_SHORT_PATTERN.test(text.trim()) && FOLLOWUP_TIME_ANCHOR_PATTERN.test(text);
+
+/** 从短追问中提取时间锚词（长词优先由词表交替顺序保证）。 */
+export const extractFollowupTimeWord = (text: string): string | null =>
+  FOLLOWUP_TIME_ANCHOR_PATTERN.exec(text)?.[0] ?? null;
+
+/** 上一轮直答文本的主题继承：有序特征表首个命中；无命中返回 null。 */
+export const inheritFollowupTopic = (
+  lastAssistantText: string,
+): string | null => {
+  const normalized = lastAssistantText.trim();
+  if (!normalized) {
+    return null;
+  }
+  for (const [topic, pattern] of FOLLOWUP_TOPIC_HINT_PATTERNS) {
+    if (pattern.test(normalized)) {
+      return topic;
+    }
+  }
+  return null;
+};
+
+/** 未来侧时间锚判定（当日型主题继承到未来词时无记录可答）。 */
+export const isFutureFollowupAnchor = (timeWord: string): boolean =>
+  FOLLOWUP_FUTURE_ANCHOR_PATTERN.test(timeWord);
+
+/** 重写完整问句（时间锚词 + 主题后缀）；主题无后缀映射返回 null。 */
+export const buildFollowupRewrittenQuery = (
+  timeWord: string,
+  topic: string,
+): string | null => {
+  const suffix = FOLLOWUP_TOPIC_QUESTION_SUFFIX[topic];
+  return suffix ? `${timeWord}${suffix}` : null;
+};
+
+/** 诚实回答（未来词 × 当日型主题）：确定性话术，不进模型。 */
+export const buildFollowupHonestAnswer = (timeWord: string, topic: string): string => {
+  const label = FOLLOWUP_TOPIC_LABELS[topic] ?? '相关';
+  return `${timeWord}还没有${label}记录。`;
+};
 
 /** 周复盘路由门（H3 宾语守卫 + MT04 追问形态，语义与词表注释一致）。 */
 export const isWeeklyReflectionRequest = (text: string): boolean => {
