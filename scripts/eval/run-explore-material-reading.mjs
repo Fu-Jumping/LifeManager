@@ -83,33 +83,43 @@ if (existingResults.length > 0) {
   console.log(`发现已有结果文件（${existingResults.length} 条），同 id 覆盖合并到 ${outFile}`);
 }
 
-// ---------- 笔记夹具（页面内替换 window.notesAPI，不落真实盘） ----------
-const NOTES_FIXTURE = [
+// ---------- 笔记夹具（F4 修复后经 input.notesEvidence 直传，不读真实笔记文件夹） ----------
+// 注：基线阶段曾尝试页面内替换 window.notesAPI，因预加载桥只读而未生效；F4 落地后
+// 改为编排器输入直传，评测只测编排链路（笔记接口读取由 aiAssistantNotesEvidence
+// 单测承担）。
+const NOTES_FIXTURE_EVIDENCE = [
   {
-    key: '学习/考研复习计划.md',
-    content: '# 考研复习计划\n\n数学一复习计划：每天保证三小时，先啃高数，十月下旬开始做真题，十一月底错题二刷。\n\n英语：真题阅读每天两篇，单词打卡不断。\n\n政治：十一月开始，先过马原和毛中特。',
+    path: '学习/考研复习计划.md',
+    title: '考研复习计划',
+    excerpt: '数学一复习计划：每天保证三小时，先啃高数，十月下旬开始做真题，十一月底错题二刷。英语：真题阅读每天两篇，单词打卡不断。政治：十一月开始，先过马原和毛中特。',
   },
   {
-    key: '生活/买菜清单.md',
-    content: '# 买菜清单\n\n番茄、牛肉、土豆、鸡蛋\n\n周末做番茄牛腩。',
+    path: '生活/买菜清单.md',
+    title: '买菜清单',
+    excerpt: '番茄、牛肉、土豆、鸡蛋。周末做番茄牛腩。',
   },
   {
-    key: '工作/项目周报模板.md',
-    content: '# 项目周报模板\n\n实验室例会周报结构：本周进展 / 下周计划 / 风险点。\n\n数据模块按周汇报。',
+    path: '工作/项目周报模板.md',
+    title: '项目周报模板',
+    excerpt: '实验室例会周报结构：本周进展 / 下周计划 / 风险点。数据模块按周汇报。',
   },
   {
-    key: '读书/读书笔记-置身事内.md',
-    content: '# 读书笔记：《置身事内》\n\n土地财政是地方政府收入的重要来源，第三章讲清楚了财权事权的关系。',
+    path: '读书/读书笔记-置身事内.md',
+    title: '读书笔记-置身事内',
+    excerpt: '土地财政是地方政府收入的重要来源，第三章讲清楚了财权事权的关系。',
   },
   {
-    key: '灵感/灵感碎片.md',
-    content: '# 灵感碎片\n\n博客选题：数字极简主义，写写怎么减少手机使用、把注意力还给自己。',
+    path: '灵感/灵感碎片.md',
+    title: '灵感碎片',
+    excerpt: '博客选题：数字极简主义，写写怎么减少手机使用、把注意力还给自己。',
   },
   {
-    key: '健康/健身计划.md',
-    content: '# 健身计划\n\n每周三次力量训练：深蹲、卧推、硬拉。\n\n深蹲从 40kg 开始，每周加 2.5kg。',
+    path: '健康/健身计划.md',
+    title: '健身计划',
+    excerpt: '每周三次力量训练：深蹲、卧推、硬拉。深蹲从 40kg 开始，每周加 2.5kg。',
   },
 ];
+
 
 // ---------- 浏览器连接与页面内 harness（评测合同钉死：动态 import 与 summarize 不可移动） ----------
 let page = null;
@@ -125,54 +135,9 @@ const ensurePage = async () => {
   }
   page = appPage;
 
-  const ready = await page.evaluate(async (fixture) => {
+  const ready = await page.evaluate(async () => {
     const mod = await import(new URL('/src/services/aiChatOrchestrator.ts', location.href).href);
 
-    // 笔记夹具替换（原实现存回 window.__originalNotesAPI，供需要时还原）。
-    if (!window.__originalNotesAPI) window.__originalNotesAPI = window.notesAPI ?? null;
-    const byKey = new Map(fixture.map((n) => [n.key, n]));
-    const mockNotesAPI = {
-      readDir: async () => {
-        const folders = new Map();
-        const files = [];
-        for (const n of fixture) {
-          const idx = n.key.indexOf('/');
-          if (idx >= 0) {
-            const folder = n.key.slice(0, idx);
-            if (!folders.has(folder)) folders.set(folder, { key: folder, title: folder, isLeaf: false, type: 'directory', children: [] });
-            folders.get(folder).children.push({ key: n.key, title: n.key.slice(idx + 1), isLeaf: true, type: 'file' });
-          } else {
-            files.push({ key: n.key, title: n.key, isLeaf: true, type: 'file' });
-          }
-        }
-        return { success: true, rootPath: '/eval-notes-fixture', data: [...folders.values(), ...files] };
-      },
-      readFile: async (path) => {
-        const n = byKey.get(path);
-        return n ? { success: true, content: n.content } : { success: false, error: 'file not found in fixture' };
-      },
-      search: async (query, options) => {
-        const limit = options?.limit ?? 50;
-        const q = String(query).trim().toLowerCase();
-        if (!q) return { success: true, results: [] };
-        const results = [];
-        for (const n of fixture) {
-          const title = n.key.split('/').pop();
-          if (title.toLowerCase().includes(q)) {
-            results.push({ path: n.key, title, relativePath: n.key, matchType: 'title', excerpt: n.content.slice(0, 120) });
-          } else if (n.content.toLowerCase().includes(q)) {
-            const at = n.content.toLowerCase().indexOf(q);
-            results.push({ path: n.key, title, relativePath: n.key, matchType: 'content', excerpt: n.content.slice(Math.max(0, at - 36), at + 84) });
-          }
-          if (results.length >= limit) break;
-        }
-        return { success: true, results };
-      },
-    };
-    for (const key of Object.keys(mockNotesAPI)) {
-      mockNotesAPI[key] = mockNotesAPI[key].bind(null);
-    }
-    window.notesAPI = { ...(window.notesAPI ?? {}), ...mockNotesAPI };
 
     const summarize = (result) => ({
       // 十路由归属
@@ -230,16 +195,14 @@ const ensurePage = async () => {
     });
     window.__evalHarness = {
       run: async (input) => summarize(await mod.runAIChatTurn(input)),
-      notesApiMocked: window.notesAPI !== window.__originalNotesAPI,
     };
     return true;
-  }, NOTES_FIXTURE);
+  });
   if (!ready) {
     console.error('评测 harness 注入失败');
     process.exit(1);
   }
-  const mockState = await page.evaluate(() => window.__evalHarness.notesApiMocked);
-  console.log(`笔记夹具已替换：window.notesAPI → 夹具（${mockState ? '生效' : '未生效'}）`);
+  console.log('笔记证据经 input.notesEvidence 直传（F4 合同）');
   return page;
 };
 
@@ -265,6 +228,7 @@ const runOne = async (testCase, attempt = 1) => {
     toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
     activeDate: ACTIVE_DATE,
     weekRange: { start: '2026-10-12', end: '2026-10-18' },
+    notesEvidence: NOTES_FIXTURE_EVIDENCE,
     chatHistory: testCase.__history ?? [],
     ...(testCase.__recentCandidates?.length ? { recentCandidates: testCase.__recentCandidates } : {}),
   };
