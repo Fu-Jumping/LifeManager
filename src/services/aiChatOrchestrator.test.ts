@@ -199,6 +199,9 @@ const createHarness = (overrides: {
   runReflection?: ReturnType<typeof vi.fn>;
   buildReflectionPack?: ReturnType<typeof vi.fn>;
   turnSink?: import('./aiChat/turnSink').AITurnSink;
+  recallAnswer?: ReturnType<typeof vi.fn>;
+  /** 回看检索命中的证据（缺省空 → 模板路径；F3 模型组织路径需注入）。 */
+  recallMatchedEvidence?: Array<Record<string, unknown>>;
 } = {}) => {
   const snapshot = overrides.snapshot ?? createAIChatScenarioSnapshot();
   const parseInput = overrides.parseInput ?? vi.fn(async () => createParseResult());
@@ -245,7 +248,12 @@ const createHarness = (overrides: {
         excerpt: '统计页导出卡住',
       },
     ],
-    matchedEvidence: [],
+    matchedEvidence: overrides.recallMatchedEvidence ?? [],
+  }));
+  const recallAnswer = overrides.recallAnswer ?? vi.fn(async () => ({
+    ok: true,
+    replyText: '回看作答文本',
+    reasoning: undefined,
   }));
   const executeAIActionProposal = overrides.executeAIActionProposal
     ?? vi.fn(async ({ proposal }: { proposal: AIActionProposal }) => ({
@@ -274,6 +282,7 @@ const createHarness = (overrides: {
     parseInput,
     coach,
     freeformChat,
+    recallAnswer,
     buildContextPack,
     searchContextPack,
     buildActionProposals: overrides.buildActionProposals,
@@ -282,6 +291,7 @@ const createHarness = (overrides: {
     buildReflectionPack,
     ...(overrides.omitRunAIWebSearch ? {} : { runAIWebSearch }),
     ...(overrides.turnSink ? { turnSink: overrides.turnSink } : {}),
+    recallAnswer,
     createId: (() => {
       let index = 0;
       return () => {
@@ -297,6 +307,7 @@ const createHarness = (overrides: {
     parseInput,
     coach,
     freeformChat,
+    recallAnswer,
     buildContextPack,
     searchContextPack,
     executeAIActionProposal,
@@ -1386,6 +1397,40 @@ describe('aiChatOrchestrator P2 收口遗留治理: recall date range wiring', (
     expect(harness.searchContextPack).toHaveBeenCalledTimes(1);
     const call = harness.searchContextPack.mock.calls[0];
     expect(call[2]).toBeUndefined();
+  });
+
+  it('passes the resolved month range into the context pack search（2026-11-17 FM8）', async () => {
+    const harness = createHarness();
+
+    await runTurn(harness, '上个月我干了什么');
+
+    expect(harness.searchContextPack).toHaveBeenCalledTimes(1);
+    const call = harness.searchContextPack.mock.calls[0];
+    expect(call[2]).toEqual({
+      dateRange: {
+        label: '上月',
+        start: '2026-04-01',
+        end: '2026-04-30',
+      },
+    });
+  });
+
+  it('passes the resolved past single-day range into the context pack search（FM1 单日）', async () => {
+    const harness = createHarness();
+
+    // 「发生了什么」类问法已被当日回顾直答先接走（确定性更优）；此处用直答
+    // 覆盖不到的「有什么事」形态验证回看链路的单日区间透传。
+    await runTurn(harness, '3月12日那天有什么事');
+
+    expect(harness.searchContextPack).toHaveBeenCalledTimes(1);
+    const call = harness.searchContextPack.mock.calls[0];
+    expect(call[2]).toEqual({
+      dateRange: {
+        label: '当日',
+        start: '2026-03-12',
+        end: '2026-03-12',
+      },
+    });
   });
 });
 
@@ -2577,5 +2622,88 @@ describe('澄清链路体检：外搜确认闭环与星期矛盾去重收窄', (
     });
     expect(result.clarifications[0]?.kind).toBe('risk-confirm');
     expect(result.clarifications[0]?.relatedProposalIds).toEqual(['proposal-risky']);
+  });
+});
+
+// 2026-11-17 历史材料读取轮（F3）：回看模型组织三路径。
+describe('aiChatOrchestrator F3：recall 模型组织与模板保底', () => {
+  const matched = [{
+    id: 'journal-1',
+    sourceType: 'journal',
+    sourceId: 'journal-1',
+    title: '2026-05-10 日记',
+    summary: '去了长城',
+    date: '2026-05-10',
+    excerpt: '国庆假期第一天，和朋友去了长城。',
+  }];
+
+  it('命中证据时走回看作答通道：正文为模型文本、引用仍确定性生成', async () => {
+    const recallAnswer = vi.fn(async () => ({
+      ok: true,
+      replyText: '上周你去了长城 [1]。',
+      reasoning: '思考内容',
+    }));
+    const harness = createHarness({ recallAnswer, recallMatchedEvidence: matched });
+    const result = await runTurn(harness, '上周我干了什么');
+
+    expect(result.routeId).toBe('recall');
+    expect(recallAnswer).toHaveBeenCalledTimes(1);
+    const evidenceArg = recallAnswer.mock.calls[0][0].evidence;
+    expect(evidenceArg[0]).toMatchObject({ label: '2026-05-10 日记', sourceType: 'journal' });
+    // 测试锚点（2026-05-18 周一）下「上周」解析为自然周区间，区间标签随载荷传入。
+    expect(recallAnswer.mock.calls[0][0].rangeLabel).toBe('上周（2026-05-11 至 2026-05-17）');
+    expect(result.assistantMessage.blocks.some(
+      (block) => block.kind === 'thinking',
+    )).toBe(true);
+    const textBlock = result.assistantMessage.blocks.find((block) => block.kind === 'text');
+    expect(textBlock && textBlock.kind === 'text' ? textBlock.text : '').toBe('上周你去了长城 [1]。');
+    expect(result.assistantMessage.blocks.some(
+      (block) => block.kind === 'citations',
+    )).toBe(true);
+  });
+
+  it('回看作答失败时退回模板回答（保底不空转）', async () => {
+    const recallAnswer = vi.fn(async () => ({
+      ok: false,
+      replyText: '',
+      error: { code: 'timeout', retryable: true, message: '超时' },
+    }));
+    const harness = createHarness({ recallAnswer, recallMatchedEvidence: matched });
+    const result = await runTurn(harness, '上周我干了什么');
+
+    expect(result.routeId).toBe('recall');
+    const textBlock = result.assistantMessage.blocks.find((block) => block.kind === 'text');
+    expect(textBlock && textBlock.kind === 'text' ? textBlock.text : '').toBe('上周拖延最多的是统计页导出。');
+    expect(result.assistantMessage.blocks.some(
+      (block) => block.kind === 'citations',
+    )).toBe(true);
+  });
+
+  it('回看作答抛错时同样退回模板回答', async () => {
+    const recallAnswer = vi.fn(async () => { throw new Error('network down'); });
+    const harness = createHarness({ recallAnswer, recallMatchedEvidence: matched });
+    const result = await runTurn(harness, '上周我干了什么');
+
+    const textBlock = result.assistantMessage.blocks.find((block) => block.kind === 'text');
+    expect(textBlock && textBlock.kind === 'text' ? textBlock.text : '').toBe('上周拖延最多的是统计页导出。');
+  });
+
+  it('零命中时不调回看作答通道（诚实模板）', async () => {
+    const recallAnswer = vi.fn(async () => ({ ok: true, replyText: '不该被调用' }));
+    const harness = createHarness({ recallAnswer });
+    const result = await runTurn(harness, '上周我干了什么');
+
+    expect(recallAnswer).not.toHaveBeenCalled();
+    const textBlock = result.assistantMessage.blocks.find((block) => block.kind === 'text');
+    // 空命中走模板保底（mock 的固定答案文本）。
+    expect(textBlock && textBlock.kind === 'text' ? textBlock.text : '').toBe('上周拖延最多的是统计页导出。');
+  });
+
+  it('带区间锚点词时区间标签随载荷传入回看作答', async () => {
+    const recallAnswer = vi.fn(async () => ({ ok: true, replyText: '文本' }));
+    const harness = createHarness({ recallAnswer, recallMatchedEvidence: matched });
+    await runTurn(harness, '上上周我干了啥');
+
+    expect(recallAnswer.mock.calls[0][0].rangeLabel).toBe('上上周（2026-05-04 至 2026-05-10）');
   });
 });

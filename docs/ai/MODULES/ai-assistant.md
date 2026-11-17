@@ -625,6 +625,22 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - 验证：四文件定向 144/144；`npm run lint` 零警告；renderer 2355/2356（1 例全量同跑资源偶发单跑复绿，台账家族）；electron 365/365（R35 组合用例首跑暴露候选解析误伤已修正）；`npm run build` 完整通过（含 nsis）；真实链路 50 例回归（tag reg-fix1）47 过/1 半过/2 观察；最终 `npm run dev` 启动验证通过；数据备份/恢复 md5 一致（`artifacts/eval-backup-task-fields-20261116/`）。
 - 明确不做（记录）：TF29 双写归一化层硬去重（提示词张力下的澄清兜底可接受，独立迭代）；TF28 周期开始日语义对齐（不影响规则正确性）；isDailyPlan 改名/加注释之外的行为变更（产品语义按设计）。
 
+#### 2.1.40 历史材料读取能力体检与优化（2026-11-17，当前生效形态）
+
+用户目标「针对 AI 助手对以往材料的读取能力进行全面测试与优化」。探索测试集 71 条（RM01-RM71，七维度：时间说法/材料覆盖/截断老材料/跨材料/诚实性/多轮/笔记）走真实链路（`run-explore-material-reading.mjs`，扩充种子 `eval-seed-materials.mjs` 材料跨 2026-07-06～10-16，锚点 2026-10-12）：基线 16 过/20 半过/35 挂，问题清单 FM1-FM8 与证据见 `docs/testing/material-reading-explore-findings.md`。实施计划 `docs/plans/2026-11-17-ai-assistant-material-reading-fix-plan.md`（留磁盘）。用户拍板：笔记纳入本轮、回看升级模型组织。修复后回归（tag fix-reg1）：守护批 10 条零回退、capture 兜底 ~35→14 条、recall 8→30 条，残余观察项见 findings。
+
+**F1 月区间与组合区间解析**：`recallDateRange.ts` 新增 `resolveRecallOrMonthDateRange`（周→月组合）与 `resolveRecallSingleDayDateRange`（过去侧单日：大前天/前天/昨天系/今天/N天前/M月D日就近过去/裸D号/裸周X），`resolveRecallChainDateRange` 三层链（周→月→单日）为 handleRecall 单一消费点；两个既有函数的查询侧消费方零变化。词表侧 `RECALL_QUESTION_PATTERN_2` 扩周月词+动作词（去/安排/有没有/完成/多久/了吗），新增 P4（过去单日三段式：时间锚+动词+疑问边界——「今天中午吃了鸡胸肉沙拉」类录入句不触发）、P5（笔记/清单/备忘材料指称）。路由顺序保障直答守护（上月花销/睡眠仍走直答）。
+
+**F3 回看模型组织**：新通道 `electron/ai/recallAnswer.ts`（IPC `ai:recall-answer`，纯文本 chat、证据清单进用户提示词、系统提示词钉死「只准依据给定证据/不得顺着编造/日期数字逐字取自证据/[n] 引用编号」、证据 8 条×摘录 200 字上限、空证据主进程兜底拒绝）。`handleRecall` 三路径：命中证据→模型组织（失败/空回复退回模板保底）；零命中→模板诚实回答不调模型。引用清单始终由确定性检索生成，防编造依据链不变。隐私边界：外发范围（证据摘录）与「建议」通道现状一致。
+
+**F4 笔记材料接入**：`AIMemoryEvidenceSourceType` 增 `note`；新服务 `aiAssistantNotesEvidence.ts`（notesAPI 树展开→按目录顺序取 12 篇→摘录 200 字；接口缺失/读失败降级空数组不抛错）。`buildAIAssistantContextPack` 可选入参 `notes`（构建保持纯函数），summary 增笔记行；**不进** `RECALL_DATED_SOURCE_TYPES`（笔记无日期语义不错归时段）。编排器回合入口取一次（`input.notesEvidence` 直传优先）；页面本地回看与学业陪跑入口同步接入；来源标签映射表两处（index.tsx/InspectorPanel.tsx）补「笔记」——**加来源类型成员时两份映射表都要补**（build 才会抓到，定向 tsc 漏过）。
+
+**F5 基线驱动修复**：(a) 区间直查 `buildRangeScanEvidence` 补 focusLogs（按日）与 weeklyReviews（区间重叠制，跨月边界周回顾可命中）；倒计时证据摘要补「倒计时」标签词（RM24 空答修复）。(b) coach 提示词区间口径钉死：问句含历史区间词时注入提醒（趋势卡窗口仅近 7 天，不得冒充用户所指区间——FM3 的 RM08 类口径错位修复）。(c) 当日回顾 `DAY_RECAP_PATTERN` 动词形态扩展（发生了什么/回顾一下/总结一下；吃|喝刻意不收——按日饮食直答在后且更完整，收了会截胡）。(d) freeform 提示词事实核对红线（用户提到的具体事件无本地依据不得顺着展开——RM54 类诱导防线）。(e) 随 (a) 完成。
+
+- 测试：`recallDateRange.test.ts` +14（月/单日/链三层）、`aiIntentRouting.test.ts` +13（词表扩展+录入句三段式防线）、`aiAssistantContextPack.test.ts` +6（专注/周回顾直查+倒计时标签+笔记三面）、`aiAssistantQuery.test.ts` +3（当日回顾形态+录入守护）、`aiChatOrchestrator.test.ts` +7（月/单日区间透传+模型组织三路径+区间标签）、`prompts.test.ts` +2（口径提醒）、新 `aiAssistantNotesEvidence.test.ts` 5 例、新 `electron/ai/recallAnswer.test.ts` 7 例（提示词/截断/兜底拒绝/预检）。
+- 验证：定向 28 文件 642/642；lint 零警告；renderer 全量 2395/2395；electron 全量 372/372；build 完整通过（含签名）；真实链路 71 例回归（tag fix-reg1）守护批零回退、修复项全部生效；最终 `npm run dev` 启动验证通过；数据备份/恢复 md5 一致（`artifacts/eval-backup-material-reading-20261117/`）。
+- 明确不做（记录）：区间直查 40 条上限放宽/按来源配额（月区间挤占问题 RM38/39/41 暴露，属成本取舍待拍板）；RM63 第 2 轮课表编造的结构性修复（capture 兜底课表类问法接直答兜底，提示词防线对该形态无效，待后续轮）；笔记日期检索与全文索引（schema 红线）；回看答案的流式上屏之外的新 UI。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：

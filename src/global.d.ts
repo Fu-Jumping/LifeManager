@@ -31,6 +31,8 @@ import type {
   AIAssistantParseInput,
   AIAssistantParseResult,
   AIFreeformChatInput,
+  AIRecallAnswerInput,
+  AIRecallAnswerResponse,
   AIFreeformChatResponse,
   AIReflectionLetterInput,
   AIReflectionLetterResponse,
@@ -170,6 +172,9 @@ declare global {
       aiFreeformChat?: (
         input: AIFreeformChatInput,
       ) => Promise<AIFreeformChatResponse>;
+      aiRecallAnswer?: (
+        input: AIRecallAnswerInput,
+      ) => Promise<AIRecallAnswerResponse>;
       aiGenerateReflectionLetter?: (
         input: AIReflectionLetterInput,
       ) => Promise<AIReflectionLetterResponse>;

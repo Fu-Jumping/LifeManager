@@ -20,7 +20,7 @@ import {
   extractTodayWeekdayConflict,
   type AIAssistantTodayWeekdayConflict,
 } from '../shared/ai/taskDateResolution';
-import { resolveRecallDateRange } from '../shared/ai/recallDateRange';
+import { resolveRecallChainDateRange } from '../shared/ai/recallDateRange';
 import { buildRecentWellnessDigest } from './wellnessTrends';
 import type { SaveReflectionLetterInput } from '../commands/reflectionLetters';
 import type {
@@ -47,6 +47,9 @@ import type { AITurnSink } from './aiChat/turnSink';
 import type { AIChatPendingCandidateRef } from '../types/ai';
 import { applyPendingCandidateFieldCarryOver } from './aiChat/pendingCandidateCarryOver';
 import { describeRecordDensity, summarizeRecordDensity } from './recordDensity';
+import { collectAIAssistantNotesEvidence } from './aiAssistantNotesEvidence';
+import type { AIRecallAnswerEvidenceItem } from '../types/ai';
+import type { AIAssistantNoteEvidenceInput } from '../types/ai';
 
 export interface RunAIChatTurnInput {
   sessionId: string;
@@ -91,6 +94,11 @@ export interface RunAIChatTurnInput {
    * 编排器生成（评测路径与旧调用方零变化）。
    */
   assistantMessageId?: string;
+  /**
+   * 笔记证据直传（2026-11-17 F4）：调用方（页面/评测）已取回时直接复用，跳过
+   * 回合入口的 notesAPI 收集；缺省回合入口异步收集一次（接口缺失降级为空）。
+   */
+  notesEvidence?: AIAssistantNoteEvidenceInput[];
   nowIso?: string;
 }
 
@@ -120,6 +128,8 @@ export interface AIChatOrchestratorDeps {
   parseInput?: (input: AIAssistantParseInput) => Promise<AIAssistantParseResult>;
   coach?: typeof aiClientService.runCoach;
   freeformChat?: typeof aiClientService.runFreeformChat;
+  collectNotesEvidence?: typeof collectAIAssistantNotesEvidence;
+  recallAnswer?: typeof aiClientService.runRecallAnswer;
   runReflection?: typeof aiClientService.runReflection;
   buildContextPack?: typeof buildAIAssistantContextPack;
   searchContextPack?: typeof searchAIAssistantContextPack;
@@ -498,6 +508,8 @@ export const createAIChatOrchestrator = (
   const parseInput = deps.parseInput ?? aiClientService.parseInput;
   const coach = deps.coach ?? aiClientService.runCoach;
   const freeformChat = deps.freeformChat ?? aiClientService.runFreeformChat;
+  const collectNotesEvidence = deps.collectNotesEvidence ?? collectAIAssistantNotesEvidence;
+  const recallAnswerClient = deps.recallAnswer ?? aiClientService.runRecallAnswer;
   const runReflection = deps.runReflection ?? aiClientService.runReflection;
   const buildContextPack = deps.buildContextPack ?? buildAIAssistantContextPack;
   const searchContextPack = deps.searchContextPack ?? searchAIAssistantContextPack;
@@ -786,10 +798,12 @@ export const createAIChatOrchestrator = (
 
   const handleAdvice = async (
     input: RunAIChatTurnInput,
+    notesEvidence: AIAssistantNoteEvidenceInput[] = [],
   ): Promise<RunAIChatTurnResult> => {
     const contextPack = buildContextPack(input.snapshot, {
       source: input.entry.source,
       activeDate: input.activeDate,
+      notes: notesEvidence,
     });
     const recallResult = searchContextPack(contextPack, input.text);
     // 今日饮水确定性快照（C20）：证据行按 sourceType 末位优先级参与 top-16 截断，
@@ -879,23 +893,28 @@ export const createAIChatOrchestrator = (
     return complete(input, blocks);
   };
 
-  const handleRecall = (
+  const handleRecall = async (
     input: RunAIChatTurnInput,
-  ): RunAIChatTurnResult => {
+    notesEvidence: AIAssistantNoteEvidenceInput[] = [],
+  ): Promise<RunAIChatTurnResult> => {
     const contextPack = buildContextPack(input.snapshot, {
       source: input.entry.source,
       activeDate: input.activeDate,
+      notes: notesEvidence,
     });
-    // 「上上周/上周(周X)」等锚定词解析成精确自然周区间，交给检索层只引用
-    // 区间内证据；无锚点词时保持既有全库检索。
-    const dateRange = resolveRecallDateRange(input.text, input.activeDate);
+    // 「上上周/上周(周X)/上个月/9月12日/三天前」等锚定词经组合解析器解析成
+    // 周区间/自然月/过去单日区间，交给检索层只引用区间内证据；无锚点词时
+    // 保持既有全库检索（2026-11-17 历史材料读取轮 FM1/FM8）。
+    const dateRange = resolveRecallChainDateRange(input.text, input.activeDate);
     const recallResult = searchContextPack(
       contextPack,
       input.text,
       ...(dateRange ? [{ dateRange }] : []),
     );
 
-    return complete(input, [
+    // 模板保底答案（FM2）：命中证据由模型组织成自然回答（F3），调用失败或空
+    // 回复时退回既有模板回答——引用清单始终确定性生成，防编造依据链不变。
+    const fallbackBlocks: AIChatBlock[] = [
       {
         kind: 'text',
         text: recallResult.answer,
@@ -904,7 +923,57 @@ export const createAIChatOrchestrator = (
         kind: 'citations',
         citations: recallResult.citations,
       },
-    ]);
+    ];
+
+    if (recallResult.matchedEvidence.length === 0) {
+      return complete(input, fallbackBlocks);
+    }
+
+    const evidenceItems: AIRecallAnswerEvidenceItem[] = recallResult.matchedEvidence
+      .map((item) => ({
+        sourceType: item.sourceType,
+        label: item.title,
+        date: item.date,
+        excerpt: item.excerpt,
+        summary: item.summary,
+      }));
+
+    try {
+      const answerResult = await recallAnswerClient({
+        providerPreset: input.provider.providerPreset,
+        baseUrl: input.provider.baseUrl,
+        model: input.provider.model ?? input.runtimeSettings.model,
+        enableStreaming: input.provider.enableStreaming ?? input.runtimeSettings.streaming,
+        reasoningEffort: input.runtimeSettings.reasoningEffort ?? 'default',
+        input: input.text,
+        evidence: evidenceItems,
+        ...(dateRange
+          ? { rangeLabel: `${dateRange.label}（${dateRange.start} 至 ${dateRange.end}）` }
+          : {}),
+        history: input.chatHistory ?? [],
+      }, resolveStreamOptions(input));
+
+      const replyText = answerResult.ok ? answerResult.replyText.trim() : '';
+      if (!replyText) {
+        return complete(input, fallbackBlocks);
+      }
+
+      return complete(input, [
+        ...(toThinkingBlock(answerResult.ok ? answerResult.reasoning : undefined)
+          ? [toThinkingBlock(answerResult.ok ? answerResult.reasoning : undefined)!]
+          : []),
+        {
+          kind: 'text',
+          text: replyText,
+        },
+        {
+          kind: 'citations',
+          citations: recallResult.citations,
+        },
+      ]);
+    } catch {
+      return complete(input, fallbackBlocks);
+    }
   };
 
   /**
@@ -1381,6 +1450,9 @@ export const createAIChatOrchestrator = (
     }
 
     try {
+      // 笔记证据每回合取一次（2026-11-17 F4）：调用方直传优先，缺省经 notesAPI
+      // 收集（接口缺失/读失败降级为空数组，不拖垮回合）。
+      const notesEvidence = input.notesEvidence ?? await collectNotesEvidence();
       if (isWeeklyReflectionRequest(input.text)) {
         return withRoute('weekly-reflection', await handleWeeklyReflection(input));
       }
@@ -1430,11 +1502,11 @@ export const createAIChatOrchestrator = (
       }
 
       if (isAdviceQuestion(input.text)) {
-        return withRoute('advice', await handleAdvice(input));
+        return withRoute('advice', await handleAdvice(input, notesEvidence));
       }
 
       if (isRecallQuestion(input.text)) {
-        return withRoute('recall', handleRecall(input));
+        return withRoute('recall', await handleRecall(input, notesEvidence));
       }
 
       return withRoute('capture', await handleCapture(input));

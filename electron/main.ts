@@ -10,6 +10,7 @@ import { setupAIStreamBridge } from './ai/streamBridge';
 import { setupAIWebSearch } from './ai/webSearch';
 import { setupAICoach } from './ai/coach';
 import { setupAIFreeformChat } from './ai/freeformChat';
+import { setupAIRecallAnswer } from './ai/recallAnswer';
 import { setupAIReflection } from './ai/reflection';
 import { setupAIModelDiscovery } from './ai/modelDiscovery';
 import { setupAIInputParsing } from './ai/parseInput';
@@ -621,6 +622,7 @@ if (acquiredSingleInstanceLock) {
   setupAIInputParsing();
   setupAICoach();
   setupAIFreeformChat();
+  setupAIRecallAnswer();
   setupAIReflection();
   app.setAppUserModelId('com.lifemanager.app');
 
