@@ -2846,3 +2846,70 @@ describe('aiChatOrchestrator 2.1.41 B：followup-inherit 短追问继承', () =>
     expect(notFollowup.routeId).not.toBe('followup-inherit');
   });
 });
+
+// 2026-11-17 口语化探索轮（CV13）：泛指 targetHint 守卫。
+describe('aiChatOrchestrator 口语化探索轮：泛指 targetHint 守卫（CV13）', () => {
+  const createVagueUpdateResult = (
+    taskUpdates: Array<{ targetHint: string; status?: string; planDate?: string }>,
+  ) => ({
+    ...createEmptyParseResult(),
+    parsed: {
+      ...createEmptyAIAssistantParsePayload(),
+      taskUpdates: taskUpdates as never,
+    },
+  });
+
+  it('纯泛指候选剥除并转澄清，不出候选卡不落兜底对话', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createVagueUpdateResult([
+        { targetHint: '上次说的那个任务', status: 'completed' },
+      ])),
+      freeformChat: vi.fn(),
+      buildActionProposals: vi.fn(() => []),
+    });
+
+    const result = await runTurn(harness, '上次说的那个任务弄完了');
+
+    expect(harness.freeformChat).not.toHaveBeenCalled();
+    expect(blockKinds(result)).not.toContain('candidate-set');
+    expect(blockKinds(result)).toContain('clarification');
+    expect(result.clarifications).toHaveLength(1);
+    expect(result.clarifications[0]?.kind).toBe('field-missing');
+    expect(result.clarifications[0]?.question.question).toContain('哪个任务');
+  });
+
+  it('混合候选：泛指剥除、具体目标保留并在候选卡附澄清', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createVagueUpdateResult([
+        { targetHint: '那个', status: 'completed' },
+        { targetHint: '高数作业', status: 'completed' },
+      ])),
+      freeformChat: vi.fn(),
+      buildActionProposals: vi.fn(() => []),
+    });
+
+    const result = await runTurn(harness, '把那个弄完了，高数作业也弄完了');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    expect(candidateBlock).toBeTruthy();
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.taskUpdates.map((candidate) => candidate.targetHint)).toEqual(['高数作业']);
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'clarification')).toBe(true);
+  });
+
+  it('含内容词的 targetHint 不误伤（「数据库的东西」保留为候选）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createVagueUpdateResult([
+        { targetHint: '数据库的东西', planDate: '2026-10-16' },
+      ])),
+      freeformChat: vi.fn(),
+      buildActionProposals: vi.fn(() => []),
+    });
+
+    const result = await runTurn(harness, '把那个数据库的东西推迟一天');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    expect(candidateBlock).toBeTruthy();
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'clarification')).toBe(false);
+  });
+});

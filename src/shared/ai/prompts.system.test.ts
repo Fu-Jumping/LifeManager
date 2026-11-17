@@ -526,6 +526,15 @@ describe('2026-11-10 说法覆盖面 G2：睡眠边界、俗称绑定、金额�
   });
 });
 
+describe('AI assistant parse vague-target entry (口语化探索轮 CV13, 2026-11-17)', () => {
+  it('泛指 targetHint 禁令条目在场', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+    expect(prompt).toContain('不要产出 taskUpdates 候选（本地无法匹配目标）');
+    expect(prompt).toContain('改用 clarificationQuestions 追问要调整哪个任务');
+    expect(prompt).toContain('targetHint 必须带有用户提到的具体名称');
+  });
+});
+
 describe('AI assistant parse task-field entries (任务字段修复 2026-11-16)', () => {
   const system = () => buildAIAssistantSystemPrompt();
 

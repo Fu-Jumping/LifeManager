@@ -652,6 +652,19 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - 测试：`aiAssistantContextPack.test.ts` +3、`aiIntentRouting.test.ts` +5、`aiChatOrchestrator.test.ts` +4（词形/继承/重写/诚实/守护/区间继承全路径）；定向 48 文件 859/859；lint 零警告；renderer 全量 2407/2407；electron 全量 372/372；build 完整通过；真实链路 fix-reg3 71 例零报错（RM38/39/41/22/61/63 六条残余全部转修复态，对照表见 findings）；数据备份/恢复 md5 一致。
 - 明确不做（记录）：语义检索引入（触发条件已记录）；笔记日期处理（用户拍板）；泛指代追问继承（词面封闭原则）。
 
+#### 2.1.42 口语化与模糊指令体检与修复（2026-11-17，当前生效形态）
+
+专项探索轮（37 条 CV 用例，真实链路，测试集 `docs/testing/colloquial-vague-explore-cases.json`、findings `docs/testing/colloquial-vague-explore-findings.md`、驱动 `scripts/eval/run-explore-colloquial-vague.mjs`）基线判读 28 过 / 3 失败 / 5 半过 / 1 观察，四项根因全部修复。计划 `docs/plans/2026-11-17-ai-assistant-colloquial-vague-explore-fix-plan.md`（留磁盘）。与既有覆盖边界：方言（D 组）、自我纠正（X 组）、极简记录（T 组）、日期口语（TF 组）四卷已有，本集专考口语说法的路由词面覆盖与模糊/指代不明指令的防线。
+
+- **建议路由口语门（FM1）**：`ADVICE_INTENT_PATTERN` 补 `咋办|咋样|咋整|咋弄`（与「怎么样/怎么办」同属建议侧独有词，不进查询排除表——对账口径不变）。修前「熬夜咋整」落录入兜底出澄清、「专注时间咋样」兜底谎称「没拿到本地记录」（假失败）；修后进建议通道引用真实周数据。
+- **情绪路由网络用语门（FM2）**：`EMOTIONAL_SUPPORT_PATTERN` 补 `emo|破防|绷不住|崩了`。修前「心态崩了，学不进去」落 capture 被记成日记草稿假成功（C08 提示词红线被模型绕过一次——路由门是确定性防线）；修后走专属情绪通道共情、零候选。RECORD_INTENT 记录动词守卫保持在场（「记一下，今天心态崩了」仍是录入，C08 例外口径不回归）。
+- **泛指目标守卫（FM3）**：`aiChatOrchestrator.ts` 新增 `VAGUE_TARGET_HINT_PATTERN`（精确形列表：上次/之前/刚刚（说的）+那个/它/那件事 + 任务/东西/事情等后缀；含内容词短语如「数据库的东西」刻意不收，防误伤 A07）——capture 更新候选 targetHint 只有指代词时剥除并注入合成澄清问题「你想调整哪个任务？」，两条既有出口自动承接（无其余候选走澄清分支文案；有其余候选走候选卡附带澄清块；dock 状态由 `buildParseClarificationStates` 统一生成）。`prompts.ts` 同步补泛指 targetHint 禁令（纵深防御，真实链路模型层自己也停止产泛指候选）。
+- **日期口语词（FM4）**：`datePhraseLexicon.ts` capture 收集器与查询偏移表双表同补 `明早/明儿/明儿个`（→明天）与 `今早/今儿/今儿个`（→当天），沿 2.1.34 今晚/明晚升格先例；「今儿个/明儿个」先于「今儿/明儿」匹配（字面量包含）。修前「明早跑步」错到今天、「今儿」日期落空；修后正确锚定。短追问时间锚 `FOLLOWUP_TIME_ANCHOR_PATTERN`/`FOLLOWUP_FUTURE_ANCHOR_PATTERN` 同步补「明早」。
+- **开放问法（FM5）**：「我最近咋样」类由 FM1 顺带解决（建议通道带全量周数据）；「那这周呢」短追问继承到建议文本（含「打卡」特征）→ 重写探测落空 → 交回 recall 答对本周区间——2.1.41 继承链在新文本形态下端到端成立。
+- 判读口径：零候选+澄清是模糊请求的合格终点；「Task not found for AI action」为评测环境固有伪报错（提案按种子快照构建、执行器写真实库），非产品缺陷。
+- 测试：`aiIntentRouting.test.ts` +1 描述 3 例（咋系建议门/情绪网络用语/明早锚+守卫反例）、`datePhraseLexicon.test.ts` +1 描述 2 例（双表）、`taskDateResolution.test.ts` +1 描述 2 例（明早/今儿锚定）、`aiChatOrchestrator.test.ts` +1 描述 3 例（守卫剥除/混合不误伤/含内容词不误伤）、`prompts.system.test.ts` +1 描述（禁令断言）。回归：定向 275/275；renderer 全量 2418/2418（零失败，含基线既有 Statistics 2 例本轮亦过）；electron 全量 372/372；lint 零警告。真实链路修复组 8 条全部转修复态、守护组 6 条零回退（`artifacts/exploratory-colloquial-vague/raw-results-fix1.json`）。
+- 残余观察项（findings 已记录不修）：「打卡了吗」问句形态直答缺口（安全澄清但记录导向）；「诶对了明天三点开班会」新建开班会而非更新既有班会；饮食候选+日记草稿双写冗余；澄清不带目标选项列表。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：

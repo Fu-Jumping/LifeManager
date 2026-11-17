@@ -135,3 +135,25 @@ describe('今晚/明晚 日期词（2.1.34 观察处理②）', () => {
     expect(resolveRelativeOffsetDate('明晚有课吗', ANCHOR)).toBe('2026-10-13');
   });
 });
+
+// 2026-11-17 口语化探索轮（CV23/CV29）：明早/今早 升格日期词，今儿/明儿 儿化别名。
+describe('明早/今早/今儿/明儿 日期词（2026-11-17 口语化探索轮）', () => {
+  it('capture 收集器：明早→明天、今早→当天、明儿→明天、今儿→当天（长词先于短词）', () => {
+    expect(resolveFirstDatePhrase('明早跑步', ANCHOR)).toBe('2026-10-13');
+    expect(resolveFirstDatePhrase('今早八点开会', ANCHOR)).toBe('2026-10-12');
+    expect(resolveFirstDatePhrase('明儿要交报告', ANCHOR)).toBe('2026-10-13');
+    expect(resolveFirstDatePhrase('今儿中午吃了麻辣香锅', ANCHOR)).toBe('2026-10-12');
+    // 「今儿个/明儿个」先于「今儿/明儿」命中（字面量包含）。
+    expect(resolveFirstDatePhrase('明儿个还得早起', ANCHOR)).toBe('2026-10-13');
+    expect(resolveFirstDatePhrase('今儿个先到这儿', ANCHOR)).toBe('2026-10-12');
+    // 收集器多词并存不互吞。
+    expect(collectDatePhraseMatches('今儿买蛋糕，明儿送人', ANCHOR).map((m) => m.date).sort()).toEqual(['2026-10-12', '2026-10-13']);
+  });
+
+  it('查询偏移直查：明早/今早/今儿/明儿', () => {
+    expect(resolveRelativeOffsetDate('明早有课吗', ANCHOR)).toBe('2026-10-13');
+    expect(resolveRelativeOffsetDate('今早睡过头了', ANCHOR)).toBe('2026-10-12');
+    expect(resolveRelativeOffsetDate('今儿吃了啥', ANCHOR)).toBe('2026-10-12');
+    expect(resolveRelativeOffsetDate('明儿有啥安排', ANCHOR)).toBe('2026-10-13');
+  });
+});

@@ -198,3 +198,30 @@ describe('2026-11-17 短追问继承：路由门与构造函数', () => {
     expect(isFutureFollowupAnchor('昨天')).toBe(false);
   });
 });
+
+// 2026-11-17 口语化探索轮（CV01/CV03/CV29）：建议门「咋」系与情绪网络用语。
+describe('2026-11-17 口语化探索轮：建议门咋系词与情绪网络用语', () => {
+  it('CV01/CV02/CV19：「咋办/咋样/咋整/咋弄」进建议门（与「怎么样」同归属）', () => {
+    expect(isAdviceQuestion('最近总是熬夜，咋整？')).toBe(true);
+    expect(isAdviceQuestion('我这周专注时间咋样啊？')).toBe(true);
+    expect(isAdviceQuestion('睡得咋样')).toBe(true);
+    expect(isAdviceQuestion('这题不会做咋办')).toBe(true);
+    expect(isAdviceQuestion('论文开题咋弄啊')).toBe(true);
+  });
+
+  it('CV03/CV04：「emo/破防/绷不住/崩了」进情绪门；记录动词守卫不变', () => {
+    expect(isEmotionalSupportRequest('今天心态崩了，学不进去')).toBe(true);
+    expect(isEmotionalSupportRequest('又emo了，啥也不想干')).toBe(true);
+    expect(isEmotionalSupportRequest('看到成绩直接破防了')).toBe(true);
+    expect(isEmotionalSupportRequest('这周太累了，快绷不住')).toBe(true);
+    // 记录意图在场时仍是录入不是倾诉（既有守卫回归）。
+    expect(isEmotionalSupportRequest('记一下，今天心态崩了')).toBe(false);
+    expect(isEmotionalSupportRequest('今天补卡了，练崩了两次')).toBe(false);
+  });
+
+  it('CV29：「明早」进短追问时间锚（未来侧）', () => {
+    expect(isShortFollowupQuestion('明早呢')).toBe(true);
+    expect(extractFollowupTimeWord('明早呢')).toBe('明早');
+    expect(isFutureFollowupAnchor('明早')).toBe(true);
+  });
+});

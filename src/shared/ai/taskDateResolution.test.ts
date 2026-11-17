@@ -496,6 +496,34 @@ describe('taskDateResolution 内容分拣专项：今晚/明晚日期词 (2.1.34
   });
 });
 
+describe('taskDateResolution 口语化探索轮：明早/今儿日期词 (CV29/CV23)', () => {
+  it('明早锚定明天、今儿锚定当天（子句级不串候选）', () => {
+    const payload = createPayload([
+      { title: '背单词', planDate: '', isDailyPlan: false },
+      { title: '跑步', planDate: '', isDailyPlan: false },
+    ]);
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(payload, '2026-10-12', {
+      userText: '就是这个我今晚得背单词，还有明早跑步来着',
+    });
+
+    expect(resolved.tasks[0]?.planDate).toBe('2026-10-12');
+    expect(resolved.tasks[1]?.planDate).toBe('2026-10-13');
+  });
+
+  it('今儿单任务锚定当天', () => {
+    const payload = createPayload([
+      { title: '交报告', planDate: '', isDailyPlan: false },
+    ]);
+
+    const resolved = applyAIAssistantTaskPlanDateResolution(payload, '2026-10-12', {
+      userText: '今儿中午开了个会',
+    });
+
+    expect(resolved.tasks[0]?.planDate).toBe('2026-10-12');
+  });
+});
+
 describe('任务字段修复：更新候选日期污染防线（TF46，2026-11-16）', () => {
   const ANCHOR = '2026-10-12';
   const createUpdatePayload = (

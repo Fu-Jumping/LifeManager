@@ -224,6 +224,14 @@ export { WEEKLY_REFLECTION_COMMAND_TEXT };
 // 外搜确认澄清的固定 id：页面回答闭环（重发原查询）与会话级授权读取按此定位。
 export const WEB_SEARCH_CONSENT_CLARIFICATION_ID = 'clarification-web-search-consent';
 
+// 泛指目标守卫（2026-11-17 口语化探索轮 CV13）：capture 更新候选的 targetHint
+// 只有指代词、没有任何内容词时本地无从匹配目标。精确形列表（含内容词的短语如
+// 「数据库的东西」刻意不收，防误伤 A07 类表述），命中即剥除候选并转澄清。
+const VAGUE_TARGET_HINT_PATTERN =
+  /^(?:(?:上次|之前|刚刚)(?:说的?)?(?:那[个件])?(?:任务|东西|事情|事儿|活儿?)?|(?:那[个件]?|这[个件]?|它)(?:任务|东西|事情|事儿|活儿?)?|(?:任务|东西|事情|事儿|活儿?))$/u;
+
+const VAGUE_TARGET_CLARIFICATION_QUESTION = '你想调整哪个任务？说一下任务名字，我帮你处理。';
+
 const createConsentClarification = (originTurnText: string): AIClarificationState => ({
   id: WEB_SEARCH_CONSENT_CLARIFICATION_ID,
   kind: 'freeform-followup',
@@ -1144,6 +1152,31 @@ export const createAIChatOrchestrator = (
           text: result.message,
         },
       ]);
+    }
+
+    // 泛指目标守卫（CV13）：剥除只有指代词的更新候选，并把追问并入澄清流
+    // （两条既有出口自动承接：无其余候选走澄清分支文案；有其余候选走候选卡
+    // 附带澄清块；dock 状态由 buildParseClarificationStates 统一生成）。
+    const vagueHintUpdates = result.parsed.taskUpdates.filter((candidate) =>
+      !candidate.selectedTaskId
+      && Boolean(candidate.targetHint?.trim())
+      && VAGUE_TARGET_HINT_PATTERN.test(candidate.targetHint.trim()));
+    if (vagueHintUpdates.length > 0) {
+      result.parsed = {
+        ...result.parsed,
+        taskUpdates: result.parsed.taskUpdates.filter(
+          (candidate) => !vagueHintUpdates.includes(candidate),
+        ),
+        clarificationQuestions: [
+          ...result.parsed.clarificationQuestions,
+          {
+            id: `clarify-vague-target-${createId()}`,
+            question: VAGUE_TARGET_CLARIFICATION_QUESTION,
+            selectionMode: 'single',
+            options: [],
+          },
+        ],
+      };
     }
 
     // 澄清入口统一：capture 解析澄清与动作提案澄清共用 AIClarificationState

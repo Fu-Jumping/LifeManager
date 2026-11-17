@@ -373,9 +373,14 @@ const relativeDateMatchers = (anchorDate: string): RelativeDateMatcher[] => [
   // 2.1.34 观察处理②：「今晚/明晚」升格为日期词（今晚→当天、明晚→明天），
   // 与「昨晚」对称；此前只靠模型自算，词法层无兜底。同时段锚点表中的「今晚」
   // 相应移除（避免同一词面双语义）。
-  { pattern: /明晚/gu, resolve: (_match, anchor) => addDays(anchor, 1) },
+  // 2026-11-17 口语化探索轮（CV23/CV29）：明早/今早 升格日期词、今儿/明儿
+  // 儿化别名，与 OFFSET_WORD_RESOLVERS 双表同补；「今儿个/明儿个」先于
+  // 「今儿/明儿」匹配（字面量包含）。
+  { pattern: /明儿个|明早/gu, resolve: (_match, anchor) => addDays(anchor, 1) },
+  { pattern: /明儿|明晚/gu, resolve: (_match, anchor) => addDays(anchor, 1) },
   { pattern: /明天/gu, resolve: (_match, anchor) => addDays(anchor, 1) },
-  { pattern: /今晚/gu, resolve: (_match, anchor) => anchor },
+  { pattern: /今儿个|今早/gu, resolve: (_match, anchor) => anchor },
+  { pattern: /今儿|今晚/gu, resolve: (_match, anchor) => anchor },
   { pattern: /今天/gu, resolve: (_match, anchor) => anchor },
   // 包1 新增词类（G1）：上上周末 → 上周末（过去自然周的周六），先于「下周末/周末」。
   {
@@ -468,8 +473,12 @@ const OFFSET_WORD_RESOLVERS: Array<{
   { pattern: /今天/u, resolve: (anchor) => anchor },
   { pattern: /明天|明日/u, resolve: (anchor) => addDays(anchor, 1) },
   // 2.1.34 观察处理②：今晚/明晚 升格日期词后查询侧偏移直查同步补齐。
-  { pattern: /明晚/u, resolve: (anchor) => addDays(anchor, 1) },
-  { pattern: /今晚/u, resolve: (anchor) => anchor },
+  // 2026-11-17 口语化探索轮：明早/今儿/明儿 同步补齐（与 capture 收集器同口径）。
+  { pattern: /明儿个|明早/u, resolve: (anchor) => addDays(anchor, 1) },
+  { pattern: /明儿|明晚/u, resolve: (anchor) => addDays(anchor, 1) },
+  { pattern: /明天|明日/u, resolve: (anchor) => addDays(anchor, 1) },
+  { pattern: /今儿个|今早/u, resolve: (anchor) => anchor },
+  { pattern: /今儿|今晚/u, resolve: (anchor) => anchor },
   // 「大后天」必须先于「后天」匹配（字面量包含）。
   { pattern: /大后天/u, resolve: (anchor) => addDays(anchor, 3) },
   { pattern: /后天/u, resolve: (anchor) => addDays(anchor, 2) },
