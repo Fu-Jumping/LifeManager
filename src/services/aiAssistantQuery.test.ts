@@ -1521,3 +1521,40 @@ describe('D10 密度窗口收窄与日记专项密度', () => {
     expect(result?.answer).toContain('2026-04-15');
   });
 });
+
+// 2026-11-17 历史材料读取轮（FM6）：当日回顾动词形态扩展。
+describe('aiAssistantQuery FM6：day recap 动词形态扩展', () => {
+  const V3_DATE = '2026-10-12';
+  const createV3Snapshot = () => createSnapshot();
+
+  it('「9月12日发生了什么」按日直答（基线 RM11 落兜底）', () => {
+    const snapshot = createV3Snapshot();
+    snapshot.journals['2026-09-12'] = { date: '2026-09-12', lifeLog: '下午打了场篮球赛。' };
+    const result = resolveAIAssistantQuery({
+      text: '9月12日发生了什么',
+      snapshot,
+      activeDate: V3_DATE,
+    });
+    expect(result?.topic).toBe('day');
+    expect(result?.answer).toContain('篮球赛');
+  });
+
+  it('「10月12日回顾一下今天」按日直答不产候选（基线 RM47 被录入劫持）', () => {
+    const snapshot = createV3Snapshot();
+    const result = resolveAIAssistantQuery({
+      text: '10月12日回顾一下今天',
+      snapshot,
+      activeDate: V3_DATE,
+    });
+    expect(result?.topic).toBe('day');
+    expect(result?.date).toBe('2026-10-12');
+  });
+
+  it('录入句不触发当日回顾（防劫持守护）', () => {
+    expect(resolveAIAssistantQuery({
+      text: '10月20日要开会',
+      snapshot: createV3Snapshot(),
+      activeDate: V3_DATE,
+    })).toBeNull();
+  });
+});

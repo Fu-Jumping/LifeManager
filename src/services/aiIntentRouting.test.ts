@@ -104,3 +104,51 @@ describe('2026-11-10 说法覆盖面 G1：建议门名词守卫与写作词表�
     expect(isWritingRequest('背了50个词，打卡')).toBe(false);
   });
 });
+
+describe('2026-11-17 历史材料读取轮：回看路由门扩展（FM1）', () => {
+  it('本周/本月/上个月 + 追问动词触发回看（基线 RM04/05/06 落录入兜底的缺口）', () => {
+    expect(isRecallQuestion('这周我做了什么')).toBe(true);
+    expect(isRecallQuestion('上个月我干了什么')).toBe(true);
+    expect(isRecallQuestion('这个月我做了什么')).toBe(true);
+    expect(isRecallQuestion('本月吃得怎么样')).toBe(true);
+  });
+
+  it('动作词扩展：有没有/多久/了吗/安排/去（RM22/27/45）', () => {
+    expect(isRecallQuestion('我上周专注了多久')).toBe(true);
+    expect(isRecallQuestion('上上周有没有安排任务')).toBe(true);
+    expect(isRecallQuestion('上周写周回顾了吗')).toBe(true);
+    expect(isRecallQuestion('上个月去哪玩了')).toBe(true);
+  });
+
+  it('过去单日形态：相对偏移与显式日期 + 追问动词（RM11/12）', () => {
+    expect(isRecallQuestion('三天前我做了什么')).toBe(true);
+    expect(isRecallQuestion('9月12日发生了什么')).toBe(true);
+    expect(isRecallQuestion('昨天吃了什么')).toBe(true);
+    expect(isRecallQuestion('10月1日我做了什么')).toBe(true);
+  });
+
+  it('材料指称形态：笔记/清单/备忘（RM66-68）', () => {
+    expect(isRecallQuestion('我笔记里有没有写过考研复习计划')).toBe(true);
+    expect(isRecallQuestion('笔记里关于数字极简主义写了什么')).toBe(true);
+    expect(isRecallQuestion('我的买菜清单里有什么')).toBe(true);
+  });
+
+  it('守护：未来录入句与记录动词不触发回看（RM70/防劫持）', () => {
+    expect(isRecallQuestion('10月20日要开会')).toBe(false);
+    expect(isRecallQuestion('15号交报告')).toBe(false);
+    expect(isRecallQuestion('明天要交实习报告')).toBe(false);
+    expect(isRecallQuestion('帮我写一条读书笔记的任务')).toBe(false);
+    expect(isRecallQuestion('帮我记个任务明天交项目报告')).toBe(false);
+    expect(isRecallQuestion('怎么调整？')).toBe(false);
+    expect(isRecallQuestion('帮我复盘一下这道数学题')).toBe(false);
+  });
+});
+
+describe('2026-11-17 回看门·录入句防线（三段式疑问边界）', () => {
+  it('有动词无疑问词的录入/陈述句不触发回看', () => {
+    expect(isRecallQuestion('今天中午吃了鸡胸肉沙拉。')).toBe(false);
+    expect(isRecallQuestion('今天学了三个小时')).toBe(false);
+    expect(isRecallQuestion('昨天去游泳了')).toBe(false);
+    expect(isRecallQuestion('9月12日吃了火锅')).toBe(false);
+  });
+});

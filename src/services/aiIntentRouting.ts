@@ -11,6 +11,8 @@ import {
   RECALL_QUESTION_PATTERN_1,
   RECALL_QUESTION_PATTERN_2,
   RECALL_QUESTION_PATTERN_3,
+  RECALL_QUESTION_PATTERN_4,
+  RECALL_QUESTION_PATTERN_5,
   STRONG_EXTERNAL_SEARCH_PATTERN,
   WEAK_EXTERNAL_SEARCH_PATTERN,
   WRITING_GENRE_NOUN_PATTERN,
@@ -45,7 +47,9 @@ export type AIRouteId = (typeof AI_ROUTE_ORDER)[number];
 const isRecallQuestion = (text: string): boolean =>
   RECALL_QUESTION_PATTERN_1.test(text)
   || RECALL_QUESTION_PATTERN_2.test(text)
-  || RECALL_QUESTION_PATTERN_3.test(text);
+  || RECALL_QUESTION_PATTERN_3.test(text)
+  || RECALL_QUESTION_PATTERN_4.test(text)
+  || RECALL_QUESTION_PATTERN_5.test(text);
 
 /** 周复盘路由门（H3 宾语守卫 + MT04 追问形态，语义与词表注释一致）。 */
 export const isWeeklyReflectionRequest = (text: string): boolean => {

@@ -118,3 +118,104 @@ describe('2026-11-10 花费月口径：resolveMonthDateRange', () => {
     expect(resolveRecallDateRange('上周花了多少', ANCHOR)?.label).toBe('上周');
   });
 });
+
+// ── 2026-11-17 历史材料读取轮：回看链路组合区间解析 ──
+import {
+  resolveRecallChainDateRange,
+  resolveRecallOrMonthDateRange,
+  resolveRecallSingleDayDateRange,
+} from './recallDateRange';
+
+describe('2026-11-17 回看链路：resolveRecallOrMonthDateRange（周→月）', () => {
+  it('月词解析成自然月（上月/本月）', () => {
+    expect(resolveRecallOrMonthDateRange('上个月我干了什么', ANCHOR)).toEqual({
+      label: '上月',
+      start: '2026-09-01',
+      end: '2026-09-30',
+    });
+    expect(resolveRecallOrMonthDateRange('这个月我做了什么', ANCHOR)).toEqual({
+      label: '本月',
+      start: '2026-10-01',
+      end: '2026-10-31',
+    });
+  });
+
+  it('周词在场时周分支优先（周月同现不落到月）', () => {
+    expect(resolveRecallOrMonthDateRange('上周和上个月哪个更忙', ANCHOR)?.label).toBe('上周');
+  });
+
+  it('无周月词返回 null', () => {
+    expect(resolveRecallOrMonthDateRange('最近睡眠怎么样', ANCHOR)).toBeNull();
+  });
+});
+
+describe('2026-11-17 回看链路：resolveRecallSingleDayDateRange（过去侧单日）', () => {
+  it('相对偏移词（昨天/前天/大前天/今天）', () => {
+    expect(resolveRecallSingleDayDateRange('昨天我干了啥', ANCHOR)).toEqual({
+      label: '当日', start: '2026-10-11', end: '2026-10-11',
+    });
+    expect(resolveRecallSingleDayDateRange('前天发生了什么', ANCHOR)).toEqual({
+      label: '当日', start: '2026-10-10', end: '2026-10-10',
+    });
+    expect(resolveRecallSingleDayDateRange('大前天的记录', ANCHOR)).toEqual({
+      label: '当日', start: '2026-10-09', end: '2026-10-09',
+    });
+    expect(resolveRecallSingleDayDateRange('今天回顾一下', ANCHOR)).toEqual({
+      label: '当日', start: '2026-10-12', end: '2026-10-12',
+    });
+  });
+
+  it('N天前（阿拉伯与中文数字）', () => {
+    expect(resolveRecallSingleDayDateRange('三天前我做了什么', ANCHOR)).toEqual({
+      label: '当日', start: '2026-10-09', end: '2026-10-09',
+    });
+    expect(resolveRecallSingleDayDateRange('5天前吃了什么', ANCHOR)).toEqual({
+      label: '当日', start: '2026-10-07', end: '2026-10-07',
+    });
+    expect(resolveRecallSingleDayDateRange('十五天前', ANCHOR)).toEqual({
+      label: '当日', start: '2026-09-27', end: '2026-09-27',
+    });
+  });
+
+  it('显式日期就近过去取年份（M月D日/M-D/裸D号）', () => {
+    expect(resolveRecallSingleDayDateRange('9月12日发生了什么', ANCHOR)).toEqual({
+      label: '当日', start: '2026-09-12', end: '2026-09-12',
+    });
+    expect(resolveRecallSingleDayDateRange('10月20日的记录', ANCHOR)).toEqual({
+      label: '当日', start: '2025-10-20', end: '2025-10-20',
+    });
+    expect(resolveRecallSingleDayDateRange('15号要去哪了', ANCHOR)).toEqual({
+      label: '当日', start: '2026-09-15', end: '2026-09-15',
+    });
+    expect(resolveRecallSingleDayDateRange('8号干了什么', ANCHOR)).toEqual({
+      label: '当日', start: '2026-10-08', end: '2026-10-08',
+    });
+  });
+
+  it('裸周X取向前最近含当天；带下/这/本前缀不收', () => {
+    expect(resolveRecallSingleDayDateRange('周五那天我干了啥', ANCHOR)).toEqual({
+      label: '当日', start: '2026-10-09', end: '2026-10-09',
+    });
+    expect(resolveRecallSingleDayDateRange('这周五要交什么', ANCHOR)).toBeNull();
+    expect(resolveRecallSingleDayDateRange('下周五的课', ANCHOR)).toBeNull();
+  });
+
+  it('无效锚点与超界日期返回 null', () => {
+    expect(resolveRecallSingleDayDateRange('昨天', 'not-a-date')).toBeNull();
+    expect(resolveRecallSingleDayDateRange('13月40日的记录', ANCHOR)).toBeNull();
+  });
+});
+
+describe('2026-11-17 回看链路：resolveRecallChainDateRange（周→月→单日）', () => {
+  it('三层优先级：周 > 月 > 单日', () => {
+    expect(resolveRecallChainDateRange('上周三我干了啥', ANCHOR)?.label).toBe('上周');
+    expect(resolveRecallChainDateRange('上个月我干了什么', ANCHOR)?.label).toBe('上月');
+    expect(resolveRecallChainDateRange('9月12日发生了什么', ANCHOR)?.label).toBe('当日');
+    expect(resolveRecallChainDateRange('9月12日发生了什么', ANCHOR)?.start).toBe('2026-09-12');
+  });
+
+  it('无任何锚点词返回 null', () => {
+    expect(resolveRecallChainDateRange('帮我记个任务', ANCHOR)).toBeNull();
+    expect(resolveRecallChainDateRange('', ANCHOR)).toBeNull();
+  });
+});
