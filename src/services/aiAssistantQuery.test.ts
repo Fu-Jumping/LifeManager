@@ -1661,4 +1661,41 @@ describe('2026-11-18 观察项跟进：打卡问句直答与截止查询直答',
 
     expect(result).toBeNull();
   });
+
+  // 2026-11-18 修改指令探索轮 FM-M2（MU02）：修正式陈述（截止写错了/记错了）
+  // 不是查询——直答分支必须让位给 capture 澄清链路，不得只报现有截止。
+  it('MU02：「作业的截止日期好像写错了」修正式陈述不直答（返回 null 落回澄清）', () => {
+    const base = createSnapshot();
+    const result = resolveAIAssistantQuery({
+      text: '作业的截止日期好像写错了',
+      snapshot: {
+        ...base,
+        tasks: [
+          { id: 'task-h', title: '高数作业', status: 'todo' as const, planDate: '2026-05-26', isDailyPlan: false, timeSpent: 0, createdAt: iso('2026-05-20'), updatedAt: iso('2026-05-20') },
+          { id: 'task-d', title: '数据库作业', status: 'todo' as const, planDate: '2026-05-25', isDailyPlan: false, timeSpent: 0, createdAt: iso('2026-05-20'), updatedAt: iso('2026-05-20') },
+        ],
+      },
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result).toBeNull();
+  });
+
+  it('FM-M2：「截止时间记错了」「不对」同类修正式词面一并不直答', () => {
+    const base = createSnapshot();
+    for (const text of ['作业的截止时间记错了', '作业交的日期不对，改一下']) {
+      const result = resolveAIAssistantQuery({
+        text,
+        snapshot: {
+          ...base,
+          tasks: [
+            { id: 'task-h', title: '高数作业', status: 'todo' as const, planDate: '2026-05-26', isDailyPlan: false, timeSpent: 0, createdAt: iso('2026-05-20'), updatedAt: iso('2026-05-20') },
+          ],
+        },
+        activeDate: ACTIVE_DATE,
+      });
+
+      expect(result, text).toBeNull();
+    }
+  });
 });

@@ -50,9 +50,11 @@ import { describeRecordDensity, summarizeRecordDensity } from './recordDensity';
 import { collectAIAssistantNotesEvidence } from './aiAssistantNotesEvidence';
 import {
   ORDINAL_TARGET_REFERENCE_PATTERN,
+  ORDINAL_MODIFY_INTENT_PATTERN,
   VAGUE_NEW_TASK_TITLE_PATTERN,
 } from './aiChat/intentVocabulary';
 import { collectDatePhraseMatches } from '../shared/ai/datePhraseLexicon';
+import { locateCandidateClauseText } from '../shared/ai/taskDateResolution';
 import type { AIRecallAnswerEvidenceItem } from '../types/ai';
 import type { AIAssistantNoteEvidenceInput } from '../types/ai';
 
@@ -357,6 +359,23 @@ const FOCUS_EVIDENCE_SIGNAL_PATTERN = /专注|自习|图书馆|番茄钟/u;
 
 const ORDINAL_TARGET_CLARIFICATION_QUESTION =
   '你指的是哪个任务？从最近的候选里选一个，或直接说任务名字。';
+
+// 空泛修改 status 猜测守卫（2026-11-18 修改指令探索轮 FM-M3，MU09）：带 status
+// 值的更新候选，其子句文本（标题锚定，复用 taskDateResolution 子句口径）须命中
+// 状态线索词面（完成/取消/放弃/搁置全词族）才保留——「高数作业那条更新一下」
+// 此前被模型猜成 status=completed（确认制兜底，但应澄清而非猜危险字段）。
+// 子句未命中时回退整句判定（标题不在原文的候选，保守方向宁可误留）。
+const STATUS_CHANGE_CUE_PATTERN =
+  /完成|完了|搞定|拿下|收工|做完|干完|交了|交掉|取消|放弃|黄了|吹了|泡汤|告吹|搁置|放一放|缓缓|暂停|标记|不干|先不/u;
+const EMPTY_UPDATE_CLARIFICATION_QUESTION =
+  '你想更新这项任务的什么？说一下要改的内容（比如改到哪天、几点、预计多久）。';
+
+// 序数指代空池澄清（2026-11-18 修改指令探索轮 FM-M6，MU16）：池内任务不足时
+// 模型常产循环选项澄清（「第一个/第二个/第三个」——选了等于回到原点）；改为
+// 基于快照真实任务列表的合成澄清（按计划日期升序、带日期标注、上限 6 个）。
+const ORDINAL_SNAPSHOT_CLARIFICATION_QUESTION =
+  '序号的顺序我猜不准——你指的是下面哪个任务？也可以直接说任务名字。';
+const ORDINAL_SNAPSHOT_OPTION_LIMIT = 6;
 
 // 疑问分句判定（日期锚兜底的语句过滤）：带问号或疑问词的分句里的日期锚词
 // 不参与兜底——「对了明儿有啥安排啊？」的「明儿」属于查询，不能污染同段
@@ -1499,6 +1518,117 @@ export const createAIChatOrchestrator = (
           },
         ],
       };
+    }
+
+    // 3b) 空泛修改 status 猜测守卫（2026-11-18 修改指令探索轮 FM-M3，MU09）：
+    // 「高数作业那条更新一下」被模型猜成 status=completed（确认制兜底，但应澄清
+    // 而非猜危险字段）。带 status 的更新候选，其子句文本须命中状态线索词面才保留
+    // status；子句未命中回退整句判定（标题不在原文时保守方向宁可误留）。剥除后
+    // 候选无任何修改字段则整体移除并注入澄清（只注入一次）。
+    const statusStrippedUpdates: typeof result.parsed.taskUpdates = [];
+    const fieldlessUpdates: typeof result.parsed.taskUpdates = [];
+    for (const candidate of result.parsed.taskUpdates) {
+      if (candidate.status === undefined || candidate.status === null || candidate.selectedTaskId) {
+        continue;
+      }
+      const ownText = candidate.title?.trim() || candidate.targetHint?.trim() || '';
+      const clauseText = locateCandidateClauseText(input.text, ownText);
+      const cueText = clauseText || input.text;
+      if (STATUS_CHANGE_CUE_PATTERN.test(cueText)) {
+        continue;
+      }
+      statusStrippedUpdates.push(candidate);
+      const stripped = { ...candidate, status: undefined };
+      const hasOtherChange = Boolean(
+        stripped.title?.trim()
+        || stripped.description?.trim()
+        || stripped.planDate
+        || stripped.startTime
+        || stripped.endTime
+        || stripped.estimatedMinutes !== undefined
+        || stripped.color
+        || stripped.scene
+        || stripped.quadrant,
+      );
+      if (!hasOtherChange) {
+        fieldlessUpdates.push(candidate);
+      }
+    }
+    if (statusStrippedUpdates.length > 0) {
+      result.parsed = {
+        ...result.parsed,
+        taskUpdates: result.parsed.taskUpdates
+          .filter((candidate) => !fieldlessUpdates.includes(candidate))
+          .map((candidate) => (statusStrippedUpdates.includes(candidate)
+            ? { ...candidate, status: undefined }
+            : candidate)),
+        clarificationQuestions: fieldlessUpdates.length > 0
+          ? [
+            ...result.parsed.clarificationQuestions,
+            {
+              id: `clarify-empty-update-${createId()}`,
+              question: EMPTY_UPDATE_CLARIFICATION_QUESTION,
+              selectionMode: 'single',
+              options: [],
+            },
+          ]
+          : result.parsed.clarificationQuestions,
+      };
+    }
+
+    // 3c) 序数指代空池守卫（2026-11-18 修改指令探索轮 FM-M6，MU16）：池内任务
+    // 不足 2 个时无从按池澄清，模型此时常产循环选项澄清（「第一个/第二个/第三
+    // 个」——选了等于回到原点）。命中序数 + 修改动作、且存在未指名壳 hint 更新
+    // 候选或循环问句时：剥除壳候选、丢弃循环问句，注入基于快照真实任务列表的
+    // 合成澄清（按计划日期升序、带日期标注、上限 6 个）。快照无可提供任务时
+    // 保持模型原澄清不注入。
+    if (ORDINAL_TARGET_REFERENCE_PATTERN.test(input.text) && poolTaskTitles.length < 2) {
+      const shellHintUpdates = result.parsed.taskUpdates.filter((candidate) =>
+        !candidate.selectedTaskId
+        && (!candidate.targetHint?.trim()
+          || ORDINAL_TARGET_REFERENCE_PATTERN.test(candidate.targetHint.trim())
+          || VAGUE_TARGET_HINT_PATTERN.test(candidate.targetHint.trim())));
+      const shellQuestionIds = new Set(
+        result.parsed.clarificationQuestions
+          .filter((question) => question.options.length > 0
+            && question.options.every((option) => ORDINAL_TARGET_REFERENCE_PATTERN.test(option.label)))
+          .map((question) => question.id),
+      );
+      const shouldInjectSnapshotClarify = shellHintUpdates.length > 0
+        || (shellQuestionIds.size > 0 && ORDINAL_MODIFY_INTENT_PATTERN.test(input.text));
+      if (shouldInjectSnapshotClarify) {
+        const snapshotTaskOptions = (input.snapshot?.tasks ?? [])
+          .filter((task) => !task.deletedAt && task.status !== 'completed')
+          .sort((a, b) => (a.planDate ?? a.startDate ?? '').localeCompare(b.planDate ?? b.startDate ?? ''))
+          .slice(0, ORDINAL_SNAPSHOT_OPTION_LIMIT)
+          .map((task) => {
+            const date = task.planDate ?? task.startDate ?? '';
+            return {
+              id: `ordinal-snapshot-${task.id}`,
+              label: date ? `${task.title}（${date}）` : task.title,
+              contextAppend: task.title,
+            };
+          });
+        if (snapshotTaskOptions.length > 0) {
+          result.parsed = {
+            ...result.parsed,
+            taskUpdates: result.parsed.taskUpdates.filter(
+              (candidate) => !shellHintUpdates.includes(candidate),
+            ),
+            clarificationQuestions: [
+              ...result.parsed.clarificationQuestions.filter(
+                (question) => !shellQuestionIds.has(question.id),
+              ),
+              {
+                id: `clarify-ordinal-snapshot-${createId()}`,
+                question: ORDINAL_SNAPSHOT_CLARIFICATION_QUESTION,
+                selectionMode: 'single',
+                options: snapshotTaskOptions,
+              },
+            ],
+          };
+        }
+      }
     }
 
     // 4) 草稿与结构化候选去重复（CV27/CV38 + 大段混杂扩展）：见 strip 函数注释。

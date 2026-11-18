@@ -226,8 +226,10 @@ export const extractTodayWeekdayConflict = (
 };
 
 // 候选锚点所在子句的原文（F4 防线用）：供「今天词面背书」做子句级判定。
-// 标题在原文未命中时返回空串（保守方向：无词面背书 → 剔除 planDate=今天）。
-const locateCandidateClauseText = (
+// 2026-11-18 修改指令探索轮导出复用：编排器空泛 status 猜测守卫（FM-M3）
+// 按同一子句口径取状态线索词面。标题在原文未命中时返回空串（保守方向：
+// 无词面背书 → 剔除 planDate=今天；消费方对空串有各自的回退语义）。
+export const locateCandidateClauseText = (
   userText: string | undefined,
   title: string,
 ): string => {

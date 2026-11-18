@@ -3405,3 +3405,139 @@ describe('aiChatOrchestrator 大段混杂并行 capture 与守卫', () => {
     expect(draft).toContain('累');
   });
 });
+
+// ── 修改已有内容指令不清守卫（2026-11-18 修改指令探索轮修复 FM-M3/FM-M6）────
+describe('aiChatOrchestrator 修改指令探索轮守卫：空泛 status 猜测与序数空池澄清', () => {
+  const buildUpdateResult = (
+    taskUpdates: Array<Record<string, unknown>>,
+    clarificationQuestions: Array<Record<string, unknown>> = [],
+  ) => ({
+    ...createEmptyParseResult(),
+    parsed: {
+      ...createEmptyAIAssistantParsePayload(),
+      taskUpdates,
+      clarificationQuestions,
+    },
+  });
+  const collectClarifyQuestions = (result: Awaited<ReturnType<typeof runTurn>>) => result
+    .assistantMessage.blocks
+    .filter((block) => block.kind === 'clarification')
+    .flatMap((block) => (block.kind === 'clarification' ? block.questions : []));
+
+  it('FM-M3（MU09）：空泛「更新一下」产出的 status=completed 候选被剥除并转澄清', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => buildUpdateResult([
+        { targetHint: '高数作业', status: 'completed' },
+      ])),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '高数作业那条更新一下');
+
+    // 剥除后无其余候选 → 纯澄清分支（不出候选卡）。
+    expect(blockKinds(result)).not.toContain('candidate-set');
+    const questions = collectClarifyQuestions(result);
+    expect(questions.some((question) => question.question.includes('更新'))).toBe(true);
+  });
+
+  it('FM-M3：状态线索词面命中时 status 保留（「其实昨天就交了」）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => buildUpdateResult([
+        { targetHint: '高数作业', status: 'completed' },
+      ])),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '高数作业其实昨天就交了');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.taskUpdates).toHaveLength(1);
+    expect(candidateBlock.payload.taskUpdates[0]?.status).toBe('completed');
+  });
+
+  it('FM-M3：无 status 的更新候选零影响（「更新一下高数作业」）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => buildUpdateResult([
+        { targetHint: '高数作业', planDate: AI_CHAT_FIXTURE_TOMORROW },
+      ])),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '更新一下高数作业');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.taskUpdates).toHaveLength(1);
+    expect(candidateBlock.payload.taskUpdates[0]?.planDate).toBe(AI_CHAT_FIXTURE_TOMORROW);
+  });
+
+  it('FM-M6（MU16）：序数 + 空池 + 模型循环选项澄清 → 替换为快照真实任务选项', async () => {
+    const base = createAIChatScenarioSnapshot();
+    const harness = createHarness({
+      snapshot: {
+        ...base,
+        tasks: [
+          { id: 't-a', title: '晨间阅读', status: 'completed' as const, planDate: '2026-05-20', dateMode: 'single' as const, startDate: '2026-05-20', isDailyPlan: false, timeSpent: 0, createdAt: AI_CHAT_FIXTURE_NOW, updatedAt: AI_CHAT_FIXTURE_NOW, deletedAt: null },
+          { id: 't-b', title: '写日报', status: 'todo' as const, planDate: '2026-05-24', dateMode: 'single' as const, startDate: '2026-05-24', isDailyPlan: false, timeSpent: 0, createdAt: AI_CHAT_FIXTURE_NOW, updatedAt: AI_CHAT_FIXTURE_NOW, deletedAt: null },
+          { id: 't-c', title: '高数作业', status: 'todo' as const, planDate: '2026-05-26', dateMode: 'single' as const, startDate: '2026-05-26', isDailyPlan: false, timeSpent: 0, createdAt: AI_CHAT_FIXTURE_NOW, updatedAt: AI_CHAT_FIXTURE_NOW, deletedAt: null },
+          { id: 't-d', title: '买礼物', status: 'todo' as const, planDate: '2026-05-25', dateMode: 'single' as const, startDate: '2026-05-25', isDailyPlan: false, timeSpent: 0, createdAt: AI_CHAT_FIXTURE_NOW, updatedAt: AI_CHAT_FIXTURE_NOW, deletedAt: null },
+        ],
+      },
+      parseInput: vi.fn(async () => buildUpdateResult([], [
+        {
+          id: 'q-shell',
+          question: '请问您指的是哪个任务？',
+          selectionMode: 'single',
+          options: [
+            { id: 'o1', label: '第一个任务' },
+            { id: 'o2', label: '第二个任务' },
+            { id: 'o3', label: '第三个任务' },
+          ],
+        },
+      ])),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '把第二个任务提前一天');
+
+    const questions = collectClarifyQuestions(result);
+    // 循环选项问句被丢弃，注入快照真实选项（已完成任务不入列、按日期升序）。
+    expect(questions).toHaveLength(1);
+    const labels = questions[0]?.options.map((option) => option.label) ?? [];
+    expect(labels).toEqual(['写日报（2026-05-24）', '买礼物（2026-05-25）', '高数作业（2026-05-26）']);
+    expect(questions[0]?.question).toContain('哪个任务');
+  });
+
+  it('FM-M6：纯序数查询（无修改动词）不注入，模型问句保留', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => buildUpdateResult([], [
+        {
+          id: 'q-shell',
+          question: '你指的是哪个任务？',
+          selectionMode: 'single',
+          options: [
+            { id: 'o1', label: '第一个任务' },
+            { id: 'o2', label: '第二个任务' },
+          ],
+        },
+      ])),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '第二个任务是什么来着');
+
+    const questions = collectClarifyQuestions(result);
+    expect(questions).toHaveLength(1);
+    expect(questions[0]?.options.map((option) => option.label)).toEqual(['第一个任务', '第二个任务']);
+  });
+
+  it('FM-M6：具名更新候选不被空池序数守卫剥除', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => buildUpdateResult([
+        { targetHint: '高数作业', description: '补充说明' },
+      ])),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '把第一个改一下，高数作业补个备注');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.taskUpdates.map((task) => task.targetHint)).toEqual(['高数作业']);
+  });
+});

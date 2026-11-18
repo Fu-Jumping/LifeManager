@@ -47,3 +47,19 @@ describe('AI freeform chat 越权指令防线（MT16 终审拍板补强）', () 
     expect(prompt).toContain('不要只回复一段无关内容把请求晾在一边');
   });
 });
+
+describe('AI freeform chat 日记边界条目（修改指令探索轮 FM-M5，2026-11-18）', () => {
+  it('declares the append-only journal boundary with honest wording', () => {
+    const prompt = buildAIFreeformChatSystemPrompt({
+      currentDate: '2026-10-12',
+      timezone: 'Asia/Shanghai',
+      currentPage: 'ai-assistant',
+      sourceLabel: 'AI 助手',
+    });
+
+    expect(prompt).toContain('日记边界');
+    expect(prompt).toContain('已写过的日记正文不能改写或删除');
+    expect(prompt).toContain('不要声称已经改好或删掉');
+    expect(prompt).toContain('不要含糊地说「帮你记下来」装作已处理');
+  });
+});

@@ -595,3 +595,28 @@ describe('AI assistant parse task-field entries (任务字段修复 2026-11-16)'
     expect(prompt).toContain('不要再出「本周还是下周」的澄清问题');
   });
 });
+
+describe('AI assistant parse modify-unclear entries (修改指令探索轮修复 2026-11-18)', () => {
+  const system = () => buildAIAssistantSystemPrompt();
+
+  it('FM-M3：空泛修改禁猜字段值条目在场', () => {
+    const prompt = system();
+    expect(prompt).toContain('「更新一下/改一下/调整一下/完善一下」这类没说改成什么的空泛修改请求');
+    expect(prompt).toContain('不要生成没有任何修改字段的 taskUpdates 候选');
+    expect(prompt).toContain('「更新」本身不是完成');
+  });
+
+  it('FM-M4：澄清选项禁编造本地对象名条目在场', () => {
+    const prompt = system();
+    expect(prompt).toContain('你看不到用户的本地任务/习惯/课程/记录列表');
+    expect(prompt).toContain('禁止在选项里编造或列举本地对象名');
+    expect(prompt).toContain('或留空选项让用户自由填写');
+  });
+
+  it('FM-M5：日记只能追加不能改写删除的边界条目在场', () => {
+    const prompt = system();
+    expect(prompt).toContain('日记正文写过之后不能改写也不能删除，写入只有追加');
+    expect(prompt).toContain('禁止声称已修改或已删除');
+    expect(prompt).toContain('禁止自行猜测错处并编造更正');
+  });
+});

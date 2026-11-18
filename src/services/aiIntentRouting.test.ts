@@ -73,14 +73,38 @@ describe('意图路由表（阶段 3 R2）', () => {
       expect(ADVICE_INTENT_PATTERN.test(word), word).toBe(true);
       expect(QUERY_EXCLUSION_ADVICE_OR_RECALL_PATTERN.test(word), word).toBe(true);
     }
-    for (const word of ['调整', '改善', '优先级', '合适']) {
+    for (const word of ['优先级', '合适']) {
       expect(ADVICE_INTENT_PATTERN.test(word), word).toBe(true);
+      expect(QUERY_EXCLUSION_ADVICE_OR_RECALL_PATTERN.test(word), word).toBe(false);
+    }
+    // 2026-11-18 修改指令探索轮 FM-M1：裸「调整/改善」退出建议门（命令式
+    // 「把X调整一下」是修改请求不是求建议），疑问语气组合形态保留（下方用例）。
+    for (const word of ['调整', '改善']) {
+      expect(ADVICE_INTENT_PATTERN.test(word), word).toBe(false);
       expect(QUERY_EXCLUSION_ADVICE_OR_RECALL_PATTERN.test(word), word).toBe(false);
     }
     for (const word of ['拖延', '趋势', '历史', '上周']) {
       expect(ADVICE_INTENT_PATTERN.test(word), word).toBe(false);
       expect(QUERY_EXCLUSION_ADVICE_OR_RECALL_PATTERN.test(word), word).toBe(true);
     }
+  });
+});
+
+describe('2026-11-18 修改指令探索轮 FM-M1：建议门「调整/改善」语气限定', () => {
+  it('命令式「调整一下」不进建议门（MU08/MU12，落 capture 澄清）', () => {
+    expect(isAdviceQuestion('把明天的班会调整一下')).toBe(false);
+    expect(isAdviceQuestion('调整一下统计导出那条')).toBe(false);
+    expect(isAdviceQuestion('把明天的班会改善一下')).toBe(false);
+  });
+
+  it('疑问语气组合保留（C03「怎么调整」守护零回归）', () => {
+    expect(isAdviceQuestion('最近总是熬夜，怎么调整？')).toBe(true);
+    expect(isAdviceQuestion('怎么调整学习计划')).toBe(true);
+    expect(isAdviceQuestion('怎样调整作息')).toBe(true);
+    expect(isAdviceQuestion('如何改善睡眠')).toBe(true);
+    expect(isAdviceQuestion('咋调整专注时间')).toBe(true);
+    expect(isAdviceQuestion('要不要调整一下优先级')).toBe(true);
+    expect(isAdviceQuestion('该不该调整复习节奏')).toBe(true);
   });
 });
 
