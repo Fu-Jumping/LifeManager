@@ -676,6 +676,19 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - 测试：`aiAssistantQuery.test.ts` +1 描述 5 例（今日打卡两态/截止单多目标/零命中落空）、`aiChatOrchestrator.test.ts` +2 描述 5 例（同日警告正反例/草稿去重三态）、`prompts.system.test.ts` +2 描述（泛指与去重条目断言）。回归：定向 358/358；renderer 全量 2429/2429；electron 全量 372/372；lint 零警告。真实链路 fix2/fix3 两轮：CV16 截止直列、CV17 今日打卡如实、CV26 警告在场、CV27/CV38 草稿空且饮食候选完整（`artifacts/exploratory-colloquial-vague/raw-results-fix{2,3}.json`）。
 - 残余观察（findings 已记录）：草稿剔除为行级粒度（感受与事实同行时整行剔除）；截止主题词为包含语义匹配（别称匹配不到时落回澄清链路）。
 
+#### 2.1.44 大段混杂口语化/模糊指令体检与修复（2026-11-18，当前生效形态）
+
+与 2.1.42（单句短输入）的边界：本节专考「一大段话同时混布多条指令」。测试集 CB01-CB07/VB01-VB08 入库 `docs/testing/colloquial-vague-block-explore-cases.json`，findings 入库 `docs/testing/colloquial-vague-block-explore-findings.md`，驱动 `run-explore-colloquial-vague-block.mjs`；计划 `docs/plans/2026-11-18-ai-assistant-colloquial-vague-block-explore-fix-plan.md`（留磁盘）。基线 2 过/12 半过/1 失败，六根因（单通道路由劫持/泛指新建无守卫/长段丢项/草稿改述绕过/序数指代错认/候选日期落空错填）五修一观察，三轮复跑迭代收口。
+
+- **mixed-block 并行附加（BM1 主根因）**：`aiChatOrchestrator.ts` 新增 `shouldRunParallelCapture`（长度≥24 字 + 记录信号词面：数字+单位/记录动词/餐时段词）与 `attachMixedBlockCapture`——情绪/建议两个分派点包装，主通道回复照旧、长混杂段并行跑 capture 解析，把候选卡/澄清附加到同一条回复。幂等守卫（主通道已带候选卡时跳过，防 capture 兜底路径双卡）；并行路径只产可编辑候选卡、不升级提案不自动执行。capture 解析与守卫抽为共享管线 `runCaptureParse`+`applyCaptureGuards`（两条路径行为一致）。
+- **capture 守卫管线（`applyCaptureGuards` 六步，两路径共用）**：①泛指 targetHint 守卫（CV13 既有）→ ②泛指新建 title 守卫（`VAGUE_NEW_TASK_TITLE_PATTERN`，「整理那个东西/上次说的那个东西」剥除转澄清，含内容词的「弄答辩的东西」不误伤）→ ③序数指代守卫（`ORDINAL_TARGET_REFERENCE_PATTERN` + 候选池任务类 ref≥2 → 剥除未显式指名更新候选，澄清选项列池内标题；唯一候选不算模糊）→ ④草稿剥离（2.1.43 防线扩展：餐次词面 breakfast/lunch/dinner 三表、习惯标题与完成态 targetHint 二字滑窗、专注行 专注/图书馆/自习）→ ⑤日期锚兜底 `fillCandidateDatesFromTextAnchors`（见下）→ ⑥专注候选闲耗守卫（`FOCUS_SLACK_SIGNAL_PATTERN` 刷手机/瘫/摸鱼等 + 全段无专注信号词 → 剥除 focusCandidates，「刷了俩小时手机」不再变专注打卡）。
+- **日期锚兜底三道闸（v1→v3 三轮复跑各对应一个真实错例）**：①问句分句排除（「对了明儿有啥安排啊？」的明儿是查询锚，不参与兜底——fix1 错配回归）；②当日型候选（饮食/饮水/睡眠/习惯/专注）只在「同分句含类型信号词 + 过去锚词」时补（fix2「昨晚没睡好」错配给炒饭回归）；新建任务只在今天/未来侧锚词时补 planDate；③同类型可补锚日期去重后恰有一个才补（混段多锚宁可留空走默认）。
+- **词表登记**：`intentVocabulary.ts` 新增 `VAGUE_NEW_TASK_TITLE_PATTERN`（新建 title 槽）与 `ORDINAL_TARGET_REFERENCE_PATTERN`（序数守卫门），对账注释声明与 CV13 `VAGUE_TARGET_HINT_PATTERN`（targetHint 槽）分槽位同族不同表。
+- **提示词条目**：`prompts.ts` 补「长输入逐句盘点」（每分句有去处、段中问句不当记录请求反问）——软层，丢项（根因 C）仍波动，记观察不阻塞。
+- 测试：`aiChatOrchestrator.test.ts` 新增 describe「大段混杂并行 capture 与守卫」14 例（并行附加正反例、泛指新建、序数正反例、日期兜底三道闸、草稿扩展、闲耗守卫）；定向 245/245、lint 零警告、renderer 全量 2442/2445（3 失败为台账 UserOptionsModal 懒加载家族单跑复跑定性）、electron 372/372。
+- 真实链路：基线 → fix1/fix2/fix3 三轮全量复跑（`artifacts/exploratory-colloquial-vague-block/raw-results-fix3.json` 终态）+ CV 守护组 CV04/13/24/27/38 零回退。修复态 9/半过收敛 4/过 2。
+- 残余观察（findings §残余观察项 7 条已记录）：长段丢项（软层）、跨日同题新任务警告（噪音 tradeoff 待真实反馈）、习惯打卡数值单位错配、模型显式错填日期不覆盖、占位任务候选+澄清并存、建议意图降级澄清、模糊周内时间被具体化。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
