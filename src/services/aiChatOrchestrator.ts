@@ -232,6 +232,57 @@ const VAGUE_TARGET_HINT_PATTERN =
 
 const VAGUE_TARGET_CLARIFICATION_QUESTION = '你想调整哪个任务？说一下任务名字，我帮你处理。';
 
+// 草稿与结构化候选去重复（2026-11-18 观察项 CV27/CV38）：「同一信息只归一处」
+// 提示词条目被模型绕过时的确定性防线——已产饮食候选时草稿逐行剔除提及候选名
+// 的行、已产睡眠候选时剔除时点叙述行；剔除后只剩标题/空行则整稿置空
+// （hasMeaningfulCandidates 对空文本草稿本就视为无意义）。感受与事实混写一行时
+// 该行整体剔除，宁可少记不重复。
+const stripDraftLinesDuplicatingStructuredFacts = (
+  payload: AIAssistantParsePayload,
+): void => {
+  const draft = payload.dailySummaryDraft;
+  if (!draft?.appendText?.trim()) {
+    return;
+  }
+  const factTokens: string[] = [];
+  for (const candidate of payload.dietCandidates) {
+    const name = candidate.name?.trim() ?? '';
+    if (name.length >= 2) {
+      factTokens.push(...name
+        .split('、')
+        .map((part) => part.trim())
+        .filter((part) => part.length >= 2));
+    }
+  }
+  const sleepRelated = payload.sleepCandidate !== null;
+  if (factTokens.length === 0 && !sleepRelated) {
+    return;
+  }
+  const keptLines = draft.appendText.split('\n').filter((line) => {
+    const lower = line.toLocaleLowerCase();
+    if (factTokens.some((token) => lower.includes(token.toLocaleLowerCase()))) {
+      return false;
+    }
+    if (sleepRelated && /入睡|起床|睡眠|睡了/u.test(line)) {
+      return false;
+    }
+    return true;
+  });
+  const kept = keptLines.join('\n');
+  // 只剩标题/空行视为无有效内容（光杆标题不产生有意义的追加文本），整稿置空。
+  const hasContent = kept.split('\n').some((line) => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) {
+      return false;
+    }
+    return trimmed.replace(/^[-*]\s*/u, '').length > 0;
+  });
+  payload.dailySummaryDraft = {
+    ...draft,
+    appendText: hasContent ? kept : '',
+  };
+};
+
 const createConsentClarification = (originTurnText: string): AIClarificationState => ({
   id: WEB_SEARCH_CONSENT_CLARIFICATION_ID,
   kind: 'freeform-followup',
@@ -460,6 +511,48 @@ const buildDuplicateHabitWarnings = (
   return [
     `已存在同名习惯（${titles}），确认创建时不会重复新建；如想打卡请说打卡，如想调整频率请说改频率。`,
   ];
+};
+
+// 2026-11-18 观察项跟进（CV26）：新建任务候选与既有未删除任务标题相等或互为包含
+// （≥2 字，如「开班会」⊃「班会」）且 planDate 均为 ISO 且相同时生成可见警告——
+// 可能是同一事项，确认前可改说修改或取消新建。只提示不阻断、不自动转换（转换
+// 可能误判）；短语日期不判（与 buildPastDateTaskWarnings 同口径）。
+const buildDuplicateTaskWarnings = (
+  tasks: ReadonlyArray<{ title?: string | null; planDate?: string | null }>,
+  existingTasks: ReadonlyArray<{ title: string; planDate?: string | null; deletedAt?: string | null }>,
+): string[] => {
+  const activeTasks = existingTasks.filter((task) => !task.deletedAt);
+  const messages: string[] = [];
+  const seen = new Set<string>();
+  for (const candidate of tasks) {
+    const candidateTitle = candidate.title?.trim() ?? '';
+    const candidateDate = candidate.planDate?.trim() ?? '';
+    if (!candidateTitle || !/^\d{4}-\d{2}-\d{2}$/.test(candidateDate)) {
+      continue;
+    }
+    const hit = activeTasks.find((task) => {
+      if ((task.planDate ?? '').trim() !== candidateDate) {
+        return false;
+      }
+      const candidateLower = candidateTitle.toLocaleLowerCase();
+      const existingLower = task.title.trim().toLocaleLowerCase();
+      if (candidateLower === existingLower) {
+        return true;
+      }
+      if (candidateLower.length < 2 || existingLower.length < 2) {
+        return false;
+      }
+      return candidateLower.includes(existingLower) || existingLower.includes(candidateLower);
+    });
+    if (hit) {
+      const key = `${candidateTitle}|${candidateDate}|${hit.title}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        messages.push(`已存在同日（${candidateDate}）的「${hit.title}」任务，新建的「${candidateTitle}」可能是同一事项；如想调整已有任务请说修改，确认前也可在候选卡中取消这条新建。`);
+      }
+    }
+  }
+  return messages.slice(0, 5);
 };
 
 const createFailureResult = (
@@ -1179,6 +1272,9 @@ export const createAIChatOrchestrator = (
       };
     }
 
+    // 草稿与结构化候选去重复（CV27/CV38）：见 stripDraftLinesDuplicatingStructuredFacts。
+    stripDraftLinesDuplicatingStructuredFacts(result.parsed);
+
     // 澄清入口统一：capture 解析澄清与动作提案澄清共用 AIClarificationState
     // 模型，随 result.clarifications 返回（生命周期留存由会话层负责）。
     const parseClarificationStates = buildParseClarificationStates(
@@ -1343,6 +1439,19 @@ export const createAIChatOrchestrator = (
       blocks.push({
         kind: 'warning',
         warnings: duplicateHabitWarnings,
+      });
+    }
+
+    // 同日疑似重复任务警告（2026-11-18 观察项 CV26）：新建候选与既有任务同日
+    // 同名/互含时提示，可能是同一事项（只提示不阻断，确认决策留给用户）。
+    const duplicateTaskWarnings = buildDuplicateTaskWarnings(
+      result.parsed.tasks,
+      input.snapshot.tasks,
+    );
+    if (duplicateTaskWarnings.length > 0) {
+      blocks.push({
+        kind: 'warning',
+        warnings: duplicateTaskWarnings,
       });
     }
 

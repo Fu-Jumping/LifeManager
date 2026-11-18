@@ -665,6 +665,17 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - 测试：`aiIntentRouting.test.ts` +1 描述 3 例（咋系建议门/情绪网络用语/明早锚+守卫反例）、`datePhraseLexicon.test.ts` +1 描述 2 例（双表）、`taskDateResolution.test.ts` +1 描述 2 例（明早/今儿锚定）、`aiChatOrchestrator.test.ts` +1 描述 3 例（守卫剥除/混合不误伤/含内容词不误伤）、`prompts.system.test.ts` +1 描述（禁令断言）。回归：定向 275/275；renderer 全量 2418/2418（零失败，含基线既有 Statistics 2 例本轮亦过）；electron 全量 372/372；lint 零警告。真实链路修复组 8 条全部转修复态、守护组 6 条零回退（`artifacts/exploratory-colloquial-vague/raw-results-fix1.json`）。
 - 残余观察项（findings 已记录不修）：「打卡了吗」问句形态直答缺口（安全澄清但记录导向）；「诶对了明天三点开班会」新建开班会而非更新既有班会；饮食候选+日记草稿双写冗余；澄清不带目标选项列表。
 
+#### 2.1.43 观察项跟进修复（2026-11-18，当前生效形态）
+
+2.1.42 四项残余观察经用户拍板「修掉」全部落地。计划 `docs/plans/2026-11-18-ai-assistant-observation-items-fix-plan.md`（留磁盘）。
+
+- **今日打卡状态直答（CV17）**：`aiAssistantQuery.ts` 新增 `HABIT_TODAY_STATUS_PATTERN`（打卡了吗/打卡了么/打卡没/打了卡吗）+ `resolveHabitTodayStatusQuery`——是/否型按今天逐习惯作答（已打卡/还没打点名；零记录如实列出全部习惯），点名习惯只答该习惯；与 `resolveHabitQuery` 的窗口聚合口径互补。`isQuestionish` 门补这四个问法词。
+- **任务截止查询直答（CV16）**：新增 `TASK_DEADLINE_PATTERN`（疑问时间词+交/截止/还，或交/截止+时间词）+ `resolveTaskDeadlineQuery`——主题词取问法词之前的前缀、剥离指代/客套填充（残余 ≥2 字），匹配未完成非周期任务标题包含语义，按日期升序上限 5 条；零命中返回 null 落空（可能本意是新建任务，不虚构截止）。分支置于逾期分支之后、问句门之前（事实型先于排除规则，同逾期先例）；`TASK_DEADLINE_GUARD_PATTERN`（改到/延到/推到/推迟/提前/挪到/调整/记个任务/新建/添加/创建）防劫持改期与新建指令。
+- **同日疑似重复任务警告（CV26）**：编排器 `buildDuplicateTaskWarnings`（镜像 `buildDuplicateHabitWarnings` 展示层模式）——新建候选与既有未删除任务标题相等或互为包含（≥2 字，如「开班会」⊃「班会」）且 planDate 均为 ISO 且相同时出警告「可能是同一事项」；只提示不阻断、不自动转换（转换可能误判）；短语日期不判（与 buildPastDateTaskWarnings 同口径）。warning 块与既有警告并列输出。
+- **草稿与结构化候选去重复（CV27/CV38）**：`prompts.ts` 补「同一信息只归一处」条目；真实链路复跑证明软约束仍被模型绕过（fix2 轮双写复现，F5d 先例重演）→ 补 `stripDraftLinesDuplicatingStructuredFacts` 确定性防线：已产饮食候选时草稿逐行剔除提及候选名的行（名按顿号拆分、≥2 字）、已产睡眠候选时剔除入睡/起床/睡眠叙述行；剔除后只剩标题/空行整稿置空（hasMeaningfulCandidates 对空文本草稿本就视为无意义）。感受与事实混写一行时该行整体剔除（宁可少记不重复）。
+- 测试：`aiAssistantQuery.test.ts` +1 描述 5 例（今日打卡两态/截止单多目标/零命中落空）、`aiChatOrchestrator.test.ts` +2 描述 5 例（同日警告正反例/草稿去重三态）、`prompts.system.test.ts` +2 描述（泛指与去重条目断言）。回归：定向 358/358；renderer 全量 2429/2429；electron 全量 372/372；lint 零警告。真实链路 fix2/fix3 两轮：CV16 截止直列、CV17 今日打卡如实、CV26 警告在场、CV27/CV38 草稿空且饮食候选完整（`artifacts/exploratory-colloquial-vague/raw-results-fix{2,3}.json`）。
+- 残余观察（findings 已记录）：草稿剔除为行级粒度（感受与事实同行时整行剔除）；截止主题词为包含语义匹配（别称匹配不到时落回澄清链路）。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：

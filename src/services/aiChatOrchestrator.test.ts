@@ -2913,3 +2913,128 @@ describe('aiChatOrchestrator 口语化探索轮：泛指 targetHint 守卫（CV1
     expect(result.assistantMessage.blocks.some((block) => block.kind === 'clarification')).toBe(false);
   });
 });
+
+// 2026-11-18 观察项跟进（CV26）：新建任务与既有任务同日疑似重复的可见警告。
+describe('aiChatOrchestrator 观察项跟进：同日疑似重复任务警告（CV26）', () => {
+  const baseSnapshot = createAIChatScenarioSnapshot();
+  const snapshotWithBanHui = () => ({
+    ...baseSnapshot,
+    tasks: [
+      {
+        id: 'task-banhui',
+        title: '班会',
+        status: 'todo' as const,
+        planDate: '2026-05-24',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-05-24T08:00:00.000Z',
+        updatedAt: '2026-05-24T08:00:00.000Z',
+      },
+    ],
+  });
+  const createNewTaskResult = (planDate: string) => ({
+    ...createEmptyParseResult(),
+    parsed: {
+      ...createEmptyAIAssistantParsePayload(),
+      tasks: [
+        { title: '开班会', planDate, startTime: '15:00', isDailyPlan: false },
+      ] as never,
+    },
+  });
+
+  it('CV26：同日互含（开班会⊃班会）时出疑似重复警告', async () => {
+    const harness = createHarness({
+      snapshot: snapshotWithBanHui(),
+      parseInput: vi.fn(async () => createNewTaskResult('2026-05-24')),
+      buildActionProposals: vi.fn(() => []),
+    });
+
+    const result = await runTurn(harness, '诶对了，今天下午三点要开班会');
+
+    const warningBlock = result.assistantMessage.blocks.find((block) => block.kind === 'warning');
+    expect(warningBlock).toBeTruthy();
+    expect(JSON.stringify(warningBlock)).toContain('可能是同一事项');
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'candidate-set')).toBe(true);
+  });
+
+  it('日期不同不误伤（无警告）', async () => {
+    const harness = createHarness({
+      snapshot: snapshotWithBanHui(),
+      parseInput: vi.fn(async () => createNewTaskResult('2026-05-26')),
+      buildActionProposals: vi.fn(() => []),
+    });
+
+    const result = await runTurn(harness, '后天下午三点要开班会');
+
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'warning')).toBe(false);
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'candidate-set')).toBe(true);
+  });
+});
+
+// 2026-11-18 观察项跟进（CV27/CV38）：已产结构化候选时草稿逐行去重复（硬防线，
+// 提示词条目被模型绕过时的确定性兜底）。
+describe('aiChatOrchestrator 观察项跟进：草稿与结构化候选去重复（CV27/CV38）', () => {
+  const createDietDraftResult = (draftText: string, dietNames: string[]) => ({
+    ...createEmptyParseResult(),
+    parsed: {
+      ...createEmptyAIAssistantParsePayload(),
+      dietCandidates: dietNames.map((name) => ({
+        date: null, time: null, mealType: 'lunch', name, tags: [], quantityText: null, cost: null,
+      })) as never,
+      dailySummaryDraft: { appendText: draftText },
+    },
+  });
+
+  it('CV27：草稿行含饮食候选名时剔除该行，空稿不再出候选卡', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createDietDraftResult(
+        '## 今日记录\n- 中午吃了食堂，觉得挺好吃的。',
+        ['食堂'],
+      )),
+      buildActionProposals: vi.fn(() => []),
+    });
+
+    const result = await runTurn(harness, '那个啥，今天中午吃了食堂，还挺好吃的');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    expect(candidateBlock).toBeTruthy();
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.dailySummaryDraft?.appendText?.trim() ?? '').toBe('');
+  });
+
+  it('草稿行不含候选名时保留（感受不丢失）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createDietDraftResult(
+        '## 今日记录\n- 觉得今天节奏还行，没那么焦虑。',
+        ['食堂'],
+      )),
+      buildActionProposals: vi.fn(() => []),
+    });
+
+    const result = await runTurn(harness, '今天中午吃了食堂，觉得节奏还行');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.dailySummaryDraft?.appendText).toContain('没那么焦虑');
+  });
+
+  it('无结构化候选时草稿原样保留', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          dietCandidates: [],
+          dailySummaryDraft: { appendText: '## 今日记录\n- 中午吃了食堂。' },
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+
+    const result = await runTurn(harness, '记一下今天中午吃了食堂');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.dailySummaryDraft?.appendText).toContain('中午吃了食堂');
+  });
+});

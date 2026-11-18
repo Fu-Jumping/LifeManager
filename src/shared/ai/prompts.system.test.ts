@@ -526,6 +526,15 @@ describe('2026-11-10 说法覆盖面 G2：睡眠边界、俗称绑定、金额�
   });
 });
 
+describe('AI assistant parse draft-dedup entry (2026-11-18)', () => {
+  it('同一信息只归一处条目在场（CV27）', () => {
+    const prompt = buildAIAssistantSystemPrompt();
+    expect(prompt).toContain('同一信息只归一处');
+    expect(prompt).toContain('禁止再以叙述形式重复写进 dailySummaryDraft');
+    expect(prompt).toContain('不复述吃了什么');
+  });
+});
+
 describe('AI assistant parse vague-target entry (口语化探索轮 CV13, 2026-11-17)', () => {
   it('泛指 targetHint 禁令条目在场', () => {
     const prompt = buildAIAssistantSystemPrompt();

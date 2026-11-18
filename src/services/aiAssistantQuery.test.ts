@@ -1558,3 +1558,107 @@ describe('aiAssistantQuery FM6：day recap 动词形态扩展', () => {
     })).toBeNull();
   });
 });
+
+// 2026-11-18 观察项跟进（CV17/CV16）：打卡问句直答与任务截止查询直答。
+describe('2026-11-18 观察项跟进：打卡问句直答与截止查询直答', () => {
+  const iso = (date: string) => `${date}T08:00:00.000Z`;
+  const habitFixture = (records: Array<{ habitTitle: string; habitId: string; date: string }>) => ({
+    habits: [
+      { id: 'habit-early', title: '早起', type: 'bool' as const, frequency: { type: 'daily' as const }, archived: false, createdAt: iso('2026-05-01'), deletedAt: null },
+      { id: 'habit-words', title: '背单词', type: 'bool' as const, frequency: { type: 'daily' as const }, archived: false, createdAt: iso('2026-05-01'), deletedAt: null },
+    ],
+    habitRecords: records.map((record) => ({
+      id: `record-${record.habitId}-${record.date}`,
+      habitId: record.habitId,
+      date: record.date,
+      value: 1,
+      completed: true,
+      createdAt: iso(record.date),
+      deletedAt: null as const,
+    })),
+  });
+
+  it('CV17：「打卡了吗」直答今日逐习惯状态（有打卡有未打）', () => {
+    const base = createSnapshot();
+    const result = resolveAIAssistantQuery({
+      text: '打卡了吗',
+      snapshot: {
+        ...base,
+        ...habitFixture([{ habitTitle: '背单词', habitId: 'habit-words', date: ACTIVE_DATE }]),
+      },
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('habit');
+    expect(result?.answer).toContain('今天已打卡：背单词');
+    expect(result?.answer).toContain('还没打：早起');
+  });
+
+  it('CV17：今天零打卡时如实说明并列出习惯', () => {
+    const base = createSnapshot();
+    const result = resolveAIAssistantQuery({
+      text: '打卡了吗',
+      snapshot: {
+        ...base,
+        ...habitFixture([{ habitTitle: '背单词', habitId: 'habit-words', date: '2026-05-22' }]),
+      },
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('habit');
+    expect(result?.answer).toContain('今天还没有习惯打卡记录');
+    expect(result?.answer).toContain('早起');
+  });
+
+  it('CV16：「那个作业啥时候交」按主题词直答多条截止（排除已完成）', () => {
+    const base = createSnapshot();
+    const result = resolveAIAssistantQuery({
+      text: '那个作业啥时候交？',
+      snapshot: {
+        ...base,
+        tasks: [
+          { id: 'task-h', title: '高数作业', status: 'todo' as const, planDate: '2026-05-26', isDailyPlan: false, timeSpent: 0, createdAt: iso('2026-05-20'), updatedAt: iso('2026-05-20') },
+          { id: 'task-d', title: '数据库作业', status: 'todo' as const, planDate: '2026-05-25', isDailyPlan: false, timeSpent: 0, createdAt: iso('2026-05-20'), updatedAt: iso('2026-05-20') },
+          { id: 'task-x', title: '实验报告', status: 'todo' as const, planDate: '2026-05-27', isDailyPlan: false, timeSpent: 0, createdAt: iso('2026-05-20'), updatedAt: iso('2026-05-20') },
+          { id: 'task-done', title: '口语作业', status: 'completed' as const, planDate: '2026-05-24', isDailyPlan: false, timeSpent: 0, createdAt: iso('2026-05-20'), updatedAt: iso('2026-05-20') },
+        ],
+      },
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('tasks');
+    expect(result?.answer).toContain('高数作业（2026-05-26）');
+    expect(result?.answer).toContain('数据库作业（2026-05-25）');
+    // 主题词是「作业」：实验报告不含该词，不在列。
+    expect(result?.answer).not.toContain('实验报告');
+    expect(result?.answer).not.toContain('口语作业');
+  });
+
+  it('CV16：「实验报告啥时候交」单目标直答', () => {
+    const base = createSnapshot();
+    const result = resolveAIAssistantQuery({
+      text: '实验报告啥时候交',
+      snapshot: {
+        ...base,
+        tasks: [
+          { id: 'task-x', title: '实验报告', status: 'todo' as const, planDate: '2026-05-27', isDailyPlan: false, timeSpent: 0, createdAt: iso('2026-05-20'), updatedAt: iso('2026-05-20') },
+        ],
+      },
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result?.topic).toBe('tasks');
+    expect(result?.answer).toContain('实验报告（2026-05-27）');
+  });
+
+  it('零命中落空（返回 null 落回既有链路），不得虚构截止', () => {
+    const base = createSnapshot();
+    const result = resolveAIAssistantQuery({
+      text: '房租啥时候交',
+      snapshot: base,
+      activeDate: ACTIVE_DATE,
+    });
+
+    expect(result).toBeNull();
+  });
+});

@@ -305,6 +305,71 @@ const resolveHabitQuery = (
   return `${subject}最近一次打卡是 ${mostRecent.date}。${checkedPart}${missingPart}。`;
 };
 
+// 今日打卡状态（2026-11-18 观察项 CV17）：「打卡了吗」是/否型按今天逐习惯作答，
+// 点名习惯时只答该习惯。与 resolveHabitQuery 的窗口聚合口径互补，不共享窗口逻辑。
+const resolveHabitTodayStatusQuery = (
+  snapshot: AIAssistantQueryInput['snapshot'],
+  text: string,
+  activeDate: string,
+): string => {
+  const activeHabits = snapshot.habits.filter((habit) => !habit.deletedAt && !habit.archived);
+  if (activeHabits.length === 0) {
+    return '还没有可打卡的习惯。';
+  }
+  const checkedTitles = activeHabits
+    .filter((habit) => snapshot.habitRecords.some((record) =>
+      !record.deletedAt && record.habitId === habit.id && record.date === activeDate))
+    .map((habit) => habit.title);
+  const namedHabit = activeHabits.find((habit) => habit.title.trim().length >= 2
+    && text.toLowerCase().includes(habit.title.trim().toLowerCase()));
+  if (namedHabit) {
+    const checked = checkedTitles.includes(namedHabit.title);
+    return `今天${namedHabit.title}${checked ? '已打卡' : '还没打卡'}。`;
+  }
+  if (checkedTitles.length === 0) {
+    return `今天还没有习惯打卡记录（${activeHabits.map((habit) => habit.title).join('、')}都还没打）。`;
+  }
+  const uncheckedTitles = activeHabits
+    .map((habit) => habit.title)
+    .filter((title) => !checkedTitles.includes(title));
+  const uncheckedPart = uncheckedTitles.length > 0 ? `；还没打：${uncheckedTitles.join('、')}` : '';
+  return `今天已打卡：${checkedTitles.join('、')}${uncheckedPart}。`;
+};
+
+// 任务截止查询（2026-11-18 观察项 CV16）：按问法词前缀提取主题词（剥离指代/
+// 客套填充，残余 ≥2 字），匹配未完成非周期任务标题包含语义，按日期升序上限 5 条；
+// 零命中返回 null 由调用方落空（可能本意是新建任务，不虚构截止）。
+const resolveTaskDeadlineQuery = (
+  snapshot: AIAssistantQueryInput['snapshot'],
+  text: string,
+): string | null => {
+  const matched = TASK_DEADLINE_PATTERN.exec(text);
+  if (!matched) {
+    return null;
+  }
+  const residual = text.slice(0, matched.index)
+    .replace(DEADLINE_TOPIC_FILLER_PATTERN, '')
+    .replace(/[的了吗呢吧啊，,。？?！!、\s]/gu, '')
+    .trim();
+  if (residual.length < 2) {
+    return null;
+  }
+  const candidates = snapshot.tasks
+    .filter((task) => !task.deletedAt
+      && task.status !== 'completed'
+      && !task.recurringRule
+      && task.title.toLocaleLowerCase().includes(residual.toLocaleLowerCase()))
+    .sort((left, right) => (left.planDate ?? left.startDate ?? '9999-99-99')
+      .localeCompare(right.planDate ?? right.startDate ?? '9999-99-99'))
+    .slice(0, 5);
+  if (candidates.length === 0) {
+    return null;
+  }
+  const lines = candidates.map((task, index) =>
+    `${index + 1}. ${task.title}（${task.planDate ?? task.startDate}）`);
+  return `与「${residual}」相关的任务截止（按日期排序）：\n${lines.join('\n')}`;
+};
+
 const resolveSleepQuery = (
   snapshot: AIAssistantQueryInput['snapshot'],
   date: string,
@@ -829,6 +894,16 @@ const FOCUS_ADVICE_GUARD_PATTERN = /(?:该|应该|要|得|宜)\s*专注|专注[^
 // 录入句式（「帮我打卡」「打卡运动 45 分钟」）不含回看语义，不会命中本分支，
 // 仍走动作提案/候选链路。
 const HABIT_RECALL_PATTERN = /打卡.{0,8}(记录|历史)|上次.{0,6}打卡|(打了|打卡了).{0,6}(几天|哪几天|几次)/u;
+// 今日打卡状态问句（2026-11-18 观察项 CV17）：是/否型只答今天逐习惯状态，
+// 与回看聚合（HABIT_RECALL_PATTERN 按窗口计天）分叉；录入句式不含问法词不劫持。
+const HABIT_TODAY_STATUS_PATTERN = /打卡了吗|打卡了么|打卡没|打了卡吗/u;
+// 任务截止查询（2026-11-18 观察项 CV16）：「那个作业啥时候交」「实验报告啥时候交」。
+// 问法 = 疑问时间词 + 交/截止/还（可隔 要/得 等短字），或 交/截止 + 时间词；
+// 主题词取问法词之前的前缀、剥离指代/客套填充后匹配任务标题，零命中落空
+// （可能本意是新建任务，不虚构截止）。改期/延期/新建类指令由分支守卫排除。
+const TASK_DEADLINE_PATTERN = /(?:啥时候|什么时候|几号|哪一天|哪天)[^，。；？?！!]{0,3}(?:交|截止|还)|(?:交|截止)[^，。；？?！!]{0,6}(?:时间|日期|日子)/u;
+const TASK_DEADLINE_GUARD_PATTERN = /改到|延到|推到|推迟|提前|挪到|调整|记个任务|新建|添加|创建/u;
+const DEADLINE_TOPIC_FILLER_PATTERN = /那个|这个|哪些|帮忙|帮我|帮我看看|帮我看下|请问|问一下|问下|我的/u;
 // 课名周几（Q18）：「日语课是周几」按课名直答；先于建议/回顾排除（同课表模式）。
 const COURSE_WEEKDAY_QUERY_PATTERN = /^(?:我的|我)?(?<name>[一-龥A-Za-z0-9]{1,8}?)课?[是在哪]{0,2}(?:星期|礼拜|周)几/u;
 // 睡眠时长极值（Q16）：「上周哪天睡得最久」做区间聚合直答；
@@ -922,16 +997,39 @@ export const resolveAIAssistantQuery = (
       answer: resolveOverdueQuery(snapshot, activeDate),
     };
   }
+  // 任务截止查询（2026-11-18 观察项 CV16）：先于问句门（「啥时候」不在标准疑问
+  // 词表）与建议/回顾排除；改期/延期/新建类指令不劫持（落回动作/候选链路），
+  // 零命中落空（可能本意是新建任务，不虚构截止）。
+  if (TASK_DEADLINE_PATTERN.test(text) && !TASK_DEADLINE_GUARD_PATTERN.test(text)) {
+    const deadlineAnswer = resolveTaskDeadlineQuery(snapshot, text);
+    if (deadlineAnswer) {
+      return {
+        topic: 'tasks',
+        date: activeDate,
+        answer: deadlineAnswer,
+      };
+    }
+  }
   // 什么时候/几天 支撑习惯打卡回看问句（「上次打卡是什么时候」「这周打卡了几天」）；
   // 周几/干了什么/吃了啥 支撑课名周几（Q18）、当日回顾（Q19）与锚定饮食（MT03）。
   // 哪天/哪日/最多 支撑记录密度问句（R7：「记录比较多的日期是什么」不带「?」也不含
   // 「有什么/多少」这类标准疑问词，不补词会在入口被拦下、退回 freeform 对话）。
   // 写了什么/记了什么 支撑日记内容问法（D6）。
   // 该门槛对所有分支生效，录入句式不含问句语气词仍会在入口被拦下。
-  const isQuestionish = /[?？]|多少|哪些|有什么|什么任务|怎么样|情况|多久|多长|睡得|睡眠质量|什么时候|几天|周几|星期几|礼拜几|干了什么|做了什么|干了啥|做了啥|吃了啥|写了什么|写了啥|记了什么|记了啥|发生了什么|发生了啥|回顾一下|总结一下|多大|有课|没课|满不满|哪一天|哪天|哪日|最多|比较多/u.test(text);
+  const isQuestionish = /[?？]|多少|哪些|有什么|什么任务|怎么样|情况|多久|多长|睡得|睡眠质量|什么时候|几天|周几|星期几|礼拜几|干了什么|做了什么|干了啥|做了啥|吃了啥|写了什么|写了啥|记了什么|记了啥|发生了什么|发生了啥|回顾一下|总结一下|多大|有课|没课|满不满|哪一天|哪天|哪日|最多|比较多|打卡了吗|打卡了么|打卡没|打了卡吗/u.test(text);
 
   if (!isQuestionish) {
     return null;
+  }
+
+  // 今日打卡状态问句（2026-11-18 观察项 CV17）：是/否型按今天逐习惯作答，
+  // 先于回看聚合分支（两者词面互斥，先后只决定可读性）。
+  if (HABIT_TODAY_STATUS_PATTERN.test(text)) {
+    return {
+      topic: 'habit',
+      date: activeDate,
+      answer: resolveHabitTodayStatusQuery(snapshot, text, activeDate),
+    };
   }
 
   if (ANCHORED_PAST_WEEK_DIET_PATTERN.test(text) && DIET_ASK_PATTERN.test(text)) {
