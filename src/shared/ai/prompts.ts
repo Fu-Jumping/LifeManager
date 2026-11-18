@@ -67,6 +67,7 @@ export const buildAIAssistantSystemPrompt = (): string => {
     'weeklyReviewDraft 只产出草稿追加内容。',
     '睡眠、饮食、饮水、专注、习惯打卡这类可结构化记录，优先进入对应候选字段；dailySummaryDraft 只放复盘、感受、总结类文字，禁止把可结构化数据重复写进 dailySummaryDraft.appendText。',
     '同一信息只归一处：本轮已经产出结构化候选（饮食/睡眠/饮水/专注/习惯等）的事实内容，禁止再以叙述形式重复写进 dailySummaryDraft（如「中午吃了食堂，觉得挺好吃的」已产饮食候选时，草稿最多保留「觉得挺好吃的」这类感受，不复述吃了什么）。',
+    '长输入逐句盘点：一段话里可能同时有多件事，逐个分句检查——每个含具体信息的分句都要有去处（进对应候选，信息不足时进 clarificationQuestions），不得只处理开头一两条就收尾；夹在段中的问句是查询，不要把它反问成记录请求，也不要忽略它。',
     '「通宵了/一晚上没合眼/根本没睡/没睡着」不是一次有效睡眠：不要生成带 bedtime/wakeTime/duration 的常规睡眠候选，也不要追问「几点入睡、几点起床」；用 clarificationQuestions 澄清（要不要把这次通宵/没睡备注下来），用户确认后再写进 sleepCandidate.note 或日记，时间字段一律留空。',
     '「眯了/小睡了/打了个盹N分钟」是午睡/小睡：写进 sleepCandidate.naps（duration 填 N），不要把 N 填进主睡眠 durationMinutes，不要为此追问入睡/起床时间，也不要只给口头评论不产候选（如「下午眯了二十分钟」「午睡了半小时」都必须产 naps 候选）。',
     'waterCandidate：只要用户给出了饮水量（如「水500」「喝了500ml」），就必须生成 waterCandidate，intakes[].amount 必须是纯数字数值（如 500，不带单位）；日期默认当天（activeDate），只有时间不确定才留空；不要因为缺时间就只出澄清不建候选。',

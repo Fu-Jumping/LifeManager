@@ -3038,3 +3038,370 @@ describe('aiChatOrchestrator 观察项跟进：草稿与结构化候选去重复
     expect(candidateBlock.payload.dailySummaryDraft?.appendText).toContain('中午吃了食堂');
   });
 });
+
+// ── 大段混杂并行 capture 与 capture 层守卫（2026-11-18 探索轮修复，计划
+// docs/plans/2026-11-18-ai-assistant-colloquial-vague-block-explore-fix-plan.md）────
+describe('aiChatOrchestrator 大段混杂并行 capture 与守卫', () => {
+  const MIXED_ADVICE_TEXT = '早上八点吃了包子喝了豆浆，上午一直在摸鱼啥也没干成，你说我这拖延症咋整啊，下午还得写实验报告';
+  const MIXED_EMOTION_TEXT = '今天真的心态崩了学不进去，中午就随便吃了碗面花了十二块，下午瘫着刷了俩小时手机';
+
+  it('建议通道长混杂段：回复保留且并行 capture 附加候选卡', async () => {
+    const harness = createHarness();
+    const result = await runTurn(harness, MIXED_ADVICE_TEXT);
+
+    expect(result.routeId).toBe('advice');
+    const kinds = blockKinds(result);
+    expect(kinds).toContain('candidate-set');
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.dietCandidates.length).toBeGreaterThan(0);
+    // 建议正文与摘要仍在（并行 capture 不顶掉主通道回复）。
+    expect(kinds).toContain('analysis-summary');
+  });
+
+  it('情绪通道长混杂段：共情回复保留且并行 capture 附加候选卡', async () => {
+    const harness = createHarness();
+    const result = await runTurn(harness, MIXED_EMOTION_TEXT);
+
+    expect(result.routeId).toBe('emotional-support');
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.dietCandidates.length).toBeGreaterThan(0);
+    // 共情正文仍在。
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'text' && block.text.length > 0)).toBe(true);
+  });
+
+  it('短建议问句不触发并行 capture（零附加）', async () => {
+    const harness = createHarness();
+    const result = await runTurn(harness, '最近总是熬夜，咋整？');
+
+    expect(result.routeId).toBe('advice');
+    expect(blockKinds(result)).not.toContain('candidate-set');
+  });
+
+  it('长纯倾诉无记录信号不触发并行 capture', async () => {
+    const harness = createHarness();
+    const result = await runTurn(harness, '今天真的心态崩了学不进去，感觉自己像个废物，什么都做不好，真的特别的烦');
+
+    expect(result.routeId).toBe('emotional-support');
+    expect(blockKinds(result)).not.toContain('candidate-set');
+    expect(harness.parseInput).not.toHaveBeenCalled();
+  });
+
+  it('泛指新建任务候选被剥除并转澄清，内容词任务保留', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          tasks: [
+            { title: '把上次说的那个东西弄完', planDate: AI_CHAT_FIXTURE_ACTIVE_DATE, dateMode: 'single' as const },
+            { title: '弄答辩的东西', planDate: AI_CHAT_FIXTURE_ACTIVE_DATE, dateMode: 'single' as const },
+          ],
+          waterCandidate: { date: AI_CHAT_FIXTURE_ACTIVE_DATE, amount: 400 },
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '下午把上次说的那个东西弄完，然后喝了一杯水');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.tasks.map((task) => task.title)).toEqual(['弄答辩的东西']);
+    expect(candidateBlock.payload.waterCandidate?.amount).toBe(400);
+    // 泛指项转澄清。
+    const clarifyText = result.assistantMessage.blocks
+      .filter((block) => block.kind === 'clarification')
+      .flatMap((block) => (block.kind === 'clarification' ? block.questions : []))
+      .map((question) => question.question)
+      .join(' ');
+    expect(clarifyText).toContain('新建');
+  });
+
+  it('序数指代 + 候选池多任务：更新候选剥除并澄清列池标题', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          taskUpdates: [
+            { targetHint: '看电影', planDate: AI_CHAT_FIXTURE_ACTIVE_DATE },
+          ],
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const now = new Date().toISOString();
+    const result = await harness.orchestrator.runAIChatTurn({
+      sessionId: 'session-1',
+      text: '把前一个挪到今天吧',
+      entry: ENTRY,
+      snapshot: harness.snapshot,
+      provider: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-test',
+        enableStreaming: false,
+      },
+      runtimeSettings: RUNTIME_SETTINGS,
+      toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      nowIso: AI_CHAT_FIXTURE_NOW,
+      recentCandidates: [
+        {
+          kind: 'tasks',
+          index: 0,
+          payload: { title: '交高数作业', planDate: AI_CHAT_FIXTURE_TOMORROW },
+          summary: '新建任务「交高数作业」，planDate=2026-05-25',
+          createdAt: now,
+        },
+        {
+          kind: 'tasks',
+          index: 1,
+          payload: { title: '数据库作业', planDate: AI_CHAT_FIXTURE_TOMORROW },
+          summary: '新建任务「数据库作业」，planDate=2026-05-25',
+          createdAt: now,
+        },
+      ],
+    });
+
+    // 更新候选剥除后段内无其余候选 → 按既有出口走纯澄清分支（不出候选卡）。
+    expect(blockKinds(result)).not.toContain('candidate-set');
+    const options = result.assistantMessage.blocks
+      .filter((block) => block.kind === 'clarification')
+      .flatMap((block) => (block.kind === 'clarification' ? block.questions : []))
+      .flatMap((question) => question.options)
+      .map((option) => option.label);
+    expect(options).toContain('交高数作业');
+    expect(options).toContain('数据库作业');
+  });
+
+  it('序数指代 + 候选池唯一任务：更新候选保留', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          taskUpdates: [
+            { targetHint: '交高数作业', planDate: AI_CHAT_FIXTURE_ACTIVE_DATE },
+          ],
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const now = new Date().toISOString();
+    const result = await harness.orchestrator.runAIChatTurn({
+      sessionId: 'session-1',
+      text: '把前一个挪到今天吧',
+      entry: ENTRY,
+      snapshot: harness.snapshot,
+      provider: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-test',
+        enableStreaming: false,
+      },
+      runtimeSettings: RUNTIME_SETTINGS,
+      toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      nowIso: AI_CHAT_FIXTURE_NOW,
+      recentCandidates: [
+        {
+          kind: 'tasks',
+          index: 0,
+          payload: { title: '交高数作业', planDate: AI_CHAT_FIXTURE_TOMORROW },
+          summary: '新建任务「交高数作业」，planDate=2026-05-25',
+          createdAt: now,
+        },
+      ],
+    });
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.taskUpdates).toHaveLength(1);
+  });
+
+  it('文本唯一日期锚词兜底空日期候选（昨晚）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          sleepCandidate: { bedtime: '23:30', wakeTime: '07:00', note: '十二点前就睡了' },
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '记一下昨晚睡得还行，十二点前就睡了，早上七点自然醒的');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.sleepCandidate?.date).toBe('2026-05-23');
+  });
+
+  it('同分句类型化锚词兜底：「昨晚吃了火锅」饮食补昨天（v3 分句类型语义）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          dietCandidates: [{ date: '', mealType: 'dinner', name: '火锅' }],
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '明早要跑步来着，昨晚还吃了火锅');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.dietCandidates[0]?.date).toBe('2026-05-23');
+  });
+
+  it('问句分句里的日期锚词不参与兜底（CB05 回归：明儿查询不污染今日饮食）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          dietCandidates: [{ date: '', mealType: 'dinner', name: '黄焖鸡' }],
+          focusCandidates: [{ date: '', minutes: 120 }],
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '下午在图书馆专注了俩小时把高数作业干完了，晚饭吃的黄焖鸡十八块，对了明儿有啥安排啊？');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.dietCandidates[0]?.date).toBe('');
+    expect(candidateBlock.payload.focusCandidates[0]?.date).toBe('');
+  });
+
+  it('未来日期锚词不兜底当日型候选（CB06 回归：明天汇报不污染今晚烧烤）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          dietCandidates: [{ date: '', mealType: 'dinner', name: '烧烤' }],
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '晚上吃了烧烤花了四十来块，然后出去跑了三公里，明天下午还得跟导师汇报来着');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.dietCandidates[0]?.date).toBe('');
+  });
+
+  it('闲耗叙述不保留专注候选（CB02 守卫：刷手机≠专注）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          dietCandidates: [{ date: AI_CHAT_FIXTURE_ACTIVE_DATE, mealType: 'lunch', name: '面' }],
+          focusCandidates: [{ date: AI_CHAT_FIXTURE_ACTIVE_DATE, minutes: 120 }],
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, MIXED_EMOTION_TEXT);
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.focusCandidates).toHaveLength(0);
+    expect(candidateBlock.payload.dietCandidates).toHaveLength(1);
+  });
+
+  it('日期锚兜底分句类型化：昨晚锚只补睡眠候选不污染当日饮食（CB07 回归）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          dietCandidates: [{ date: '', mealType: 'lunch', name: '炒饭' }],
+          sleepCandidate: { bedtime: '23:30', wakeTime: '07:00', note: '昨晚没睡好' },
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '焦虑得昨晚都没睡好，你说我咋办啊，中午也就扒拉了口炒饭');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.dietCandidates[0]?.date).toBe('');
+    expect(candidateBlock.payload.sleepCandidate?.date).toBe('2026-05-23');
+  });
+
+  it('草稿剥离扩展：习惯打卡行被剥、感受行保留', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          habitRecordCandidates: [
+            { habitTargetHint: '背单词', date: AI_CHAT_FIXTURE_ACTIVE_DATE, value: 50 },
+          ],
+          dailySummaryDraft: { appendText: '## 今日生活\n- 背了五十个单词\n- 今天心情不错' },
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '背了五十个单词，感觉还不错');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    const draft = candidateBlock.payload.dailySummaryDraft?.appendText ?? '';
+    expect(draft).not.toContain('背了五十个单词');
+    expect(draft).toContain('今天心情不错');
+  });
+
+  it('草稿剥离扩展：餐次改述行被剥（候选名不在行内也剥）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          dietCandidates: [{ date: AI_CHAT_FIXTURE_ACTIVE_DATE, mealType: 'lunch', name: '面条' }],
+          dailySummaryDraft: { appendText: '## 今日记录\n- 中午吃了碗面\n- 有点累' },
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '中午吃了碗面，有点累');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    const draft = candidateBlock.payload.dailySummaryDraft?.appendText ?? '';
+    expect(draft).not.toContain('中午吃了碗面');
+    expect(draft).toContain('有点累');
+  });
+
+  it('草稿剥离扩展：专注行与完成态任务行被剥', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          focusCandidates: [{ date: AI_CHAT_FIXTURE_ACTIVE_DATE, minutes: 120 }],
+          taskUpdates: [{ targetHint: '高数作业', status: 'completed' }],
+          dailySummaryDraft: {
+            appendText: '## 今日记录\n- 下午在图书馆专注了俩小时，完成了高数作业\n- 累',
+          },
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '下午专注了俩小时把高数作业干完了，累');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    const draft = candidateBlock.payload.dailySummaryDraft?.appendText ?? '';
+    expect(draft).not.toContain('图书馆专注');
+    expect(draft).toContain('累');
+  });
+});

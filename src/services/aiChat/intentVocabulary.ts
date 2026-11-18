@@ -190,3 +190,24 @@ export const FOLLOWUP_TOPIC_LABELS: Readonly<Record<string, string>> = {
   tasks: '任务',
   recall: '记录',
 };
+
+/**
+ * 泛指新建任务 title 守卫（2026-11-18 大段混杂探索轮 CB/VB，词表登记）：
+ * capture 新建任务的 title 只有指代壳（「上次说的那个东西」「整理那个东西」
+ * 「把前一个挪……」类）时本地无从落地，命中即剥除候选并转澄清。
+ * 只作用新建任务 title 槽；与 CV13 的 VAGUE_TARGET_HINT_PATTERN
+ * （aiChatOrchestrator 内，taskUpdates targetHint 槽）分槽位同族不同表。
+ * 精确形哲学同 CV13：含内容词的短语（「弄答辩的东西」——「答辩」是内容词）
+ * 刻意不收，防误伤真实任务名。
+ */
+export const VAGUE_NEW_TASK_TITLE_PATTERN =
+  /(?:上次|之前|刚刚)(?:说的?|提到(?:的)?)?(?:那[个件])?(?:任务|东西|事情|事儿|活儿)|前一个|上一个|第[一二三四五六]个|另?[那这][个件]?(?:东西|事情|事儿|活儿)/u;
+
+/**
+ * 序数指代守卫门（2026-11-18 大段混杂探索轮 VB04，词表登记）：「把前一个挪到
+ * 今天」类序数指代在候选池多任务时指认不可判——只作 capture 更新候选守卫的
+ * 触发门（输入命中 + 池内任务类候选 ≥2 才剥除转澄清）；唯一候选不算模糊，
+ * 不收进本表语义。守卫实现见 aiChatOrchestrator。
+ */
+export const ORDINAL_TARGET_REFERENCE_PATTERN =
+  /前一个|上一个|第[一二三四五六]个|另一个/u;

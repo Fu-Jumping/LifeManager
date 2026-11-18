@@ -48,6 +48,11 @@ import type { AIChatPendingCandidateRef } from '../types/ai';
 import { applyPendingCandidateFieldCarryOver } from './aiChat/pendingCandidateCarryOver';
 import { describeRecordDensity, summarizeRecordDensity } from './recordDensity';
 import { collectAIAssistantNotesEvidence } from './aiAssistantNotesEvidence';
+import {
+  ORDINAL_TARGET_REFERENCE_PATTERN,
+  VAGUE_NEW_TASK_TITLE_PATTERN,
+} from './aiChat/intentVocabulary';
+import { collectDatePhraseMatches } from '../shared/ai/datePhraseLexicon';
 import type { AIRecallAnswerEvidenceItem } from '../types/ai';
 import type { AIAssistantNoteEvidenceInput } from '../types/ai';
 
@@ -237,6 +242,24 @@ const VAGUE_TARGET_CLARIFICATION_QUESTION = '你想调整哪个任务？说一�
 // 的行、已产睡眠候选时剔除时点叙述行；剔除后只剩标题/空行则整稿置空
 // （hasMeaningfulCandidates 对空文本草稿本就视为无意义）。感受与事实混写一行时
 // 该行整体剔除，宁可少记不重复。
+// 2026-11-18 大段混杂轮扩展（CB01 改述绕过 + 习惯/专注/任务完成行缺口）：
+// 饮食候选补餐次词面（「吃了早餐」可绕过候选名「包子、粥」的匹配）、
+// 习惯打卡候选按标题二字滑窗、专注候选按 专注/图书馆/自习 行剥除、
+// 完成态任务更新按 targetHint 二字滑窗。
+const DIET_MEAL_DRAFT_PATTERNS: Partial<Record<string, RegExp>> = {
+  breakfast: /早餐|早饭|早上吃/u,
+  lunch: /午餐|午饭|中饭|中午吃/u,
+  dinner: /晚餐|晚饭|晚上吃/u,
+};
+
+const collectTwoCharWindows = (value: string): string[] => {
+  const windows: string[] = [];
+  for (let index = 0; index + 2 <= value.length; index += 1) {
+    windows.push(value.slice(index, index + 2));
+  }
+  return windows;
+};
+
 const stripDraftLinesDuplicatingStructuredFacts = (
   payload: AIAssistantParsePayload,
 ): void => {
@@ -245,6 +268,7 @@ const stripDraftLinesDuplicatingStructuredFacts = (
     return;
   }
   const factTokens: string[] = [];
+  const factPatterns: RegExp[] = [];
   for (const candidate of payload.dietCandidates) {
     const name = candidate.name?.trim() ?? '';
     if (name.length >= 2) {
@@ -253,9 +277,31 @@ const stripDraftLinesDuplicatingStructuredFacts = (
         .map((part) => part.trim())
         .filter((part) => part.length >= 2));
     }
+    const mealPattern = candidate.mealType
+      ? DIET_MEAL_DRAFT_PATTERNS[candidate.mealType]
+      : undefined;
+    if (mealPattern) {
+      factPatterns.push(mealPattern);
+    }
+  }
+  for (const candidate of payload.habitRecordCandidates) {
+    const title = candidate.habitTargetHint?.trim() ?? '';
+    if (title.length >= 2) {
+      factTokens.push(...collectTwoCharWindows(title));
+    }
+  }
+  for (const candidate of payload.taskUpdates) {
+    if (candidate.status !== 'completed') {
+      continue;
+    }
+    const hint = candidate.targetHint?.trim() ?? '';
+    if (hint.length >= 2) {
+      factTokens.push(...collectTwoCharWindows(hint));
+    }
   }
   const sleepRelated = payload.sleepCandidate !== null;
-  if (factTokens.length === 0 && !sleepRelated) {
+  const focusRelated = payload.focusCandidates.length > 0;
+  if (factTokens.length === 0 && factPatterns.length === 0 && !sleepRelated && !focusRelated) {
     return;
   }
   const keptLines = draft.appendText.split('\n').filter((line) => {
@@ -263,7 +309,13 @@ const stripDraftLinesDuplicatingStructuredFacts = (
     if (factTokens.some((token) => lower.includes(token.toLocaleLowerCase()))) {
       return false;
     }
+    if (factPatterns.some((pattern) => pattern.test(line))) {
+      return false;
+    }
     if (sleepRelated && /入睡|起床|睡眠|睡了/u.test(line)) {
+      return false;
+    }
+    if (focusRelated && /专注|图书馆|自习/u.test(line)) {
       return false;
     }
     return true;
@@ -280,6 +332,131 @@ const stripDraftLinesDuplicatingStructuredFacts = (
   payload.dailySummaryDraft = {
     ...draft,
     appendText: hasContent ? kept : '',
+  };
+};
+
+// mixed-block 并行 capture 触发器（2026-11-18 大段混杂轮 CB02/03/07/VB02）：
+// 情绪/建议通道回复照旧生成，长混杂段额外并行跑一次录入解析附加候选卡。
+// 触发条件刻意收窄：长度阈值 + 记录信号词面——纯长问句/纯倾诉不触发（CB07
+// 「扒拉了口炒饭」这类无记录动词的混段靠餐时段词兜住）。
+const MIXED_BLOCK_LENGTH_THRESHOLD = 24;
+const MIXED_BLOCK_RECORD_SIGNAL_PATTERN =
+  /[0-9一二两三四五六七八九十]+[^，。；？！?！\s]{0,4}(?:块|元|毛|分钟|小时|公里|里|个|杯|瓶|碗|毫升|斤)|吃了|喝了|花了|背了|跑了|打卡|专注了|记一下|补(?:记|卡)|(?:早|中|晚)(?:上|餐|饭|午)|宵夜|午休/u;
+
+const shouldRunParallelCapture = (text: string): boolean =>
+  text.trim().length >= MIXED_BLOCK_LENGTH_THRESHOLD
+  && MIXED_BLOCK_RECORD_SIGNAL_PATTERN.test(text);
+
+const VAGUE_NEW_TASK_CLARIFICATION_QUESTION =
+  '你想新建的具体任务是什么？说一下名字，我帮你记下来。';
+
+// 专注候选闲耗守卫词面（CB02）：闲耗信号与专注证据信号分表——同段出现专注
+// 证据词时闲耗词不触发剥除（「摸鱼一上午，下午专注了俩小时」仍保留）。
+const FOCUS_SLACK_SIGNAL_PATTERN = /刷手机|刷视频|瘫|躺|摸鱼|闲逛|发呆|无聊|打游戏/u;
+const FOCUS_EVIDENCE_SIGNAL_PATTERN = /专注|自习|图书馆|番茄钟/u;
+
+const ORDINAL_TARGET_CLARIFICATION_QUESTION =
+  '你指的是哪个任务？从最近的候选里选一个，或直接说任务名字。';
+
+// 疑问分句判定（日期锚兜底的语句过滤）：带问号或疑问词的分句里的日期锚词
+// 不参与兜底——「对了明儿有啥安排啊？」的「明儿」属于查询，不能污染同段
+// 今日记录候选的日期（CB05 fix1 回归）。
+const QUESTIONISH_CLAUSE_PATTERN =
+  /[？?]|(?:啥|什么|怎么|如何|哪[个些天里]|几[点时号]|多少|(?:呢|吗)\s*[？?！!]*$)/u;
+
+// 当日型候选的类型信号词（日期锚兜底的分句类型化，CB07 fix2 回归）：
+// 「昨晚」锚必须与睡眠信号同分句才允许补睡眠候选日期——否则过去锚会错配给
+// 同段无日期词的其他当日记录（「中午扒拉了口炒饭」被昨晚锚填成昨天）。
+const TYPED_RECORD_CLAUSE_PATTERNS: Array<{ type: 'sleep' | 'diet' | 'water' | 'habit' | 'focus'; pattern: RegExp }> = [
+  { type: 'sleep', pattern: /睡|床|醒|失眠/u },
+  { type: 'diet', pattern: /吃|餐|宵夜|早饭|中饭|午饭|晚饭/u },
+  { type: 'water', pattern: /喝|水|杯|瓶|毫升/u },
+  { type: 'habit', pattern: /打卡|跑|背|锻炼|运动|健身/u },
+  { type: 'focus', pattern: /专注|自习|图书馆|番茄钟/u },
+];
+
+// 候选日期锚词兜底（2026-11-18 大段混杂轮 VB07）：模型在「昨晚睡得还行」类
+// 输入上漏填候选 date 时，确认会落到默认今天=错日。只统计非疑问分句（fix1
+// 回归修正），并且——
+// · 新建任务只在锚词指向今天/未来时补 planDate（「明儿要交报告」漏填补明天
+//   正确；过去日期的新建任务有既有「过去日期提示」警告链路，不在此抢填）；
+// · 当日型候选（饮食/饮水/睡眠/习惯/专注）默认今天本就正确，唯一错法是
+//   「实际记的是昨天」——只在「同一分句含该类型信号词 + 过去日期锚词」时补
+//   （fix2 回归修正），且该类型可补的锚词日期去重后恰有一个。
+const fillCandidateDatesFromTextAnchors = (
+  parsed: AIAssistantParsePayload,
+  text: string,
+  activeDate: string,
+): AIAssistantParsePayload => {
+  const statementClauses = text
+    .split(/[\n。？！?！；]/)
+    .filter((clause) => clause.trim() && !QUESTIONISH_CLAUSE_PATTERN.test(clause));
+
+  // 新建任务：今天/未来侧锚词补空 planDate。
+  const taskAnchorDates = [
+    ...new Set(statementClauses
+      .flatMap((clause) => collectDatePhraseMatches(clause, activeDate))
+      .map((match) => match.date)
+      .filter((date) => date >= activeDate)),
+  ];
+  const fillTasks = taskAnchorDates.length === 1 ? taskAnchorDates[0] : null;
+
+  // 当日型候选：分句类型化 + 过去侧锚词。
+  const typedPastDates = new Map<string, Set<string>>();
+  for (const clause of statementClauses) {
+    const clauseMatches = collectDatePhraseMatches(clause, activeDate)
+      .map((match) => match.date)
+      .filter((date) => date < activeDate);
+    if (clauseMatches.length === 0) {
+      continue;
+    }
+    for (const { type, pattern } of TYPED_RECORD_CLAUSE_PATTERNS) {
+      if (!pattern.test(clause)) {
+        continue;
+      }
+      const dates = typedPastDates.get(type) ?? new Set<string>();
+      for (const date of clauseMatches) {
+        dates.add(date);
+      }
+      typedPastDates.set(type, dates);
+    }
+  }
+  const typedDate = (type: string): string | null => {
+    const dates = typedPastDates.get(type);
+    return dates && dates.size === 1 ? [...dates][0] : null;
+  };
+  const sleepDate = typedDate('sleep');
+  const dietDate = typedDate('diet');
+  const waterDate = typedDate('water');
+  const habitDate = typedDate('habit');
+  const focusDate = typedDate('focus');
+
+  return {
+    ...parsed,
+    ...(fillTasks ? {
+      tasks: parsed.tasks.map((task) => (task.planDate ? task : { ...task, planDate: fillTasks })),
+    } : {}),
+    ...(dietDate ? {
+      dietCandidates: parsed.dietCandidates.map((candidate) => (!candidate.date
+        ? { ...candidate, date: dietDate }
+        : candidate)),
+    } : {}),
+    ...(habitDate ? {
+      habitRecordCandidates: parsed.habitRecordCandidates.map((candidate) => (!candidate.date
+        ? { ...candidate, date: habitDate }
+        : candidate)),
+    } : {}),
+    ...(focusDate ? {
+      focusCandidates: parsed.focusCandidates.map((candidate) => (!candidate.date
+        ? { ...candidate, date: focusDate }
+        : candidate)),
+    } : {}),
+    ...(waterDate && parsed.waterCandidate && !parsed.waterCandidate.date
+      ? { waterCandidate: { ...parsed.waterCandidate, date: waterDate } }
+      : {}),
+    ...(sleepDate && parsed.sleepCandidate && !parsed.sleepCandidate.date
+      ? { sleepCandidate: { ...parsed.sleepCandidate, date: sleepDate } }
+      : {}),
   };
 };
 
@@ -1230,24 +1407,20 @@ export const createAIChatOrchestrator = (
       || Boolean(payload.weeklyReviewDraft?.nextWeekPlanAppend?.trim());
   };
 
-  const handleCapture = async (
+  // capture 共享解析（2026-11-18 大段混杂轮）：handleCapture 与 mixed-block
+  // 并行附加（attachMixedBlockCapture）共用同一解析与守卫管线，保证两条路径
+  // 行为一致。
+  const runCaptureParse = async (
     input: RunAIChatTurnInput,
-  ): Promise<RunAIChatTurnResult> => {
-    const result = await parseInput(createParseInput(input), createStructuredStreamOptions(input));
+  ): Promise<AIAssistantParseResult> =>
+    parseInput(createParseInput(input), createStructuredStreamOptions(input));
 
-    if (!result.ok) {
-      // 失败也保留思考（2026-11-15）：结构化失败时用户最需要看到模型想了什么。
-      const failureThinkingBlock = toThinkingBlock(result.reasoning);
-      return complete(input, [
-        ...(failureThinkingBlock ? [failureThinkingBlock] : []),
-        {
-          kind: 'text',
-          text: result.message,
-        },
-      ]);
-    }
-
-    // 泛指目标守卫（CV13）：剥除只有指代词的更新候选，并把追问并入澄清流
+  // capture 层确定性守卫与兜底管线（按序）：
+  // 1) 泛指 targetHint 守卫（CV13）→ 2) 泛指新建 title 守卫（CB/VB）→
+  // 3) 序数指代守卫（VB04）→ 4) 草稿剥离（CV27/CV38 + 大段混杂扩展）→
+  // 5) 候选日期锚词兜底（VB07）。
+  const applyCaptureGuards = (input: RunAIChatTurnInput, result: AIAssistantParseResult): void => {
+    // 1) 泛指目标守卫（CV13）：剥除只有指代词的更新候选，并把追问并入澄清流
     // （两条既有出口自动承接：无其余候选走澄清分支文案；有其余候选走候选卡
     // 附带澄清块；dock 状态由 buildParseClarificationStates 统一生成）。
     const vagueHintUpdates = result.parsed.taskUpdates.filter((candidate) =>
@@ -1272,8 +1445,96 @@ export const createAIChatOrchestrator = (
       };
     }
 
-    // 草稿与结构化候选去重复（CV27/CV38）：见 stripDraftLinesDuplicatingStructuredFacts。
+    // 2) 泛指新建任务 title 守卫（2026-11-18 大段混杂轮 VB01/VB06）：指代壳直接
+    // 变新建候选且模型常配编造时间（基线「整理那个东西」→20:00），确认即落库
+    // 垃圾。剥除并转澄清；含内容词的候选（「弄答辩的东西」）不受影响。
+    const vagueTitleTasks = result.parsed.tasks.filter((task) =>
+      Boolean(task.title?.trim())
+      && VAGUE_NEW_TASK_TITLE_PATTERN.test(task.title.trim()));
+    if (vagueTitleTasks.length > 0) {
+      result.parsed = {
+        ...result.parsed,
+        tasks: result.parsed.tasks.filter((task) => !vagueTitleTasks.includes(task)),
+        clarificationQuestions: [
+          ...result.parsed.clarificationQuestions,
+          {
+            id: `clarify-vague-new-task-${createId()}`,
+            question: VAGUE_NEW_TASK_CLARIFICATION_QUESTION,
+            selectionMode: 'single',
+            options: [],
+          },
+        ],
+      };
+    }
+
+    // 3) 序数指代守卫（2026-11-18 大段混杂轮 VB04）：「把前一个挪到今天」在候选
+    // 池多任务时指认不可判（基线把「前一个」错指「看电影」还配编造时间）。池内
+    // 任务类候选 ≥2 且输入命中序数词时剥除未显式指名的更新候选，澄清选项列池内
+    // 任务标题；池内唯一候选不算模糊（指代唯一确定），不剥。
+    const poolTaskTitles = (input.recentCandidates ?? [])
+      .filter((ref) => ref.kind === 'tasks')
+      .map((ref) => (ref.payload as { title?: unknown } | null)?.title)
+      .filter((title): title is string => typeof title === 'string' && title.trim().length > 0);
+    const ordinalHintUpdates = poolTaskTitles.length >= 2
+      && ORDINAL_TARGET_REFERENCE_PATTERN.test(input.text)
+      ? result.parsed.taskUpdates.filter((candidate) => !candidate.selectedTaskId)
+      : [];
+    if (ordinalHintUpdates.length > 0) {
+      result.parsed = {
+        ...result.parsed,
+        taskUpdates: result.parsed.taskUpdates.filter(
+          (candidate) => !ordinalHintUpdates.includes(candidate),
+        ),
+        clarificationQuestions: [
+          ...result.parsed.clarificationQuestions,
+          {
+            id: `clarify-ordinal-target-${createId()}`,
+            question: ORDINAL_TARGET_CLARIFICATION_QUESTION,
+            selectionMode: 'single',
+            options: poolTaskTitles.map((title, index) => ({
+              id: `ordinal-target-${index}`,
+              label: title,
+              contextAppend: title,
+            })),
+          },
+        ],
+      };
+    }
+
+    // 4) 草稿与结构化候选去重复（CV27/CV38 + 大段混杂扩展）：见 strip 函数注释。
     stripDraftLinesDuplicatingStructuredFacts(result.parsed);
+
+    // 5) 候选日期锚词兜底（VB07）：唯一日期锚词补齐空日期候选（防确认默认今天错日）。
+    result.parsed = fillCandidateDatesFromTextAnchors(result.parsed, input.text, input.activeDate);
+
+    // 6) 专注候选闲耗守卫（CB02 fix1 回归）：「刷手机/瘫着/摸鱼」类闲耗叙述
+    // 不是专注补记；文本含闲耗词且全段无任何专注信号词时剥除专注候选
+    // （宁缺勿错）。有专注信号词（专注/自习/图书馆/番茄钟）的段不受影响。
+    const focusSlackGuardActive = FOCUS_SLACK_SIGNAL_PATTERN.test(input.text)
+      && !FOCUS_EVIDENCE_SIGNAL_PATTERN.test(input.text);
+    if (focusSlackGuardActive && result.parsed.focusCandidates.length > 0) {
+      result.parsed = { ...result.parsed, focusCandidates: [] };
+    }
+  };
+
+  const handleCapture = async (
+    input: RunAIChatTurnInput,
+  ): Promise<RunAIChatTurnResult> => {
+    const result = await runCaptureParse(input);
+
+    if (!result.ok) {
+      // 失败也保留思考（2026-11-15）：结构化失败时用户最需要看到模型想了什么。
+      const failureThinkingBlock = toThinkingBlock(result.reasoning);
+      return complete(input, [
+        ...(failureThinkingBlock ? [failureThinkingBlock] : []),
+        {
+          kind: 'text',
+          text: result.message,
+        },
+      ]);
+    }
+
+    applyCaptureGuards(input, result);
 
     // 澄清入口统一：capture 解析澄清与动作提案澄清共用 AIClarificationState
     // 模型，随 result.clarifications 返回（生命周期留存由会话层负责）。
@@ -1465,6 +1726,53 @@ export const createAIChatOrchestrator = (
       executions: updateExecutions,
       clarifications: [...parseClarificationStates, ...weekdayConflictStates],
     });
+  };
+
+  // mixed-block 并行附加（2026-11-18 大段混杂轮根因 A）：情绪/建议通道回复照旧
+  // 生成，长混杂段（长度阈值 + 记录信号词面）并行跑 capture 解析，把候选卡/
+  // 澄清附加到同一条回复上——单通道「整段接管」不再吞掉段内记录。幂等守卫：
+  // 主通道已带候选卡（coach 候选或 capture 兜底路径）时不再附加，防双卡。
+  // 并行路径只产可编辑候选卡，不做提案升级与自动执行（附加语义 additive）。
+  const attachMixedBlockCapture = async (
+    input: RunAIChatTurnInput,
+    routeResult: RunAIChatTurnResult,
+  ): Promise<RunAIChatTurnResult> => {
+    if (!shouldRunParallelCapture(input.text)) {
+      return routeResult;
+    }
+    if (routeResult.assistantMessage.blocks.some((block) => block.kind === 'candidate-set')) {
+      return routeResult;
+    }
+    const extraction = await runCaptureParse(input);
+    if (!extraction.ok) {
+      return routeResult;
+    }
+    applyCaptureGuards(input, extraction);
+    if (!hasMeaningfulCandidates(extraction.parsed)) {
+      return routeResult;
+    }
+    const extraBlocks: AIChatBlock[] = [];
+    if (extraction.parsed.clarificationQuestions.length > 0) {
+      extraBlocks.push({
+        kind: 'clarification',
+        questions: extraction.parsed.clarificationQuestions,
+      });
+    }
+    extraBlocks.push({
+      kind: 'candidate-set',
+      payload: extraction.parsed,
+    });
+    return {
+      ...routeResult,
+      assistantMessage: {
+        ...routeResult.assistantMessage,
+        blocks: [...routeResult.assistantMessage.blocks, ...extraBlocks],
+      },
+      clarifications: [
+        ...routeResult.clarifications,
+        ...buildParseClarificationStates(extraction.parsed.clarificationQuestions),
+      ],
+    };
   };
 
   // 纯情绪倾诉（C19）：直走 freeform 共情对话；freeform 不可用时不伪装共情，
@@ -1705,12 +2013,19 @@ export const createAIChatOrchestrator = (
       }
 
       // 情绪倾诉（C19）：在建议/回忆/录入之前承接纯倾诉请求。
+      // 大段混杂（2026-11-18）：长混杂段并行 capture 附加候选卡，共情回复保留。
       if (isEmotionalSupportRequest(input.text)) {
-        return withRoute('emotional-support', await handleEmotionalSupport(input));
+        return withRoute('emotional-support', await attachMixedBlockCapture(
+          input,
+          await handleEmotionalSupport(input),
+        ));
       }
 
       if (isAdviceQuestion(input.text)) {
-        return withRoute('advice', await handleAdvice(input, notesEvidence));
+        return withRoute('advice', await attachMixedBlockCapture(
+          input,
+          await handleAdvice(input, notesEvidence),
+        ));
       }
 
       if (isRecallQuestion(input.text)) {
