@@ -3,6 +3,8 @@ import React from 'react';
 import { EnvironmentOutlined } from '@ant-design/icons';
 import type { Course, CourseSchedule } from '../../../../types';
 
+type CourseBlockStyle = React.CSSProperties & { '--calendar-course-accent': string };
+
 interface CourseBlockProps {
     course: Course;
     schedule: CourseSchedule;
@@ -25,8 +27,10 @@ const CourseBlock: React.FC<CourseBlockProps> = ({ course, schedule, height, top
                 left,
                 width,
                 height,
-                background: (course.color || '#10B981') + '33', // ~20% opacity
-                borderLeft: `4px solid ${course.color || '#10B981'}`,
+                '--calendar-course-accent': course.color || '#10B981',
+                background: 'var(--calendar-course-surface, #f7faf7)',
+                border: '1px solid var(--calendar-course-border, #e1e8e1)',
+                borderLeft: '4px solid var(--calendar-course-accent, #10b981)',
                 padding: '4px 6px',
                 borderRadius: 4,
                 overflow: 'hidden',
@@ -40,7 +44,7 @@ const CourseBlock: React.FC<CourseBlockProps> = ({ course, schedule, height, top
                 flexDirection: 'column',
                 gap: 2,
                 color: 'var(--color-text-main)' // Ensure text color is readable
-            }}
+            } as CourseBlockStyle}
             title={`${course.name} (${schedule.startTime}-${schedule.endTime})`}
         >
             {hasSubtasks ? (
@@ -56,7 +60,7 @@ const CourseBlock: React.FC<CourseBlockProps> = ({ course, schedule, height, top
                         {schedule.weekType !== 'all' && (
                             <div style={{ 
                                 fontSize: 9, 
-                                color: course.color || '#10B981',
+                                color: 'var(--lm-paper-text-tertiary, #99948c)',
                                 background: 'var(--color-bg-container)',
                                 padding: '0 2px',
                                 borderRadius: 2,
@@ -110,7 +114,7 @@ const CourseBlock: React.FC<CourseBlockProps> = ({ course, schedule, height, top
                             top: 4, 
                             right: 4, 
                             fontSize: 10, 
-                            color: course.color || '#10B981',
+                            color: 'var(--lm-paper-text-tertiary, #99948c)',
                             background: 'var(--color-bg-container)',
                             padding: '0 4px',
                             borderRadius: 4,

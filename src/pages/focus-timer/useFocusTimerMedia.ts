@@ -58,7 +58,7 @@ const resolveStoredBackgroundId = (
   },
   availableBackgrounds: FocusBackgroundItem[],
 ): string | null => {
-  const defaultId = availableBackgrounds[0]?.id || null;
+  const defaultId = getDefaultFocusBackgroundId();
   if (!('lastBgId' in settings)) return defaultId;
   if (typeof settings.lastBgId === 'string' && settings.lastBgId) {
     const normalizedId = normalizeFocusBackgroundId(settings.lastBgId);
@@ -198,10 +198,10 @@ export const useFocusTimerMedia = ({
           if ('lastAudioId' in settings && settings.lastAudioId) setCurrentNoise(settings.lastAudioId);
         } catch (error) {
           console.error('Failed to load focus settings', error);
-          setCurrentBg(nextBackgrounds[0]?.id || null);
+          setCurrentBg(getDefaultFocusBackgroundId());
         }
       } else {
-        setCurrentBg(nextBackgrounds[0]?.id || null);
+        setCurrentBg(getDefaultFocusBackgroundId());
       }
 
       setMediaSettingsLoaded(true);

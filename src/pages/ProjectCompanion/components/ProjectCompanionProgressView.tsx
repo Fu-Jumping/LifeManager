@@ -1,10 +1,11 @@
 import React, { useMemo } from 'react';
-import { Button, Progress, Tag, Typography } from 'antd';
+import { Button, Progress, Typography } from 'antd';
 import { PlusOutlined, RightOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import type { ProgressRecord, Task } from '../../../types';
+import { PaperTag } from '../../../components/paper';
 import ProgressTaskItem from '../../../components/ProgressTaskItem';
-import { GeneratedEmptyState } from '../../../components/generated-ui-assets/GeneratedEmptyState';
+import PaperEmptyState from './PaperEmptyState';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import {
   getProjectDateSummary,
@@ -100,6 +101,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
       role="tabpanel"
       aria-label="进度任务"
       data-testid="project-companion-progress-view"
+      data-material="paper"
     >
       <div className="project-companion-progress-view__overview">
         <div className="project-companion-progress-view__heading">
@@ -120,7 +122,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
         <div className="project-companion-progress-view__summary-item project-companion-progress-view__summary-item--wide">
           <span>总体推进率</span>
           <div className="project-companion-progress-view__summary-progress">
-            <Progress percent={summary.percent} showInfo={false} strokeColor="#4f8c5b" />
+            <Progress percent={summary.percent} showInfo={false} strokeColor="var(--lm-paper-accent)" />
             <strong>{summary.percent}%</strong>
           </div>
         </div>
@@ -135,17 +137,15 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
       </div>
 
       {projectTasks.length === 0 ? (
-        <GeneratedEmptyState
-          assetName="prop-project-companion-progress-empty"
-          density="compact"
+        <PaperEmptyState
+          icon="metricTasks"
+          density="full"
           className="project-companion-progress-view__empty"
           testId="project-companion-progress-empty"
-          description={(
-            <div className="project-companion-progress-view__empty-copy">
-              <strong>还没有项目型任务</strong>
-              <span>创建第一个项目后，这里会展示总体推进率和最近记录。</span>
-              <Button type="primary" icon={<PlusOutlined />} onClick={onCreateProject}>创建第一个项目</Button>
-            </div>
+          title="还没有项目型任务"
+          description="创建第一个项目后，这里会展示总体推进率和最近记录。"
+          action={(
+            <Button type="primary" icon={<PlusOutlined />} onClick={onCreateProject}>创建第一个项目</Button>
           )}
         />
       ) : (
@@ -173,8 +173,8 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                         <RightOutlined aria-hidden="true" />
                       </button>
                       <div className="project-companion-progress-card__tags">
-                        <Tag color={kind === 'stage' ? 'geekblue' : 'green'}>{PROJECT_KIND_META[kind].label}</Tag>
-                        <Tag color={PROJECT_STATUS_META[status].color}>{PROJECT_STATUS_META[status].label}</Tag>
+                        <PaperTag>{PROJECT_KIND_META[kind].label}</PaperTag>
+                        <PaperTag tone={status === 'completed' ? 'accent' : 'neutral'}>{PROJECT_STATUS_META[status].label}</PaperTag>
                       </div>
                     </div>
                     <span className="project-companion-progress-card__date">{formatDate(getProjectDateSummary(task, today).split(' ~ ')[0])}</span>
@@ -185,7 +185,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                       <span>当前进度</span>
                       <strong>{metrics?.currentDisplay ?? 0} / {metrics?.totalDisplay ?? 0} {metrics?.unit || '次'}</strong>
                     </div>
-                    <Progress percent={metrics?.percent ?? 0} showInfo={false} strokeColor={status === 'completed' ? '#7aa95a' : '#4f8c5b'} />
+                    <Progress percent={metrics?.percent ?? 0} showInfo={false} strokeColor="var(--lm-paper-accent)" />
                   </div>
 
                   {taskRecords.length > 0 ? (
@@ -208,6 +208,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                     <ProgressTaskItem
                       task={task}
                       compact
+                      appearance="paper"
                       onUpdate={onTaskRefresh}
                       progressSource={progressSource}
                       onStartFocus={(target) => window.dispatchEvent(new CustomEvent('start-focus-task', { detail: target }))}
@@ -243,16 +244,12 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                 );
               })}
               {sortedRecords.length === 0 ? (
-                <GeneratedEmptyState
-                  assetName="prop-project-companion-progress-empty"
+                <PaperEmptyState
+                  icon="metricTasks"
                   density="inline"
                   className="project-companion-progress-view__record-empty"
-                  description={(
-                    <div className="project-companion-progress-view__record-empty-copy">
-                      <strong>暂无推进记录</strong>
-                      <span>完成一次推进后，记录会出现在这里。</span>
-                    </div>
-                  )}
+                  title="暂无推进记录"
+                  description="完成一次推进后，记录会出现在这里。"
                 />
               ) : null}
             </div>

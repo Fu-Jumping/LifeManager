@@ -1,0 +1,15 @@
+寒蝉锦书宋 Compact 字体说明
+================================
+
+本目录只打包实际使用的字体文件：
+- ChillJinshuSong_CompactRegular.otf
+  交接清单记录：族名 寒蝉锦书宋Compact，字重 400，SIL Open Font License 1.1。
+  文件 SHA-256：CB8D49900A994570817857AFDE38DD48A419E0CDD91F6E1BC27186F5978A2840
+  来源：.design/figma-refresh-v1/inputs/fonts/ChillJinshuSong_CompactRegular.otf（设计师提供的用户附件）
+
+交接包另外两份 CompactLight / CompactBold 仅用于字形覆盖和换行核对，不随应用打包。
+Figma 中的“寒蝉锦书宋 TextMedium”没有提供文件，运行时用 CompactRegular 替代，并在实现报告中记录。
+OPPO Sans 4.0、Google Sans Flex 未提供，也未安装在本机，运行时按以下系统字体栈替代：
+  UI：'OPPO Sans 4.0', 'Noto Sans SC', 'Microsoft YaHei', sans-serif
+  Logo：'Google Sans Flex', 'OPPO Sans 4.0', 'Noto Sans SC', 'Microsoft YaHei', sans-serif
+授权全文见 LICENSE-OFL.txt。

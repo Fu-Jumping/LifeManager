@@ -138,7 +138,7 @@ describe('FocusTimer visual contrast and display copy', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders the ordinary focus page as a light greenhouse workstation', async () => {
+  it('renders the ordinary focus page as a warm-white paper workstation', async () => {
     render(
       <AntdApp>
         <FocusTimer />
@@ -235,10 +235,7 @@ describe('FocusTimer visual contrast and display copy', () => {
       </AntdApp>,
     );
 
-    expect(await screen.findByTestId('focus-timer-ring')).toHaveAttribute(
-      'data-figma-asset-name',
-      'mpnkv0zl-z71efwx.svg',
-    );
+    expect(await screen.findByTestId('focus-timer-ring')).toHaveAttribute('data-surface', 'paper');
     expect(screen.queryByTestId('focus-control-dock')).not.toBeInTheDocument();
     const controls = screen.getByLabelText('专注控制');
     expect(within(controls).getByTitle('切换下一首背景音')).toHaveClass('focus-control-buttons__button');
@@ -246,7 +243,7 @@ describe('FocusTimer visual contrast and display copy', () => {
     expect(within(controls).getByTitle('结束专注')).toHaveClass('focus-control-buttons__button');
   });
 
-  it('switches to a white high-contrast fullscreen focus scene without greenhouse panels or date', async () => {
+  it('switches to a paper fullscreen focus scene without greenhouse panels or date', async () => {
     render(
       <AntdApp>
         <FocusTimer />
@@ -261,8 +258,9 @@ describe('FocusTimer visual contrast and display copy', () => {
     expect(screen.queryByText('成长预览')).not.toBeInTheDocument();
     expect(screen.queryByText(dayjs().format('YYYY-MM-DD'))).not.toBeInTheDocument();
 
-    expect(screen.getByText('专注时刻')).toHaveStyle({ color: '#f7fff2' });
-    expect(screen.getByText('00:00')).toHaveStyle({ color: '#f7fff2' });
+    expect(screen.getByText('专注时刻')).toBeInTheDocument();
+    expect(screen.getByText('00:00')).toBeInTheDocument();
+    expect(screen.getByTestId('focus-fullscreen-scene')).toHaveAttribute('data-focus-background-source', '');
 
     expect(screen.queryByTitle('背景音设置')).not.toBeInTheDocument();
     expect(screen.queryByTitle('背景图设置')).not.toBeInTheDocument();
@@ -345,7 +343,7 @@ describe('FocusTimer visual contrast and display copy', () => {
     expect(focusFullscreenSceneCss).toContain("data-fullscreen-transition='exiting'");
   });
 
-  it('defines lightweight legibility, single-shell popovers, and unclipped background thumbnails', async () => {
+  it('defines paper legibility, single-shell popovers, and unclipped background thumbnails', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
     const focusGardenCss = readFileSync(
@@ -361,36 +359,29 @@ describe('FocusTimer visual contrast and display copy', () => {
       'utf8',
     );
 
-    expect(focusGardenCss).toContain('.focus-main-card::before');
-    expect(focusGardenCss).toContain('.focus-main-card::after');
-    expect(focusGardenCss).toContain('focusCardGrainShift');
+    expect(focusGardenCss).toContain('@keyframes focus-paper-enter');
     expect(focusGardenCss).toContain('@keyframes focusSettingsPanelIn');
     expect(focusGardenCss).toContain('@keyframes focusSettingsPanelOut');
     expect(focusGardenCss).toContain(".focus-timer-panel[data-state='closing']");
     expect(focusGardenCss).toContain('.focus-main-card__mode-area');
-    expect(focusGardenCss).toContain('.focus-main-card__ring-wrap::before');
-    expect(focusGardenCss).toContain('text-shadow');
+    expect(focusGardenCss).toContain('font-variant-numeric: tabular-nums');
     expect(focusGardenCss).toContain('overflow: visible');
-    expect(focusGardenCss).toContain('var(--focus-glass-condensation-mist)');
-    expect(focusGardenCss).toContain('var(--greenhouse-stone-top-offset)');
-    const titleShadowBlock = focusGardenCss.match(
+    expect(focusGardenCss).not.toContain('text-shadow');
+    expect(focusGardenCss).not.toContain('backdrop-filter');
+    expect(focusGardenCss).not.toContain('var(--greenhouse-');
+    const titleBlock = focusGardenCss.match(
       /\.focus-main-card__timer-copy h2\s*\{[^}]*\}/,
     )?.[0] ?? '';
-    const subtitleShadowBlock = focusGardenCss.match(
+    const subtitleBlock = focusGardenCss.match(
       /\.focus-main-card__timer-copy p\s*\{[^}]*\}/,
     )?.[0] ?? '';
-    expect(titleShadowBlock).toContain('color: #fff');
-    expect(subtitleShadowBlock).toContain('color: rgba(255, 255, 255, 0.92)');
-    expect(titleShadowBlock).toContain('0 2px 3px rgba(0, 0, 0, 0.74)');
-    expect(titleShadowBlock).toContain('0 12px 24px rgba(0, 0, 0, 0.32)');
-    expect(subtitleShadowBlock).toContain('0 1px 2px rgba(0, 0, 0, 0.72)');
-    expect(subtitleShadowBlock).toContain('0 10px 20px rgba(0, 0, 0, 0.3)');
+    expect(titleBlock).toContain('color: var(--focus-paper-text)');
+    expect(subtitleBlock).toContain('color: var(--focus-paper-text-tertiary)');
     expect(focusControlsCss).toContain('.focus-control-buttons__button');
     expect(focusControlsCss).toContain('.focus-control-buttons__button::after');
     expect(focusControlsCss).toContain("[data-unavailable='true']");
     expect(focusControlsCss).not.toContain(".focus-control-buttons__button[aria-disabled='true']");
-    expect(focusControlsCss).toContain('drop-shadow(0 12px 22px rgba(43, 76, 35, 0.24))');
-    expect(focusControlsCss).toContain('#edf5d5');
+    expect(focusControlsCss).not.toContain('backdrop-filter');
     expect(backgroundPanelSource).toContain('focus-background-panel__thumb-scroll');
     expect(backgroundPanelSource).toContain('focus-background-panel__thumb-frame');
     expect(backgroundPanelSource).not.toContain('__legacy_disabled__');

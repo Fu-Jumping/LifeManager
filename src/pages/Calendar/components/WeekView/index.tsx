@@ -12,11 +12,6 @@ import { timeToPixels, pixelsToTime, isCourseActiveInWeek, getSemesterWeek, DEFA
 import type { DBData, Task, Course, CourseSchedule } from '../../../../types';
 import { resolveTasksForDateRange } from '../../../../services/recurringTasks';
 import { useTransientScrollbar } from '../../../../hooks/useTransientScrollbar';
-import {
-    figmaGreenhouseAssets,
-    figmaGreenhouseDerivedAssets,
-} from '../../../../assets/figma-greenhouse/figmaAssetManifest';
-import { greenhouseModalCompatClassNames } from '../../../../components/greenhouse-modal';
 
 interface WeekViewProps {
     date: dayjs.Dayjs;
@@ -34,16 +29,7 @@ interface WeekViewProps {
     startOfWeek?: 0 | 1;
 }
 
-type CalendarFigmaAssetName = keyof typeof figmaGreenhouseAssets.calendar;
-
-interface WeekdayHeaderFrame {
-    dayKey: 'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday';
-    desk?: CalendarFigmaAssetName;
-    deskClassName?: string;
-    labelClassName: string;
-    badgeClassName: string;
-    shelfClassName?: string;
-}
+const WEEKDAY_KEYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const;
 
 const WeekView: React.FC<WeekViewProps> = ({ 
     date, data, onTaskCheck, onTaskClick, onTaskEdit, onCourseClick, onTaskDrop, onTaskMove, onStartFocus, onTaskResize,
@@ -52,8 +38,6 @@ const WeekView: React.FC<WeekViewProps> = ({
     startOfWeek: weekStartDay = 1
 }) => {
     const timeGridScrollbar = useTransientScrollbar();
-    const calendarFigmaAssets = figmaGreenhouseAssets.calendar;
-    const calendarFigmaDerivedAssets = figmaGreenhouseDerivedAssets.calendar;
     const [scrollbarCompensation, setScrollbarCompensation] = React.useState(0);
     const [isAllDayCollapsed, setIsAllDayCollapsed] = React.useState(false);
     const timeGridScrollRef = useRef<HTMLDivElement | null>(null);
@@ -68,56 +52,6 @@ const WeekView: React.FC<WeekViewProps> = ({
     // 1. Get Week Range
     const startOfWeek = weekStartDay === 1 ? date.startOf('isoWeek') : date.startOf('week');
     const weekDays = Array.from({ length: 7 }).map((_, i) => startOfWeek.add(i, 'day'));
-    const weekdayHeaderFrames: WeekdayHeaderFrame[] = [
-        {
-            dayKey: 'monday',
-            desk: 'mpj7mav3-qk04rg6.png',
-            deskClassName: 'week-view-day-header__desk--monday',
-            labelClassName: 'week-view-day-header__label--monday',
-            badgeClassName: 'week-view-date-badge--monday',
-        },
-        {
-            dayKey: 'tuesday',
-            desk: 'mpj7mav3-oe2792c.png',
-            deskClassName: 'week-view-day-header__desk--tuesday',
-            labelClassName: 'week-view-day-header__label--tuesday',
-            badgeClassName: 'week-view-date-badge--tuesday',
-        },
-        {
-            dayKey: 'wednesday',
-            desk: 'mpj7mav3-83fvojr.png',
-            deskClassName: 'week-view-day-header__desk--wednesday',
-            labelClassName: 'week-view-day-header__label--wednesday',
-            badgeClassName: 'week-view-date-badge--wednesday',
-        },
-        {
-            dayKey: 'thursday',
-            labelClassName: 'week-view-day-header__label--thursday',
-            badgeClassName: 'week-view-date-badge--thursday',
-            shelfClassName: 'week-view-date-badge__shelf--thursday',
-        },
-        {
-            dayKey: 'friday',
-            desk: 'mpj7mav3-83fvojr.png',
-            deskClassName: 'week-view-day-header__desk--wednesday',
-            labelClassName: 'week-view-day-header__label--friday',
-            badgeClassName: 'week-view-date-badge--friday',
-        },
-        {
-            dayKey: 'saturday',
-            desk: 'mpj7mav3-ehvtidc.png',
-            deskClassName: 'week-view-day-header__desk--saturday',
-            labelClassName: 'week-view-day-header__label--saturday',
-            badgeClassName: 'week-view-date-badge--saturday',
-        },
-        {
-            dayKey: 'sunday',
-            labelClassName: 'week-view-day-header__label--sunday',
-            badgeClassName: 'week-view-date-badge--sunday',
-            shelfClassName: 'week-view-date-badge__shelf--sunday',
-        },
-    ] as const;
-    
     // 2. Determine current week number for semester
     const currentSemester = useMemo(() => {
         return data.semesters.find(s => s.isCurrent) || data.semesters[0];
@@ -183,7 +117,7 @@ const WeekView: React.FC<WeekViewProps> = ({
     };
 
     const minutesToTime = (mins: number) => {
-        mins = Math.max(0, Math.min(23 * 60 + 59, mins));
+        mins = Math.max(startHour * 60, Math.min(endHour * 60 + 59, mins));
         const h = Math.floor(mins / 60);
         const m = mins % 60;
         return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
@@ -232,6 +166,15 @@ const WeekView: React.FC<WeekViewProps> = ({
         if (!destination) return;
 
         if (destination.droppableId === source.droppableId && destination.index === source.index) {
+            return;
+        }
+
+        if (destination.droppableId.startsWith('all-day-')) {
+            const dayIndex = Number(destination.droppableId.slice('all-day-'.length));
+            const targetDay = weekDays[dayIndex];
+            if (!targetDay) return;
+
+            void onTaskDrop?.(draggableId, targetDay.format('YYYY-MM-DD'));
             return;
         }
 
@@ -339,8 +282,8 @@ const WeekView: React.FC<WeekViewProps> = ({
                     title: '该任务时长大于课程时长，是否将其设定为课程子任务？',
                     okText: '是',
                     cancelText: '否',
-                    rootClassName: greenhouseModalCompatClassNames.root,
-                    className: greenhouseModalCompatClassNames.confirm,
+                    rootClassName: 'calendar-paper-confirm-root',
+                    className: 'calendar-paper-confirm',
                     onOk: applyAsCourseSubtask
                 });
                 return;
@@ -357,6 +300,7 @@ const WeekView: React.FC<WeekViewProps> = ({
         const startHeight = task.endTime 
             ? Math.max(0, timeToPixels(task.endTime, startHour)) - startTop 
             : (task.estimatedTime || 60);
+        const maxResizeBottom = timeToPixels(minutesToTime(endHour * 60 + 45), startHour);
 
         const handleMouseMove = (moveEvent: MouseEvent) => {
             const deltaY = moveEvent.clientY - startY;
@@ -372,6 +316,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                 newHeight = Math.max(SNAP_PX, startHeight + deltaY);
                 // Snap height
                 newHeight = Math.round(newHeight / SNAP_PX) * SNAP_PX;
+                newHeight = Math.max(SNAP_PX, Math.min(maxResizeBottom - startTop, newHeight));
             } else {
                 newTop = Math.max(0, startTop + deltaY);
                 // Snap top
@@ -409,6 +354,7 @@ const WeekView: React.FC<WeekViewProps> = ({
             if (direction === 'bottom') {
                 finalHeight = Math.max(SNAP_PX, startHeight + deltaY);
                 finalHeight = Math.round(finalHeight / SNAP_PX) * SNAP_PX;
+                finalHeight = Math.max(SNAP_PX, Math.min(maxResizeBottom - startTop, finalHeight));
             } else {
                 finalTop = Math.max(0, startTop + deltaY);
                 finalTop = Math.round(finalTop / SNAP_PX) * SNAP_PX;
@@ -496,81 +442,34 @@ const WeekView: React.FC<WeekViewProps> = ({
                         }}
                     >
                         {weekDays.map((d, i) => {
-                            const frame = weekdayHeaderFrames[i];
-                            const hasDeskCalendarShelf = Boolean(frame.shelfClassName);
+                            const dayKey = WEEKDAY_KEYS[(d.day() + 6) % 7];
                             const isToday = d.isSame(dayjs(), 'day');
                             return (
-                            <div
-                                key={i}
-                                data-calendar-weekday-index={i}
-                                data-calendar-weekday-key={frame.dayKey}
-                                className={`week-view-day-header week-view-day-header--${i} week-view-day-header--${frame.dayKey}`}
-                                style={{ flex: 1, textAlign: 'center', padding: 0, overflow: 'hidden', borderRight: i === weekDays.length - 1 ? 'none' : '1px solid var(--week-view-grid-line-strong)', boxSizing: 'border-box' }}
-                            >
                                 <div
-                                    data-testid="calendar-figma-day-header-frame"
-                                    data-figma-coordinate-frame="fixed-206x94"
-                                    className="week-view-day-header__figma-frame"
-                                    style={{ width: 206, height: 94 }}
+                                    key={i}
+                                    data-testid="calendar-paper-weekday-header"
+                                    data-calendar-weekday-index={i}
+                                    data-calendar-weekday-key={dayKey}
+                                    className={`week-view-day-header week-view-day-header--${i} week-view-day-header--${dayKey}`}
+                                    style={{ flex: 1, minWidth: 0, textAlign: 'center', padding: 0, overflow: 'hidden', borderRight: i === weekDays.length - 1 ? 'none' : '1px solid var(--week-view-grid-line-strong)', boxSizing: 'border-box' }}
                                 >
-                                    {frame.desk ? (
-                                        <img
-                                            data-testid="calendar-figma-day-header-decor"
-                                            className={`week-view-day-header__desk ${frame.deskClassName}`}
-                                            src={calendarFigmaAssets[frame.desk]}
-                                            alt=""
-                                            aria-hidden="true"
-                                            draggable={false}
-                                        />
-                                    ) : null}
-                                    <div
-                                        className={`week-view-day-header__label ${frame.labelClassName}`}
-                                        style={{ fontSize: 16, color: isToday ? '#415439' : '#64492e' }}
-                                    >
-                                        {['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.day()]}
-                                    </div>
-                                    <div
-                                        data-testid="calendar-figma-date-badge"
-                                        data-calendar-weekday-key={frame.dayKey}
-                                        data-figma-calendar-desk-calendar="true"
-                                        data-figma-calendar-today={isToday ? 'true' : 'false'}
-                                        aria-current={isToday ? 'date' : undefined}
-                                        className={`week-view-date-badge ${frame.badgeClassName}${isToday ? ' is-today' : ''}${hasDeskCalendarShelf ? ' week-view-date-badge--on-shelf' : ''}`}
-                                        style={{
-                                            fontSize: isToday ? 20 : 16,
-                                            fontWeight: isToday ? 600 : 400,
-                                            color: isToday ? '#415439' : '#4b2a06',
-                                            background: 'transparent',
-                                        }}
-                                    >
-                                        {hasDeskCalendarShelf ? (
-                                            <img
-                                                data-testid="calendar-figma-date-shelf"
-                                                className={`week-view-date-badge__shelf ${frame.shelfClassName}`}
-                                                src={calendarFigmaDerivedAssets.dateShelfShort}
-                                                alt=""
-                                                aria-hidden="true"
-                                                draggable={false}
-                                            />
-                                        ) : null}
-                                    <img
-                                        data-testid="calendar-figma-date-plaque"
-                                        data-figma-calendar-plaque="true"
-                                        className="week-view-date-badge__plaque"
-                                        src={
-                                            isToday
-                                                ? calendarFigmaDerivedAssets.datePlaqueToday
-                                                : calendarFigmaDerivedAssets.datePlaqueNormal
-                                        }
-                                        alt=""
-                                        aria-hidden="true"
-                                        draggable={false}
-                                    />
-                                        <span className="week-view-date-badge__value">{d.format('DD')}</span>
+                                    <div className="week-view-day-header__paper">
+                                        <div className="week-view-day-header__label">
+                                            {['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.day()]}
+                                        </div>
+                                        <div
+                                            data-testid="calendar-paper-date-badge"
+                                            data-calendar-weekday-key={dayKey}
+                                            data-figma-calendar-today={isToday ? 'true' : 'false'}
+                                            aria-current={isToday ? 'date' : undefined}
+                                            className={`week-view-date-badge${isToday ? ' is-today' : ''}`}
+                                        >
+                                            <span className="week-view-date-badge__value">{d.format('DD')}</span>
+                                        </div>
                                     </div>
                                 </div>
-                            </div>
-                        );})}
+                            );
+                        })}
                      </div>
                  </div>
 

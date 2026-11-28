@@ -73,7 +73,7 @@ export const ActionProposalCards = ({
           data-selected={selected || undefined}
         >
           <div className="aiwb-card__main">
-            <span className="aiwb-card__icon" style={selected ? { background: '#e7f2e2' } : undefined}>
+            <span className="aiwb-card__icon" style={selected ? { background: 'var(--lm-paper-accent-soft)' } : undefined}>
               {hasPreview ? (
                 <MoonIcon size={16} strokeWidth={2.1} />
               ) : (

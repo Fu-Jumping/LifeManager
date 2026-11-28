@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest';
+
+const nodeFs = (
+  process as unknown as {
+    getBuiltinModule: (moduleName: 'fs') => {
+      readFileSync: (path: string, encoding: 'utf8') => string;
+    };
+  }
+).getBuiltinModule('fs');
+
+const tokenCss = nodeFs.readFileSync('src/styles/ai-workbench-tokens.css', 'utf8');
+const paperCss = nodeFs.readFileSync('src/styles/paper.css', 'utf8');
+const aiPageCss = nodeFs.readFileSync('src/pages/AIAssistant/index.css', 'utf8');
+const dockCss = nodeFs.readFileSync('src/components/AIAssistant/aiAssistantClarificationDock.css', 'utf8');
+const richCss = nodeFs.readFileSync('src/components/AIAssistant/chatRichContent.css', 'utf8');
+const overlaysCss = nodeFs.readFileSync('src/styles/paper-overlays.css', 'utf8');
+
+const readDeclaration = (source: string, name: string): string => {
+  const match = source.match(new RegExp(`${name}\\s*:\\s*([^;]+);`));
+  expect(match, `${name} 必须存在`).not.toBeNull();
+  return match?.[1]?.trim() ?? '';
+};
+
+describe('AI 工作台纸面令牌合同', () => {
+  it('色值全部别名到 --lm-paper-*，不复制颜色字面量', () => {
+    const colorTokens = [
+      '--awb-bg',
+      '--awb-surface',
+      '--awb-surface-soft',
+      '--awb-field',
+      '--awb-card-soft',
+      '--awb-primary',
+      '--awb-primary-deep',
+      '--awb-primary-strong',
+      '--awb-text',
+      '--awb-text-body',
+      '--awb-text-title',
+      '--awb-text-label',
+      '--awb-text-muted',
+      '--awb-text-faint',
+      '--awb-border',
+      '--awb-border-strong',
+      '--awb-divider',
+      '--awb-rail-divider',
+      '--awb-danger',
+      '--awb-font',
+      '--awb-shadow-1',
+      '--awb-shadow-2',
+      '--awb-radius-workspace',
+      '--awb-radius-card',
+      '--awb-radius-panel',
+      '--awb-radius-btn',
+    ];
+    for (const token of colorTokens) {
+      expect(readDeclaration(tokenCss, token)).toContain('var(--lm-paper-');
+    }
+    expect(tokenCss).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+  });
+
+  it('暖白底、白卡、近黑文字与强调色取自纸面真源', () => {
+    expect(paperCss).toContain('--lm-paper-bg: #FBF9F6');
+    expect(paperCss).toContain('--lm-paper-surface: #FFFFFF');
+    expect(paperCss).toContain('--lm-paper-text: #1B1C1A');
+    expect(paperCss).toContain('--lm-paper-accent: #2A8851');
+    expect(readDeclaration(tokenCss, '--awb-bg')).toBe('var(--lm-paper-bg)');
+    expect(readDeclaration(tokenCss, '--awb-surface')).toBe('var(--lm-paper-surface)');
+    expect(readDeclaration(tokenCss, '--awb-text')).toBe('var(--lm-paper-text)');
+    expect(readDeclaration(tokenCss, '--awb-primary')).toBe('var(--lm-paper-accent)');
+  });
+
+  it('圆角、阴影与字体收敛到纸面规格', () => {
+    expect(readDeclaration(tokenCss, '--awb-radius-workspace')).toBe('var(--lm-paper-radius-lg)');
+    expect(readDeclaration(tokenCss, '--awb-radius-card')).toBe('var(--lm-paper-radius-md)');
+    expect(readDeclaration(tokenCss, '--awb-radius-panel')).toBe('var(--lm-paper-radius-md)');
+    expect(readDeclaration(tokenCss, '--awb-radius-btn')).toBe('var(--lm-paper-radius-sm)');
+    expect(readDeclaration(tokenCss, '--awb-radius-pill')).toBe('9999px');
+    expect(readDeclaration(tokenCss, '--awb-shadow-1')).toBe('var(--lm-paper-shadow-card)');
+    expect(readDeclaration(tokenCss, '--awb-shadow-2')).toBe('var(--lm-paper-shadow-float)');
+    expect(readDeclaration(tokenCss, '--awb-font')).toBe('var(--lm-paper-font)');
+  });
+
+  it('纸面浮层兼容层覆盖周复盘同意弹窗与候选卡浮层，且不改 GreenhouseModal 源码', () => {
+    expect(overlaysCss).toContain('.greenhouse-modal-root .greenhouse-modal__shell');
+    expect(overlaysCss).toContain('.greenhouse-modal-compat.ant-modal .ant-modal-content');
+    expect(overlaysCss).toContain('.ant-modal .ant-modal-content');
+    expect(overlaysCss).toContain('.ant-drawer .ant-drawer-content');
+  });
+
+  it('AI 样式不再保留绿色基底、玻璃和纹理', () => {
+    for (const css of [aiPageCss, dockCss, richCss]) {
+      expect(css).not.toMatch(/#(?:eaf2e5|f0f6ed|f2f7ef|f7faf5|eef6ec|e8f1e4|d9ebd4|4f7047|527949|9dc08d|5b9745)\b/i);
+      expect(css).not.toMatch(/backdrop-filter\s*:/i);
+      expect(css).not.toMatch(/url\([^)]*(?:vine|plant|leaf|texture|mist|condensation)/i);
+    }
+  });
+});

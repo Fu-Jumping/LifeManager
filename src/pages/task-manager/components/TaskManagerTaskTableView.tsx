@@ -1,13 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Popconfirm, Progress, Tooltip } from 'antd';
+import {
+  AppstoreOutlined,
+  CalendarOutlined,
+  CheckCircleOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  FlagOutlined,
+} from '@ant-design/icons';
 import dayjs from 'dayjs';
 import type { AppSettings, Task } from '../../../types';
 import { getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
-import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
-import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../../assets/figma-greenhouse/figmaAssetManifest';
 import TaskManagerEmptyState from './TaskManagerEmptyState';
 import {
   formatTaskDateTime,
@@ -26,6 +32,7 @@ type TaskManagerTaskTableViewProps = {
   onView: (task: Task) => void;
   onTaskUpdate: (task: Task) => void | Promise<void>;
   onDelete: (task: Task) => void | Promise<void>;
+  onAddTask: () => void;
 };
 
 type SortState = {
@@ -41,9 +48,6 @@ type ColumnResizeState = {
   startWidth: number;
 };
 
-const taskManagerAssets = figmaGreenhouseAssets.taskManager;
-const taskManagerGroups = figmaGreenhouseAssetGroups.taskManager;
-
 const clampColumnWidth = (
   width: number,
   column: (typeof TASK_MANAGER_TABLE_COLUMNS)[number],
@@ -53,12 +57,6 @@ const buildDefaultColumnWidths = (): ColumnWidthState => Object.fromEntries(
   TASK_MANAGER_TABLE_COLUMNS.map((column) => [column.key, column.defaultWidth]),
 ) as ColumnWidthState;
 
-const actionIconForDelete = (task: Task) => (
-  task.dateMode === 'recurring'
-    ? taskManagerGroups.taskActions.recurringDelete
-    : taskManagerGroups.taskActions.delete
-);
-
 const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   tasks,
   settings,
@@ -66,10 +64,13 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   onView,
   onTaskUpdate,
   onDelete,
+  onAddTask,
 }) => {
   const tableScrollbar = useTransientScrollbar();
   const [sort, setSort] = useState<SortState>({ key: 'time', direction: 'ascend' });
   const headerViewportRef = useRef<HTMLDivElement | null>(null);
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const [frameWidth, setFrameWidth] = useState(0);
   const resizeStateRef = useRef<ColumnResizeState | null>(null);
   const [resizingKey, setResizingKey] = useState<TaskManagerTableColumnKey | null>(null);
   const [columnWidths, setColumnWidths] = useState<ColumnWidthState>(() => buildDefaultColumnWidths());
@@ -77,14 +78,46 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
     () => sortTaskManagerTableTasks(tasks, sort.key, sort.direction),
     [sort.direction, sort.key, tasks],
   );
-  const tableColumnTemplate = useMemo(
-    () => TASK_MANAGER_TABLE_COLUMNS.map((column) => `${columnWidths[column.key]}px`).join(' '),
-    [columnWidths],
-  );
   const tableMinWidth = useMemo(
-    () => TASK_MANAGER_TABLE_COLUMNS.reduce((total, column) => total + columnWidths[column.key], 64),
+    () => TASK_MANAGER_TABLE_COLUMNS.reduce((total, column) => total + columnWidths[column.key], 48),
     [columnWidths],
   );
+
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame) return undefined;
+
+    const measure = () => setFrameWidth(frame.clientWidth);
+    measure();
+
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, []);
+
+  // 窗口较窄时（1220 / 1180 内容区约 960 / 920），表格默认列宽合计会超过
+  // 实际卡片宽度，导致最后一列被场景裁切。按可用宽度等比压缩列宽，
+  // 让表头和表体一起收进卡片；宽窗仍使用用户当前列宽。
+  const fittedTable = useMemo(() => {
+    const horizontalPadding = 48;
+    const naturalWidth = tableMinWidth;
+    const available = frameWidth > 0 ? frameWidth : naturalWidth;
+    const scale = available < naturalWidth
+      ? Math.max(0.55, (available - horizontalPadding) / Math.max(1, naturalWidth - horizontalPadding))
+      : 1;
+    const widths = TASK_MANAGER_TABLE_COLUMNS.map((column) => (
+      Math.max(44, Math.round(columnWidths[column.key] * scale))
+    ));
+    return {
+      template: widths.map((width) => `${width}px`).join(' '),
+      minWidth: widths.reduce((total, width) => total + width, horizontalPadding),
+    };
+  }, [columnWidths, frameWidth, tableMinWidth]);
 
   useEffect(() => {
     const handlePointerMove = (event: PointerEvent) => {
@@ -198,7 +231,6 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   };
 
   const renderStatus = (task: Task) => {
-    const statusAsset = taskManagerGroups.taskMetaIcons.status;
     const projectStatus = isProjectTask(task) ? getProjectStatus(task) : null;
     const statusColor = projectStatus
       ? PROJECT_STATUS_META[projectStatus].color
@@ -208,20 +240,14 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
       : getTaskStatusLabel(task);
 
     return (
-      <span className="task-manager-table-row__pill task-manager-table-row__pill--status" style={{ '--pill-color': statusColor || '#548d3d' } as React.CSSProperties}>
-        <img src={taskManagerAssets[statusAsset]} data-asset-name={statusAsset} alt="" aria-hidden="true" draggable={false} />
+      <span className="task-manager-table-row__pill task-manager-table-row__pill--status" style={{ '--pill-color': statusColor || 'var(--lm-paper-accent)' } as React.CSSProperties}>
+        <i className="task-manager-table-row__status-dot" aria-hidden="true" />
         {statusLabel}
       </span>
     );
   };
 
   const renderActions = (task: Task) => {
-    const completeAsset = task.dateMode === 'recurring'
-      ? taskManagerGroups.taskActions.recurringComplete
-      : taskManagerGroups.taskActions.complete;
-    const editAsset = taskManagerGroups.taskActions.edit;
-    const deleteAsset = actionIconForDelete(task);
-
     return (
       <div className="task-manager-table-row__actions" onClick={(event) => event.stopPropagation()}>
         {task.dateMode !== 'recurring' ? (
@@ -234,13 +260,13 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
                 void onTaskUpdate({ ...task, status: nextStatus });
               }}
             >
-              <img src={taskManagerAssets[completeAsset]} data-asset-name={completeAsset} alt="" aria-hidden="true" draggable={false} />
+              <CheckCircleOutlined aria-hidden="true" />
             </Button>
           </Tooltip>
         ) : null}
         <Tooltip title="编辑">
           <Button type="text" aria-label="编辑" onClick={() => onEdit(task)}>
-            <img src={taskManagerAssets[editAsset]} data-asset-name={editAsset} alt="" aria-hidden="true" draggable={false} />
+            <EditOutlined aria-hidden="true" />
           </Button>
         </Tooltip>
         <Popconfirm
@@ -253,11 +279,11 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
           okText="删除"
           cancelText="取消"
           okButtonProps={{ danger: true }}
-          classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
+          classNames={{ root: 'task-manager-paper-popconfirm' }}
         >
           <Tooltip title="删除">
             <Button type="text" aria-label="删除" danger>
-              <img src={taskManagerAssets[deleteAsset]} data-asset-name={deleteAsset} alt="" aria-hidden="true" draggable={false} />
+              <DeleteOutlined aria-hidden="true" />
             </Button>
           </Tooltip>
         </Popconfirm>
@@ -270,11 +296,15 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
       className="task-manager-table-view"
       data-testid="task-manager-table-view"
       style={{
-        '--task-table-columns': tableColumnTemplate,
-        '--task-table-min-width': `${tableMinWidth}px`,
+        '--task-table-columns': fittedTable.template,
+        '--task-table-min-width': `${fittedTable.minWidth}px`,
       } as React.CSSProperties}
     >
-      <div className="task-manager-table-view__frame" data-testid="task-manager-list-card">
+      <div
+        ref={frameRef}
+        className="task-manager-table-view__frame"
+        data-testid="task-manager-list-card"
+      >
         <div
           ref={headerViewportRef}
           className="task-manager-table-header-viewport"
@@ -283,7 +313,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
           <div
             className="task-manager-table-header"
             data-testid="task-manager-table-header"
-            data-column-template={tableColumnTemplate}
+            data-column-template={fittedTable.template}
           >
             {TASK_MANAGER_TABLE_COLUMNS.map((column) => (
               <div
@@ -319,36 +349,28 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
             <div className="task-manager-table-body">
               {sortedTasks.map((task) => {
                 const dateTime = formatTaskDateTime(task, settings);
-                const sceneAsset = taskManagerGroups.taskMetaIcons.scene;
-                const quadrantAsset = taskManagerGroups.taskMetaIcons.quadrant;
-                const dateAsset = taskManagerGroups.taskMetaIcons.date;
-                const taskAsset = taskManagerGroups.taskMetaIcons.taskIcon;
-                const sceneColor = task.scene ? TASK_SCENES[task.scene]?.color : '#3c9fa0';
-                const quadrantColor = task.quadrant ? TASK_QUADRANTS[task.quadrant]?.color : '#3383f6';
+                const sceneColor = task.scene ? TASK_SCENES[task.scene]?.color : 'var(--lm-paper-accent)';
+                const quadrantColor = task.quadrant ? TASK_QUADRANTS[task.quadrant]?.color : 'var(--lm-paper-accent)';
 
                 return (
                   <article
                     key={task.id}
                     className="task-manager-table-row"
                     data-testid="task-manager-table-row"
-                    data-column-template={tableColumnTemplate}
+                    data-column-template={fittedTable.template}
                     onClick={() => onView(task)}
                     title={task.title}
                   >
                     <div className="task-manager-table-row__task" data-column-key="task">
-                      <img
-                        src={taskManagerAssets[taskAsset]}
-                        data-asset-name={taskAsset}
-                        className="task-manager-table-row__plant"
-                        alt=""
+                      <span
+                        className="task-manager-table-row__color"
+                        style={{ backgroundColor: task.color || 'var(--lm-paper-accent)' }}
                         aria-hidden="true"
-                        draggable={false}
                       />
                       <div className="task-manager-table-row__copy">
                         <button
                           type="button"
                           className="task-manager-table-row__title"
-                          data-figma-color="#206236"
                           onClick={(event) => {
                             event.stopPropagation();
                             onView(task);
@@ -363,7 +385,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
                     </div>
                     <div className="task-manager-table-row__cell" data-column-key="time">
                       <span className="task-manager-table-row__pill">
-                        <img src={taskManagerAssets[dateAsset]} data-asset-name={dateAsset} alt="" aria-hidden="true" draggable={false} />
+                        <CalendarOutlined className="task-manager-table-row__meta-icon" aria-hidden="true" />
                         <span>
                           {dateTime.date}
                           {dateTime.time ? <em>{dateTime.time}</em> : null}
@@ -373,13 +395,13 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
                     <div data-column-key="progress">{renderProgress(task)}</div>
                     <div className="task-manager-table-row__cell" data-column-key="scene">
                       <span className="task-manager-table-row__pill" style={{ '--pill-color': sceneColor || '#3c9fa0' } as React.CSSProperties}>
-                        <img src={taskManagerAssets[sceneAsset]} data-asset-name={sceneAsset} alt="" aria-hidden="true" draggable={false} />
+                        <AppstoreOutlined className="task-manager-table-row__meta-icon" aria-hidden="true" />
                         {getTaskSceneLabel(task)}
                       </span>
                     </div>
                     <div className="task-manager-table-row__cell" data-column-key="quadrant">
                       <span className="task-manager-table-row__pill" style={{ '--pill-color': quadrantColor || '#3383f6' } as React.CSSProperties}>
-                        <img src={taskManagerAssets[quadrantAsset]} data-asset-name={quadrantAsset} alt="" aria-hidden="true" draggable={false} />
+                        <FlagOutlined className="task-manager-table-row__meta-icon" aria-hidden="true" />
                         {getTaskQuadrantLabel(task)}
                       </span>
                     </div>
@@ -394,6 +416,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
               view="table"
               density="compact"
               className="task-manager-table-view__empty"
+              onAddTask={onAddTask}
             />
           )}
           </div>

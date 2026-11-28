@@ -1,58 +1,56 @@
-/* AI 助手工作台设计令牌（exact-design-replication 情景 A 第 1 步产出）。
-   数值真源：.design/.figma/87_534/index.module.scss（共有区域裁定以 87_534 为准），
-   87_2 仅补候选表单区。冲突裁定见 docs/plans/2026-10-11-ai-assistant-design-replication-plan.md 第 2.2 节。
-   作用域仅 .aiwb-root（AI 助手页），不影响全局主题。 */
+/* AI 助手工作台设计令牌（阶段 5B-Integration 纸面适配）。
+   数值真源：src/styles/paper.css 的 --lm-paper-*；本文件只做别名，不复制颜色值。
+   作用域仅 .aiwb-root（AI 助手页），不影响其他页面的温室实现。 */
 
 .aiwb-root {
-  /* 色 */
-  --awb-bg: #eef4eb;
-  --awb-surface: #ffffff;
-  --awb-surface-soft: #fafdf8;
-  --awb-field: #f4f8f2;
-  --awb-card-soft: #fafcf9;
-  --awb-primary: #5b9745;
-  --awb-primary-deep: #467b36;
-  --awb-primary-strong: #305a22;
-  --awb-text: #2f3e30;
-  --awb-text-body: #3a4e36;
-  --awb-text-title: #1e293b;
-  --awb-text-label: #374937;
-  --awb-text-muted: #698267;
-  --awb-text-faint: #9db099;
-  --awb-border: #e5efe2;
-  --awb-border-strong: #deeade;
-  --awb-divider: #edf4ea;
-  --awb-rail-divider: #e8efe5;
-  --awb-danger: #d35050;
+  /* 色：暖白底、白卡、近黑文字，绿色仅做强调 */
+  --awb-bg: var(--lm-paper-bg);
+  --awb-surface: var(--lm-paper-surface);
+  --awb-surface-soft: var(--lm-paper-surface-subtle);
+  --awb-field: var(--lm-paper-surface-subtle);
+  --awb-card-soft: var(--lm-paper-surface-subtle);
+  --awb-primary: var(--lm-paper-accent);
+  --awb-primary-deep: var(--lm-paper-accent-hover);
+  --awb-primary-strong: var(--lm-paper-text);
+  --awb-text: var(--lm-paper-text);
+  --awb-text-body: var(--lm-paper-text-secondary);
+  --awb-text-title: var(--lm-paper-text);
+  --awb-text-label: var(--lm-paper-text-secondary);
+  --awb-text-muted: var(--lm-paper-text-secondary);
+  --awb-text-faint: var(--lm-paper-text-tertiary);
+  --awb-border: var(--lm-paper-line);
+  --awb-border-strong: var(--lm-paper-line-strong);
+  --awb-divider: var(--lm-paper-line);
+  --awb-rail-divider: var(--lm-paper-line);
+  --awb-danger: var(--lm-paper-danger);
 
-  /* 圆角 */
-  --awb-radius-workspace: 24px;
-  --awb-radius-card: 16px;
-  --awb-radius-panel: 12px;
-  --awb-radius-btn: 8px;
+  /* 圆角：工作台 16，卡片/面板 12，按钮 8，胶囊 999 */
+  --awb-radius-workspace: var(--lm-paper-radius-lg);
+  --awb-radius-card: var(--lm-paper-radius-md);
+  --awb-radius-panel: var(--lm-paper-radius-md);
+  --awb-radius-btn: var(--lm-paper-radius-sm);
   --awb-radius-pill: 9999px;
 
-  /* 阴影 */
-  --awb-shadow-1: 0 1px 2px 0 #0000000d;
-  /* 悬浮弹层（模型选择等向上弹出的菜单）用更高一层阴影 */
-  --awb-shadow-2: 0 8px 24px 0 #22301f1f, 0 2px 6px 0 #22301f14;
+  /* 阴影：静态卡片无阴影，浮层轻阴影 */
+  --awb-shadow-1: var(--lm-paper-shadow-card);
+  --awb-shadow-2: var(--lm-paper-shadow-float);
 
-  /* 字体（裁定 R4：系统栈回退，不引入外部字体文件） */
-  --awb-font: "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", SimHei, Arial, Helvetica, sans-serif;
+  /* 字体：纸面 UI 字体栈 */
+  --awb-font: var(--lm-paper-font);
 
-  /* 尺寸（2026-10-12 比例放大：正文列 / 页签轨 / 详情面板随主流智能体尺度加宽） */
+  /* 尺寸（保持新版 AI 工作台尺度，不随纸面适配改变） */
   --awb-rail-width: 64px;
   --awb-panel-width: 460px;
   --awb-column-max: 760px;
 
-  /* 滚动条（裁定 R7：Figma 未覆盖，取 Stitch ai_2 补充） */
-  --awb-scrollbar-thumb: #cdd9c7;
+  /* 滚动条：中性暖灰，不再用绿色 */
+  --awb-scrollbar-thumb: var(--lm-paper-line-strong);
   --awb-scrollbar-size: 6px;
 
-  /* 动效与聚焦（2026-10-12 主流智能体体验升级新增） */
+  /* 动效与聚焦 */
   --awb-motion-fast: 120ms;
   --awb-motion-enter: 200ms;
-  --awb-focus-ring: 0 0 0 3px #5b97451f;
+  --awb-focus-ring: 0 0 0 3px var(--lm-paper-accent-soft);
 
   scrollbar-width: thin;
   scrollbar-color: var(--awb-scrollbar-thumb) transparent;

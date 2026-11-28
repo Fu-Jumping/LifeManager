@@ -34,6 +34,7 @@ import {
 } from '../shared/ai/entrySourceUi';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
 import DailySummaryGardenScene from './daily-summary/DailySummaryGardenScene';
+import HomeDailySummaryPage from './home/HomeDailySummaryPage';
 import { buildDailySummaryGardenLayout } from './daily-summary/gardenLayout';
 import type { DailySummaryGardenCardKey } from './daily-summary/gardenLayout';
 import type {
@@ -57,6 +58,7 @@ const ProgressTaskInfoModal = lazy(() => import('../components/ProgressTaskInfoM
 const FocusRecordDetailModal = lazy(() => import('../components/FocusRecordDetailModal'));
 
 interface DailySummaryProps {
+    layout?: 'garden' | 'home';
     onNavigate?: (key: string) => void;
     onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
     restoreState?: AIAssistantDailySummarySourceState | null;
@@ -296,6 +298,7 @@ function isHabitDueOnDate(habit: Habit, date: string) {
 const dailySummaryAiEntryUi = getAIAssistantEntrySourceUi('daily-summary');
 
 const DailySummary: React.FC<DailySummaryProps> = ({
+  layout = 'garden',
   onNavigate,
   onOpenAIAssistant,
   restoreState,
@@ -430,6 +433,30 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
     return result;
   }, [emitJournalsUpdated]);
+
+  const flushJournalSave = React.useCallback(async () => {
+    if (journalsUpdateTimer.current) {
+      clearTimeout(journalsUpdateTimer.current);
+      journalsUpdateTimer.current = null;
+    }
+    const pending = pendingJournalSaveRef.current;
+    pendingJournalSaveRef.current = null;
+    if (!pending) return;
+    try {
+      await persistJournalEntry(pending);
+    } catch (error) {
+      console.error('Failed to flush journal save:', error);
+      message.error('保存失败，请重试');
+    }
+  }, [message, persistJournalEntry]);
+
+  const handleStartHabitFocus = React.useCallback((habit: Habit) => {
+    if (localStorage.getItem('focus_active') === '1') {
+      message.warning('请先结束当前专注');
+      return;
+    }
+    window.dispatchEvent(new CustomEvent('start-focus-habit', { detail: habit }));
+  }, [message]);
 
   const applyHabitRecords = React.useCallback((nextRecords: DBData['habitRecords']) => {
     setData((prev) => (prev ? { ...prev, habitRecords: nextRecords } : prev));
@@ -1973,7 +2000,14 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       data-testid="daily-summary-scroll-container"
       className={pageScrollbar.scrollbarClassName}
       onScroll={pageScrollbar.handleScroll}
-      style={{
+      style={layout === 'home' ? {
+        minHeight: '100%',
+        height: 'auto',
+        display: 'block',
+        overflow: 'visible',
+        padding: 0,
+        boxSizing: 'border-box',
+      } : {
         height: '100%',
         display: 'flex',
         flexDirection: 'column',
@@ -1983,18 +2017,56 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         boxSizing: 'border-box',
       }}
     >
-      <DailySummaryGardenScene
-        heroTitle={heroGreetingTitle}
-        heroSubtitle={heroGreetingSubtitle || undefined}
-        heroQuote={`“${quote}”`}
-        heroMeta={heroMetaNode}
-        heroControls={heroControlsNode}
-        columns={gardenLayout.columns}
-        cards={gardenCards}
-        decorVisibility={{
-          focus: todayFocusDisplayEntries.length === 0,
-        }}
-      />
+      {layout === 'home' ? (
+        <HomeDailySummaryPage
+          data={data}
+          currentDate={currentDate}
+          viewMode={viewMode}
+          pastDate={pastDate}
+          greetingTitle={heroGreetingTitle}
+          quote={quote}
+          sectionVisibility={sectionVisibility}
+          allowManualFocusEntry={allowManualFocusEntry}
+          onSelectToday={() => setViewMode('today')}
+          onSelectYesterday={() => setViewMode('yesterday')}
+          onSelectPast={(date) => {
+            setPastDate(date);
+            setViewMode('past');
+          }}
+          onNavigate={onNavigate}
+          onToggleTask={(taskId, completed) => {
+            void handleTaskCheck(taskId, completed);
+          }}
+          onOpenTask={(task) => setViewingTask(task)}
+          onAddTask={() => {
+            setEditingTask(null);
+            setIsTaskEditModalVisible(true);
+          }}
+          onSetHabitValue={(habit, value, recordId) => {
+            void persistHabitValue(habit, value, recordId);
+          }}
+          onStartHabitFocus={handleStartHabitFocus}
+          onOpenFocusRecord={() => setIsManualModalVisible(true)}
+          onExportJournal={handleExport}
+          onClearJournal={handleClearContent}
+          onOpenJournalTemplate={() => setIsTemplateModalVisible(true)}
+          onJournalChange={handleLifeLogChange}
+          onFlushJournalSave={flushJournalSave}
+        />
+      ) : (
+        <DailySummaryGardenScene
+          heroTitle={heroGreetingTitle}
+          heroSubtitle={heroGreetingSubtitle || undefined}
+          heroQuote={`“${quote}”`}
+          heroMeta={heroMetaNode}
+          heroControls={heroControlsNode}
+          columns={gardenLayout.columns}
+          cards={gardenCards}
+          decorVisibility={{
+            focus: todayFocusDisplayEntries.length === 0,
+          }}
+        />
+      )}
       
       <Suspense fallback={null}>
         {isManualModalVisible ? (

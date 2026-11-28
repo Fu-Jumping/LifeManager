@@ -1,0 +1,485 @@
+html,
+body {
+  background-color: var(--lm-paper-bg) !important;
+}
+
+body {
+  font-family: var(--lm-paper-font);
+  line-height: var(--lm-paper-line-height);
+}
+
+html body,
+html .ant-tooltip,
+html .ant-tooltip *,
+html .ant-popover,
+html .ant-popover *,
+html .ant-picker-dropdown,
+html .ant-picker-dropdown *,
+html .ant-dropdown,
+html .ant-dropdown *,
+html .ant-select-dropdown,
+html .ant-select-dropdown * {
+  font-family: var(--lm-paper-font) !important;
+}
+
+:root {
+  --lm-passive-bubble-bg: var(--lm-paper-surface);
+  --lm-passive-bubble-surface: var(--lm-paper-surface);
+  --lm-passive-bubble-text: var(--lm-paper-text);
+  --lm-passive-bubble-border: var(--lm-paper-line);
+  --lm-passive-bubble-radius: var(--lm-paper-radius-md);
+  --lm-passive-bubble-shadow: var(--lm-paper-shadow-float);
+  --lm-passive-tooltip-filter: drop-shadow(var(--lm-paper-shadow-float));
+  --lm-floating-panel-bg: var(--lm-paper-surface);
+  --lm-floating-panel-border: var(--lm-paper-line);
+  --lm-floating-panel-text: var(--lm-paper-text);
+  --lm-floating-panel-radius: var(--lm-paper-radius-md);
+  --lm-floating-panel-shadow: var(--lm-paper-shadow-float);
+  --lm-floating-panel-outline-shadow: inset 0 0 0 1px var(--lm-paper-line);
+  --lm-primary-action-bg: var(--lm-paper-accent);
+  --lm-primary-action-bg-hover: var(--lm-paper-accent-hover);
+  --lm-primary-action-border: var(--lm-paper-accent);
+  --lm-primary-action-border-hover: var(--lm-paper-accent-hover);
+  --lm-primary-action-text: var(--lm-paper-text-inverse);
+  --lm-primary-action-radius: var(--lm-paper-radius-sm);
+  --lm-primary-action-shadow: none;
+  --lm-primary-action-glow: none;
+  --lm-primary-action-glow-hover: none;
+  --lm-action-secondary-bg: var(--lm-paper-surface);
+  --lm-action-secondary-bg-hover: var(--lm-paper-surface-subtle);
+  --lm-action-secondary-border: var(--lm-paper-line-strong);
+  --lm-action-secondary-border-hover: var(--lm-paper-accent);
+  --lm-action-secondary-text: var(--lm-paper-text);
+  --lm-action-danger-bg: var(--lm-paper-danger-soft);
+  --lm-action-danger-bg-hover: var(--lm-paper-danger-soft);
+  --lm-action-danger-border: var(--lm-paper-danger);
+  --lm-action-danger-text: var(--lm-paper-danger);
+  --lm-action-icon-bg: var(--lm-paper-surface);
+  --lm-action-icon-bg-hover: var(--lm-paper-surface-subtle);
+  --lm-action-icon-border: var(--lm-paper-line);
+  --lm-action-icon-shadow: none;
+  --greenhouse-modal-text: var(--lm-paper-text);
+  --greenhouse-modal-muted: var(--lm-paper-text-secondary);
+  --greenhouse-modal-glass: var(--lm-paper-surface);
+  --greenhouse-modal-line: var(--lm-paper-line);
+  --greenhouse-modal-panel: var(--lm-paper-surface-subtle);
+  --greenhouse-modal-field: var(--lm-paper-surface);
+  --greenhouse-modal-field-border: var(--lm-paper-line-strong);
+  --greenhouse-modal-field-highlight: transparent;
+  --greenhouse-modal-danger: var(--lm-paper-danger);
+  --greenhouse-modal-danger-bg: var(--lm-paper-danger-soft);
+  --greenhouse-modal-danger-border: var(--lm-paper-danger);
+  --greenhouse-modal-shadow: var(--lm-paper-shadow-float);
+  --greenhouse-modal-condensation-mist: none;
+  --greenhouse-modal-condensation-streaks: none;
+  --greenhouse-modal-condensation-droplets: none;
+  --greenhouse-modal-mist-opacity: 0;
+}
+
+.greenhouse-modal__shell input,
+.greenhouse-modal__shell textarea,
+.greenhouse-modal__shell select {
+  font-family: var(--lm-paper-font) !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal__shell,
+.greenhouse-modal-compat.ant-modal .ant-modal-content,
+.greenhouse-modal-drawer .ant-drawer-content,
+.ant-modal .ant-modal-content,
+.ant-drawer .ant-drawer-content {
+  color: var(--lm-paper-text) !important;
+  border: 1px solid var(--lm-paper-line) !important;
+  border-radius: var(--lm-paper-radius-lg) !important;
+  background: var(--lm-paper-surface) !important;
+  box-shadow: var(--lm-paper-shadow-float) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal__shell::before,
+.greenhouse-modal-root .greenhouse-modal__shell::after,
+.greenhouse-modal-root .greenhouse-modal__header::after,
+.greenhouse-modal-root .greenhouse-modal__body::after,
+.greenhouse-modal-root .greenhouse-modal__footer::after,
+.greenhouse-modal-root .task-edit-greenhouse-form__section::before,
+.greenhouse-modal-root .task-date-config-greenhouse__section::before,
+.greenhouse-modal-root .task-edit-greenhouse-form__section:focus-within::after {
+  content: none !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal__texture,
+.greenhouse-modal-root .greenhouse-modal__mist-layer,
+.greenhouse-modal-root .greenhouse-modal__specular-layer,
+.greenhouse-modal-root .greenhouse-modal__condensation-layer,
+.greenhouse-modal-root .greenhouse-modal__ripple-surface,
+.greenhouse-modal-root .greenhouse-modal__ripple,
+.greenhouse-modal-root .greenhouse-modal__vine {
+  display: none !important;
+  animation: none !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal__header,
+.greenhouse-modal-root .greenhouse-modal__body,
+.greenhouse-modal-root .greenhouse-modal__footer,
+.greenhouse-modal-compat.ant-modal .ant-modal-header,
+.greenhouse-modal-compat.ant-modal .ant-modal-body,
+.greenhouse-modal-compat.ant-modal .ant-modal-footer,
+.greenhouse-modal-drawer .ant-drawer-header,
+.greenhouse-modal-drawer .ant-drawer-body {
+  color: var(--lm-paper-text) !important;
+  border-color: var(--lm-paper-line) !important;
+  background: var(--lm-paper-surface) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal__title,
+.greenhouse-modal-root .greenhouse-modal__subtitle,
+.greenhouse-modal-compat.ant-modal .ant-modal-title,
+.greenhouse-modal-drawer .ant-drawer-title,
+.greenhouse-modal-root .task-edit-greenhouse-form .ant-form-item-label > label,
+.greenhouse-modal-root .task-date-config-greenhouse .ant-form-item-label > label {
+  color: var(--lm-paper-text) !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal__subtitle {
+  color: var(--lm-paper-text-secondary) !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal__title {
+  font-weight: 700;
+}
+
+.greenhouse-modal-root .greenhouse-modal__header-action.ant-btn,
+.greenhouse-modal-root .greenhouse-modal__footer .ant-btn-default,
+.greenhouse-modal-compat.ant-modal .ant-modal-close,
+.greenhouse-modal-compat.ant-modal .ant-modal-footer .ant-btn-default,
+.greenhouse-modal-drawer .ant-btn-default,
+.greenhouse-modal-root .greenhouse-modal__shell .ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-greenhouse-form__delete),
+.greenhouse-modal-root .greenhouse-modal__shell .ant-radio-button-wrapper {
+  color: var(--lm-paper-text) !important;
+  border-color: var(--lm-paper-line-strong) !important;
+  border-radius: var(--lm-paper-radius-sm);
+  background: var(--lm-paper-surface) !important;
+  box-shadow: none !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal__header-action.ant-btn:hover,
+.greenhouse-modal-root .greenhouse-modal__header-action.ant-btn:focus-visible,
+.greenhouse-modal-root .greenhouse-modal__footer .ant-btn-default:hover,
+.greenhouse-modal-root .greenhouse-modal__footer .ant-btn-default:focus-visible,
+.greenhouse-modal-compat.ant-modal .ant-modal-close:hover,
+.greenhouse-modal-compat.ant-modal .ant-modal-close:focus-visible,
+.greenhouse-modal-compat.ant-modal .ant-modal-footer .ant-btn-default:hover,
+.greenhouse-modal-drawer .ant-btn-default:hover,
+.greenhouse-modal-root .greenhouse-modal__shell .ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-greenhouse-form__delete):hover,
+.greenhouse-modal-root .greenhouse-modal__shell .ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-greenhouse-form__delete):focus-visible,
+.greenhouse-modal-root .greenhouse-modal__shell .ant-radio-button-wrapper:hover {
+  color: var(--lm-paper-accent) !important;
+  border-color: var(--lm-paper-accent) !important;
+  background: var(--lm-paper-accent-soft) !important;
+  box-shadow: none !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal__footer .ant-btn-primary,
+.greenhouse-modal-compat.ant-modal .ant-modal-footer .ant-btn-primary,
+.greenhouse-modal-drawer .ant-btn-primary,
+.greenhouse-modal-root .greenhouse-modal__shell .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled),
+.greenhouse-modal-root .greenhouse-modal__shell .greenhouse-segmented-control__thumb {
+  color: var(--lm-paper-text-inverse) !important;
+  border-color: var(--lm-paper-accent) !important;
+  border-radius: var(--lm-paper-radius-sm);
+  background: var(--lm-paper-accent) !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal__header-action--danger.ant-btn,
+.greenhouse-modal-root .greenhouse-modal__footer .ant-btn-dangerous,
+.greenhouse-modal-root .greenhouse-modal__footer .task-edit-greenhouse-form__delete.ant-btn {
+  color: var(--lm-paper-danger) !important;
+  border-color: var(--lm-paper-danger) !important;
+  background: var(--lm-paper-danger-soft) !important;
+  box-shadow: none !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal__shell .ant-input,
+.greenhouse-modal-root .greenhouse-modal__shell .ant-input-affix-wrapper,
+.greenhouse-modal-root .greenhouse-modal__shell .ant-input-password,
+.greenhouse-modal-root .greenhouse-modal__shell .ant-input-group-addon,
+.greenhouse-modal-root .greenhouse-modal__shell textarea.ant-input,
+.greenhouse-modal-root .greenhouse-modal__shell .ant-picker,
+.greenhouse-modal-root .greenhouse-modal__shell .ant-input-number,
+.greenhouse-modal-root .greenhouse-modal__shell .ant-select:not(.ant-select-customize-input),
+.greenhouse-modal-root .greenhouse-modal__shell .ant-select-selector,
+.greenhouse-modal-root .greenhouse-modal__shell .markdown-editor-container,
+.greenhouse-modal-root .progress-task-inline-editor-greenhouse .ant-input-number {
+  border-color: var(--lm-paper-line-strong) !important;
+  border-radius: var(--lm-paper-radius-sm);
+  background: var(--lm-paper-surface) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal__shell .ant-input:focus,
+.greenhouse-modal-root .greenhouse-modal__shell .ant-input:focus-within,
+.greenhouse-modal-root .greenhouse-modal__shell .ant-picker-focused,
+.greenhouse-modal-root .greenhouse-modal__shell .ant-input-number-focused,
+.greenhouse-modal-root .greenhouse-modal__shell .ant-select-focused:not(.ant-select-customize-input),
+.greenhouse-modal-root .greenhouse-modal__shell .ant-select-focused .ant-select-selector,
+.greenhouse-modal-root .greenhouse-modal__shell .markdown-editor-container:focus-within {
+  border-color: var(--lm-paper-accent) !important;
+  background: var(--lm-paper-surface) !important;
+  box-shadow: 0 0 0 2px var(--lm-paper-accent-soft) !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal__shell .ant-input::placeholder,
+.greenhouse-modal-root .greenhouse-modal__shell .ant-picker-input > input::placeholder,
+.greenhouse-modal-root .greenhouse-modal__shell .ant-input-number-input::placeholder {
+  color: var(--lm-paper-text-tertiary) !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal__shell .ant-select .ant-tag {
+  color: var(--lm-paper-text) !important;
+  border-color: var(--lm-paper-line) !important;
+  background: var(--lm-paper-fill) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal__shell .ant-select-allow-clear .ant-select-clear {
+  background: var(--lm-paper-surface);
+}
+
+.greenhouse-modal-root .task-edit-greenhouse-form__section,
+.greenhouse-modal-root .task-date-config-greenhouse__section {
+  border-color: var(--lm-paper-line) !important;
+  border-radius: var(--lm-paper-radius-md);
+  background: var(--lm-paper-surface-subtle) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.greenhouse-modal-root .task-edit-greenhouse-form__section:focus-within,
+.greenhouse-modal-root .task-date-config-greenhouse__section:focus-within {
+  border-color: var(--lm-paper-line-strong) !important;
+  box-shadow: none !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal__shell .greenhouse-segmented-control {
+  border-color: var(--lm-paper-line) !important;
+  background: var(--lm-paper-fill) !important;
+  box-shadow: none !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal__shell .greenhouse-segmented-control__button {
+  color: var(--lm-paper-text-secondary) !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal__shell .greenhouse-segmented-control__button.is-active {
+  color: var(--lm-paper-text-inverse) !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal-icon-tile,
+.greenhouse-modal-root .greenhouse-modal-icon-tile.is-selected {
+  border-color: var(--lm-paper-line) !important;
+  background: var(--lm-paper-surface) !important;
+  box-shadow: none !important;
+}
+
+.greenhouse-modal-root .greenhouse-modal-icon-tile.is-selected {
+  border-color: var(--lm-paper-accent) !important;
+}
+
+.greenhouse-modal-compat-root .ant-modal-mask,
+.greenhouse-modal-drawer .ant-drawer-mask,
+.ant-modal-mask,
+.ant-drawer-mask,
+.ant-image-mask {
+  background: rgba(43, 37, 30, 0.24) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html .greenhouse-modal-floating-panel.ant-select-dropdown,
+html .greenhouse-modal-floating-panel.ant-picker-dropdown .ant-picker-panel-container,
+html .greenhouse-modal-floating-panel.ant-dropdown,
+html .greenhouse-modal-floating-panel.ant-dropdown .ant-dropdown-menu,
+html .greenhouse-modal-floating-panel.ant-popover .ant-popover-container,
+html .ant-select-dropdown,
+html .ant-picker-dropdown .ant-picker-panel-container,
+html .ant-dropdown,
+html .ant-dropdown .ant-dropdown-menu,
+html .ant-popover .ant-popover-container,
+html .ant-popconfirm .ant-popover-container {
+  color: var(--lm-paper-text) !important;
+  overflow: hidden;
+  border: 1px solid var(--lm-paper-line) !important;
+  border-radius: var(--lm-paper-radius-md) !important;
+  background: var(--lm-paper-surface) !important;
+  box-shadow: var(--lm-paper-shadow-float) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.greenhouse-modal-floating-panel .ant-select-dropdown,
+.greenhouse-modal-floating-panel .ant-select-item-empty,
+.greenhouse-modal-floating-panel .ant-picker-panel,
+.greenhouse-modal-floating-panel .ant-picker-header,
+.greenhouse-modal-floating-panel .ant-picker-footer,
+.greenhouse-modal-floating-panel .ant-picker-content,
+.greenhouse-modal-floating-panel .ant-picker-time-panel,
+.greenhouse-modal-floating-panel .ant-picker-time-panel-column,
+.greenhouse-modal-floating-panel .ant-dropdown-menu {
+  color: var(--lm-paper-text) !important;
+  background: transparent !important;
+}
+
+.greenhouse-modal-floating-panel .ant-select-item-option-active,
+.greenhouse-modal-floating-panel .ant-select-item-option-selected,
+.ant-select-item-option-active,
+.ant-select-item-option-selected,
+.ant-dropdown-menu-item-active,
+.ant-dropdown-menu-item-selected {
+  background: var(--lm-paper-accent-soft) !important;
+}
+
+html .greenhouse-modal-floating-panel.ant-tooltip,
+html .ant-tooltip {
+  filter: drop-shadow(var(--lm-paper-shadow-float)) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html .greenhouse-modal-floating-panel.ant-tooltip .ant-tooltip-container,
+html .greenhouse-modal-floating-panel.ant-tooltip .ant-tooltip-inner,
+html .ant-tooltip .ant-tooltip-container,
+html .ant-tooltip .ant-tooltip-inner {
+  color: var(--lm-paper-text) !important;
+  border-color: var(--lm-paper-line) !important;
+  background: var(--lm-paper-surface) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html .ant-tooltip {
+  pointer-events: none;
+}
+
+html .ant-tooltip .ant-tooltip-container,
+html .ant-tooltip .ant-tooltip-inner {
+  border-radius: var(--lm-paper-radius-sm) !important;
+  box-shadow: none !important;
+}
+
+html .ant-tooltip::after {
+  background: var(--lm-paper-surface);
+}
+
+.ant-popover:not(.ant-popconfirm),
+.ant-popconfirm {
+  --ant-popover-arrow-background-color: var(--lm-paper-surface) !important;
+  --antd-arrow-background-color: var(--lm-paper-surface) !important;
+}
+
+.greenhouse-modal-floating-panel input,
+.greenhouse-modal-floating-panel .ant-picker-input > input,
+.greenhouse-modal-floating-panel .ant-select-selection-search-input,
+.greenhouse-modal-floating-panel .ant-input {
+  color: var(--lm-paper-text) !important;
+  background: transparent !important;
+}
+
+body:has(.task-manager-page-root) .ant-message-notice-content:has(> .ant-message-error) {
+  border: 1px solid var(--lm-paper-danger) !important;
+  background: var(--lm-paper-danger-soft) !important;
+  box-shadow: var(--lm-paper-shadow-float) !important;
+}
+
+body:has(.task-manager-page-root) .ant-message-error,
+body:has(.task-manager-page-root) .ant-message-error .anticon {
+  color: var(--lm-paper-danger) !important;
+}
+
+.progress-task-inline-editor-paper {
+  display: grid;
+  min-width: 220px;
+  gap: 10px;
+  color: var(--lm-paper-text);
+  font-family: var(--lm-paper-font);
+}
+
+.progress-task-inline-editor-paper--count {
+  min-width: 238px;
+}
+
+.progress-task-inline-editor-paper__modes {
+  width: 100%;
+  min-width: 220px;
+}
+
+.progress-task-inline-editor-paper__row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.progress-task-inline-editor-paper__actions {
+  min-width: 76px;
+}
+
+.progress-task-inline-editor-paper .ant-segmented {
+  padding: 3px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: var(--lm-paper-radius-sm);
+  background: var(--lm-paper-fill);
+}
+
+.progress-task-inline-editor-paper .ant-segmented-item {
+  border-radius: calc(var(--lm-paper-radius-sm) - 2px);
+  color: var(--lm-paper-text-secondary);
+  font-size: 12px;
+}
+
+.progress-task-inline-editor-paper .ant-segmented-item-selected {
+  color: var(--lm-paper-text-inverse);
+  background: var(--lm-paper-accent);
+  box-shadow: none;
+}
+
+.progress-task-inline-editor-paper .ant-input-number {
+  border-color: var(--lm-paper-line-strong);
+  border-radius: var(--lm-paper-radius-sm);
+  background: var(--lm-paper-surface);
+  box-shadow: none;
+}
+
+.progress-task-inline-editor-paper .ant-input-number-focused {
+  border-color: var(--lm-paper-accent);
+  box-shadow: 0 0 0 2px var(--lm-paper-accent-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ant-modal,
+  .ant-modal *,
+  .ant-drawer,
+  .ant-drawer *,
+  .ant-popover,
+  .ant-popover *,
+  .ant-select-dropdown,
+  .ant-select-dropdown *,
+  .ant-picker-dropdown,
+  .ant-picker-dropdown *,
+  .ant-dropdown,
+  .ant-dropdown *,
+  .ant-tooltip,
+  .ant-tooltip * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

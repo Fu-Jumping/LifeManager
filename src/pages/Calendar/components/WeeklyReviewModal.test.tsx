@@ -5,6 +5,12 @@ import dayjs from 'dayjs';
 import { App as AntdApp } from 'antd';
 import WeeklyReviewModal from './WeeklyReviewModal';
 
+const nodeFs = (
+  process as unknown as {
+    getBuiltinModule: (moduleName: 'fs') => { readFileSync: (path: string, encoding: 'utf8') => string };
+  }
+).getBuiltinModule('fs');
+
 describe('WeeklyReviewModal packaged editor regression', () => {
   const originalQueryCommandState = (document as any).queryCommandState;
 
@@ -84,6 +90,26 @@ describe('WeeklyReviewModal packaged editor regression', () => {
 
     expect(dialog.querySelector('.ant-modal-title')).toBeInTheDocument();
     expect(dialog.querySelector('.ant-btn-primary')).toBeInTheDocument();
+    const fixedFooter = dialog.querySelector('.ant-modal-footer') as HTMLElement | null;
+    expect(fixedFooter).not.toBeNull();
+    expect(within(fixedFooter!).getByRole('button', { name: /保存/ })).toBeInTheDocument();
+    expect(within(fixedFooter!).getByTestId('weekly-review-export-button')).toBeInTheDocument();
+    dialog.querySelectorAll<HTMLElement>('[style*="overflow-y: auto"]').forEach((scrollArea) => {
+      expect(scrollArea).not.toContainElement(fixedFooter);
+    });
+    expect(dialog.closest('.calendar-paper-confirm-root')).not.toBeNull();
+    expect(dialog.closest('.ant-modal')).toHaveClass('calendar-paper-review-modal');
+    expect(dialog.querySelector('.calendar-paper-review-layout')).toHaveClass('calendar-paper-review-layout');
+    expect(dialog.querySelector('[style*="80vh"]')).toBeNull();
+    const css = nodeFs.readFileSync('src/pages/Calendar/calendar-paper.css', 'utf8');
+    expect(css).toContain('.calendar-paper-review-modal .ant-modal-container');
+    expect(css).toMatch(/\.calendar-paper-review-modal \.ant-modal-container\s*\{[^}]*max-height:\s*calc\(100vh - 32px\);/s);
+    expect(css).toContain('.calendar-paper-review-modal .ant-modal-body');
+    expect(css).toMatch(/\.calendar-paper-review-modal \.ant-modal-body\s*\{[^}]*display:\s*flex;/s);
+    expect(css).toContain('.calendar-paper-review-layout');
+    expect(css).toMatch(/\.calendar-paper-review-layout\s*\{[^}]*min-height:\s*0;/s);
+    expect(css).toMatch(/\.calendar-paper-review-layout\s*\{[^}]*overflow:\s*hidden;/s);
+    expect(dialog.querySelector('.greenhouse-modal__texture')).toBeNull();
     window.removeEventListener('error', onWindowError);
   });
 });

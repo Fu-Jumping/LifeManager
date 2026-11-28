@@ -4,7 +4,7 @@ import { SearchOutlined } from '@ant-design/icons';
 import { DIET_ICON_CATEGORIES } from '../../../data/dietIcons';
 import { ICON_MAP } from '../../../utils/icons';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
-import { GreenhouseModal } from '../../../components/greenhouse-modal';
+import { PaperModal } from '../../../components/paper';
 
 interface DietIconPickerProps {
   visible: boolean;
@@ -123,7 +123,8 @@ const DietIconPicker: React.FC<DietIconPickerProps> = ({ visible, onClose, value
   );
 
   return (
-    <GreenhouseModal
+    <PaperModal
+      className="diet-icon-picker-paper-modal"
       title="配置你的餐盘 (可多选)"
       open={visible}
       subtitle="最多选择 5 个图标"
@@ -133,7 +134,7 @@ const DietIconPicker: React.FC<DietIconPickerProps> = ({ visible, onClose, value
       width={800}
       fixedFooter
       closeLabel="关闭餐盘图标选择"
-      dataTestId="diet-icon-picker-greenhouse-modal"
+      dataTestId="diet-icon-picker-paper-modal"
       stackLevel={2}
       footer={[
         <Button key="cancel" onClick={onClose}>取消</Button>,
@@ -142,8 +143,8 @@ const DietIconPicker: React.FC<DietIconPickerProps> = ({ visible, onClose, value
         </Button>
       ]}
     >
-      <div className="greenhouse-modal-form-stack diet-icon-picker-greenhouse">
-        <section className="greenhouse-modal-section-card">
+      <div className="paper-modal-form-stack diet-icon-picker-paper">
+        <section className="paper-modal-section-card">
           <Input
             prefix={<SearchOutlined />}
             placeholder="搜索图标（支持中英文）..."
@@ -189,7 +190,7 @@ const DietIconPicker: React.FC<DietIconPickerProps> = ({ visible, onClose, value
         />
       )}
       </div>
-    </GreenhouseModal>
+    </PaperModal>
   );
 };
 

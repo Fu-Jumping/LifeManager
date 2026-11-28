@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { DatePicker, Tooltip } from 'antd';
-import { LeftOutlined, RightOutlined } from '@ant-design/icons';
+import { DownloadOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import {
   Bar,
@@ -18,10 +18,8 @@ import {
 } from 'recharts';
 
 import type { DBData } from '../../types';
-import GreenhouseSegmentedControl from '../../components/GreenhouseSegmentedControl';
-import { greenhouseModalFloatingPanelClassNames } from '../../components/greenhouse-modal';
-import type { StatisticsExportTemplate, StatisticsRangeType } from '../Statistics/exportLogic';
-import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../assets/figma-greenhouse/figmaAssetManifest';
+import type { StatisticsExportTemplate, StatisticsRangeType } from './exportLogic';
+import { PaperButton, PaperPage } from '../../components/paper';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import { buildStatisticsViewModel } from './statisticsMetrics';
 import type { StatisticsViewModel, DistributionPoint, TrendPoint } from './statisticsMetrics';
@@ -49,11 +47,93 @@ type StatisticsSceneProps = {
   startOfWeek: 0 | 1;
 };
 
-const statisticsAssets = figmaGreenhouseAssets.statistics;
-const statisticsGroups = figmaGreenhouseAssetGroups.statistics;
-const chartColors = ['#4e8748', '#7ca35d', '#d9a84e', '#6f9fb4', '#b56f8d', '#9a8d4f'];
+// 纸面图表的中性色；强调色始终来自 --lm-paper-accent，不随主题复制第二套色板。
+const PAPER_ACCENT_FALLBACK = '#2A8851';
+const NEUTRAL_CHART_COLORS = ['#8A8F85', '#B4B9B0', '#D4D8D1', '#9DA395', '#C6CBC3', '#E0E3DE'];
+const AXIS_LABEL_COLOR = '#6F736C';
+const GRID_LINE_COLOR = '#E3E1DC';
 
-const getAssetUrl = (fileName: keyof typeof statisticsAssets) => statisticsAssets[fileName];
+const readPaperAccent = (): string => {
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return PAPER_ACCENT_FALLBACK;
+  }
+  const value = window.getComputedStyle(document.documentElement)
+    .getPropertyValue('--lm-paper-accent')
+    .trim();
+  return value || PAPER_ACCENT_FALLBACK;
+};
+
+// 主题通过 documentElement 的 data-theme 切换；属性变化时重读一次 token。
+const usePaperAccent = (): string => {
+  const [accent, setAccent] = useState(readPaperAccent);
+
+  useEffect(() => {
+    const sync = () => setAccent(readPaperAccent());
+    const observer = typeof MutationObserver === 'undefined'
+      ? null
+      : new MutationObserver(sync);
+    observer?.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'style'],
+    });
+    window.addEventListener('resize', sync);
+    sync();
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', sync);
+    };
+  }, []);
+
+  return accent;
+};
+
+type PaperSegmentOption<T extends string> = {
+  value: T;
+  label: React.ReactNode;
+  ariaLabel: string;
+};
+
+function PaperSegmentedControl<T extends string>({
+  options,
+  value,
+  onChange,
+  ariaLabel,
+  className = '',
+  testId,
+}: {
+  options: PaperSegmentOption<T>[];
+  value: T;
+  onChange: (value: T) => void;
+  ariaLabel: string;
+  className?: string;
+  testId?: string;
+}) {
+  return (
+    <div
+      className={`statistics-segmented ${className}`.trim()}
+      role="tablist"
+      aria-label={ariaLabel}
+      data-testid={testId}
+    >
+      {options.map((option) => {
+        const selected = option.value === value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            aria-label={option.ariaLabel}
+            className={`statistics-segmented__button${selected ? ' is-active' : ''}`}
+            onClick={() => onChange(option.value)}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 const StatisticsScrollArea: React.FC<{
   children: React.ReactNode;
@@ -77,14 +157,12 @@ const StatisticsMetricCard: React.FC<{
   label: string;
   value: string;
   unit?: string;
-  icon: keyof typeof statisticsGroups.metricIcons;
-  tone?: string;
-}> = ({ label, value, unit, icon, tone = 'green' }) => (
-  <article className={`statistics-metric-card statistics-metric-card--${tone}`}>
+  metricId: string;
+}> = ({ label, value, unit, metricId }) => (
+  <article className="statistics-metric-card" data-metric-id={metricId}>
     <div className="statistics-metric-card__inner">
       <p>{label}</p>
       <div className="statistics-metric-card__value">
-        <img src={getAssetUrl(statisticsGroups.metricIcons[icon])} alt="" />
         <strong>{value}</strong>
         {unit ? <span>{unit}</span> : null}
       </div>
@@ -104,14 +182,11 @@ const StatisticsChartCard: React.FC<{
   >
     <div className="statistics-chart-card__inner">
       <div className="statistics-chart-card__title">
-        <img src={getAssetUrl(statisticsGroups.chartDecorations.titlePlant)} alt="" />
         <strong>{title}</strong>
         {unit ? <span>{unit}</span> : null}
       </div>
       <div className="statistics-chart-card__plot">{children}</div>
     </div>
-    <img className="statistics-chart-card__decor statistics-chart-card__decor--vine" src={getAssetUrl(statisticsGroups.chartDecorations.leftVine)} alt="" />
-    <img className="statistics-chart-card__decor statistics-chart-card__decor--leaf" src={getAssetUrl(statisticsGroups.chartDecorations.sideLeaf)} alt="" />
   </article>
 );
 
@@ -119,11 +194,17 @@ const EmptyChartState: React.FC<{ text: string }> = ({ text }) => (
   <div className="statistics-empty-state">{text}</div>
 );
 
-const TrendBarChart: React.FC<{ data: TrendPoint[]; name: string; unit?: string; color?: string; emptyText?: string }> = ({
+const TrendBarChart: React.FC<{
+  data: TrendPoint[];
+  name: string;
+  unit?: string;
+  color?: string;
+  emptyText?: string;
+}> = ({
   data,
   name,
   unit,
-  color = '#4e8748',
+  color = PAPER_ACCENT_FALLBACK,
   emptyText = '暂无趋势数据',
 }) => {
   const hasData = data.some((item) => item.value > 0);
@@ -132,21 +213,27 @@ const TrendBarChart: React.FC<{ data: TrendPoint[]; name: string; unit?: string;
   return (
     <ResponsiveContainer width="100%" height="100%">
       <BarChart data={data} margin={{ top: 10, right: 18, bottom: 0, left: -10 }}>
-        <CartesianGrid vertical={false} stroke="#dfe4cf" strokeDasharray="4 6" />
-        <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: '#206236', fontSize: 12 }} />
-        <YAxis tickLine={false} axisLine={false} tick={{ fill: '#78916d', fontSize: 12 }} />
+        <CartesianGrid vertical={false} stroke={GRID_LINE_COLOR} strokeDasharray="4 6" />
+        <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: AXIS_LABEL_COLOR, fontSize: 12 }} />
+        <YAxis tickLine={false} axisLine={false} tick={{ fill: AXIS_LABEL_COLOR, fontSize: 12 }} />
         <RechartsTooltip formatter={(value) => [`${value}${unit ?? ''}`, name]} />
-        <Bar dataKey="value" name={name} fill={color} radius={[8, 8, 3, 3]} barSize={28} isAnimationActive={false} />
+        <Bar dataKey="value" name={name} fill={color} radius={[6, 6, 2, 2]} barSize={28} isAnimationActive={false} />
       </BarChart>
     </ResponsiveContainer>
   );
 };
 
-const TrendLineChart: React.FC<{ data: TrendPoint[]; name: string; unit?: string; color?: string; emptyText?: string }> = ({
+const TrendLineChart: React.FC<{
+  data: TrendPoint[];
+  name: string;
+  unit?: string;
+  color?: string;
+  emptyText?: string;
+}> = ({
   data,
   name,
   unit,
-  color = '#4e8748',
+  color = PAPER_ACCENT_FALLBACK,
   emptyText = '暂无趋势数据',
 }) => {
   const hasData = data.some((item) => item.value > 0);
@@ -155,9 +242,9 @@ const TrendLineChart: React.FC<{ data: TrendPoint[]; name: string; unit?: string
   return (
     <ResponsiveContainer width="100%" height="100%">
       <LineChart data={data} margin={{ top: 12, right: 18, bottom: 0, left: -8 }}>
-        <CartesianGrid vertical={false} stroke="#dfe4cf" strokeDasharray="4 6" />
-        <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: '#206236', fontSize: 12 }} />
-        <YAxis tickLine={false} axisLine={false} tick={{ fill: '#78916d', fontSize: 12 }} />
+        <CartesianGrid vertical={false} stroke={GRID_LINE_COLOR} strokeDasharray="4 6" />
+        <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: AXIS_LABEL_COLOR, fontSize: 12 }} />
+        <YAxis tickLine={false} axisLine={false} tick={{ fill: AXIS_LABEL_COLOR, fontSize: 12 }} />
         <RechartsTooltip formatter={(value) => [`${value}${unit ?? ''}`, name]} />
         <Line dataKey="value" name={name} stroke={color} strokeWidth={3} dot={{ r: 4, fill: color }} isAnimationActive={false} />
       </LineChart>
@@ -165,8 +252,14 @@ const TrendLineChart: React.FC<{ data: TrendPoint[]; name: string; unit?: string
   );
 };
 
-const DistributionPie: React.FC<{ data: DistributionPoint[]; unit?: string }> = ({ data, unit = '' }) => {
+const DistributionPie: React.FC<{
+  data: DistributionPoint[];
+  unit?: string;
+  accent: string;
+}> = ({ data, unit = '', accent }) => {
   if (!data.length) return <EmptyChartState text="暂无分布数据" />;
+
+  const colors = [accent, ...NEUTRAL_CHART_COLORS];
 
   return (
     <div className="statistics-pie-layout">
@@ -174,7 +267,7 @@ const DistributionPie: React.FC<{ data: DistributionPoint[]; unit?: string }> = 
         <PieChart>
           <Pie data={data} dataKey="value" nameKey="name" innerRadius="54%" outerRadius="78%" paddingAngle={2} isAnimationActive={false}>
             {data.map((entry, index) => (
-              <Cell key={entry.name} fill={chartColors[index % chartColors.length]} />
+              <Cell key={entry.name} fill={colors[index % colors.length]} />
             ))}
           </Pie>
           <RechartsTooltip formatter={(value) => [`${value}${unit}`, '数量']} />
@@ -183,7 +276,7 @@ const DistributionPie: React.FC<{ data: DistributionPoint[]; unit?: string }> = 
       <StatisticsScrollArea className="statistics-pie-legend" testId="statistics-legend-scroll">
         {data.map((item, index) => (
           <span key={item.name}>
-            <i style={{ background: chartColors[index % chartColors.length] }} />
+            <i style={{ background: colors[index % colors.length] }} />
             <b>{item.name}</b>
             <em>{item.value}{unit}</em>
           </span>
@@ -208,103 +301,76 @@ const Heatmap: React.FC<{ model: StatisticsViewModel }> = ({ model }) => (
   </StatisticsScrollArea>
 );
 
-const OverviewScreen: React.FC<{ model: StatisticsViewModel }> = ({ model }) => (
+const OverviewScreen: React.FC<{ model: StatisticsViewModel; accent: string }> = ({ model, accent }) => (
   <div className="statistics-screen-grid statistics-screen-grid--overview">
-    <div
-      className="statistics-summary-band"
-      data-summary-floor-asset={statisticsGroups.background.workspaceFloor}
-    >
-      <div className="statistics-summary-band__rail" />
+    <div className="statistics-summary-band">
       <div className="statistics-summary-band__cards">
         {model.overviewMetrics.slice(0, 4).map((metric) => (
-          <StatisticsMetricCard key={metric.id} {...metric} icon={metric.icon as keyof typeof statisticsGroups.metricIcons} />
+          <StatisticsMetricCard key={metric.id} metricId={metric.id} label={metric.label} value={metric.value} unit={metric.unit} />
         ))}
       </div>
-      <img className="statistics-summary-band__plant statistics-summary-band__plant--left" src={getAssetUrl(statisticsGroups.summaryDecorations[0])} alt="" />
-      <img className="statistics-summary-band__plant statistics-summary-band__plant--mid-a" src={getAssetUrl(statisticsGroups.summaryDecorations[1])} alt="" />
-      <img className="statistics-summary-band__plant statistics-summary-band__plant--mid-b" src={getAssetUrl(statisticsGroups.summaryDecorations[2])} alt="" />
-      <img className="statistics-summary-band__plant statistics-summary-band__plant--right" src={getAssetUrl(statisticsGroups.summaryDecorations[5])} alt="" />
-      <img className="statistics-summary-band__floor" src={getAssetUrl(statisticsGroups.background.workspaceFloor)} alt="" aria-hidden="true" />
     </div>
     <StatisticsChartCard title="专注趋势" unit="分钟">
-      <TrendBarChart data={model.focusTrend} name="专注" unit="分钟" emptyText="暂无专注记录" />
+      <TrendBarChart data={model.focusTrend} name="专注" unit="分钟" color={accent} emptyText="暂无专注记录" />
     </StatisticsChartCard>
     <StatisticsChartCard title="习惯趋势" unit="%">
-      <TrendLineChart data={model.habitTrend} name="习惯完成率" unit="%" color="#6b9c50" emptyText="暂无习惯打卡" />
+      <TrendLineChart data={model.habitTrend} name="习惯完成率" unit="%" color={accent} emptyText="暂无习惯打卡" />
     </StatisticsChartCard>
     <div className="statistics-overview-side">
       {model.overviewMetrics.slice(4, 6).map((metric) => (
-        <StatisticsMetricCard key={metric.id} {...metric} icon={metric.icon as keyof typeof statisticsGroups.metricIcons} />
+        <StatisticsMetricCard key={metric.id} metricId={metric.id} label={metric.label} value={metric.value} unit={metric.unit} />
       ))}
       <StatisticsChartCard title="睡眠趋势" unit="小时" className="statistics-chart-card--compact-trend">
-        <TrendLineChart data={model.sleepTrend} name="睡眠时长" unit="小时" color="#6f9fb4" emptyText="暂无睡眠记录" />
+        <TrendLineChart data={model.sleepTrend} name="睡眠时长" unit="小时" color={NEUTRAL_CHART_COLORS[0]} emptyText="暂无睡眠记录" />
       </StatisticsChartCard>
     </div>
   </div>
 );
 
-const FocusSummaryScreen: React.FC<{ model: StatisticsViewModel }> = ({ model }) => (
+const FocusSummaryScreen: React.FC<{ model: StatisticsViewModel; accent: string }> = ({ model, accent }) => (
   <div className="statistics-screen-grid statistics-screen-grid--focus">
-    <div
-      className="statistics-summary-band"
-      data-summary-floor-asset={statisticsGroups.background.workspaceFloor}
-    >
-      <div className="statistics-summary-band__rail" />
-      <div className="statistics-summary-band__cards">
+    <div className="statistics-summary-band">
+      <div className="statistics-summary-band__cards statistics-summary-band__cards--four">
         {model.focusMetrics.map((metric) => (
-          <StatisticsMetricCard key={metric.id} {...metric} icon={metric.icon as keyof typeof statisticsGroups.metricIcons} />
+          <StatisticsMetricCard key={metric.id} metricId={metric.id} label={metric.label} value={metric.value} unit={metric.unit} />
         ))}
       </div>
-      <img className="statistics-summary-band__plant statistics-summary-band__plant--left" src={getAssetUrl(statisticsGroups.summaryDecorations[0])} alt="" />
-      <img className="statistics-summary-band__plant statistics-summary-band__plant--mid-a" src={getAssetUrl(statisticsGroups.summaryDecorations[1])} alt="" />
-      <img className="statistics-summary-band__plant statistics-summary-band__plant--mid-b" src={getAssetUrl(statisticsGroups.summaryDecorations[3])} alt="" />
-      <img className="statistics-summary-band__plant statistics-summary-band__plant--right" src={getAssetUrl(statisticsGroups.summaryDecorations[5])} alt="" />
-      <img className="statistics-summary-band__floor" src={getAssetUrl(statisticsGroups.background.workspaceFloor)} alt="" aria-hidden="true" />
     </div>
     <StatisticsChartCard title="专注时长趋势" unit="（分钟）">
-      <TrendBarChart data={model.focusTrend} name="专注时长" unit="分钟" emptyText="暂无专注记录" />
+      <TrendBarChart data={model.focusTrend} name="专注时长" unit="分钟" color={accent} emptyText="暂无专注记录" />
     </StatisticsChartCard>
     <StatisticsChartCard title="习惯打卡完成率趋势" unit="（%）">
-      <TrendLineChart data={model.habitTrend} name="完成率" unit="%" color="#4e8748" emptyText="暂无习惯打卡" />
+      <TrendLineChart data={model.habitTrend} name="完成率" unit="%" color={accent} emptyText="暂无习惯打卡" />
     </StatisticsChartCard>
   </div>
 );
 
-const FocusDetailScreen: React.FC<{ model: StatisticsViewModel }> = ({ model }) => (
+const FocusDetailScreen: React.FC<{ model: StatisticsViewModel; accent: string }> = ({ model, accent }) => (
   <div className="statistics-screen-grid statistics-screen-grid--two">
     <StatisticsChartCard title="专注内容分布" className="statistics-chart-card--large">
-      <DistributionPie data={model.focusDistribution} unit="分钟" />
+      <DistributionPie data={model.focusDistribution} unit="分钟" accent={accent} />
     </StatisticsChartCard>
     <StatisticsChartCard title="任务完成情况">
-      <DistributionPie data={model.taskDistribution} />
+      <DistributionPie data={model.taskDistribution} accent={accent} />
     </StatisticsChartCard>
     <StatisticsChartCard title="习惯打卡趋势" unit="（%）">
-      <TrendLineChart data={model.habitTrend} name="完成率" unit="%" emptyText="暂无习惯打卡" />
+      <TrendLineChart data={model.habitTrend} name="完成率" unit="%" color={accent} emptyText="暂无习惯打卡" />
     </StatisticsChartCard>
   </div>
 );
 
-const ProgressSummaryScreen: React.FC<{ model: StatisticsViewModel }> = ({ model }) => (
+const ProgressSummaryScreen: React.FC<{ model: StatisticsViewModel; accent: string }> = ({ model, accent }) => (
   <div className="statistics-screen-grid statistics-screen-grid--progress">
     <section className="statistics-progress-kpis">
       <div className="statistics-section-title">
-        <img src={getAssetUrl(statisticsGroups.progressDecorations.sectionPlant)} alt="" />
         <h2>进度追踪</h2>
       </div>
       {model.progressMetrics.map((metric) => (
         <article className={`statistics-progress-kpi statistics-progress-kpi--${metric.tone}`} key={metric.id}>
           <div>
-            <img src={getAssetUrl(statisticsGroups.metricIcons[metric.icon as keyof typeof statisticsGroups.metricIcons])} alt="" />
             <span>{metric.title}</span>
             <strong>{metric.value}</strong>
           </div>
-          <img src={getAssetUrl(
-            metric.tone === 'green'
-              ? statisticsGroups.progressDecorations.countPlant
-              : metric.tone === 'blue'
-                ? statisticsGroups.progressDecorations.durationPlant
-                : statisticsGroups.progressDecorations.dayPlant,
-          )} alt="" />
         </article>
       ))}
     </section>
@@ -314,7 +380,7 @@ const ProgressSummaryScreen: React.FC<{ model: StatisticsViewModel }> = ({ model
   </div>
 );
 
-const ProgressDetailScreen: React.FC<{ model: StatisticsViewModel }> = ({ model }) => (
+const ProgressDetailScreen: React.FC<{ model: StatisticsViewModel; accent: string }> = ({ model, accent }) => (
   <div className="statistics-screen-grid statistics-screen-grid--two">
     <article className="statistics-detail-card">
       <h3>项目明细</h3>
@@ -326,7 +392,7 @@ const ProgressDetailScreen: React.FC<{ model: StatisticsViewModel }> = ({ model 
               <span>{project.kindLabel} · {project.statusLabel}</span>
             </div>
             <em>{project.progressText}</em>
-            <i><b style={{ width: `${Math.min(100, project.percent)}%`, background: project.color || undefined }} /></i>
+            <i><b style={{ width: `${Math.min(100, project.percent)}%`, background: project.color || accent }} /></i>
           </div>
         )) : <EmptyChartState text="暂无项目数据" />}
       </StatisticsScrollArea>
@@ -346,33 +412,33 @@ const ProgressDetailScreen: React.FC<{ model: StatisticsViewModel }> = ({ model 
   </div>
 );
 
-const SleepSummaryScreen: React.FC<{ model: StatisticsViewModel }> = ({ model }) => (
+const SleepSummaryScreen: React.FC<{ model: StatisticsViewModel; accent: string }> = ({ model, accent }) => (
   <div className="statistics-screen-grid statistics-screen-grid--sleep">
     <div className="statistics-metric-column">
       {model.sleepMetrics.map((metric) => (
-        <StatisticsMetricCard key={metric.id} {...metric} icon={metric.icon as keyof typeof statisticsGroups.metricIcons} />
+        <StatisticsMetricCard key={metric.id} metricId={metric.id} label={metric.label} value={metric.value} unit={metric.unit} />
       ))}
     </div>
     <StatisticsChartCard title="睡眠趋势与质量" className="statistics-chart-card--large">
       <ResponsiveContainer width="100%" height="100%">
         <LineChart data={model.sleepTrend} margin={{ top: 12, right: 18, bottom: 0, left: -8 }}>
-          <CartesianGrid vertical={false} stroke="#dfe4cf" strokeDasharray="4 6" />
-          <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: '#206236', fontSize: 12 }} />
-          <YAxis yAxisId="left" tickLine={false} axisLine={false} tick={{ fill: '#78916d', fontSize: 12 }} />
-          <YAxis yAxisId="right" orientation="right" domain={[0, 5]} tickLine={false} axisLine={false} tick={{ fill: '#78916d', fontSize: 12 }} />
+          <CartesianGrid vertical={false} stroke={GRID_LINE_COLOR} strokeDasharray="4 6" />
+          <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: AXIS_LABEL_COLOR, fontSize: 12 }} />
+          <YAxis yAxisId="left" tickLine={false} axisLine={false} tick={{ fill: AXIS_LABEL_COLOR, fontSize: 12 }} />
+          <YAxis yAxisId="right" orientation="right" domain={[0, 5]} tickLine={false} axisLine={false} tick={{ fill: AXIS_LABEL_COLOR, fontSize: 12 }} />
           <RechartsTooltip />
-          <Line yAxisId="left" dataKey="value" name="时长(h)" stroke="#6f9fb4" strokeWidth={3} dot={{ r: 4 }} isAnimationActive={false} />
-          <Line yAxisId="right" dataKey="quality" name="质量" stroke="#d9a84e" strokeWidth={3} dot={{ r: 4 }} isAnimationActive={false} />
+          <Line yAxisId="left" dataKey="value" name="时长(h)" stroke={accent} strokeWidth={3} dot={{ r: 4 }} isAnimationActive={false} />
+          <Line yAxisId="right" dataKey="quality" name="质量" stroke={NEUTRAL_CHART_COLORS[0]} strokeWidth={3} dot={{ r: 4 }} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
     </StatisticsChartCard>
   </div>
 );
 
-const SleepDetailScreen: React.FC<{ model: StatisticsViewModel }> = ({ model }) => (
+const SleepDetailScreen: React.FC<{ model: StatisticsViewModel; accent: string }> = ({ model, accent }) => (
   <div className="statistics-screen-grid statistics-screen-grid--two">
     <StatisticsChartCard title="睡眠质量走势">
-      <TrendLineChart data={model.sleepTrend.map((item) => ({ ...item, value: item.quality }))} name="质量" color="#d9a84e" emptyText="暂无睡眠记录" />
+      <TrendLineChart data={model.sleepTrend.map((item) => ({ ...item, value: item.quality }))} name="质量" color={accent} emptyText="暂无睡眠记录" />
     </StatisticsChartCard>
     <article className="statistics-detail-card">
       <h3>影响因素</h3>
@@ -389,54 +455,47 @@ const SleepDetailScreen: React.FC<{ model: StatisticsViewModel }> = ({ model }) 
   </div>
 );
 
-const DietSummaryScreen: React.FC<{ model: StatisticsViewModel }> = ({ model }) => (
+const DietSummaryScreen: React.FC<{ model: StatisticsViewModel; accent: string }> = ({ model, accent }) => (
   <div className="statistics-screen-grid statistics-screen-grid--diet">
-    <div
-      className="statistics-summary-band statistics-summary-band--compact"
-      data-summary-floor-asset={statisticsGroups.background.workspaceFloor}
-    >
-      <div className="statistics-summary-band__rail" />
-      <div className="statistics-summary-band__cards">
+    <div className="statistics-summary-band statistics-summary-band--compact">
+      <div className="statistics-summary-band__cards statistics-summary-band__cards--four">
         {model.dietMetrics.map((metric) => (
-          <StatisticsMetricCard key={metric.id} {...metric} icon={metric.icon as keyof typeof statisticsGroups.metricIcons} />
+          <StatisticsMetricCard key={metric.id} metricId={metric.id} label={metric.label} value={metric.value} unit={metric.unit} />
         ))}
       </div>
-      <img className="statistics-summary-band__plant statistics-summary-band__plant--left" src={getAssetUrl(statisticsGroups.summaryDecorations[0])} alt="" />
-      <img className="statistics-summary-band__plant statistics-summary-band__plant--right" src={getAssetUrl(statisticsGroups.summaryDecorations[5])} alt="" />
-      <img className="statistics-summary-band__floor" src={getAssetUrl(statisticsGroups.background.workspaceFloor)} alt="" aria-hidden="true" />
     </div>
     <StatisticsChartCard title="饮水趋势" unit="ml" className="statistics-chart-card--large">
-      <TrendBarChart data={model.waterTrend} name="饮水量" unit="ml" color="#6f9fb4" emptyText="暂无饮水记录" />
+      <TrendBarChart data={model.waterTrend} name="饮水量" unit="ml" color={accent} emptyText="暂无饮水记录" />
     </StatisticsChartCard>
   </div>
 );
 
-const DietDetailScreen: React.FC<{ model: StatisticsViewModel }> = ({ model }) => (
+const DietDetailScreen: React.FC<{ model: StatisticsViewModel; accent: string }> = ({ model, accent }) => (
   <div className="statistics-screen-grid statistics-screen-grid--three">
     <StatisticsChartCard title="食材类型">
-      <DistributionPie data={model.ingredientDistribution} />
+      <DistributionPie data={model.ingredientDistribution} accent={accent} />
     </StatisticsChartCard>
     <StatisticsChartCard title="饮食来源">
-      <DistributionPie data={model.foodSourceDistribution} />
+      <DistributionPie data={model.foodSourceDistribution} accent={accent} />
     </StatisticsChartCard>
     <StatisticsChartCard title="用餐感受">
-      <DistributionPie data={model.feelingDistribution} />
+      <DistributionPie data={model.feelingDistribution} accent={accent} />
     </StatisticsChartCard>
   </div>
 );
 
-const renderScreen = (screenId: StatisticsScreenId, model: StatisticsViewModel) => {
+const renderScreen = (screenId: StatisticsScreenId, model: StatisticsViewModel, accent: string) => {
   switch (screenId) {
     case 'overview':
-      return <OverviewScreen model={model} />;
+      return <OverviewScreen model={model} accent={accent} />;
     case 'focus-summary':
-      return <FocusSummaryScreen model={model} />;
+      return <FocusSummaryScreen model={model} accent={accent} />;
     case 'focus-detail':
-      return <FocusDetailScreen model={model} />;
+      return <FocusDetailScreen model={model} accent={accent} />;
     case 'progress-summary':
-      return <ProgressSummaryScreen model={model} />;
+      return <ProgressSummaryScreen model={model} accent={accent} />;
     case 'progress-detail':
-      return <ProgressDetailScreen model={model} />;
+      return <ProgressDetailScreen model={model} accent={accent} />;
     case 'progress-heatmap':
       return (
         <StatisticsChartCard title="贡献热力图(最近半年)" className="statistics-chart-card--fullscreen-heatmap">
@@ -444,15 +503,15 @@ const renderScreen = (screenId: StatisticsScreenId, model: StatisticsViewModel) 
         </StatisticsChartCard>
       );
     case 'sleep-summary':
-      return <SleepSummaryScreen model={model} />;
+      return <SleepSummaryScreen model={model} accent={accent} />;
     case 'sleep-detail':
-      return <SleepDetailScreen model={model} />;
+      return <SleepDetailScreen model={model} accent={accent} />;
     case 'diet-summary':
-      return <DietSummaryScreen model={model} />;
+      return <DietSummaryScreen model={model} accent={accent} />;
     case 'diet-detail':
-      return <DietDetailScreen model={model} />;
+      return <DietDetailScreen model={model} accent={accent} />;
     default:
-      return <OverviewScreen model={model} />;
+      return <OverviewScreen model={model} accent={accent} />;
   }
 };
 
@@ -472,6 +531,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
 }) => {
   const [activeCategoryKey, setActiveCategoryKey] = useState<StatisticsCategoryKey>('all');
   const [pageIndex, setPageIndex] = useState(0);
+  const accent = usePaperAccent();
   const rangeTypes: Array<[StatisticsRangeType, string]> = [
     ['today', '今日'],
     ['week', '本周'],
@@ -479,7 +539,6 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
     ['custom', '自定义'],
   ];
   const activeCategory = getStatisticsCategory(activeCategoryKey);
-  const datePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
   const activeScreens = activeCategory.screens;
   const activeScreenId = activeScreens[Math.min(pageIndex, activeScreens.length - 1)] ?? 'overview';
   const rangeLabel = useMemo(() => formatStatisticsRangeLabel(rangeType, dateRange), [dateRange, rangeType]);
@@ -508,7 +567,6 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
         <DatePicker
           picker="week"
           value={dateRange[0]}
-          classNames={datePickerClassNames}
           format={(value) => (value ? `${value.format('YYYY')} 第 ${value.isoWeek()} 周` : '')}
           onChange={(value) => {
             if (!value) return;
@@ -527,7 +585,6 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
         <DatePicker
           picker="month"
           value={dateRange[0]}
-          classNames={datePickerClassNames}
           format="YYYY 年 MM 月"
           onChange={(value) => {
             if (value) onDateRangeChange([value.startOf('month'), value.endOf('month')]);
@@ -541,7 +598,6 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
       <RangePicker
         value={dateRange}
         format="YYYY-MM-DD"
-        classNames={datePickerClassNames}
         onChange={(value) => {
           if (value?.[0] && value[1]) onDateRangeChange([value[0].startOf('day'), value[1].endOf('day')]);
         }}
@@ -565,18 +621,19 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
   }, [goNext, goPrev]);
 
   return (
-    <div
+    <PaperPage
+      variant="workbench"
       className="statistics-figma-scene"
       data-testid="statistics-figma-scene"
-      data-background-source="app-shared-greenhouse"
-      data-background-asset="daily-summary-garden/garden-ground.png"
+      data-surface="paper"
+      data-category={activeCategoryKey}
     >
-      <section className="statistics-workspace" data-testid="statistics-workspace">
+      <div className="statistics-workspace" data-testid="statistics-workspace">
         <header className="statistics-topbar" data-testid="statistics-topbar">
           <div className="statistics-topbar__range">
-            <GreenhouseSegmentedControl
+            <PaperSegmentedControl
               className="statistics-range-tabs"
-              options={rangeTypes.map(([value, label]) => ({ value, label }))}
+              options={rangeTypes.map(([value, label]) => ({ value, label, ariaLabel: label }))}
               value={rangeType}
               onChange={(value) => onRangeTypeChange(value as StatisticsRangeType)}
               ariaLabel="统计区间"
@@ -589,37 +646,31 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
               {renderRangePicker()}
             </div>
           </div>
-          <GreenhouseSegmentedControl
+          <PaperSegmentedControl
             className="statistics-category-nav"
-            options={STATISTICS_CATEGORIES.map((category) => {
-              const iconAsset = statisticsGroups.categoryNav[category.iconKey];
-              return {
-                value: category.key,
-                label: (
-                  <Tooltip title={category.fullLabel}>
-                    <span>{category.shortLabel}</span>
-                  </Tooltip>
-                ),
-                icon: (
-                  <img src={getAssetUrl(iconAsset)} data-asset-name={iconAsset} alt="" />
-                ),
-                ariaLabel: category.fullLabel,
-              };
-            })}
+            options={STATISTICS_CATEGORIES.map((category) => ({
+              value: category.key,
+              label: (
+                <Tooltip title={category.fullLabel}>
+                  <span data-short-label={category.shortLabel}>{category.shortLabel}</span>
+                </Tooltip>
+              ),
+              ariaLabel: category.fullLabel,
+            }))}
             value={activeCategoryKey}
             onChange={switchCategory}
             ariaLabel="统计分类"
             testId="statistics-category-nav"
           />
-          <button
-            type="button"
+          <PaperButton
+            type="primary"
+            icon={<DownloadOutlined />}
             className="statistics-export-button"
             data-testid="statistics-export-button"
             onClick={onExport}
           >
-            <img src={getAssetUrl(statisticsGroups.topBar.exportIcon)} data-asset-name={statisticsGroups.topBar.exportIcon} alt="" aria-hidden="true" />
             导出统计图
-          </button>
+          </PaperButton>
         </header>
 
         <main
@@ -637,7 +688,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
           >
             {activeScreens.map((screenId) => (
               <section className="statistics-page-shell" data-testid="statistics-page-shell" data-screen-id={screenId} key={screenId}>
-                {renderScreen(screenId, model)}
+                {renderScreen(screenId, model, accent)}
               </section>
             ))}
           </div>
@@ -661,8 +712,8 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
             ))}
           </div>
         </footer>
-      </section>
-    </div>
+      </div>
+    </PaperPage>
   );
 };
 

@@ -32,7 +32,7 @@ const SidebarMenuDnd: React.FC<SidebarMenuDndProps> = ({
           <div
             {...provided.droppableProps}
             ref={provided.innerRef}
-            style={{ padding: '0 8px' }}
+            className="lm-sidebar-menu-list"
           >
             {items.map((item, index) => (
               <Draggable key={item.key} draggableId={item.key} index={index}>
@@ -58,6 +58,7 @@ const SidebarMenuDnd: React.FC<SidebarMenuDndProps> = ({
                         {...dragProvided.dragHandleProps}
                         onClick={() => onNavigate(item.key)}
                         className={`sidebar-item ${sidebarStateClass} ${currentKey === item.key ? 'active' : ''} ${snapshot.isDragging ? 'dragging' : ''}`}
+                        data-testid={`sidebar-nav-${item.key}`}
                         style={itemStyle}
                       >
                         <span

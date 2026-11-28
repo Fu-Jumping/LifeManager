@@ -1,6 +1,5 @@
 import React from 'react';
-import { ChevronLeft, ChevronRight, Maximize2, PictureInPicture2, Settings } from 'lucide-react';
-import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../assets/figma-greenhouse/figmaAssetManifest';
+import { ChevronLeft, ChevronRight, Image as ImageIcon, Maximize2, Music2, PictureInPicture2, Settings } from 'lucide-react';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import { getFocusBackgroundAssetName } from './focusBackgroundAssets';
 import type { FocusSettingsPanelKey, UseFocusTimerControllerResult, UseFocusTimerMediaResult } from './types';
@@ -23,9 +22,6 @@ export interface FocusMainCardProps {
   onFullscreen: () => void;
   onStartUnavailable?: () => void;
 }
-
-const focusAssets = figmaGreenhouseAssets.focus;
-const focusGroups = figmaGreenhouseAssetGroups.focus;
 
 export const FocusMainCard: React.FC<FocusMainCardProps> = ({
   controller,
@@ -88,7 +84,7 @@ export const FocusMainCard: React.FC<FocusMainCardProps> = ({
           title="背景音设置"
           onClick={(event) => onOpenAudioPanel(event.currentTarget)}
         >
-          <img src={focusAssets[focusGroups.timerScene.toolAudio]} alt="" />
+          <Music2 aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -99,7 +95,7 @@ export const FocusMainCard: React.FC<FocusMainCardProps> = ({
           title="背景图设置"
           onClick={(event) => onOpenBackgroundPanel(event.currentTarget)}
         >
-          <img src={focusAssets[focusGroups.timerScene.toolBackground]} alt="" />
+          <ImageIcon aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -149,7 +145,7 @@ export const FocusMainCard: React.FC<FocusMainCardProps> = ({
             <label
               className="focus-main-card__duration"
               data-testid="focus-custom-duration-control"
-              data-variant="greenhouse-minute-pill"
+              data-variant="paper-minute-pill"
             >
               <span className="focus-main-card__duration-label">分钟</span>
               <input
@@ -172,7 +168,6 @@ export const FocusMainCard: React.FC<FocusMainCardProps> = ({
             hasStarted={state.hasStarted}
             initialTimeSeconds={state.initialTimeSeconds}
             timeSeconds={state.timeSeconds}
-            assetName={focusGroups.timerScene.timerRing}
           />
           <div
             className="focus-main-card__time"

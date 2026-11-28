@@ -59,7 +59,11 @@ const ProjectCompanionProgressPanel: React.FC = () => {
   };
 
   if (loading) {
-    return <div className="project-companion-panel__loading">正在加载项目进度…</div>;
+    return (
+      <div className="project-companion-panel__loading" data-testid="project-companion-progress-loading" data-material="paper">
+        正在加载项目进度…
+      </div>
+    );
   }
 
   return (

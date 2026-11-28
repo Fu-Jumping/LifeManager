@@ -1,5 +1,5 @@
 import React from 'react';
-import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../assets/figma-greenhouse/figmaAssetManifest';
+import { Check, Lock, Sparkles } from 'lucide-react';
 import type { FocusAchievementView, FocusSelection } from './types';
 
 export interface FocusGrowthPanelProps {
@@ -7,9 +7,6 @@ export interface FocusGrowthPanelProps {
   achievements: FocusAchievementView[];
   selection: FocusSelection;
 }
-
-const focusAssets = figmaGreenhouseAssets.focus;
-const focusGroups = figmaGreenhouseAssetGroups.focus;
 
 export const FocusGrowthPanel: React.FC<FocusGrowthPanelProps> = ({
   completedFocusCount,
@@ -25,12 +22,7 @@ export const FocusGrowthPanel: React.FC<FocusGrowthPanelProps> = ({
           <div className="focus-growth-panel__eyebrow">当前内容</div>
           <div className="focus-growth-panel__selection">{selectionLabel}</div>
         </div>
-        <img
-          className="focus-growth-panel__plant"
-          src={focusAssets[focusGroups.growthPanel.plantPreview]}
-          alt=""
-          data-figma-asset-name={focusGroups.growthPanel.plantPreview}
-        />
+        <Sparkles className="focus-growth-panel__plant" aria-hidden="true" />
       </div>
 
       <div className="focus-growth-panel__block">
@@ -38,11 +30,7 @@ export const FocusGrowthPanel: React.FC<FocusGrowthPanelProps> = ({
         <p>累计完成 {completedFocusCount} 次专注</p>
       </div>
 
-      <div
-        className="focus-growth-panel__achievements"
-        style={{ backgroundImage: `url("${focusAssets[focusGroups.growthPanel.achievementBackdrop]}")` }}
-        data-figma-background-asset={focusGroups.growthPanel.achievementBackdrop}
-      >
+      <div className="focus-growth-panel__achievements">
         <h3>专注成就</h3>
         <div className="focus-growth-panel__achievement-list">
           {achievements.map((achievement) => (
@@ -50,11 +38,7 @@ export const FocusGrowthPanel: React.FC<FocusGrowthPanelProps> = ({
               key={achievement.key}
               className={`focus-growth-panel__achievement${achievement.unlocked ? ' is-unlocked' : ''}`}
             >
-              <img
-                src={focusAssets[achievement.assetName]}
-                alt={achievement.title}
-                data-figma-asset-name={achievement.assetName}
-              />
+              {achievement.unlocked ? <Check aria-hidden="true" /> : <Lock aria-hidden="true" />}
               <div>
                 <strong>{achievement.title}</strong>
                 <span>{achievement.progressText}</span>

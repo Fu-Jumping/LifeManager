@@ -19,8 +19,9 @@ vi.mock('./components/CourseEditModal', () => ({ default: () => null }));
 vi.mock('./components/CourseDetailModal', () => ({ default: () => null }));
 vi.mock('./components/SemesterConfigModal', () => ({ default: () => null }));
 vi.mock('./components/WeeklyReviewModal', () => ({ default: () => null }));
+vi.mock('./components/WeeklyReflectionLauncherModal', () => ({ default: () => null }));
 
-describe('CalendarPage Figma greenhouse scene', () => {
+describe('CalendarPage paper workbench', () => {
   beforeEach(() => {
     (window as any).electronAPI = {
       dbRead: vi.fn(async () => buildFigmaGreenhouseCalendarDb()),
@@ -28,61 +29,56 @@ describe('CalendarPage Figma greenhouse scene', () => {
     };
   });
 
-  it('renders the full-bleed Figma scene root and toolbar bitmap assets', async () => {
+  it('renders a paper workbench with every calendar entry and no greenhouse assets', async () => {
     render(
       <AntdApp>
         <CalendarPage restoreState={{ viewedDate: FIGMA_GREENHOUSE_DATE }} />
       </AntdApp>,
     );
 
-    const scene = await screen.findByTestId('calendar-figma-scene');
-    expect(scene).toHaveClass('calendar-figma-scene');
-    expect(scene).toHaveAttribute('data-shared-greenhouse-background', 'true');
-    expect(scene.getAttribute('style') || '').not.toContain('mpj7mav3-z76b2cl.png');
-    expect(scene.getAttribute('style') || '').not.toContain('garden-ground');
-    expect(scene.getAttribute('style') || '').not.toContain('.figma');
+    const scene = await screen.findByTestId('calendar-paper-scene');
+    const page = screen.getByTestId('calendar-paper-page');
+    const toolbar = screen.getByTestId('calendar-paper-toolbar');
 
-    expect(screen.queryByTestId('calendar-figma-toolbar-month-decor')).not.toBeInTheDocument();
-    expect(screen.getByTestId('calendar-figma-toolbar-plant')).toHaveAttribute(
-      'src',
-      expect.stringContaining('mpj7mav3-u8kj4o6.png'),
-    );
-    expect(screen.getByTestId('calendar-figma-toolbar-prev-icon')).toHaveAttribute(
-      'data-figma-asset-name',
-      'mpj7maup-inswlj4.png',
-    );
-    expect(screen.getByTestId('calendar-figma-toolbar-next-icon')).toHaveAttribute(
-      'data-figma-asset-name',
-      'mpj7maup-inswlj4.png',
-    );
-    expect(screen.getByTestId('calendar-figma-toolbar-prev-icon')).toHaveClass(
-      'calendar-figma-toolbar__nav-icon--prev',
-    );
-    expect(screen.getByTestId('calendar-figma-toolbar-prev-icon')).not.toHaveClass(
-      'calendar-figma-toolbar__nav-icon--next',
-    );
-    expect(screen.getByTestId('calendar-figma-toolbar-next-icon')).toHaveClass(
-      'calendar-figma-toolbar__nav-icon--next',
-    );
-    expect(screen.getByTestId('calendar-figma-toolbar-next-icon')).not.toHaveClass(
-      'calendar-figma-toolbar__nav-icon--prev',
-    );
-    expect(screen.queryByTestId('calendar-figma-toolbar-today-icon')).not.toBeInTheDocument();
-    const todayButton = screen.getByTestId('calendar-figma-toolbar-today-button');
-    expect(todayButton).toBe(screen.getByRole('button', { name: /今\s*天/ }));
-    expect(todayButton).toHaveClass('calendar-figma-toolbar__today-button');
-    expect(screen.getByTestId('calendar-ai-chat-entry')).toHaveClass('calendar-figma-action--ghost');
-    expect(screen.getByTestId('calendar-figma-toolbar-prev-icon')).toHaveAttribute(
-      'src',
-      expect.not.stringContaining('.figma'),
-    );
-
-    const actionIcons = screen.getAllByTestId(/^calendar-figma-action-icon-/);
-    expect(actionIcons).toHaveLength(4);
-    actionIcons.forEach((icon) => {
-      expect(icon).toHaveAttribute('src', expect.not.stringContaining('.figma'));
-    });
-
+    expect(scene).toHaveClass('calendar-paper-scene');
+    expect(scene).not.toHaveAttribute('data-shared-greenhouse-background');
+    expect(page).toHaveClass('paper-page', 'paper-page--workbench', 'calendar-paper-page');
+    expect(toolbar).toHaveAttribute('role', 'toolbar');
+    expect(toolbar).toHaveAttribute('aria-label', '日历工具栏');
+    expect(screen.getByTestId('calendar-paper-week-board')).toBeInTheDocument();
     expect(screen.getByTestId('calendar-week-view')).toBeInTheDocument();
+
+    expect(toolbar).toHaveTextContent('2026-05');
+    expect(toolbar).toHaveTextContent('第 9 周');
+    expect(toolbar).toHaveTextContent('2025-2026 第二学期');
+    expect(toolbar).toHaveTextContent('05-04 - 05-10');
+    expect(screen.getByRole('button', { name: '上一周' })).toHaveAttribute(
+      'data-testid',
+      'calendar-prev-week-button',
+    );
+    expect(screen.getByRole('button', { name: '今天' })).toHaveAttribute(
+      'data-testid',
+      'calendar-today-button',
+    );
+    expect(screen.getByRole('button', { name: '下一周' })).toHaveAttribute(
+      'data-testid',
+      'calendar-next-week-button',
+    );
+    expect(screen.getByRole('button', { name: 'AI 助手' })).toHaveAttribute(
+      'data-testid',
+      'calendar-ai-chat-entry',
+    );
+    expect(screen.getByRole('button', { name: '新建任务' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '课程管理' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '本周总结' })).toHaveAttribute(
+      'data-testid',
+      'calendar-open-weekly-review',
+    );
+    expect(screen.getByRole('button', { name: '学期设置' })).toBeInTheDocument();
+
+    expect(scene.querySelector('img')).toBeNull();
+    expect(scene.querySelector('[class*="calendar-figma-"]')).toBeNull();
+    expect(scene.querySelector('[src*="figma-greenhouse/calendar"]')).toBeNull();
+    expect(toolbar.querySelector('svg')).not.toBeNull();
   });
 });

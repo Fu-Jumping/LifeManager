@@ -23,7 +23,7 @@ const projectCompanionHabitIntermediateViewport = { width: 1407, height: 860 };
 
 const pageTargets = [
   { key: 'daily-summary', query: 'lmVisualPage=daily-summary', testId: 'daily-summary-garden' },
-  { key: 'calendar', query: 'lmVisualPage=calendar', testId: 'calendar-figma-scene' },
+  { key: 'calendar', query: 'lmVisualPage=calendar', testId: 'calendar-paper-scene', usesSharedGreenhouse: false },
   { key: 'task-manager', query: 'lmVisualPage=task-manager', testId: 'task-manager-figma-scene' },
   { key: 'project-companion-progress', query: 'lmVisualPage=project-companion-progress', testId: 'project-companion-progress-view' },
   { key: 'project-companion-habits', query: 'lmVisualPage=project-companion-habits', testId: 'habit-tracker-figma-scene' },
@@ -3945,6 +3945,36 @@ const assertProjectCompanionChecks = (checks, viewport, key) => {
   }
 };
 
+const collectCalendarPaperChecks = async (page) => page.evaluate(() => {
+  const scene = document.querySelector('[data-testid="calendar-paper-scene"]');
+  const pageRoot = document.querySelector('[data-testid="calendar-paper-page"]');
+  const toolbar = document.querySelector('[data-testid="calendar-paper-toolbar"]');
+  const board = document.querySelector('[data-testid="calendar-paper-week-board"]');
+  return {
+    scenePresent: Boolean(scene),
+    pagePresent: Boolean(pageRoot),
+    toolbarPresent: Boolean(toolbar),
+    weekBoardPresent: Boolean(board),
+    sceneBackground: scene ? getComputedStyle(scene).backgroundColor : null,
+    sharedBackgroundCount: document.querySelectorAll('[data-testid="lm-shared-greenhouse-background"]').length,
+    calendarImageCount: scene?.querySelectorAll('img').length ?? 0,
+    calendarFigmaClassCount: scene?.querySelectorAll('[class*="calendar-figma-"]').length ?? 0,
+  };
+});
+
+const assertCalendarPaperChecks = (checks, viewport) => {
+  const failures = [];
+  if (!checks.scenePresent || !checks.pagePresent || !checks.toolbarPresent || !checks.weekBoardPresent) {
+    failures.push('paper scene, page, toolbar and week board must be present');
+  }
+  if (checks.sceneBackground !== 'rgb(251, 249, 246)') failures.push('scene must use the warm-white paper background');
+  if (checks.sharedBackgroundCount !== 0) failures.push('Calendar must not inherit the shared greenhouse background');
+  if (checks.calendarImageCount !== 0 || checks.calendarFigmaClassCount !== 0) failures.push('Calendar must not contain Figma artwork');
+  if (failures.length > 0) {
+    throw new Error(`Calendar paper QA failed at ${viewport.width}x${viewport.height}: ${failures.join(', ')}`);
+  }
+};
+
 const captureViewport = async (page, target, viewport) => {
   await page.setViewportSize(viewport);
   await gotoPreview(page, target.query);
@@ -3959,6 +3989,12 @@ const captureViewport = async (page, target, viewport) => {
   const focusChecks = target.key.startsWith('focus') ? await collectFocusChecks(page) : null;
   if (focusChecks) {
     assertFocusChecks(focusChecks, viewport);
+  }
+  const calendarPaperChecks = target.key === 'calendar'
+    ? await collectCalendarPaperChecks(page)
+    : null;
+  if (calendarPaperChecks) {
+    assertCalendarPaperChecks(calendarPaperChecks, viewport);
   }
   const taskManagerChecks = target.key === 'task-manager'
     ? await collectTaskManagerChecks(page, await readTaskManagerScrollContracts())
@@ -4007,6 +4043,7 @@ const captureViewport = async (page, target, viewport) => {
     scrollHeight: await page.evaluate(() => document.documentElement.scrollHeight),
     screenshotPath,
     appShellChecks,
+    ...(calendarPaperChecks ? { calendarPaperChecks } : {}),
     ...(focusChecks ? { focusChecks } : {}),
     ...(taskManagerChecks ? { taskManagerChecks } : {}),
     ...(statisticsChecks ? { statisticsChecks } : {}),

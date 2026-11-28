@@ -7,7 +7,7 @@ import type {
   FocusFloatingLayoutPreset,
   FocusTimeSize,
 } from '../../types';
-import GreenhouseSegmentedControl from '../../components/GreenhouseSegmentedControl';
+import { PaperTabs } from '../../components/paper';
 import { greenhouseModalFloatingPanelClassNames } from '../../components/greenhouse-modal';
 import { FOCUS_FLOATING_SIZE_LIMITS } from '../../focus-floating/focusFloatingDisplaySettings';
 
@@ -203,7 +203,7 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
       width: 320,
       color: 'var(--color-text-main)',
       background: 'var(--color-bg-container)',
-      borderRadius: 20,
+      borderRadius: 12,
     }}
   >
     <div style={{ marginBottom: 16 }}>
@@ -216,13 +216,13 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
 
     <div style={{ marginBottom: 16 }}>
       <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>显示内容</div>
-      <GreenhouseSegmentedControl
-        options={[
+      <PaperTabs
+        items={[
           { value: 'timer', label: '计时器' },
           { value: 'clock', label: '时钟' },
           { value: 'both', label: '全部' },
         ]}
-        value={clockMode}
+        activeKey={clockMode}
         onChange={(value) => onClockModeChange(value as FocusClockDisplayMode)}
         ariaLabel="显示内容"
         className="focus-settings-panel__segmented focus-display-panel__clock-mode"
@@ -232,12 +232,12 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
 
     <div style={{ marginBottom: 16 }}>
       <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>时钟制式</div>
-      <GreenhouseSegmentedControl
-        options={[
+      <PaperTabs
+        items={[
           { value: '24h', label: '24 小时制' },
           { value: '12h', label: '12 小时制' },
         ]}
-        value={clockHourCycle}
+        activeKey={clockHourCycle}
         onChange={(value) => onClockHourCycleChange(value as FocusClockHourCycle)}
         ariaLabel="时钟制式"
         className="focus-settings-panel__segmented focus-display-panel__hour-cycle"
@@ -252,13 +252,13 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
 
     <div style={{ marginBottom: 16 }}>
       <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>时间字号</div>
-      <GreenhouseSegmentedControl
-        options={[
+      <PaperTabs
+        items={[
           { value: 'compact', label: '紧凑' },
           { value: 'normal', label: '标准' },
           { value: 'large', label: '放大' },
         ]}
-        value={timeSize}
+        activeKey={timeSize}
         onChange={(value) => onTimeSizeChange(value as FocusTimeSize)}
         ariaLabel="时间字号"
         className="focus-settings-panel__segmented focus-display-panel__time-size"
@@ -284,13 +284,13 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
 
     <div style={{ marginBottom: 16 }}>
       <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>悬浮窗版式</div>
-      <GreenhouseSegmentedControl
-        options={[
+      <PaperTabs
+        items={[
           { value: 'compact', label: '紧凑' },
           { value: 'standard', label: '标准' },
           { value: 'bar', label: '横条' },
         ]}
-        value={floatingLayoutPreset}
+        activeKey={floatingLayoutPreset}
         onChange={(value) => onFloatingLayoutPresetChange(value as FocusFloatingLayoutPreset)}
         ariaLabel="悬浮窗版式"
         className="focus-settings-panel__segmented focus-display-panel__layout"

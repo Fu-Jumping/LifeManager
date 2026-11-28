@@ -11,10 +11,6 @@ import {
   Search,
   Share,
 } from 'lucide-react';
-import {
-  figmaGreenhouseAssetGroups,
-  figmaGreenhouseAssets,
-} from '../../../../assets/figma-greenhouse/figmaAssetManifest';
 import { greenhouseModalFloatingPanelClassNames } from '../../../../components/greenhouse-modal';
 
 type Props = {
@@ -69,7 +65,6 @@ const NotesTopBar: React.FC<Props> = ({
   const shareMenu: MenuProps | undefined = shareMenuItems
     ? { items: shareMenuItems, onClick: onShareMenuClick }
     : undefined;
-  const topbarAssets = figmaGreenhouseAssetGroups.notes.topbar;
 
   return (
     <div className="notes-topbar notes-figma-topbar">
@@ -117,14 +112,6 @@ const NotesTopBar: React.FC<Props> = ({
           className="notes-topbar-search notes-figma-topbar__search"
         />
       </div>
-
-      <img
-        aria-hidden="true"
-        alt=""
-        data-testid="notes-figma-topbar-plant"
-        className="notes-figma-topbar__plant"
-        src={figmaGreenhouseAssets.notes[topbarAssets.centerPlant]}
-      />
 
       <div className="notes-topbar-right notes-figma-topbar__actions">
         {extraActions}

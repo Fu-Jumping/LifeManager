@@ -6,7 +6,6 @@ import {
   Empty,
   Input,
   Space,
-  Tag,
   Tooltip,
   Typography,
   theme,
@@ -24,6 +23,7 @@ import {
   softDeleteDietFavorite,
 } from '../../../commands/wellness';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
+import { PaperTag } from '../../../components/paper';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import type { DietFavorite } from '../../../types';
 import { ICON_MAP } from '../../../utils/icons';
@@ -134,13 +134,8 @@ const DietFavoritesPanel: React.FC<DietFavoritesPanelProps> = ({
 
   return (
     <Card
-      className="diet-favorites-panel-card"
-      styles={{ body: { padding: 16 } }}
-      style={{
-        borderRadius: 20,
-        border: `1px solid ${token.colorBorderSecondary}`,
-        background: token.colorBgContainer,
-      }}
+      className="diet-favorites-panel-card health-diet-favorites-card"
+      styles={{ body: { padding: 14 } }}
       title={(
         <Space size={8} className="diet-favorites-panel-card__title" data-testid="diet-favorites-panel-title">
           <StarOutlined />
@@ -164,12 +159,7 @@ const DietFavoritesPanel: React.FC<DietFavoritesPanelProps> = ({
             return (
               <div
                 key={favorite.id}
-                style={{
-                  border: `1px solid ${isActive ? token.colorPrimary : token.colorBorderSecondary}`,
-                  borderRadius: 16,
-                  padding: 12,
-                  background: isActive ? token.colorPrimaryBg : token.colorBgLayout,
-                }}
+                className={`diet-favorite-item${isActive ? ' is-active' : ''}`}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
@@ -201,9 +191,7 @@ const DietFavoritesPanel: React.FC<DietFavoritesPanelProps> = ({
                             {favorite.name}
                           </Text>
                           {favorite.lastUsedAt ? (
-                            <Tag color="blue" style={{ marginInlineEnd: 0 }}>
-                              最近用过
-                            </Tag>
+                            <PaperTag tone="accent">最近用过</PaperTag>
                           ) : null}
                         </Space>
 
@@ -230,9 +218,9 @@ const DietFavoritesPanel: React.FC<DietFavoritesPanelProps> = ({
                         {favorite.tags.length > 0 ? (
                           <Space size={[4, 4]} wrap>
                             {favorite.tags.map((tag) => (
-                              <Tag key={`${favorite.id}-${tag}`} style={{ marginInlineEnd: 0 }}>
+                              <PaperTag key={`${favorite.id}-${tag}`}>
                                 {TAG_LABELS[tag] ?? tag}
-                              </Tag>
+                              </PaperTag>
                             ))}
                           </Space>
                         ) : null}

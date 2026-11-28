@@ -4,6 +4,8 @@ import { EditOutlined, PlayCircleOutlined } from '@ant-design/icons';
 import { Draggable } from '@hello-pangea/dnd';
 import type { Task } from '../../../../types';
 
+type TaskBlockStyle = React.CSSProperties & { '--calendar-task-accent': string };
+
 interface TaskBlockProps {
     task: Task;
     height: number;
@@ -48,14 +50,15 @@ const TaskBlock: React.FC<TaskBlockProps> = ({ task, height, top, width, left, o
                         width: `calc(${width} - 8px)`,
                         marginLeft: 4,
                         height,
-                        background: task.status === 'completed' ? 'var(--color-bg-subtle)' : 'var(--color-bg-container)',
-                        border: '1px solid var(--color-border-light)',
-                        borderLeft: `4px solid ${task.color || '#3b82f6'}`,
+                        '--calendar-task-accent': task.color || '#3b82f6',
+                        background: 'var(--calendar-task-surface, #f7f9fc)',
+                        border: '1px solid var(--calendar-task-border, #e2e7ef)',
+                        borderLeft: '4px solid var(--calendar-task-accent, #3b82f6)',
                         borderRadius: 4,
                         padding: '0 4px',
                         overflow: 'hidden',
                         fontSize: 13,
-                        boxShadow: (isHovered || snapshot.isDragging) ? '0 4px 6px var(--color-shadow)' : '0 1px 2px var(--color-shadow)',
+                        boxShadow: 'none',
                         zIndex: (isHovered || snapshot.isDragging) ? 30 : 20,
                         cursor: snapshot.isDragging ? 'grabbing' : 'default',
                         boxSizing: 'border-box',
@@ -65,7 +68,7 @@ const TaskBlock: React.FC<TaskBlockProps> = ({ task, height, top, width, left, o
                         alignItems: 'center',
                         ...(snapshot.isDragging ? provided.draggableProps.style : {}),
                         pointerEvents: snapshot.isDragging ? 'none' : 'auto'
-                    }}
+                    } as TaskBlockStyle}
                 >
                      {/* Resize Handles - Only show if not dragging and resizing enabled */}
                      {onResizeStart && !snapshot.isDragging && (
@@ -143,6 +146,7 @@ const TaskBlock: React.FC<TaskBlockProps> = ({ task, height, top, width, left, o
                                     <Button 
                                         type="text" 
                                         size="small" 
+                                        aria-label="开始专注"
                                         icon={<PlayCircleOutlined style={{ color: 'var(--color-primary)' }} />} 
                                         onClick={(e) => {
                                             e.stopPropagation();
@@ -155,6 +159,7 @@ const TaskBlock: React.FC<TaskBlockProps> = ({ task, height, top, width, left, o
                                     <Button 
                                         type="text" 
                                         size="small" 
+                                        aria-label="编辑详情"
                                         icon={<EditOutlined style={{ color: 'var(--color-primary)' }} />} 
                                         onClick={(e) => {
                                             e.stopPropagation();

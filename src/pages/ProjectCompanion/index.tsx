@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { PaperPage } from '../../components/paper';
 import type { ProjectCompanionSectionKey } from './components/ProjectCompanionSections';
 import { PROJECT_COMPANION_SECTIONS } from './components/ProjectCompanionSections';
 import ProjectCompanionSceneHeader from './components/ProjectCompanionSceneHeader';
@@ -27,11 +28,12 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
   };
 
   return (
-    <main
-      className="project-companion-page project-companion-scene"
+    <PaperPage
+      variant="workbench"
+      className="project-companion-page"
       data-testid="project-companion-page"
-      data-background-source="app-shared-greenhouse"
-      data-background-asset="daily-summary-garden/garden-ground.png"
+      data-material="paper"
+      data-paper-page="project-companion"
     >
       <ProjectCompanionSceneHeader activeKey={activeSection} onChange={handleSectionChange} />
 
@@ -43,7 +45,7 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
           data-transition-direction={transitionDirection}
         >
           <div
-            className={`project-companion-page__section-motion project-companion-page__section-motion--${transitionDirection}${activeSection === 'progress' ? ' project-companion-page__section-motion--active' : ''}`}
+            className={`project-companion-page__section-motion${activeSection === 'progress' ? ' project-companion-page__section-motion--active' : ''}`}
             data-section="progress"
             data-active={activeSection === 'progress'}
             aria-hidden={activeSection !== 'progress'}
@@ -53,7 +55,7 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
           </div>
           <section
             id="project-companion-panel-habits"
-            className={`project-companion-page__section-motion project-companion-page__section-motion--${transitionDirection}${activeSection === 'habits' ? ' project-companion-page__section-motion--active' : ''} project-companion-embedded-panel project-companion-embedded-panel--scene`}
+            className={`project-companion-page__section-motion${activeSection === 'habits' ? ' project-companion-page__section-motion--active' : ''} project-companion-embedded-panel`}
             data-section="habits"
             data-active={activeSection === 'habits'}
             aria-hidden={activeSection !== 'habits'}
@@ -65,7 +67,7 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
           </section>
           <section
             id="project-companion-panel-countdowns"
-            className={`project-companion-page__section-motion project-companion-page__section-motion--${transitionDirection}${activeSection === 'countdowns' ? ' project-companion-page__section-motion--active' : ''} project-companion-embedded-panel project-companion-embedded-panel--scene`}
+            className={`project-companion-page__section-motion${activeSection === 'countdowns' ? ' project-companion-page__section-motion--active' : ''} project-companion-embedded-panel`}
             data-section="countdowns"
             data-active={activeSection === 'countdowns'}
             aria-hidden={activeSection !== 'countdowns'}
@@ -77,7 +79,7 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
           </section>
         </div>
       </div>
-    </main>
+    </PaperPage>
   );
 };
 

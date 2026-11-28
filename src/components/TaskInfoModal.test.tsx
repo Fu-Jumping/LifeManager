@@ -48,7 +48,7 @@ describe('TaskInfoModal', () => {
     };
   });
 
-  it('详情弹窗接入温室外壳，并在标题栏显示操作按钮', () => {
+  it('详情弹窗接入纸面兼容外壳，并在标题栏显示操作按钮', () => {
     const today = dayjs().format('YYYY-MM-DD');
     const task = (window as any).__test_db__.tasks[0];
 
@@ -63,7 +63,7 @@ describe('TaskInfoModal', () => {
     );
 
     expect(screen.getByTestId('task-info-greenhouse-modal')).toBeInTheDocument();
-    expect(document.querySelector('.greenhouse-modal--detail')).toBeInTheDocument();
+    expect(screen.getByTestId('task-info-greenhouse-modal').closest('.greenhouse-modal')).toHaveClass('paper-compat');
     expect(screen.getByRole('button', { name: '编辑任务' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '推迟到明天' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '删除任务' })).toBeInTheDocument();
@@ -128,6 +128,16 @@ describe('TaskInfoModal', () => {
     fireEvent.click(screen.getByText('补录'));
     expect(await screen.findByText('修改累计')).toBeInTheDocument();
     expect(screen.getByText('添加增量')).toBeInTheDocument();
+
+    const supplementModal = screen.getAllByRole('dialog').at(-1) as HTMLElement;
+    expect(supplementModal).toHaveClass('paper-compat');
+    const supplementModeSwitch = screen.getByTestId('task-info-supplement-mode-switch');
+    expect(supplementModeSwitch).toHaveClass('ant-segmented');
+    expect(supplementModeSwitch).not.toHaveClass('greenhouse-segmented-control');
+    expect(supplementModeSwitch).toHaveAttribute('aria-label', '补录方式');
+    expect(screen.getByRole('radio', { name: '修改累计' })).toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: '添加增量' }));
+    expect(screen.getByRole('radio', { name: '添加增量' })).toBeChecked();
   });
 
   it('进度计数任务点击 + 会写入 progressRecords', async () => {

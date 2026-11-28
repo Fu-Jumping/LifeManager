@@ -26,7 +26,7 @@ import {
 } from '../../../commands/calendar';
 import { setTaskCompleted } from '../../../commands/tasks';
 import type { Course, CourseException, CourseSchedule, Task } from '../../../types';
-import { GreenhouseModal } from '../../../components/greenhouse-modal';
+import { PaperModal } from '../../../components/paper';
 
 const { Text, Title } = Typography;
 const { TextArea } = Input;
@@ -153,7 +153,9 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
   }
 
   return (
-    <GreenhouseModal
+    <PaperModal
+      decorLevel="none"
+      className="calendar-paper-modal"
       open={visible}
       onClose={() => {
         setIsEditingNote(false);
@@ -345,7 +347,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
       </Space>
       </section>
       </div>
-    </GreenhouseModal>
+    </PaperModal>
   );
 };
 

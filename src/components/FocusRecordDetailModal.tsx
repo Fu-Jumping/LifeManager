@@ -8,7 +8,8 @@ import { getDB } from '../services/db';
 import type { FocusLog, Habit, Task } from '../types';
 import { buildFocusLogDraftFromForm, findFocusLogConflicts, isFocusLogDraftInFuture } from '../utils/focusLogForm';
 import { isActiveHabit } from '../utils/syncFilters';
-import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
+import { greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
+import { PaperModal } from './paper';
 
 interface FocusRecordDetailModalProps {
   visible: boolean;
@@ -158,7 +159,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
   return (
     <>
       <Form form={form} component={false} />
-      <GreenhouseModal
+      <PaperModal
         title="专注记录详情"
         open={visible}
         subtitle={record?.date ?? undefined}
@@ -293,7 +294,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
             </Form.Item>
           </section>
         </Form>
-      </GreenhouseModal>
+      </PaperModal>
     </>
   );
 };

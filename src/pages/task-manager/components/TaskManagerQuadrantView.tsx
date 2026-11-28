@@ -14,11 +14,13 @@ type TaskManagerQuadrantViewProps = {
   onDragEnd: (result: DropResult) => void;
   onTaskUpdate?: (task: Task) => void | Promise<void>;
   onDelete?: (task: Task) => void | Promise<void>;
+  onAddTask: () => void;
 };
 
 type QuadrantColumnProps = TaskManagerQuadrantViewProps & {
   quadrant: TaskQuadrant;
   tasks: Task[];
+  showInlineEmpty: boolean;
 };
 
 const orderedQuadrants: TaskQuadrant[] = ['q1', 'q2', 'q4', 'q3', 'someday'];
@@ -28,6 +30,7 @@ const getDragCloneContainer = () => document.body;
 const QuadrantColumn: React.FC<QuadrantColumnProps> = ({
   quadrant,
   tasks,
+  showInlineEmpty,
   onEdit,
   onView,
   onTaskUpdate,
@@ -102,7 +105,7 @@ const QuadrantColumn: React.FC<QuadrantColumnProps> = ({
                 )}
               </Draggable>
             ))}
-            {tasks.length === 0 ? (
+            {tasks.length === 0 && showInlineEmpty ? (
               <TaskManagerEmptyState
                 view="quadrant"
                 density="inline"
@@ -139,15 +142,26 @@ const TaskManagerQuadrantView: React.FC<TaskManagerQuadrantViewProps> = (props) 
 
   return (
     <DragDropContext onDragEnd={props.onDragEnd}>
-      <div className="task-manager-quadrant">
-        {orderedQuadrants.map((quadrant) => (
-          <QuadrantColumn
-            key={quadrant}
-            {...props}
-            quadrant={quadrant}
-            tasks={tasksByQuadrant[quadrant]}
+      <div className="task-manager-quadrant-shell">
+        <div className="task-manager-quadrant">
+          {orderedQuadrants.map((quadrant) => (
+            <QuadrantColumn
+              key={quadrant}
+              {...props}
+              quadrant={quadrant}
+              tasks={tasksByQuadrant[quadrant]}
+              showInlineEmpty={props.tasks.length > 0}
+            />
+          ))}
+        </div>
+        {props.tasks.length === 0 ? (
+          <TaskManagerEmptyState
+            view="quadrant"
+            density="compact"
+            className="task-manager-quadrant__empty-overlay"
+            onAddTask={props.onAddTask}
           />
-        ))}
+        ) : null}
       </div>
     </DragDropContext>
   );

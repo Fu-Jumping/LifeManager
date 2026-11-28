@@ -1,10 +1,9 @@
 import React, { useEffect } from 'react';
-import { Button, DatePicker, Form, Input, InputNumber, Radio, Select } from 'antd';
+import { Button, DatePicker, Form, Input, InputNumber, Radio, Segmented, Select } from 'antd';
 import dayjs from 'dayjs';
 import type { DateMode, ProjectStatus, Task } from '../types';
 import { getProjectStatus } from '../services/projectRules';
-import GreenhouseSegmentedControl from './GreenhouseSegmentedControl';
-import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
+import { PaperModal } from './paper/Paper';
 
 const { Option } = Select;
 
@@ -206,8 +205,6 @@ type Props = {
 
 const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange }) => {
   const [form] = Form.useForm<FormValues>();
-  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
-  const datePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
 
   const handleSave = async () => {
     const nextValues = await form.validateFields();
@@ -237,7 +234,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
   ]);
 
   return (
-    <GreenhouseModal
+    <PaperModal
       open={open}
       title="日期与项目设置"
       subtitle="规划任务节奏"
@@ -293,16 +290,16 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
         }}
       >
         <Form.Item name="dateMode" label="类型" rules={[{ required: true }]} className="task-date-config-greenhouse__mode">
-          <GreenhouseSegmentedControl
+          <Segmented
             options={[
               { value: 'single', label: '单日' },
               { value: 'range', label: '范围' },
               { value: 'recurring', label: '重复' },
               { value: 'progress', label: '项目' },
             ]}
-            ariaLabel="日期类型"
+            aria-label="日期类型"
             className="task-date-config-greenhouse__mode-switch"
-            testId="task-date-config-mode-switch"
+            data-testid="task-date-config-mode-switch"
           />
         </Form.Item>
 
@@ -314,7 +311,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
               return (
                 <div className="task-date-config-greenhouse__section">
                   <Form.Item name="singleDate" label="日期" rules={[{ required: true, message: '请选择日期' }]}>
-                    <DatePicker style={{ width: '100%' }} classNames={datePickerClassNames} />
+                    <DatePicker style={{ width: '100%' }} />
                   </Form.Item>
                 </div>
               );
@@ -324,12 +321,11 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
               return (
                 <div className="task-date-config-greenhouse__section task-date-config-greenhouse__grid">
                   <Form.Item name="rangeStart" label="开始" rules={[{ required: true, message: '请选择开始日期' }]}>
-                    <DatePicker style={{ width: '100%' }} classNames={datePickerClassNames} />
+                    <DatePicker style={{ width: '100%' }} />
                   </Form.Item>
                   <Form.Item name="rangeEnd" label="结束" rules={[{ required: true, message: '请选择结束日期' }]}>
                     <DatePicker
                       style={{ width: '100%' }}
-                      classNames={datePickerClassNames}
                       disabledDate={(current) => {
                         const start = getFieldValue('rangeStart') as dayjs.Dayjs | undefined;
                         return !!start && current.isBefore(start, 'day');
@@ -351,7 +347,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
                       <InputNumber min={1} style={{ width: '100%' }} />
                     </Form.Item>
                     <Form.Item name="recurringFrequency" label="单位" rules={[{ required: true }]}>
-                      <Select classNames={selectClassNames}>
+                      <Select>
                         <Option value="daily">天</Option>
                         <Option value="weekly">周</Option>
                         <Option value="monthly">月</Option>
@@ -360,13 +356,12 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
                     </Form.Item>
                   </div>
                   <Form.Item name="recurringStart" label="开始于" rules={[{ required: true }]}>
-                    <DatePicker style={{ width: '100%' }} classNames={datePickerClassNames} />
+                    <DatePicker style={{ width: '100%' }} />
                   </Form.Item>
                   {recurringFrequency === 'weekly' && (
                     <Form.Item name="recurringByDay" label="重复星期">
                       <Select
                         mode="multiple"
-                        classNames={selectClassNames}
                         options={[
                           { label: '周日', value: 0 },
                           { label: '周一', value: 1 },
@@ -380,7 +375,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
                     </Form.Item>
                   )}
                   <Form.Item name="recurringUntil" label="截止日期">
-                    <DatePicker style={{ width: '100%' }} classNames={datePickerClassNames} />
+                    <DatePicker style={{ width: '100%' }} />
                   </Form.Item>
                 </div>
               );
@@ -414,7 +409,6 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
                     <Form.Item name="projectStatus" label="项目状态" rules={[{ required: true }]}>
                       <Select
                         aria-label="project-status-select"
-                        classNames={selectClassNames}
                         onChange={() => {
                           setFieldValue('projectStatusLocked', true);
                         }}
@@ -429,14 +423,14 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
 
                   <div>
                     <Form.Item name="progressType" label="进度类型" rules={[{ required: true }]}>
-                      <GreenhouseSegmentedControl
+                      <Segmented
                         options={[
                           { value: 'count', label: '计数' },
                           { value: 'time', label: '时长' },
                         ]}
-                        ariaLabel="进度类型"
+                        aria-label="进度类型"
                         className="task-date-config-greenhouse__progress-type-switch"
-                        testId="task-date-config-progress-type-switch"
+                        data-testid="task-date-config-progress-type-switch"
                       />
                     </Form.Item>
 
@@ -447,7 +441,6 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
                       <Form.Item name="progressUnit" label="单位" rules={[{ required: true }]}>
                         {progressType === 'time' ? (
                           <Select
-                            classNames={selectClassNames}
                             options={[
                               { label: MINUTE_UNIT, value: MINUTE_UNIT },
                               { label: HOUR_UNIT, value: HOUR_UNIT },
@@ -470,13 +463,12 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
 
                 <div className="task-date-config-greenhouse__grid">
                   <Form.Item name="progressStart" label="开始" rules={[{ required: true }]}>
-                    <DatePicker style={{ width: '100%' }} classNames={datePickerClassNames} />
+                    <DatePicker style={{ width: '100%' }} />
                   </Form.Item>
                   {projectKind === 'stage' && (
                     <Form.Item name="progressEnd" label="结束" rules={[{ required: true, message: '阶段型项目必须设置结束日期' }]}>
                       <DatePicker
                         style={{ width: '100%' }}
-                        classNames={datePickerClassNames}
                         disabledDate={(current) => {
                           const start = getFieldValue('progressStart') as dayjs.Dayjs | undefined;
                           return !!start && current.isBefore(start, 'day');
@@ -490,7 +482,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
           }}
         </Form.Item>
       </Form>
-    </GreenhouseModal>
+    </PaperModal>
   );
 };
 

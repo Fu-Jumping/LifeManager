@@ -91,6 +91,7 @@ const TaskManagerProgressView: React.FC<TaskManagerProgressViewProps> = ({
                   task={task}
                   onUpdate={onTaskRefresh}
                   progressSource={progressSource}
+                  appearance="paper"
                   onStartFocus={(target) => {
                     window.dispatchEvent(new CustomEvent('start-focus-task', { detail: target }));
                   }}

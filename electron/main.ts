@@ -68,6 +68,15 @@ import type {
 } from '../src/types';
 
 const { app, BrowserWindow, ipcMain, protocol, nativeImage, dialog, screen } = electron;
+
+// 隔离验收/自动化场景：在 app ready 之前把 userData 与 documents 重定向到临时目录。
+// 未设置 LM_USER_DATA_DIR 时保持正式路径；正式启动不受影响。
+const isolatedUserDataDir = process.env.LM_USER_DATA_DIR?.trim();
+if (isolatedUserDataDir) {
+  app.setPath('userData', isolatedUserDataDir);
+  app.setPath('documents', path.join(isolatedUserDataDir, 'Documents'));
+}
+
 installSafeMainProcessLogging();
 
 const isMainStartupTraceEnabled = process.env.LM_STARTUP_TRACE === '1';

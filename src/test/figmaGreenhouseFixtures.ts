@@ -130,6 +130,33 @@ export const buildFigmaGreenhouseCalendarDb = (): DBData => ({
     },
   ] as Semester[],
   weeklyReviews: [],
+  reflectionLetters: [
+    {
+      id: 'cal-paper-reflection-1',
+      weekStart: FIGMA_GREENHOUSE_WEEK_START,
+      weekEnd: FIGMA_GREENHOUSE_DATE,
+      generatedAt: now,
+      observations: [
+        {
+          dimension: 'task',
+          text: '本周完成了课程与复盘任务，建议把一项小行动带到下周。',
+          dataStatus: 'sufficient',
+          evidence: ['本周任务记录'],
+        },
+      ],
+      suggestedAction: {
+        title: '整理一份下周学习计划',
+        note: '用于验证周复盘行动确认弹窗。',
+        status: 'suggested',
+      },
+      encouragement: '把下一步写清楚，就已经向前推进了一步。',
+      privacyLevel: 'S1-local',
+      derivedFrom: ['tasks', 'focusLogs'],
+      createdAt: now,
+      updatedAt: now,
+      deletedAt: null,
+    },
+  ],
   sleepRecords: [],
   dietRecords: [],
   dietFavorites: [],
@@ -141,6 +168,54 @@ export const buildFigmaGreenhouseCalendarDb = (): DBData => ({
   aiAssistantProfiles: [],
   aiExternalToolConfigs: [],
 });
+
+export const buildFigmaGreenhouseCalendarPaperQaDb = (): DBData => {
+  const calendarDb = buildFigmaGreenhouseCalendarDb();
+  return {
+    ...calendarDb,
+    tasks: [
+      ...calendarDb.tasks,
+      createDailyTask({
+        id: 'cal-paper-progress-1',
+        title: '论文阅读进度',
+        description: '用于日历进度详情纸面验收的项目型任务。',
+        isDailyPlan: false,
+        dateMode: 'progress',
+        planDate: '2026-05-07',
+        startDate: '2026-05-07',
+        endDate: '2026-05-17',
+        projectMeta: { kind: 'stage', status: 'in_progress' },
+        progressConfig: { type: 'count', total: 12, currentCount: 5, unit: '篇' },
+        scene: 'study',
+        color: '#7aa95a',
+      }),
+    ],
+  };
+};
+
+export const buildFigmaGreenhouseCalendarInteractionQaDb = (): DBData => {
+  const calendarDb = buildFigmaGreenhouseCalendarDb();
+  return {
+    ...calendarDb,
+    tasks: [
+      ...calendarDb.tasks,
+      ...Array.from({ length: 12 }, (_, index) => createDailyTask({
+        id: `cal-all-day-overflow-${index + 1}`,
+        title: `全天验收任务 ${index + 1}`,
+        planDate: '2026-05-04',
+        color: '#7aa95a',
+      })),
+      createDailyTask({
+        id: 'cal-focus-today', title: '今日专注任务', planDate: '2026-05-10',
+        startTime: '16:00', endTime: '17:00', color: '#5B8DEF',
+      }),
+      createDailyTask({
+        id: 'cal-boundary-task', title: '末小时拖动任务', planDate: '2026-05-10',
+        startTime: '21:00', endTime: '23:00', color: '#E5A24A',
+      }),
+    ],
+  };
+};
 
 const addDaysToToday = (days: number): string => {
   const date = new Date();

@@ -1,30 +1,31 @@
+/* 专注全屏沉浸：暖白纸面，保留用户主动选择的背景图 */
 .focus-fullscreen-scene {
   position: relative;
   width: 100%;
   height: 100%;
   min-height: 100vh;
   overflow: hidden;
-  background-color: #0b1618;
+  background-color: var(--lm-paper-bg, #FBF9F6);
   background-position: center;
   background-size: cover;
-  color: #f7fff2;
-  font-family: "Inter", "Microsoft YaHei", sans-serif;
+  color: var(--lm-paper-text, #1B1C1A);
+  font-family: var(--lm-paper-font, 'OPPO Sans 4.0', 'Noto Sans SC', 'Microsoft YaHei', sans-serif);
   transform-origin: center;
-  will-change: opacity, transform, filter;
+  will-change: opacity, transform;
 }
 
 .focus-timer-root[data-fullscreen-transition='entering'] .focus-fullscreen-scene {
-  animation: focusFullscreenSceneEnter 320ms cubic-bezier(0.2, 0.86, 0.22, 1) both;
+  animation: focusFullscreenSceneEnter 320ms ease both;
 }
 
 .focus-timer-root[data-fullscreen-transition='exiting'] .focus-fullscreen-scene {
-  animation: focusFullscreenSceneExit 280ms cubic-bezier(0.32, 0, 0.67, 0) both;
+  animation: focusFullscreenSceneExit 280ms ease both;
 }
 
 .focus-timer-root[data-fullscreen-transition='entering'] .focus-fullscreen-scene__settings-host,
 .focus-timer-root[data-fullscreen-transition='entering'] .focus-fullscreen-scene__exit-button,
 .focus-timer-root[data-fullscreen-transition='entering'] .focus-fullscreen-scene__center {
-  animation: focusFullscreenContentEnter 360ms cubic-bezier(0.2, 0.86, 0.22, 1) both;
+  animation: focusFullscreenContentEnter 360ms ease both;
 }
 
 .focus-timer-root[data-fullscreen-transition='exiting'] .focus-fullscreen-scene__settings-host,
@@ -36,9 +37,7 @@
 .focus-fullscreen-scene__shade {
   position: absolute;
   inset: 0;
-  background:
-    radial-gradient(circle at center, rgba(8, 26, 22, 0.28), rgba(2, 10, 12, 0.72)),
-    linear-gradient(180deg, rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.46));
+  background: rgba(251, 249, 246, 0.72);
 }
 
 .focus-fullscreen-scene__settings-host {
@@ -60,12 +59,12 @@
 }
 
 .focus-fullscreen-scene__settings-drawer[data-state='open'] {
-  animation: focusFullscreenSettingsDrawerIn 180ms cubic-bezier(0.2, 0.86, 0.22, 1) both;
+  animation: focusFullscreenSettingsDrawerIn 180ms ease both;
 }
 
 .focus-fullscreen-scene__settings-drawer[data-state='closing'] {
   pointer-events: none;
-  animation: focusFullscreenSettingsDrawerOut 180ms cubic-bezier(0.32, 0, 0.67, 0) both;
+  animation: focusFullscreenSettingsDrawerOut 180ms ease both;
 }
 
 .focus-fullscreen-scene__tool-button {
@@ -74,44 +73,34 @@
   justify-content: center;
   width: 44px;
   height: 44px;
-  border: 1px solid rgba(247, 255, 242, 0.36);
-  border-radius: 999px;
-  background: rgba(5, 20, 18, 0.42);
-  color: #f7fff2;
-  box-shadow:
-    0 20px 40px rgba(0, 0, 0, 0.26),
-    0 8px 18px rgba(0, 0, 0, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.22));
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--lm-paper-line, rgba(27, 28, 26, 0.1));
+  border-radius: 10px;
+  background: var(--lm-paper-surface, #FFFFFF);
+  color: var(--lm-paper-text-secondary, rgba(27, 28, 26, 0.7));
+  box-shadow: var(--lm-paper-shadow-card, 0 1px 2px rgba(43, 37, 30, 0.04));
   cursor: pointer;
   transition:
-    transform 0.18s ease,
-    box-shadow 0.18s ease,
-    background-color 0.18s ease,
-    border-color 0.18s ease;
+    transform 180ms ease,
+    box-shadow 180ms ease,
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease;
 }
 
 .focus-fullscreen-scene__tool-button:hover {
-  border-color: rgba(247, 255, 242, 0.48);
-  background: rgba(11, 30, 28, 0.48);
-  box-shadow:
-    0 24px 46px rgba(0, 0, 0, 0.28),
-    0 10px 20px rgba(0, 0, 0, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  border-color: var(--lm-paper-accent, #2A8851);
+  background: var(--lm-paper-accent-soft, rgba(42, 136, 81, 0.1));
+  color: var(--lm-paper-accent, #2A8851);
   transform: translateY(-1px);
 }
 
 .focus-fullscreen-scene__tool-button img {
   width: 20px;
   height: 20px;
-  filter: brightness(0) invert(1);
-  opacity: 0.92;
 }
 
 .focus-fullscreen-scene__tool-button svg {
-  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.26));
+  color: currentColor;
 }
 
 .focus-fullscreen-scene__exit-button {
@@ -132,60 +121,56 @@
   align-items: center;
   justify-content: center;
   text-align: center;
-  text-shadow: 0 10px 34px rgba(0, 0, 0, 0.42);
 }
 
 .focus-fullscreen-scene__eyebrow {
   margin-bottom: 16px;
-  color: rgba(247, 255, 242, 0.78);
+  color: var(--lm-paper-text-secondary, rgba(27, 28, 26, 0.7));
   font-size: 18px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .focus-fullscreen-scene__center h1 {
   margin: 0;
+  color: var(--lm-paper-text, #1B1C1A);
   font-size: clamp(42px, 5vw, 78px);
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: 0;
 }
 
 .focus-fullscreen-scene__time {
   margin-top: 26px;
-  font-family: "JetBrains Mono", "Roboto Mono", monospace;
-  font-size: 118px;
-  font-weight: 800;
+  color: var(--lm-paper-text, #1B1C1A);
+  font-family: 'JetBrains Mono', 'Roboto Mono', ui-monospace, monospace;
+  font-size: clamp(64px, 8vw, 118px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
   letter-spacing: 0;
-  text-shadow:
-    0 3px 6px rgba(0, 0, 0, 0.76),
-    0 14px 30px rgba(0, 0, 0, 0.44),
-    0 28px 54px rgba(0, 0, 0, 0.34);
   white-space: nowrap;
 }
 
 .focus-fullscreen-scene__time[data-time-size='compact'] {
-  font-size: 92px;
+  font-size: clamp(52px, 6.4vw, 92px);
 }
 
 .focus-fullscreen-scene__time[data-time-size='normal'] {
-  font-size: 118px;
+  font-size: clamp(64px, 8vw, 118px);
 }
 
 .focus-fullscreen-scene__time[data-time-size='large'] {
-  font-size: 144px;
+  font-size: clamp(72px, 9.4vw, 144px);
 }
 
 .focus-fullscreen-scene__secondary-time {
   margin-top: 16px;
-  color: rgba(247, 255, 242, 0.84);
-  font-family: "JetBrains Mono", "Roboto Mono", monospace;
-  font-size: 30px;
-  font-weight: 800;
+  color: var(--lm-paper-text-secondary, rgba(27, 28, 26, 0.7));
+  font-family: 'JetBrains Mono', 'Roboto Mono', ui-monospace, monospace;
+  font-size: clamp(20px, 2.4vw, 30px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0;
   line-height: 1.1;
-  text-shadow:
-    0 2px 4px rgba(0, 0, 0, 0.68),
-    0 12px 26px rgba(0, 0, 0, 0.36);
   white-space: nowrap;
 }
 
@@ -195,13 +180,11 @@
   margin-top: 24px;
   padding: 0 6px 14px;
   box-sizing: border-box;
-  color: rgba(247, 255, 242, 0.9);
+  color: var(--lm-paper-text, #1B1C1A);
   font-size: clamp(18px, 2vw, 28px);
-  font-weight: 700;
+  font-weight: 600;
   text-shadow: none;
-  filter:
-    drop-shadow(0 8px 18px rgba(0, 0, 0, 0.48))
-    drop-shadow(0 18px 34px rgba(0, 0, 0, 0.3));
+  filter: drop-shadow(0 2px 6px rgba(251, 249, 246, 0.9));
   line-height: 1.32;
 }
 
@@ -223,14 +206,12 @@
 
 @keyframes focusFullscreenSceneEnter {
   from {
-    opacity: 0.18;
-    filter: saturate(0.84) brightness(1.08);
-    transform: scale(0.965);
+    opacity: 0;
+    transform: scale(0.985);
   }
 
   to {
     opacity: 1;
-    filter: saturate(1) brightness(1);
     transform: scale(1);
   }
 }
@@ -238,62 +219,60 @@
 @keyframes focusFullscreenSceneExit {
   from {
     opacity: 1;
-    filter: saturate(1) brightness(1);
     transform: scale(1);
   }
 
   to {
-    opacity: 0.08;
-    filter: saturate(0.8) brightness(1.12);
-    transform: scale(0.975);
+    opacity: 0;
+    transform: scale(0.99);
   }
 }
 
 @keyframes focusFullscreenContentEnter {
   from {
     opacity: 0;
-    transform: translateY(18px) scale(0.98);
+    transform: translateY(12px);
   }
 
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
 @keyframes focusFullscreenContentExit {
   from {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 
   to {
     opacity: 0;
-    transform: translateY(-10px) scale(0.98);
+    transform: translateY(-8px);
   }
 }
 
 @keyframes focusFullscreenSettingsDrawerIn {
   from {
     opacity: 0;
-    transform: translateX(-18px) scaleX(0.88);
+    transform: translateX(-14px);
   }
 
   to {
     opacity: 1;
-    transform: translateX(0) scaleX(1);
+    transform: translateX(0);
   }
 }
 
 @keyframes focusFullscreenSettingsDrawerOut {
   from {
     opacity: 1;
-    transform: translateX(0) scaleX(1);
+    transform: translateX(0);
   }
 
   to {
     opacity: 0;
-    transform: translateX(-16px) scaleX(0.88);
+    transform: translateX(-14px);
   }
 }
 

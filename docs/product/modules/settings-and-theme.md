@@ -1,5 +1,7 @@
 # 用户选项与强调色
 
+> **迁移中：** 五套强调色主题与切换能力保留；纸面底色、文字和线条保持暖白中性，不随主题染绿或染紫。
+
 ## 产品定位
 
 `用户选项` 是桌面端的全局设置中心。  
@@ -246,6 +248,12 @@ flowchart LR
 - 数据导入 / 清空确认
 - AI 连接结果反馈
 
+## 纸面设置弹窗（阶段 3C）
+
+- 从用户使用角度：打开设置后看到的是暖白底、白色卡片、12px 圆角和近黑文字；左侧分区、表单、输入和按钮之间靠留白与浅暖灰线区分，不再有玻璃、水汽、藤蔓或植物贴图。
+- 从产品经理设计角度：七个分区、全部设置项、固定底部与内容滚动保持不变；五套强调色只改变强调色，底色、表面、文字和线条保持中性，避免主题把设置界面染成不同底色。
+- 下拉、日期选择、提示和清空数据确认都使用同一套纸面外观；清空数据仍需手动输入“删除”才能确认，导出、导入和 AI 连接测试的反馈不变。
+
 ## 当前实现映射
 
 - `src/components/UserOptionsModalContent.tsx`
@@ -255,3 +263,4 @@ flowchart LR
 - `src/components/settings/UserOptionsDataTab.tsx`
 - `src/components/settings/UserOptionsAboutTab.tsx`
 - `src/components/settings/UserOptionsSyncTab.tsx`
+- `src/components/settings/settings-paper.css`（阶段 3C 局部纸面样式）

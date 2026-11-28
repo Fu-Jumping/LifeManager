@@ -4,7 +4,6 @@ import {
   Alert,
   Layout,
   Avatar,
-  Typography,
   Space,
   App as AntdApp,
   Drawer,
@@ -12,15 +11,6 @@ import {
   Button,
 } from 'antd';
 import {
-  CalendarOutlined,
-  CheckSquareOutlined,
-  ClockCircleOutlined,
-  BarChartOutlined,
-  ScheduleOutlined,
-  CoffeeOutlined,
-  BookOutlined,
-  ProfileOutlined,
-  ProjectOutlined,
   RobotOutlined,
   SettingOutlined,
   CloseOutlined,
@@ -28,9 +18,8 @@ import {
 } from '@ant-design/icons';
 import { ThemeProvider } from './context/ThemeProvider';
 import './index.css';
-import appIconUrl from './assets/logo.ico';
+import { homeV1Assets } from './assets/home-v1/homeV1AssetManifest';
 import PageLoadingState from './components/PageLoadingState';
-import TitlebarDate from './components/TitlebarDate';
 import SidebarMenuStatic from './components/SidebarMenuStatic';
 import DailySummary from './pages/DailySummary';
 import { DB_UPDATED_EVENT } from './services/dbEvents';
@@ -92,7 +81,6 @@ const UpdateNotification = React.lazy(() => import('./components/UpdateNotificat
 const SidebarMenuDnd = React.lazy(() => import('./components/SidebarMenuDnd'));
 
 const { Header, Content, Sider } = Layout;
-const { Title } = Typography;
 
 type MenuItem = {
   key: string;
@@ -104,61 +92,61 @@ type MenuItem = {
 const initialItems: MenuItem[] = [
   {
     key: '1',
-    icon: <CalendarOutlined />,
+    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navBook} alt="" />,
     label: '每日总结',
     component: <DailySummary />,
   },
   {
     key: '7',
-    icon: <ScheduleOutlined />,
+    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navCalendarWeek} alt="" />,
     label: '周历面板',
     component: <CalendarPage />,
   },
   {
     key: '9',
-    icon: <BookOutlined />,
+    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navNotebook} alt="" />,
     label: '笔记文档',
     component: <NotesPage />,
   },
   {
     key: '10',
-    icon: <ProfileOutlined />,
+    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navNotebook} alt="" />,
     label: '日记库',
     component: <NotesPage libraryMode="journals" />,
   },
   {
     key: '11',
-    icon: <RobotOutlined />,
+    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navSparkle} alt="" />,
     label: 'AI 助手',
     component: null,
   },
   {
     key: '8',
-    icon: <CoffeeOutlined />,
+    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navForkKnife} alt="" />,
     label: '健康记录',
     component: <DietRecordPage />,
   },
   {
     key: '2',
-    icon: <CheckSquareOutlined />,
+    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navSuccess} alt="" />,
     label: '任务管理',
     component: <TaskManager />,
   },
   {
     key: '12',
-    icon: <ProjectOutlined />,
+    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navFire} alt="" />,
     label: '项目陪跑',
     component: <ProjectCompanion />,
   },
   {
     key: '3',
-    icon: <ClockCircleOutlined />,
+    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navClock} alt="" />,
     label: '专注时钟',
     component: <FocusTimer />,
   },
   {
     key: '4',
-    icon: <BarChartOutlined />,
+    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navWeekly} alt="" />,
     label: '数据统计',
     component: <Statistics />,
   },
@@ -181,7 +169,7 @@ const DEFAULT_TASK_MANAGER_AI_SOURCE_STATE: AIAssistantTaskManagerSourceState = 
   activeDate: '',
 };
 const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '11', '12']);
-const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '11', '12']);
+const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set<string>();
 const PAGE_KEYS_WITH_CONTEXTUAL_AI_ENTRY = new Set(['7', '8']);
 const SHARED_GREENHOUSE_PAGE_EXIT_MS = 900;
 const SHARED_GREENHOUSE_PAGE_ENTER_MS = 1800;
@@ -985,6 +973,7 @@ const AppInner: React.FC = () => {
     if (pageKey === '1') {
       return (
         <DailySummary
+          layout="home"
           onNavigate={handleNavigate}
           onOpenAIAssistant={handleOpenAIAssistant}
           restoreState={dailySummaryRestoreState}
@@ -1043,13 +1032,12 @@ const AppInner: React.FC = () => {
     return component || <DailySummary onNavigate={handleNavigate} />;
   };
 
-  const currentItem = menuItems.find(i => i.key === currentKey);
-  const currentTitle = currentItem?.label || 'LifeManager';
   const isScenicPage = !isFocusFullscreen && SCENIC_PAGE_KEYS.has(currentKey);
   const usesSharedGreenhouseBackground = !isFocusFullscreen
     && SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS.has(currentKey);
   const renderedUsesSharedGreenhouseBackground = !isFocusFullscreen
     && SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS.has(renderedKey);
+  const isPageScrollPage = !isFocusFullscreen && renderedKey === '1';
   const contentLoadingFallback = usesSharedGreenhouseBackground
     ? sharedGreenhousePageLoadingFallback
     : scenicPageLoadingFallback;
@@ -1069,17 +1057,18 @@ const AppInner: React.FC = () => {
   // Window control button styles
   const controlButtonStyle: React.CSSProperties = {
     WebkitAppRegion: 'no-drag',
-    height: 32,
-    width: 40,
+    height: 48,
+    width: 48,
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
     cursor: 'pointer',
-    transition: 'background-color 180ms ease, color 180ms ease, transform 180ms ease',
-    borderRadius: 6,
+    transition: 'background-color 180ms ease, color 180ms ease',
+    borderRadius: 0,
     border: 'none',
     background: 'transparent',
-    color: 'var(--lm-shell-chrome-text)',
+    color: 'var(--lm-frame-ink)',
+    padding: 4,
   } as React.CSSProperties;
 
   const handleSplashFinish = () => {
@@ -1104,7 +1093,7 @@ const AppInner: React.FC = () => {
           </Suspense>
         ) : null}
         <Layout
-          className={`lm-app-shell lm-app-shell--ambient-chrome${isFocusFullscreen ? ' lm-app-shell--fullscreen' : (collapsed ? ' lm-app-shell--sidebar-collapsed' : ' lm-app-shell--sidebar-expanded')}`}
+          className={`lm-app-shell lm-app-shell--ambient-chrome${isMaximized ? ' lm-app-shell--maximized' : ''}${isFocusFullscreen ? ' lm-app-shell--fullscreen' : (collapsed ? ' lm-app-shell--sidebar-collapsed' : ' lm-app-shell--sidebar-expanded')}`}
           data-testid="lm-app-shell"
           style={{
             height: '100vh',
@@ -1133,10 +1122,10 @@ const AppInner: React.FC = () => {
                 <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
                   {/* Logo Area - Draggable */}
                   <div className={`lm-sidebar-logo ${collapsed ? 'lm-sidebar-logo--collapsed' : 'lm-sidebar-logo--expanded'}`} style={{
-                    height: 48, // Match header height
+                    height: 54,
                     display: 'flex',
                     alignItems: 'center',
-                    marginBottom: 16,
+                    marginBottom: 0,
                     flexShrink: 0,
                     WebkitAppRegion: 'drag', // Allow dragging from sidebar top
                     userSelect: 'none',
@@ -1144,12 +1133,12 @@ const AppInner: React.FC = () => {
                     <div className="lm-sidebar-brand-shell">
                       <img
                         className="lm-sidebar-brand-icon"
-                        src={appIconUrl}
+                        src={homeV1Assets.appLogo}
                         alt="LifeManager Logo"
-                        width={24}
-                        height={24}
+                        width={22}
+                        height={22}
                         draggable={false}
-                        style={{ borderRadius: 6, display: 'block' }}
+                        style={{ display: 'block' }}
                       />
                       <span className="lm-sidebar-brand-text">
                         LifeManager
@@ -1181,60 +1170,76 @@ const AppInner: React.FC = () => {
                     ) : sidebarMenuFallback}
                   </div>
 
-                  {/* User Profile Area - Fixed at bottom */}
-                  <div
-                    className="lm-sidebar-user-hitarea"
-                    data-testid="lm-sidebar-user-entry"
-                    style={{
-                      flexShrink: 0,
-                      cursor: 'pointer',
-                      WebkitAppRegion: 'no-drag',
-                    } as React.CSSProperties}
-                    onClick={() => openUserOptions()}
-                  >
+                  {/* 底部：头像 + 设置 + 折叠 */}
+                  <div className="lm-sidebar-footer">
                     <div
-                      className={`lm-sidebar-user-entry ${collapsed ? 'lm-sidebar-user-entry--collapsed' : 'lm-sidebar-user-entry--expanded'}`}
+                      className="lm-sidebar-user-hitarea"
+                      data-testid="lm-sidebar-user-entry"
                       style={{
+                        flexShrink: 0,
+                        cursor: 'pointer',
                         WebkitAppRegion: 'no-drag',
                       } as React.CSSProperties}
+                      onClick={() => openUserOptions()}
                     >
-                      <Avatar
-                        src={userSettings?.general.avatar || DEFAULT_AVATAR}
-                        style={{ backgroundColor: 'var(--color-primary)', flexShrink: 0 }}
-                      />
-                      <div className="lm-sidebar-user-copy">
-                        <div className="lm-sidebar-user-name">
-                          {userSettings?.general.username || '用户'}
-                        </div>
-                        <div className="lm-sidebar-user-signature">
-                          {userSettings?.general.signature?.trim() ? userSettings.general.signature.trim() : '设置个性签名'}
-                        </div>
-                      </div>
                       <div
-                        className="lm-sidebar-user-options-indicator"
-                        data-testid="sidebar-user-options-entry-hint"
-                        aria-hidden="true"
+                        className={`lm-sidebar-user-entry ${collapsed ? 'lm-sidebar-user-entry--collapsed' : 'lm-sidebar-user-entry--expanded'}`}
+                        style={{
+                          WebkitAppRegion: 'no-drag',
+                        } as React.CSSProperties}
+                        title={userSettings?.general.username || '用户设置'}
                       >
-                        <EllipsisOutlined style={{ fontSize: 12 }} />
+                        <Avatar
+                          size={32}
+                          src={userSettings?.general.avatar || DEFAULT_AVATAR}
+                          style={{ backgroundColor: 'var(--color-primary)', flexShrink: 0 }}
+                        />
+                        <div className="lm-sidebar-user-copy">
+                          <div className="lm-sidebar-user-name">
+                            {userSettings?.general.username || '用户'}
+                          </div>
+                          <div className="lm-sidebar-user-signature">
+                            {userSettings?.general.signature?.trim() ? userSettings.general.signature.trim() : '设置个性签名'}
+                          </div>
+                        </div>
+                        <div
+                          className="lm-sidebar-user-options-indicator"
+                          data-testid="sidebar-user-options-entry-hint"
+                          aria-hidden="true"
+                        >
+                          <EllipsisOutlined style={{ fontSize: 12 }} />
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <button
-                    type="button"
-                    className="lm-sidebar-collapse-button"
-                    aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
-                    onClick={() => handleCollapse(!collapsed)}
-                    style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                  >
-                    <span aria-hidden="true" className="lm-sidebar-collapse-button__chevron">
-                      {collapsed ? (
-                        <PanelLeftOpen size={17} strokeWidth={1.9} />
-                      ) : (
-                        <PanelLeftClose size={17} strokeWidth={1.9} />
-                      )}
-                    </span>
-                  </button>
+                    <div className="lm-sidebar-footer-actions">
+                      <button
+                        type="button"
+                        className="lm-sidebar-settings-button"
+                        aria-label="打开设置"
+                        title="设置"
+                        onClick={() => openUserOptions()}
+                        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                      >
+                        <img src={homeV1Assets.settingsIcon} alt="" />
+                      </button>
+                      <button
+                        type="button"
+                        className="lm-sidebar-collapse-button"
+                        aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
+                        onClick={() => handleCollapse(!collapsed)}
+                        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                      >
+                        <span aria-hidden="true" className="lm-sidebar-collapse-button__chevron">
+                          {collapsed ? (
+                            <PanelLeftOpen size={18} strokeWidth={1.9} />
+                          ) : (
+                            <PanelLeftClose size={18} strokeWidth={1.9} />
+                          )}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </Sider>
 
@@ -1243,45 +1248,32 @@ const AppInner: React.FC = () => {
                 data-testid="lm-shell-titlebar"
                 style={{
                   gridArea: 'titlebar',
-                  padding: '0 16px 0 24px',
-                  backdropFilter: 'blur(10px)',
-                  WebkitBackdropFilter: 'blur(10px)',
+                  padding: 0,
                   height: 48,
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'space-between',
+                  justifyContent: 'flex-end',
                   flexShrink: 0,
                   WebkitAppRegion: 'drag', // Allow dragging
                   zIndex: 20,
                 } as React.CSSProperties}
                 onDoubleClick={() => window.electronAPI?.toggleMaximize()}
               >
-                {/* Left: Page Title */}
-                <div className="lm-shell-titlebar__title" style={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
-                  <Title className="lm-app-title" level={5} style={{ margin: 0, fontWeight: 600 }}>
-                    {currentTitle}
-                  </Title>
-                </div>
-
-                {/* Right: Date & Window Controls */}
                 <div
                   className="lm-shell-titlebar__actions"
                   style={{
                     display: 'flex',
                     alignItems: 'center',
-                    gap: 16,
+                    gap: 0,
                     minWidth: 0,
                   }}
                 >
-                  <TitlebarDate userSettings={userSettings || undefined} />
-
-                  {/* Window Controls Group */}
                   <div
                     className="window-controls"
                     style={{
                       display: 'flex',
-                      alignItems: 'center',
-                      gap: 4,
+                      alignItems: 'stretch',
+                      gap: 0,
                       flexShrink: 0,
                       WebkitAppRegion: 'no-drag',
                     } as React.CSSProperties}
@@ -1291,8 +1283,9 @@ const AppInner: React.FC = () => {
                       className="window-control-btn"
                       style={{ ...controlButtonStyle, WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                       title="最小化"
+                      aria-label="最小化"
                     >
-                      <svg width="10" height="10" viewBox="0 0 10.2 1"><path d="M0 0h10.2v1H0z" fill="currentColor"/></svg>
+                      <img src={homeV1Assets.windowMinimize} alt="" />
                     </button>
 
                     <button
@@ -1300,12 +1293,13 @@ const AppInner: React.FC = () => {
                       className="window-control-btn"
                       style={{ ...controlButtonStyle, WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                       title={isMaximized ? "向下还原" : "最大化"}
+                      aria-label={isMaximized ? "向下还原" : "最大化"}
                     >
-                      {isMaximized ? (
-                        <svg width="10" height="10" viewBox="0 0 10.2 10.1"><path d="M2.1 0v2H0v8.1h8.2v-2h2V0H2.1zm5.1 9.1H1V3h6.2v6.1zM9.2 7H8V2H3V1h6.2v6z" fill="currentColor"/></svg>
-                      ) : (
-                        <svg width="10" height="10" viewBox="0 0 10.2 10.1"><path d="M0 0v10.1h10.2V0H0zm9.2 9.1H1V1h8.2v8.1z" fill="currentColor"/></svg>
-                      )}
+                      <img
+                        src={homeV1Assets.windowMaximize}
+                        alt=""
+                        style={isMaximized ? { transform: 'rotate(180deg)' } : undefined}
+                      />
                     </button>
 
                     <button
@@ -1313,8 +1307,9 @@ const AppInner: React.FC = () => {
                       className="window-control-close"
                       style={{ ...controlButtonStyle, WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                       title="关闭"
+                      aria-label="关闭"
                     >
-                      <svg width="10" height="10" viewBox="0 0 10.2 10.1"><path d="M10.2.7L9.5 0 5.1 4.4.7 0 0 .7l4.4 4.4L0 9.4l.7.7 4.4-4.4 4.4 4.4.7-.7-4.4-4.4z" fill="currentColor"/></svg>
+                      <img src={homeV1Assets.windowClose} alt="" />
                     </button>
                   </div>
                 </div>
@@ -1339,11 +1334,11 @@ const AppInner: React.FC = () => {
               }}
             >
               <div
-                className={`lm-page-viewport${isScenicPage ? ' lm-page-viewport--scenic' : ''}${usesSharedGreenhouseBackground ? ' lm-page-viewport--shared-greenhouse' : ''}`}
+                className={`lm-page-viewport${isScenicPage ? ' lm-page-viewport--scenic' : ''}${usesSharedGreenhouseBackground ? ' lm-page-viewport--shared-greenhouse' : ''}${isPageScrollPage ? ' lm-page-viewport--page-scroll' : ''}`}
                 data-testid="lm-page-viewport"
                 style={{
                   flex: 1,
-                  overflowY: (isFocusFullscreen || isScenicPage) ? 'hidden' : 'auto',
+                  overflowY: isPageScrollPage ? 'auto' : ((isFocusFullscreen || isScenicPage) ? 'hidden' : 'auto'),
                   overflowX: 'hidden',
                   paddingRight: (isFocusFullscreen || isScenicPage) ? 0 : 8,
                   paddingTop: (isFocusFullscreen || isScenicPage) ? 0 : 16,
@@ -1362,7 +1357,7 @@ const AppInner: React.FC = () => {
                 ) : null}
                 <div
                   key={renderedKey}
-                  className={`lm-page-transition-layer${renderedUsesSharedGreenhouseBackground ? ' lm-page-transition-layer--shared-greenhouse' : ''}${renderedUsesSharedGreenhouseBackground && sharedGreenhouseTransitionPhase !== 'idle' ? ` lm-page-transition-layer--shared-greenhouse-${sharedGreenhouseTransitionPhase}` : ''}`}
+                  className={`lm-page-transition-layer${renderedUsesSharedGreenhouseBackground ? ' lm-page-transition-layer--shared-greenhouse' : ''}${renderedUsesSharedGreenhouseBackground && sharedGreenhouseTransitionPhase !== 'idle' ? ` lm-page-transition-layer--shared-greenhouse-${sharedGreenhouseTransitionPhase}` : ''}${isPageScrollPage ? ' lm-page-transition-layer--page-scroll' : ''}`}
                   data-testid="lm-page-transition-layer"
                   data-page-key={renderedKey}
                   data-transition-phase={sharedGreenhouseTransitionPhase}

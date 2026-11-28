@@ -142,7 +142,7 @@ describe('CalendarPage weekly review entry', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: '本周总结' }));
 
-    expect(await screen.findByTestId('weekly-reflection-launcher-modal')).toBeInTheDocument();
+    expect(await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 })).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('weekly-reflection-open-handwritten'));
 

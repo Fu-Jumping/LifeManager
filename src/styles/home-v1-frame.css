@@ -1,0 +1,407 @@
+/* Home v1 全局窗口框架覆盖层
+ * 说明：src/styles/greenhouse.css 的旧 shell 规则保持不变（旧测试按 CSS 源码断言）；
+ * 本文件在其后加载，用更高优先级覆盖视觉，不改 DOM 骨架与窗口行为。
+ */
+
+:root {
+  --lm-home-ui-font: 'OPPO Sans 4.0', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  --lm-home-title-font: 'ChillJinshuSong Compact', 'Songti SC', 'Noto Serif SC', serif;
+  --lm-home-brand-font: 'Google Sans Flex', 'OPPO Sans 4.0', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  --lm-frame-chrome: #ffffff;
+  --lm-frame-surface: #fbf9f6;
+  --lm-frame-ink: #1b1c1a;
+  --lm-frame-ink-secondary: rgba(27, 28, 26, 0.7);
+  --lm-frame-ink-tertiary: rgba(27, 28, 26, 0.44);
+  --lm-frame-fill: rgba(48, 49, 47, 0.05);
+  --lm-frame-line: rgba(27, 28, 26, 0.08);
+}
+
+/* ---------- 外壳与 chrome ---------- */
+.lm-app-shell {
+  background: var(--lm-frame-chrome) !important;
+}
+
+.lm-app-shell::before {
+  background: var(--lm-frame-chrome) !important;
+  box-shadow: none !important;
+}
+
+.lm-app-shell--fullscreen {
+  background: #f6f5ec;
+}
+
+/* ---------- 侧栏 ---------- */
+.lm-app-sidebar.ant-layout-sider {
+  background: var(--lm-frame-chrome) !important;
+  border-right: 0 !important;
+}
+
+.lm-app-sidebar .ant-layout-sider-children {
+  padding: 0 16px 16px;
+  box-sizing: border-box;
+}
+
+.lm-sidebar-logo {
+  height: 54px !important;
+  margin-bottom: 0 !important;
+  padding: 0 16px !important;
+  justify-content: center !important;
+  border-bottom: 0 !important;
+}
+
+.lm-sidebar-brand-shell {
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+}
+
+.lm-sidebar-brand-icon {
+  width: 22px !important;
+  height: 22px !important;
+  flex-basis: 22px;
+  border-radius: 0 !important;
+}
+
+.lm-sidebar-brand-text {
+  max-width: 144px;
+  margin-left: 2px;
+  color: var(--lm-frame-ink);
+  font-family: var(--lm-home-brand-font);
+  font-size: 16px;
+  font-weight: 550;
+  line-height: 22px;
+  text-shadow: none;
+}
+
+.lm-sidebar-menu-scroll {
+  padding: 0 !important;
+}
+
+.lm-sidebar-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.lm-app-shell .sidebar-item {
+  min-height: 40px;
+  height: 40px;
+  margin: 0;
+  padding: 8px 10px !important;
+  gap: 6px;
+  border: 0 !important;
+  border-radius: 10px !important;
+  background: transparent;
+  color: var(--lm-frame-ink-secondary) !important;
+  font-family: var(--lm-home-ui-font);
+  font-weight: 420;
+  text-shadow: none;
+  box-shadow: none !important;
+}
+
+.lm-app-shell .sidebar-item:hover {
+  border-color: transparent !important;
+  background: rgba(48, 49, 47, 0.04) !important;
+  color: var(--lm-frame-ink) !important;
+  box-shadow: none !important;
+}
+
+.lm-app-shell .sidebar-item.active {
+  background: var(--lm-frame-fill) !important;
+  color: var(--lm-frame-ink) !important;
+  text-shadow: none;
+  box-shadow: none !important;
+}
+
+.lm-app-shell .sidebar-item__icon {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+}
+
+.sidebar-item__glyph {
+  display: block;
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  opacity: 0.7;
+  transition: opacity 160ms ease;
+}
+
+.lm-app-shell .sidebar-item.active .sidebar-item__glyph,
+.lm-app-shell .sidebar-item:hover .sidebar-item__glyph {
+  opacity: 1;
+}
+
+.lm-app-shell .sidebar-item__label {
+  max-width: 180px;
+  margin-left: 0;
+  font-family: var(--lm-home-ui-font);
+  font-size: 16px;
+  font-weight: 420;
+  line-height: 22px;
+  text-shadow: none;
+}
+
+.lm-app-shell .sidebar-item--collapsed {
+  justify-content: center;
+  padding: 8px !important;
+}
+
+.lm-app-shell .sidebar-item--collapsed .sidebar-item__glyph {
+  opacity: 0.75;
+}
+
+/* 底部：头像 + 设置 + 折叠 */
+.lm-sidebar-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  width: 100%;
+  height: 32px;
+  margin-top: 8px;
+}
+
+.lm-sidebar-user-hitarea {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0 !important;
+  margin: 0 !important;
+  flex: 0 0 auto;
+}
+
+.lm-sidebar-user-entry,
+.lm-sidebar-user-entry--expanded,
+.lm-sidebar-user-entry--collapsed {
+  width: 32px !important;
+  height: 32px !important;
+  min-width: 32px;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 999px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  justify-content: flex-start;
+}
+
+.lm-sidebar-user-entry .ant-avatar {
+  width: 32px !important;
+  height: 32px !important;
+  line-height: 32px !important;
+  background: #eaf6ee !important;
+  color: #2a8851 !important;
+  box-shadow: none !important;
+}
+
+.lm-sidebar-user-copy {
+  display: none !important;
+}
+
+.lm-sidebar-user-options-indicator,
+[data-testid='sidebar-user-options-entry-hint'] {
+  display: none !important;
+}
+
+.lm-sidebar-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.lm-sidebar-settings-button,
+.lm-app-shell .lm-sidebar-collapse-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px;
+  padding: 4px !important;
+  border: 0 !important;
+  border-top: 0 !important;
+  border-radius: 8px;
+  background: transparent !important;
+  color: var(--lm-frame-ink-secondary);
+  box-shadow: none !important;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.lm-sidebar-settings-button:hover,
+.lm-app-shell .lm-sidebar-collapse-button:hover {
+  background: rgba(48, 49, 47, 0.06) !important;
+  color: var(--lm-frame-ink);
+}
+
+.lm-sidebar-settings-button img,
+.lm-app-shell .lm-sidebar-collapse-button svg {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+
+.lm-app-shell .lm-sidebar-collapse-button__chevron {
+  position: static !important;
+  top: auto !important;
+  left: auto !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px !important;
+  height: 20px !important;
+  border-radius: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+  transform: none !important;
+  transition: none;
+}
+
+.lm-app-shell .lm-sidebar-collapse-button:hover .lm-sidebar-collapse-button__chevron {
+  background: transparent !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+
+.lm-app-shell--sidebar-collapsed .lm-sidebar-footer {
+  flex-direction: column;
+  height: auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.lm-app-shell--sidebar-collapsed .lm-sidebar-footer-actions {
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lm-app-shell--sidebar-collapsed .lm-sidebar-settings-button {
+  display: none;
+}
+
+.lm-app-shell--sidebar-collapsed .lm-sidebar-user-hitarea {
+  justify-content: center !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+
+/* ---------- 标题栏 ---------- */
+.lm-shell-titlebar.ant-layout-header {
+  padding: 0 !important;
+  background: var(--lm-frame-chrome) !important;
+  border-bottom: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  justify-content: flex-end !important;
+}
+
+.lm-shell-titlebar__title {
+  display: none !important;
+}
+
+.lm-shell-titlebar__date {
+  display: none !important;
+}
+
+.lm-shell-titlebar__actions {
+  gap: 0 !important;
+  height: 48px;
+}
+
+.window-controls {
+  gap: 0 !important;
+  height: 48px;
+  align-items: stretch;
+}
+
+.window-control-btn,
+.window-control-close {
+  width: 48px !important;
+  height: 48px !important;
+  min-width: 48px;
+  padding: 4px !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: var(--lm-frame-ink) !important;
+}
+
+.window-control-btn:hover {
+  background-color: rgba(27, 28, 26, 0.06) !important;
+}
+
+.window-control-close:hover {
+  background-color: #e81123 !important;
+  color: #fff !important;
+}
+
+.window-control-close:hover img {
+  filter: brightness(0) invert(1);
+}
+
+.window-control-btn img,
+.window-control-close img {
+  display: block;
+  width: 16px;
+  height: 16px;
+  pointer-events: none;
+}
+
+/* ---------- 内容面板 ---------- */
+.lm-content-surface {
+  background: var(--lm-frame-surface) !important;
+  border: 0 !important;
+  border-top-left-radius: 18px !important;
+  box-shadow:
+    inset 1px 1px 0 rgba(255, 255, 255, 0.72),
+    0 0 0 1px rgba(27, 28, 26, 0.04) !important;
+}
+
+.lm-content-surface::before,
+.lm-content-surface::after {
+  background: var(--lm-frame-line) !important;
+}
+
+.lm-content-surface--standard .lm-page-viewport,
+.lm-content-surface--scenic .lm-page-viewport {
+  background: var(--lm-frame-surface) !important;
+}
+
+.lm-content-surface--fullscreen {
+  background: var(--lm-frame-surface) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+/* ---------- 窗口最大化 ---------- */
+.lm-app-shell--maximized .lm-content-surface {
+  border-top-left-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.lm-app-shell--maximized .lm-content-surface::before,
+.lm-app-shell--maximized .lm-content-surface::after {
+  display: none !important;
+}
+
+/* ---------- 窄窗 ---------- */
+@media (max-width: 980px) {
+  .lm-shell-titlebar.ant-layout-header {
+    padding: 0 !important;
+  }
+
+  .window-control-btn,
+  .window-control-close {
+    width: 44px !important;
+    min-width: 44px;
+  }
+
+  .lm-sidebar-brand-text {
+    font-size: 15px;
+  }
+}

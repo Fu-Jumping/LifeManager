@@ -10,16 +10,18 @@ import {
   Typography,
   Upload,
 } from 'antd';
-import { UploadOutlined } from '@ant-design/icons';
+import {
+  ClockCircleOutlined,
+  HistoryOutlined,
+  LineChartOutlined,
+  MoonOutlined,
+  RightOutlined,
+  UploadOutlined,
+} from '@ant-design/icons';
 import dayjs from 'dayjs';
 import type { Dayjs } from 'dayjs';
-import {
-  figmaGreenhouseAssetGroups,
-  figmaGreenhouseAssets,
-} from '../../../assets/figma-greenhouse/figmaAssetManifest';
 import { saveSleepRecord } from '../../../commands/wellness';
-import { GeneratedEmptyState } from '../../../components/generated-ui-assets/GeneratedEmptyState';
-import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
+import { PaperButton } from '../../../components/paper';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import {
@@ -41,10 +43,7 @@ import SleepRecordModal from '../../../components/Sleep/SleepRecordModal';
 import HealthRecordRangeSwitch from './HealthRecordRangeSwitch';
 
 const { Text, Paragraph } = Typography;
-const healthAssets = figmaGreenhouseAssets.health;
-const sleepAssets = figmaGreenhouseAssetGroups.health.sleep;
-
-const getHealthAssetUrl = (assetName: keyof typeof healthAssets): string => healthAssets[assetName];
+const paperFloatingSelectClassNames = { popup: { root: 'paper-floating' } };
 
 interface SleepHealthSectionProps {
   selectedDate: Dayjs;
@@ -92,9 +91,10 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   const [importing, setImporting] = useState(false);
   const [importReport, setImportReport] = useState<string>('');
   const historyScrollbar = useTransientScrollbar();
+  const importPanelScrollbar = useTransientScrollbar();
   const importMappingScrollbar = useTransientScrollbar();
   const importPreviewScrollbar = useTransientScrollbar();
-  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+  const selectClassNames = paperFloatingSelectClassNames;
 
   const fetchSleepRecords = useCallback(async () => {
     try {
@@ -233,14 +233,14 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
 
   return (
     <>
-      <section className="health-sleep-layout" data-testid="health-sleep-layout">
+      <section className="health-sleep-layout" data-testid="health-sleep-layout" data-surface="paper">
       <aside
-        className="health-record-glass-panel health-sleep-history-panel"
+        className="health-record-paper-panel health-sleep-history-panel"
         data-testid="health-sleep-history-panel"
       >
         <div className="health-record-panel-header">
           <div className="health-record-panel-title">
-            <img src={getHealthAssetUrl(sleepAssets.history.titleIcon)} alt="" draggable={false} />
+            <HistoryOutlined aria-hidden="true" />
             <span>{showAllHistory ? '历史记录(全部)' : '历史记录(最近14天)'}</span>
           </div>
         </div>
@@ -252,21 +252,8 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
           {historyRecords.length === 0 ? (
             <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无睡眠历史记录" />
           ) : (
-            historyRecords.map((record, index) => {
+            historyRecords.map((record) => {
               const isSelected = record.date === selectedDateText;
-              const firstUnselectedIndex = historyRecords.findIndex(
-                (item) => item.date !== selectedDateText,
-              );
-              const moonAsset = isSelected
-                ? sleepAssets.history.activeMoon
-                : index === firstUnselectedIndex
-                  ? sleepAssets.history.inactiveMoon
-                  : sleepAssets.history.alternateMoon;
-              const recordIconAsset = isSelected
-                ? sleepAssets.history.activeRecordIcon
-                : index === firstUnselectedIndex
-                  ? sleepAssets.history.inactiveRecordIcon
-                  : sleepAssets.history.alternateRecordIcon;
               return (
                 <button
                   key={record.id}
@@ -274,28 +261,13 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                   className={`health-sleep-history-item${isSelected ? ' is-selected' : ''}`}
                   onClick={() => onSelectDate?.(dayjs(record.date))}
                 >
-                  <img
-                    src={getHealthAssetUrl(moonAsset)}
-                    alt=""
-                    draggable={false}
-                  />
-                  <span>{record.date}</span>
-                  <span>{dayjs(record.date).locale('zh-cn').format('ddd')}</span>
-                  <span className="health-sleep-history-item__type">
-                    <img
-                      src={getHealthAssetUrl(recordIconAsset)}
-                      alt=""
-                      draggable={false}
-                    />
-                    睡眠记录
+                  <MoonOutlined className="health-sleep-history-item__moon" aria-hidden="true" />
+                  <span className="health-sleep-history-item__date">{record.date}</span>
+                  <span className="health-sleep-history-item__weekday">
+                    {dayjs(record.date).locale('zh-cn').format('ddd')}
                   </span>
                   {isSelected ? (
-                    <img
-                      src={getHealthAssetUrl(sleepAssets.panelDecoration)}
-                      alt=""
-                      className="health-sleep-history-item__chevron"
-                      draggable={false}
-                    />
+                    <RightOutlined className="health-sleep-history-item__chevron" aria-hidden="true" />
                   ) : null}
                 </button>
               );
@@ -313,23 +285,17 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
             ]}
             onChange={(value) => setShowAllHistory(value === 'all')}
           />
-          <img
-            src={getHealthAssetUrl(sleepAssets.history.wateringCan)}
-            alt=""
-            className="health-sleep-history-panel__decor"
-            draggable={false}
-          />
         </div>
       </aside>
 
       <div className="health-sleep-main-column">
         <section
-          className="health-record-glass-panel health-sleep-main-panel"
+          className="health-record-paper-panel health-sleep-main-panel"
           data-testid="health-sleep-main-panel"
         >
           <div className="health-record-panel-header">
             <div className="health-record-panel-title">
-              <img src={getHealthAssetUrl(sleepAssets.mainRecord.titleIcon)} alt="" draggable={false} />
+              <ClockCircleOutlined aria-hidden="true" />
               <span>睡眠主记录</span>
             </div>
           </div>
@@ -342,18 +308,6 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
             data-has-record={selectedRecord ? 'true' : 'false'}
             data-density="compact-record"
           >
-            <div
-              className="health-sleep-main-card__bed-shell"
-              data-testid="health-sleep-main-card-bed-fade"
-              aria-hidden="true"
-            >
-              <img
-                src={getHealthAssetUrl(sleepAssets.mainRecord.bedBackground)}
-                alt=""
-                className="health-sleep-main-card__bed"
-                draggable={false}
-              />
-            </div>
             {selectedRecord ? (
               <div className="health-sleep-main-card__content">
                 <strong>{`${selectedRecord.bedTime} - ${selectedRecord.wakeTime}`}</strong>
@@ -371,42 +325,46 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                 ) : null}
               </div>
             ) : (
-              <GeneratedEmptyState
-                assetName="prop-health-sleep-empty-bed"
-                description="当天还没有睡眠记录"
-                density="compact"
-                className="health-sleep-main-card__empty-state"
-              />
+              <div className="health-sleep-main-card__empty-state" data-state="paper-empty">
+                <span className="health-sleep-main-card__empty-icon" aria-hidden="true">
+                  <MoonOutlined />
+                </span>
+                <strong>当天还没有睡眠记录</strong>
+                <p>补记入睡和起床时间，保持作息观察连续。</p>
+              </div>
             )}
-            <Button
-              type="primary"
-              className={`health-sleep-main-card__edit-button ${
-                selectedRecord
-                  ? 'health-sleep-main-card__edit-button--record'
-                  : 'health-sleep-main-card__edit-button--empty'
-              }`}
-              onClick={() => setEditorVisible(true)}
-            >
-              <img
-                src={getHealthAssetUrl(sleepAssets.mainRecord.editIcon)}
-                alt=""
-                draggable={false}
-              />
-              {selectedRecord ? '编辑睡眠' : '记录睡眠'}
-            </Button>
+            <div className="health-sleep-main-card__actions">
+              <PaperButton
+                type="primary"
+                icon={<ClockCircleOutlined aria-hidden="true" />}
+                className={`health-sleep-main-card__edit-button ${
+                  selectedRecord
+                    ? 'health-sleep-main-card__edit-button--record'
+                    : 'health-sleep-main-card__edit-button--empty'
+                }`}
+                onClick={() => setEditorVisible(true)}
+              >
+                {selectedRecord ? '编辑睡眠' : '记录睡眠'}
+              </PaperButton>
+            </div>
           </div>
         </section>
 
         <section
-          className="health-record-glass-panel health-sleep-import-panel"
+          className="health-record-paper-panel health-sleep-import-panel"
           data-testid="health-sleep-import-panel"
         >
           <div className="health-record-panel-header">
             <div className="health-record-panel-title">
-              <img src={getHealthAssetUrl(sleepAssets.importPanel.titleIcon)} alt="" draggable={false} />
+              <UploadOutlined aria-hidden="true" />
               <span>手动导入设备CSV</span>
             </div>
           </div>
+          <div
+            data-testid="health-sleep-import-scroll"
+            className={`health-sleep-import-scroll ${importPanelScrollbar.scrollbarClassName}`}
+            onScroll={importPanelScrollbar.handleScroll}
+          >
           <Space orientation="vertical" size={12} className="health-sleep-import-panel__content">
             <Space.Compact className="health-sleep-import-panel__controls">
               <Select<SleepImportVendor>
@@ -445,7 +403,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
               </Button>
             </div>
 
-            {importReport ? <Alert type="info" showIcon message={importReport} /> : null}
+            {importReport ? <Alert type="info" showIcon title={importReport} /> : null}
 
             {mappingMode && parsedTable ? (
               <div
@@ -519,7 +477,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
               >
                 <Table<SleepImportRowDraft>
                   size="small"
-                  rowKey={(item, index) => `${item.date}:${item.bedTime}:${item.wakeTime}:${index}`}
+                  rowKey={(item) => `${item.date}:${item.bedTime}:${item.wakeTime}:${item.memo ?? ''}`}
                   pagination={false}
                   dataSource={pendingDrafts}
                   columns={[
@@ -543,29 +501,18 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
               </div>
             ) : null}
           </Space>
-          <img
-            src={getHealthAssetUrl(sleepAssets.importPanel.bottomGarden)}
-            alt=""
-            className="health-sleep-import-panel__garden-decor"
-            draggable={false}
-          />
-          <img
-            src={getHealthAssetUrl(sleepAssets.importPanel.lowerDecor)}
-            alt=""
-            className="health-sleep-import-panel__lower-decor"
-            draggable={false}
-          />
+          </div>
         </section>
       </div>
 
       <aside className="health-sleep-side-column">
         <section
-          className="health-record-glass-panel health-sleep-trend-panel"
+          className="health-record-paper-panel health-sleep-trend-panel"
           data-testid="health-sleep-trend-panel"
         >
           <div className="health-record-panel-header">
             <div className="health-record-panel-title">
-              <img src={getHealthAssetUrl(sleepAssets.trend.titleIcon)} alt="" draggable={false} />
+              <LineChartOutlined aria-hidden="true" />
               <span>睡眠趋势洞察（近七天）</span>
             </div>
           </div>
@@ -596,9 +543,6 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
               </div>
             </div>
           </div>
-          <img src={getHealthAssetUrl(sleepAssets.trend.leftVine)} alt="" className="health-sleep-trend-panel__left-decor" draggable={false} />
-          <img src={getHealthAssetUrl(sleepAssets.trend.fenceDecor)} alt="" className="health-sleep-trend-panel__fence-decor" draggable={false} />
-          <img src={getHealthAssetUrl(sleepAssets.trend.rightPlant)} alt="" className="health-sleep-trend-panel__right-decor" draggable={false} />
         </section>
       </aside>
     </section>

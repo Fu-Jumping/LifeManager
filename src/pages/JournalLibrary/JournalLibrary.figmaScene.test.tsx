@@ -54,41 +54,58 @@ vi.mock('./hooks/useJournalLibrary', () => ({
   useJournalLibrary: () => hookState,
 }));
 
-describe('JournalLibrary Figma greenhouse scene', () => {
+describe('JournalLibrary paper workbench scene', () => {
   beforeEach(() => {
     localStorage.clear();
   });
 
-  it('uses the shared Notes Figma scene while preserving journal actions and runtime assets', async () => {
+  it('uses the paper Notes scene while preserving journal actions and the mirror note', async () => {
     const { container } = render(<JournalLibraryWorkspace />);
 
     const scene = await screen.findByTestId('notes-figma-scene');
-    expect(scene).toHaveClass('journal-greenhouse');
+    expect(scene).toHaveClass('notes-paper-scene');
+    expect(scene).toHaveClass('journal-paper-scene');
     expect(scene).not.toHaveClass('greenhouse-workspace');
-    expect(scene).toHaveAttribute('data-background-source', 'app-shared-greenhouse');
-    expect(scene).toHaveAttribute('data-background-asset', 'daily-summary-garden/garden-ground.png');
+    expect(scene).toHaveAttribute('data-paper-scene', 'journals');
+    expect(scene).not.toHaveAttribute('data-background-source');
+    expect(scene).not.toHaveAttribute('data-background-asset');
     expect(screen.getByTestId('journal-library-workspace')).toBeInTheDocument();
+    expect(container.querySelector('.notes-paper-stage')).toBeTruthy();
 
     expect(screen.getByRole('button', { name: '打开笔记' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '回到今天' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '打开日记库根目录' })).toBeInTheDocument();
+    expect(screen.getByText('日记库')).toBeInTheDocument();
+    expect(
+      screen.getByText('当前阶段日记库仍不开放正式删除入口，清空正文只会保留为空白日记。'),
+    ).toBeInTheDocument();
 
-    expect(screen.getByTestId('notes-figma-topbar-plant')).toHaveAttribute(
-      'src',
-      expect.stringContaining('mpjtg4m6-nl901fm.png'),
-    );
-    expect(screen.getAllByTestId('notes-figma-sidebar-bottom-decor')).toHaveLength(3);
-    expect(screen.getByTestId('notes-figma-editor-right-plant')).toHaveAttribute(
-      'src',
-      expect.stringContaining('mpjtg4m6-we1xh68.png'),
-    );
-    expect(screen.getByTestId('notes-figma-editor-bottom-strip')).toHaveAttribute(
-      'src',
-      expect.stringContaining('mpjtg4m6-k02gqhv.png'),
-    );
+    for (const testId of [
+      'notes-figma-topbar-plant',
+      'notes-figma-sidebar-header-plant',
+      'notes-figma-sidebar-bottom-decor',
+      'notes-figma-editor-title-plant',
+      'notes-figma-editor-right-plant',
+      'notes-figma-editor-bottom-strip',
+      'notes-figma-editor-right-vine',
+      'notes-figma-editor-terrarium',
+    ]) {
+      expect(container.querySelectorAll(`[data-testid="${testId}"]`)).toHaveLength(0);
+    }
 
     for (const image of Array.from(container.querySelectorAll('img'))) {
       expect(image.getAttribute('src') || '').not.toContain('.figma/');
+      expect(image.getAttribute('src') || '').not.toContain('figma-greenhouse');
     }
+  });
+
+  it('renders the journal tree, search and editor inside paper surfaces', async () => {
+    const { container } = render(<JournalLibraryWorkspace />);
+
+    await screen.findByTestId('notes-figma-scene');
+    expect(container.querySelector('.notes-sidebar')).toBeTruthy();
+    expect(container.querySelector('.notes-tree')).toBeTruthy();
+    expect(container.querySelector('.notes-editor')).toBeTruthy();
+    expect(await screen.findByTestId('journal-mdx-editor')).toBeInTheDocument();
   });
 });

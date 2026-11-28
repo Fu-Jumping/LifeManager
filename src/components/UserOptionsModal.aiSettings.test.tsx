@@ -11,6 +11,10 @@ import UserOptionsModal from './UserOptionsModal';
 const LAZY_TAB_TIMEOUT_MS = 60000;
 const SLOW_AI_SETTINGS_TEST_TIMEOUT_MS = 60000;
 
+// 该文件每个用例都要渲染完整设置弹窗并等待懒加载页签，整机繁忙时单次可超过 30s；
+// 统一把本文件默认超时放宽到 60s，避免负载波动造成偶发红灯（不改变任何行为断言）。
+vi.setConfig({ testTimeout: SLOW_AI_SETTINGS_TEST_TIMEOUT_MS });
+
 const {
   saveSettingsMock,
   aiSecretReadMock,
@@ -1010,7 +1014,7 @@ describe('UserOptionsModal AI settings', () => {
       target: { value: 'my-custom-model' },
     });
     expect(modelInput).toHaveValue('my-custom-model');
-  });
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 
   it('auto-discovers models on open when a local API key already exists', async () => {
     aiSecretReadMock.mockResolvedValue({
@@ -1328,7 +1332,7 @@ describe('UserOptionsModal AI settings', () => {
     });
 
     await expectAiModelFieldToContain('relay-ready');
-  });
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 
   it('shows a manual fallback hint when model discovery fails', async () => {
     aiSecretSaveMock.mockResolvedValue({

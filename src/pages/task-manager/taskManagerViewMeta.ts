@@ -1,4 +1,11 @@
-import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../assets/figma-greenhouse/figmaAssetManifest';
+import type { ComponentType } from 'react';
+import {
+  AppstoreOutlined,
+  CalendarOutlined,
+  BarChartOutlined,
+  SwitcherOutlined,
+  TableOutlined,
+} from '@ant-design/icons';
 import type { AIAssistantTaskManagerView } from '../../types/ai';
 
 export type TaskManagerViewKey = AIAssistantTaskManagerView;
@@ -9,48 +16,15 @@ export type TaskManagerViewMeta = {
   label: string;
   shortLabel: string;
   testId: string;
-  iconAsset: string;
+  icon: ComponentType<{ className?: string }>;
 };
 
-const taskManagerAssets = figmaGreenhouseAssets.taskManager;
-const taskManagerGroups = figmaGreenhouseAssetGroups.taskManager;
-
 export const TASK_MANAGER_VIEW_META: TaskManagerViewMeta[] = [
-  {
-    key: 'table',
-    label: '列表',
-    shortLabel: '列表',
-    testId: 'task-manager-view-table',
-    iconAsset: taskManagerAssets[taskManagerGroups.viewIcons.table],
-  },
-  {
-    key: 'kanban',
-    label: '看板',
-    shortLabel: '看板',
-    testId: 'task-manager-view-kanban',
-    iconAsset: taskManagerAssets[taskManagerGroups.viewIcons.kanban],
-  },
-  {
-    key: 'quadrant',
-    label: '四象限',
-    shortLabel: '四象限',
-    testId: 'task-manager-view-quadrant',
-    iconAsset: taskManagerAssets[taskManagerGroups.viewIcons.quadrant],
-  },
-  {
-    key: 'calendar',
-    label: '日历',
-    shortLabel: '日历',
-    testId: 'task-manager-view-calendar',
-    iconAsset: taskManagerAssets[taskManagerGroups.viewIcons.calendar],
-  },
-  {
-    key: 'gantt',
-    label: '甘特图',
-    shortLabel: '甘特图',
-    testId: 'task-manager-view-gantt',
-    iconAsset: taskManagerAssets[taskManagerGroups.viewIcons.gantt],
-  },
+  { key: 'table', label: '列表', shortLabel: '列表', testId: 'task-manager-view-table', icon: TableOutlined },
+  { key: 'kanban', label: '看板', shortLabel: '看板', testId: 'task-manager-view-kanban', icon: AppstoreOutlined },
+  { key: 'quadrant', label: '四象限', shortLabel: '四象限', testId: 'task-manager-view-quadrant', icon: SwitcherOutlined },
+  { key: 'calendar', label: '日历', shortLabel: '日历', testId: 'task-manager-view-calendar', icon: CalendarOutlined },
+  { key: 'gantt', label: '甘特图', shortLabel: '甘特图', testId: 'task-manager-view-gantt', icon: BarChartOutlined },
 ];
 
 export const TASK_MANAGER_VIEW_LABELS: Record<TaskManagerViewKey, string> = {

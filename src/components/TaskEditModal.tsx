@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Form, Input, Select, DatePicker, message, Button, Popconfirm, Tag } from 'antd';
+import { Form, Input, Select, DatePicker, message, Button, Popconfirm, Tag, Segmented } from 'antd';
 import { DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -12,8 +12,7 @@ import MarkdownEditor from './MarkdownEditor';
 import { applyManualProjectStatus, syncProjectTask } from '../services/projectRules';
 import { useTheme } from '../context/ThemeContext';
 import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
-import GreenhouseSegmentedControl from './GreenhouseSegmentedControl';
-import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
+import { PaperModal } from './paper/Paper';
 import { IconLabel } from './generated-icons/IconLabel';
 
 const { Option } = Select;
@@ -216,7 +215,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   return (
     <>
       <Form form={form} component={false} />
-      <GreenhouseModal
+      <PaperModal
         title={task ? '编辑任务' : '新建任务'}
         open={visible}
         onClose={onCancel}
@@ -236,7 +235,6 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               okText="删除"
               cancelText="取消"
               okButtonProps={{ danger: true }}
-              classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
             >
               <Button danger icon={<DeleteOutlined />} className="task-edit-greenhouse-form__delete">
                 删除
@@ -275,7 +273,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
             <section className="task-edit-greenhouse-form__section task-edit-greenhouse-form__side" aria-label="任务属性">
               <div className="task-edit-greenhouse-form__compact-row">
                 <Form.Item name="status" label="任务状态">
-                  <Select classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}>
+                  <Select>
                     {Object.entries(TASK_STATUSES).map(([key, { label, iconName }]) => (
                       <Option key={key} value={key}>
                         <span style={{ color: 'var(--color-text-main)' }}>
@@ -286,7 +284,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                   </Select>
                 </Form.Item>
                 <Form.Item name="quadrant" label="四象限">
-                  <Select classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}>
+                  <Select>
                     {Object.entries(TASK_QUADRANTS).map(([key, { label, iconName, color }]) => (
                       <Option key={key} value={key}>
                         <Tag color={color}>
@@ -300,7 +298,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
 
               <div className="task-edit-greenhouse-form__compact-row">
                 <Form.Item name="scene" label="场景">
-                  <Select allowClear classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}>
+                  <Select allowClear>
                     {Object.entries(TASK_SCENES).map(([key, { label, iconName, color }]) => (
                       <Option key={key} value={key}>
                         <Tag color={color}>
@@ -311,10 +309,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                   </Select>
                 </Form.Item>
                 <Form.Item name="color" label="颜色">
-                  <Select
-                    popupMatchSelectWidth={false}
-                    classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}
-                  >
+                  <Select popupMatchSelectWidth={false}>
                     {PRESET_COLORS.map(({ color, name }) => (
                       <Option key={color} value={color}>
                         <div className="task-edit-greenhouse-form__color-option">
@@ -332,32 +327,28 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               </Form.Item>
 
               <Form.Item label="时间安排" className="task-edit-greenhouse-form__time">
-                <GreenhouseSegmentedControl
+                <Segmented
                   options={[
                     { value: 'all_day', label: '全天任务' },
                     { value: 'time', label: '指定时间' },
                   ]}
                   value={timeMode}
-                  onChange={setTimeMode}
-                  ariaLabel="时间安排"
+                  onChange={(value) => setTimeMode(value as 'all_day' | 'time')}
+                  aria-label="时间安排"
                   className="task-edit-greenhouse-form__time-mode"
-                  testId="task-edit-time-mode-switch"
+                  data-testid="task-edit-time-mode-switch"
                 />
 
                 {timeMode === 'time' && (
                   <Form.Item name="timeRange" rules={[{ required: true, message: '请选择起止时间' }]}>
-                    <RangePicker
-                      picker="time"
-                      format="HH:mm"
-                      classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } }}
-                    />
+                    <RangePicker picker="time" format="HH:mm" />
                   </Form.Item>
                 )}
               </Form.Item>
             </section>
           </div>
         </Form>
-      </GreenhouseModal>
+      </PaperModal>
     </>
   );
 };

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Button, Popconfirm, Slider, Space, Switch, Tooltip } from 'antd';
 import { DeleteOutlined, FolderOpenOutlined, RetweetOutlined, SoundOutlined, SwapOutlined, UploadOutlined } from '@ant-design/icons';
-import GreenhouseSegmentedControl from '../../components/GreenhouseSegmentedControl';
+import { PaperTabs } from '../../components/paper';
 import { greenhouseModalFloatingPanelClassNames } from '../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 
@@ -52,7 +52,7 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
       width: 320,
       color: 'var(--color-text-main)',
       background: 'var(--color-bg-container)',
-      borderRadius: 20,
+      borderRadius: 12,
     }}
   >
     <div style={{ marginBottom: 16 }}>
@@ -74,8 +74,8 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
 
     <div style={{ marginBottom: 12 }}>
       <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>播放模式</div>
-      <GreenhouseSegmentedControl
-        options={[
+      <PaperTabs
+        items={[
           {
             value: 'sequence',
             label: (
@@ -108,7 +108,7 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
             ),
           },
         ]}
-        value={audioMode}
+        activeKey={audioMode}
         onChange={(value) => onAudioModeChange(value as 'sequence' | 'random' | 'single')}
         ariaLabel="播放模式"
         className="focus-settings-panel__segmented focus-audio-panel__mode"

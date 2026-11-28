@@ -41,7 +41,7 @@ const HealthRecordRangeSwitch = <TValue extends string>({
       role="radiogroup"
       aria-label={ariaLabel}
       data-active-option={activeOption}
-      data-visual-style="statistics-greenhouse"
+      data-visual-style="paper"
       onKeyDown={handleKeyDown}
     >
       <span

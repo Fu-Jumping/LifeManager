@@ -214,7 +214,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
           <Title level={5} style={{ marginTop: 0 }}>界面显示</Title>
           <div className="user-options-greenhouse__form-grid user-options-greenhouse__form-grid--two">
             <Form.Item name="theme" label="强调色">
-              <Select classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}>
+              <Select classNames={{ popup: { root: `${greenhouseModalFloatingPanelClassNames.select} settings-paper-floating` } }}>
                 <Option value="emerald">翠叶</Option>
                 <Option value="sunrise">朝阳</Option>
                 <Option value="sky">晴空</Option>

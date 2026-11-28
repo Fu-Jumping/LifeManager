@@ -1,48 +1,4 @@
 export const figmaGreenhouseAssetNames = {
-  calendar: [
-    'mpj7maup-3skqkfk.svg',
-    'mpj7maup-42jaebn.svg',
-    'mpj7maup-77dm3wn.svg',
-    'mpj7maup-7gb41hr.svg',
-    'mpj7maup-804fh7h.svg',
-    'mpj7maup-8wz7lqy.svg',
-    'mpj7maup-a6aj9s2.svg',
-    'mpj7maup-avqznpu.svg',
-    'mpj7maup-bds4tgv.svg',
-    'mpj7maup-f1qhsfh.svg',
-    'mpj7maup-h0vp48c.svg',
-    'mpj7maup-hfcp76r.svg',
-    'mpj7maup-inswlj4.png',
-    'mpj7maup-j897d88.svg',
-    'mpj7maup-jofkgf0.png',
-    'mpj7maup-kj0d0gg.svg',
-    'mpj7maup-lxfv6z1.svg',
-    'mpj7maup-ocz4o5u.svg',
-    'mpj7maup-qo3wgh1.svg',
-    'mpj7maup-qpecooi.svg',
-    'mpj7maup-tt6we03.svg',
-    'mpj7maup-vo1x9mj.svg',
-    'mpj7maup-vt8kqvp.svg',
-    'mpj7mauq-18pzkf4.svg',
-    'mpj7mauq-blifqc6.svg',
-    'mpj7mauq-h02fep9.svg',
-    'mpj7mauq-o6fjf9y.svg',
-    'mpj7mauq-owngll4.svg',
-    'mpj7mauq-p80q01u.svg',
-    'mpj7mauq-udlmcar.svg',
-    'mpj7mav3-18529xn.png',
-    'mpj7mav3-4776nna.png',
-    'mpj7mav3-83fvojr.png',
-    'mpj7mav3-8vs862l.png',
-    'mpj7mav3-9598jie.png',
-    'mpj7mav3-ehvtidc.png',
-    'mpj7mav3-oe2792c.png',
-    'mpj7mav3-ppwkhoo.png',
-    'mpj7mav3-qk04rg6.png',
-    'mpj7mav3-skahejg.png',
-    'mpj7mav3-u8kj4o6.png',
-    'mpj7mav3-z76b2cl.png',
-  ],
   notes: [
     'mpjtg4ly-0aqb0wq.svg',
     'mpjtg4ly-0kmq1kd.svg',
@@ -110,108 +66,6 @@ export const figmaGreenhouseAssetNames = {
     'mpjtpwy3-l2obz9k.png',
     'mpjtpwy3-ssqjzg9.png',
     'mpjtpwy3-zy41aen.png',
-  ],
-  taskManager: [
-    'mq4ok10i-14x3btw.svg',
-    'mq4ok10i-18mi02p.svg',
-    'mq4ok10i-2e67v4q.svg',
-    'mq4ok10i-3000o1o.svg',
-    'mq4ok10i-4fgpd0e.svg',
-    'mq4ok10i-4lhbq1s.svg',
-    'mq4ok10i-73jg4f1.svg',
-    'mq4ok10i-9nm5ytu.svg',
-    'mq4ok10i-e01by2t.svg',
-    'mq4ok10i-gknnljr.svg',
-    'mq4ok10i-haiw6zz.svg',
-    'mq4ok10i-io1hx92.png',
-    'mq4ok10i-jnhauke.svg',
-    'mq4ok10i-k0w1d7j.svg',
-    'mq4ok10i-k6xvlsy.svg',
-    'mq4ok10i-lw3kgkm.svg',
-    'mq4ok10i-n566ytg.svg',
-    'mq4ok10i-rsj2ahh.svg',
-    'mq4ok10i-wou4m5n.svg',
-    'mq4ok10i-z2wbpqr.svg',
-    'mq4ok10i-z94853y.svg',
-    'mq4ok10i-zgo1zb4.svg',
-    'mq4ok10i-zwc8hui.svg',
-    'mq4ok10q-4p7fht7.png',
-    'mq4ok10q-5463bg8.png',
-    'mq4ok10q-5ebztwh.png',
-    'mq4ok10q-6ynxmn0.png',
-    'mq4ok10q-778imjt.png',
-    'mq4ok10q-8ue51ig.png',
-    'mq4ok10q-djbgmmt.png',
-    'mq4ok10q-dzye6g5.png',
-    'mq4ok10q-fkm9qc4.png',
-    'mq4ok10q-kzth0d3.png',
-    'mq4ok10q-lxa2a5n.png',
-    'mq4ok10q-mudwp3s.png',
-    'mq4ok10q-vzmdva7.png',
-    'mq4ok10q-y5q25bd.png',
-    'mq4ok10q-zg034dt.png',
-  ],
-  statistics: [
-    'mq4ojjmp-0v3gl15.svg',
-    'mq4ojjmp-1njztdi.svg',
-    'mq4ojjmp-2g45ria.svg',
-    'mq4ojjmp-5jqdyd5.svg',
-    'mq4ojjmp-60n8kgi.svg',
-    'mq4ojjmp-79zr3a9.svg',
-    'mq4ojjmp-7rbg6a0.svg',
-    'mq4ojjmp-7sv4t6e.svg',
-    'mq4ojjmp-88h1hkm.svg',
-    'mq4ojjmp-8j918en.svg',
-    'mq4ojjmp-ag57488.svg',
-    'mq4ojjmp-c2lsbt5.svg',
-    'mq4ojjmp-gg3afbx.svg',
-    'mq4ojjmp-h3u2yq2.svg',
-    'mq4ojjmp-j79oo8f.svg',
-    'mq4ojjmp-kfe1ld0.svg',
-    'mq4ojjmp-n4u9gnk.svg',
-    'mq4ojjmp-ph0vly7.svg',
-    'mq4ojjmp-qyt73g0.svg',
-    'mq4ojjmp-t4ttdt8.svg',
-    'mq4ojjmp-vozphqc.svg',
-    'mq4ojjmp-wenb886.svg',
-    'mq4ojjmp-x36vm30.svg',
-    'mq4ojjmp-xf75ea7.png',
-    'mq4ojjmp-xlr4jh3.svg',
-    'mq4ojjmp-yivdz8r.svg',
-    'mq4ojjmp-ywnfvd3.svg',
-    'mq4ojjmq-241tott.svg',
-    'mq4ojjmq-4bvoj4t.svg',
-    'mq4ojjmq-94013fm.svg',
-    'mq4ojjmq-ba2jkwa.svg',
-    'mq4ojjmq-pevjoek.png',
-    'mq4ojjmq-v7nl4rc.svg',
-    'mq4ojjn5-39lh4qt.png',
-    'mq4ojjn5-5xdaafy.png',
-    'mq4ojjn5-6bkadtq.png',
-    'mq4ojjn5-8j3gb2l.png',
-    'mq4ojjn5-927nvgo.png',
-    'mq4ojjn5-e9860xf.png',
-    'mq4ojjn5-gdck4an.png',
-    'mq4ojjn5-hu3yp2x.png',
-    'mq4ojjn5-i4hmkwa.png',
-    'mq4ojjn5-kjxlr3m.png',
-    'mq4ojjn5-mbvsovk.png',
-    'mq4ojjn5-md5c9vi.png',
-    'mq4ojjn5-ptsovub.png',
-    'mq4ojjn5-qh47sr5.png',
-    'mq4ojjn5-s1930z1.png',
-    'mq4ojjn5-s4j7p12.png',
-    'mq4ojjn5-ttlgutu.png',
-    'mq4ojjn5-w7ri10i.png',
-    'mq4ojjn5-x48yv3c.png',
-    'mq4ojjn5-zcizx27.png',
-    'mq4ojjn5-zqx2td3.png',
-    'mq4ojjn6-gbz1yjf.png',
-    'mq4ojjn6-guid5l4.png',
-    'mq4ojjn6-gwt27cl.png',
-    'mq4ojjn6-le30vuq.png',
-    'mq4ojjn6-ulb3ioo.png',
-    'mq4ojjn6-y597ibd.png',
   ],
   focus: [
     'mpnkv0zl-1r01z4k.svg',
@@ -387,11 +241,8 @@ export const figmaGreenhouseAssetNames = {
 } as const;
 
 export const figmaGreenhouseExcludedAssetNames = {
-  calendar: [],
   notes: [],
   dailySummaryExport: [],
-  taskManager: [],
-  statistics: [],
   focus: [
     'mpnkv0zk-2av1z2e.svg',
     'mpnkv0zk-4ipm082.svg',
@@ -451,22 +302,13 @@ export const figmaGreenhouseExcludedAssetNames = {
 } as const;
 
 type GreenhouseAssetModule =
-  | 'calendar'
   | 'notes'
   | 'daily-summary-export'
-  | 'task-manager'
-  | 'statistics'
   | 'focus'
   | 'health'
   | 'project-companion';
 
-const rawAssetUrls = import.meta.glob('./{calendar,notes,daily-summary-export,task-manager,statistics,focus,health,project-companion}/*.{png,svg}', {
-  eager: true,
-  query: '?url',
-  import: 'default',
-}) as Record<string, string>;
-
-const rawDerivedCalendarAssetUrls = import.meta.glob('./calendar/derived/*.{png,svg}', {
+const rawAssetUrls = import.meta.glob('./{notes,daily-summary-export,focus,health,project-companion}/*.{png,svg}', {
   eager: true,
   query: '?url',
   import: 'default',
@@ -483,21 +325,7 @@ const getAssetUrl = (moduleName: GreenhouseAssetModule, fileName: string): strin
   return url;
 };
 
-const getDerivedCalendarAssetUrl = (fileName: string): string => {
-  const key = `./calendar/derived/${fileName}`;
-  const url = rawDerivedCalendarAssetUrls[key];
-
-  if (!url) {
-    throw new Error(`Missing derived Figma greenhouse asset: ${key}`);
-  }
-
-  return url;
-};
-
 export const figmaGreenhouseAssets = {
-  calendar: Object.fromEntries(
-    figmaGreenhouseAssetNames.calendar.map((fileName) => [fileName, getAssetUrl('calendar', fileName)]),
-  ) as Record<(typeof figmaGreenhouseAssetNames.calendar)[number], string>,
   notes: Object.fromEntries(
     figmaGreenhouseAssetNames.notes.map((fileName) => [fileName, getAssetUrl('notes', fileName)]),
   ) as Record<(typeof figmaGreenhouseAssetNames.notes)[number], string>,
@@ -507,12 +335,6 @@ export const figmaGreenhouseAssets = {
       getAssetUrl('daily-summary-export', fileName),
     ]),
   ) as Record<(typeof figmaGreenhouseAssetNames.dailySummaryExport)[number], string>,
-  taskManager: Object.fromEntries(
-    figmaGreenhouseAssetNames.taskManager.map((fileName) => [fileName, getAssetUrl('task-manager', fileName)]),
-  ) as Record<(typeof figmaGreenhouseAssetNames.taskManager)[number], string>,
-  statistics: Object.fromEntries(
-    figmaGreenhouseAssetNames.statistics.map((fileName) => [fileName, getAssetUrl('statistics', fileName)]),
-  ) as Record<(typeof figmaGreenhouseAssetNames.statistics)[number], string>,
   focus: Object.fromEntries(
     figmaGreenhouseAssetNames.focus.map((fileName) => [fileName, getAssetUrl('focus', fileName)]),
   ) as Record<(typeof figmaGreenhouseAssetNames.focus)[number], string>,
@@ -527,69 +349,7 @@ export const figmaGreenhouseAssets = {
   ) as Record<(typeof figmaGreenhouseAssetNames.projectCompanion)[number], string>,
 } as const;
 
-export const figmaGreenhouseDerivedAssets = {
-  calendar: {
-    datePlaqueNormal: getDerivedCalendarAssetUrl('desk-calendar-normal.png'),
-    datePlaqueToday: getDerivedCalendarAssetUrl('desk-calendar-today.png'),
-    dateShelfShort: getDerivedCalendarAssetUrl('desk-shelf-short.png'),
-  },
-} as const;
-
 export const figmaGreenhouseAssetGroups = {
-  calendar: {
-    sceneBackground: 'mpj7mav3-z76b2cl.png',
-    sidebarLogo: 'mpj7mav3-4776nna.png',
-    sidebarUserAvatar: 'mpj7mav3-9598jie.png',
-    sidebarBottomDecor: ['mpj7maup-42jaebn.svg', 'mpj7maup-kj0d0gg.svg'],
-    sidebarMenuIcons: {
-      dailySummary: 'mpj7maup-qo3wgh1.svg',
-      calendar: 'mpj7maup-lxfv6z1.svg',
-      diet: 'mpj7maup-tt6we03.svg',
-      taskManager: 'mpj7maup-h0vp48c.svg',
-      habits: 'mpj7maup-qpecooi.svg',
-      countdown: 'mpj7maup-a6aj9s2.svg',
-      focus: 'mpj7maup-hfcp76r.svg',
-      statistics: 'mpj7maup-bds4tgv.svg',
-      notes: 'mpj7maup-7gb41hr.svg',
-      aiAssistant: 'mpj7maup-77dm3wn.svg',
-    },
-    titlebar: {
-      pageIcon: 'mpj7maup-vo1x9mj.svg',
-      datePrev: 'mpj7maup-j897d88.svg',
-      dateNext: 'mpj7maup-ocz4o5u.svg',
-    },
-    toolbar: {
-      monthDecor: 'mpj7maup-jofkgf0.png',
-      todayIcon: 'mpj7maup-f1qhsfh.svg',
-      navArrow: 'mpj7maup-inswlj4.png',
-      centerPlant: 'mpj7mav3-u8kj4o6.png',
-      newTaskIcon: 'mpj7maup-804fh7h.svg',
-      courseIcon: 'mpj7maup-8wz7lqy.svg',
-      settingsIcon: 'mpj7maup-avqznpu.svg',
-    },
-    eventIcons: [
-      'mpj7maup-3skqkfk.svg',
-      'mpj7maup-vt8kqvp.svg',
-      'mpj7mauq-o6fjf9y.svg',
-      'mpj7mauq-owngll4.svg',
-      'mpj7mauq-p80q01u.svg',
-      'mpj7mauq-udlmcar.svg',
-      'mpj7mauq-18pzkf4.svg',
-      'mpj7mauq-blifqc6.svg',
-      'mpj7mauq-h02fep9.svg',
-    ],
-    allDaySign: 'mpj7mav3-skahejg.png',
-    dayDatePlaque: 'mpj7mav3-18529xn.png',
-    dayHeaderDecor: [
-      'mpj7mav3-qk04rg6.png',
-      'mpj7mav3-oe2792c.png',
-      'mpj7mav3-83fvojr.png',
-      'mpj7mav3-ehvtidc.png',
-      'mpj7mav3-18529xn.png',
-      'mpj7mav3-ppwkhoo.png',
-      'mpj7mav3-8vs862l.png',
-    ],
-  },
   notes: {
     sceneBackground: 'mpjtg4m6-szdcp2g.png',
     sidebarLogo: 'mpjtg4m6-4ugm21a.png',
@@ -673,156 +433,6 @@ export const figmaGreenhouseAssetGroups = {
     sideDecor: {
       leftVine: 'mpjtpwy3-jyafsjv.png',
       rightVine: 'mpjtpwy3-hr2dql0.png',
-    },
-  },
-  taskManager: {
-    background: 'mq4ok10q-778imjt.png',
-    sceneBackground: 'mq4ok10q-778imjt.png',
-    sidebarLogo: 'mq4ok10q-dzye6g5.png',
-    sidebarUserAvatar: 'mq4ok10q-djbgmmt.png',
-    sidebarMoreDot: 'mq4ok10i-2e67v4q.svg',
-    sidebarCollapseIcon: 'mq4ok10i-wou4m5n.svg',
-    sidebarMenuIcons: {
-      dailySummary: 'mq4ok10i-18mi02p.svg',
-      calendar: 'mq4ok10i-lw3kgkm.svg',
-      diet: 'mq4ok10i-zgo1zb4.svg',
-      taskManager: 'mq4ok10i-gknnljr.svg',
-      habits: 'mq4ok10i-k0w1d7j.svg',
-      countdown: 'mq4ok10i-k6xvlsy.svg',
-      focus: 'mq4ok10i-jnhauke.svg',
-      statistics: 'mq4ok10i-n566ytg.svg',
-      notes: 'mq4ok10i-e01by2t.svg',
-      aiAssistant: 'mq4ok10i-73jg4f1.svg',
-    },
-    titlebar: {
-      pageIcon: 'mq4ok10i-14x3btw.svg',
-      datePrev: 'mq4ok10i-zwc8hui.svg',
-      dateNext: 'mq4ok10i-rsj2ahh.svg',
-    },
-    viewSwitchBackground: 'mq4ok10i-z94853y.svg',
-    viewIcons: {
-      table: 'mq4ok10q-fkm9qc4.png',
-      kanban: 'mq4ok10q-fkm9qc4.png',
-      quadrant: 'mq4ok10q-fkm9qc4.png',
-      calendar: 'mq4ok10q-fkm9qc4.png',
-      gantt: 'mq4ok10q-fkm9qc4.png',
-      progress: 'mq4ok10q-fkm9qc4.png',
-    },
-    toolbar: {
-      filterIcon: 'mq4ok10i-io1hx92.png',
-      newTaskIcon: 'mq4ok10i-9nm5ytu.svg',
-      progressPlant: 'mq4ok10q-zg034dt.png',
-    },
-    kanbanHeader: 'mq4ok10i-z94853y.svg',
-    taskMetaIcons: {
-      taskIcon: 'mq4ok10q-vzmdva7.png',
-      date: 'mq4ok10q-kzth0d3.png',
-      scene: 'mq4ok10q-5463bg8.png',
-      quadrant: 'mq4ok10q-y5q25bd.png',
-      status: 'mq4ok10q-6ynxmn0.png',
-    },
-    taskActions: {
-      complete: 'mq4ok10i-z2wbpqr.svg',
-      edit: 'mq4ok10i-haiw6zz.svg',
-      delete: 'mq4ok10i-3000o1o.svg',
-      recurringComplete: 'mq4ok10i-4lhbq1s.svg',
-      recurringDelete: 'mq4ok10i-4fgpd0e.svg',
-    },
-    decorations: [
-      'mq4ok10q-mudwp3s.png',
-      'mq4ok10q-lxa2a5n.png',
-      'mq4ok10q-4p7fht7.png',
-      'mq4ok10q-8ue51ig.png',
-      'mq4ok10q-5ebztwh.png',
-    ],
-  },
-  statistics: {
-    background: {
-      scene: 'mq4ojjn5-s4j7p12.png',
-      lowerScene: 'mq4ojjn5-mbvsovk.png',
-      workspaceFloor: 'mq4ojjn5-zqx2td3.png',
-    },
-    titlebar: {
-      pageIcon: 'mq4ojjmp-5jqdyd5.svg',
-      datePrev: 'mq4ojjmp-j79oo8f.svg',
-      dateNext: 'mq4ojjmp-2g45ria.svg',
-    },
-    topBar: {
-      weekSelectIcon: 'mq4ojjmp-60n8kgi.svg',
-      exportIcon: 'mq4ojjmp-h3u2yq2.svg',
-      dropdownArrow: 'mq4ojjmp-xf75ea7.png',
-    },
-    categoryNav: {
-      all: 'mq4ojjmp-yivdz8r.svg',
-      focus: 'mq4ojjmp-1njztdi.svg',
-      progress: 'mq4ojjmp-88h1hkm.svg',
-      sleep: 'mq4ojjmp-79zr3a9.svg',
-      diet: 'mq4ojjmp-c2lsbt5.svg',
-    },
-    forbiddenCategoryDownloadIcons: [
-      'mq4ojjmp-ag57488.svg',
-      'mq4ojjmp-n4u9gnk.svg',
-      'mq4ojjmp-7sv4t6e.svg',
-      'mq4ojjmp-qyt73g0.svg',
-      'mq4ojjmp-gg3afbx.svg',
-    ],
-    metricIcons: {
-      focusDuration: 'mq4ojjmp-8j918en.svg',
-      completedTasks: 'mq4ojjmp-wenb886.svg',
-      habitRate: 'mq4ojjmp-7rbg6a0.svg',
-      dailyFocus: 'mq4ojjmp-t4ttdt8.svg',
-      progressCount: 'mq4ojjmq-94013fm.svg',
-      progressDuration: 'mq4ojjmq-4bvoj4t.svg',
-      progressDays: 'mq4ojjmq-241tott.svg',
-    },
-    summaryDecorations: [
-      'mq4ojjn5-927nvgo.png',
-      'mq4ojjn5-6bkadtq.png',
-      'mq4ojjn5-i4hmkwa.png',
-      'mq4ojjn5-e9860xf.png',
-      'mq4ojjn5-kjxlr3m.png',
-      'mq4ojjn5-qh47sr5.png',
-      'mq4ojjn5-39lh4qt.png',
-    ],
-    chartDecorations: {
-      titlePlant: 'mq4ojjn5-x48yv3c.png',
-      leftVine: 'mq4ojjn5-ttlgutu.png',
-      rightVine: 'mq4ojjn5-5xdaafy.png',
-      sideLeaf: 'mq4ojjn5-hu3yp2x.png',
-      focusChartPot: 'mq4ojjn5-md5c9vi.png',
-      focusChartFloor: 'mq4ojjn5-ptsovub.png',
-      habitChartFloor: 'mq4ojjn5-zcizx27.png',
-      habitLine: 'mq4ojjmq-ba2jkwa.svg',
-    },
-    progressDecorations: {
-      sectionPlant: 'mq4ojjn5-gdck4an.png',
-      projectFramePlant: 'mq4ojjn6-ulb3ioo.png',
-      countPlant: 'mq4ojjn6-y597ibd.png',
-      durationPlant: 'mq4ojjn6-gbz1yjf.png',
-      dayPlant: 'mq4ojjn6-le30vuq.png',
-      metricSideVine: 'mq4ojjn6-guid5l4.png',
-      heatmapCornerPlant: 'mq4ojjn5-8j3gb2l.png',
-      heatmapFloor: 'mq4ojjn6-gwt27cl.png',
-      dateIcon: 'mq4ojjmq-v7nl4rc.svg',
-      dateArrow: 'mq4ojjmq-pevjoek.png',
-    },
-    sidebarReference: {
-      logo: 'mq4ojjn5-w7ri10i.png',
-      avatar: 'mq4ojjn5-s1930z1.png',
-      moreDot: 'mq4ojjmp-vozphqc.svg',
-      collapseIcon: 'mq4ojjmp-0v3gl15.svg',
-      menuIcons: {
-        dailySummary: 'mq4ojjmp-x36vm30.svg',
-        calendar: 'mq4ojjmp-ywnfvd3.svg',
-        diet: 'mq4ojjmp-c2lsbt5.svg',
-        taskManager: 'mq4ojjmp-88h1hkm.svg',
-        habits: 'mq4ojjmp-xlr4jh3.svg',
-        countdown: 'mq4ojjmp-79zr3a9.svg',
-        focus: 'mq4ojjmp-1njztdi.svg',
-        statistics: 'mq4ojjmp-yivdz8r.svg',
-        notes: 'mq4ojjmp-kfe1ld0.svg',
-        aiAssistant: 'mq4ojjmp-ph0vly7.svg',
-      },
     },
   },
   focus: {

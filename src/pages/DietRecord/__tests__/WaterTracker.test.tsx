@@ -445,6 +445,8 @@ describe('WaterTracker', () => {
       fireEvent.click(screen.getByTestId('water-goal-settings'));
     });
 
+    const goalShell = await screen.findByTestId('water-goal-paper-modal');
+    expect(goalShell).toBeInTheDocument();
     const goalInput = await screen.findByRole('spinbutton');
     await act(async () => {
       fireEvent.change(goalInput, { target: { value: '2500' } });
@@ -567,11 +569,13 @@ describe('WaterTracker', () => {
 
     expect(document.querySelector('.water-tracker-card')).toHaveAttribute('data-water-hydrated', 'false');
     expect(screen.getByText('正在同步饮水记录...')).toBeInTheDocument();
-    const generatedWaterProp = document.querySelector(
-      'img[data-generated-ui-asset-name="prop-health-water-empty-bottle"]',
-    ) as HTMLElement | null;
-    expect(generatedWaterProp).not.toBeNull();
-    expect(document.querySelector('.water-tracker-card')).toContainElement(generatedWaterProp);
+    const paperWaterEmpty = document.querySelector('.water-tracker-card__empty-prop') as HTMLElement | null;
+    expect(paperWaterEmpty).not.toBeNull();
+    expect(paperWaterEmpty?.querySelector('svg')).not.toBeNull();
+    expect(document.querySelector('.water-tracker-card')).toContainElement(paperWaterEmpty);
+    expect(
+      document.querySelector('img[data-generated-ui-asset-name="prop-health-water-empty-bottle"]'),
+    ).toBeNull();
 
     await act(async () => {
       resolveDb({
@@ -603,9 +607,12 @@ describe('WaterTracker', () => {
     expect(ring?.querySelector('.water-tracker-card__progress-backdrop')).toBeNull();
   });
 
-  it('keeps the generated paper texture at the shared large-area health material size', () => {
-    expect(waterTrackerSource).toContain('var(--generated-health-paper-texture-size)');
-    expect(waterTrackerSource).toContain("backgroundPosition: '52% 30%, center, center'");
-    expect(waterTrackerSource).not.toContain("backgroundSize: '520px 520px, 100% 100%, 100% 100%'");
+  it('uses the paper water card contract without greenhouse textures or assets', () => {
+    expect(waterTrackerSource).toContain('health-diet-water-card');
+    expect(waterTrackerSource).toContain('PaperModal');
+    expect(waterTrackerSource).not.toContain('generated-health');
+    expect(waterTrackerSource).not.toContain('figmaGreenhouse');
+    expect(waterTrackerSource).not.toContain('backdropFilter');
+    expect(waterTrackerSource).not.toContain('GeneratedUiAsset');
   });
 });

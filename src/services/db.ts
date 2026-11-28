@@ -82,7 +82,8 @@ const getVisualFixtureDb = async (): Promise<DBData | null> => {
   const visualPreview = params.get('lmVisualPreview');
 
   if (
-    visualPage !== 'calendar'
+    visualPage !== 'daily-summary'
+    && visualPage !== 'calendar'
     && visualPage !== 'journals'
     && visualPage !== 'task-manager'
     && visualPage !== 'project-companion-progress'
@@ -93,6 +94,21 @@ const getVisualFixtureDb = async (): Promise<DBData | null> => {
     && visualPreview !== 'daily-summary-export'
   ) {
     return null;
+  }
+
+  if (visualPage === 'daily-summary') {
+    const homeFixtures = await import('../test/homeV1Fixture');
+    return homeFixtures.buildHomeV1FixtureDb();
+  }
+
+  if (visualPage === 'calendar' && params.get('lmVisualCalendarInteraction') === '1') {
+    const calendarQaFixtures = await import('../test/figmaGreenhouseFixtures');
+    return calendarQaFixtures.buildFigmaGreenhouseCalendarInteractionQaDb();
+  }
+
+  if (visualPage === 'calendar' && params.get('lmVisualCalendarProgress') === '1') {
+    const calendarQaFixtures = await import('../test/figmaGreenhouseFixtures');
+    return calendarQaFixtures.buildFigmaGreenhouseCalendarPaperQaDb();
   }
 
   const fixtures = await import('../test/figmaGreenhouseFixtures');

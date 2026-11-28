@@ -1,9 +1,7 @@
 import React from 'react';
-import type { GeneratedUiAssetName } from '../../../assets/generated-ui-assets/generatedUiAssetManifest';
-import {
-  GeneratedEmptyState,
-  type GeneratedEmptyStateDensity,
-} from '../../../components/generated-ui-assets/GeneratedEmptyState';
+import { PlusOutlined } from '@ant-design/icons';
+import { Button } from 'antd';
+import { homeV1Assets } from '../../../assets/home-v1/homeV1AssetManifest';
 import type { TaskManagerViewKey } from '../taskManagerViewMeta';
 
 const EMPTY_TEXT: Record<TaskManagerViewKey, string> = {
@@ -15,20 +13,12 @@ const EMPTY_TEXT: Record<TaskManagerViewKey, string> = {
   progress: '暂无项目型任务或进度记录',
 };
 
-const EMPTY_ASSET_BY_VIEW: Record<TaskManagerViewKey, GeneratedUiAssetName> = {
-  table: 'prop-task-empty-seedling-tray',
-  kanban: 'prop-task-empty-seedling-tray',
-  quadrant: 'prop-task-empty-seedling-tray',
-  calendar: 'prop-task-calendar-empty-tag',
-  gantt: 'prop-task-empty-seedling-tray',
-  progress: 'prop-task-progress-empty-board',
-};
-
 type TaskManagerEmptyStateProps = {
   view: TaskManagerViewKey;
-  density?: GeneratedEmptyStateDensity;
+  density?: 'full' | 'compact' | 'inline';
   description?: React.ReactNode;
   className?: string;
+  onAddTask?: () => void;
 };
 
 const TaskManagerEmptyState: React.FC<TaskManagerEmptyStateProps> = ({
@@ -36,6 +26,7 @@ const TaskManagerEmptyState: React.FC<TaskManagerEmptyStateProps> = ({
   density = 'full',
   description,
   className,
+  onAddTask,
 }) => (
   <div
     className={[
@@ -45,13 +36,21 @@ const TaskManagerEmptyState: React.FC<TaskManagerEmptyStateProps> = ({
     ].filter(Boolean).join(' ')}
     data-testid={`task-manager-empty-state-${view}`}
     data-task-manager-empty-view={view}
-    data-generated-ui-asset-name={EMPTY_ASSET_BY_VIEW[view]}
+    data-material="paper"
   >
-    <GeneratedEmptyState
-      assetName={EMPTY_ASSET_BY_VIEW[view]}
-      description={description ?? EMPTY_TEXT[view]}
-      density={density}
+    <img
+      className="task-manager-empty-state__icon"
+      src={homeV1Assets.metricTasks}
+      alt=""
+      aria-hidden="true"
+      draggable={false}
     />
+    <p className="task-manager-empty-state__description">{description ?? EMPTY_TEXT[view]}</p>
+    {onAddTask ? (
+      <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} onClick={onAddTask}>
+        新建任务
+      </Button>
+    ) : null}
   </div>
 );
 

@@ -1,0 +1,97 @@
+import React from 'react';
+
+import { homeV1Assets } from '../../assets/home-v1/homeV1AssetManifest';
+import HomeCardShell from './HomeCardShell';
+import { buildHomeDuration } from './homeModel';
+import type { HomeSleepView } from './homeModel';
+import { HomeDuration, HomeEmpty } from './HomePrimitives';
+
+type HomeSleepCardProps = {
+  view: HomeSleepView;
+  onOpenHealth: () => void;
+};
+
+const HomeSleepCard: React.FC<HomeSleepCardProps> = ({ view, onOpenHealth }) => {
+  if (!view.record) {
+    return (
+      <HomeCardShell
+        title="昨夜睡眠"
+        icon={homeV1Assets.cardSleep}
+        testId="home-sleep-card"
+        className="lm-home-card--sleep"
+      >
+        <HomeEmpty
+          title="昨晚还没有睡眠记录"
+          actionLabel="记录睡眠"
+          onAction={onOpenHealth}
+          testId="home-sleep-empty"
+        />
+      </HomeCardShell>
+    );
+  }
+
+  const delta = view.yesterdayDeltaMinutes;
+  const deltaDirection = delta === null || delta >= 0 ? 'up' : 'down';
+  const deltaPrefix = delta !== null && delta < 0 ? '比昨天少睡' : '比昨天多睡';
+
+  return (
+    <HomeCardShell
+      title="昨夜睡眠"
+      icon={homeV1Assets.cardSleep}
+      testId="home-sleep-card"
+      className="lm-home-card--sleep"
+    >
+      <div className="lm-home-sleep__main">
+        <div className="lm-home-sleep__value">
+          <div className="lm-home-sleep__duration">
+            <HomeDuration value={view.duration} size="md" />
+            <img
+              src={deltaDirection === 'up' ? homeV1Assets.trendUpIcon : homeV1Assets.trendDownIcon}
+              alt=""
+              className="lm-home-sleep__trend"
+            />
+          </div>
+          <span className="lm-home-sleep__range">{view.rangeLabel}</span>
+        </div>
+
+        {view.qualityLabel ? (
+          <div className="lm-home-sleep__quality" data-tone={view.qualityTone}>
+            {view.showQualitySmiley ? (
+              <img src={homeV1Assets.smileyIcon} alt="" className="lm-home-sleep__smiley" />
+            ) : null}
+            <span>{view.qualityLabel}</span>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="lm-home-sleep__compare">
+        <div className="lm-home-sleep__compare-cell">
+          <span className="lm-home-sleep__compare-label">{deltaPrefix}</span>
+          <HomeDuration value={buildHomeDuration(Math.abs(delta ?? 0))} size="sm" />
+        </div>
+        <div className="lm-home-sleep__compare-cell">
+          <span className="lm-home-sleep__compare-label">本周平均</span>
+          <span className="lm-home-sleep__average">
+            {view.weekAverageDuration ? (
+              <>
+                <HomeDuration value={view.weekAverageDuration} size="sm" />
+                <img src={homeV1Assets.trendUpSmallIcon} alt="" />
+              </>
+            ) : (
+              <span className="lm-home-delta__fallback">—</span>
+            )}
+          </span>
+        </div>
+      </div>
+
+      {view.warning ? (
+        <div className="lm-home-sleep__warning" data-testid="home-sleep-warning">
+          <img src={homeV1Assets.warningIcon} alt="" />
+          <span>{view.warning}</span>
+        </div>
+      ) : null}
+    </HomeCardShell>
+  );
+};
+
+export default HomeSleepCard;

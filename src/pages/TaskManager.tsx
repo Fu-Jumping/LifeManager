@@ -128,6 +128,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({
     <div className="task-manager-page-root">
       <TaskManagerScene
         loading={data.loading}
+        loadError={data.loadError}
         viewState={viewState}
         filteredTasks={derived.filteredTasks}
         activeTasks={derived.activeTasks}

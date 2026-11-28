@@ -14,10 +14,7 @@ import type { Task } from '../types';
 import { isProjectTask } from '../services/projectRules';
 import TaskInfoModal from './TaskInfoModal';
 import ProgressTaskInfoModal from './ProgressTaskInfoModal';
-import {
-  GreenhouseModal,
-  greenhouseModalFloatingPanelClassNames,
-} from './greenhouse-modal';
+import { PaperModal } from './paper/Paper';
 
 dayjs.extend(relativeTime);
 dayjs.locale('zh-cn');
@@ -136,7 +133,7 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
 
   return (
     <>
-      <GreenhouseModal
+      <PaperModal
         open={visible}
         title="回收站"
         subtitle="保留最近 7 天删除的任务"
@@ -158,7 +155,6 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                 okButtonProps={{ danger: true, loading }}
                 open={openConfirmKey === 'clear-all'}
                 onOpenChange={(nextOpen) => setOpenConfirmKey(nextOpen ? 'clear-all' : null)}
-                classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
                 destroyOnHidden
               >
                 <Button
@@ -205,10 +201,7 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                   </div>
 
                   <div className="recycle-bin-greenhouse__card-actions">
-                    <Tooltip
-                      title="查看任务详情"
-                      classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}
-                    >
+                    <Tooltip title="查看任务详情">
                       <Button
                         type="text"
                         shape="circle"
@@ -218,10 +211,7 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                         onClick={() => handlePreview(item)}
                       />
                     </Tooltip>
-                    <Tooltip
-                      title="恢复任务"
-                      classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}
-                    >
+                    <Tooltip title="恢复任务">
                       <Button
                         type="text"
                         shape="circle"
@@ -233,10 +223,7 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                       />
                     </Tooltip>
                     {previewTask ? (
-                      <Tooltip
-                        title="彻底删除任务"
-                        classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}
-                      >
+                      <Tooltip title="彻底删除任务">
                         <Button
                           type="text"
                           danger
@@ -257,13 +244,9 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                         okButtonProps={{ danger: true, loading }}
                         open={openConfirmKey === `delete-${item.id}`}
                         onOpenChange={(nextOpen) => setOpenConfirmKey(nextOpen ? `delete-${item.id}` : null)}
-                        classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
                         destroyOnHidden
                       >
-                        <Tooltip
-                          title="彻底删除任务"
-                          classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}
-                        >
+                        <Tooltip title="彻底删除任务">
                           <Button
                             type="text"
                             danger
@@ -282,7 +265,7 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
             </div>
           )}
         </div>
-      </GreenhouseModal>
+      </PaperModal>
 
       {previewTask ? (
         isProjectTask(previewTask) ? (

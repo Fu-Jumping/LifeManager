@@ -49,7 +49,7 @@ describe('ProgressTaskInfoModal', () => {
     };
   });
 
-  it('详情弹窗接入温室外壳，并在标题栏显示操作按钮', () => {
+  it('详情弹窗接入纸面兼容外壳，并在标题栏显示操作按钮', () => {
     const task = (window as any).__test_db__.tasks[0];
 
     render(
@@ -66,7 +66,7 @@ describe('ProgressTaskInfoModal', () => {
     );
 
     expect(screen.getByTestId('progress-task-greenhouse-modal')).toBeInTheDocument();
-    expect(document.querySelector('.greenhouse-modal--detail')).toBeInTheDocument();
+    expect(screen.getByTestId('progress-task-greenhouse-modal').closest('.greenhouse-modal')).toHaveClass('paper-compat');
     expect(screen.getByRole('button', { name: '切换项目状态' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '编辑项目' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '删除项目' })).toBeInTheDocument();
@@ -141,7 +141,7 @@ describe('ProgressTaskInfoModal', () => {
     expect(screen.getByRole('button', { name: '关闭详情' })).toBeInTheDocument();
   });
 
-  it('详情内补录使用温室上层弹窗，取消只关闭补录层', async () => {
+  it('详情内补录使用纸面上层弹窗，取消只关闭补录层', async () => {
     const task = {
       ...(window as any).__test_db__.tasks[0],
       id: 'project-time-1',
@@ -168,7 +168,15 @@ describe('ProgressTaskInfoModal', () => {
 
     expect(await screen.findByTestId('progress-task-supplement-greenhouse-modal')).toBeInTheDocument();
     expect(screen.getByTestId('progress-task-greenhouse-modal')).toBeInTheDocument();
-    expect(document.querySelector('.greenhouse-modal--stack-top')).toBeInTheDocument();
+    expect(document.querySelector('.greenhouse-modal--stack-top')).toHaveClass('paper-compat');
+
+    const supplementModeSwitch = screen.getByTestId('progress-task-supplement-mode-switch');
+    expect(supplementModeSwitch).toHaveClass('ant-segmented');
+    expect(supplementModeSwitch).not.toHaveClass('greenhouse-segmented-control');
+    expect(supplementModeSwitch).toHaveAttribute('aria-label', '补录方式');
+    expect(screen.getByRole('radio', { name: '修改累计' })).toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: '添加增量' }));
+    expect(screen.getByRole('radio', { name: '添加增量' })).toBeChecked();
 
     fireEvent.click(screen.getByRole('button', { name: 'progress-task-supplement-cancel' }));
 

@@ -1,6 +1,5 @@
 import React from 'react';
-import { Minimize2, PanelLeftClose, PanelLeftOpen, Settings } from 'lucide-react';
-import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../assets/figma-greenhouse/figmaAssetManifest';
+import { Image as ImageIcon, Minimize2, Music2, PanelLeftClose, PanelLeftOpen, Settings } from 'lucide-react';
 import { getFocusBackgroundAssetName } from './focusBackgroundAssets';
 import type { FocusSettingsPanelKey, UseFocusTimerControllerResult, UseFocusTimerMediaResult } from './types';
 import { FocusControlButtons } from './FocusControlButtons';
@@ -19,8 +18,6 @@ export interface FocusFullscreenSceneProps {
   onStartUnavailable?: () => void;
 }
 
-const focusAssets = figmaGreenhouseAssets.focus;
-const focusGroups = figmaGreenhouseAssetGroups.focus;
 const SETTINGS_DRAWER_EXIT_TRANSITION_MS = 180;
 
 const getSelectionLabel = (controller: UseFocusTimerControllerResult): string => {
@@ -139,7 +136,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
               aria-pressed={activeSettingsPanel === 'audio'}
               onClick={(event) => onOpenAudioPanel(event.currentTarget)}
             >
-              <img src={focusAssets[focusGroups.timerScene.toolAudio]} alt="" />
+              <Music2 aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -151,7 +148,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
               aria-pressed={activeSettingsPanel === 'background'}
               onClick={(event) => onOpenBackgroundPanel(event.currentTarget)}
             >
-              <img src={focusAssets[focusGroups.timerScene.toolBackground]} alt="" />
+              <ImageIcon aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -181,11 +178,11 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
 
       <div className="focus-fullscreen-scene__center">
         <div className="focus-fullscreen-scene__eyebrow">{timeDisplay.modeStatusText}</div>
-        <h1 style={{ color: '#f7fff2' }}>专注时刻</h1>
+        <h1>专注时刻</h1>
         <div
           className="focus-fullscreen-scene__time"
           data-time-size={timeDisplay.timeSize}
-          style={{ color: '#f7fff2', fontFamily: timeDisplay.fontFamily }}
+          style={{ fontFamily: timeDisplay.fontFamily }}
         >
           {timeDisplay.primaryText}
         </div>

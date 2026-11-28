@@ -348,7 +348,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
               onChange={handleProviderChange}
               options={[...providerOptions, ...fallbackProviderOptions]}
               optionLabelProp="label"
-              classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}
+              classNames={{ popup: { root: `${greenhouseModalFloatingPanelClassNames.select} settings-paper-floating` } }}
             />
           </Form.Item>
 
@@ -375,7 +375,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                 filterOption={(inputValue, option) =>
                   String(option?.value ?? '').toLowerCase().includes(inputValue.toLowerCase())
                 }
-                classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}
+                classNames={{ popup: { root: `${greenhouseModalFloatingPanelClassNames.select} settings-paper-floating` } }}
               >
                 <Input
                   aria-label="AI Model"

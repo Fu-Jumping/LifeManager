@@ -2,7 +2,7 @@ import React from 'react';
 import { Button, InputNumber, Popconfirm, Select } from 'antd';
 import { DeleteOutlined, FolderOpenOutlined, PictureOutlined, UploadOutlined } from '@ant-design/icons';
 import LocalMediaThumbnail from '../../components/media/LocalMediaThumbnail';
-import GreenhouseSegmentedControl from '../../components/GreenhouseSegmentedControl';
+import { PaperTabs } from '../../components/paper';
 import { greenhouseModalFloatingPanelClassNames } from '../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 
@@ -149,7 +149,7 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
         width: 320,
         color: 'var(--color-text-main)',
         background: 'var(--color-bg-container)',
-        borderRadius: 20,
+        borderRadius: 12,
       }}
     >
       <div style={{ marginBottom: 16 }}>
@@ -173,12 +173,12 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
 
       <div style={{ marginBottom: 12 }}>
         <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>切换模式</div>
-        <GreenhouseSegmentedControl
-          options={[
+        <PaperTabs
+          items={[
             { value: 'static', label: '固定' },
             { value: 'random_timer', label: '定时随机' },
           ]}
-          value={bgMode}
+          activeKey={bgMode}
           onChange={(value) => onBgModeChange(value as 'static' | 'random_timer')}
           ariaLabel="背景切换模式"
           className="focus-settings-panel__segmented focus-background-panel__mode"

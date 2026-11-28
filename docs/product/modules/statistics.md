@@ -6,7 +6,7 @@
 
 ## 界面结构
 
-页面是温室风格横向分页工作台：
+页面是暖白纸面工作台，沿用首页纸面token：暖白底色满铺、白色卡片、12px 圆角、近黑文字，强调色跟随当前主题；不再使用温室背景、玻璃、植物或藤蔓。
 
 1. 固定顶部控制栏：切换 `今日 / 本周 / 本月 / 自定义`，并提供 `导出统计图`。
 2. 分类切换栏：可见短文案为 `全部 / 专注 / 项目 / 睡眠 / 饮食`，完整名保留为 `全部总览 / 专注与习惯 / 进度追踪 / 睡眠分析 / 饮食健康`。
@@ -75,4 +75,5 @@
 - `src/pages/Statistics/statisticsMetrics.ts`
 - `src/pages/Statistics/statisticsPageModel.ts`
 - `src/pages/Statistics/statisticsScrollContracts.ts`
-- `src/assets/figma-greenhouse/statistics/*`
+- `scripts/visual-qa/statistics-paper-parity.mjs`（纸面视觉验收）
+- `scripts/visual-qa/statistics-paper-electron-check.mjs`（隔离桌面验收）

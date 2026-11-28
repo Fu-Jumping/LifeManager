@@ -1,6 +1,6 @@
 import React from 'react';
 import dayjs from 'dayjs';
-import { figmaGreenhouseAssets } from '../../assets/figma-greenhouse/figmaAssetManifest';
+import { Timer } from 'lucide-react';
 import type { FocusLog } from '../../types';
 import type { FocusRecentRecordView } from './types';
 
@@ -8,8 +8,6 @@ export interface FocusRecentRecordsProps {
   records: FocusRecentRecordView[];
   onOpenRecord: (log: FocusLog) => void;
 }
-
-const focusAssets = figmaGreenhouseAssets.focus;
 
 const formatRecordDate = (date: string): string => {
   const parsed = dayjs(date);
@@ -32,11 +30,7 @@ export const FocusRecentRecords: React.FC<FocusRecentRecordsProps> = ({
           title={`${record.label} · ${record.duration} 分钟`}
           onClick={() => onOpenRecord(record.log)}
         >
-          <img
-            src={focusAssets[record.plantAssetName]}
-            alt=""
-            data-figma-asset-name={record.plantAssetName}
-          />
+          <Timer aria-hidden="true" />
           <span>{formatRecordDate(record.date)}</span>
           <strong>{record.label}</strong>
         </button>

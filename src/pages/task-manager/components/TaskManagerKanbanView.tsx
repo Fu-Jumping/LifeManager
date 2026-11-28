@@ -15,11 +15,13 @@ type TaskManagerKanbanViewProps = {
   onDragEnd: (result: DropResult) => void;
   onTaskUpdate?: (task: Task) => void;
   onDelete?: (task: Task) => void;
+  onAddTask: () => void;
 };
 
 type TaskManagerKanbanColumnProps = {
   column: { id: string; title: React.ReactNode; color: string };
   tasks: Task[];
+  showInlineEmpty: boolean;
   onEdit: (task: Task) => void;
   onView: (task: Task) => void;
   onTaskUpdate?: (task: Task) => void;
@@ -31,6 +33,7 @@ const getDragCloneContainer = () => document.body;
 const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
   column,
   tasks,
+  showInlineEmpty,
   onEdit,
   onView,
   onTaskUpdate,
@@ -103,7 +106,7 @@ const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
                 )}
               </Draggable>
             ))}
-            {tasks.length === 0 ? (
+            {tasks.length === 0 && showInlineEmpty ? (
               <TaskManagerEmptyState
                 view="kanban"
                 density="inline"
@@ -127,6 +130,7 @@ const TaskManagerKanbanView: React.FC<TaskManagerKanbanViewProps> = ({
   onDragEnd,
   onTaskUpdate,
   onDelete,
+  onAddTask,
 }) => {
   const boardScrollbar = useTransientScrollbar();
   const columns = useMemo(() => {
@@ -169,22 +173,33 @@ const TaskManagerKanbanView: React.FC<TaskManagerKanbanViewProps> = ({
 
   return (
     <DragDropContext onDragEnd={onDragEnd}>
-      <div
-        data-testid="task-manager-kanban-board-scroll"
-        className={`task-manager-kanban ${boardScrollbar.scrollbarClassName}`}
-        onScroll={boardScrollbar.handleScroll}
-      >
-        {columns.map((col) => (
-          <TaskManagerKanbanColumn
-            key={col.id}
-            column={col}
-            tasks={tasksByGroup[col.id] ?? []}
-            onEdit={onEdit}
-            onView={onView}
-            onTaskUpdate={onTaskUpdate}
-            onDelete={onDelete}
+      <div className="task-manager-kanban-shell">
+        <div
+          data-testid="task-manager-kanban-board-scroll"
+          className={`task-manager-kanban ${boardScrollbar.scrollbarClassName}`}
+          onScroll={boardScrollbar.handleScroll}
+        >
+          {columns.map((col) => (
+            <TaskManagerKanbanColumn
+              key={col.id}
+              column={col}
+              tasks={tasksByGroup[col.id] ?? []}
+              showInlineEmpty={tasks.length > 0}
+              onEdit={onEdit}
+              onView={onView}
+              onTaskUpdate={onTaskUpdate}
+              onDelete={onDelete}
+            />
+          ))}
+        </div>
+        {tasks.length === 0 ? (
+          <TaskManagerEmptyState
+            view="kanban"
+            density="compact"
+            className="task-manager-kanban__empty-overlay"
+            onAddTask={onAddTask}
           />
-        ))}
+        ) : null}
       </div>
     </DragDropContext>
   );

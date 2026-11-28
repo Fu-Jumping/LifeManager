@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { Button, DatePicker, Tag } from 'antd';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { Button, DatePicker } from 'antd';
 import {
   BarChartOutlined,
   CalendarOutlined,
@@ -10,10 +10,9 @@ import {
 } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 import type { Habit, HabitRecord } from '../../types';
-import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../assets/figma-greenhouse/figmaAssetManifest';
-import GreenhouseSegmentedControl, { type GreenhouseSegmentedOption } from '../../components/GreenhouseSegmentedControl';
-import { greenhouseModalFloatingPanelClassNames } from '../../components/greenhouse-modal';
-import { GeneratedEmptyState } from '../../components/generated-ui-assets/GeneratedEmptyState';
+import { PaperTabs, PaperTag } from '../../components/paper';
+import PaperEmptyState from '../ProjectCompanion/components/PaperEmptyState';
+import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import './HabitTrackerScene.css';
 
 export type HabitSceneTab = 'dashboard' | 'manage';
@@ -39,7 +38,6 @@ interface HabitTrackerSceneProps {
 
 const weekdayLabels = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 const weekdayShortLabels = ['日', '一', '二', '三', '四', '五', '六'];
-const habitDatePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
 
 const habitTypeLabel: Record<Habit['type'], string> = {
   boolean: '打卡',
@@ -55,12 +53,6 @@ const formatHabitFrequency = (habit: Habit) => {
 };
 
 const formatRecordValue = (value: number) => Number.isInteger(value) ? String(value) : value.toFixed(1).replace(/\.0$/, '');
-
-const getHabitPlant = (index: number) => {
-  const group = figmaGreenhouseAssetGroups.projectCompanion.habits;
-  const names = [group.progressPlant, group.meditationPlant, group.exercisePlant, group.writingPlant];
-  return names[index % names.length];
-};
 
 const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   habits,
@@ -80,12 +72,23 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   isHabitDue,
   focusActive,
 }) => {
-  const group = figmaGreenhouseAssetGroups.projectCompanion;
-  const asset = (name: string) => figmaGreenhouseAssets.projectCompanion[name as keyof typeof figmaGreenhouseAssets.projectCompanion];
-  const tabOptions: Array<GreenhouseSegmentedOption<HabitSceneTab>> = [
-    { value: 'dashboard', label: '今日打卡', icon: <CheckCircleOutlined />, panelId: 'habit-tracker-panel-dashboard' },
-    { value: 'manage', label: '习惯管理', icon: <RightOutlined />, panelId: 'habit-tracker-panel-manage' },
+  const tabsRootRef = useRef<HTMLDivElement>(null);
+  const listScrollbar = useTransientScrollbar();
+  const manageScrollbar = useTransientScrollbar();
+  const tabOptions = [
+    { value: 'dashboard', label: <><CheckCircleOutlined /> 今日打卡</>, panelId: 'habit-tracker-panel-dashboard' },
+    { value: 'manage', label: <><RightOutlined /> 习惯管理</>, panelId: 'habit-tracker-panel-manage' },
   ];
+
+  // PaperTabs 是共享组件，不改源码；本页仅补回标签与面板的关联。
+  useEffect(() => {
+    const tabs = tabsRootRef.current?.querySelectorAll('[role="tab"]');
+    tabs?.forEach((tab, index) => {
+      const panelId = tabOptions[index]?.panelId;
+      if (panelId) tab.setAttribute('aria-controls', panelId);
+    });
+  });
+
   const dueHabits = useMemo(
     () => habits.filter((habit) => isHabitDue(habit, selectedDate)),
     [habits, isHabitDue, selectedDate],
@@ -128,16 +131,15 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
     );
   };
 
-  const renderHabitCard = (habit: Habit, index: number) => {
+  const renderHabitCard = (habit: Habit) => {
     const record = getRecord(habit.id, selectedDate);
     const completed = Boolean(record?.completed);
     const streak = calculateStreak(habit.id);
-    const plantName = getHabitPlant(index);
-    const color = habit.color || '#206236';
+    const color = habit.color || 'var(--lm-paper-accent)';
     return (
-      <article className="habit-tracker-scene__habit-card" key={habit.id} data-testid={`habit-scene-card-${habit.id}`}>
-        <div className="habit-tracker-scene__habit-art">
-          <img src={asset(plantName)} alt="" data-figma-asset-name={plantName} />
+      <article className="habit-tracker-scene__habit-card" key={habit.id} data-testid={`habit-scene-card-${habit.id}`} data-material="paper">
+        <div className="habit-tracker-scene__habit-art" style={{ '--habit-accent': color } as React.CSSProperties}>
+          <CheckCircleOutlined aria-hidden="true" />
         </div>
         <div
           className="habit-tracker-scene__habit-copy"
@@ -154,8 +156,8 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
           <h3>{habit.title}</h3>
           <span>{formatHabitFrequency(habit)}</span>
           <div className="habit-tracker-scene__habit-meta">
-            <Tag>{habitTypeLabel[habit.type]}</Tag>
-            <Tag color="green">目标 {habit.goal} {habit.unit}</Tag>
+            <PaperTag>{habitTypeLabel[habit.type]}</PaperTag>
+            <PaperTag tone="accent">目标 {habit.goal} {habit.unit}</PaperTag>
           </div>
         </div>
         <div className="habit-tracker-scene__streak" style={{ color }}>
@@ -191,7 +193,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
       <section className="habit-tracker-scene__main-panel">
         <div className="habit-tracker-scene__panel-heading">
           <div>
-            <h2><img className="habit-tracker-scene__heading-plant" src={asset(group.habits.progressHeadingPlant)} alt="" data-figma-asset-name={group.habits.progressHeadingPlant} />进度追踪</h2>
+            <h2>进度追踪</h2>
             <p>{selectedDate.format('M 月 D 日')} · {weekdayLabels[selectedDate.day()]}</p>
           </div>
           <div className="habit-tracker-scene__panel-actions">
@@ -199,21 +201,23 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
           </div>
         </div>
         {dueHabits.length ? (
-          <div className="habit-tracker-scene__habit-list">
-            {dueHabits.map((habit, index) => renderHabitCard(habit, index))}
+          <div
+            id="habit-tracker-scene-habit-list"
+            className={`habit-tracker-scene__habit-list ${listScrollbar.scrollbarClassName}`}
+            data-testid="habit-tracker-scene-habit-list"
+            onScroll={listScrollbar.handleScroll}
+          >
+            {dueHabits.map((habit) => renderHabitCard(habit))}
           </div>
         ) : (
-          <GeneratedEmptyState
-            assetName="prop-project-companion-habits-empty"
+          <PaperEmptyState
+            icon="cardHabits"
             density="compact"
             className="habit-tracker-scene__empty-state"
-            description={(
-              <div className="habit-tracker-scene__empty-copy">
-                <strong>今天没有安排习惯任务</strong>
-                <span>添加一个习惯，或在习惯管理里调整频率。</span>
-                <Button type="primary" icon={<PlusOutlined />} onClick={onAddHabit}>添加习惯</Button>
-              </div>
-            )}
+            testId="habit-tracker-scene-empty-dashboard"
+            title="今天没有安排习惯任务"
+            description="添加一个习惯，或在习惯管理里调整频率。"
+            action={<Button type="primary" icon={<PlusOutlined />} onClick={onAddHabit}>添加习惯</Button>}
           />
         )}
       </section>
@@ -221,7 +225,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
       <aside className="habit-tracker-scene__side-column">
         <section className="habit-tracker-scene__side-panel habit-tracker-scene__calendar-panel">
           <div className="habit-tracker-scene__side-heading habit-tracker-scene__calendar-heading">
-            <h2><img className="habit-tracker-scene__side-heading-icon" src={asset(group.habits.calendarIcon)} alt="" data-figma-asset-name={group.habits.calendarIcon} />打卡日历</h2>
+            <h2><CalendarOutlined /> 打卡日历</h2>
             <div className="habit-tracker-scene__calendar-controls">
               <Button type="text" aria-label="上个月" onClick={() => onDateChange(selectedDate.subtract(1, 'month'))}><RightOutlined rotate={180} /></Button>
               <strong>{selectedDate.format('YYYY年M月')}</strong>
@@ -242,50 +246,63 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
         <section className="habit-tracker-scene__side-panel habit-tracker-scene__overview-panel">
           <h2><BarChartOutlined /> 本周概览</h2>
           <div className="habit-tracker-scene__overview-grid"><div><span>完成习惯</span><strong>{completedCount} / {dueHabits.length}</strong></div><div><span>打卡率</span><strong>{dueHabits.length ? Math.round((completedCount / dueHabits.length) * 100) : 0}%</strong></div><div><span>总打卡次数</span><strong>{completedRecords.length} 次</strong></div></div>
-          <img className="habit-tracker-scene__overview-decor" src={asset(group.habits.overviewDecor)} alt="" data-figma-asset-name={group.habits.overviewDecor} />
         </section>
       </aside>
     </div>
   );
 
   const manage = (
-    <div id="habit-tracker-panel-manage" className="habit-tracker-scene__manage" role="tabpanel" aria-label="习惯管理">
+    <div
+      id="habit-tracker-panel-manage"
+      className={`habit-tracker-scene__manage ${manageScrollbar.scrollbarClassName}`}
+      data-testid="habit-tracker-scene-manage"
+      role="tabpanel"
+      aria-label="习惯管理"
+      onScroll={manageScrollbar.handleScroll}
+    >
       <div className="habit-tracker-scene__manage-heading"><div><h2>习惯管理</h2><p>调整习惯目标、频率和关联计划。</p></div><Button type="primary" icon={<PlusOutlined />} onClick={onAddHabit}>新建习惯</Button></div>
-      {habits.length ? habits.map((habit, index) => <div className="habit-tracker-scene__manage-row" key={habit.id}><img src={asset(getHabitPlant(index))} alt="" /><div><strong>{habit.title}</strong><span>{habitTypeLabel[habit.type]} · {formatHabitFrequency(habit)} · 目标 {habit.goal} {habit.unit}</span></div><div className="habit-tracker-scene__manage-actions"><Button type="text" icon={<BarChartOutlined />} onClick={() => onViewStats(habit)}>统计</Button><Button type="text" onClick={() => onEditHabit(habit)}>编辑</Button><Button type="text" danger onClick={() => onDeleteHabit(habit)}>删除</Button></div></div>) : (
-        <GeneratedEmptyState
-          assetName="prop-project-companion-habits-empty"
+      {habits.length ? habits.map((habit) => (
+        <div className="habit-tracker-scene__manage-row" key={habit.id}>
+          <div><strong>{habit.title}</strong><span>{habitTypeLabel[habit.type]} · {formatHabitFrequency(habit)} · 目标 {habit.goal} {habit.unit}</span></div>
+          <div className="habit-tracker-scene__manage-actions">
+            <Button type="text" icon={<BarChartOutlined />} onClick={() => onViewStats(habit)}>统计</Button>
+            <Button type="text" onClick={() => onEditHabit(habit)}>编辑</Button>
+            <Button type="text" danger onClick={() => onDeleteHabit(habit)}>删除</Button>
+          </div>
+        </div>
+      )) : (
+        <PaperEmptyState
+          icon="cardHabits"
           density="compact"
           className="habit-tracker-scene__empty-state habit-tracker-scene__empty-state--manage"
-          description={(
-            <div className="habit-tracker-scene__empty-copy">
-              <strong>还没有习惯</strong>
-              <span>创建第一个习惯后，这里会保留目标、频率和统计入口。</span>
-              <Button type="primary" icon={<PlusOutlined />} onClick={onAddHabit}>新建习惯</Button>
-            </div>
-          )}
+          testId="habit-tracker-scene-empty-manage"
+          title="还没有习惯"
+          description="创建第一个习惯后，这里会保留目标、频率和统计入口。"
+          action={<Button type="primary" icon={<PlusOutlined />} onClick={onAddHabit}>新建习惯</Button>}
         />
       )}
     </div>
   );
 
   return (
-    <div className="habit-tracker-scene" data-testid="habit-tracker-figma-scene" data-background-asset={group.sceneBackground}>
+    <div className="habit-tracker-scene" data-testid="habit-tracker-figma-scene" data-material="paper">
       <div className="habit-tracker-scene__inner">
-        <GreenhouseSegmentedControl
-          options={tabOptions}
-          value={activeTab}
-          onChange={onTabChange}
-          ariaLabel="习惯页面视图"
-          className="habit-tracker-scene__tabs"
-          testId="habit-tracker-view-tabs"
-        />
+        <div ref={tabsRootRef} className="habit-tracker-scene__tabs-wrap">
+          <PaperTabs
+            items={tabOptions.map(({ value, label }) => ({ value, label }))}
+            activeKey={activeTab}
+            onChange={(tab) => onTabChange(tab as HabitSceneTab)}
+            ariaLabel="习惯页面视图"
+            className="habit-tracker-scene__tabs"
+            testId="habit-tracker-view-tabs"
+          />
+        </div>
         <div className="habit-tracker-scene__date-toolbar">
           <Button icon={<CalendarOutlined />} onClick={() => onDateChange(dayjs())}>今天</Button>
           <DatePicker
             aria-label="选择日期"
             allowClear={false}
             className="habit-tracker-scene__date-picker"
-            classNames={habitDatePickerClassNames}
             format="YYYY年M月D日"
             value={selectedDate}
             onChange={(date) => {

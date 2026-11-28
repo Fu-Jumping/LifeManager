@@ -1,7 +1,16 @@
 // src/pages/Calendar/index.tsx
 import React, { Suspense, lazy, useState, useEffect } from 'react';
-import { Layout, App, Button, Space, List, Tag } from 'antd';
-import { EditOutlined, PlusOutlined, RobotOutlined } from '@ant-design/icons';
+import { App, Button, Space, List, Tag } from 'antd';
+import {
+  BookOutlined,
+  EditOutlined,
+  FileTextOutlined,
+  LeftOutlined,
+  PlusOutlined,
+  RightOutlined,
+  RobotOutlined,
+  SettingOutlined,
+} from '@ant-design/icons';
 import dayjs from 'dayjs';
 import weekOfYear from 'dayjs/plugin/weekOfYear';
 import isoWeek from 'dayjs/plugin/isoWeek';
@@ -22,17 +31,12 @@ import type {
 } from '../../types/ai';
 import { buildCalendarAIContextSummary } from '../../shared/ai/entryContextSummary';
 import { buildAIAssistantLaunchRequest } from '../../shared/ai/entrySourceUi';
-import {
-  figmaGreenhouseAssetGroups,
-  figmaGreenhouseAssets,
-} from '../../assets/figma-greenhouse/figmaAssetManifest';
-import { GreenhouseModal } from '../../components/greenhouse-modal';
+import { PaperModal, PaperPage, PaperToolbar } from '../../components/paper';
+import './calendar-paper.css';
 
 dayjs.extend(weekOfYear);
 dayjs.extend(isoWeek);
 dayjs.extend(advancedFormat);
-
-const { Content } = Layout;
 
 const TaskEditModal = lazy(() => import('../../components/TaskEditModal'));
 const TaskInfoModal = lazy(() => import('../../components/TaskInfoModal'));
@@ -42,8 +46,6 @@ const CourseDetailModal = lazy(() => import('./components/CourseDetailModal'));
 const WeeklyReviewModal = lazy(() => import('./components/WeeklyReviewModal'));
 const WeeklyReflectionLauncherModal = lazy(() => import('./components/WeeklyReflectionLauncherModal'));
 const SemesterConfigModal = lazy(() => import('./components/SemesterConfigModal'));
-const calendarFigmaAssets = figmaGreenhouseAssets.calendar;
-const calendarFigmaGroups = figmaGreenhouseAssetGroups.calendar;
 
 interface CalendarPageProps {
   onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
@@ -284,111 +286,77 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     };
 
     return (
-        <Layout
-            data-testid="calendar-figma-scene"
-            data-figma-background-asset={calendarFigmaGroups.sceneBackground}
-            data-shared-greenhouse-background="true"
-            className="calendar-figma-scene calendar-greenhouse"
-            style={{
-                height: '100%',
-                backgroundColor: 'transparent',
-                overflow: 'hidden',
-            }}
+        <div className="calendar-paper-scene" data-testid="calendar-paper-scene">
+        <PaperPage
+            data-testid="calendar-paper-page"
+            variant="workbench"
+            className="calendar-paper-page"
         >
-            <Content className="calendar-figma-scene__frame" style={{ height: '100%', display: 'grid', overflow: 'hidden' }}>
-                {/* Header */}
-        <div className="calendar-figma-toolbar" style={{ flexWrap: 'wrap' }}>
-            <div className="calendar-figma-toolbar__title">
+        <PaperToolbar
+            role="toolbar"
+            aria-label="日历工具栏"
+            data-testid="calendar-paper-toolbar"
+            className="calendar-paper-toolbar"
+            style={{ flexWrap: 'wrap' }}
+        >
+            <div className="calendar-paper-toolbar__title">
                 <div>
-                    <div className="calendar-figma-toolbar__month">
+                    <div className="calendar-paper-toolbar__month">
                         <span>
                             {formatMonthTitle(startOfWeek, data.settings)}
                         </span>
                         {currentSemester && (
-                             <Tag className="calendar-figma-toolbar__week-tag">第 {currentWeekNum} 周</Tag>
+                             <Tag className="calendar-paper-toolbar__week-tag">第 {currentWeekNum} 周</Tag>
                         )}
                     </div>
-                    <div className="calendar-figma-toolbar__semester">
+                    <div className="calendar-paper-toolbar__semester">
                         {currentSemester?.name || '未设置学期'}
                     </div>
                 </div>
-                <div className="calendar-figma-toolbar__nav">
+                <div className="calendar-paper-toolbar__nav">
                     <Button
+                        data-testid="calendar-prev-week-button"
                         aria-label="上一周"
-                        icon={(
-                            <img
-                                data-testid="calendar-figma-toolbar-prev-icon"
-                                data-figma-asset-name={calendarFigmaGroups.toolbar.navArrow}
-                                className="calendar-figma-toolbar__nav-icon calendar-figma-toolbar__nav-icon--prev"
-                                src={calendarFigmaAssets[calendarFigmaGroups.toolbar.navArrow]}
-                                alt=""
-                                aria-hidden="true"
-                                draggable={false}
-                            />
-                        )}
+                        icon={<LeftOutlined />}
                         onClick={goPrevWeek}
                     />
                     <Button
-                        data-testid="calendar-figma-toolbar-today-button"
-                        className="calendar-figma-toolbar__today-button"
+                        data-testid="calendar-today-button"
+                        aria-label="今天"
+                        className="calendar-paper-toolbar__today-button"
                         onClick={goToday}
                     >
                         今天
                     </Button>
                     <Button
+                        data-testid="calendar-next-week-button"
                         aria-label="下一周"
-                        icon={(
-                            <img
-                                data-testid="calendar-figma-toolbar-next-icon"
-                                data-figma-asset-name={calendarFigmaGroups.toolbar.navArrow}
-                                className="calendar-figma-toolbar__nav-icon calendar-figma-toolbar__nav-icon--next"
-                                src={calendarFigmaAssets[calendarFigmaGroups.toolbar.navArrow]}
-                                alt=""
-                                aria-hidden="true"
-                                draggable={false}
-                            />
-                        )}
+                        icon={<RightOutlined />}
                         onClick={goNextWeek}
                     />
                 </div>
             </div>
 
-            <img
-                data-testid="calendar-figma-toolbar-plant"
-                className="calendar-figma-toolbar__plant"
-                src={calendarFigmaAssets[calendarFigmaGroups.toolbar.centerPlant]}
-                alt=""
-                aria-hidden="true"
-                draggable={false}
-            />
-
-            <div className="calendar-figma-toolbar__actions">
-                <span className="calendar-figma-toolbar__range">
+            <div className="calendar-paper-toolbar__actions">
+                <span className="calendar-paper-toolbar__range">
                     {formatMonthDay(startOfWeek, data.settings)} - {formatMonthDay(endOfWeek, data.settings)}
                 </span>
                 <Button
+                    aria-label="AI 助手"
                     data-testid="calendar-ai-chat-entry"
                     icon={<RobotOutlined />}
                     disabled={!onOpenAIAssistant}
                     onClick={handleOpenCalendarAIAssistant}
                     title="打开 AI 助手"
-                    className="calendar-figma-action calendar-figma-action--ghost"
+                    className="calendar-paper-action calendar-paper-action--ghost"
                 >
                     AI 助手
                 </Button>
                 <Button 
+                    aria-label="新建任务"
                     type="primary" 
-                    icon={(
-                        <img
-                            data-testid="calendar-figma-action-icon-new-task"
-                            className="calendar-figma-action__icon"
-                            src={calendarFigmaAssets[calendarFigmaGroups.toolbar.newTaskIcon]}
-                            alt=""
-                            aria-hidden="true"
-                            draggable={false}
-                        />
-                    )}
-                    className="calendar-figma-action calendar-figma-action--primary"
+                    icon={<PlusOutlined />}
+                    className="calendar-paper-action calendar-paper-action--primary"
                     onClick={() => {
                         setEditingTask(null);
                         setIsTaskEditModalVisible(true);
@@ -397,34 +365,18 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
                     新建任务
                 </Button>
                 <Button 
-                    icon={(
-                        <img
-                            data-testid="calendar-figma-action-icon-course"
-                            className="calendar-figma-action__icon"
-                            src={calendarFigmaAssets[calendarFigmaGroups.toolbar.courseIcon]}
-                            alt=""
-                            aria-hidden="true"
-                            draggable={false}
-                        />
-                    )}
-                    className="calendar-figma-action"
+                    aria-label="课程管理"
+                    icon={<BookOutlined />}
+                    className="calendar-paper-action"
                     onClick={() => setIsCourseListModalVisible(true)}
                 >
                     课程管理
                 </Button>
                 <Button
+                    aria-label="本周总结"
                     data-testid="calendar-open-weekly-review"
-                    icon={(
-                        <img
-                            data-testid="calendar-figma-action-icon-weekly-review"
-                            className="calendar-figma-action__icon"
-                            src={calendarFigmaAssets[calendarFigmaGroups.toolbar.courseIcon]}
-                            alt=""
-                            aria-hidden="true"
-                            draggable={false}
-                        />
-                    )}
-                    className="calendar-figma-action"
+                    icon={<FileTextOutlined />}
+                    className="calendar-paper-action"
                     onClick={() => {
                         if (!data) {
                             setIsReflectionLauncherVisible(true);
@@ -447,25 +399,17 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
                     本周总结
                 </Button>
                 <Button
-                    icon={(
-                        <img
-                            data-testid="calendar-figma-action-icon-settings"
-                            className="calendar-figma-action__settings-icon"
-                            src={calendarFigmaAssets[calendarFigmaGroups.toolbar.settingsIcon]}
-                            alt=""
-                            aria-hidden="true"
-                            draggable={false}
-                        />
-                    )}
-                    className="calendar-figma-settings-button"
+                    aria-label="学期设置"
+                    icon={<SettingOutlined />}
+                    className="calendar-paper-settings-button"
                     onClick={() => setIsSemesterConfigModalVisible(true)}
                     title="学期设置"
                 />
             </div>
-        </div>
+        </PaperToolbar>
 
         {/* Calendar Body */}
-        <div className="calendar-figma-week-board" style={{ minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+        <div className="calendar-paper-week-board" data-testid="calendar-paper-week-board">
             <WeekView 
                 date={currentDate} 
                 data={data}
@@ -519,6 +463,9 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
                             ? Math.max(1, toMinutes(task.endTime) - toMinutes(task.startTime))
                             : (typeof task.estimatedTime === 'number' && task.estimatedTime > 0 ? task.estimatedTime : 60);
                         updatedTask.endTime = toTime(toMinutes(time) + durationMin);
+                    } else {
+                        updatedTask.startTime = undefined;
+                        updatedTask.endTime = undefined;
                     }
                     
                     await saveTask(updatedTask);
@@ -695,7 +642,9 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             ) : null}
         </Suspense>
 
-        <GreenhouseModal
+        <PaperModal
+            decorLevel="none"
+            className="calendar-paper-modal calendar-paper-course-list"
             title="课程列表"
             open={isCourseListModalVisible}
             subtitle={`当前共 ${data.courses.length} 门课程`}
@@ -763,10 +712,10 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             />
             </section>
             </div>
-        </GreenhouseModal>
+        </PaperModal>
 
-      </Content>
-    </Layout>
+        </PaperPage>
+        </div>
   );
 };
 

@@ -6,8 +6,14 @@ import type { ProgressRecord, Task } from '../../../types';
 import ProjectCompanionProgressView from './ProjectCompanionProgressView';
 
 vi.mock('../../../components/ProgressTaskItem', () => ({
-  default: ({ task, compact }: { task: Task; compact?: boolean }) => (
-    <div data-testid={`progress-actions-${task.id}`} data-compact={String(compact)}>操作</div>
+  default: ({ task, compact, appearance }: { task: Task; compact?: boolean; appearance?: string }) => (
+    <div
+      data-testid={`progress-actions-${task.id}`}
+      data-compact={String(compact)}
+      data-appearance={appearance}
+    >
+      操作
+    </div>
   ),
 }));
 
@@ -69,6 +75,7 @@ describe('ProjectCompanionProgressView', () => {
     expect(screen.getByText('最近记录')).toBeInTheDocument();
     expect(screen.getAllByText('+2 次').length).toBeGreaterThan(0);
     expect(screen.getByTestId('progress-actions-speaking')).toHaveAttribute('data-compact', 'true');
+    expect(screen.getByTestId('progress-actions-speaking')).toHaveAttribute('data-appearance', 'paper');
 
     fireEvent.click(screen.getAllByRole('button', { name: /英语口语提升路线/ })[0]);
     expect(onView).toHaveBeenCalledWith(speaking);
@@ -80,7 +87,8 @@ describe('ProjectCompanionProgressView', () => {
     const { onCreateProject } = renderView([]);
 
     expect(screen.getByTestId('project-companion-progress-empty')).toBeInTheDocument();
-    expect(screen.getByTestId('project-companion-progress-empty').querySelector('[data-generated-ui-asset-name="prop-project-companion-progress-empty"]')).toBeInTheDocument();
+    expect(screen.getByTestId('project-companion-progress-empty')).toHaveAttribute('data-paper-empty-icon', 'metricTasks');
+    expect(screen.getByTestId('project-companion-progress-empty')).toHaveAttribute('data-material', 'paper');
     expect(screen.getByText('还没有项目型任务')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /创建第一个项目/ }));
     expect(onCreateProject).toHaveBeenCalledTimes(1);
@@ -92,6 +100,6 @@ describe('ProjectCompanionProgressView', () => {
     expect(screen.getByTestId('project-companion-progress-record-flow')).toBeInTheDocument();
     expect(screen.getByText('暂无推进记录')).toBeInTheDocument();
     expect(screen.getByText('完成一次推进后，记录会出现在这里。')).toBeInTheDocument();
-    expect(screen.getByTestId('project-companion-progress-record-scroll').querySelector('[data-generated-ui-asset-name="prop-project-companion-progress-empty"]')).toBeInTheDocument();
+    expect(screen.getByTestId('project-companion-progress-record-scroll').querySelector('[data-paper-empty-icon="metricTasks"]')).toBeInTheDocument();
   });
 });

@@ -526,19 +526,21 @@ describe('GreenhouseModal', () => {
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
     const readSource = (path: string) => readFileSync(path, 'utf8') as string;
 
-    const greenhouseModalFiles = [
+    const focusPaperModalFiles = [
       'src/components/SupplementaryFocusModal.tsx',
       'src/components/FocusRecordDetailModal.tsx',
-      'src/components/TaskInfoModal.tsx',
+    ];
+
+    focusPaperModalFiles.forEach((path) => {
+      const source = readSource(path);
+      expect(source, path).toContain('PaperModal');
+      expect(source, path).toContain('greenhouseModalFloatingPanelClassNames');
+      expect(source, path).not.toContain('GreenhouseModal');
+    });
+
+    const greenhouseModalFiles = [
       'src/components/HabitForm.tsx',
       'src/components/TomorrowPlanningModal.tsx',
-      'src/pages/DietRecord/components/DietEntryModal.tsx',
-      'src/pages/DietRecord/components/DietIconPicker.tsx',
-      'src/pages/DietRecord/components/WaterTracker.tsx',
-      'src/pages/Calendar/components/CourseEditModal.tsx',
-      'src/pages/Calendar/components/SemesterConfigModal.tsx',
-      'src/pages/Calendar/components/CourseDetailModal.tsx',
-      'src/pages/Calendar/index.tsx',
       'src/pages/DailySummary.tsx',
       'src/pages/Notes/index.tsx',
       'src/pages/JournalLibrary/JournalLibraryWorkspace.tsx',
@@ -552,8 +554,24 @@ describe('GreenhouseModal', () => {
     });
 
     [
-      'src/pages/Calendar/components/WeeklyReviewModal.tsx',
-      'src/pages/Calendar/components/WeekView/index.tsx',
+      'src/pages/Calendar/components/CourseEditModal.tsx',
+      'src/pages/Calendar/components/SemesterConfigModal.tsx',
+      'src/pages/Calendar/components/CourseDetailModal.tsx',
+      'src/pages/Calendar/components/WeeklyReflectionLauncherModal.tsx',
+      'src/pages/Calendar/index.tsx',
+    ].forEach((path) => {
+      const source = readSource(path);
+      expect(source, path).toContain('PaperModal');
+      expect(source, path).toContain('calendar-paper-modal');
+      expect(source, path).not.toMatch(/<Modal\b/);
+    });
+
+    const weeklyReviewSource = readSource('src/pages/Calendar/components/WeeklyReviewModal.tsx');
+    expect(weeklyReviewSource).toContain('<Modal');
+    expect(weeklyReviewSource).toContain('calendar-paper-review-modal');
+    expect(weeklyReviewSource).toContain('calendar-paper-confirm-root');
+
+    [
       'src/components/settings/DataSettings.tsx',
       'src/pages/Notes/index.tsx',
       'src/pages/HabitTracker.tsx',
@@ -566,22 +584,10 @@ describe('GreenhouseModal', () => {
       'src/pages/Notes/components/TopBar/NotesTopBar.tsx',
       'src/pages/Notes/components/FileSidebar/FileTree.tsx',
       'src/pages/Notes/components/Editor/NotesBlockTypeControls.tsx',
-      'src/pages/DietRecord/components/DietQuickEntryCard.tsx',
       'src/pages/focus-timer/FocusTimerBackgroundPanel.tsx',
       'src/pages/focus-timer/FocusTimerAudioPanel.tsx',
       'src/pages/focus-timer/FocusTimerDisplayPanel.tsx',
-      'src/pages/Statistics/StatisticsScene.tsx',
       'src/pages/Statistics/components/Progress/ProgressStatistics.tsx',
-      'src/pages/HealthRecord/components/HealthRecordScene.tsx',
-      'src/pages/HealthRecord/components/SleepHealthSection.tsx',
-      'src/pages/task-manager/components/TaskManagerToolbar.tsx',
-      'src/pages/task-manager/components/TaskManagerFilterPanel.tsx',
-      'src/pages/task-manager/components/TaskManagerCalendarView.tsx',
-      'src/pages/task-manager/components/TaskManagerTaskCard.tsx',
-      'src/pages/task-manager/components/TaskManagerDraggableTaskCard.tsx',
-      'src/pages/task-manager/components/TaskManagerGanttView.tsx',
-      'src/pages/task-manager/components/TaskManagerTaskTableView.tsx',
-      'src/components/TaskQuadrants.tsx',
       'src/components/settings/FocusSettings.tsx',
       'src/components/settings/NotificationSettings.tsx',
       'src/components/settings/ScheduleSettings.tsx',
@@ -599,6 +605,81 @@ describe('GreenhouseModal', () => {
     const aiCandidateSkinnedSelectCount = aiCandidateCardsSource
       .match(/classNames=\{aiCandidateSelectClassNames\}/g)?.length ?? 0;
     expect(aiCandidateSkinnedSelectCount).toBe(aiCandidateSelectCount);
+  });
+
+  it('健康/饮食弹窗与浮层使用纸面合同且不再挂温室皮肤', async () => {
+    const fsSpecifier = 'node:fs';
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const readSource = (path: string) => readFileSync(path, 'utf8') as string;
+
+    [
+      'src/pages/DietRecord/components/DietEntryModal.tsx',
+      'src/pages/DietRecord/components/DietIconPicker.tsx',
+      'src/pages/DietRecord/components/WaterTracker.tsx',
+    ].forEach((path) => {
+      const source = readSource(path);
+      expect(source, path).toContain('PaperModal');
+      expect(source, path).not.toMatch(/<GreenhouseModal\b/);
+      expect(source, path).not.toContain('greenhouseModalFloatingPanelClassNames');
+      expect(source, path).not.toContain('figmaGreenhouse');
+    });
+
+    [
+      'src/pages/DietRecord/components/DietQuickEntryCard.tsx',
+      'src/pages/HealthRecord/components/HealthRecordScene.tsx',
+      'src/pages/HealthRecord/components/SleepHealthSection.tsx',
+    ].forEach((path) => {
+      const source = readSource(path);
+      expect(source, path).toContain('paper-floating');
+      expect(source, path).not.toContain('greenhouseModalFloatingPanelClassNames');
+      expect(source, path).not.toContain('figmaGreenhouse');
+    });
+  });
+
+  it('任务管理弹窗与浮层使用纸面合同且不再挂温室皮肤', async () => {
+    const fsSpecifier = 'node:fs';
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const readSource = (path: string) => readFileSync(path, 'utf8') as string;
+
+    [
+      'src/components/TaskEditModal.tsx',
+      'src/components/TaskInfoModal.tsx',
+      'src/components/ProgressTaskInfoModal.tsx',
+      'src/components/TaskDateConfigModal.tsx',
+      'src/components/RecycleBinModal.tsx',
+    ].forEach((path) => {
+      const source = readSource(path);
+      expect(source, path).toContain('PaperModal');
+      expect(source, path).not.toMatch(/<GreenhouseModal\b/);
+      expect(source, path).not.toContain('greenhouseModalFloatingPanelClassNames');
+    });
+
+    expect(readSource('src/pages/task-manager/components/TaskManagerToolbar.tsx'))
+      .toContain('PaperPopover');
+    expect(readSource('src/pages/task-manager/components/TaskManagerFilterPanel.tsx'))
+      .toContain('task-manager-filter-panel');
+
+    [
+      'src/pages/task-manager/components/TaskManagerToolbar.tsx',
+      'src/pages/task-manager/components/TaskManagerFilterPanel.tsx',
+      'src/pages/task-manager/components/TaskManagerCalendarView.tsx',
+      'src/pages/task-manager/components/TaskManagerTaskCard.tsx',
+      'src/pages/task-manager/components/TaskManagerDraggableTaskCard.tsx',
+      'src/pages/task-manager/components/TaskManagerGanttView.tsx',
+      'src/pages/task-manager/components/TaskManagerTaskTableView.tsx',
+      'src/components/TaskQuadrants.tsx',
+    ].forEach((path) => {
+      const source = readSource(path);
+      expect(source, path).not.toContain('greenhouseModalFloatingPanelClassNames');
+      expect(source, path).not.toContain('figmaGreenhouse');
+    });
+
+    expect(readSource('src/components/TaskQuadrants.tsx'))
+      .toContain("classNames={{ root: 'task-manager-paper-popconfirm' }}");
+    expect(readSource('src/pages/task-manager/components/TaskManagerDraggableTaskCard.tsx'))
+      .toContain("classNames={{ root: 'task-manager-paper-popconfirm' }}");
+    expect(readSource('src/pages/task-manager/components/TaskManagerGanttView.tsx'))
+      .toContain("classNames={{ root: 'task-manager-paper-popconfirm' }}");
   });
 
   it('温室弹窗开合动效保持更慢可见且水汽层有进入退出细节', async () => {

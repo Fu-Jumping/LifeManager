@@ -3,23 +3,12 @@ import { Button, Popconfirm, Progress, Space, Tag, Tooltip, Typography } from 'a
 import { CheckCircleOutlined, DeleteOutlined, EditOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import type { Task } from '../../../types';
-import { getProjectStatus, isProjectTask } from '../../../services/projectRules';
+import { getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
-import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
 import { IconLabel } from '../../../components/generated-icons/IconLabel';
 
 const { Text } = Typography;
-
-const GREENHOUSE_STATUS_LABELS: Record<string, string> = {
-  todo: '待办',
-  blocked: '等待',
-  in_review: '复习',
-  completed: '完成',
-  pending: '未开始',
-  active: '进行中',
-  paused: '暂停',
-};
 
 type TaskManagerTaskCardProps = {
   task: Task;
@@ -62,7 +51,7 @@ const TaskManagerTaskCard: React.FC<TaskManagerTaskCardProps> = ({
       <div className="task-manager-task-card__head">
         <span
           className="task-manager-task-card__color"
-          style={{ backgroundColor: task.color || '#6f973f' }}
+          style={{ backgroundColor: task.color || 'var(--lm-paper-accent)' }}
           aria-hidden="true"
         />
         <div className="task-manager-task-card__title-wrap">
@@ -103,7 +92,7 @@ const TaskManagerTaskCard: React.FC<TaskManagerTaskCardProps> = ({
               okText="删除"
               cancelText="取消"
               okButtonProps={{ danger: true }}
-              classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
+              classNames={{ root: 'task-manager-paper-popconfirm' }}
             >
               <Tooltip title="删除">
                 <Button type="text" size="small" icon={<DeleteOutlined />} danger aria-label="删除" />
@@ -138,7 +127,7 @@ const TaskManagerTaskCard: React.FC<TaskManagerTaskCardProps> = ({
             <IconLabel name={statusMeta.iconName} label={statusMeta.label} size={14} />
           </Tag>
         ) : null}
-        {projectStatus ? <Tag>{GREENHOUSE_STATUS_LABELS[projectStatus] ?? projectStatus}</Tag> : null}
+        {projectStatus ? <Tag>{PROJECT_STATUS_META[projectStatus].label}</Tag> : null}
       </div>
 
       {metrics ? (

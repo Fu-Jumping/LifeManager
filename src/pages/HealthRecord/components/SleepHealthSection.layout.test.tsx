@@ -56,7 +56,7 @@ describe('SleepHealthSection layout', () => {
     vi.clearAllMocks();
   });
 
-  it('renders the sleep greenhouse workspace with main record, import, and right-side trend panels', async () => {
+  it('renders the sleep paper workspace with main record, import, and right-side trend panels', async () => {
     getDBMock.mockResolvedValue({
       sleepRecords: threeRecords(),
     });
@@ -74,6 +74,7 @@ describe('SleepHealthSection layout', () => {
     expect(screen.getByTestId('health-sleep-import-panel')).toBeInTheDocument();
     expect(screen.queryByTestId('health-sleep-tip-panel')).not.toBeInTheDocument();
     expect(screen.getByTestId('health-sleep-history-scroll')).toHaveClass('transient-scrollbars');
+    expect(screen.getByTestId('health-sleep-import-scroll')).toHaveClass('transient-scrollbars');
     const mainColumn = document.querySelector('.health-sleep-main-column') as HTMLElement;
     const sideColumn = document.querySelector('.health-sleep-side-column') as HTMLElement;
     expect(mainColumn).toContainElement(screen.getByTestId('health-sleep-import-panel'));
@@ -81,24 +82,28 @@ describe('SleepHealthSection layout', () => {
     expect(screen.getByText('23:00 - 07:00')).toBeInTheDocument();
     expect(screen.getByText(/平均睡眠时长/)).toBeInTheDocument();
     expect(screen.getByText('手动导入设备CSV')).toBeInTheDocument();
-    expect(screen.getByTestId('health-sleep-main-card-bed-fade')).toHaveClass(
-      'health-sleep-main-card__bed-shell',
+    expect(screen.getByTestId('health-sleep-history-panel')).toHaveClass(
+      'health-record-paper-panel',
+    );
+    expect(screen.getByTestId('health-sleep-main-panel')).toHaveClass(
+      'health-record-paper-panel',
+    );
+    expect(screen.getByTestId('health-sleep-import-panel')).toHaveClass(
+      'health-record-paper-panel',
+    );
+    expect(screen.getByTestId('health-sleep-trend-panel')).toHaveClass(
+      'health-record-paper-panel',
     );
     expect(
       screen.getByRole('radiogroup', { name: '睡眠历史显示范围' }),
-    ).toHaveAttribute('data-visual-style', 'statistics-greenhouse');
+    ).toHaveAttribute('data-visual-style', 'paper');
     const importPanel = screen.getByTestId('health-sleep-import-panel');
     const confirmRow = importPanel.querySelector('.health-sleep-import-panel__confirm-row');
     expect(confirmRow).not.toBeNull();
     expect(confirmRow).toContainElement(screen.getByRole('button', { name: '确认导入' }));
-    const gardenDecor = importPanel.querySelector('.health-sleep-import-panel__garden-decor');
-    const lowerDecor = importPanel.querySelector('.health-sleep-import-panel__lower-decor');
-    expect(gardenDecor).not.toBeNull();
-    expect(lowerDecor).not.toBeNull();
-    expect(gardenDecor?.parentElement).toBe(importPanel);
-    expect(lowerDecor?.parentElement).toBe(importPanel);
-    expect(confirmRow).not.toContainElement(gardenDecor);
-    expect(confirmRow).not.toContainElement(lowerDecor);
+    expect(importPanel.querySelectorAll('img')).toHaveLength(0);
+    expect(importPanel.querySelector('.health-sleep-import-panel__garden-decor')).toBeNull();
+    expect(importPanel.querySelector('.health-sleep-import-panel__lower-decor')).toBeNull();
   });
 
   it('keeps the edit button inside the main sleep card with the pencil icon', async () => {
@@ -123,7 +128,8 @@ describe('SleepHealthSection layout', () => {
     expect(mainCard).toHaveAttribute('data-density', 'compact-record');
     expect(mainCard).toContainElement(editButton);
     expect(editButton).toHaveClass('health-sleep-main-card__edit-button--record');
-    expect(editButton.querySelector('img')).not.toBeNull();
+    expect(editButton.querySelector('.anticon')).not.toBeNull();
+    expect(editButton.querySelector('img')).toBeNull();
     expect(mainCard?.textContent).toContain('起床精力 4，夜醒 1 次，入睡耗时 18 分钟');
   });
 
@@ -149,9 +155,11 @@ describe('SleepHealthSection layout', () => {
     expect(mainCard).toContainElement(recordButton);
     expect(recordButton).toHaveClass('health-sleep-main-card__edit-button--empty');
     expect(screen.getByText('当天还没有睡眠记录')).toBeInTheDocument();
+    expect(mainCard?.querySelector('.health-sleep-main-card__empty-icon')).not.toBeNull();
+    expect(mainCard?.querySelector('img')).toBeNull();
     expect(
       mainCard?.querySelector('[data-generated-ui-asset-name="prop-health-sleep-empty-bed"]'),
-    ).not.toBeNull();
+    ).toBeNull();
 
     fireEvent.click(recordButton);
     expect(screen.getByTestId('sleep-record-modal')).toBeInTheDocument();
@@ -190,7 +198,7 @@ describe('SleepHealthSection layout', () => {
     expect(onSelectDate.mock.calls[0][0].format('YYYY-MM-DD')).toBe('2026-05-09');
   });
 
-  it('alternates inactive history icons between the first and later unselected items', async () => {
+  it('renders paper history rows with linear icons instead of greenhouse images', async () => {
     getDBMock.mockResolvedValue({
       sleepRecords: threeRecords(),
     });
@@ -205,14 +213,15 @@ describe('SleepHealthSection layout', () => {
     const items = Array.from(
       historyScroll.querySelectorAll<HTMLButtonElement>('.health-sleep-history-item'),
     );
-    const iconSrcOf = (item: HTMLButtonElement) => item.querySelector('img')?.getAttribute('src') ?? '';
-    const pathCount = (src: string) => (src.match(/%3cpath/g) ?? []).length;
 
-    // 选中项使用带 Z 字双路径的 active 月亮；首条未选中用 inactive；其余用 alternate。
-    expect(pathCount(iconSrcOf(items[0]))).toBe(2);
-    expect(pathCount(iconSrcOf(items[1]))).toBe(1);
-    expect(pathCount(iconSrcOf(items[2]))).toBe(1);
-    expect(iconSrcOf(items[1])).not.toBe(iconSrcOf(items[2]));
+    expect(items).toHaveLength(3);
+    expect(historyScroll.querySelectorAll('img')).toHaveLength(0);
+    for (const item of items) {
+      expect(item.querySelector('.health-sleep-history-item__moon')).not.toBeNull();
+      expect(item.querySelector('.health-sleep-history-item__date')?.textContent).toMatch(
+        /^\d{4}-\d{2}-\d{2}$/,
+      );
+    }
   });
 
   it('toggles the history list between recent 14 days and all records', async () => {

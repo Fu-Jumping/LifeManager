@@ -82,6 +82,12 @@ const getYearMonthParts = (date: string) => {
 };
 
 export const getJournalRoot = (): string => {
+  // 隔离验收/自动化场景可通过 LM_JOURNAL_ROOT 把 Markdown 镜像重定向到临时目录。
+  // 未设置时保持正式行为（Documents/LifeManager/Journals）。
+  const override = process.env.LM_JOURNAL_ROOT?.trim();
+  if (override) {
+    return override;
+  }
   return path.join(app.getPath('documents'), 'LifeManager', 'Journals');
 };
 

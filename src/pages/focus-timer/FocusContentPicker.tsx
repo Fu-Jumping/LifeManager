@@ -1,6 +1,6 @@
 import React from 'react';
 import type { FocusSelection } from './types';
-import GreenhouseSegmentedControl from '../../components/GreenhouseSegmentedControl';
+import { PaperTabs } from '../../components/paper';
 
 export interface FocusContentPickerProps {
   selection: FocusSelection;
@@ -44,10 +44,10 @@ export const FocusContentPicker: React.FC<FocusContentPickerProps> = ({
   return (
     <section className="focus-content-picker" aria-label="选择专注内容">
       <div className="focus-content-picker__title">选择专注内容</div>
-      <GreenhouseSegmentedControl
+      <PaperTabs
         className="focus-content-picker__modes"
-        options={modeButtons.map((item) => ({ value: item.key, label: item.label }))}
-        value={mode}
+        items={modeButtons.map((item) => ({ value: item.key, label: item.label }))}
+        activeKey={mode}
         onChange={(value) => setMode(value as PickerMode)}
         ariaLabel="专注内容类型"
         disabled={disabled}

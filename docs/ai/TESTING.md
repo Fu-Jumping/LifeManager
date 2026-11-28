@@ -2,7 +2,17 @@
 
 适用范围：运行自动化测试、选择定向测试入口、完成前验证
 
-最后更新时间：2026-10-18
+最后更新时间：2026-11-27
+
+## 0. 阶段 6 纸面页面合并验证入口（2026-11-27）
+
+八个页面已合并到 `codex/lifemanager-paper-pages-merge` 工作树，共享温室背景 key 集合已清空为 `new Set<string>()`。相关验证入口：
+
+- 共享外壳：`src/App.scenicPageLayout.test.tsx`（所有页面 scenic 满屏、无共享温室背景、AI 页满屏、首页仍是页面滚动、切换页面不残留共享温室过渡层）。
+- 纸面组件：`src/components/paper/Paper.test.tsx`、`src/components/greenhouse-modal/GreenhouseModal.test.tsx`（各页面弹窗/浮层使用纸面合同）。
+- 素材清单：`src/assets/figma-greenhouse/figmaAssetManifest.test.ts`（断言 `taskManager`、`calendar`、`statistics` 三组不在运行时 manifest；其余组保留到阶段 5）。
+- 各页面定向测试仍按本文件既有入口执行（`src/pages/task-manager`、`src/pages/Calendar`、`src/pages/focus-timer`、`src/pages/Statistics`、`src/components/settings`、`src/pages/Notes`、`src/pages/JournalLibrary`、`src/pages/HealthRecord`、`src/pages/DietRecord`、`src/pages/ProjectCompanion` 等）。
+- 页面视觉 QA 脚本：`scripts/visual-qa/*-paper-parity.mjs` 与 `scripts/visual-qa/*-paper-electron-check.mjs`；Electron 检查必须设置 `LM_USER_DATA_DIR` 与 `LM_JOURNAL_ROOT` 隔离目录，禁止写真实 `%APPDATA%\lifemanager`。
 
 ## 1. 常用命令
 

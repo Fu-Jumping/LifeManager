@@ -1,5 +1,8 @@
+@import './styles/paper.css';
 @import './styles/themes.css';
 @import './styles/greenhouse.css';
+@import './styles/home-v1-frame.css';
+@import './styles/paper-overlays.css';
 
 body {
   margin: 0;
@@ -512,6 +515,20 @@ body.focus-floating-window-body #root {
   height: 100%;
   min-height: 0;
   animation: lm-page-content-fade-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* 首页 v1：主内容区统一滚动（仅 key '1' 启用） */
+.lm-page-viewport--page-scroll {
+  overflow-y: auto !important;
+}
+
+.lm-page-viewport--page-scroll .lm-page-transition-layer--page-scroll {
+  height: auto;
+  min-height: 100%;
+}
+
+.lm-page-viewport--page-scroll .lm-shared-greenhouse-background {
+  display: none;
 }
 
 .lm-page-transition-layer--shared-greenhouse {

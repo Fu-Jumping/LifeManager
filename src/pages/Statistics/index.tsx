@@ -253,8 +253,7 @@ const Statistics: React.FC = () => {
         className="statistics-figma-scene statistics-figma-scene--loading"
         data-testid="statistics-loading-shell"
         aria-busy="true"
-        data-background-source="app-shared-greenhouse"
-        data-background-asset="daily-summary-garden/garden-ground.png"
+        data-surface="paper"
       >
         <section className="statistics-workspace statistics-workspace--loading" aria-hidden="true">
           <header className="statistics-topbar statistics-topbar--loading" />

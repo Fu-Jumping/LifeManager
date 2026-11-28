@@ -1,20 +1,18 @@
 import React, { useState, useEffect } from 'react';
-import { theme } from 'antd';
 import dayjs from 'dayjs';
 import { timeToPixels, DEFAULT_START_HOUR, DEFAULT_END_HOUR, TIME_COLUMN_WIDTH } from '../../utils';
 
-const { useToken } = theme;
-
 interface CurrentTimeIndicatorProps {
+    date: dayjs.Dayjs;
     startHour?: number;
     endHour?: number;
 }
 
 const CurrentTimeIndicator: React.FC<CurrentTimeIndicatorProps> = ({
+    date,
     startHour = DEFAULT_START_HOUR,
     endHour = DEFAULT_END_HOUR
 }) => {
-    const { token } = useToken();
     const [now, setNow] = useState(dayjs());
 
     useEffect(() => {
@@ -27,11 +25,11 @@ const CurrentTimeIndicator: React.FC<CurrentTimeIndicatorProps> = ({
     }, []);
 
     const currentHour = now.hour();
-    
-    // Check if current time is within view range
-    if (currentHour < startHour || currentHour > endHour) {
-        return null;
-    }
+    const visibleWeekStart = date.startOf('day');
+    const visibleWeekEnd = date.add(6, 'day').endOf('day');
+
+    if (now.isBefore(visibleWeekStart) || now.isAfter(visibleWeekEnd)) return null;
+    if (currentHour < startHour || currentHour > endHour) return null;
 
     const top = timeToPixels(now.format('HH:mm'), startHour);
 
@@ -39,30 +37,30 @@ const CurrentTimeIndicator: React.FC<CurrentTimeIndicatorProps> = ({
 
     return (
         <div
+            data-testid="calendar-paper-current-time"
+            className="week-view-current-time"
             style={{
                 position: 'absolute',
-                left: TIME_COLUMN_WIDTH, // Start after the time column
+                left: TIME_COLUMN_WIDTH,
                 right: 0,
-                top: top,
+                top,
                 height: 2,
-                backgroundColor: token.colorPrimary,
-                zIndex: 100, // High z-index to be on top
-                pointerEvents: 'none', // Allow clicks to pass through
-                boxShadow: '0 1px 4px rgba(0, 0, 0, 0.2)', // Shadow for visibility
+                backgroundColor: 'var(--lm-paper-accent, #4f6f52)',
+                zIndex: 100,
+                pointerEvents: 'none',
                 display: 'flex',
                 alignItems: 'center'
             }}
         >
-            {/* Indicator Dot at the start */}
             <div
+                className="week-view-current-time__dot"
                 style={{
                     position: 'absolute',
-                    left: -4, // Center on the start edge
+                    left: -4,
                     width: 8,
                     height: 8,
                     borderRadius: '50%',
-                    backgroundColor: token.colorPrimary,
-                    boxShadow: '0 0 2px rgba(0,0,0,0.2)'
+                    backgroundColor: 'var(--lm-paper-accent, #4f6f52)'
                 }}
             />
         </div>

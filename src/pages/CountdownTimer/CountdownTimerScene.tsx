@@ -1,14 +1,14 @@
 import React from 'react';
 import { Button, Tag } from 'antd';
-import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
+import { CalendarOutlined, DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import type { AppSettings, Countdown } from '../../types';
 import { formatDate, formatTime } from '../../utils/dateFormatting';
 import { getCountdownMetrics } from '../../services/countdownMetrics';
 import { COUNTDOWN_CATEGORIES } from '../../components/countdown/CountdownFormModal';
-import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../assets/figma-greenhouse/figmaAssetManifest';
-import GreenhouseSegmentedControl from '../../components/GreenhouseSegmentedControl';
-import { GeneratedEmptyState } from '../../components/generated-ui-assets/GeneratedEmptyState';
+import { PaperTabs } from '../../components/paper';
+import PaperEmptyState from '../ProjectCompanion/components/PaperEmptyState';
+import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import './CountdownTimerScene.css';
 
 interface CountdownTimerSceneProps {
@@ -32,8 +32,7 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
   onEdit,
   onDelete,
 }) => {
-  const group = figmaGreenhouseAssetGroups.projectCompanion.countdowns;
-  const asset = (name: string) => figmaGreenhouseAssets.projectCompanion[name as keyof typeof figmaGreenhouseAssets.projectCompanion];
+  const recordsScrollbar = useTransientScrollbar();
   const primary = filteredCountdowns[0];
   const primaryMetrics = primary ? getCountdownMetrics(primary.targetDate) : null;
   const categoryFor = (category: string) => COUNTDOWN_CATEGORIES.find((item) => item.value === category) || { label: category, value: 'Other', color: '#8d968b' };
@@ -49,11 +48,11 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
   };
 
   return (
-    <div className="countdown-timer-scene" data-testid="countdown-timer-figma-scene">
+    <div className="countdown-timer-scene" data-testid="countdown-timer-figma-scene" data-material="paper">
       <div className="countdown-timer-scene__toolbar">
-        <GreenhouseSegmentedControl
-          options={categoryOptions}
-          value={selectedCategory}
+        <PaperTabs
+          items={categoryOptions}
+          activeKey={selectedCategory}
           onChange={onCategoryChange}
           ariaLabel="倒计时分类"
           className="countdown-timer-scene__filters"
@@ -65,10 +64,10 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
       <div className="countdown-timer-scene__layout">
         <div className="countdown-timer-scene__left-column">
           {primary ? (
-            <section className="countdown-timer-scene__feature-card" data-testid="countdown-feature-card">
-              <div className="countdown-timer-scene__feature-badge"><img src={asset(group.badgeIcon)} alt="" data-figma-asset-name={group.badgeIcon} />最近的重要日子</div>
+            <section className="countdown-timer-scene__feature-card" data-testid="countdown-feature-card" data-material="paper">
+              <Tag className="countdown-timer-scene__feature-badge">最近的重要日子</Tag>
               <div className="countdown-timer-scene__feature-main">
-                <div className="countdown-timer-scene__feature-icon"><img src={asset(group.featureIcon)} alt="" data-figma-asset-name={group.featureIcon} /></div>
+                <div className="countdown-timer-scene__feature-icon"><CalendarOutlined aria-hidden="true" /></div>
                 <div className="countdown-timer-scene__feature-copy">
                   <h2>{primary.title}</h2>
                   <div className="countdown-timer-scene__feature-tags">
@@ -76,42 +75,41 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
                   </div>
                 </div>
               </div>
-              <img data-testid="countdown-feature-left-vine" className="countdown-timer-scene__feature-decor countdown-timer-scene__feature-decor--left-vine" src={asset(group.featureLeftVine)} alt="" data-figma-asset-name={group.featureLeftVine} />
-              <img data-testid="countdown-feature-bottom-plants" className="countdown-timer-scene__feature-decor countdown-timer-scene__feature-decor--bottom-plants" src={asset(group.featureBottomPlants)} alt="" data-figma-asset-name={group.featureBottomPlants} />
-              <img data-testid="countdown-feature-right-flowers" className="countdown-timer-scene__feature-decor countdown-timer-scene__feature-decor--right-flowers" src={asset(group.featureRightFlowers)} alt="" data-figma-asset-name={group.featureRightFlowers} />
-              <div className="countdown-timer-scene__calendar-plaque" data-testid="countdown-feature-calendar-plaque"><img src={asset(group.calendarPlaque)} alt="" data-figma-asset-name={group.calendarPlaque} /><span>目标日期</span><strong>{dayjs(primary.targetDate).format('YYYY-MM-DD')}</strong><b>{dayjs(primary.targetDate).format('ddd')}</b></div>
+              <div className="countdown-timer-scene__calendar-plaque" data-testid="countdown-feature-calendar-plaque">
+                <span>目标日期</span>
+                <strong>{dayjs(primary.targetDate).format('YYYY-MM-DD')}</strong>
+                <b>{dayjs(primary.targetDate).format('ddd')}</b>
+              </div>
               <div className="countdown-timer-scene__feature-count"><span>还剩</span><strong>{primaryMetrics?.days || 0}</strong><em>天</em><strong>{String(primaryMetrics?.hours || 0).padStart(2, '0')}</strong><em>小时</em></div>
-              <p className="countdown-timer-scene__motto"><img src={asset(group.mottoIcon)} alt="" data-figma-asset-name={group.mottoIcon} /><span>每一步靠近，都在创造未来的自己</span></p>
+              <p className="countdown-timer-scene__motto"><span>每一步靠近，都在创造未来的自己</span></p>
             </section>
           ) : (
-            <section className="countdown-timer-scene__empty-card" data-testid="countdown-feature-empty">
-              <GeneratedEmptyState
-                assetName="prop-project-companion-countdowns-empty"
+            <section className="countdown-timer-scene__empty-card" data-testid="countdown-feature-empty" data-material="paper">
+              <PaperEmptyState
+                icon="navHourglass"
                 density="compact"
                 className="countdown-timer-scene__empty-state"
-                description={(
-                  <div className="countdown-timer-scene__empty-copy">
-                    <strong>还没有重要日子</strong>
-                    <span>创建一个倒计时，把值得期待的节点放到这里。</span>
-                    <Button className="countdown-timer-scene__new-button" type="primary" icon={<PlusOutlined />} onClick={onAdd} size="large" shape="round">新建倒计时</Button>
-                  </div>
-                )}
+                title="还没有重要日子"
+                description="创建一个倒计时，把值得期待的节点放到这里。"
+                action={<Button className="countdown-timer-scene__new-button" type="primary" icon={<PlusOutlined />} onClick={onAdd} size="large" shape="round">新建倒计时</Button>}
               />
-              <img className="countdown-timer-scene__empty-decor" src={asset(group.emptyVine)} alt="" data-figma-asset-name={group.emptyVine} />
             </section>
           )}
         </div>
 
         <section className="countdown-timer-scene__records-panel">
-          <div className="countdown-timer-scene__records-inner">
-            {filteredCountdowns.length ? filteredCountdowns.slice(0, 4).map((item, index) => {
+          <div
+            className={`countdown-timer-scene__records-inner ${recordsScrollbar.scrollbarClassName}`}
+            data-testid="countdown-timer-scene-records"
+            onScroll={recordsScrollbar.handleScroll}
+          >
+            {filteredCountdowns.length ? filteredCountdowns.slice(0, 4).map((item) => {
               const metrics = getCountdownMetrics(item.targetDate);
               const category = categoryFor(item.category);
-              const iconName = group.cardIcons[index % group.cardIcons.length];
               return (
                 <article className="countdown-timer-scene__record-card" key={item.id} data-testid={`countdown-record-${item.id}`}>
-                  <div className="countdown-timer-scene__record-icon" data-testid={`countdown-record-icon-${item.id}`} style={{ background: `${item.color || category.color}22` }}>
-                    <img src={asset(iconName)} alt="" data-figma-asset-name={iconName} />
+                  <div className="countdown-timer-scene__record-icon" data-testid={`countdown-record-icon-${item.id}`} style={{ color: item.color || category.color }}>
+                    <CalendarOutlined aria-hidden="true" />
                   </div>
                   <div className="countdown-timer-scene__record-copy">
                     <div><h3>{item.title}</h3><Tag color={item.color || category.color}>{category.label}</Tag></div>
@@ -129,16 +127,12 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
                 </article>
               );
             }) : (
-              <GeneratedEmptyState
-                assetName="prop-project-companion-countdowns-empty"
+              <PaperEmptyState
+                icon="navHourglass"
                 density="inline"
                 className="countdown-timer-scene__records-empty"
-                description={(
-                  <div className="countdown-timer-scene__records-empty-copy">
-                    <strong>当前分类还没有倒计时</strong>
-                    <span>新增一个重要日子后，会按时间顺序出现在这里。</span>
-                  </div>
-                )}
+                title="当前分类还没有倒计时"
+                description="新增一个重要日子后，会按时间顺序出现在这里。"
               />
             )}
           </div>

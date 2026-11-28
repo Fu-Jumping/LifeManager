@@ -50,7 +50,6 @@ describe('HabitTracker 跨界面同步', () => {
     render(<HabitTracker />);
 
     const manageTab = await screen.findByRole('tab', { name: /习惯管理/ });
-    const managePanelId = manageTab.getAttribute('aria-controls') as string;
     act(() => {
       fireEvent.click(manageTab);
     });
@@ -76,7 +75,7 @@ describe('HabitTracker 跨界面同步', () => {
       }));
     });
 
-    const managePanel = document.getElementById(managePanelId) as HTMLElement;
+    const managePanel = screen.getByRole('tabpanel', { name: '习惯管理' }) as HTMLElement;
     expect(managePanel).toBeTruthy();
     expect(await within(managePanel).findByText('跑步')).toBeInTheDocument();
   });
