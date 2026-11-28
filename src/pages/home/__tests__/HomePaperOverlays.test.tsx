@@ -43,7 +43,7 @@ describe('Home paper overlays', () => {
     );
 
     expect(screen.getByTestId('home-journal-modal')).toBeInTheDocument();
-    expect(document.querySelector('.greenhouse-modal')).toHaveClass('paper-compat');
+    expect(document.querySelector('.paper-modal')).toHaveClass('paper-modal');
     expect(screen.getByTestId('home-journal-cancel')).toHaveTextContent(/取\s*消/);
     expect(screen.getByTestId('home-journal-save')).toHaveTextContent(/保\s*存/);
   });

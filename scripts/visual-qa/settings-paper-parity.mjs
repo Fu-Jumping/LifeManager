@@ -165,7 +165,7 @@ const inspectModal = (page) => page.evaluate(() => {
   };
   const root = document.documentElement;
   const scroll = document.querySelector('[data-testid="user-options-continuous-scroll"]');
-  const footer = document.querySelector('.greenhouse-modal__footer');
+  const footer = document.querySelector('.paper-modal__footer');
   const visibleDecorations = [...document.querySelectorAll(
     '.greenhouse-modal__texture, .greenhouse-modal__mist-layer, .greenhouse-modal__specular-layer, '
     + '.greenhouse-modal__condensation-layer, .greenhouse-modal__vine, .greenhouse-modal__ripple',
@@ -187,12 +187,12 @@ const inspectModal = (page) => page.evaluate(() => {
     theme: root.getAttribute('data-theme'),
     tokens,
     shell: describe('[data-testid="user-options-greenhouse-shell"]'),
-    body: describe('.greenhouse-modal__body.settings-paper'),
+    body: describe('.paper-modal__body.settings-paper'),
     card: describe('.user-options-greenhouse__section-card'),
     dangerButton: describe('.user-options-greenhouse__setting-card--danger .ant-btn'),
     navItem: describe('.user-options-greenhouse__section-nav-item.is-active'),
-    primaryButton: describe('.greenhouse-modal__footer .ant-btn-primary'),
-    footer: describe('.greenhouse-modal__footer'),
+    primaryButton: describe('.paper-modal__footer .ant-btn-primary'),
+    footer: describe('.paper-modal__footer'),
     documentOverflow: root.scrollWidth > root.clientWidth + 1,
     scrollOverflow: scroll ? scroll.scrollWidth > scroll.clientWidth + 1 : null,
     scrollHeight: scroll?.scrollHeight ?? 0,

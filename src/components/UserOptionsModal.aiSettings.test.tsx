@@ -557,8 +557,8 @@ describe('UserOptionsModal AI settings', () => {
 
     expect(modal).not.toBeNull();
     expect(body).not.toBeNull();
-    expect(modal).toHaveClass('greenhouse-modal');
-    expect(shell).toHaveClass('greenhouse-modal__shell');
+    expect(modal).toHaveClass('paper-modal');
+    expect(shell).toHaveClass('paper-modal__shell');
     expect(screen.getByText('个人资料、显示、时间、专注、AI 与数据设置')).toBeInTheDocument();
     expect(body?.getAttribute('style') ?? '').not.toContain('height: calc(100vh - 192px)');
     expect(body?.getAttribute('style') ?? '').not.toContain('max-height: 640px');

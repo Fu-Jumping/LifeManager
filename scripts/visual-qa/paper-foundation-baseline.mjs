@@ -386,8 +386,8 @@ try {
             viewSwitch: '[data-testid="task-manager-view-switch-surface"]',
             tableView: '[data-testid="task-manager-table-view"]',
             modal: '[data-testid="task-edit-greenhouse-modal"]',
-            modalBody: '[data-testid="task-edit-greenhouse-modal"] .greenhouse-modal__body',
-            modalFooter: '[data-testid="task-edit-greenhouse-modal"] .greenhouse-modal__footer',
+            modalBody: '[data-testid="task-edit-greenhouse-modal"] .paper-modal__body',
+            modalFooter: '[data-testid="task-edit-greenhouse-modal"] .paper-modal__footer',
           },
           prepare: async () => {
             await taskManager.page.getByTestId('task-manager-view-table').click();
@@ -439,7 +439,7 @@ try {
         weekView: '[data-testid="week-view-shell"]',
         selectedCourse: '.week-view-course-block',
         modal: '[data-testid="course-detail-greenhouse-modal"]',
-        modalBody: '[data-testid="course-detail-greenhouse-modal"] .greenhouse-modal__body',
+        modalBody: '[data-testid="course-detail-greenhouse-modal"] .paper-modal__body',
         courseTaskSection: '[data-testid="course-detail-greenhouse-modal"] .course-detail-greenhouse section:last-child',
       },
       prepare: async () => {
@@ -469,8 +469,8 @@ try {
     browser: { engine: 'chromium', channel: 'chrome', headless: true },
     fixtures: {
       'daily-summary': 'src/test/homeV1Fixture.ts#buildHomeV1FixtureDb',
-      'task-manager': 'src/test/figmaGreenhouseFixtures.ts#buildFigmaGreenhouseTaskManagerDb',
-      calendar: 'src/test/figmaGreenhouseFixtures.ts#buildFigmaGreenhouseCalendarDb',
+      'task-manager': 'src/test/visualFixtures.ts#buildVisualTaskManagerDb',
+      calendar: 'src/test/visualFixtures.ts#buildVisualCalendarDb',
     },
     fixtureDates,
     viewports,

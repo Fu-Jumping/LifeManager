@@ -63,12 +63,12 @@ describe('TaskInfoModal', () => {
     );
 
     expect(screen.getByTestId('task-info-greenhouse-modal')).toBeInTheDocument();
-    expect(screen.getByTestId('task-info-greenhouse-modal').closest('.greenhouse-modal')).toHaveClass('paper-compat');
+    expect(screen.getByTestId('task-info-greenhouse-modal').closest('.ant-modal')).toHaveClass('paper-modal');
     expect(screen.getByRole('button', { name: '编辑任务' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '推迟到明天' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '删除任务' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '关闭详情' })).toBeInTheDocument();
-    expect(document.querySelector('.greenhouse-modal__danger-divider')).toBeInTheDocument();
+    expect(document.querySelector('.paper-modal__danger-divider')).toBeInTheDocument();
   });
 
   it('点击“推迟到明天”会更新任务日期为明天', async () => {
@@ -130,10 +130,10 @@ describe('TaskInfoModal', () => {
     expect(screen.getByText('添加增量')).toBeInTheDocument();
 
     const supplementModal = screen.getAllByRole('dialog').at(-1) as HTMLElement;
-    expect(supplementModal).toHaveClass('paper-compat');
+    expect(supplementModal).toHaveClass('paper-modal');
     const supplementModeSwitch = screen.getByTestId('task-info-supplement-mode-switch');
     expect(supplementModeSwitch).toHaveClass('ant-segmented');
-    expect(supplementModeSwitch).not.toHaveClass('greenhouse-segmented-control');
+    expect(supplementModeSwitch).not.toHaveClass('paper-segmented-control');
     expect(supplementModeSwitch).toHaveAttribute('aria-label', '补录方式');
     expect(screen.getByRole('radio', { name: '修改累计' })).toBeChecked();
     fireEvent.click(screen.getByRole('radio', { name: '添加增量' }));

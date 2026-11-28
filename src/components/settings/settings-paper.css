@@ -5,7 +5,7 @@
  */
 
 /* 弹体：把旧 greenhouse 变量改写成中性纸面 token，并覆盖全局弹体底色。 */
-.greenhouse-modal-root .greenhouse-modal__body.settings-paper.user-options-greenhouse {
+.paper-modal-root .paper-modal__body.settings-paper.user-options-greenhouse {
   --user-options-text: var(--lm-paper-text);
   --user-options-muted: var(--lm-paper-text-secondary);
   --user-options-glass-card: var(--lm-paper-surface);
@@ -24,7 +24,7 @@
   -webkit-backdrop-filter: none !important;
 }
 
-.greenhouse-modal-root .greenhouse-modal__body.settings-paper.user-options-greenhouse.user-options-greenhouse {
+.paper-modal-root .paper-modal__body.settings-paper.user-options-greenhouse.user-options-greenhouse {
   max-height: none;
 }
 

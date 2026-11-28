@@ -66,12 +66,12 @@ describe('ProgressTaskInfoModal', () => {
     );
 
     expect(screen.getByTestId('progress-task-greenhouse-modal')).toBeInTheDocument();
-    expect(screen.getByTestId('progress-task-greenhouse-modal').closest('.greenhouse-modal')).toHaveClass('paper-compat');
+    expect(screen.getByTestId('progress-task-greenhouse-modal').closest('.ant-modal')).toHaveClass('paper-modal');
     expect(screen.getByRole('button', { name: '切换项目状态' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '编辑项目' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '删除项目' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '关闭详情' })).toBeInTheDocument();
-    expect(document.querySelector('.greenhouse-modal__danger-divider')).toBeInTheDocument();
+    expect(document.querySelector('.paper-modal__danger-divider')).toBeInTheDocument();
     expect(screen.getByText('项目状态')).toBeInTheDocument();
     expect(screen.getByText('时间范围')).toBeInTheDocument();
     expect(screen.getAllByText('当前进度').length).toBeGreaterThan(0);
@@ -168,11 +168,11 @@ describe('ProgressTaskInfoModal', () => {
 
     expect(await screen.findByTestId('progress-task-supplement-greenhouse-modal')).toBeInTheDocument();
     expect(screen.getByTestId('progress-task-greenhouse-modal')).toBeInTheDocument();
-    expect(document.querySelector('.greenhouse-modal--stack-top')).toHaveClass('paper-compat');
+    expect(document.querySelector('.paper-modal--stack-top')).toHaveClass('paper-modal');
 
     const supplementModeSwitch = screen.getByTestId('progress-task-supplement-mode-switch');
     expect(supplementModeSwitch).toHaveClass('ant-segmented');
-    expect(supplementModeSwitch).not.toHaveClass('greenhouse-segmented-control');
+    expect(supplementModeSwitch).not.toHaveClass('paper-segmented-control');
     expect(supplementModeSwitch).toHaveAttribute('aria-label', '补录方式');
     expect(screen.getByRole('radio', { name: '修改累计' })).toBeChecked();
     fireEvent.click(screen.getByRole('radio', { name: '添加增量' }));
@@ -181,7 +181,7 @@ describe('ProgressTaskInfoModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'progress-task-supplement-cancel' }));
 
     await waitFor(() => {
-      expect(screen.getByTestId('progress-task-supplement-greenhouse-modal')).toHaveClass('greenhouse-modal__shell--closing');
+      expect(screen.getByTestId('progress-task-supplement-greenhouse-modal')).toHaveClass('paper-modal__shell--closing');
     });
     expect(screen.getByTestId('progress-task-greenhouse-modal')).toBeInTheDocument();
   });

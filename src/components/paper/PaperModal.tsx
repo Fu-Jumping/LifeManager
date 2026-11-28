@@ -1,0 +1,561 @@
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Button, Modal, Tooltip } from 'antd';
+import { CloseOutlined } from '@ant-design/icons';
+import type { ButtonProps } from 'antd';
+import { paperFloatingPanelClassNames } from './paperFloatingPanel';
+import './PaperModal.css';
+
+export type PaperModalKind = 'form' | 'detail' | 'recycle';
+export type PaperModalSize = 'compact' | 'standard' | 'wide';
+
+export interface PaperModalAction {
+  key: string;
+  label: string;
+  icon: React.ReactNode;
+  onClick: () => void;
+  wrapButton?: (button: React.ReactElement) => React.ReactNode;
+  danger?: boolean;
+  disabled?: boolean;
+  loading?: boolean;
+  tooltip?: string;
+  ariaLabel?: string;
+  buttonProps?: Omit<ButtonProps, 'children' | 'icon' | 'onClick' | 'danger' | 'disabled' | 'loading' | 'aria-label'>;
+}
+
+export interface PaperModalProps {
+  open: boolean;
+  title: React.ReactNode;
+  subtitle?: React.ReactNode;
+  children: React.ReactNode;
+  onClose: () => void;
+  kind?: PaperModalKind;
+  size?: PaperModalSize;
+  width?: number | string;
+  fixedFooter?: boolean;
+  footer?: React.ReactNode;
+  headerActions?: PaperModalAction[];
+  readonly?: boolean;
+  stackLevel?: 1 | 2;
+  className?: string;
+  bodyClassName?: string;
+  destroyOnHidden?: boolean;
+  maskClosable?: boolean;
+  keyboard?: boolean;
+  dataTestId?: string;
+  zIndex?: number;
+  closeLabel?: string;
+}
+
+const SIZE_WIDTH: Record<PaperModalSize, number> = {
+  compact: 680,
+  standard: 760,
+  wide: 920,
+};
+
+const PAPER_MODAL_MOTION_NAME = 'paper-modal-motion';
+const PAPER_MODAL_CLOSE_ACTIVATE_MS = 40;
+const PAPER_MODAL_CLOSE_MOTION_MS = 560;
+const PAPER_MODAL_INITIAL_HEIGHT_LOCK_MS = 420;
+
+type PaperModalShellStyle = React.CSSProperties & {
+  '--paper-modal-measured-height'?: string;
+};
+
+const parsePixelValue = (value: string) => {
+  const parsed = Number.parseFloat(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const getLayoutHeight = (element: HTMLElement) => (
+  element.offsetHeight > 0 ? element.offsetHeight : element.getBoundingClientRect().height
+);
+
+const getBodyNaturalHeight = (body: HTMLElement) => {
+  const bodyRect = body.getBoundingClientRect();
+  const bodyStyle = window.getComputedStyle(body);
+  const paddingTop = parsePixelValue(bodyStyle.paddingTop);
+  const paddingBottom = parsePixelValue(bodyStyle.paddingBottom);
+  const children = Array.from(body.children).filter((child): child is HTMLElement => child instanceof HTMLElement);
+
+  if (children.length === 0) {
+    return body.scrollHeight;
+  }
+
+  const contentBottom = children.reduce((maxBottom, child) => {
+    const childStyle = window.getComputedStyle(child);
+    const marginBottom = parsePixelValue(childStyle.marginBottom);
+    const layoutBottom = child.offsetHeight > 0
+      ? child.offsetTop + child.offsetHeight + marginBottom
+      : null;
+    const rect = child.getBoundingClientRect();
+    const rectBottom = rect.bottom - bodyRect.top + marginBottom;
+    const bottom = layoutBottom && layoutBottom > 0 ? layoutBottom : rectBottom;
+    return Math.max(maxBottom, bottom);
+  }, paddingTop);
+
+  return Math.max(paddingTop + paddingBottom, contentBottom + paddingBottom);
+};
+
+const measureWithShellHeightUnlocked = <T,>(shell: HTMLElement, body: HTMLElement, measure: () => T): T => {
+  const previousHeight = shell.style.height;
+  const previousMeasuredHeight = shell.style.getPropertyValue('--paper-modal-measured-height');
+  const previousTransition = shell.style.transition;
+  const previousBodyOverflow = body.style.overflow;
+
+  shell.style.transition = 'none';
+  shell.style.height = 'auto';
+  shell.style.setProperty('--paper-modal-measured-height', 'auto');
+  body.style.overflow = 'visible';
+
+  try {
+    return measure();
+  } finally {
+    shell.style.height = previousHeight;
+    if (previousMeasuredHeight) {
+      shell.style.setProperty('--paper-modal-measured-height', previousMeasuredHeight);
+    } else {
+      shell.style.removeProperty('--paper-modal-measured-height');
+    }
+    shell.style.transition = previousTransition;
+    body.style.overflow = previousBodyOverflow;
+  }
+};
+
+const mergeClassNames = (...values: Array<string | false | null | undefined>) =>
+  values.filter(Boolean).join(' ');
+
+const renderHeaderAction = (action: PaperModalAction) => {
+  const button = (
+    <Button
+      key={action.key}
+      {...action.buttonProps}
+      type="text"
+      shape="circle"
+      icon={action.icon}
+      danger={action.danger}
+      disabled={action.disabled}
+      loading={action.loading}
+      onClick={action.onClick}
+      aria-label={action.ariaLabel || action.label}
+      className={mergeClassNames(
+        'paper-modal__header-action',
+        action.danger && 'paper-modal__header-action--danger',
+        action.buttonProps?.className,
+      )}
+    />
+  );
+
+  const buttonWithTooltip = (
+    <Tooltip
+      key={action.key}
+      title={action.tooltip || action.label}
+      placement="bottom"
+      classNames={{ root: paperFloatingPanelClassNames.tooltip }}
+    >
+      {button}
+    </Tooltip>
+  );
+
+  return action.wrapButton ? action.wrapButton(buttonWithTooltip) : buttonWithTooltip;
+};
+
+export const PaperModal: React.FC<PaperModalProps> = ({
+  open,
+  title,
+  subtitle,
+  children,
+  onClose,
+  kind = 'detail',
+  size = 'standard',
+  width,
+  fixedFooter = false,
+  footer,
+  headerActions = [],
+  readonly = false,
+  stackLevel = 1,
+  className,
+  bodyClassName,
+  destroyOnHidden = true,
+  maskClosable = true,
+  keyboard = true,
+  dataTestId,
+  zIndex,
+  closeLabel = '关闭弹窗',
+}) => {
+  const normalActions = useMemo(() => headerActions.filter((action) => !action.danger), [headerActions]);
+  const dangerActions = useMemo(() => headerActions.filter((action) => action.danger), [headerActions]);
+  const titleId = useId();
+  const shellRef = useRef<HTMLElement | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const footerRef = useRef<HTMLElement | null>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeActivateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeMotionFrameRef = useRef<number | null>(null);
+  const measureFrameRef = useRef<number | null>(null);
+  const heightTransitionReadyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [isPresented, setIsPresented] = useState(open);
+  const [isClosing, setIsClosing] = useState(false);
+  const [isCloseActive, setIsCloseActive] = useState(false);
+  const [measuredHeight, setMeasuredHeight] = useState<number | null>(null);
+  const [isHeightTransitionReady, setIsHeightTransitionReady] = useState(false);
+
+  const resolvedWidth = width ?? SIZE_WIDTH[size];
+  const stackClass = stackLevel === 2 ? 'paper-modal--stack-top' : 'paper-modal--stack-base';
+
+  const clearCloseMotionFrame = useCallback(() => {
+    if (closeMotionFrameRef.current != null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(closeMotionFrameRef.current);
+      closeMotionFrameRef.current = null;
+    }
+  }, []);
+
+  const clearMeasureFrame = useCallback(() => {
+    if (measureFrameRef.current != null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(measureFrameRef.current);
+      measureFrameRef.current = null;
+    }
+  }, []);
+
+  const clearHeightTransitionReadyTimer = useCallback(() => {
+    if (heightTransitionReadyTimerRef.current) {
+      clearTimeout(heightTransitionReadyTimerRef.current);
+      heightTransitionReadyTimerRef.current = null;
+    }
+  }, []);
+
+  const clearCloseMotionStyle = useCallback(() => {
+    const modal = shellRef.current?.closest('.ant-modal') as HTMLElement | null;
+    if (!modal) return;
+
+    modal.style.removeProperty('opacity');
+    modal.style.removeProperty('transform');
+  }, []);
+
+  const clearCloseTimer = useCallback(() => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if (closeActivateTimerRef.current) {
+      clearTimeout(closeActivateTimerRef.current);
+      closeActivateTimerRef.current = null;
+    }
+    clearCloseMotionFrame();
+  }, [clearCloseMotionFrame]);
+
+  const prefersReducedMotion = useCallback(() => (
+    typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  ), []);
+
+  const measureShellHeight = useCallback(() => {
+    if (typeof window === 'undefined') return;
+
+    const shell = shellRef.current;
+    const header = headerRef.current;
+    const body = bodyRef.current;
+    if (!shell || !header || !body) return;
+
+    const footerElement = footerRef.current;
+    const viewportLimit = Math.min(window.innerHeight * 0.86, 820);
+    const { headerHeight, footerHeight, bodyNaturalHeight } = measureWithShellHeightUnlocked(shell, body, () => ({
+      headerHeight: getLayoutHeight(header),
+      footerHeight: footerElement ? getLayoutHeight(footerElement) : 0,
+      bodyNaturalHeight: getBodyNaturalHeight(body),
+    }));
+    const nextHeight = Math.ceil(Math.min(viewportLimit, headerHeight + bodyNaturalHeight + footerHeight));
+
+    setMeasuredHeight((current) => {
+      if (current === nextHeight) {
+        return current;
+      }
+
+      return nextHeight;
+    });
+  }, []);
+
+  const requestClose = useCallback(() => {
+    if (isClosing) return;
+
+    if (prefersReducedMotion()) {
+      clearCloseTimer();
+      setIsClosing(false);
+      setIsCloseActive(false);
+      onClose();
+      return;
+    }
+
+    setIsPresented(true);
+    setIsClosing(true);
+    setIsCloseActive(false);
+    clearCloseTimer();
+    closeActivateTimerRef.current = setTimeout(() => {
+      closeActivateTimerRef.current = null;
+      setIsCloseActive(true);
+    }, PAPER_MODAL_CLOSE_ACTIVATE_MS);
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      clearCloseMotionFrame();
+      clearCloseMotionStyle();
+      onClose();
+      setIsPresented(false);
+      setIsClosing(false);
+      setIsCloseActive(false);
+    }, PAPER_MODAL_CLOSE_MOTION_MS);
+  }, [clearCloseMotionFrame, clearCloseMotionStyle, clearCloseTimer, isClosing, onClose, prefersReducedMotion]);
+
+  useEffect(() => {
+    if (open) {
+      if (isClosing && closeTimerRef.current) return;
+
+      clearCloseTimer();
+      clearCloseMotionStyle();
+      setIsPresented(true);
+      setIsClosing(false);
+      setIsCloseActive(false);
+      return;
+    }
+
+    if (!isPresented || isClosing) return;
+
+    if (prefersReducedMotion()) {
+      setIsClosing(false);
+      setIsCloseActive(false);
+      setIsPresented(false);
+      return;
+    }
+
+    setIsClosing(true);
+    setIsCloseActive(false);
+    clearCloseTimer();
+    closeActivateTimerRef.current = setTimeout(() => {
+      closeActivateTimerRef.current = null;
+      setIsCloseActive(true);
+    }, PAPER_MODAL_CLOSE_ACTIVATE_MS);
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
+      clearCloseMotionFrame();
+      clearCloseMotionStyle();
+      setIsPresented(false);
+      setIsClosing(false);
+      setIsCloseActive(false);
+    }, PAPER_MODAL_CLOSE_MOTION_MS);
+  }, [clearCloseMotionStyle, clearCloseTimer, isClosing, isPresented, open, prefersReducedMotion]);
+
+  useEffect(() => {
+    if (!isCloseActive || prefersReducedMotion() || typeof window === 'undefined') return undefined;
+
+    const modal = shellRef.current?.closest('.ant-modal') as HTMLElement | null;
+    if (!modal) return undefined;
+
+    const duration = 420;
+    const startedAt = window.performance.now();
+
+    const applyFrame = (now: number) => {
+      const elapsed = Math.max(0, now - startedAt);
+      const linearProgress = Math.min(1, elapsed / duration);
+      const easedProgress = 1 - Math.pow(1 - linearProgress, 1.35);
+      const opacity = Math.max(0, 1 - easedProgress);
+      const scale = 1 - 0.018 * easedProgress;
+
+      modal.style.setProperty('opacity', opacity.toFixed(4), 'important');
+      modal.style.setProperty('transform', `translateZ(0) scale(${scale.toFixed(4)})`, 'important');
+
+      if (linearProgress < 1) {
+        closeMotionFrameRef.current = window.requestAnimationFrame(applyFrame);
+      } else {
+        closeMotionFrameRef.current = null;
+      }
+    };
+
+    closeMotionFrameRef.current = window.requestAnimationFrame(applyFrame);
+
+    return () => {
+      clearCloseMotionFrame();
+    };
+  }, [clearCloseMotionFrame, isCloseActive, prefersReducedMotion]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+
+    const dialog = shellRef.current?.closest('[role="dialog"]');
+    if (!dialog) return undefined;
+
+    dialog.setAttribute('aria-labelledby', titleId);
+
+    return () => {
+      if (dialog.getAttribute('aria-labelledby') === titleId) {
+        dialog.removeAttribute('aria-labelledby');
+      }
+    };
+  }, [open, titleId]);
+
+  useEffect(() => {
+    if (!isPresented || typeof window === 'undefined' || typeof ResizeObserver === 'undefined') {
+      clearMeasureFrame();
+      if (!isPresented || typeof ResizeObserver === 'undefined') {
+        setMeasuredHeight(null);
+      }
+      return undefined;
+    }
+
+    if (isClosing) {
+      clearMeasureFrame();
+      return undefined;
+    }
+
+    const scheduleMeasure = () => {
+      clearMeasureFrame();
+      measureFrameRef.current = window.requestAnimationFrame(() => {
+        measureFrameRef.current = null;
+        measureShellHeight();
+      });
+    };
+
+    const observer = new ResizeObserver(scheduleMeasure);
+    const observedElements = new WeakSet<Element>();
+    const observeElement = (element: Element | null | undefined) => {
+      if (!element || observedElements.has(element)) return;
+      observedElements.add(element);
+      observer.observe(element);
+    };
+    const observeBodyContents = () => {
+      observeElement(headerRef.current);
+      observeElement(bodyRef.current);
+      observeElement(footerRef.current);
+      bodyRef.current?.childNodes.forEach((node) => {
+        if (node instanceof Element) {
+          observeElement(node);
+        }
+      });
+    };
+    const mutationObserver = new MutationObserver(() => {
+      observeBodyContents();
+      scheduleMeasure();
+    });
+
+    observeBodyContents();
+    if (bodyRef.current) {
+      mutationObserver.observe(bodyRef.current, { childList: true, subtree: true });
+    }
+    clearHeightTransitionReadyTimer();
+    setIsHeightTransitionReady(false);
+    heightTransitionReadyTimerRef.current = setTimeout(() => {
+      heightTransitionReadyTimerRef.current = null;
+      setIsHeightTransitionReady(true);
+    }, PAPER_MODAL_INITIAL_HEIGHT_LOCK_MS);
+    scheduleMeasure();
+
+    return () => {
+      mutationObserver.disconnect();
+      observer.disconnect();
+      clearMeasureFrame();
+      clearHeightTransitionReadyTimer();
+    };
+  }, [clearHeightTransitionReadyTimer, clearMeasureFrame, isClosing, isPresented, measureShellHeight]);
+
+  useLayoutEffect(() => {
+    if (!isPresented || isClosing || typeof window === 'undefined') return;
+
+    measureShellHeight();
+  });
+
+  useEffect(() => {
+    if (open) return undefined;
+
+    setIsHeightTransitionReady(false);
+
+    return undefined;
+  }, [open]);
+
+  useEffect(() => () => {
+    clearCloseTimer();
+    clearCloseMotionStyle();
+    clearMeasureFrame();
+    clearHeightTransitionReadyTimer();
+  }, [clearCloseMotionStyle, clearCloseTimer, clearHeightTransitionReadyTimer, clearMeasureFrame]);
+
+  const shellStyle: PaperModalShellStyle | undefined = measuredHeight
+    ? { '--paper-modal-measured-height': `${measuredHeight}px`, height: `${measuredHeight}px` }
+    : undefined;
+  const antModalTransitionName = open ? PAPER_MODAL_MOTION_NAME : '';
+
+  return (
+    <Modal
+      open={isPresented}
+      onCancel={requestClose}
+      footer={null}
+      title={null}
+      width={resolvedWidth}
+      centered
+      destroyOnHidden={destroyOnHidden}
+      maskClosable={maskClosable}
+      keyboard={keyboard}
+      closable={false}
+      zIndex={zIndex}
+      transitionName={antModalTransitionName}
+      maskTransitionName=""
+      rootClassName="paper-modal-root"
+      className={mergeClassNames(
+        'paper-modal',
+        'paper-modal--motion-stable',
+        `paper-modal--${kind}`,
+        `paper-modal--${size}`,
+        fixedFooter && 'paper-modal--fixed-footer',
+        readonly && 'paper-modal--readonly',
+        isClosing && 'paper-modal--closing',
+        isCloseActive && 'paper-modal--close-active',
+        stackClass,
+        className,
+      )}
+      styles={{ body: { padding: 0 } }}
+    >
+      <section
+        ref={shellRef}
+        className={mergeClassNames(
+          'paper-modal__shell',
+          isHeightTransitionReady && 'paper-modal__shell--height-transition-ready',
+          isClosing && 'paper-modal__shell--closing',
+          isCloseActive && 'paper-modal__shell--close-active',
+        )}
+        data-testid={dataTestId || 'paper-modal-shell'}
+        style={shellStyle}
+      >
+        <header ref={headerRef} className="paper-modal__header">
+          <div className="paper-modal__title-group">
+            <div id={titleId} className="paper-modal__title">{title}</div>
+            {subtitle ? <div className="paper-modal__subtitle">{subtitle}</div> : null}
+          </div>
+
+          <div className="paper-modal__header-actions" aria-label="弹窗操作">
+            {normalActions.map(renderHeaderAction)}
+            {dangerActions.length > 0 ? <span className="paper-modal__danger-divider" aria-hidden="true" /> : null}
+            {dangerActions.map(renderHeaderAction)}
+            <Tooltip
+              title={closeLabel}
+              placement="bottom"
+              classNames={{ root: paperFloatingPanelClassNames.tooltip }}
+            >
+              <Button
+                type="text"
+                shape="circle"
+                icon={<CloseOutlined />}
+                onClick={requestClose}
+                aria-label={closeLabel}
+                className="paper-modal__header-action paper-modal__header-action--close"
+              />
+            </Tooltip>
+          </div>
+        </header>
+
+        <div ref={bodyRef} className={mergeClassNames('paper-modal__body transient-scrollbars', bodyClassName)}>
+          {children}
+        </div>
+
+        {fixedFooter && footer ? <footer ref={footerRef} className="paper-modal__footer">{footer}</footer> : null}
+      </section>
+    </Modal>
+  );
+};
+
+export default PaperModal;

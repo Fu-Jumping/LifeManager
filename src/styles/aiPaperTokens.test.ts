@@ -79,11 +79,14 @@ describe('AI 工作台纸面令牌合同', () => {
     expect(readDeclaration(tokenCss, '--awb-font')).toBe('var(--lm-paper-font)');
   });
 
-  it('纸面浮层兼容层覆盖周复盘同意弹窗与候选卡浮层，且不改 GreenhouseModal 源码', () => {
-    expect(overlaysCss).toContain('.greenhouse-modal-root .greenhouse-modal__shell');
-    expect(overlaysCss).toContain('.greenhouse-modal-compat.ant-modal .ant-modal-content');
+  it('纸面浮层兼容层覆盖周复盘同意弹窗与候选卡浮层，且使用 paper-modal 兼容类名', () => {
+    expect(overlaysCss).toContain('.paper-modal-root .paper-modal__shell');
+    expect(overlaysCss).toContain('.paper-modal-compat.ant-modal .ant-modal-content');
     expect(overlaysCss).toContain('.ant-modal .ant-modal-content');
     expect(overlaysCss).toContain('.ant-drawer .ant-drawer-content');
+    expect(overlaysCss).not.toContain('.greenhouse-modal-root');
+    expect(overlaysCss).not.toContain('.greenhouse-modal-compat');
+    expect(overlaysCss).not.toContain('.greenhouse-modal-floating-panel');
   });
 
   it('AI 样式不再保留绿色基底、玻璃和纹理', () => {

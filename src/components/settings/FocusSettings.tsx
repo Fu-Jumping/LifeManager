@@ -1,11 +1,11 @@
 import React from 'react';
 import { Form, InputNumber, Switch, Slider, Select, Divider } from 'antd';
-import { greenhouseModalFloatingPanelClassNames } from '../greenhouse-modal';
+import { paperFloatingPanelClassNames } from '../paper';
 
 const { Option } = Select;
 
 const FocusSettings: React.FC = () => {
-    const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+    const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
 
     return (
         <div style={{ padding: '0 16px', flex: 1, minHeight: 0, overflowY: 'auto' }}>

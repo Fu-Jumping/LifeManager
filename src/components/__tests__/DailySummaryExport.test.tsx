@@ -2,7 +2,7 @@ import React from 'react';
 import { render, screen, within } from '@testing-library/react';
 import DailySummaryExport from '../DailySummaryExport';
 import { beforeEach, describe, it, expect, vi } from 'vitest';
-import { buildFigmaGreenhouseExportProps } from '../../test/figmaGreenhouseFixtures';
+import { buildVisualExportProps } from '../../test/visualFixtures';
 
 const captured = {
   pieProps: [] as Record<string, any>[],
@@ -124,7 +124,7 @@ describe('DailySummaryExport', () => {
     expect(screen.getByText('每日总结')).toBeInTheDocument();
   });
 
-  it('uses the botanical long-poster canvas contract', () => {
+  it('uses the paper long-poster canvas contract', () => {
     render(<DailySummaryExport {...mockProps} />);
     const root = document.getElementById('daily-summary-export');
 
@@ -137,81 +137,88 @@ describe('DailySummaryExport', () => {
     expect(screen.queryByText(/LifeManager Botanical/)).not.toBeInTheDocument();
   });
 
-  it('keeps full-poster botanical side art in the background and anchors bottom art after content', () => {
+  it('renders no greenhouse assets or decor images in the export output', () => {
     const { container } = render(<DailySummaryExport {...mockProps} />);
+    const exportHtml = container.innerHTML;
 
-    const sideDecor = screen.getAllByTestId('daily-summary-export-side-decor');
-    expect(sideDecor).toHaveLength(2);
-    expect(sideDecor[0]).toHaveAttribute('src', expect.stringContaining('mpjtpwy3-jyafsjv.png'));
-    expect(sideDecor[1]).toHaveAttribute('src', expect.stringContaining('mpjtpwy3-hr2dql0.png'));
-    expect(sideDecor[0]).toHaveAttribute('data-decor-anchor', 'left-top');
-    expect(sideDecor[1]).toHaveAttribute('data-decor-anchor', 'right-mid');
-    const bottomDecor = container.querySelector('.daily-summary-export__bottom-decor');
-    expect(bottomDecor).toBeTruthy();
-    expect(bottomDecor?.querySelector('img[src*="mpjtpwy3-jyafsjv.png"]')).toBeNull();
-    expect(bottomDecor?.querySelector('img[src*="mpjtpwy3-hr2dql0.png"]')).toBeNull();
-    expect(bottomDecor?.compareDocumentPosition(screen.getByText('LifeManager'))).toBe(
-      Node.DOCUMENT_POSITION_PRECEDING,
-    );
-  });
-
-  it('uses the original vertical export background with top and bottom material overlays', () => {
-    render(<DailySummaryExport {...mockProps} />);
-
-    const mainBackground = screen.getByTestId('daily-summary-export-main-background');
-    const topMaterial = screen.getByTestId('daily-summary-export-top-material');
-    const bottomMaterial = screen.getByTestId('daily-summary-export-bottom-material');
-    const exportHtml = document.getElementById('daily-summary-export')?.innerHTML ?? '';
-
-    expect(mainBackground).toHaveAttribute('src', expect.stringContaining('ExportedImageBackground.png'));
-    expect(mainBackground).toHaveAttribute('src', expect.not.stringContaining('.figma'));
-    expect(mainBackground).toHaveAttribute('data-background-role', 'original-vertical-export-background');
-    expect(mainBackground).toHaveAttribute('data-background-mode', 'cover-fixed-canvas-width');
-    expect(topMaterial).toHaveAttribute('src', expect.stringContaining('mpjtpwxv-l35etev.svg'));
-    expect(topMaterial).toHaveAttribute('data-material-role', 'export-top-foliage-material');
-    expect(bottomMaterial).toHaveAttribute('src', expect.stringContaining('mpjtpwxv-y0abchs.png'));
-    expect(bottomMaterial).toHaveAttribute('data-material-role', 'export-bottom-botanical-material');
-    expect(exportHtml).toContain('ExportedImageBackground.png');
-    expect(exportHtml).not.toContain('daily-summary-garden');
-    expect(exportHtml).not.toContain('garden-ground');
+    expect(screen.queryByTestId('daily-summary-export-main-background')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('daily-summary-export-top-material')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('daily-summary-export-bottom-material')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('daily-summary-export-side-decor')).not.toBeInTheDocument();
     expect(screen.queryByTestId('daily-summary-export-poster-background')).not.toBeInTheDocument();
     expect(screen.queryByTestId('daily-summary-export-bottom-background-region')).not.toBeInTheDocument();
+    expect(exportHtml).not.toContain('figma-greenhouse');
+    expect(exportHtml).not.toContain('daily-summary-garden');
+    expect(exportHtml).not.toContain('ExportedImageBackground');
+    expect(exportHtml).not.toContain('mpjtpw');
+    expect(exportHtml).not.toContain('data-asset-name');
+    expect(container.querySelectorAll('img').length).toBe(0);
   });
 
-  it('keeps the original vertical background clipped to the fixed 1600px canvas', async () => {
+  it('keeps content complete with a text wordmark footer anchored after all sections', () => {
+    render(
+      <DailySummaryExport
+        {...mockProps}
+        journal="纸面记录内容"
+        tasks={[completedTask('task-1', '完成英语阅读')]}
+        tomorrowTasks={[completedTask('tomorrow-1', '明日复盘')]}
+      />,
+    );
+
+    const root = document.getElementById('daily-summary-export');
+    expect(root).toBeTruthy();
+    const footer = root?.querySelector('.daily-summary-export__footer');
+    expect(footer).toBeTruthy();
+    expect(footer?.querySelector('img')).toBeNull();
+    expect(footer?.compareDocumentPosition(screen.getByText('待办清单'))).toBe(
+      Node.DOCUMENT_POSITION_PRECEDING,
+    );
+    expect(footer?.compareDocumentPosition(screen.getByText('今日记录'))).toBe(
+      Node.DOCUMENT_POSITION_PRECEDING,
+    );
+    expect(screen.getByText('纸面记录内容')).toBeInTheDocument();
+    expect(screen.getByText('完成英语阅读')).toBeInTheDocument();
+    expect(screen.getByText('明日复盘')).toBeInTheDocument();
+    const bottomDecor = document.querySelector('.daily-summary-export__bottom-decor');
+    expect(bottomDecor).toBeTruthy();
+    expect(bottomDecor?.querySelector('img')).toBeNull();
+  });
+
+  it('keeps the paper visual contract in the export stylesheet', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
     const css = readFileSync('src/components/DailySummaryExport.css', 'utf8') as string;
 
-    expect(css).toMatch(/\.daily-summary-export__bg\s*\{[\s\S]*overflow:\s*hidden\s*;/);
-    expect(css).toMatch(/\.daily-summary-export__bg::before,\s*\.daily-summary-export__bg::after\s*\{[\s\S]*z-index:\s*1\s*;/);
-    expect(css).toMatch(/\.daily-summary-export__bg::before\s*\{[\s\S]*top:\s*0\s*;[\s\S]*height:\s*1350px\s*;[\s\S]*linear-gradient\([\s\S]*rgba\(250,\s*249,\s*239,\s*0\.78\)\s*0%[\s\S]*rgba\(250,\s*249,\s*239,\s*0\.18\)\s*82%/);
-    expect(css).toMatch(/\.daily-summary-export__bg::after\s*\{[\s\S]*bottom:\s*0\s*;[\s\S]*height:\s*980px\s*;[\s\S]*linear-gradient\(/);
-    expect(css).toMatch(/\.daily-summary-export__bg-main\s*\{[\s\S]*inset:\s*0\s*;[\s\S]*z-index:\s*0\s*;[\s\S]*width:\s*100%\s*;[\s\S]*height:\s*100%\s*;[\s\S]*object-fit:\s*cover\s*;[\s\S]*opacity:\s*0\.72\s*;/);
-    expect(css).toMatch(/\.daily-summary-export__top-material,\s*\.daily-summary-export__bottom-material\s*\{[\s\S]*z-index:\s*2\s*;/);
-    expect(css).toMatch(/\.daily-summary-export__top-material\s*\{[\s\S]*left:\s*350px\s*;[\s\S]*width:\s*1250px\s*;[\s\S]*height:\s*520px\s*;/);
-    expect(css).toMatch(/\.daily-summary-export__bottom-material\s*\{[\s\S]*left:\s*0\s*;[\s\S]*bottom:\s*0\s*;[\s\S]*width:\s*1600px\s*;[\s\S]*height:\s*1003px\s*;/);
-    expect(css).toMatch(/\.daily-summary-export__side-decor\s*\{[\s\S]*overflow:\s*hidden\s*;/);
-    expect(css).not.toMatch(/right:\s*-\d/);
-    expect(css).not.toMatch(/--daily-summary-export-bottom-bg-height/);
-    expect(css).not.toMatch(/\.daily-summary-export__bg-poster/);
-    expect(css).not.toMatch(/\.daily-summary-export__bg-middle/);
-    expect(css).not.toMatch(/\.daily-summary-export__bg-bottom/);
+    expect(css).toMatch(/\.daily-summary-export\s*\{[\s\S]*width:\s*1600px\s*;/);
+    expect(css).toMatch(/\.daily-summary-export\s*\{[\s\S]*color:\s*#1B1C1A\s*;/);
+    expect(css).toMatch(/\.daily-summary-export\s*\{[\s\S]*background:\s*#FBF9F6\s*;/);
+    expect(css).toMatch(/\.daily-summary-export-stat,\s*\.daily-summary-export-card\s*\{[\s\S]*border:\s*1px\s*solid\s*rgba\(27,\s*28,\s*26,\s*0\.10\)\s*;/);
+    expect(css).toMatch(/\.daily-summary-export-stat,\s*\.daily-summary-export-card\s*\{[\s\S]*border-radius:\s*12px\s*;/);
+    expect(css).toMatch(/\.daily-summary-export-stat,\s*\.daily-summary-export-card\s*\{[\s\S]*background:\s*#FFFFFF\s*;/);
+    expect(css).toMatch(/\.daily-summary-export-row\s*\{[\s\S]*border:\s*1px\s*solid\s*rgba\(27,\s*28,\s*26,\s*0\.10\)\s*;/);
     expect(css).toMatch(/\.daily-summary-export__date-dayline\s*\{[\s\S]*display:\s*inline-flex\s*;[\s\S]*align-items:\s*baseline\s*;/);
     expect(css).toMatch(/\.daily-summary-export__heading h1\s*\{[\s\S]*font-size:\s*88px\s*;/);
     expect(css).toMatch(/\.daily-summary-export__heading p\s*\{[\s\S]*font-size:\s*44px\s*;/);
-    expect(css).toMatch(/\.daily-summary-export-stat,\s*\.daily-summary-export-card\s*\{[\s\S]*background:\s*rgba\(244,\s*248,\s*218,\s*0\.9\)\s*;/);
-    expect(css).toMatch(/\.daily-summary-export-row\s*\{[\s\S]*background:\s*rgba\(248,\s*251,\s*229,\s*0\.78\)\s*;/);
+    expect(css).toMatch(/\.daily-summary-export-stat strong\s*\{[\s\S]*color:\s*#2A8851\s*;/);
     expect(css).toMatch(/\.daily-summary-export-journal\s*\{[\s\S]*font-size:\s*36px\s*;/);
     expect(css).toMatch(/\.daily-summary-export-markdown h1\s*\{[\s\S]*font-size:\s*48px\s*;/);
     expect(css).toMatch(/\.daily-summary-export__footer\s*\{[\s\S]*margin-top:\s*92px\s*;[\s\S]*font-size:\s*42px\s*;/);
-    expect(css).toMatch(/\.daily-summary-export__footer img\s*\{[\s\S]*width:\s*44px\s*;[\s\S]*height:\s*44px\s*;/);
     expect(css).toMatch(/\.daily-summary-export__export-time\s*\{[\s\S]*font-size:\s*30px\s*;/);
     expect(css).toMatch(/\.daily-summary-export__bottom-spacer\s*\{[\s\S]*height:\s*48px\s*;/);
+    expect(css).not.toMatch(/url\(/);
+    expect(css).not.toMatch(/\.png/);
+    expect(css).not.toMatch(/\.svg/);
+    expect(css).not.toMatch(/figma-greenhouse/);
+    expect(css).not.toMatch(/daily-summary-garden/);
+    expect(css).not.toMatch(/\.daily-summary-export__bg/);
+    expect(css).not.toMatch(/\.daily-summary-export__side-decor/);
+    expect(css).not.toMatch(/\.daily-summary-export__top-material/);
+    expect(css).not.toMatch(/\.daily-summary-export__bottom-material/);
+    expect(css).not.toMatch(/backdrop-filter/);
   });
 
   it('builds an ultra-long visual preview fixture for background stress testing', () => {
-    const props = buildFigmaGreenhouseExportProps('ultra');
+    const props = buildVisualExportProps('ultra');
 
     expect(props.focusLogs).toHaveLength(72);
     expect(props.tasks).toHaveLength(56);
@@ -290,7 +297,7 @@ describe('DailySummaryExport', () => {
     expect(captured.lineProps.every((props) => props.isAnimationActive === false)).toBe(true);
   });
 
-  it('keeps chart colors light while preserving accent theme metadata', () => {
+  it('uses paper accent chart colors while preserving accent theme metadata', () => {
     render(
       <DailySummaryExport
         {...mockProps}
@@ -302,7 +309,7 @@ describe('DailySummaryExport', () => {
     );
 
     expect(document.getElementById('daily-summary-export')).toHaveAttribute('data-theme', 'sunset');
-    expect(captured.cellProps.at(0)?.fill).toBe('#0EA5E9');
+    expect(captured.cellProps.at(0)?.fill).toBe('#2A8851');
   });
 
   it('hides disabled sections from the export output', () => {
@@ -458,7 +465,7 @@ describe('DailySummaryExport', () => {
     expect(journalCard).not.toHaveTextContent('- [x] 完成任务');
   });
 
-  it('uses the clock icon asset for the time distribution card', () => {
+  it('uses the clock line icon for the time distribution card', () => {
     const { container } = render(
       <DailySummaryExport
         {...mockProps}
@@ -468,12 +475,13 @@ describe('DailySummaryExport', () => {
       />,
     );
 
-    const timelineIcon = container.querySelector('[data-section-id="timeline"] .daily-summary-export-card__asset-icon');
-    expect(timelineIcon).toHaveAttribute('data-asset-name', 'mpjtpwxv-fpouza7.svg');
-    expect(timelineIcon).not.toHaveAttribute('data-asset-name', 'mpjtpwxv-rpe23xx.svg');
+    const timelineIcon = container.querySelector('[data-section-id="timeline"] .daily-summary-export-card__line-icon');
+    expect(timelineIcon).toHaveAttribute('data-icon-name', 'timeline');
+    expect(timelineIcon).not.toHaveAttribute('data-icon-name', 'focusDistribution');
+    expect(timelineIcon?.tagName.toLowerCase()).toBe('svg');
   });
 
-  it('uses distinct focus icons for records and distribution cards', () => {
+  it('uses distinct line icons for records and distribution cards and labels every section', () => {
     const { container } = render(
       <DailySummaryExport
         {...mockProps}
@@ -483,16 +491,21 @@ describe('DailySummaryExport', () => {
       />,
     );
 
-    const recordsIcon = container.querySelector('[data-section-id="focus-records"] .daily-summary-export-card__asset-icon');
-    const distributionIcon = container.querySelector('[data-section-id="focus-distribution"] .daily-summary-export-card__asset-icon');
+    const recordsIcon = container.querySelector('[data-section-id="focus-records"] .daily-summary-export-card__line-icon');
+    const distributionIcon = container.querySelector('[data-section-id="focus-distribution"] .daily-summary-export-card__line-icon');
 
-    expect(recordsIcon).toHaveAttribute('data-asset-name', 'mpjtpwxv-seqz5gs.svg');
-    expect(recordsIcon).not.toHaveAttribute('data-asset-name', 'mpjtpwxv-54wxp9r.svg');
-    expect(distributionIcon).toHaveAttribute('data-asset-name', 'mpjtpwxv-cz5v00j.svg');
-    expect(distributionIcon).not.toHaveAttribute('data-asset-name', 'mpjtpwxv-2o8hwpg.svg');
+    expect(recordsIcon).toHaveAttribute('data-icon-name', 'focusRecords');
+    expect(distributionIcon).toHaveAttribute('data-icon-name', 'focusDistribution');
+    expect(recordsIcon).toHaveAttribute('aria-label', '专注记录');
+    expect(distributionIcon).toHaveAttribute('aria-label', '专注分布');
+
+    const sectionIconNames = Array.from(container.querySelectorAll('[data-section-id] [data-icon-name]'))
+      .map((node) => node.getAttribute('data-icon-name'));
+    expect(sectionIconNames.length).toBeGreaterThanOrEqual(8);
+    expect(new Set(sectionIconNames).size).toBe(sectionIconNames.length);
   });
 
-  it('makes time distribution grid and reference lines more visible in the export chart', () => {
+  it('makes time distribution grid and reference lines visible with paper neutral strokes', () => {
     render(
       <DailySummaryExport
         {...mockProps}
@@ -502,8 +515,8 @@ describe('DailySummaryExport', () => {
       />,
     );
 
-    expect(captured.gridProps.at(0)?.stroke).toBe('rgba(123, 137, 103, 0.38)');
-    expect(captured.referenceLineProps.at(0)?.stroke).toBe('rgba(123, 137, 103, 0.52)');
+    expect(captured.gridProps.at(0)?.stroke).toBe('rgba(27, 28, 26, 0.10)');
+    expect(captured.referenceLineProps.at(0)?.stroke).toBe('rgba(27, 28, 26, 0.20)');
     expect(captured.referenceLineProps.at(0)?.strokeWidth).toBe(2);
   });
 

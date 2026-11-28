@@ -61,7 +61,7 @@ const createMedia = (overrides: Partial<UseFocusTimerMediaResult> = {}): UseFocu
     {
       id: 'default-focus-plant-background',
       name: '植物温室',
-      path: '/src/assets/figma-greenhouse/focus/focustimerbackground.png',
+      path: '/src/assets/focus/focustimerbackground.png',
     },
   ],
   noises: [],

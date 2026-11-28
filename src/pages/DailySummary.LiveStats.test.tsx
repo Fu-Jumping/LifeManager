@@ -31,6 +31,14 @@ if (!(globalThis as any).ResizeObserver) {
 }
 
 describe('DailySummary 今日统计随数据更新', () => {
+  // 首页统计已迁移为 Hero 指标卡（专注时长/完成计划），这里按指标卡读取数值。
+  const getMetricValue = (label: string): string | null => {
+    const metrics = screen.getByTestId('home-summary-metrics');
+    const metric = Array.from(metrics.querySelectorAll('.lm-home-metric')).find(
+      (item) => item.querySelector('.lm-home-metric__label')?.textContent === label,
+    );
+    return metric?.querySelector('.lm-home-metric__value')?.textContent ?? null;
+  };
   beforeEach(() => {
     const today = dayjs().format('YYYY-MM-DD');
     const nowIso = new Date().toISOString();
@@ -81,8 +89,9 @@ describe('DailySummary 今日统计随数据更新', () => {
   it('专注时长与任务完成数随 focusLogs/tasks 更新', async () => {
     render(<DailySummary />);
 
-    await screen.findByText(/专注:\s*50min/);
-    await screen.findByText(/完成:\s*1\/2/);
+    await screen.findByTestId('home-summary-metrics');
+    expect(getMetricValue('专注时长')).toBe('50min');
+    expect(getMetricValue('完成计划')).toBe('1/2');
 
     const today = dayjs().format('YYYY-MM-DD');
 
@@ -117,8 +126,8 @@ describe('DailySummary 今日统计随数据更新', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText(/专注:\s*30min/)).toBeInTheDocument();
-      expect(screen.getByText(/完成:\s*1\/1/)).toBeInTheDocument();
+      expect(getMetricValue('专注时长')).toBe('30min');
+      expect(getMetricValue('完成计划')).toBe('1/1');
     });
   });
 });

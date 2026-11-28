@@ -136,7 +136,7 @@ const inspectPage = (page) => page.evaluate((layoutSelectors) => {
       || document.body.scrollWidth > document.body.clientWidth + 1,
     card: styleOf('.lm-home-card'),
     homeLayout: Object.fromEntries(Object.entries(layoutSelectors).map(([key, selector]) => [key, geometryOf(selector)])),
-    modal: styleOf('.greenhouse-modal__shell'),
+    modal: styleOf('.paper-modal__shell'),
     popover: styleOf('.ant-popover-container'),
     picker: styleOf('.ant-picker-panel-container'),
     dropdown: styleOf('.task-manager-filter-panel'),
@@ -332,7 +332,7 @@ try {
       prepare: async (page) => {
         await page.getByRole('button', { name: '新建任务' }).click();
         await waitForStableBox(page, '[data-testid="task-edit-greenhouse-modal"]');
-      }, surfaceSelector: '.greenhouse-modal__shell', radius: '16px', surfaceKey: 'modal',
+      }, surfaceSelector: '.paper-modal__shell', radius: '16px', surfaceKey: 'modal',
     },
     {
       pageKey: 'health-sleep', selector: '[data-testid="health-record-figma-scene"]',
@@ -348,7 +348,7 @@ try {
       prepare: async (page) => {
         await page.locator('.week-view-course-block').filter({ hasText: '形式化方法' }).first().click();
         await waitForStableBox(page, '[data-testid="course-detail-greenhouse-modal"]');
-      }, surfaceSelector: '.greenhouse-modal__shell', radius: '16px', surfaceKey: 'modal',
+      }, surfaceSelector: '.paper-modal__shell', radius: '16px', surfaceKey: 'modal',
     },
     {
       pageKey: 'task-manager', selector: '[data-testid="task-manager-figma-scene"]',

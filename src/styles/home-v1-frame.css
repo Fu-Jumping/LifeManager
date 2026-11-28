@@ -1,5 +1,5 @@
 /* Home v1 全局窗口框架覆盖层
- * 说明：src/styles/greenhouse.css 的旧 shell 规则保持不变（旧测试按 CSS 源码断言）；
+ * 说明：App 外壳基础规则在 src/styles/shell.css；
  * 本文件在其后加载，用更高优先级覆盖视觉，不改 DOM 骨架与窗口行为。
  */
 

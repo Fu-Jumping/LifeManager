@@ -160,10 +160,11 @@ const assertCalendar = (inspection, viewport) => {
     && inspection.page?.width <= 1500
     && Number.parseFloat(inspection.page?.paddingLeft) === 16
     && Number.parseFloat(inspection.page?.paddingRight) === 16, inspection);
+  // 温室拆除后过渡相位机已移除；「无温室过渡」当前合同是 data-transition-phase 属性缺席。
   check(`${scope}: scenic 保留且共享温室移除`, inspection.scenicViewport
     && inspection.sharedBackgroundCount === 0
     && inspection.transitionPageKey === '7'
-    && inspection.transitionPhase === 'idle', inspection);
+    && inspection.transitionPhase == null, inspection);
   check(`${scope}: 页面不滚且无横向裁切`, !inspection.horizontalOverflow
     && ['scene', 'page', 'weekBoard', 'weekView'].every((key) => {
       const item = inspection[key];
@@ -358,6 +359,8 @@ try {
   page = context.pages().find((candidate) => candidate.url().startsWith('http://localhost:5176'))
     ?? context.pages().find((candidate) => candidate.url().startsWith('http'));
   if (!page) throw new Error('Electron 页面不存在');
+  // 与其余纸面验收一致的种子：避免重新导航时开机启动画面拦截点击（见 GUARDRAILS CDP 链路）。
+  await context.addInitScript(() => { sessionStorage.setItem('splashShown', 'true'); });
   page.on('console', (message) => {
     if (message.type() === 'error') report.consoleErrors.push(message.text());
   });

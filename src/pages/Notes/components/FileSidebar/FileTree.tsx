@@ -5,7 +5,7 @@ import type { DataNode } from 'antd/es/tree';
 import { ChevronDown, ChevronRight, File as FileIcon, FileText, Folder, MoreHorizontal } from 'lucide-react';
 import type { FileNode } from '../../../../global';
 import { getNotesAPI } from '../../../../services/notes';
-import { greenhouseModalFloatingPanelClassNames } from '../../../../components/greenhouse-modal';
+import { paperFloatingPanelClassNames } from '../../../../components/paper';
 import {
   canMovePath,
   getBasename,
@@ -221,7 +221,7 @@ const FileTree: React.FC<FileTreeProps> = ({
             <Dropdown
               menu={getContextMenu(nodeKey, isDirectory)}
               trigger={['contextMenu']}
-              classNames={{ root: greenhouseModalFloatingPanelClassNames.dropdown }}
+              classNames={{ root: paperFloatingPanelClassNames.dropdown }}
             >
               <div
                 onMouseDown={(event) => {
@@ -261,7 +261,7 @@ const FileTree: React.FC<FileTreeProps> = ({
                     menu={getContextMenu(nodeKey, isDirectory)}
                     trigger={['click']}
                     placement="bottomRight"
-                    classNames={{ root: greenhouseModalFloatingPanelClassNames.dropdown }}
+                    classNames={{ root: paperFloatingPanelClassNames.dropdown }}
                   >
                     <button
                       type="button"

@@ -23,7 +23,8 @@ import { getDB } from '../../services/db';
 import { SLEEP_TAGS, QUALITY_OPTIONS, WAKE_ENERGY_OPTIONS } from './constants';
 import { isActiveSyncEntity } from '../../utils/syncFilters';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
-import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from '../greenhouse-modal';
+
+import { PaperModal, paperFloatingPanelClassNames } from '../paper';
 import { GeneratedIcon } from '../generated-icons/GeneratedIcon';
 import { IconLabel } from '../generated-icons/IconLabel';
 
@@ -275,13 +276,13 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
   };
 
   const canSave = isFormReady;
-  const timePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
-  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+  const timePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
+  const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
 
   return (
     <>
       <Form form={form} component={false} />
-      <GreenhouseModal
+      <PaperModal
         title={existingRecord ? '编辑睡眠' : '记录睡眠'}
         subtitle={currentDate}
         open={visible}
@@ -514,7 +515,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
             </Form.Item>
           </Form>
         </div>
-      </GreenhouseModal>
+      </PaperModal>
     </>
   );
 };

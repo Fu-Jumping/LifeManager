@@ -4,15 +4,15 @@
 
 最后更新时间：2026-11-27
 
-## 0. 阶段 6 纸面页面合并验证入口（2026-11-27）
+## 0. 阶段 5 温室拆除后的验证入口（2026-11-27）
 
-八个页面已合并到 `codex/lifemanager-paper-pages-merge` 工作树，共享温室背景 key 集合已清空为 `new Set<string>()`。相关验证入口：
+温室系统已整体拆除：`GreenhouseModal` / `GreenhouseSegmentedControl` / 共享温室背景 / `src/components/greenhouse-modal/` / `src/styles/greenhouse.css` / `src/assets/figma-greenhouse/` / `src/assets/daily-summary-garden/` / 旧温室 QA 脚本均已移除，纸面（暖白底、白卡、近黑文字、暖灰线、12px 圆角）是唯一视觉基线。相关验证入口：
 
-- 共享外壳：`src/App.scenicPageLayout.test.tsx`（所有页面 scenic 满屏、无共享温室背景、AI 页满屏、首页仍是页面滚动、切换页面不残留共享温室过渡层）。
-- 纸面组件：`src/components/paper/Paper.test.tsx`、`src/components/greenhouse-modal/GreenhouseModal.test.tsx`（各页面弹窗/浮层使用纸面合同）。
-- 素材清单：`src/assets/figma-greenhouse/figmaAssetManifest.test.ts`（断言 `taskManager`、`calendar`、`statistics` 三组不在运行时 manifest；其余组保留到阶段 5）。
+- 共享外壳：`src/App.scenicPageLayout.test.tsx`（所有页面 scenic 满屏、无共享温室背景残留、AI 页满屏、首页仍是页面滚动）。
+- 纸面组件：`src/components/paper/Paper.test.tsx`（`PaperModal`、纸面浮层类名、`PaperSegmentedControl` 等纸面合同）。
+- 旧温室测试文件（`GreenhouseModal.test.tsx`、`figmaAssetManifest.test.ts`、`DailySummary.GardenLayout.test.tsx`、`generatedUiAssetManifest.test.ts`）已随温室拆除删除，不再作为验证入口。
 - 各页面定向测试仍按本文件既有入口执行（`src/pages/task-manager`、`src/pages/Calendar`、`src/pages/focus-timer`、`src/pages/Statistics`、`src/components/settings`、`src/pages/Notes`、`src/pages/JournalLibrary`、`src/pages/HealthRecord`、`src/pages/DietRecord`、`src/pages/ProjectCompanion` 等）。
-- 页面视觉 QA 脚本：`scripts/visual-qa/*-paper-parity.mjs` 与 `scripts/visual-qa/*-paper-electron-check.mjs`；Electron 检查必须设置 `LM_USER_DATA_DIR` 与 `LM_JOURNAL_ROOT` 隔离目录，禁止写真实 `%APPDATA%\lifemanager`。
+- 页面视觉 QA 脚本：`scripts/visual-qa/*-paper-parity.mjs` 与 `scripts/visual-qa/*-paper-electron-check.mjs`；Electron 检查必须设置 `LM_USER_DATA_DIR` 与 `LM_JOURNAL_ROOT` 隔离目录，禁止写真实 `%APPDATA%\lifemanager`。旧温室 QA 脚本（`figma-greenhouse-parity.mjs`、`greenhouse-modal-qa.mjs`）已删除，不得再引用。
 
 ## 1. 常用命令
 
@@ -86,32 +86,31 @@ npm run dev
 - `src/pages/task-manager/__tests__/TaskManagerCalendarPopup.test.tsx`
 - `src/pages/task-manager/__tests__/TaskManagerScrollContracts.test.tsx`
 - `src/pages/task-manager/__tests__/TaskManagerGanttVisualContract.test.tsx`
-- `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
 - `src/App.scenicPageLayout.test.tsx`
 - `src/services/projectRules.test.ts`
 - `src/services/progressRecords.test.ts`
 - `src/components/ProgressTask*.test.tsx`
 
-任务管理 Figma 温室工作台推荐定向命令：
+任务管理纸面工作台推荐定向命令：
 
 ```powershell
-npx vitest run src/assets/figma-greenhouse/figmaAssetManifest.test.ts src/App.scenicPageLayout.test.tsx --reporter=verbose
+npx vitest run src/App.scenicPageLayout.test.tsx --reporter=verbose
 npx vitest run src/pages/TaskManager.ColorAndRecycle.test.tsx src/pages/TaskManager.GanttGridRegression.test.tsx src/pages/TaskManager.progressDisplay.test.tsx src/pages/TaskManager.lazyModals.test.tsx src/pages/TaskManager.aiReminder.test.tsx src/pages/task-manager/__tests__/TaskManagerScene.test.tsx src/pages/task-manager/__tests__/TaskManagerCalendarPopup.test.tsx src/pages/task-manager/__tests__/TaskManagerScrollContracts.test.tsx src/pages/task-manager/__tests__/TaskManagerGanttVisualContract.test.tsx --reporter=verbose
 npx vitest run src/pages/taskManagerFilters.test.ts src/services/taskProgressMetrics.test.ts src/services/recurringTasks.test.ts src/services/projectRules.test.ts --reporter=verbose
 ```
 
-任务大弹窗温室皮肤推荐定向命令：
+任务大弹窗（PaperModal）推荐定向命令：
 
 ```powershell
 npx vitest run src/components/TaskDatePicker.progressInput.test.tsx src/components/TaskDatePicker.lazyModal.test.tsx src/components/ProgressTaskItem.test.tsx src/components/ProgressTaskInfoModal.test.tsx --reporter=verbose
-npx vitest run src/components/greenhouse-modal/GreenhouseModal.test.tsx src/components/TaskEditModal.projectMode.test.tsx src/components/TaskInfoModal.test.tsx src/components/ProgressTaskInfoModal.test.tsx src/components/RecycleBinModal.commands.test.tsx --reporter=verbose
+npx vitest run src/components/TaskEditModal.projectMode.test.tsx src/components/TaskInfoModal.test.tsx src/components/ProgressTaskInfoModal.test.tsx src/components/RecycleBinModal.commands.test.tsx --reporter=verbose
 npx vitest run src/pages/TaskManager.lazyModals.test.tsx --reporter=verbose
 ```
 
-全局弹窗 / 小浮层温室皮肤推荐定向命令：
+全局弹窗 / 小浮层（PaperModal / 纸面浮层）推荐定向命令：
 
 ```powershell
-npx vitest run src/components/greenhouse-modal/GreenhouseModal.test.tsx --reporter=verbose
+npx vitest run src/components/paper/Paper.test.tsx --reporter=verbose
 npx vitest run src/components/FocusRecordDetailModal.test.tsx src/pages/FocusTimer.lazyModals.test.tsx src/pages/focus-timer/FocusTimerBackgroundPanel.test.tsx src/pages/focus-timer/FocusTimerDisplayPanel.test.tsx --reporter=verbose
 npx vitest run src/pages/DietRecord/__tests__/DietEntryModal.commands.test.tsx src/pages/DietRecord/__tests__/DietEntryModal.lazyPicker.test.tsx src/pages/DietRecord/__tests__/WaterTracker.test.tsx --reporter=verbose
 npx vitest run src/pages/Calendar/components/CourseEditModal.commands.test.tsx src/pages/Calendar/components/CourseDetailModal.commands.test.tsx src/pages/Calendar/components/SemesterConfigModal.commands.test.tsx src/pages/Calendar/Calendar.lazyModals.test.tsx --reporter=verbose
@@ -123,34 +122,21 @@ npx vitest run src/components/TomorrowPlanningModal.commands.test.tsx src/pages/
 ```powershell
 $env:LM_RENDERER_ONLY='1'
 npx vite --host 127.0.0.1 --port 5180 --strictPort
-node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5180 --target task-manager --skip-exports
-node scripts/visual-qa/greenhouse-modal-qa.mjs --base-url http://127.0.0.1:5180
+node scripts/visual-qa/task-manager-paper-parity.mjs --base-url http://127.0.0.1:5180
 ```
 
-视觉 QA 必须至少覆盖 `1180x860`、`1920x1080`、`2048x1216`。脚本会输出：
-
-- `artifacts/visual-qa/figma-greenhouse/task-manager-1180x860.png`
-- `artifacts/visual-qa/figma-greenhouse/task-manager-1920x1080.png`
-- `artifacts/visual-qa/figma-greenhouse/task-manager-2048x1216.png`
-- `artifacts/visual-qa/figma-greenhouse/metadata.json`
-- `artifacts/visual-qa/greenhouse-modal/*-1180x860.png`
-- `artifacts/visual-qa/greenhouse-modal/*-1920x1080.png`
-- `artifacts/visual-qa/greenhouse-modal/*-2048x1216.png`
-- `artifacts/visual-qa/greenhouse-modal/metadata.json`
-
-metadata 需要记录任务管理场景根、背景资产、主工作区 top / bottom / height、工具栏是否超宽、业务滚动白名单、异常外层滚动、列表固定表头与列宽对齐、甘特左列和时间轴表头材质。只做任务管理 Figma UI 时，不新增数据统计页验证。
-任务大弹窗 metadata 需要记录温室弹窗根、标题栏、固定底部操作区、覆盖式细滑块、小面板展开态、日期配置状态、日期配置模式切换时的高度变化采样、日期配置从高内容切回低内容后的高度回缩、进度卡片补录小面板、进度详情补录上层弹窗、只读详情是否隐藏编辑 / 删除 / 恢复入口。
+视觉 QA 必须至少覆盖 `1180x860`、`1920x1080`、`2048x1216`。脚本输出到 `artifacts/visual-qa/task-manager-paper/`（截图与 metadata）。检查要点：纸面工作台背景 `#FBF9F6`、白卡无玻璃模糊、无温室装饰与温室素材请求、固定表头列宽对齐、甘特布局、业务滚动白名单、弹窗（PaperModal）固定底部操作区与内容滚动。
+只做任务管理 UI 时，不新增数据统计页验证。
+任务大弹窗 metadata 需要记录纸面弹窗根、标题栏、固定底部操作区、小面板展开态、日期配置状态、日期配置模式切换时的高度变化采样、日期配置从高内容切回低内容后的高度回缩、进度卡片补录小面板、进度详情补录上层弹窗、只读详情是否隐藏编辑 / 删除 / 恢复入口。
 
 ### 3.3.1 ProjectCompanion / 项目陪跑
 
 优先看：
 
-- `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
-- `src/assets/generated-ui-assets/generatedUiAssetManifest.test.ts`
-- `src/components/generated-ui-assets/GeneratedUiAsset.test.tsx`
 - `src/App.scenicPageLayout.test.tsx`
 - `src/pages/ProjectCompanion/ProjectCompanion.test.tsx`
 - `src/pages/ProjectCompanion/ProjectCompanion.figmaScene.test.tsx`
+- `src/pages/ProjectCompanion/ProjectCompanion.paperContract.test.tsx`
 - `src/pages/ProjectCompanion/components/ProjectCompanionProgressView.test.tsx`
 - `src/App.projectCompanionNavigation.test.tsx`
 - `src/components/ProgressTaskItem.test.tsx`
@@ -160,10 +146,10 @@ metadata 需要记录任务管理场景根、背景资产、主工作区 top / b
 - `src/pages/CountdownTimer.lazyTimeUtils.test.tsx`
 - `src/pages/CountdownTimer/CountdownTimer.figmaScene.test.tsx`
 
-项目陪跑正式场景推荐定向命令：
+项目陪跑纸面场景推荐定向命令：
 
 ```powershell
-npx vitest run src/assets/figma-greenhouse/figmaAssetManifest.test.ts src/assets/generated-ui-assets/generatedUiAssetManifest.test.ts src/components/generated-ui-assets/GeneratedUiAsset.test.tsx src/pages/ProjectCompanion/ProjectCompanion.test.tsx src/pages/ProjectCompanion/ProjectCompanion.figmaScene.test.tsx src/pages/ProjectCompanion/components/ProjectCompanionProgressView.test.tsx src/App.projectCompanionNavigation.test.tsx src/components/ProgressTaskItem.test.tsx src/pages/HabitTracker.Sync.test.tsx src/pages/HabitTracker/HabitTracker.figmaScene.test.tsx src/pages/CountdownTimer.test.tsx src/pages/CountdownTimer.lazyTimeUtils.test.tsx src/pages/CountdownTimer/CountdownTimer.figmaScene.test.tsx src/App.scenicPageLayout.test.tsx --reporter=verbose
+npx vitest run src/pages/ProjectCompanion/ProjectCompanion.test.tsx src/pages/ProjectCompanion/ProjectCompanion.figmaScene.test.tsx src/pages/ProjectCompanion/ProjectCompanion.paperContract.test.tsx src/pages/ProjectCompanion/components/ProjectCompanionProgressView.test.tsx src/App.projectCompanionNavigation.test.tsx src/components/ProgressTaskItem.test.tsx src/pages/HabitTracker.Sync.test.tsx src/pages/HabitTracker/HabitTracker.figmaScene.test.tsx src/pages/CountdownTimer.test.tsx src/pages/CountdownTimer.lazyTimeUtils.test.tsx src/pages/CountdownTimer/CountdownTimer.figmaScene.test.tsx src/App.scenicPageLayout.test.tsx --reporter=verbose
 ```
 
 项目陪跑视觉 QA：
@@ -171,12 +157,10 @@ npx vitest run src/assets/figma-greenhouse/figmaAssetManifest.test.ts src/assets
 ```powershell
 $env:LM_RENDERER_ONLY='1'
 npx vite --host 127.0.0.1 --port 5180 --strictPort
-node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5180 --target project-companion-habits --skip-exports
-node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5180 --target project-companion-countdowns --skip-exports
-node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5180 --target project-companion-progress --skip-exports
+node scripts/visual-qa/project-companion-paper-parity.mjs --base-url http://127.0.0.1:5180
 ```
 
-视觉验收必须覆盖 `1920x1080`、`2048x1216` 与 `1180x860`，并检查 App 共享背景只出现一次、项目陪跑根和场景根无普通内容页白边、共享头部与内容使用同一条最大 `1500px` 居中轨道、主面板下边缘与共享 stone offset 一致、工作区外壳透明且每张业务卡具有每日总结式凝露纹理和有效 blur、进入项目陪跑后三个子页均已挂载且切换无首次加载等待、倒计时隐藏态不跑秒级 tick、进度页摘要/项目卡/记录流真实可见、进度页二级卡/项目卡层级清晰、习惯 DatePicker 弹层使用 greenhouse 浮层且没有原生日期输入、习惯近 7 天点位来自真实 `HabitRecord`、习惯日历整月日期全部可见且高于本周概览、本周概览保持既有响应式高度、日历年份/月标题与切换按钮不挤占日期区、习惯页不再渲染“习惯构成”、页面级切换由 `lm-page-transition-layer` 承担、项目陪跑子页局部切换和分类滑块都具有过渡动画、项目陪跑空态均使用 `prop-project-companion-*-empty` 生成贴图、倒计时所有“新建倒计时”主按钮为白色文字与图标、侧边栏不再出现旧 `习惯打卡` / `未来倒计时` 入口、任务管理顶部不再出现旧 `进度` 视图入口、业务滚动只出现在进度项目列表/记录流、习惯列表/习惯管理或倒计时记录列表内部。metadata 还必须验证习惯概览花植和倒计时星标/毕业帽/悬挂台历/主卡植物/四类记录图标均存在，同时阻断 sidebar 头像 `msx4i7d8-gwmuqt7.png` 与整页 Figma 背景 `msx4irt4-m3nxmx3.png` 进入运行态。运行时 `img` 与 CSS URL 均不得指向 `.figma/*`。
+视觉验收必须覆盖 `1920x1080`、`2048x1216` 与 `1180x860`，并检查三个子页（进度任务、习惯打卡、重要日子）均为暖白纸面满铺（`#FBF9F6` 底、白卡、无玻璃模糊）、scenic 容器无共享温室背景、无温室运行时素材请求、纸面头部白卡、最大 `1500px` 居中轨道、页面本身不滚动且业务滚动只出现在进度项目列表/记录流、习惯列表/习惯管理或倒计时记录列表内部、瞬态滚动条生效、accent 跟随当前主题而中性色不变、进入项目陪跑后三个子页均已挂载且切换无首次加载等待、倒计时隐藏态不跑秒级 tick、进度页摘要/项目卡/记录流真实可见、习惯 DatePicker 使用纸面浮层且没有原生日期输入、习惯近 7 天点位来自真实 `HabitRecord`、习惯日历整月日期全部可见且高于本周概览、习惯页不再渲染“习惯构成”、纸面空态 3D 图标生效且无 `generated-ui-assets` 生成贴图、侧边栏不再出现旧 `习惯打卡` / `未来倒计时` 入口、任务管理顶部不再出现旧 `进度` 视图入口。运行时 `img` 与 CSS URL 均不得指向 `.figma/*` 或已删除的温室素材目录。
 
 ### 3.3.2 Startup / Splash / 启动预热
 
@@ -194,7 +178,6 @@ node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5
 - `src/App.lazySettingsSnapshot.test.tsx`
 - `electron/main.test.ts`
 - `electron/db.handlers.test.ts`
-- `src/pages/DailySummary.GardenLayout.test.tsx`
 - `src/components/MarkdownEditor.theme.test.tsx`
 
 启动入口与 splash 定向命令：
@@ -243,13 +226,12 @@ node scripts/verify-startup-build.mjs
 - `src/pages/Statistics/Statistics.dailyStatsFallback.test.tsx`
 - `src/pages/Statistics/Statistics.recurringTasks.test.ts`
 - `src/pages/Statistics/Statistics.mediaAuthorization.test.tsx`
-- `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
 - `src/App.scenicPageLayout.test.tsx`
 
-数据统计 Figma 温室工作台推荐定向命令：
+数据统计纸面工作台推荐定向命令：
 
 ```powershell
-npx vitest run src/assets/figma-greenhouse/figmaAssetManifest.test.ts src/App.scenicPageLayout.test.tsx --reporter=verbose
+npx vitest run src/App.scenicPageLayout.test.tsx --reporter=verbose
 npx vitest run src/pages/Statistics/StatisticsScene.test.tsx src/pages/Statistics/Statistics.lazySections.test.tsx src/pages/Statistics/Statistics.defaultExportFlow.test.tsx src/pages/Statistics/Statistics.customExport.test.tsx src/pages/Statistics/Statistics.exportPath.test.tsx src/pages/Statistics/Statistics.dailySummarySectionVisibility.test.tsx src/pages/Statistics/Statistics.dailyStatsFallback.test.tsx src/pages/Statistics/Statistics.recurringTasks.test.ts src/pages/Statistics/Statistics.mediaAuthorization.test.tsx --reporter=verbose
 npx vitest run src/pages/Statistics/components/Progress/ProgressStatistics.matrixLayout.test.tsx src/pages/Statistics/components/Sleep/SleepStatistics.test.tsx src/pages/Statistics/components/Diet/DietStatistics.test.tsx --reporter=verbose
 ```
@@ -259,16 +241,15 @@ npx vitest run src/pages/Statistics/components/Progress/ProgressStatistics.matri
 ```powershell
 $env:LM_RENDERER_ONLY='1'
 npx vite --host 127.0.0.1 --port 5180 --strictPort
-node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5180 --target statistics --skip-exports
+node scripts/visual-qa/statistics-paper-parity.mjs --base-url http://127.0.0.1:5180
 ```
 
-metadata 需要记录统计场景根、背景资产、顶部控制栏是否溢出、横向舞台是否隐藏纵向滚动、分类按钮短文案与完整名、分页点是否只显示当前分类内子页、导出按钮文字、卡内滚动白名单和旧主滚动容器是否消失。
+脚本输出到 `artifacts/visual-qa/statistics-paper/`。metadata 需要记录统计场景根、纸面背景 `#FBF9F6`、白卡无玻璃模糊、无温室装饰与温室素材请求、顶部控制栏是否溢出、横向舞台是否隐藏纵向滚动、分类按钮短文案与完整名、分页点是否只显示当前分类内子页、导出按钮文字、卡内滚动白名单和旧主滚动容器是否消失。
 
 ### 3.4.1 HealthRecord / 健康记录
 
 优先看：
 
-- `src/assets/figma-greenhouse/figmaAssetManifest.test.ts`
 - `src/App.scenicPageLayout.test.tsx`
 - `src/pages/HealthRecord/HealthRecordScene.test.tsx`
 - `src/pages/HealthRecord/components/SleepHealthSection.test.tsx`
@@ -281,10 +262,10 @@ metadata 需要记录统计场景根、背景资产、顶部控制栏是否溢�
 - `src/pages/DietRecord/__tests__/DietTimeline.test.tsx`
 - `src/pages/DietRecord/__tests__/WaterTracker.test.tsx`
 
-健康记录 Figma 温室工作台推荐定向命令：
+健康记录纸面工作台推荐定向命令：
 
 ```powershell
-npx vitest run src/assets/figma-greenhouse/figmaAssetManifest.test.ts src/App.scenicPageLayout.test.tsx --reporter=verbose
+npx vitest run src/App.scenicPageLayout.test.tsx --reporter=verbose
 npx vitest run src/pages/HealthRecord/HealthRecordScene.test.tsx src/pages/HealthRecord/components/SleepHealthSection.test.tsx src/pages/HealthRecord/components/SleepHealthSection.layout.test.tsx src/pages/HealthRecord/components/DietHealthSection.layout.test.tsx src/pages/DietRecord/DietRecord.layout.test.tsx src/pages/DietRecord/DietRecord.aiEntry.test.tsx --reporter=verbose
 npx vitest run src/pages/DietRecord/components/DietQuickEntryCard.test.tsx src/pages/DietRecord/components/DietFavoritesPanel.test.tsx src/pages/DietRecord/__tests__/DietTimeline.test.tsx src/pages/DietRecord/__tests__/WaterTracker.test.tsx --reporter=verbose
 ```
@@ -294,11 +275,10 @@ npx vitest run src/pages/DietRecord/components/DietQuickEntryCard.test.tsx src/p
 ```powershell
 $env:LM_RENDERER_ONLY='1'
 npx vite --host 127.0.0.1 --port 5180 --strictPort
-node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5180 --target health-sleep --skip-exports
-node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5180 --target health-diet --skip-exports
+node scripts/visual-qa/health-paper-parity.mjs --base-url http://127.0.0.1:5180
 ```
 
-metadata 需要记录健康场景根、active section、App shared greenhouse 背景资产、健康局部材质资产、hero、主舞台、三栏盒子、关键 health 运行时素材、业务滚动白名单和异常外层滚动。健康页 key `8` 是 scenic 页面，并使用 `daily-summary-garden/garden-ground.png` 作为 App 共享温室整页背景；睡眠/饮食专属 Figma 背景只作为工作台内局部材质保留。
+脚本输出到 `artifacts/visual-qa/health-paper/`。metadata 需要记录健康场景根、active section、纸面背景与白卡无玻璃、无温室图片请求、hero、主舞台、三栏盒子、业务滚动白名单和异常外层滚动。健康页 key `8` 是 scenic 页面，整页与局部均为纸面视觉；睡眠记录等弹窗使用 `PaperModal`（测试 id 沿用 `sleep-record-greenhouse-modal` 旧名）。
 
 ### 3.5 FocusTimer / 专注悬浮窗
 
@@ -505,10 +485,10 @@ $env:LM_RENDERER_ONLY='1'
 npx vite --host 127.0.0.1 --port 5180 --strictPort
 ```
 
-- 截图脚本可对这个 renderer-only 进程执行：
+- 截图脚本可对这个 renderer-only 进程执行（按页面选择 `*-paper-parity.mjs`，如 `task-manager-paper-parity.mjs`、`statistics-paper-parity.mjs`、`health-paper-parity.mjs`、`project-companion-paper-parity.mjs`、`calendar-paper-parity.mjs`、`notes-paper-parity.mjs`、`settings-paper-parity.mjs`、`focus-timer-paper-parity.mjs`）：
 
 ```powershell
-node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://127.0.0.1:5180
+node scripts/visual-qa/task-manager-paper-parity.mjs --base-url http://127.0.0.1:5180
 ```
 
 - 完成后再清掉 `LM_RENDERER_ONLY`，并继续正常的最终 `npm run dev` 启动验证。

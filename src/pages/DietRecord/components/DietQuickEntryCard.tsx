@@ -42,7 +42,7 @@ import { useAuthorizedLocalMediaUrl } from '../../../services/mediaAuthorization
 import type { DietFavorite, DietFeeling, DietRecord, FoodSource, MealType } from '../../../types';
 import { ICON_MAP } from '../../../utils/icons';
 import { filePathToLifeManagerFileUrl } from '../../../utils/urlUtils';
-import GreenhouseSegmentedControl from '../../../components/GreenhouseSegmentedControl';
+import PaperSegmentedControl from '../../../components/PaperSegmentedControl';
 import { GeneratedIcon } from '../../../components/generated-icons/GeneratedIcon';
 import { IconLabel } from '../../../components/generated-icons/IconLabel';
 import type { GeneratedIconName } from '../../../assets/generated-icons/generatedIconManifest';
@@ -572,7 +572,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
           </div>
 
           <Form.Item name="feeling" label="吃完感觉" style={{ marginBottom: 12 }}>
-            <GreenhouseSegmentedControl
+            <PaperSegmentedControl
               options={FEELING_OPTIONS.map((option) => ({
                 value: option.value,
                 label: (

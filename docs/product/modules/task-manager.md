@@ -1,6 +1,6 @@
 # 任务管理
 
-> **当前阶段：** 阶段 2 已将任务管理五视图迁移为密度优先的纸面工作台。TaskManager 不再使用共享温室背景；其他尚未迁移页面仍保持温室场景，公共 GreenhouseModal 与温室资产在阶段 5 前继续保留。
+> **当前阶段：** 任务管理五视图为密度优先的纸面工作台。2026-11-27 温室系统已整体拆除：共享温室背景、公共 GreenhouseModal（现为 `PaperModal`）与温室资产均不存在；全站纸面，纸面是唯一基线。
 
 ## 产品定位
 
@@ -195,7 +195,7 @@ flowchart LR
 
 任务弹窗统一使用 PaperModal，筛选与任务浮层使用 PaperPopover 或纸面兼容皮肤。固定底部操作区、内容滚动、表单校验、危险操作反馈、嵌套补录弹窗和既有命令回调保持不变；不显示玻璃、水汽、藤蔓等温室装饰。
 
-公共 GreenhouseModal 并未删除，阶段 5 前仍供其他迁移页面与共享兼容链路使用，但其历史温室外观不覆盖 TaskManager 的 PaperModal / PaperPopover 合同。
+公共弹窗外壳为 `PaperModal`（2026-11-27 温室拆除后，历史公共 `GreenhouseModal` 已删除改名），服务于全部迁移页面与共享兼容链路。
 
 ## 状态与反馈
 
@@ -214,8 +214,8 @@ flowchart LR
 ## 主题与迁移边界
 
 - 五主题仅改变 accent；纸面背景、表面、文字与线条保持中性。
-- TaskManager 专用温室素材已退出 `src/assets/figma-greenhouse/figmaAssetManifest.ts` eager runtime manifest，运行时不请求 `figma-greenhouse/task-manager`。
-- 历史温室素材文件不因阶段 2 自动删除；其他页面仍按各自温室合同执行，公共 GreenhouseModal 与共享温室资产在阶段 5 前保留。
+- `src/assets/figma-greenhouse/` 已随 2026-11-27 温室拆除整体删除（含 `figmaAssetManifest.ts` 与 task-manager 素材），运行时不请求任何温室素材。
+- 全站页面均为纸面合同；历史温室素材与公共 GreenhouseModal 不再存在，不得恢复。
 
 ## 设计理念
 

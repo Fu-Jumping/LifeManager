@@ -8,9 +8,10 @@
 
 - 日期：2026-11-27
 - 例外点：阶段 6 已把任务管理、日历、专注、统计、设置、笔记/日记库、健康/饮食、项目陪跑八个页面合并为纸面页面，并从运行时 manifest 移除 `taskManager`、`calendar`、`statistics` 三组温室素材。
-- 必须保持：本阶段不恢复任何温室素材与温室场景；`2.8.1` 任务管理 Figma 温室工作台 Gate 与 `2.8.2` 数据统计 Figma 温室工作台 Gate 对这两页的素材/场景要求，在本阶段已被用户明确的全站纸面方向覆盖，不再作为这两页的验收依据。
+- 阶段 5 更新（2026-11-27）：温室系统本体已拆除。`GreenhouseModal`、`GreenhouseSegmentedControl`、共享温室背景、`src/components/greenhouse-modal/`、`src/styles/greenhouse.css`、`src/assets/figma-greenhouse/`、`src/assets/daily-summary-garden/`、温室 QA 脚本等均已移除；`PaperModal` / `PaperSegmentedControl` / 纸面浮层类名是唯一基线。`2.8.1`、`2.8.2` 及其他温室高拟真 Gate 对已拆除温室的要求全部失效；第 7 节台账条目中涉及温室组件、温室素材、温室 QA 脚本（`figma-greenhouse-parity.mjs`、`greenhouse-modal-qa.mjs`）的触发条件与检查项一并失效，仅作历史记录，不得据此恢复温室或引用已删除路径。
+- 必须保持：任何阶段不得恢复温室素材与温室场景；`2.8.1` 任务管理 Figma 温室工作台 Gate 与 `2.8.2` 数据统计 Figma 温室工作台 Gate 已随温室拆除而失效，其滚动合同、瞬态滚动条等与视觉无关的条款仍有效。
 - 原因（用户视角）：页面应读成暖白纸面、无玻璃模糊、无温室装饰，和历史温室稿不再一致。
-- 原因（产品设计视角）：路线图已确定全站纸面化；温室系统只作为阶段 5 待删代码，不再新增或维护。
+- 原因（产品设计视角）：路线图已确定全站纸面化；温室系统已在阶段 5 拆除，不再存在待删代码。
 - 约束标签：非 bug / 禁止自动纠偏 / 改动前需二次确认
 - 关联模块：TaskManager / Statistics / figmaAssetManifest / 纸面页面合并
 
@@ -106,14 +107,17 @@
 - 实施前必须统计目标 Figma JSX/SCSS 中所有 `../image/*` 引用，形成资产清单；默认全部迁移到 `src/assets/...`，任何不使用项必须先让用户确认。
 - 运行时代码不得直接引用 `.figma/*`；不得用通用 shell、AntD Card、半透明卡、渐变、伪元素或纯 CSS 近似替代设计稿中的关键贴图素材。
 - full-bleed 温室场景页必须对齐当前合格的 `DailySummaryGardenScene`：App 内容区 `margin/padding` 清零，页面根层 `height: 100% / overflow: hidden`，背景层在真实可视区 `inset: 0` 铺满，不得出现普通内容页外边距、白边或二次包裹卡片。
+  - **已拆除标注（2026-11-27）**：温室系统已整体拆除，`DailySummaryGardenScene` 组件与 `src/assets/daily-summary-garden/` 素材已删除；本条作为历史记录保留，仅其 full-bleed 容器要求（`margin/padding` 清零、根层 `height: 100% / overflow: hidden`、背景铺满可视区）继续适用于现存的 full-bleed 页面（`--scenic` 布局类名），不得引用或恢复温室组件与素材。
 - 拟真贴图优先使用真实 `<img>` 或独立装饰 DOM；花盆、藤蔓、木牌、台历、玻璃瓶、水壶、篱笆等识别性素材不得无确认省略。
 - 导出长图必须宽度固定、高度随内容自然拉伸；禁止固定高度、固定截图窗口或根容器裁切。背景必须有超长内容策略，不得出现整张背景重复、明显拼接线、重复水壶/藤蔓/footer，或拉长后突然空白。
 - 交付前必须用真实界面截图对比 Figma reference，至少覆盖 `1920x1080` 与 `1180x860`；差异清单未归零或未获用户确认，不得宣称完成。
 
 ### 2.8.1 任务管理 Figma 温室工作台 Gate
 
+> **已拆除标注（2026-11-27）**：温室系统已在阶段 5 整体拆除，任务管理现为纸面工作台；本 Gate 的温室素材、温室场景与温室视觉 QA 要求全部失效，不得据此恢复温室。下方与温室视觉相关的条款仅作历史记录；滚动合同、瞬态滚动条、表头对齐等与温室无关的布局条款继续有效。
+
 - 触发条件：改动任务管理 `.figma/45_240` 高拟真 UI、任务管理 scenic 容器、五个显式视图布局、滚动边界或视觉 QA。
-- 运行时素材必须位于 `src/assets/figma-greenhouse/task-manager/*`，并通过 `src/assets/figma-greenhouse/figmaAssetManifest.ts` 引用；运行时代码不得直接引用 `.figma/*`，不得改名丢失原始素材文件名。
+- ~~运行时素材必须位于 `src/assets/figma-greenhouse/task-manager/*`，并通过 `src/assets/figma-greenhouse/figmaAssetManifest.ts` 引用；运行时代码不得直接引用 `.figma/*`，不得改名丢失原始素材文件名。~~（已拆除：`src/assets/figma-greenhouse/` 已整体删除，任务管理不再使用温室素材。）
 - 任务管理必须使用沉浸式内容容器。页面根、场景壳、主舞台、主工作区外壳和工具栏必须 `height/min-height` 明确、外层 `overflow: hidden`，不得退回普通内容页外边距、白边、AntD Card 换色或半透明卡片拼装。
 - 不得把业务滚动“一刀切禁掉”。允许滚动以 `src/pages/task-manager/taskManagerScrollContracts.ts` 为准，包括列表竖向、看板列内和必要横向、四象限内、日历小任务框、甘特双向、进度项目列表 / 记录流、筛选小框。
 - 所有任务管理业务滚动容器都必须使用 `useTransientScrollbar` 的 `transient-scrollbars` 类；页面根、场景壳、主舞台、主工作区外壳、工具栏不得进入业务滚动白名单。
@@ -124,8 +128,10 @@
 
 ### 2.8.2 数据统计 Figma 温室工作台 Gate
 
+> **已拆除标注（2026-11-27）**：温室系统已在阶段 5 整体拆除，数据统计现为纸面工作台；本 Gate 的温室素材、指标植物、木质托盘、图表藤蔓等温室视觉要求全部失效，不得据此恢复温室。下方与温室视觉相关的条款仅作历史记录；横向分页、导出合同、滚动白名单等与温室无关的条款继续有效。
+
 - 触发条件：改动数据统计 `.figma/45_569` 高拟真 UI、统计 scenic 容器、横向分页、统计导出、滚动边界或视觉 QA。
-- 运行时素材必须位于 `src/assets/figma-greenhouse/statistics/*`，并通过 `src/assets/figma-greenhouse/figmaAssetManifest.ts` 引用；运行时代码不得直接引用 `.figma/*`，不得改名丢失原始素材文件名。
+- ~~运行时素材必须位于 `src/assets/figma-greenhouse/statistics/*`，并通过 `src/assets/figma-greenhouse/figmaAssetManifest.ts` 引用；运行时代码不得直接引用 `.figma/*`，不得改名丢失原始素材文件名。~~（已拆除：`src/assets/figma-greenhouse/` 已整体删除，数据统计不再使用温室素材。）
 - 数据统计必须使用沉浸式内容容器和 `statistics-figma-scene` 场景根。背景、顶部胶囊、分类胶囊、指标植物、木质托盘、图表藤蔓和热力图装饰必须来自运行时 Figma 素材；不得退回普通内容页白边、AntD Card 换色、透明卡片拼装或纯 CSS 近似。
 - 统计页不是上下长页。页面根、工作区、固定顶部控制栏、横向舞台和单屏容器必须 `height/min-height` 明确并 `overflow: hidden`；内容通过分类按钮、左右箭头和左右方向键横向分页，且不循环。
 - 输入框 / 日期选择器聚焦时不得拦截左右方向键。分类短文案必须是 `全部 / 专注 / 项目 / 睡眠 / 饮食`，完整名必须通过按钮可访问名称、提示或分页说明保留。

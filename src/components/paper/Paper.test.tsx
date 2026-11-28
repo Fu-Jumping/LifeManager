@@ -39,7 +39,7 @@ describe('Paper components', () => {
     expect(paperOverlays).toMatch(/\.ant-tooltip[\s\S]*font-family:\s*var\(--lm-paper-font\)/);
     expect(paperOverlays).toMatch(/\.ant-tooltip[\s\S]*pointer-events:\s*none/);
     expect(paperOverlays).toMatch(/\.ant-popover[\s\S]*font-family:\s*var\(--lm-paper-font\)/);
-    expect(paperOverlays).toMatch(/\.greenhouse-modal__shell input,\s*\.greenhouse-modal__shell textarea,\s*\.greenhouse-modal__shell select\s*\{[^}]*font-family:\s*var\(--lm-paper-font\) !important/);
+    expect(paperOverlays).toMatch(/\.paper-modal__shell input,\s*\.paper-modal__shell textarea,\s*\.paper-modal__shell select\s*\{[^}]*font-family:\s*var\(--lm-paper-font\) !important/);
   });
 
   it('scopes paper danger feedback to task-management message portals', async () => {
@@ -121,7 +121,7 @@ describe('Paper components', () => {
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
-  it('preserves modal close behavior while applying the paper compatibility class', async () => {
+  it('preserves modal close behavior while using the paper modal shell', async () => {
     const onClose = vi.fn();
     render(
       <PaperModal open title="编辑任务" onClose={onClose} fixedFooter footer={<button type="button">保存</button>}>
@@ -130,8 +130,8 @@ describe('Paper components', () => {
     );
 
     expect(screen.getByRole('dialog', { name: '编辑任务' })).toBeInTheDocument();
-    expect(document.querySelector('.greenhouse-modal')).toHaveClass('paper-compat');
-    expect(document.querySelector('.greenhouse-modal__footer')).toHaveTextContent('保存');
+    expect(document.querySelector('.paper-modal')).toBeInTheDocument();
+    expect(document.querySelector('.paper-modal__footer')).toHaveTextContent('保存');
     fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });

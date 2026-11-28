@@ -54,13 +54,13 @@ import {
   rankHabitRecordTargets,
 } from './candidateTargetSuggestions';
 import { ICON_MAP } from '../../utils/icons';
-import { greenhouseModalFloatingPanelClassNames } from '../greenhouse-modal';
+import { paperFloatingPanelClassNames } from '../paper';
 import { IconLabel } from '../generated-icons/IconLabel';
 import type { GeneratedIconName } from '../../assets/generated-icons/generatedIconManifest';
 
 const { Paragraph, Text } = Typography;
 const { TextArea } = Input;
-const aiCandidateSelectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+const aiCandidateSelectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
 
 interface CandidateCardsProps {
   result: AIAssistantParseResult | null;

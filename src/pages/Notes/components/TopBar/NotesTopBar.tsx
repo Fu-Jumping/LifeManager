@@ -11,7 +11,7 @@ import {
   Search,
   Share,
 } from 'lucide-react';
-import { greenhouseModalFloatingPanelClassNames } from '../../../../components/greenhouse-modal';
+import { paperFloatingPanelClassNames } from '../../../../components/paper';
 
 type Props = {
   canBack: boolean;
@@ -141,7 +141,7 @@ const NotesTopBar: React.FC<Props> = ({
             <Dropdown
               menu={shareMenu}
               trigger={['click']}
-              classNames={{ root: greenhouseModalFloatingPanelClassNames.dropdown }}
+              classNames={{ root: paperFloatingPanelClassNames.dropdown }}
             >
               <Tooltip title="分享">
                 <Button
@@ -171,7 +171,7 @@ const NotesTopBar: React.FC<Props> = ({
             <Dropdown
               menu={moreMenu}
               trigger={['click']}
-              classNames={{ root: greenhouseModalFloatingPanelClassNames.dropdown }}
+              classNames={{ root: paperFloatingPanelClassNames.dropdown }}
             >
               <Tooltip title="更多">
                 <Button

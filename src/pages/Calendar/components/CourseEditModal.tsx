@@ -210,7 +210,6 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
     <>
       <Form form={form} component={false} />
       <PaperModal
-        decorLevel="none"
         className="calendar-paper-modal"
         title={course ? '编辑课程' : '新建课程'}
         open={visible}

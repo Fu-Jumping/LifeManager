@@ -1,10 +1,10 @@
 import React from 'react';
 import { Form, Switch, TimePicker, InputNumber, Divider, Alert } from 'antd';
 import dayjs from 'dayjs';
-import { greenhouseModalFloatingPanelClassNames } from '../greenhouse-modal';
+import { paperFloatingPanelClassNames } from '../paper';
 
 const NotificationSettings: React.FC = () => {
-    const timePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
+    const timePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
 
     return (
         <div style={{ padding: '0 16px', flex: 1, minHeight: 0, overflowY: 'auto' }}>

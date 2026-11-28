@@ -64,7 +64,7 @@ describe('UserOptionsModal 纸面迁移合同', () => {
     );
 
     const shell = await screen.findByTestId('user-options-greenhouse-shell');
-    expect(shell).toHaveClass('greenhouse-modal__shell');
+    expect(shell).toHaveClass('paper-modal__shell');
     expect(screen.getByTestId('user-options-continuous-scroll')).toBeInTheDocument();
 
     ['基础设置', '显示设置', '时间设置', '专注设置', 'AI 助手', '数据设置', '关于与版本'].forEach((name) => {

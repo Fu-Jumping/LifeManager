@@ -149,7 +149,8 @@ try {
     && overview.viewportOverflowY === 'hidden'
     && !overview.sceneScrolls
     && !overview.documentHorizontalOverflow, overview);
-  check('统计页切换无温室过渡相位', overview.pageKey === '4' && overview.transitionPhase === 'idle', overview);
+  // 温室拆除后过渡相位机已移除；「无温室过渡相位」当前合同是 data-transition-phase 属性缺席。
+  check('统计页切换无温室过渡相位', overview.pageKey === '4' && overview.transitionPhase == null, overview);
   check('统计页分类与导出入口可见', overview.categoryButtons === 5 && overview.exportText === '导出统计图', overview);
   check('纸面字体栈可用', overview.fontCheck.paper && overview.fontFamily?.includes('PingFang SC'), overview.fontCheck);
   await captureScreenshot(targetPage, 'electron-statistics-overview-1220x800.png');
@@ -219,7 +220,8 @@ try {
     sharedGreenhouseCount: document.querySelectorAll('[data-testid="lm-shared-greenhouse-background"]').length,
   }));
   step('非统计页回归状态', calendarState);
-  check('日历页仍继承共享温室背景', calendarState.pageKey === '7' && calendarState.sharedGreenhouseCount === 1, calendarState);
+  // 温室拆除后共享温室背景整体移除；当前合同是共享背景节点数为 0。
+  check('日历页无共享温室背景回归', calendarState.pageKey === '7' && calendarState.sharedGreenhouseCount === 0, calendarState);
 
   const dbPath = path.resolve(isolatedDir, 'lifemanager.db');
   step('隔离目录', { isolatedDir, dbPath });

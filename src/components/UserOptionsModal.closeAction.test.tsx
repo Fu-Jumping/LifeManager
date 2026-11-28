@@ -161,7 +161,7 @@ describe('UserOptionsModal closeAction setting', () => {
 
     expect(await screen.findByRole('tab', { name: /基础设置/ })).toBeInTheDocument();
     const shell = screen.getByTestId('user-options-greenhouse-shell');
-    expect(shell).toHaveClass('greenhouse-modal__shell');
+    expect(shell).toHaveClass('paper-modal__shell');
 
     const customNameSwitch = screen.getByRole('switch', { name: /自定义称呼/ });
     fireEvent.click(customNameSwitch);

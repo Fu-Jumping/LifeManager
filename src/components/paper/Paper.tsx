@@ -1,9 +1,10 @@
 import React, { useId, useRef } from 'react';
 import { Button, Input, Popover } from 'antd';
 import type { ButtonProps, InputProps, PopoverProps } from 'antd';
-import { GreenhouseModal } from '../greenhouse-modal';
-import type { GreenhouseModalProps } from '../greenhouse-modal';
 import './paper.css';
+
+export { PaperModal } from './PaperModal';
+export type { PaperModalAction, PaperModalKind, PaperModalProps, PaperModalSize } from './PaperModal';
 
 type PaperPageProps = React.HTMLAttributes<HTMLElement> & {
   variant?: 'reading' | 'workbench';
@@ -118,10 +119,6 @@ export const PaperTag: React.FC<React.HTMLAttributes<HTMLSpanElement> & { tone?:
 
 export const PaperInput: React.FC<InputProps> = ({ className = '', ...props }) => (
   <Input {...props} className={`paper-input ${className}`.trim()} />
-);
-
-export const PaperModal: React.FC<GreenhouseModalProps> = ({ className = '', ...props }) => (
-  <GreenhouseModal {...props} className={`paper-compat ${className}`.trim()} />
 );
 
 export const PaperPopover: React.FC<PopoverProps> = ({ className = '', overlayClassName = '', ...props }) => (

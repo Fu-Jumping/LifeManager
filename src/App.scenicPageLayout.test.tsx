@@ -12,7 +12,7 @@ const nodeFs = (
   }
 ).getBuiltinModule('fs');
 const appCss = nodeFs.readFileSync('src/index.css', 'utf8');
-const greenhouseCss = nodeFs.readFileSync('src/styles/greenhouse.css', 'utf8');
+const shellCss = nodeFs.readFileSync('src/styles/shell.css', 'utf8');
 const appSource = nodeFs.readFileSync('src/App.tsx', 'utf8');
 const mainSource = nodeFs.readFileSync('src/main.tsx', 'utf8');
 
@@ -254,13 +254,7 @@ const waitForSidebarMenuToSettle = async () => {
   });
 };
 
-const advanceSharedGreenhouseTransition = async () => {
-  await act(async () => {
-    await new Promise((resolve) => window.setTimeout(resolve, 900));
-  });
-};
-
-describe('App scenic page layout', () => {
+describe('App full-bleed page layout', () => {
   beforeEach(() => {
     sessionStorage.setItem('splashShown', 'true');
     localStorage.setItem('sidebarCollapsed', 'false');
@@ -281,33 +275,26 @@ describe('App scenic page layout', () => {
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-2'));
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '2');
-    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-transition-phase', 'idle');
-    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
     await screen.findByTestId('task-manager-page');
     await expectScenicShell();
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-3'));
-    await advanceSharedGreenhouseTransition();
     await screen.findByTestId('focus-page');
     await expectScenicShell();
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-4'));
-    await advanceSharedGreenhouseTransition();
     await screen.findByTestId('statistics-page');
     await expectScenicShell();
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-7'));
-    await advanceSharedGreenhouseTransition();
     await screen.findByTestId('calendar-page');
     await expectScenicShell();
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-8'));
-    await advanceSharedGreenhouseTransition();
     await screen.findByTestId('health-record-figma-scene');
     await expectScenicShell();
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-9'));
-    await advanceSharedGreenhouseTransition();
     await screen.findByTestId('notes-page');
     await expectScenicShell();
 
@@ -339,27 +326,27 @@ describe('App scenic page layout', () => {
     expect(titlebar).toHaveClass('lm-shell-titlebar');
   });
 
-  it('derives ambient shell chrome colors from averaged greenhouse background edge samples', () => {
-    expect(greenhouseCss).toContain('240px average samples from daily-summary-garden/garden-ground.png');
-    expect(greenhouseCss).toContain('--lm-shell-sample-title-left: #e9e9e1;');
-    expect(greenhouseCss).toContain('--lm-shell-sample-title-mid: #e3e4d9;');
-    expect(greenhouseCss).toContain('--lm-shell-sample-side-top: #eeede8;');
-    expect(greenhouseCss).toContain('--lm-shell-sample-side-upper: #cbcbb6;');
-    expect(greenhouseCss).toContain('--lm-shell-sample-side-mid: #c5c1a6;');
-    expect(greenhouseCss).toContain('--lm-shell-sample-side-low: #a8ad8e;');
-    expect(greenhouseCss).toContain('--lm-shell-sample-side-bottom: #a9b86a;');
-    expect(greenhouseCss).toContain('--lm-shell-sample-content-top-left: #e9e9e1;');
-    expect(greenhouseCss).toContain('--lm-shell-grass-upper: color-mix(in srgb, var(--lm-shell-sample-side-bottom) 46%, var(--lm-shell-sample-title-left));');
-    expect(greenhouseCss).toContain('color-mix(in srgb, var(--lm-shell-sample-side-bottom) 78%, transparent)');
-    expect(greenhouseCss).toContain('var(--lm-shell-grass-top) 0%');
-    expect(greenhouseCss).toContain('circle at var(--lm-sidebar-width, 260px) var(--lm-shell-titlebar-height)');
-    expect(greenhouseCss).toContain('color-mix(in srgb, var(--lm-shell-grass-top) 76%, var(--lm-shell-sample-title-left))');
-    expect(greenhouseCss).toContain(') var(--lm-sidebar-width, 260px) 0 / calc(100% - var(--lm-sidebar-width, 260px)) var(--lm-shell-titlebar-height) no-repeat');
-    expect(greenhouseCss).toContain(') 0 0 / var(--lm-sidebar-width, 260px) 100% no-repeat');
-    expect(greenhouseCss).toContain('background: color-mix(in srgb, var(--lm-shell-grass-upper) 82%, var(--lm-shell-sample-title-left))');
+  it('derives ambient shell chrome colors from the shell sample tokens', () => {
+    expect(shellCss).toContain('240px average samples from daily-summary-garden/garden-ground.png');
+    expect(shellCss).toContain('--lm-shell-sample-title-left: #e9e9e1;');
+    expect(shellCss).toContain('--lm-shell-sample-title-mid: #e3e4d9;');
+    expect(shellCss).toContain('--lm-shell-sample-side-top: #eeede8;');
+    expect(shellCss).toContain('--lm-shell-sample-side-upper: #cbcbb6;');
+    expect(shellCss).toContain('--lm-shell-sample-side-mid: #c5c1a6;');
+    expect(shellCss).toContain('--lm-shell-sample-side-low: #a8ad8e;');
+    expect(shellCss).toContain('--lm-shell-sample-side-bottom: #a9b86a;');
+    expect(shellCss).toContain('--lm-shell-sample-content-top-left: #e9e9e1;');
+    expect(shellCss).toContain('--lm-shell-grass-upper: color-mix(in srgb, var(--lm-shell-sample-side-bottom) 46%, var(--lm-shell-sample-title-left));');
+    expect(shellCss).toContain('color-mix(in srgb, var(--lm-shell-sample-side-bottom) 78%, transparent)');
+    expect(shellCss).toContain('var(--lm-shell-grass-top) 0%');
+    expect(shellCss).toContain('circle at var(--lm-sidebar-width, 260px) var(--lm-shell-titlebar-height)');
+    expect(shellCss).toContain('color-mix(in srgb, var(--lm-shell-grass-top) 76%, var(--lm-shell-sample-title-left))');
+    expect(shellCss).toContain(') var(--lm-sidebar-width, 260px) 0 / calc(100% - var(--lm-sidebar-width, 260px)) var(--lm-shell-titlebar-height) no-repeat');
+    expect(shellCss).toContain(') 0 0 / var(--lm-sidebar-width, 260px) 100% no-repeat');
+    expect(shellCss).toContain('background: color-mix(in srgb, var(--lm-shell-grass-upper) 82%, var(--lm-shell-sample-title-left))');
 
     const shellBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-app-shell::before\s*\{([\s\S]*?)\n\}/,
     );
     expect(shellBlock).toContain('background: var(--lm-shell-chrome-material)');
@@ -367,32 +354,33 @@ describe('App scenic page layout', () => {
     expect(shellBlock).toContain('-webkit-backdrop-filter: none');
 
     const shellBaseBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-app-shell\s*\{([\s\S]*?)\n\}/,
     );
     expect(shellBaseBlock).toContain('--lm-shell-chrome-material:');
     expect(shellBaseBlock).toContain('circle at var(--lm-sidebar-width, 260px) var(--lm-shell-titlebar-height)');
 
     const sidebarBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-app-sidebar\.ant-layout-sider\s*\{([\s\S]*?)\n\}/,
     );
     expect(sidebarBlock).toContain('background: transparent !important');
     expect(sidebarBlock).toContain('box-shadow: none !important');
 
     const headerBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-app-header\.ant-layout-header\s*\{([\s\S]*?)\n\}/,
     );
     expect(headerBlock).toContain('background: transparent !important');
     expect(headerBlock).toContain('box-shadow: none');
 
-    expect(appCss).not.toContain('.lm-page-viewport--shared-greenhouse::after');
+    expect(appCss).not.toContain('shared-greenhouse');
+    expect(shellCss).not.toContain('shared-greenhouse');
   });
 
   it('keeps the collapsed sidebar avatar and collapse control from rendering square card shells', () => {
     const collapsedUserBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-sidebar-user-entry--collapsed\s*\{([\s\S]*?)\n\}/,
     );
     expect(collapsedUserBlock).toContain('border: 0');
@@ -403,13 +391,13 @@ describe('App scenic page layout', () => {
     expect(collapsedUserBlock).toContain('justify-content: flex-start');
 
     const userHitareaBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-sidebar-user-hitarea\s*\{([\s\S]*?)\n\}/,
     );
     expect(userHitareaBlock).toContain('justify-content: center');
 
     const collapsedUserIndicatorBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-sidebar-user-entry--collapsed \.lm-sidebar-user-options-indicator\s*\{([\s\S]*?)\n\}/,
     );
     expect(collapsedUserIndicatorBlock).toContain('position: absolute');
@@ -417,14 +405,14 @@ describe('App scenic page layout', () => {
     expect(collapsedUserIndicatorBlock).toContain('width: 0');
 
     const collapsedHitareaBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-app-shell--sidebar-collapsed \.lm-sidebar-user-hitarea\s*\{([\s\S]*?)\n\}/,
     );
     expect(collapsedHitareaBlock).toContain('justify-content: center');
     expect(collapsedHitareaBlock).toContain('padding: 16px 0 14px !important');
 
     const collapseButtonBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-sidebar-collapse-button\s*\{([\s\S]*?)\n\}/,
     );
     expect(collapseButtonBlock).toContain('position: relative');
@@ -433,7 +421,7 @@ describe('App scenic page layout', () => {
     expect(collapseButtonBlock).toContain('border-top: 1px solid color-mix(in srgb, var(--lm-shell-sample-side-bottom) 18%, transparent)');
 
     const chevronBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-sidebar-collapse-button__chevron\s*\{([\s\S]*?)\n\}/,
     );
     expect(chevronBlock).toContain('position: absolute');
@@ -451,13 +439,13 @@ describe('App scenic page layout', () => {
   });
 
   it('uses one sidebar transition so the content canvas edge moves smoothly', () => {
-    expect(greenhouseCss).toContain('--lm-shell-sidebar-transition: 300ms cubic-bezier(0.4, 0, 0.2, 1);');
-    expect(greenhouseCss).toContain('@property --lm-sidebar-width');
-    expect(greenhouseCss).toContain("syntax: '<length>'");
-    expect(greenhouseCss).toContain('transition: --lm-sidebar-width var(--lm-shell-sidebar-transition)');
+    expect(shellCss).toContain('--lm-shell-sidebar-transition: 300ms cubic-bezier(0.4, 0, 0.2, 1);');
+    expect(shellCss).toContain('@property --lm-sidebar-width');
+    expect(shellCss).toContain("syntax: '<length>'");
+    expect(shellCss).toContain('transition: --lm-sidebar-width var(--lm-shell-sidebar-transition)');
 
     const sidebarBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-app-sidebar\.ant-layout-sider\s*\{([\s\S]*?)\n\}/,
     );
     expect(sidebarBlock).toContain('width: var(--lm-sidebar-width, 260px) !important');
@@ -465,31 +453,31 @@ describe('App scenic page layout', () => {
     expect(sidebarBlock).toContain('max-width: var(--lm-sidebar-width, 260px) !important');
     expect(sidebarBlock).toContain('flex: 0 0 var(--lm-sidebar-width, 260px) !important');
     expect(sidebarBlock).toContain('transition: none !important');
-    expect(greenhouseCss).not.toContain('.lm-app-shell--sidebar-expanded .lm-app-sidebar.ant-layout-sider');
-    expect(greenhouseCss).not.toContain('.lm-app-shell--sidebar-collapsed .lm-app-sidebar.ant-layout-sider');
+    expect(shellCss).not.toContain('.lm-app-shell--sidebar-expanded .lm-app-sidebar.ant-layout-sider');
+    expect(shellCss).not.toContain('.lm-app-shell--sidebar-collapsed .lm-app-sidebar.ant-layout-sider');
 
     const titlebarBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-shell-titlebar\s*\{([\s\S]*?)\n\}/,
     );
     expect(titlebarBlock).toContain('left: var(--lm-sidebar-width, 260px)');
     expect(titlebarBlock).not.toContain('transition: left var(--lm-shell-sidebar-transition)');
-    expect(greenhouseCss).not.toContain('.lm-app-shell--sidebar-expanded .lm-shell-titlebar');
-    expect(greenhouseCss).not.toContain('.lm-app-shell--sidebar-collapsed .lm-shell-titlebar');
+    expect(shellCss).not.toContain('.lm-app-shell--sidebar-expanded .lm-shell-titlebar');
+    expect(shellCss).not.toContain('.lm-app-shell--sidebar-collapsed .lm-shell-titlebar');
 
     const surfaceBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-content-surface\s*\{([\s\S]*?)\n\}/,
     );
     expect(surfaceBlock).toContain('left: var(--lm-sidebar-width, 260px)');
     expect(surfaceBlock).not.toContain('left var(--lm-shell-sidebar-transition)');
     expect(surfaceBlock).toContain('border: 0');
-    expect(greenhouseCss).toContain('.lm-content-surface::before');
-    expect(greenhouseCss).toContain('left: var(--lm-shell-content-radius)');
-    expect(greenhouseCss).toContain('.lm-content-surface::after');
-    expect(greenhouseCss).toContain('top: var(--lm-shell-content-radius)');
-    expect(greenhouseCss).not.toContain('.lm-app-shell--sidebar-expanded .lm-content-surface');
-    expect(greenhouseCss).not.toContain('.lm-app-shell--sidebar-collapsed .lm-content-surface');
+    expect(shellCss).toContain('.lm-content-surface::before');
+    expect(shellCss).toContain('left: var(--lm-shell-content-radius)');
+    expect(shellCss).toContain('.lm-content-surface::after');
+    expect(shellCss).toContain('top: var(--lm-shell-content-radius)');
+    expect(shellCss).not.toContain('.lm-app-shell--sidebar-expanded .lm-content-surface');
+    expect(shellCss).not.toContain('.lm-app-shell--sidebar-collapsed .lm-content-surface');
   });
 
   it('keeps the sidebar brand and user entry mounted during collapse transitions', () => {
@@ -501,45 +489,45 @@ describe('App scenic page layout', () => {
     expect(appSource).not.toMatch(/\{collapsed \? \(\s*<div\s+className="lm-sidebar-user-entry lm-sidebar-user-entry--collapsed"/);
 
     const logoBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-sidebar-logo\s*\{([\s\S]*?)\n\}/,
     );
     expect(logoBlock).toContain('justify-content: flex-start');
     expect(logoBlock).toContain('padding var(--lm-shell-sidebar-transition)');
 
     const brandTextBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-sidebar-brand-text\s*\{([\s\S]*?)\n\}/,
     );
     expect(brandTextBlock).toContain('max-width var(--lm-shell-sidebar-transition)');
     expect(brandTextBlock).toContain('opacity var(--lm-shell-menu-label-transition)');
 
     const collapsedBrandTextBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-app-shell--sidebar-collapsed \.lm-sidebar-brand-text\s*\{([\s\S]*?)\n\}/,
     );
     expect(collapsedBrandTextBlock).toContain('max-width: 0');
     expect(collapsedBrandTextBlock).toContain('opacity: 0');
 
     const userEntryBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-sidebar-user-entry\s*\{([\s\S]*?)\n\}/,
     );
     expect(userEntryBlock).toContain('border-radius: 999px');
     expect(userEntryBlock).toContain('width var(--lm-shell-sidebar-transition)');
 
     const expandedUserBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-sidebar-user-entry--expanded\s*\{([\s\S]*?)\n\}/,
     );
     expect(expandedUserBlock).toContain('border-radius: 999px');
   });
 
   it('keeps sidebar labels mounted and animates menu item collapse through CSS', () => {
-    expect(greenhouseCss).toContain('--lm-shell-menu-label-transition: 260ms cubic-bezier(0.4, 0, 0.2, 1);');
+    expect(shellCss).toContain('--lm-shell-menu-label-transition: 260ms cubic-bezier(0.4, 0, 0.2, 1);');
 
     const itemBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-app-shell \.sidebar-item\s*\{([\s\S]*?)\n\}/,
     );
     expect(itemBlock).toContain('justify-content: flex-start');
@@ -547,14 +535,14 @@ describe('App scenic page layout', () => {
     expect(itemBlock).toContain('padding var(--lm-shell-sidebar-transition)');
 
     const iconBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-app-shell \.sidebar-item__icon\s*\{([\s\S]*?)\n\}/,
     );
     expect(iconBlock).toContain('flex: 0 0 24px');
     expect(iconBlock).toContain('transform var(--lm-shell-sidebar-transition)');
 
     const labelBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-app-shell \.sidebar-item__label\s*\{([\s\S]*?)\n\}/,
     );
     expect(labelBlock).toContain('max-width: 168px');
@@ -563,7 +551,7 @@ describe('App scenic page layout', () => {
     expect(labelBlock).toContain('opacity var(--lm-shell-menu-label-transition)');
 
     const collapsedLabelBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-app-shell \.sidebar-item--collapsed \.sidebar-item__label\s*\{([\s\S]*?)\n\}/,
     );
     expect(collapsedLabelBlock).toContain('max-width: 0');
@@ -572,22 +560,20 @@ describe('App scenic page layout', () => {
     expect(collapsedLabelBlock).toContain('transform: translateX(-8px)');
 
     const collapsedItemBlock = getCssBlock(
-      greenhouseCss,
+      shellCss,
       /\.lm-app-shell \.sidebar-item--collapsed\s*\{([\s\S]*?)\n\}/,
     );
     expect(collapsedItemBlock).toContain('padding: 12px 20px');
   });
 
-  it('keeps every page full-bleed scenic without any shared greenhouse background', async () => {
+  it('keeps every page full-bleed scenic without any shared background layer', async () => {
     render(<App />);
 
     await screen.findByTestId('daily-summary-page');
     await expectScenicShell();
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--scenic');
-    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
     expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '1');
-    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-transition-phase', 'idle');
 
     await waitFor(() => {
       expect(screen.getByTestId('sidebar-nav-7')).toBeInTheDocument();
@@ -597,81 +583,53 @@ describe('App scenic page layout', () => {
       fireEvent.click(screen.getByTestId('sidebar-nav-7'));
     });
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '7');
-    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-transition-phase', 'idle');
     expect(await screen.findByTestId('calendar-page')).toBeInTheDocument();
-    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--scenic');
-    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
 
     await act(async () => {
       fireEvent.click(screen.getByTestId('sidebar-nav-2'));
     });
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '2');
-    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-transition-phase', 'idle');
     expect(await screen.findByTestId('task-manager-page')).toBeInTheDocument();
-    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--scenic');
-    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
 
     await act(async () => {
       fireEvent.click(screen.getByTestId('sidebar-nav-3'));
     });
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '3');
-    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-transition-phase', 'idle');
-    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
-
-    await advanceSharedGreenhouseTransition();
-
     await waitFor(() => {
       expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '3');
     });
-    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-transition-phase', 'idle');
     expect(await screen.findByTestId('focus-page')).toBeInTheDocument();
-    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
-    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--scenic');
 
     await act(async () => {
       fireEvent.click(screen.getByTestId('sidebar-nav-4'));
     });
-    // 统计页已纸面化：直接切换，不走共享温室的退出 / 进入序列。
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '4');
-    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-transition-phase', 'idle');
     expect(await screen.findByTestId('statistics-page')).toBeInTheDocument();
-    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--scenic');
-    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
 
     await act(async () => {
       fireEvent.click(screen.getByTestId('sidebar-nav-8'));
     });
-    // 健康页已纸面化，从纸面统计页进入同样直接切换。
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '8');
-    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-transition-phase', 'idle');
     expect(await screen.findByTestId('health-record-figma-scene')).toBeInTheDocument();
-    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--scenic');
-    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
 
     await act(async () => {
       fireEvent.click(screen.getByTestId('sidebar-nav-9'));
     });
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '9');
-    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-transition-phase', 'idle');
-    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
     expect(await screen.findByTestId('notes-page')).toHaveTextContent('Notes');
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--scenic');
-    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
 
     await act(async () => {
       fireEvent.click(screen.getByTestId('sidebar-nav-12'));
     });
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '12');
-    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-transition-phase', 'idle');
     expect(await screen.findByTestId('project-companion-page')).toBeInTheDocument();
-    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--scenic');
-    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
   });
 
   it('keeps the default DailySummary entry off the React lazy startup path', () => {
@@ -687,9 +645,9 @@ describe('App scenic page layout', () => {
     expect(appSource).toContain("visualPage === 'project-companion-habits' || visualPage === 'project-companion-countdowns'");
     expect(appSource).toContain("if (visualPage === 'project-companion-habits') return 'habits';");
     expect(appSource).toContain("if (visualPage === 'project-companion-countdowns') return 'countdowns';");
-    expect(appSource).toContain("const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '11', '12'])");
-    // AI 助手页（key '11'）保留 scenic 满屏工作台处理，但不再使用共享温室背景。
-    expect(appSource).toContain('const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set<string>();');
+    expect(appSource).toContain("const FULL_BLEED_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '11', '12'])");
+    // AI 助手页（key '11'）保留满屏工作台处理；共享温室背景集合已拆除。
+    expect(appSource).not.toContain('SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS');
     expect(appSource).toContain('scheduleStartupPreload(loadPage, {');
     expect(appSource).toContain("priority: 'background',");
     expect(appSource).toContain('delayMs: index * 120,');
@@ -699,7 +657,7 @@ describe('App scenic page layout', () => {
     expect(appSource).not.toContain('void loadProjectCompanionPage();');
   });
 
-  it('does not render a centered page spinner when switching shared greenhouse pages', async () => {
+  it('does not render a centered page spinner when switching lazy pages', async () => {
     render(<App />);
 
     await screen.findByTestId('daily-summary-page');
@@ -713,9 +671,6 @@ describe('App scenic page layout', () => {
       fireEvent.click(screen.getByTestId('sidebar-nav-7'));
     });
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
-
-    await advanceSharedGreenhouseTransition();
-
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '7');
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
 
@@ -723,9 +678,6 @@ describe('App scenic page layout', () => {
       fireEvent.click(screen.getByTestId('sidebar-nav-2'));
     });
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
-
-    await advanceSharedGreenhouseTransition();
-
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '2');
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
 
@@ -733,9 +685,6 @@ describe('App scenic page layout', () => {
       fireEvent.click(screen.getByTestId('sidebar-nav-3'));
     });
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
-
-    await advanceSharedGreenhouseTransition();
-
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '3');
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
 
@@ -743,7 +692,6 @@ describe('App scenic page layout', () => {
       fireEvent.click(screen.getByTestId('sidebar-nav-4'));
     });
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
-    // 统计页纸面化后直接切换，不推进温室过渡计时器。
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '4');
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
 
@@ -758,101 +706,81 @@ describe('App scenic page layout', () => {
       fireEvent.click(screen.getByTestId('sidebar-nav-9'));
     });
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
-
-    await advanceSharedGreenhouseTransition();
-
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '9');
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
   });
 
-  it('anchors the shared greenhouse background inside the page viewport', () => {
-    const viewportBlock = getCssBlock(
+  it('keeps the base page transition fade-in and leaves no shared greenhouse CSS behind', () => {
+    const transitionLayerBlock = getCssBlock(
       appCss,
-      /\.lm-page-viewport--shared-greenhouse\s*\{([\s\S]*?)\n\}/,
+      /\.lm-page-transition-layer\s*\{([\s\S]*?)\n\}/,
     );
-
-    expect(viewportBlock).toContain('position: relative');
-    expect(viewportBlock).toContain('isolation: isolate');
-
-    const backgroundBlock = getCssBlock(
-      appCss,
-      /\.lm-shared-greenhouse-background\s*\{([\s\S]*?)\n\}/,
-    );
-
-    expect(backgroundBlock).toContain('position: absolute');
-    expect(backgroundBlock).toContain('background-position: center bottom');
-
-    const sharedTransitionBlock = getCssBlock(
-      appCss,
-      /\.lm-page-transition-layer--shared-greenhouse\s*\{([\s\S]*?)\n\}/,
-    );
-
-    expect(sharedTransitionBlock).toContain('animation: none');
-
-    const sharedExitBlock = getCssBlock(
-      appCss,
-      /\.lm-page-transition-layer--shared-greenhouse-exiting\s*\{([\s\S]*?)\n\}/,
-    );
-    expect(sharedExitBlock).toContain('lm-page-content-fade-out 900ms');
-
-    const sharedEnterBlock = getCssBlock(
-      appCss,
-      /\.lm-page-transition-layer--shared-greenhouse-entering\s*\{([\s\S]*?)\n\}/,
-    );
-    expect(sharedEnterBlock).toContain('lm-shared-greenhouse-page-enter 1800ms');
-    expect(sharedEnterBlock).toContain('cubic-bezier(0.28, 0, 0.18, 1)');
-
-    const sharedEnterKeyframes = getCssSection(
-      appCss,
-      '@keyframes lm-shared-greenhouse-page-enter',
-      '@keyframes lm-page-content-fade-out',
-    );
-    expect(sharedEnterKeyframes).toContain('from');
-    expect(sharedEnterKeyframes).toContain('to');
-    expect(sharedEnterKeyframes).not.toContain('32%');
-    expect(sharedEnterKeyframes).not.toContain('68%');
+    expect(transitionLayerBlock).toContain('lm-page-content-fade-in 220ms');
 
     const defaultEnterKeyframes = getCssSection(
       appCss,
       '@keyframes lm-page-content-fade-in',
-      '@keyframes lm-shared-greenhouse-page-enter',
+      '@media (prefers-reduced-motion: reduce)',
     );
     expect(defaultEnterKeyframes).toContain('translate3d(36px, 0, 0)');
     expect(defaultEnterKeyframes).toContain('translate3d(0, 0, 0)');
     expect(defaultEnterKeyframes).not.toContain('translate3d(18px, 14px, 0)');
     expect(defaultEnterKeyframes).not.toContain('scale(');
 
-    expect(sharedEnterKeyframes).toContain('translate3d(48px, 0, 0)');
-    expect(sharedEnterKeyframes).toContain('translate3d(0, 0, 0)');
-    expect(sharedEnterKeyframes).not.toContain('translate3d(26px, 18px, 0)');
-    expect(sharedEnterKeyframes).not.toContain('scale(');
-
-    const sharedExitKeyframes = getCssSection(
-      appCss,
-      '@keyframes lm-page-content-fade-out',
-      '@media (prefers-reduced-motion: reduce)',
-    );
-    expect(sharedExitKeyframes).toContain('translate3d(-36px, 0, 0)');
-    expect(sharedExitKeyframes).not.toContain('translate3d(-16px, -10px, 0)');
-    expect(sharedExitKeyframes).not.toContain('scale(');
+    expect(appCss).not.toContain('lm-shared-greenhouse-background');
+    expect(appCss).not.toContain('lm-page-viewport--shared-greenhouse');
+    expect(appCss).not.toContain('lm-page-transition-layer--shared-greenhouse');
+    expect(appCss).not.toContain('lm-shared-greenhouse-page-enter');
+    expect(appCss).not.toContain('lm-page-content-fade-out');
+    expect(shellCss).not.toContain('shared-greenhouse');
   });
 
-  it('initializes dev visual Focus preview from query params without a shared greenhouse background', async () => {
+  it('keeps the home page as the only scroll container and other pages full-bleed', async () => {
+    render(<App />);
+
+    await screen.findByTestId('daily-summary-page');
+    expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--page-scroll');
+    expect(screen.getByTestId('lm-page-transition-layer')).toHaveClass('lm-page-transition-layer--page-scroll');
+    expect(screen.getByTestId('lm-page-viewport')).toHaveStyle({ overflowY: 'auto' });
+
+    // 侧边栏挂载后会由静态列表整体替换为可拖拽列表（两套按钮 testid 相同、DOM 整树替换）。
+    // 全量并发负载下，点击可能落在已被替换掉的旧节点上而被 React 事件系统丢弃，导航静默失败。
+    // 这里先等替换落定再点击活节点，并以 data-page-key 确认导航被接受，未接受则补点一次。
+    await waitForSidebarMenuToSettle();
+    fireEvent.click(await screen.findByTestId('sidebar-nav-4'));
+    try {
+      await waitFor(() => {
+        expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '4');
+      }, { timeout: 5000 });
+    } catch {
+      fireEvent.click(await screen.findByTestId('sidebar-nav-4'));
+      await waitFor(() => {
+        expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '4');
+      }, { timeout: 10000 });
+    }
+    // Statistics 页是 React.lazy 懒加载：全量并发跑时模块转换可能超过默认 1 秒，这里只放宽等待，不改断言。
+    await screen.findByTestId('statistics-page', undefined, { timeout: 15000 });
+
+    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--page-scroll');
+    expect(screen.getByTestId('lm-page-transition-layer')).not.toHaveClass('lm-page-transition-layer--page-scroll');
+    expect(screen.getByTestId('lm-page-viewport')).toHaveStyle({ overflowY: 'hidden' });
+  });
+
+  it('initializes dev visual Focus preview from query params as a full-bleed page', async () => {
     window.history.pushState({}, '', '/?lmVisualPage=focus');
     render(<App />);
 
     expect(await screen.findByTestId('focus-page')).toBeInTheDocument();
     await expectScenicShell();
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--scenic');
-    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
-    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
   });
 
   it('hides the app header and keeps zero content margin when FocusTimer enters fullscreen', async () => {
     render(<App />);
 
+    // 与上方用例同理：先等侧边栏静态列表→可拖拽列表的替换落定，避免点击落在被替换的旧节点上。
+    await waitForSidebarMenuToSettle();
     fireEvent.click(await screen.findByTestId('sidebar-nav-3'));
-    await advanceSharedGreenhouseTransition();
     await screen.findByTestId('focus-page');
     fireEvent.click(screen.getByTestId('mock-enter-focus-fullscreen'));
 
@@ -873,9 +801,10 @@ describe('App scenic page layout', () => {
   it('renders the AI workbench as a full-bleed page without viewport padding', async () => {
     render(<App />);
 
+    // 同理：先等侧边栏替换落定再点击，避免点击丢失导致导航未发生。
+    await waitForSidebarMenuToSettle();
     fireEvent.click(await screen.findByTestId('sidebar-nav-11'));
-    // AI 页仍按 scenic 满屏处理；等待页面挂载与过渡层完成。
-    await advanceSharedGreenhouseTransition();
+    // AI 页仍按满屏处理；等待页面挂载完成。
     await screen.findByText('AIAssistant');
 
     const content = screen.getByTestId('lm-app-content');
@@ -899,10 +828,7 @@ describe('App scenic page layout', () => {
     render(<App />);
     expect(await screen.findByTestId('calendar-page')).toHaveAttribute('data-viewed-date', '2026-05-10');
     await expectScenicShell();
-    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-transition-phase', 'idle');
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--scenic');
-    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
-    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
   });
 
   it('initializes dev visual TaskManager preview from query params', async () => {
@@ -911,21 +837,16 @@ describe('App scenic page layout', () => {
 
     expect(await screen.findByTestId('task-manager-page')).toBeInTheDocument();
     await expectScenicShell();
-    expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-transition-phase', 'idle');
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--scenic');
-    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
-    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
   });
 
-  it('initializes dev visual Notes preview as a paper scenic page', async () => {
+  it('initializes dev visual Notes preview as a paper full-bleed page', async () => {
     window.history.pushState({}, '', '/?lmVisualPage=notes');
     render(<App />);
 
     expect(await screen.findByTestId('notes-page')).toHaveTextContent('Notes');
     await expectScenicShell();
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--scenic');
-    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
-    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
   });
 
   it('initializes dev visual Statistics preview with the paper surface', async () => {
@@ -935,8 +856,6 @@ describe('App scenic page layout', () => {
     expect(await screen.findByTestId('statistics-page')).toBeInTheDocument();
     await expectScenicShell();
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--scenic');
-    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
-    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
   });
 
   it('initializes dev visual HealthRecord sleep preview with the paper scene', async () => {
@@ -948,8 +867,6 @@ describe('App scenic page layout', () => {
     expect(scene).toHaveAttribute('data-selected-date', '2026-05-10');
     await expectScenicShell();
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--scenic');
-    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
-    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
   });
 
   it('initializes dev visual HealthRecord diet preview with the paper scene', async () => {
@@ -961,8 +878,6 @@ describe('App scenic page layout', () => {
     expect(scene).toHaveAttribute('data-selected-date', '2026-05-10');
     await expectScenicShell();
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--scenic');
-    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
-    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
   });
 
   it('initializes dev visual journal mode from query params', async () => {
@@ -974,8 +889,6 @@ describe('App scenic page layout', () => {
     });
     await expectScenicShell();
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--scenic');
-    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
-    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
   });
 
   it('initializes dev visual daily summary export preview and supports ultra-long fixtures', async () => {

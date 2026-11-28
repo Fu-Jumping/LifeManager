@@ -345,7 +345,7 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 
 - **markdown 分块增量解析**（`chatMarkdown.tsx` 重构）：解析循环拆为「同源分块 `splitChatMarkdownChunks` + 逐 chunk 解析」，分块转移规则与旧逐块消费完全一致（fence 整块含开/收栏、未闭合消费到末尾、bullet/ordered 连续行成块、标题单行、段落=连续非边界行、空行归属前块尾），保证 `chunks.join('\n')` === 归一化源文本且逐 chunk 解析与整段解析等价（黄金用例锁定）；chunk 级 LRU 缓存 300 条（delete+set），流式增量期间稳定前缀 chunk 全命中，每次 flush 只重解析尾部 chunk——超长回复从 O(n²) 全量重解析降为 O(尾部)；组合层 `cloneElement` 统一覆盖位置 key，缓存元素可跨位置复用；整段 100 条 LRU 保留，`resetChatMarkdownCacheForTests` 双清；导出 `splitChatMarkdownChunks` / `parseChatMarkdownChunkForTests` 供测试。
 - **代码块强化**（新 `ChatCodeBlock.tsx`）：语言徽标（无语言显示「代码」）+ 复制按钮（clipboard 优先、execCommand 兜底、1.6s「已复制」）+ highlight.js 语法高亮（动态 `import('highlight.js/lib/core')` + 12 语言注册、模块级 Promise 单例；`closed === false` 流式未闭合不高亮；加载/执行失败降级纯文本）；hljs 输出全部文本 token 经内部转义，仅代码块封闭域使用 `dangerouslySetInnerHTML`；长代码 max-height 420px 内部滚动。
-- **mermaid 图表**（新 `ChatMermaidBlock.tsx`）：```` ```mermaid ```` 围栏闭合后渲染；动态 `import('mermaid')` 模块级单例 `initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'base', themeVariables: 温室浅色系 })`；渲染失败降级为「图表渲染失败」+ 错误详情 + 源码 CodeBlock，不掀翻消息流；卸载代际守卫丢弃过期渲染；流式未闭合围栏显示为普通代码块（不渲染半成品图）。
+- **mermaid 图表**（新 `ChatMermaidBlock.tsx`）：```` ```mermaid ```` 围栏闭合后渲染；动态 `import('mermaid')` 模块级单例 `initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'base', themeVariables: 纸面色系（`PAPER_THEME_VARIABLES`，与 `--lm-paper-*` 观感一致；历史为温室浅色系，2026-11-27 温室拆除后改纸面） })`；渲染失败降级为「图表渲染失败」+ 错误详情 + 源码 CodeBlock，不掀翻消息流；卸载代际守卫丢弃过期渲染；流式未闭合围栏显示为普通代码块（不渲染半成品图）。
 - **样式**（新 `chatRichContent.css`）：`.aiwb-codeblock__*` / `.aiwb-mermaid__*` 命名空间 + hljs token 配色（作用域限定 `.aiwb-codeblock`），不改动 `index.css`。
 - **构建**（`vite.config.ts`）：新增 `vendor-mermaid` / `vendor-hljs` 分包；uuid / dayjs 显式钉入 `vendor-antd`——默认分块会把与业务共享的 uuid/dayjs 卷进 mermaid 动态大块，导致 App 主块被迫静态加载 gzip 1.4MB（踩坑与检查项见 `GUARDRAILS.md` 7.1）；交付验证 vendor-mermaid 零静态导入边、不进首屏 preload，仅 `import('./vendor-mermaid…')` 按需加载。
 
@@ -828,7 +828,7 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - UI prototype contract：第一版是验证交互的功能原型，采用 `Chat Stream + Collapsible Inspector + Composer`，流内只放摘要卡，完整候选编辑、动作 diff、依据、工具记录放 Inspector
 - headless UI contract：`useAIChatController` 或等价 controller 拥有状态，当前 `ChatShell / ChatMessageList / InspectorPanel / ComposerBar` 和未来 `ChatStream` 与 block renderer 都可被设计师替换
 - block renderer contract：`InlineSummaryCard / CandidateSummaryGroup / ActionDiffCard / EvidenceSummaryCard / ClarificationCard` 只消费结构化 block/proposal/evidence 数据，不反向定义业务合同
-- visual direction：继承 DailySummary 的浅色拟真“温室书房”方向，但玻璃、浅木、纸张、陶土和植物材质只能属于视觉层，不进入 orchestrator / risk / executor
+- visual direction：历史为继承 DailySummary 的浅色拟真“温室书房”方向；2026-11-27 温室拆除后为纸面工作台方向（暖白底、白卡、近黑文字、暖灰线），视觉层不得进入 orchestrator / risk / executor
 - auto-development contract：如果让 AI 直接从头到尾开发，必须先执行 implementation plan 的 `Task 0` 建立 `src/shared/ai/chatScenarioFixtures.ts`，再按 `Package Map / Package Gates / Stop Conditions / Final Manual QA Script / Auto-Developer Completion Checklist` 推进
 
 ### 当前解析录入加固计划

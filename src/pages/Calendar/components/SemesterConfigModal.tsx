@@ -77,7 +77,6 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
     <>
       <Form form={form} component={false} />
       <PaperModal
-        decorLevel="none"
         className="calendar-paper-modal"
         title="学期配置"
         open={visible}

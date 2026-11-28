@@ -1191,7 +1191,7 @@
 
 /* ---------------- Paper segmented control (page scoped) ---------------- */
 
-.health-record-figma-scene .health-paper-segmented.greenhouse-segmented-control {
+.health-record-figma-scene .health-paper-segmented.paper-segmented-control {
   padding: 3px;
   border: 1px solid var(--lm-paper-line) !important;
   border-radius: 8px !important;
@@ -1201,24 +1201,24 @@
   -webkit-backdrop-filter: none !important;
 }
 
-.health-record-figma-scene .health-paper-segmented .greenhouse-segmented-control__thumb {
+.health-record-figma-scene .health-paper-segmented .paper-segmented-control__thumb {
   border: 1px solid var(--lm-paper-line) !important;
   border-radius: 6px !important;
   background: var(--lm-paper-surface) !important;
   box-shadow: 0 1px 2px rgba(43, 37, 30, 0.08) !important;
 }
 
-.health-record-figma-scene .health-paper-segmented .greenhouse-segmented-control__button {
+.health-record-figma-scene .health-paper-segmented .paper-segmented-control__button {
   color: var(--lm-paper-text-secondary) !important;
   text-shadow: none !important;
 }
 
-.health-record-figma-scene .health-paper-segmented .greenhouse-segmented-control__button.is-active {
+.health-record-figma-scene .health-paper-segmented .paper-segmented-control__button.is-active {
   color: var(--lm-paper-text) !important;
   font-weight: 600;
 }
 
-.health-record-figma-scene .health-paper-segmented .greenhouse-segmented-control__button:not(.is-active):hover {
+.health-record-figma-scene .health-paper-segmented .paper-segmented-control__button:not(.is-active):hover {
   color: var(--lm-paper-text) !important;
 }
 

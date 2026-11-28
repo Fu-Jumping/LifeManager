@@ -123,8 +123,8 @@ describe('ProjectCompanion paper migration contract', () => {
       expect(source).not.toContain('GeneratedEmptyState');
       expect(source).not.toContain('GreenhouseSegmentedControl');
     }
-    expect(app).toContain('const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set<string>();');
-    expect(app).toContain("const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '11', '12'])");
+    expect(app).not.toContain('SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS');
+    expect(app).toContain("const FULL_BLEED_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '11', '12'])");
   });
 
   it('has no greenhouse material or generated texture left in the three scene stylesheets', () => {

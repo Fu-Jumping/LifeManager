@@ -4,9 +4,9 @@ import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CalendarPage from './index';
 import {
-  FIGMA_GREENHOUSE_DATE,
-  buildFigmaGreenhouseCalendarDb,
-} from '../../test/figmaGreenhouseFixtures';
+  VISUAL_FIXTURE_DATE,
+  buildVisualCalendarDb,
+} from '../../test/visualFixtures';
 
 vi.mock('./components/WeekView', () => ({
   default: () => <div data-testid="calendar-week-view" />,
@@ -24,7 +24,7 @@ vi.mock('./components/WeeklyReflectionLauncherModal', () => ({ default: () => nu
 describe('CalendarPage paper workbench', () => {
   beforeEach(() => {
     (window as any).electronAPI = {
-      dbRead: vi.fn(async () => buildFigmaGreenhouseCalendarDb()),
+      dbRead: vi.fn(async () => buildVisualCalendarDb()),
       dbUpdate: vi.fn(async (_key: string, value: unknown) => value),
     };
   });
@@ -32,7 +32,7 @@ describe('CalendarPage paper workbench', () => {
   it('renders a paper workbench with every calendar entry and no greenhouse assets', async () => {
     render(
       <AntdApp>
-        <CalendarPage restoreState={{ viewedDate: FIGMA_GREENHOUSE_DATE }} />
+        <CalendarPage restoreState={{ viewedDate: VISUAL_FIXTURE_DATE }} />
       </AntdApp>,
     );
 

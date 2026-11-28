@@ -109,7 +109,7 @@ describe('TaskDatePicker project input', () => {
     const dialog = await openConfigDialog();
 
     expect(screen.getByTestId('task-date-config-greenhouse-modal')).toBeInTheDocument();
-    expect(screen.getByTestId('task-date-config-greenhouse-modal').closest('.greenhouse-modal')).toHaveClass('paper-compat');
+    expect(screen.getByTestId('task-date-config-greenhouse-modal').closest('.ant-modal')).toHaveClass('paper-modal');
     expect(within(dialog).getByText('日期与项目设置')).toBeInTheDocument();
     expect(within(dialog).getByRole('radio', { name: '单日' })).toBeInTheDocument();
     expect(within(dialog).getByRole('radio', { name: '范围' })).toBeInTheDocument();
@@ -118,7 +118,7 @@ describe('TaskDatePicker project input', () => {
 
     const modeSwitch = screen.getByTestId('task-date-config-mode-switch');
     expect(modeSwitch).toHaveClass('ant-segmented');
-    expect(modeSwitch).not.toHaveClass('greenhouse-segmented-control');
+    expect(modeSwitch).not.toHaveClass('paper-segmented-control');
     expect(modeSwitch).toHaveAttribute('aria-label', '日期类型');
   });
 

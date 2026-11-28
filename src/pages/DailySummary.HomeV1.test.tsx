@@ -56,34 +56,6 @@ vi.mock('../components/MarkdownEditor', () => ({
   ),
 }));
 
-vi.mock('../components/greenhouse-modal', () => ({
-  GreenhouseModal: ({
-    open,
-    children,
-    footer,
-    onClose,
-    dataTestId,
-    title,
-  }: {
-    open?: boolean;
-    children?: React.ReactNode;
-    footer?: React.ReactNode;
-    onClose?: () => void;
-    dataTestId?: string;
-    title?: React.ReactNode;
-  }) => (
-    open ? (
-      <div data-testid={dataTestId || 'mock-greenhouse-modal'}>
-        <div>{title}</div>
-        <button type="button" aria-label="关闭弹窗" onClick={onClose}>关闭</button>
-        {children}
-        <div>{footer}</div>
-      </div>
-    ) : null
-  ),
-  greenhouseModalFloatingPanelClassNames: { tooltip: '' },
-}));
-
 vi.mock('../components/DailySummaryExport', () => ({
   default: () => <div data-testid="daily-summary-export" />,
 }));
@@ -101,7 +73,16 @@ const renderHome = () => render(
   </AntdApp>,
 );
 
-const getEditor = async () => screen.findByRole('textbox', { name: '今日记录编辑器' });
+// 「今日记录编辑器」在所有稳定状态下恰好可访问 1 个（卡片内或弹层内二选一）。
+// 弹层关闭动画期间卡片编辑器与弹层编辑器会短暂同时可访问，并发负载下动画计时
+// 可能超过默认 1 秒，导致 findByRole 报「找到多个」或「找不到」。这里等到恰好
+// 1 个再取，同时覆盖编辑器尚在准备（0 个）的瞬态；断言语义不变。
+const getEditor = async () => {
+  await waitFor(() => {
+    expect(screen.getAllByRole('textbox', { name: '今日记录编辑器' }).length).toBe(1);
+  }, { timeout: 5000 });
+  return screen.getByRole('textbox', { name: '今日记录编辑器' });
+};
 
 const openDatePicker = async () => {
   fireEvent.click(screen.getByTestId('home-summary-date-button'));

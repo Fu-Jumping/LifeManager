@@ -9,7 +9,7 @@ import './BlockEditor.css';
 
 import { DownOutlined, UpOutlined } from '@ant-design/icons';
 import { Button, Tooltip } from 'antd';
-import { greenhouseModalFloatingPanelClassNames } from '../greenhouse-modal';
+import { paperFloatingPanelClassNames } from '../paper';
 
 interface BlockEditorProps {
   value: string;
@@ -21,7 +21,7 @@ interface BlockEditorProps {
   placeholder?: string;
 }
 
-const toolbarTooltipClassNames = { root: greenhouseModalFloatingPanelClassNames.tooltip };
+const toolbarTooltipClassNames = { root: paperFloatingPanelClassNames.tooltip };
 
 const getSafeCommandState = (command: string) => {
   const doc = document as Document & {

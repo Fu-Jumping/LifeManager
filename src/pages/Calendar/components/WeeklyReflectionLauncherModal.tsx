@@ -232,7 +232,6 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
 
     return (
         <PaperModal
-            decorLevel="none"
             className="calendar-paper-modal"
             title="周复盘"
             subtitle={`${reflectionWindow.weekStart} 至 ${reflectionWindow.weekEnd} · 最近 7 天`}
@@ -381,7 +380,6 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
             </div>
 
             <PaperModal
-                decorLevel="none"
                 className="calendar-paper-modal"
                 title="确认本份复盘的行动"
                 open={actionModalOpen}

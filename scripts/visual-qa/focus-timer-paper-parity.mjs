@@ -277,7 +277,7 @@ try {
       && manual.modal.backdropFilter === 'none'
       && (manual.modal.borderRadius === '16px' || manual.modal.borderRadius === '12px'), manual.modal);
     const saveButtonCount = await fixture.page.locator(
-      '[data-testid="supplementary-focus-greenhouse-modal"] .greenhouse-modal__footer button',
+      '[data-testid="supplementary-focus-greenhouse-modal"] .paper-modal__footer button',
     ).count();
     recordCheck(`补录弹窗 ${size}: 固定底部按钮保留`, saveButtonCount > 0, saveButtonCount);
     await fixture.page.keyboard.press('Escape');

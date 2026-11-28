@@ -235,13 +235,13 @@ const inspectPage = (page) => page.evaluate(() => {
   const scrollSelector = (element) => {
     const testId = element.getAttribute('data-testid');
     if (testId && (allowedScrollTestIds.has(testId) || testId.startsWith('task-manager-kanban-column-scroll-'))) return `[data-testid="${testId}"]`;
-    if (element.matches('.greenhouse-modal__body.transient-scrollbars')) return '.greenhouse-modal__body.transient-scrollbars';
+    if (element.matches('.paper-modal__body.transient-scrollbars')) return '.paper-modal__body.transient-scrollbars';
     return `${element.tagName.toLowerCase()}.${String(element.className).split(/\s+/).filter(Boolean).join('.')}`;
   };
   const isAllowedScroller = (element) => {
     const testId = element.getAttribute('data-testid');
     return Boolean(testId && (allowedScrollTestIds.has(testId) || testId.startsWith('task-manager-kanban-column-scroll-')))
-      || element.matches('.greenhouse-modal__body.transient-scrollbars');
+      || element.matches('.paper-modal__body.transient-scrollbars');
   };
   const scrollers = [...document.querySelectorAll('body *')].filter((element) => {
     const computed = getComputedStyle(element);
@@ -301,7 +301,7 @@ const inspectPage = (page) => page.evaluate(() => {
     && !(element.matches('.ant-picker-calendar-date-content, .markdown-editor-container, .block-editor-content')
       && element.scrollHeight <= element.clientHeight + 1
       && element.scrollWidth <= element.clientWidth + 1)
-    && (scene?.contains(element) || element.closest('.greenhouse-modal__shell, .task-manager-paper-popover'))).map((element) => ({
+    && (scene?.contains(element) || element.closest('.paper-modal__shell, .task-manager-paper-popover'))).map((element) => ({
       selector: scrollSelector(element),
       clientWidth: element.clientWidth,
       clientHeight: element.clientHeight,
@@ -461,7 +461,7 @@ const inspectPage = (page) => page.evaluate(() => {
       resizeHandle: geometry('[data-testid="task-gantt-label-resize-handle"]'),
     },
     overlays: {
-      modal: style('.greenhouse-modal__shell'),
+      modal: style('.paper-modal__shell'),
       popover: style('.ant-popover-container'),
       tooltip: style('.ant-tooltip-container'),
       popconfirm: style('.ant-popconfirm .ant-popover-container'),
@@ -1393,13 +1393,13 @@ try {
         if (overlayCase.key === 'create' || overlayCase.key === 'edit') {
           await fixture.page.setViewportSize({ width: 1220, height: 480 });
           await fixture.page.waitForFunction(() => {
-            const body = document.querySelector('.greenhouse-modal__body');
+            const body = document.querySelector('.paper-modal__body');
             return Boolean(body && body.scrollHeight > body.clientHeight);
           }, null, { timeout: 5_000 });
         }
         const modalEvidence = await surface.evaluate((element) => {
-          const body = element.querySelector('.greenhouse-modal__body');
-          const footer = element.querySelector('.greenhouse-modal__footer');
+          const body = element.querySelector('.paper-modal__body');
+          const footer = element.querySelector('.paper-modal__footer');
           if (!body) return null;
           const shellRect = element.getBoundingClientRect();
           const bodyRect = body.getBoundingClientRect();

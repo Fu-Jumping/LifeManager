@@ -154,7 +154,6 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
 
   return (
     <PaperModal
-      decorLevel="none"
       className="calendar-paper-modal"
       open={visible}
       onClose={() => {

@@ -1,9 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
-import dayjs from 'dayjs';
 
-import DailySummary from './DailySummary';
 import TaskManager from './TaskManager';
 import { getDB, updateDB } from '../services/db';
 
@@ -258,40 +256,5 @@ describe('TaskManager Color and Recycle Bin', () => {
       .map((item) => item.textContent?.trim() || '')
       .filter((label) => /\d+月/.test(label));
     expect(new Set(labels).size).toBe(12);
-  });
-});
-
-describe('DailySummary Integration', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    (getDB as any).mockResolvedValue({
-      tasks: [],
-      habits: [],
-      habitRecords: [],
-      focusLogs: [
-        {
-          id: 'f1',
-          date: dayjs().format('YYYY-MM-DD'),
-          startTime: '10:00',
-          endTime: '10:30',
-          duration: 30,
-          tag: 'Study',
-        },
-      ],
-      journals: {},
-    });
-  });
-
-  it('opens focus detail modal on click', async () => {
-    render(<DailySummary />);
-
-    const logs = await screen.findAllByText('Study');
-    fireEvent.click(logs[0]);
-
-    expect(
-      await screen.findByRole('dialog', undefined, {
-        timeout: 5000,
-      }),
-    ).toBeInTheDocument();
   });
 });

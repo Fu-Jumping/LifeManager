@@ -42,6 +42,10 @@ try {
   const pages = contexts.flatMap((context) => context.pages());
   const page = pages.find((candidate) => candidate.url().startsWith(appUrl)) ?? pages[0];
   if (!page) throw new Error('No Electron renderer page found');
+  // 与其余纸面验收一致的种子：避免重新导航时开机启动画面拦截点击（见 GUARDRAILS CDP 链路）。
+  for (const context of contexts) {
+    await context.addInitScript(() => { sessionStorage.setItem('splashShown', 'true'); });
+  }
 
   page.on('console', (message) => {
     if (message.type() === 'error') report.consoleErrors.push(message.text());
@@ -139,10 +143,11 @@ try {
     && inspection.pageScrollHeight <= inspection.pageClientHeight + 1
     && !inspection.horizontalOverflow, inspection);
   check('八入口与七天表头完整', inspection.toolbarButtons === 8 && inspection.weekdays === 7, inspection);
+  // 温室拆除后过渡相位机已移除；「无温室过渡」当前合同是 data-transition-phase 属性缺席。
   check('保留 scenic、移除共享温室并立即结束过渡', inspection.scenic
     && inspection.sharedGreenhouse === 0
     && inspection.transitionPageKey === '7'
-    && inspection.transitionPhase === 'idle', inspection);
+    && inspection.transitionPhase == null, inspection);
   check('无日历贴图与旧 Figma 类', inspection.imageCount === 0 && inspection.oldClassCount === 0, inspection);
   check('无页面、控制台、失败请求或温室素材请求', report.pageErrors.length === 0
     && report.consoleErrors.length === 0

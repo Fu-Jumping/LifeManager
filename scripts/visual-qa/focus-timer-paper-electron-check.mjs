@@ -26,7 +26,8 @@ try {
   browser = await chromium.connectOverCDP(`http://127.0.0.1:${cdpPort}`);
   const contexts = browser.contexts();
   const page = contexts.flatMap((context) => context.pages())
-    .find((candidate) => !candidate.url().includes('focusFloating=1'));
+    .find((candidate) => !candidate.url().includes('focusFloating=1')
+      && !candidate.url().startsWith('devtools://'));
   if (!page) throw new Error('No main Electron window found over CDP');
   page.on('console', (message) => {
     if (message.type() === 'error') report.consoleErrors.push(message.text());

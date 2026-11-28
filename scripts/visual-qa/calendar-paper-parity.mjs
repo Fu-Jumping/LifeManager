@@ -105,12 +105,12 @@ const createFixturePage = async (viewport, { progressTask = false, interaction =
     window.electronAPI = {
       dbRead: async () => {
         if (!Object.prototype.hasOwnProperty.call(state, 'tasks')) {
-          const fixtures = await import('/src/test/figmaGreenhouseFixtures.ts');
+          const fixtures = await import('/src/test/visualFixtures.ts');
           const fixture = window.location.search.includes('lmVisualCalendarProgress=1')
-            ? fixtures.buildFigmaGreenhouseCalendarPaperQaDb()
+            ? fixtures.buildVisualCalendarPaperQaDb()
             : window.location.search.includes('lmVisualCalendarInteraction=1')
-              ? fixtures.buildFigmaGreenhouseCalendarInteractionQaDb()
-              : fixtures.buildFigmaGreenhouseCalendarDb();
+              ? fixtures.buildVisualCalendarInteractionQaDb()
+              : fixtures.buildVisualCalendarDb();
           Object.assign(state, structuredClone(fixture));
           state.settings = {
             ...state.settings,
@@ -284,8 +284,10 @@ const assertCalendar = (inspection, viewport) => {
       sharedBackgroundCount: inspection.sharedBackgroundCount, imageCount: inspection.imageCount,
       figmaClassCount: inspection.figmaClassCount, visibleDecorations: inspection.visibleDecorations,
     });
+  // 温室拆除后页面过渡相位机已整体移除（App.tsx 不再渲染 data-transition-phase），
+  // 「无温室过渡」的当前合同是相位属性缺席（null），而非旧的 idle 状态。
   recordCheck(`${scope}: 保留 scenic 并无温室过渡`, inspection.scenicViewport && inspection.transition.pageKey === '7'
-    && inspection.transition.phase === 'idle', { scenicViewport: inspection.scenicViewport, transition: inspection.transition });
+    && inspection.transition.phase == null, { scenicViewport: inspection.scenicViewport, transition: inspection.transition });
   recordCheck(`${scope}: 中性纸面 token`, tokens.background === '#FBF9F6' && tokens.surface === '#FFFFFF'
     && tokens.text === '#1B1C1A' && tokens.line === 'rgba(27, 28, 26, 0.10)', tokens);
 };
@@ -307,15 +309,15 @@ const capture = async (fixture, filename, title, options = {}) => {
     entry.inspection = await inspectCalendar(page);
     if (options.modalSelector) {
       const modalInspection = await page.locator(options.modalSelector).evaluate((modal) => {
-        const shell = modal.matches('.greenhouse-modal__shell, .ant-modal-container, .ant-modal-content')
+        const shell = modal.matches('.paper-modal__shell, .ant-modal-container, .ant-modal-content')
           ? modal
-          : modal.querySelector('.greenhouse-modal__shell, .ant-modal-container, .ant-modal-content') ?? modal.closest('.greenhouse-modal__shell, .ant-modal-container, .ant-modal-content');
-        const body = modal.matches('.greenhouse-modal__body, .ant-modal-body')
+          : modal.querySelector('.paper-modal__shell, .ant-modal-container, .ant-modal-content') ?? modal.closest('.paper-modal__shell, .ant-modal-container, .ant-modal-content');
+        const body = modal.matches('.paper-modal__body, .ant-modal-body')
           ? modal
-          : modal.querySelector('.greenhouse-modal__body, .ant-modal-body');
-        const footer = modal.matches('.greenhouse-modal__footer, .ant-modal-footer')
+          : modal.querySelector('.paper-modal__body, .ant-modal-body');
+        const footer = modal.matches('.paper-modal__footer, .ant-modal-footer')
           ? modal
-          : modal.querySelector('.greenhouse-modal__footer, .ant-modal-footer');
+          : modal.querySelector('.paper-modal__footer, .ant-modal-footer');
         const style = shell ? getComputedStyle(shell) : null;
         const bodyStyle = body ? getComputedStyle(body) : null;
         const shellRect = shell?.getBoundingClientRect();
@@ -349,9 +351,9 @@ const capture = async (fixture, filename, title, options = {}) => {
       });
       entry.modal = modalInspection;
       entry.modalScroll = await page.locator(options.modalSelector).evaluate((modal) => {
-        const footer = modal.matches('.greenhouse-modal__footer, .ant-modal-footer')
+        const footer = modal.matches('.paper-modal__footer, .ant-modal-footer')
           ? modal
-          : modal.querySelector('.greenhouse-modal__footer, .ant-modal-footer');
+          : modal.querySelector('.paper-modal__footer, .ant-modal-footer');
         const footerBefore = footer?.getBoundingClientRect().top ?? null;
         const samples = [...modal.querySelectorAll('*')].filter((element) => {
           const css = getComputedStyle(element);
@@ -380,7 +382,7 @@ const capture = async (fixture, filename, title, options = {}) => {
         && modalInspection.shellBottom <= page.viewportSize().height + 1, modalInspection);
       recordCheck(`${title}: 弹窗滚动白名单`, entry.modalScroll.samples.every((sample) => (
         sample.className.includes('ant-modal-body')
-        || sample.className.includes('greenhouse-modal__body')
+        || sample.className.includes('paper-modal__body')
         || sample.className.includes('calendar-paper-review')
         || sample.className.includes('weekly-review')
         || sample.className.includes('markdown')
@@ -688,7 +690,7 @@ try {
         const actionModal = page.getByTestId('weekly-reflection-launcher-action-modal');
         await actionModal.getByTestId('weekly-reflection-launcher-reject-action').waitFor({ state: 'visible' });
         await actionModal.getByTestId('weekly-reflection-launcher-confirm-action').waitFor({ state: 'visible' });
-        const footerButtons = await actionModal.locator('.greenhouse-modal__footer button').count();
+        const footerButtons = await actionModal.locator('.paper-modal__footer button').count();
         recordCheck('周复盘二级行动: 危险与确认按钮位于固定底部', footerButtons >= 2, footerButtons);
       },
     },
@@ -753,8 +755,8 @@ try {
   if (browser) await browser.close();
   const metadata = {
     schemaVersion: 1, generatedAt: new Date().toISOString(), baseUrl,
-    fixture: 'src/test/figmaGreenhouseFixtures.ts#buildFigmaGreenhouseCalendarDb',
-    progressDetailFixture: 'src/test/figmaGreenhouseFixtures.ts#buildFigmaGreenhouseCalendarPaperQaDb',
+    fixture: 'src/test/visualFixtures.ts#buildVisualCalendarDb',
+    progressDetailFixture: 'src/test/visualFixtures.ts#buildVisualCalendarPaperQaDb',
     fixtureTime: '2026-05-10T09:00:00+08:00', viewports, themes,
     expectedScreenshotCount,
     capturedScreenshotCount: captures.filter((entry) => entry.status === 'captured').length,

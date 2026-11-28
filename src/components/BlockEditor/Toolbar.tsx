@@ -9,7 +9,7 @@ import {
 } from '@ant-design/icons';
 import { Button, Tooltip } from 'antd';
 import type { BlockType } from '../../utils/markdownUtils';
-import { greenhouseModalFloatingPanelClassNames } from '../greenhouse-modal';
+import { paperFloatingPanelClassNames } from '../paper';
 
 interface ToolbarProps {
   onToggleType: (type: BlockType) => void;
@@ -19,7 +19,7 @@ interface ToolbarProps {
   activeFormats?: string[];
 }
 
-const toolbarTooltipClassNames = { root: greenhouseModalFloatingPanelClassNames.tooltip };
+const toolbarTooltipClassNames = { root: paperFloatingPanelClassNames.tooltip };
 
 const Toolbar: React.FC<ToolbarProps> = ({ onToggleType, onToggleBold, onAddImage, currentType, activeFormats = [] }) => {
   const isBold = activeFormats.includes('bold');

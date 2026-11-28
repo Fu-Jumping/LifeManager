@@ -1,14 +1,14 @@
 import React from 'react';
 import { Form, Select, Alert, Divider } from 'antd';
 import dayjs from 'dayjs';
-import { greenhouseModalFloatingPanelClassNames } from '../greenhouse-modal';
+import { paperFloatingPanelClassNames } from '../paper';
 
 const { Option } = Select;
 
 const ScheduleSettings: React.FC = () => {
     // Generate preview for date format
     const now = dayjs();
-    const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+    const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
     
     return (
         <div style={{ padding: '0 16px', flex: 1, minHeight: 0, overflowY: 'auto' }}>

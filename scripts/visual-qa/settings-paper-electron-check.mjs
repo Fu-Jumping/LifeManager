@@ -102,9 +102,9 @@ try {
     const scroll = document.querySelector('[data-testid="user-options-continuous-scroll"]');
     return {
       shell: describe('[data-testid="user-options-greenhouse-shell"]'),
-      body: describe('.greenhouse-modal__body.settings-paper'),
+      body: describe('.paper-modal__body.settings-paper'),
       card: describe('.user-options-greenhouse__section-card'),
-      footer: describe('.greenhouse-modal__footer'),
+      footer: describe('.paper-modal__footer'),
       visibleDecorations,
       scrollHeight: scroll?.scrollHeight ?? 0,
       clientHeight: scroll?.clientHeight ?? 0,

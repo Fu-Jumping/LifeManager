@@ -145,7 +145,7 @@ try {
       const opened = await modal.waitFor({ state: 'visible', timeout: 12_000 }).then(() => true).catch(() => false);
       if (opened) {
         await shot('ai-paper-states-1920x1080-reflection-consent');
-        const modalStyle = await paperStyle('.greenhouse-modal__shell');
+        const modalStyle = await paperStyle('.paper-modal__shell');
         check('周复盘同意弹窗纸面材质', modalStyle && modalStyle.background === 'rgb(255, 255, 255)' && (modalStyle.backdrop == null || modalStyle.backdrop === 'none'), modalStyle);
       } else {
         report.notes.push('周复盘同意弹窗未在隔离种子下出现，未截图。');

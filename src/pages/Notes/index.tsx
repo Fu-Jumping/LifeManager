@@ -22,11 +22,7 @@ import { getNotesAPI } from '../../services/notes';
 import CustomLoading from '../../components/CustomLoading';
 import FileTree from './components/FileSidebar/FileTree';
 import NotesTopBar from './components/TopBar/NotesTopBar';
-import {
-  GreenhouseModal,
-  greenhouseModalCompatClassNames,
-  greenhouseModalFloatingPanelClassNames,
-} from '../../components/greenhouse-modal';
+import { PaperModal, paperFloatingPanelClassNames, paperModalCompatClassNames } from '../../components/paper';
 import { useFileSystem } from './hooks/useFileSystem';
 import {
   getBasename,
@@ -409,8 +405,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       okText: '删除',
       okType: 'danger',
       cancelText: '取消',
-      rootClassName: greenhouseModalCompatClassNames.root,
-      className: greenhouseModalCompatClassNames.confirm,
+      rootClassName: paperModalCompatClassNames.root,
+      className: paperModalCompatClassNames.confirm,
       onOk: () => deleteNode(path),
     });
   };
@@ -838,7 +834,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                   <Dropdown
                     menu={sidebarContextMenu}
                     trigger={['contextMenu']}
-                    classNames={{ root: greenhouseModalFloatingPanelClassNames.dropdown }}
+                    classNames={{ root: paperFloatingPanelClassNames.dropdown }}
                   >
                     <div className="notes-tree">
                       {isLoading && fileTree.length === 0 ? (
@@ -990,7 +986,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           )
         : null}
 
-      <GreenhouseModal
+      <PaperModal
         title="重命名"
         open={isRenameModalOpen}
         onClose={() => setIsRenameModalOpen(false)}
@@ -1021,9 +1017,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           </Form.Item>
           </section>
         </Form>
-      </GreenhouseModal>
+      </PaperModal>
 
-      <GreenhouseModal
+      <PaperModal
         title={createType === 'file' ? '新建笔记' : '新建文件夹'}
         open={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
@@ -1057,7 +1053,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           </Form.Item>
           </section>
         </Form>
-      </GreenhouseModal>
+      </PaperModal>
     </div>
   );
 };

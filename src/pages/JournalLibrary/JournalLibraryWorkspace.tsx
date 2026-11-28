@@ -4,7 +4,7 @@ import type { MenuProps } from 'antd';
 import { FileSearch, FileText, FolderOpen, LoaderCircle } from 'lucide-react';
 import type { FileNode, NoteSearchResult } from '../../global';
 import CustomLoading from '../../components/CustomLoading';
-import { GreenhouseModal } from '../../components/greenhouse-modal';
+import { PaperModal } from '../../components/paper';
 import FileTree from '../Notes/components/FileSidebar/FileTree';
 import NotesTopBar from '../Notes/components/TopBar/NotesTopBar';
 import { getBasename, getPathSeparator, isDescendantPath, isSamePath } from '../Notes/utils/path';
@@ -436,7 +436,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         </div>
       </div>
 
-      <GreenhouseModal
+      <PaperModal
         title="今天还没有日记"
         open={isMissingTodayModalOpen}
         onClose={() => setIsMissingTodayModalOpen(false)}
@@ -465,7 +465,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         <div className="greenhouse-modal-section-card">
           你可以直接创建今日日记，或者先跳到每日总结补写记录。
         </div>
-      </GreenhouseModal>
+      </PaperModal>
     </div>
   );
 };

@@ -102,30 +102,30 @@ const getVisualFixtureDb = async (): Promise<DBData | null> => {
   }
 
   if (visualPage === 'calendar' && params.get('lmVisualCalendarInteraction') === '1') {
-    const calendarQaFixtures = await import('../test/figmaGreenhouseFixtures');
-    return calendarQaFixtures.buildFigmaGreenhouseCalendarInteractionQaDb();
+    const calendarQaFixtures = await import('../test/visualFixtures');
+    return calendarQaFixtures.buildVisualCalendarInteractionQaDb();
   }
 
   if (visualPage === 'calendar' && params.get('lmVisualCalendarProgress') === '1') {
-    const calendarQaFixtures = await import('../test/figmaGreenhouseFixtures');
-    return calendarQaFixtures.buildFigmaGreenhouseCalendarPaperQaDb();
+    const calendarQaFixtures = await import('../test/visualFixtures');
+    return calendarQaFixtures.buildVisualCalendarPaperQaDb();
   }
 
-  const fixtures = await import('../test/figmaGreenhouseFixtures');
+  const fixtures = await import('../test/visualFixtures');
   let data: DBData;
 
   if (visualPage === 'health-sleep' || visualPage === 'health-diet') {
-    data = fixtures.buildFigmaGreenhouseHealthDb();
+    data = fixtures.buildVisualHealthDb();
   } else if (visualPage === 'task-manager') {
-    data = fixtures.buildFigmaGreenhouseTaskManagerDb();
+    data = fixtures.buildVisualTaskManagerDb();
   } else if (
     visualPage === 'project-companion-progress'
     || visualPage === 'project-companion-habits'
     || visualPage === 'project-companion-countdowns'
   ) {
-    data = fixtures.buildFigmaGreenhouseProjectCompanionDb();
+    data = fixtures.buildVisualProjectCompanionDb();
   } else {
-    data = fixtures.buildFigmaGreenhouseCalendarDb();
+    data = fixtures.buildVisualCalendarDb();
   }
 
   if (visualPage === 'task-manager' && params.get('lmVisualRecycleEmpty') === '1') {

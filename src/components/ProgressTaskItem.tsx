@@ -11,8 +11,8 @@ import {
   getProjectStatus,
 } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
-import GreenhouseSegmentedControl from './GreenhouseSegmentedControl';
-import { greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
+import PaperSegmentedControl from './PaperSegmentedControl';
+import { paperFloatingPanelClassNames } from './paper';
 import { PaperPopover } from './paper/Paper';
 import './ProgressTaskItem.css';
 
@@ -162,7 +162,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
               {TEXT.start}
             </Button>
             <InlinePopover
-              classNames={appearance === 'paper' ? undefined : { root: greenhouseModalFloatingPanelClassNames.tooltip }}
+              classNames={appearance === 'paper' ? undefined : { root: paperFloatingPanelClassNames.tooltip }}
               content={
                 <div className={`${editorClassName} ${editorClassName}--time`}>
                   {appearance === 'paper' ? (
@@ -176,7 +176,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                       />
                     </div>
                   ) : (
-                    <GreenhouseSegmentedControl
+                    <PaperSegmentedControl
                       options={modeOptions}
                       value={editMode}
                       onChange={setEditMode}
@@ -217,7 +217,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
           <Space.Compact className="progress-task-item__count-actions" size="small">
             <Button aria-label={`减少${task.title}进度`} icon={<MinusOutlined />} onClick={() => void handleUpdateProgress({ mode: 'delta', value: -1 })} disabled={currentBase <= 0} />
             <InlinePopover
-              classNames={appearance === 'paper' ? undefined : { root: greenhouseModalFloatingPanelClassNames.tooltip }}
+              classNames={appearance === 'paper' ? undefined : { root: paperFloatingPanelClassNames.tooltip }}
               content={
                 <div className={`${editorClassName} ${editorClassName}--count`}>
                   <div className={`${editorClassName}__row`}>

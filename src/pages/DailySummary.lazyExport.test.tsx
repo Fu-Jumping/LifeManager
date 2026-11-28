@@ -104,6 +104,6 @@ describe('DailySummary lazy export loading', () => {
       </AntdApp>,
     );
 
-    expect(await screen.findByTestId('daily-summary-export-button')).toBeInTheDocument();
+    expect(await screen.findByTestId('home-journal-more')).toBeInTheDocument();
   });
 });

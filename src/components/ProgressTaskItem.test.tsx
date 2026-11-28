@@ -52,7 +52,7 @@ describe('ProgressTaskItem', () => {
     await waitFor(() => {
       expect(screen.getByRole('tab', { name: '修改累计' })).toBeInTheDocument();
     });
-    expect(document.querySelector('.greenhouse-modal-floating-panel')).toBeInTheDocument();
+    expect(document.querySelector('.paper-floating-panel')).toBeInTheDocument();
     expect(document.querySelector('.progress-task-inline-editor-greenhouse')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '修改累计' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '添加增量' })).toBeInTheDocument();
@@ -80,8 +80,8 @@ describe('ProgressTaskItem', () => {
     await waitFor(() => {
       expect(document.querySelector('.paper-floating')).toBeInTheDocument();
       expect(document.querySelector('.progress-task-inline-editor-paper')).toBeInTheDocument();
-      expect(document.querySelector('.greenhouse-modal-floating-panel')).not.toBeInTheDocument();
-      expect(document.querySelector('.greenhouse-segmented-control')).not.toBeInTheDocument();
+      expect(document.querySelector('.paper-floating-panel')).not.toBeInTheDocument();
+      expect(document.querySelector('.paper-segmented-control')).not.toBeInTheDocument();
     });
     expect(screen.getByRole('radio', { name: '修改累计' })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: '添加增量' })).toBeInTheDocument();
@@ -107,7 +107,7 @@ describe('ProgressTaskItem', () => {
     fireEvent.click(screen.getByLabelText('edit'));
 
     await waitFor(() => {
-      expect(document.querySelector('.greenhouse-modal-floating-panel')).toBeInTheDocument();
+      expect(document.querySelector('.paper-floating-panel')).toBeInTheDocument();
     });
     expect(document.querySelector('.progress-task-inline-editor-greenhouse')).toBeInTheDocument();
   });

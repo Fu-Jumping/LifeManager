@@ -352,7 +352,7 @@ try {
   check('进入任务管理: 纸面材质与短过渡', shell.sceneBackground === 'rgb(251, 249, 246)'
     && shell.sceneMaterial === 'paper'
     && shell.transitionPageKey === '2'
-    && shell.transitionPhase === 'idle', shell);
+    && shell.transitionPhase == null, shell);
   check('进入任务管理: 无温室素材引用', shell.taskGreenhouseImages.length === 0
     && report.forbiddenRequests.length === 0, { images: shell.taskGreenhouseImages, requests: report.forbiddenRequests });
 
@@ -433,7 +433,7 @@ try {
   await page.getByTestId('calendar-paper-scene').waitFor({ state: 'visible', timeout: 60_000 });
   await page.waitForFunction(() => (
     document.querySelector('[data-testid="lm-page-viewport"]')?.classList.contains('lm-page-viewport--scenic')
-    && document.querySelector('[data-testid="lm-page-transition-layer"]')?.getAttribute('data-transition-phase') === 'idle'
+    && document.querySelector('[data-testid="lm-page-transition-layer"]')?.getAttribute('data-transition-phase') == null
   ), undefined, { timeout: 60_000 });
   const paperScenicInheritance = await page.evaluate(() => {
     const viewport = document.querySelector('[data-testid="lm-page-viewport"]');
@@ -449,11 +449,12 @@ try {
     };
   });
   step('五视图验收前: 日历页为纸面满屏且无共享温室背景', paperScenicInheritance);
+  // 温室拆除后过渡相位机已移除；「无温室过渡」当前合同是 data-transition-phase 属性缺席。
   check('五视图验收前: 所有页面均无共享温室背景回归', !paperScenicInheritance.hasSharedGreenhouseClass
     && paperScenicInheritance.hasScenicClass
     && paperScenicInheritance.sharedBackgroundCount === 0
     && paperScenicInheritance.transitionPageKey === '7'
-    && paperScenicInheritance.transitionPhase === 'idle', paperScenicInheritance);
+    && paperScenicInheritance.transitionPhase == null, paperScenicInheritance);
   if (paperScenicInheritance.hasSharedGreenhouseClass || paperScenicInheritance.sharedBackgroundCount !== 0) {
     throw new Error(`共享温室背景回归: ${JSON.stringify(paperScenicInheritance)}`);
   }

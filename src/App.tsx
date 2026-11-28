@@ -45,7 +45,6 @@ import type {
   AIAssistantCalendarSourceState,
 } from './types/ai';
 import { DEFAULT_AVATAR } from './constants/assets';
-import sharedGreenhouseBackgroundUrl from './assets/daily-summary-garden/garden-ground.png';
 import {
   buildAIAssistantLaunchRequest,
   getAIAssistantEntrySourceUi,
@@ -58,7 +57,7 @@ import { resolveAppAssetUrl } from './utils/urlUtils';
 import { formatIsoDateLocal } from './utils/dateFormatting';
 import type { SidebarDragResult } from './components/sidebarMenuTypes';
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
-import { greenhouseModalCompatClassNames } from './components/greenhouse-modal';
+import { paperModalCompatClassNames } from './components/paper';
 
 const loadTaskManagerPage = () => import('./pages/TaskManager');
 const loadFocusTimerPage = () => import('./pages/FocusTimer');
@@ -160,21 +159,17 @@ const isVisibleSidebarKey = (key: string) => sidebarItems.some((item) => item.ke
 
 const pageLoadingFallback = <PageLoadingState size={48} />;
 const scenicPageLoadingFallback = <PageLoadingState size={48} />;
-const sharedGreenhousePageLoadingFallback = null;
 
 const AI_DRAWER_WIDTH = 560;
-const FIGMA_GREENHOUSE_VISUAL_DATE = '2026-05-10';
+const VISUAL_PREVIEW_FIXTURE_DATE = '2026-05-10';
 const DEFAULT_TASK_MANAGER_AI_SOURCE_STATE: AIAssistantTaskManagerSourceState = {
   activeView: 'table',
   activeDate: '',
 };
-const SCENIC_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '11', '12']);
-const SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS = new Set<string>();
+const FULL_BLEED_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '11', '12']);
 const PAGE_KEYS_WITH_CONTEXTUAL_AI_ENTRY = new Set(['7', '8']);
-const SHARED_GREENHOUSE_PAGE_EXIT_MS = 900;
-const SHARED_GREENHOUSE_PAGE_ENTER_MS = 1800;
 
-const preloadSharedGreenhousePages = () => {
+const preloadAppPages = () => {
   const pageLoaders = [
     loadTaskManagerPage,
     loadFocusTimerPage,
@@ -191,8 +186,6 @@ const preloadSharedGreenhousePages = () => {
     });
   });
 };
-
-type SharedGreenhouseTransitionPhase = 'idle' | 'exiting' | 'entering';
 
 // 包3 G9：本地时区日期（原 UTC 切片在东八区午夜 0–8 点会错日）。
 const formatCurrentDate = (): string => formatIsoDateLocal(new Date());
@@ -231,12 +224,12 @@ const DailySummaryExportVisualPreview: React.FC = () => {
     const loadPreview = async () => {
       const [{ default: DailySummaryExport }, fixtures] = await Promise.all([
         import('./components/DailySummaryExport'),
-        import('./test/figmaGreenhouseFixtures'),
+        import('./test/visualFixtures'),
       ]);
       const params = new URLSearchParams(window.location.search);
       const longParam = params.get('long');
       const fixtureMode = longParam === '2' ? 'ultra' : longParam === '1';
-      const props = fixtures.buildFigmaGreenhouseExportProps(fixtureMode);
+      const props = fixtures.buildVisualExportProps(fixtureMode);
 
       if (!cancelled) {
         setPreviewNode(<DailySummaryExport {...props} />);
@@ -309,14 +302,14 @@ const resolveInitialHealthRecordRestoreState = (
 ): AIAssistantHealthRecordSourceState | AIAssistantDietRecordSourceState | null => {
   if (visualPage === 'health-sleep') {
     return {
-      selectedDate: FIGMA_GREENHOUSE_VISUAL_DATE,
+      selectedDate: VISUAL_PREVIEW_FIXTURE_DATE,
       activeSection: 'sleep',
     };
   }
 
   if (visualPage === 'health-diet') {
     return {
-      selectedDate: FIGMA_GREENHOUSE_VISUAL_DATE,
+      selectedDate: VISUAL_PREVIEW_FIXTURE_DATE,
       activeSection: 'diet',
     };
   }
@@ -361,7 +354,6 @@ const AppInner: React.FC = () => {
 
   const [currentKey, setCurrentKey] = useState(() => resolveInitialPageKey(visualPage));
   const [renderedKey, setRenderedKey] = useState(() => resolveInitialPageKey(visualPage));
-  const [sharedGreenhouseTransitionPhase, setSharedGreenhouseTransitionPhase] = useState<SharedGreenhouseTransitionPhase>('idle');
   const [aiAssistantEntry, setAiAssistantEntry] = useState<AIAssistantEntryContext | null>(null);
   const [aiSurfaceMode, setAiSurfaceMode] = useState<AIAssistantSurfaceMode>('drawer');
   const [isAIDrawerOpen, setIsAIDrawerOpen] = useState(false);
@@ -369,7 +361,7 @@ const AppInner: React.FC = () => {
   const [taskManagerRestoreState, setTaskManagerRestoreState] = useState<AIAssistantTaskManagerSourceState | null>(null);
   const [calendarRestoreState, setCalendarRestoreState] = useState<AIAssistantCalendarSourceState | null>(() => (
     visualPage === 'calendar'
-      ? { viewedDate: FIGMA_GREENHOUSE_VISUAL_DATE }
+      ? { viewedDate: VISUAL_PREVIEW_FIXTURE_DATE }
       : null
   ));
   const [healthRecordRestoreState, setHealthRecordRestoreState] = useState<
@@ -411,7 +403,6 @@ const AppInner: React.FC = () => {
   const buttonSfxEnabledRef = useRef(true);
   const sfxVolumeRef = useRef(0.5);
   const renderedKeyRef = useRef(renderedKey);
-  const sharedGreenhouseTransitionTimersRef = useRef<number[]>([]);
 
   useEffect(() => {
     markStartupTrace('lm:renderer:react-commit');
@@ -431,57 +422,13 @@ const AppInner: React.FC = () => {
   useEffect(() => subscribeFocusCompletionReminder(), []);
 
   useEffect(() => {
-    preloadSharedGreenhousePages();
+    preloadAppPages();
   }, []);
 
   useEffect(() => {
-    const clearSharedGreenhouseTransitionTimers = () => {
-      sharedGreenhouseTransitionTimersRef.current.forEach((timer) => window.clearTimeout(timer));
-      sharedGreenhouseTransitionTimersRef.current = [];
-    };
-
-    clearSharedGreenhouseTransitionTimers();
-
-    const activeRenderedKey = renderedKeyRef.current;
-    if (currentKey === activeRenderedKey) {
-      setSharedGreenhouseTransitionPhase('idle');
-      return undefined;
-    }
-
-    const nextUsesSharedGreenhouse = SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS.has(currentKey);
-    const currentRenderedUsesSharedGreenhouse = SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS.has(activeRenderedKey);
-
-    if (isFocusFullscreen || !nextUsesSharedGreenhouse || !currentRenderedUsesSharedGreenhouse) {
-      renderedKeyRef.current = currentKey;
-      setRenderedKey(currentKey);
-      setSharedGreenhouseTransitionPhase('idle');
-      return undefined;
-    }
-
-    setSharedGreenhouseTransitionPhase('exiting');
-
-    const exitTimer = window.setTimeout(() => {
-      renderedKeyRef.current = currentKey;
-      setRenderedKey(currentKey);
-      setSharedGreenhouseTransitionPhase('entering');
-
-      const enterTimer = window.setTimeout(() => {
-        setSharedGreenhouseTransitionPhase('idle');
-        sharedGreenhouseTransitionTimersRef.current = [];
-      }, SHARED_GREENHOUSE_PAGE_ENTER_MS);
-
-      sharedGreenhouseTransitionTimersRef.current = [enterTimer];
-    }, SHARED_GREENHOUSE_PAGE_EXIT_MS);
-
-    sharedGreenhouseTransitionTimersRef.current = [exitTimer];
-
-    return undefined;
-  }, [currentKey, isFocusFullscreen]);
-
-  useEffect(() => () => {
-    sharedGreenhouseTransitionTimersRef.current.forEach((timer) => window.clearTimeout(timer));
-    sharedGreenhouseTransitionTimersRef.current = [];
-  }, []);
+    renderedKeyRef.current = currentKey;
+    setRenderedKey(currentKey);
+  }, [currentKey]);
 
   useEffect(() => {
     // Initial fetch of settings
@@ -973,7 +920,6 @@ const AppInner: React.FC = () => {
     if (pageKey === '1') {
       return (
         <DailySummary
-          layout="home"
           onNavigate={handleNavigate}
           onOpenAIAssistant={handleOpenAIAssistant}
           restoreState={dailySummaryRestoreState}
@@ -1032,15 +978,8 @@ const AppInner: React.FC = () => {
     return component || <DailySummary onNavigate={handleNavigate} />;
   };
 
-  const isScenicPage = !isFocusFullscreen && SCENIC_PAGE_KEYS.has(currentKey);
-  const usesSharedGreenhouseBackground = !isFocusFullscreen
-    && SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS.has(currentKey);
-  const renderedUsesSharedGreenhouseBackground = !isFocusFullscreen
-    && SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS.has(renderedKey);
+  const isFullBleedPage = !isFocusFullscreen && FULL_BLEED_PAGE_KEYS.has(currentKey);
   const isPageScrollPage = !isFocusFullscreen && renderedKey === '1';
-  const contentLoadingFallback = usesSharedGreenhouseBackground
-    ? sharedGreenhousePageLoadingFallback
-    : scenicPageLoadingFallback;
   const aiSurfaceSourceUi = getAIAssistantEntrySourceUi(aiAssistantEntry?.source ?? 'ai-assistant');
   const showGlobalAIFloat = !isFocusFullscreen
     && currentKey !== '11'
@@ -1103,7 +1042,7 @@ const AppInner: React.FC = () => {
           {!isFocusFullscreen ? (
             <div className="lm-app-chrome" data-testid="lm-app-chrome">
               <Sider
-                className={`lm-app-sidebar${isScenicPage ? ' lm-app-sidebar--figma-greenhouse' : ''}`}
+                className="lm-app-sidebar"
                 data-testid="lm-app-sidebar"
                 collapsible
                 collapsed={collapsed}
@@ -1244,7 +1183,7 @@ const AppInner: React.FC = () => {
               </Sider>
 
               <Header
-                className={`lm-shell-titlebar lm-app-header${isScenicPage ? ' lm-app-header--figma-greenhouse' : ''}`}
+                className="lm-shell-titlebar lm-app-header"
                 data-testid="lm-shell-titlebar"
                 style={{
                   gridArea: 'titlebar',
@@ -1318,11 +1257,11 @@ const AppInner: React.FC = () => {
           ) : null}
 
           <div
-            className={`lm-content-surface${isFocusFullscreen ? ' lm-content-surface--fullscreen' : ' lm-content-surface--with-chrome'}${isScenicPage ? ' lm-content-surface--scenic' : ' lm-content-surface--standard'}`}
+            className={`lm-content-surface${isFocusFullscreen ? ' lm-content-surface--fullscreen' : ' lm-content-surface--with-chrome'}${isFullBleedPage ? ' lm-content-surface--scenic' : ' lm-content-surface--standard'}`}
             data-testid="lm-content-surface"
           >
             <Content
-              className={`lm-app-content${isScenicPage ? ' lm-app-content--scenic' : ''}`}
+              className={`lm-app-content${isFullBleedPage ? ' lm-app-content--scenic' : ''}`}
               data-testid="lm-app-content"
               style={{
                 margin: 0,
@@ -1334,35 +1273,25 @@ const AppInner: React.FC = () => {
               }}
             >
               <div
-                className={`lm-page-viewport${isScenicPage ? ' lm-page-viewport--scenic' : ''}${usesSharedGreenhouseBackground ? ' lm-page-viewport--shared-greenhouse' : ''}${isPageScrollPage ? ' lm-page-viewport--page-scroll' : ''}`}
+                className={`lm-page-viewport${isFullBleedPage ? ' lm-page-viewport--scenic' : ''}${isPageScrollPage ? ' lm-page-viewport--page-scroll' : ''}`}
                 data-testid="lm-page-viewport"
                 style={{
                   flex: 1,
-                  overflowY: isPageScrollPage ? 'auto' : ((isFocusFullscreen || isScenicPage) ? 'hidden' : 'auto'),
+                  overflowY: isPageScrollPage ? 'auto' : ((isFocusFullscreen || isFullBleedPage) ? 'hidden' : 'auto'),
                   overflowX: 'hidden',
-                  paddingRight: (isFocusFullscreen || isScenicPage) ? 0 : 8,
-                  paddingTop: (isFocusFullscreen || isScenicPage) ? 0 : 16,
-                  paddingBottom: (isFocusFullscreen || isScenicPage) ? 0 : 12,
+                  paddingRight: (isFocusFullscreen || isFullBleedPage) ? 0 : 8,
+                  paddingTop: (isFocusFullscreen || isFullBleedPage) ? 0 : 16,
+                  paddingBottom: (isFocusFullscreen || isFullBleedPage) ? 0 : 12,
                   minHeight: 0,
                 }}
               >
-                {usesSharedGreenhouseBackground ? (
-                  <div
-                    className="lm-shared-greenhouse-background"
-                    data-testid="lm-shared-greenhouse-background"
-                    data-background-asset="daily-summary-garden/garden-ground.png"
-                    style={{ backgroundImage: `url(${sharedGreenhouseBackgroundUrl})` }}
-                    aria-hidden="true"
-                  />
-                ) : null}
                 <div
                   key={renderedKey}
-                  className={`lm-page-transition-layer${renderedUsesSharedGreenhouseBackground ? ' lm-page-transition-layer--shared-greenhouse' : ''}${renderedUsesSharedGreenhouseBackground && sharedGreenhouseTransitionPhase !== 'idle' ? ` lm-page-transition-layer--shared-greenhouse-${sharedGreenhouseTransitionPhase}` : ''}${isPageScrollPage ? ' lm-page-transition-layer--page-scroll' : ''}`}
+                  className={`lm-page-transition-layer${isPageScrollPage ? ' lm-page-transition-layer--page-scroll' : ''}`}
                   data-testid="lm-page-transition-layer"
                   data-page-key={renderedKey}
-                  data-transition-phase={sharedGreenhouseTransitionPhase}
                 >
-                  <Suspense fallback={contentLoadingFallback}>
+                  <Suspense fallback={scenicPageLoadingFallback}>
                     {renderContent(renderedKey)}
                   </Suspense>
                 </div>
@@ -1437,7 +1366,7 @@ const AppInner: React.FC = () => {
         onClose={handleCloseAIDrawer}
         closable={false}
         destroyOnClose={false}
-        rootClassName={greenhouseModalCompatClassNames.drawer}
+        rootClassName={paperModalCompatClassNames.drawer}
         extra={(
           <Space size={8}>
             <Button

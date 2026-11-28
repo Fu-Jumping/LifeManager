@@ -269,7 +269,11 @@ const assertBase = (inspection, scope, viewport, options = {}) => {
     && inspection.generatedAssetCount === 0, inspection);
   recordCheck(`${scope}: 中文与纸面字体`, /[\u4e00-\u9fa5]/.test(inspection.chineseSample)
     && inspection.tokens.font.includes('PingFang SC'), { chineseSample: inspection.chineseSample, font: inspection.tokens.font });
-  const allowedScrollers = inspection.scrollers.every((item) => scrollWhitelist.includes(item.testId) && item.transient);
+  // PaperModal 弹窗体固定携带 .paper-modal__body.transient-scrollbars（无 data-testid），
+  // 与 task-manager-paper-parity 的白名单口径一致：这一稳定类名组合本身即属白名单。
+  const allowedScrollers = inspection.scrollers.every((item) => (
+    (scrollWhitelist.includes(item.testId) || item.className.includes('paper-modal__body')) && item.transient
+  ));
   recordCheck(`${scope}: 内部滚动白名单`, allowedScrollers, inspection.scrollers);
   for (const item of inspection.whitelistElements.filter((entry) => entry.present)) {
     recordCheck(`${scope}: ${item.testId} transient 滚动条`, item.transient, item);
@@ -346,7 +350,7 @@ const main = async () => {
     await button.click();
     await fixture.page.locator(overlay.marker).first().waitFor({ state: 'visible', timeout: 10_000 });
     const inspection = await capture(fixture, `project-companion-overlay-${overlay.key}.png`, overlay.label, overlay.label, viewports[0]);
-    const modalStyle = await fixture.page.locator('.greenhouse-modal__shell, .ant-modal-content').first().evaluate((element) => {
+    const modalStyle = await fixture.page.locator('.paper-modal__shell, .ant-modal-content').first().evaluate((element) => {
       const computed = getComputedStyle(element);
       return { background: computed.backgroundColor, backdropFilter: computed.backdropFilter, borderRadius: computed.borderRadius };
     });

@@ -15,7 +15,7 @@ import {
   TAG_LABELS,
 } from '../../../constants/diet';
 import { filePathToLifeManagerFileUrl } from '../../../utils/urlUtils';
-import GreenhouseSegmentedControl from '../../../components/GreenhouseSegmentedControl';
+import PaperSegmentedControl from '../../../components/PaperSegmentedControl';
 import { PaperModal } from '../../../components/paper';
 import { GeneratedIcon } from '../../../components/generated-icons/GeneratedIcon';
 import { IconLabel } from '../../../components/generated-icons/IconLabel';
@@ -372,7 +372,7 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
 
         <section className="paper-modal-section-card">
         <Form.Item name="feeling" label="吃完感觉如何" style={{ marginBottom: 0 }}>
-          <GreenhouseSegmentedControl
+          <PaperSegmentedControl
             options={FEELING_OPTIONS.map((opt) => ({
               value: opt.value,
               label: (

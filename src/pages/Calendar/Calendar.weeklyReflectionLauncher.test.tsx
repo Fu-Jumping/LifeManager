@@ -173,7 +173,7 @@ describe('CalendarPage weekly reflection launcher', () => {
     // 查看周为 03-16~03-22，锚点 = min(03-22, 今天03-16) = 03-16 → 窗口 03-10 ~ 03-16。
     expect(launcher.textContent).toContain('2026-03-10 至 2026-03-16');
     expect(screen.getByTestId('weekly-reflection-launch-conversation')).toBeEnabled();
-    const footer = launcher.querySelector('.greenhouse-modal__footer');
+    const footer = launcher.querySelector('.paper-modal__footer');
     expect(footer).not.toBeNull();
     expect(within(footer!).getByTestId('weekly-reflection-launch-conversation')).toBeEnabled();
     expect(within(footer!).getByTestId('weekly-reflection-open-handwritten')).toBeInTheDocument();
@@ -241,7 +241,7 @@ describe('CalendarPage weekly reflection launcher', () => {
     fireEvent.click(screen.getByTestId('weekly-reflection-letter-confirm-letter-1'));
 
     const actionModal = await screen.findByTestId('weekly-reflection-launcher-action-modal');
-    const actionFooter = actionModal.querySelector('.greenhouse-modal__footer');
+    const actionFooter = actionModal.querySelector('.paper-modal__footer');
     expect(actionFooter).not.toBeNull();
     expect(within(actionFooter!).getByTestId('weekly-reflection-launcher-reject-action')).toBeInTheDocument();
     expect(within(actionFooter!).getByTestId('weekly-reflection-launcher-confirm-action')).toBeInTheDocument();

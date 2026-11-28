@@ -29,7 +29,7 @@ import {
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import MarkdownEditor from './MarkdownEditor';
 import { PaperModal } from './paper/Paper';
-import type { GreenhouseModalAction } from './greenhouse-modal';
+import type { PaperModalAction } from './paper';
 
 const { Text, Title } = Typography;
 const TEXT = {
@@ -277,7 +277,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
 
   if (!currentTask || !config) return null;
 
-  const headerActions: GreenhouseModalAction[] = readonly
+  const headerActions: PaperModalAction[] = readonly
     ? []
     : [
         {

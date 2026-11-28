@@ -3,7 +3,8 @@ import { Button, Checkbox, DatePicker, Form, Input, Select, TimePicker } from 'a
 import dayjs from 'dayjs';
 import type { Countdown } from '../../types';
 import type { CountdownSaveInput } from '../../commands/countdowns';
-import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from '../greenhouse-modal';
+
+import { PaperModal, paperFloatingPanelClassNames } from '../paper';
 
 export const COUNTDOWN_CATEGORIES = [
   { label: '重要日', value: 'Anniversary', color: '#f50' },
@@ -32,8 +33,8 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
 }) => {
   const [form] = Form.useForm();
   const [isAllDay, setIsAllDay] = useState(true);
-  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
-  const datePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
+  const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
+  const datePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
 
   useEffect(() => {
     if (!open) return;
@@ -104,7 +105,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
   };
 
   return (
-    <GreenhouseModal
+    <PaperModal
       title={countdown ? '编辑倒计时' : '新建倒计时'}
       open={open}
       onClose={onClose}
@@ -159,7 +160,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
           </Form.Item>
         </Form.Item>
       </Form>
-    </GreenhouseModal>
+    </PaperModal>
   );
 };
 

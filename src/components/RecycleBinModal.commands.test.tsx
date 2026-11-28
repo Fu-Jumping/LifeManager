@@ -96,12 +96,12 @@ describe('RecycleBinModal command wiring', () => {
     renderRecycleBinModal();
 
     expect(await screen.findByTestId('recycle-bin-greenhouse-modal')).toBeInTheDocument();
-    expect(screen.getByTestId('recycle-bin-greenhouse-modal').closest('.greenhouse-modal')).toHaveClass('paper-compat');
+    expect(screen.getByTestId('recycle-bin-greenhouse-modal').closest('.ant-modal')).toHaveClass('paper-modal');
     expect(document.querySelector('.recycle-bin-greenhouse__card')).toBeInTheDocument();
     expect(screen.getByText('Deleted task')).toBeInTheDocument();
     expect(screen.getAllByText(/删除时间：2026-03-23/).length).toBeGreaterThan(0);
     expect(screen.getAllByRole('button', { name: '查看任务详情' }).length).toBeGreaterThan(0);
-    expect(document.querySelector('.greenhouse-modal__footer')).toContainElement(
+    expect(document.querySelector('.paper-modal__footer')).toContainElement(
       await screen.findByTestId('recycle-bin-close'),
     );
   });
@@ -147,7 +147,7 @@ describe('RecycleBinModal command wiring', () => {
 
     const detailModal = await screen.findByTestId('task-info-greenhouse-modal');
     expect(detailModal).toBeInTheDocument();
-    expect(detailModal.closest('.greenhouse-modal')).toHaveClass('paper-compat');
+    expect(detailModal.closest('.ant-modal')).toHaveClass('paper-modal');
     expect(screen.getByText('只读查看')).toBeInTheDocument();
     expect(within(detailModal).getByRole('button', { name: '关闭详情' })).toBeInTheDocument();
     expect(within(detailModal).queryByRole('button', { name: '编辑任务' })).not.toBeInTheDocument();
@@ -164,6 +164,6 @@ describe('RecycleBinModal command wiring', () => {
     fireEvent.click(await screen.findByTestId('recycle-bin-preview-deleted-task'));
 
     expect(await screen.findByTestId('task-info-greenhouse-modal')).toBeInTheDocument();
-    expect(document.querySelector('.greenhouse-modal--stack-top')).toBeInTheDocument();
+    expect(document.querySelector('.paper-modal--stack-top')).toBeInTheDocument();
   });
 });

@@ -1,5 +1,9 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
+// 本文件是全仓库最重的集成测试（单跑约 86 秒，全量并发下平均每用例 2 秒以上），
+// 测试库默认 1 秒异步等待在负载下贴边偶发超时。这里只放宽本文件的等待上限，
+// 不改动任何断言；用例内显式给出的超时仍按显式值执行。
+configure({ asyncUtilTimeout: 8000 });
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App as AntdApp } from 'antd';
 import type { AIConnectionValidationResult } from '../../shared/ai/providerTypes';

@@ -7,8 +7,8 @@ import { getDB } from '../services/db';
 import type { FocusLog, Habit, Task } from '../types';
 import { buildFocusLogDraftFromForm, findFocusLogConflicts, isFocusLogDraftInFuture } from '../utils/focusLogForm';
 import { isActiveHabit } from '../utils/syncFilters';
-import { greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
-import { PaperModal } from './paper';
+
+import { PaperModal, paperFloatingPanelClassNames } from './paper';
 
 interface SupplementaryFocusModalProps {
   visible: boolean;
@@ -137,8 +137,8 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
     }
   };
 
-  const datePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
-  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+  const datePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
+  const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
 
   return (
     <>

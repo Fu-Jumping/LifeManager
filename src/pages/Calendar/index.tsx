@@ -643,7 +643,6 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         </Suspense>
 
         <PaperModal
-            decorLevel="none"
             className="calendar-paper-modal calendar-paper-course-list"
             title="课程列表"
             open={isCourseListModalVisible}

@@ -1,4 +1,4 @@
-import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
 import DailySummary from './DailySummary';
@@ -87,80 +87,90 @@ describe('DailySummary 自选按钮', () => {
 
   it('渲染名为“自选”的按钮', async () => {
     render(<DailySummary />);
+    fireEvent.click(await screen.findByTestId('home-summary-date-button'));
     expect(await screen.findByRole('button', { name: '自选' })).toBeInTheDocument();
   }, 30000);
 
-  it('选择今天时自动切换到今日视图', async () => {
+  it('在日历中选择今天后自选视图承载当天日期', async () => {
     render(<DailySummary />);
-    fireEvent.click(await screen.findByRole('button', { name: '自选' }));
-    
+    fireEvent.click(await screen.findByTestId('home-summary-date-button'));
+
     await waitFor(() => {
       expect(screen.getByTestId('select-today')).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByTestId('select-today'));
-
-    const todayButton = await screen.findByTestId('daily-summary-view-today');
+    const dateTrigger = screen.getByTestId('home-summary-date-button');
     await waitFor(() => {
-      expect(todayButton).toHaveAttribute('aria-pressed', 'true');
-      expect(screen.getByTestId('daily-summary-view-yesterday')).toHaveAttribute('aria-pressed', 'false');
-      expect(screen.getByTestId('daily-summary-view-past')).toHaveAttribute('aria-pressed', 'false');
+      expect(dateTrigger).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    // 已验收的纸面首页中，日历选择统一进入自选视图；重新打开弹层读取互斥选中态。
+    fireEvent.click(dateTrigger);
+    await waitFor(() => {
+      expect(screen.getByTestId('home-summary-view-past')).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByTestId('home-summary-view-today')).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByTestId('home-summary-view-yesterday')).toHaveAttribute('aria-pressed', 'false');
     });
   }, 30000);
 
-  it('选择昨天时自动切换到昨日视图', async () => {
+  it('在日历中选择昨天后自选视图承载昨日日期', async () => {
     render(<DailySummary />);
-    fireEvent.click(await screen.findByRole('button', { name: '自选' }));
-    
+    fireEvent.click(await screen.findByTestId('home-summary-date-button'));
+
     await waitFor(() => {
       expect(screen.getByTestId('select-yesterday')).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByTestId('select-yesterday'));
-
-    const yesterdayButton = await screen.findByTestId('daily-summary-view-yesterday');
+    const dateTrigger = screen.getByTestId('home-summary-date-button');
     await waitFor(() => {
-      expect(yesterdayButton).toHaveAttribute('aria-pressed', 'true');
-      expect(screen.getByTestId('daily-summary-view-today')).toHaveAttribute('aria-pressed', 'false');
-      expect(screen.getByTestId('daily-summary-view-past')).toHaveAttribute('aria-pressed', 'false');
+      expect(dateTrigger).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    fireEvent.click(dateTrigger);
+    await waitFor(() => {
+      expect(screen.getByTestId('home-summary-view-past')).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByTestId('home-summary-view-today')).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByTestId('home-summary-view-yesterday')).toHaveAttribute('aria-pressed', 'false');
     });
   }, 30000);
 
   it('选择自选日期时切换到自选视图并取消今日和昨日选中态', async () => {
     render(<DailySummary />);
-    fireEvent.click(await screen.findByRole('button', { name: '自选' }));
-    
+    fireEvent.click(await screen.findByTestId('home-summary-date-button'));
+
     await waitFor(() => {
       expect(screen.getByTestId('select-past')).toBeInTheDocument();
     });
 
     fireEvent.click(screen.getByTestId('select-past'));
-
+    const dateTrigger = screen.getByTestId('home-summary-date-button');
     await waitFor(() => {
-      expect(screen.getByTestId('daily-summary-view-today')).toHaveAttribute('aria-pressed', 'false');
-      expect(screen.getByTestId('daily-summary-view-yesterday')).toHaveAttribute('aria-pressed', 'false');
-      expect(screen.getByTestId('daily-summary-view-past')).toHaveAttribute('aria-pressed', 'true');
+      expect(dateTrigger).toHaveAttribute('aria-expanded', 'false');
+    });
+
+    fireEvent.click(dateTrigger);
+    await waitFor(() => {
+      expect(screen.getByTestId('home-summary-view-today')).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByTestId('home-summary-view-yesterday')).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByTestId('home-summary-view-past')).toHaveAttribute('aria-pressed', 'true');
     });
   }, 30000);
 
   it('打开自选日历时不立即提交默认过去日期', async () => {
     render(<DailySummary />);
 
-    const todayButton = await screen.findByTestId('daily-summary-view-today');
-    const pastButton = screen.getByTestId('daily-summary-view-past');
-
-    expect(todayButton).toHaveAttribute('aria-pressed', 'true');
-    expect(pastButton).toHaveAttribute('aria-pressed', 'false');
-
-    fireEvent.click(pastButton);
+    const dateTrigger = await screen.findByTestId('home-summary-date-button');
+    fireEvent.click(dateTrigger);
 
     await waitFor(() => {
       expect(screen.getByTestId('mock-calendar')).toBeInTheDocument();
     });
 
-    expect(todayButton).toHaveAttribute('aria-pressed', 'true');
-    expect(pastButton).toHaveAttribute('aria-pressed', 'false');
-    expect(pastButton).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('home-summary-view-today')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('home-summary-view-past')).toHaveAttribute('aria-pressed', 'false');
+    expect(dateTrigger).toHaveAttribute('aria-expanded', 'true');
   }, 30000);
 
   it('首屏加载后切换日期不会重新进入全页 loading', async () => {
@@ -174,10 +184,10 @@ describe('DailySummary 自选按钮', () => {
 
     render(<DailySummary />);
 
-    expect(await screen.findByRole('button', { name: '自选' })).toBeInTheDocument();
+    const dateTrigger = await screen.findByTestId('home-summary-date-button');
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '自选' }));
+    fireEvent.click(dateTrigger);
     await waitFor(() => {
       expect(screen.getByTestId('select-yesterday')).toBeInTheDocument();
     });
@@ -210,29 +220,19 @@ describe('DailySummary 自选按钮', () => {
     }
   }, 30000);
 
-  it('三态日期控件使用与数据统计一致的滑动互斥结构', async () => {
+  it('三态日期控件使用互斥选中结构', async () => {
     render(<DailySummary />);
 
-    const controls = await screen.findByTestId('daily-summary-date-controls');
-    const slider = await screen.findByTestId('daily-summary-date-slider');
-    const todayButton = screen.getByTestId('daily-summary-view-today');
-    const yesterdayButton = screen.getByTestId('daily-summary-view-yesterday');
-    const pastButton = screen.getByTestId('daily-summary-view-past');
+    // 纸面首页的三态日期控件迁入 Hero 弹层，等价结构为「切换日期」互斥按钮组。
+    fireEvent.click(await screen.findByTestId('home-summary-date-button'));
+    const modeGroup = await screen.findByRole('group', { name: '切换日期' });
+    const todayButton = within(modeGroup).getByTestId('home-summary-view-today');
+    const yesterdayButton = within(modeGroup).getByTestId('home-summary-view-yesterday');
+    const pastButton = within(modeGroup).getByTestId('home-summary-view-past');
 
-    expect(controls).toHaveClass('daily-summary-date-tabs');
-    expect(slider).toHaveClass('daily-summary-date-tabs__thumb');
-    expect(todayButton).toHaveClass('daily-summary-date-tabs__button', 'is-active');
-    expect(yesterdayButton).toHaveClass('daily-summary-date-tabs__button');
-    expect(pastButton).toHaveClass('daily-summary-date-tabs__button');
-  }, 30000);
-
-  it('三态日期控件保持受限宽度并保持自选单行', async () => {
-    render(<DailySummary />);
-
-    const controls = await screen.findByTestId('daily-summary-date-controls');
-    const pastButton = screen.getByTestId('daily-summary-view-past');
-
-    expect(controls).toHaveClass('daily-summary-date-tabs');
-    expect(pastButton.textContent).toBe('自选');
+    expect(todayButton).toHaveAttribute('aria-pressed', 'true');
+    expect(yesterdayButton).toHaveAttribute('aria-pressed', 'false');
+    expect(pastButton).toHaveAttribute('aria-pressed', 'false');
+    expect(within(modeGroup).getByRole('button', { name: '自选' })).toBeInTheDocument();
   }, 30000);
 });

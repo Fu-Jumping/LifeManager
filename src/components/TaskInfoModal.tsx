@@ -28,7 +28,7 @@ import type { Task } from '../types';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../utils/constants';
 import MarkdownEditor from './MarkdownEditor';
 import { PaperModal } from './paper/Paper';
-import type { GreenhouseModalAction } from './greenhouse-modal';
+import type { PaperModalAction } from './paper';
 import { IconLabel } from './generated-icons/IconLabel';
 
 const { Text, Title } = Typography;
@@ -296,7 +296,7 @@ const TaskInfoModal: React.FC<Props> = ({
     }
   };
 
-  const headerActions = useMemo<GreenhouseModalAction[]>(() => {
+  const headerActions = useMemo<PaperModalAction[]>(() => {
     if (!currentTask || readonly) return [];
 
     return [

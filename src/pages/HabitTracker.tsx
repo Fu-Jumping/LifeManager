@@ -8,7 +8,7 @@ import type { DBData, Habit, HabitRecord } from '../types';
 import { findActiveHabitRecord, isActiveHabit, isActiveHabitRecord } from '../utils/syncFilters';
 import HabitForm from '../components/HabitForm';
 import PageLoadingState from '../components/PageLoadingState';
-import { greenhouseModalCompatClassNames } from '../components/greenhouse-modal';
+import { paperModalCompatClassNames } from '../components/paper';
 import PaperEmptyState from './ProjectCompanion/components/PaperEmptyState';
 import HabitTrackerScene from './HabitTracker/HabitTrackerScene';
 
@@ -176,7 +176,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false }) => {
           width={500}
           onClose={() => setStatsVisible(false)}
           open={statsVisible}
-          rootClassName={greenhouseModalCompatClassNames.drawer}
+          rootClassName={paperModalCompatClassNames.drawer}
         >
           <Card>
             <div style={{ display: 'flex', justifyContent: 'space-around', textAlign: 'center' }}>

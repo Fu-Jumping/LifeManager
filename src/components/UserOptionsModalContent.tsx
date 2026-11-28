@@ -56,8 +56,8 @@ import {
     type RegisteredDeviceDiagnostics,
 } from '../services/deviceDiagnostics';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
-import { greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
-import { PaperButton, PaperModal } from './paper';
+
+import { PaperButton, PaperModal, paperFloatingPanelClassNames } from './paper';
 import './settings/settings-paper.css';
 
 const { Title } = Typography;
@@ -105,10 +105,10 @@ const sectionTitleStyle: React.CSSProperties = {
 };
 
 const selectClassNames = {
-    popup: { root: `${greenhouseModalFloatingPanelClassNames.select} settings-paper-floating` },
+    popup: { root: `${paperFloatingPanelClassNames.select} settings-paper-floating` },
 };
 const timePickerClassNames = {
-    popup: { root: `${greenhouseModalFloatingPanelClassNames.datePicker} settings-paper-floating` },
+    popup: { root: `${paperFloatingPanelClassNames.datePicker} settings-paper-floating` },
 };
 const confirmModalClassNames = {
     rootClassName: 'settings-paper-confirm-root',

@@ -2,7 +2,9 @@
 
 适用范围：当你已经知道想改什么，只需要最快找到入口文件
 
-最后更新时间：2026-08-19
+最后更新时间：2026-11-27
+
+> **温室拆除标注（2026-11-27）**：温室系统已整体拆除，纸面是唯一视觉基线。主弹窗用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换用 `PaperSegmentedControl`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`，全屏页集合是 `FULL_BLEED_PAGE_KEYS`。`src/styles/greenhouse.css`、`src/components/greenhouse-modal/`、`src/assets/figma-greenhouse/`、`src/assets/daily-summary-garden/`、`src/assets/generated-ui-assets/` 与旧温室 QA 脚本均已删除；下文残留的「温室 / greenhouse」字样为历史收口点叙述或仍沿用的旧类名 / 测试 id，不代表温室视觉还在。
 
 ## 1. 我想改导航或页面入口
 
@@ -48,7 +50,7 @@
 - `onOpenAIAssistant`
 - `buildAIAssistantLaunchRequest`
 
-## 4. 我想改任务管理温室工作台、看板、日历、甘特或进度
+## 4. 我想改任务管理纸面工作台、看板、日历、甘特或进度
 
 看：
 
@@ -70,9 +72,6 @@
 - `src/pages/task-manager/components/TaskManagerDateTaskPopup.tsx`
 - `src/pages/task-manager/components/TaskManagerGanttView.tsx`
 - `src/pages/task-manager/taskManagerScrollContracts.ts`
-- `src/assets/figma-greenhouse/task-manager/*`
-- `src/assets/figma-greenhouse/figmaAssetManifest.ts`
-- `scripts/visual-qa/figma-greenhouse-parity.mjs`
 - `docs/ai/MODULES/task-and-progress.md`
 
 搜索：
@@ -92,29 +91,26 @@
 
 注意：
 
-- 2026-06-20 后任务管理已纳入沉浸式温室工作台；页面入口仍是 `src/pages/TaskManager.tsx`，但主视觉、工具栏、五个显式视图和滚动合同拆到 `src/pages/task-manager/*`。
+- 2026-06-20 后任务管理纳入沉浸式工作台（历史为温室稿；2026-11-27 温室拆除后为纸面稿）；页面入口仍是 `src/pages/TaskManager.tsx`，但主视觉、工具栏、五个显式视图和滚动合同拆到 `src/pages/task-manager/*`。
 - 2026-08-18 后任务管理顶部旧 `进度` 视图入口已移除；项目进度的显式陪跑入口统一到 `项目陪跑`。
-- 运行时 Figma 素材在 `src/assets/figma-greenhouse/task-manager/*`，不得从运行时代码引用 `.figma/*`。
+- 任务管理不再使用温室素材（`src/assets/figma-greenhouse/` 已整体删除），也不得从运行时代码引用 `.figma/*`。
 - 业务滚动白名单以 `taskManagerScrollContracts.ts` 为准；页面根、场景壳、主舞台、主工作区外壳和工具栏不得作为业务滚动容器。
 
-## 4.0.1 我想改任务大弹窗温室皮肤
+## 4.0.1 我想改任务大弹窗（PaperModal）
 
 看：
 
-- `src/components/greenhouse-modal/GreenhouseModal.tsx`
-- `src/components/greenhouse-modal/GreenhouseModal.css`
-- `src/components/greenhouse-modal/greenhouseModalDecor.ts`
+- `src/components/paper/PaperModal.tsx` / `PaperModal.css`
 - `src/components/TaskEditModal.tsx`
 - `src/components/TaskInfoModal.tsx`
 - `src/components/ProgressTaskInfoModal.tsx`
 - `src/components/RecycleBinModal.tsx`
 - `src/components/TaskDateConfigModal.tsx`
 - `src/components/ProgressTaskItem.tsx`
-- `scripts/visual-qa/greenhouse-modal-qa.mjs`
 
 搜索：
 
-- `GreenhouseModal`
+- `PaperModal`
 - `task-edit-greenhouse-form`
 - `task-info-greenhouse`
 - `progress-task-greenhouse`
@@ -122,20 +118,18 @@
 - `progress-task-inline-editor-greenhouse`
 - `progress-task-supplement-greenhouse`
 - `recycle-bin-greenhouse`
-- `greenhouse-modal-floating-panel`
+- `paper-floating-panel`
 - `lmVisualRecycleEmpty`
 
 注意：
 
-- 第一阶段迁移任务新建 / 编辑、普通任务详情、进度任务详情和回收站四类大弹窗。
+- 任务新建 / 编辑、普通任务详情、进度任务详情和回收站四类大弹窗统一使用 `PaperModal`（原 `GreenhouseModal` 已于 2026-11-27 拆除，`*-greenhouse-*` 仅为沿用的表单类名 / 测试 id）。
 
-## 4.0.2 我想改全局弹窗 / 小浮层温室皮肤
+## 4.0.2 我想改全局弹窗 / 小浮层纸面皮肤
 
 看：
 
-- `src/components/greenhouse-modal/GreenhouseModal.tsx`
-- `src/components/greenhouse-modal/GreenhouseModal.css`
-- `src/components/greenhouse-modal/greenhouseModalDecor.ts`
+- `src/components/paper/PaperModal.tsx` / `PaperModal.css`、`src/components/paper/paperFloatingPanel.ts`、`src/components/paper/paperModalCompat.ts`、`src/styles/paper-overlays.css`
 - 专注：`src/components/SupplementaryFocusModal.tsx`、`src/components/FocusRecordDetailModal.tsx`
 - AI 抽屉与候选卡：`src/App.tsx`、`src/components/AIAssistant/CandidateCards.tsx`
 - 编辑器工具提示：`src/components/BlockEditor/Toolbar.tsx`、`src/components/BlockEditor/BlockEditor.tsx`、`src/pages/Notes/components/Editor/NotesBlockTypeControls.tsx`、`src/pages/Notes/components/Editor/NotesUndoRedo.tsx`
@@ -147,31 +141,29 @@
 
 搜索：
 
-- `greenhouse-modal-form-stack`
+- `paper-modal-form-stack` 或沿用旧名 `greenhouse-modal-form-stack`
 - `greenhouse-modal-section-card`
-- `greenhouse-modal-compat`
-- `greenhouse-modal-drawer`
-- `greenhouseModalFloatingPanelClassNames`
-- `greenhouseModalCompatClassNames`
+- `paper-modal-compat`
+- `paper-modal-drawer`
+- `paperFloatingPanelClassNames`
+- `paperModalCompatClassNames`
 
 注意：
 
-- 2026-07-27 后温室弹窗外壳已从任务域扩展到主导航可达页面的主弹窗、二级小弹窗、删除确认、Dropdown / Select / DatePicker / TimePicker 等浮层。
-- 新增弹窗优先直接使用 `GreenhouseModal`；不能迁移的 AntD `Modal.confirm` / `Drawer` 至少挂 `greenhouseModalCompatClassNames`。
-- 小下拉、日期时间面板、Tooltip、Popconfirm 默认挂 `greenhouseModalFloatingPanelClassNames`，避免回退到 AntD 白底浮层。
-- AI 抽屉内的候选卡 Select、块编辑器工具栏 Tooltip、Notes 编辑器工具栏 Tooltip 也走同一套浮层类，不再保留黑色旧壳。
-- 任务域补齐阶段已覆盖日期配置、进度条目内的补录 / 编辑小面板、进度详情内补录上层弹窗。
-- 用户选项、健康、睡眠、饮食弹窗仍不在当前任务域覆盖范围。
-- 选择下拉、日期面板、确认气泡、提示气泡这类浮在弹窗上方的小面板统一使用淡黄绿色温室风格；危险确认仍保留暖红 / 琥珀警示。
-- 表单和回收站使用固定底部操作区；详情页操作放在自定义温室标题栏图标按钮。
-- 覆盖式细滑块不得占内容宽高，不得出现底色轨道。
+- 弹窗外壳已覆盖主导航可达页面的主弹窗、二级小弹窗、删除确认、Dropdown / Select / DatePicker / TimePicker 等浮层（2026-07-27 推广；2026-11-27 起为纸面外壳）。
+- 新增弹窗优先直接使用 `PaperModal`；不能迁移的 AntD `Modal.confirm` / `Drawer` 至少挂 `paperModalCompatClassNames`。
+- 小下拉、日期时间面板、Tooltip、Popconfirm 默认挂 `paperFloatingPanelClassNames`，避免回退到 AntD 白底浮层。
+- AI 抽屉内的候选卡 Select、块编辑器工具栏 Tooltip、Notes 编辑器工具栏 Tooltip 也走同一套纸面浮层类。
+- 任务域已覆盖日期配置、进度条目内的补录 / 编辑小面板、进度详情内补录上层弹窗；用户选项、健康、睡眠、饮食弹窗也已迁到 `PaperModal`。
+- 选择下拉、日期面板、确认气泡、提示气泡这类浮在弹窗上方的小面板统一为纸面白底风格；危险确认保留暖红警示。
+- 表单和回收站使用固定底部操作区；详情页操作放在自定义标题栏图标按钮。
 
 ## 4.0.3 我想改项目陪跑进度任务、习惯打卡或重要日子正式场景
 
 看：
 
 - 共享入口与切换：`src/pages/ProjectCompanion/index.tsx`、`src/pages/ProjectCompanion/ProjectCompanion.css`、`src/pages/ProjectCompanion/components/ProjectCompanionSceneHeader.tsx`
-- 项目陪跑共享切换控件：`src/components/GreenhouseSegmentedControl.tsx`、`src/components/GreenhouseSegmentedControl.css`
+- 项目陪跑共享切换控件：`src/components/PaperSegmentedControl.tsx`、`src/components/PaperSegmentedControl.css`（原 `GreenhouseSegmentedControl` 已拆除）
 - 项目陪跑 section 配置：`src/pages/ProjectCompanion/components/ProjectCompanionSections.ts`
 - 进度任务：`src/pages/ProjectCompanion/components/ProjectCompanionProgressPanel.tsx`、`src/pages/ProjectCompanion/components/ProjectCompanionProgressView.tsx`
 - 进度任务紧凑卡：`src/components/ProgressTaskItem.tsx`、`src/components/ProgressTaskItem.css`
@@ -179,13 +171,10 @@
 - 习惯场景：`src/pages/HabitTracker/HabitTrackerScene.tsx`、`src/pages/HabitTracker/HabitTrackerScene.css`
 - 倒计时数据壳：`src/pages/CountdownTimer.tsx`
 - 倒计时场景：`src/pages/CountdownTimer/CountdownTimerScene.tsx`、`src/pages/CountdownTimer/CountdownTimerScene.css`
-- 正式运行时素材：`src/assets/figma-greenhouse/project-companion/*`
-- 页面级生成空态：`src/assets/generated-ui-assets/props/prop-project-companion-*-empty.png`
-- 生成空态 manifest：`src/assets/generated-ui-assets/generatedUiAssetManifest.ts`
-- 生成空态组件：`src/components/generated-ui-assets/GeneratedEmptyState.tsx`
-- 资产语义清单：`src/assets/figma-greenhouse/figmaAssetManifest.ts`
+- 正式运行时素材：已拆除（`src/assets/figma-greenhouse/project-companion/*` 随温室素材整体删除）
+- 页面级生成空态：已拆除（`src/assets/generated-ui-assets/` 已删除，空态改用首页同款纸面 3D 图标）
 - 共享背景与页面切换：`src/App.tsx`、`src/index.css`
-- 视觉 QA：`scripts/visual-qa/figma-greenhouse-parity.mjs`
+- 视觉 QA：`scripts/visual-qa/project-companion-paper-parity.mjs`
 
 搜索：
 
@@ -194,26 +183,21 @@
 - `project-companion-progress`
 - `habit-tracker-figma-scene`
 - `countdown-timer-figma-scene`
-- `app-shared-greenhouse`
-- `prop-project-companion-progress-empty`
-- `prop-project-companion-habits-empty`
-- `prop-project-companion-countdowns-empty`
-- `greenhouseModalFloatingPanelClassNames.datePicker`
+- `paperFloatingPanelClassNames.datePicker`
 
 注意：
 
-- App 只渲染一份 `daily-summary-garden/garden-ground.png`；项目陪跑和两个子场景不得重复铺整页背景。
+- 整页为暖白纸面满铺；历史共享背景 `daily-summary-garden/garden-ground.png` 已删除，不得引用。
 - `project-companion-page` 进入后必须同时挂载进度、习惯、倒计时三个子页；切换只改变可见性，不要恢复 lazy 首次挂载等待。
 - `project-companion-page`、嵌入面板和两个场景根都必须保持 `height: 100% / min-height: 0 / overflow: hidden`，业务滚动只留在进度项目列表/记录流、习惯列表和倒计时记录列表内部。
 - 倒计时页隐藏时通过 `CountdownTimer active={false}` 暂停秒级 tick；不要卸载倒计时页来省 tick。
-- 习惯页日期选择器必须继续走 greenhouse `DatePicker` 浮层，不要恢复原生日期输入。
+- 习惯页日期选择器必须继续走纸面 `DatePicker` 浮层，不要恢复原生日期输入。
 - 习惯卡近 7 天记录必须读取真实 `HabitRecord`；项目陪跑主界面不得显示固定占位记录点或固定数字。
-- 项目陪跑范围内空卡默认走 `GeneratedEmptyState` + 页面级生成贴图，不要回退 AntD 默认 `Empty`。
+- 项目陪跑范围内空卡默认走纸面空态 3D 图标，不要回退 AntD 默认 `Empty`，也不要恢复已删除的生成贴图。
 - 进度任务、习惯、倒计时继续使用各自 command / repository / 主进程存储层边界，不要为了统一视觉合并数据模型。
 - 进度任务只在项目陪跑内使用摘要、项目卡和记录流；任务管理页不再暴露旧 `进度` 视图入口，历史 `progress` activeView 会回退到列表。
-- `.figma/98_240`、`.figma/98_684` 只作设计证据；运行时代码只能引用已迁移资产。
 
-## 4.1 我想改数据统计温室工作台、横向分页或统计导出
+## 4.1 我想改数据统计纸面工作台、横向分页或统计导出
 
 看：
 
@@ -225,9 +209,7 @@
 - `src/pages/Statistics/statisticsRange.ts`
 - `src/pages/Statistics/statisticsScrollContracts.ts`
 - `src/pages/Statistics/exportLogic.ts`
-- `src/assets/figma-greenhouse/statistics/*`
-- `src/assets/figma-greenhouse/figmaAssetManifest.ts`
-- `scripts/visual-qa/figma-greenhouse-parity.mjs`
+- 视觉 QA：`scripts/visual-qa/statistics-paper-parity.mjs`（温室素材已拆除，不再有 Figma 资产清单）
 
 搜索：
 
@@ -240,8 +222,8 @@
 
 注意：
 
-- 2026-06-20 后数据统计已纳入沉浸式温室工作台；页面入口仍是 `src/pages/Statistics/index.tsx`，场景、横向分页、指标派生和滚动合同也放在同一 `src/pages/Statistics/*` 目录，避免 Windows 下大小写目录冲突。
-- 运行时 Figma 素材在 `src/assets/figma-greenhouse/statistics/*`，不得从运行时代码引用 `.figma/*`。
+- 2026-06-20 后数据统计纳入沉浸式工作台（历史为温室稿；2026-11-27 温室拆除后为纸面稿）；页面入口仍是 `src/pages/Statistics/index.tsx`，场景、横向分页、指标派生和滚动合同也放在同一 `src/pages/Statistics/*` 目录，避免 Windows 下大小写目录冲突。
+- 统计页不再使用温室素材（`src/assets/figma-greenhouse/` 已整体删除），也不得从运行时代码引用 `.figma/*`。
 - 页面根、工作区、顶部控制栏、横向舞台和单屏容器不得作为业务滚动容器；只允许 `statisticsScrollContracts.ts` 中的卡内明细容器滚动。
 
 ## 5. 我想改周历竖线对齐、全天栏和网格滚动行为
@@ -251,7 +233,7 @@
 - `src/pages/Calendar/components/WeekView/index.tsx`
 - `src/pages/Calendar/components/WeekView/AllDayRow.tsx`
 - `src/pages/Calendar/components/WeekView/TimeGrid.tsx`
-- `src/styles/greenhouse.css`（周历温室工作台视觉与石墙贴边）
+- `src/styles/shell.css`（共享外壳与周视图视觉；历史 `src/styles/greenhouse.css` 已随温室拆除）
 
 搜索：
 
@@ -301,8 +283,7 @@
 - `electron/focusFloatingWindow.ts`
 - `electron/preload.ts`
 - `electron/main.ts`
-- `src/assets/figma-greenhouse/figmaAssetManifest.ts`
-- `scripts/visual-qa/figma-greenhouse-parity.mjs`
+- 视觉 QA：`scripts/visual-qa/focus-timer-paper-parity.mjs`、`scripts/visual-qa/focus-paper-background-panel-qa.mjs`、`scripts/visual-qa/focus-timer-paper-electron-check.mjs`
 
 搜索：
 
@@ -318,17 +299,16 @@
 - `useFocusTimerController`
 - `useFocusTargets`
 - `useFocusRecords`
-- `figmaGreenhouseAssetGroups.focus`
 
 注意：
 
-- 2026-05-27 的 `.figma/37_210` 温室执行台已按干净基线重做完成；普通页是温室执行台，全屏态是独立沉浸窗。
+- 普通页是纸面执行台（历史称温室执行台；2026-11-27 温室拆除），全屏态是独立沉浸窗；唯一内置背景预设为「纸面光影」（`focus-paper-background.png`）。
 - 2026-06-05 后专注会话运行态不再属于 renderer 页面本地 hook；主进程 `focusSessionRuntime` 是唯一 source of truth，主页面和悬浮窗都只能订阅 snapshot 并通过 IPC 发起 start/pause/resume/stop。
 - 悬浮窗 renderer 是 `src/focus-floating/FocusFloatingWindowApp.tsx`，由 `src/main.tsx` 的 `focusFloating=1` 分流加载；`notes-export=1` 必须继续优先于 `focusFloating=1`。
 - 专注记录保存必须经过 `electron/focusSessionCommandAdapter.ts` 复用 `src/commands/focus.ts`，不要把跨午夜拆分、dailyStats、任务耗时、习惯记录或 progress 派生重新写回 renderer。
-- 后续改 `.figma/37_210` 相关 UI 时必须先跑 Focus 资产 manifest、renderer 定向测试和 `figma-greenhouse-parity.mjs` focus 截图 QA；不得恢复底部小贴士横条、伪造植物等级/经验，或把用户背景铺成整页温室背景。
+- 后续改专注 UI 时必须先跑 renderer 定向测试和 `focus-timer-paper-parity.mjs` / `focus-paper-background-panel-qa.mjs` 截图 QA；不得恢复底部小贴士横条、伪造植物等级/经验，或把用户背景铺成整页温室背景。
 
-## 7.1 我想改健康记录睡眠、饮食/饮水温室工作台
+## 7.1 我想改健康记录睡眠、饮食/饮水纸面工作台
 
 看：
 
@@ -341,9 +321,7 @@
 - `src/pages/DietRecord/components/DietFavoritesPanel.tsx`
 - `src/pages/DietRecord/components/DietTimeline.tsx`
 - `src/pages/DietRecord/components/WaterTracker.tsx`
-- `src/assets/figma-greenhouse/health/*`
-- `src/assets/figma-greenhouse/figmaAssetManifest.ts`
-- `scripts/visual-qa/figma-greenhouse-parity.mjs`
+- 视觉 QA：`scripts/visual-qa/health-paper-parity.mjs`、`scripts/visual-qa/health-paper-electron-check.mjs`
 
 搜索：
 
@@ -354,11 +332,10 @@
 - `health-diet-timeline-scroll`
 - `lmVisualPage=health-sleep`
 - `lmVisualPage=health-diet`
-- `figmaGreenhouseAssetGroups.health`
 
 注意：
 
-- 健康记录页是 scenic/full-bleed 页面，但不使用 shared greenhouse background；睡眠和饮食/饮水使用各自 health Figma 背景。
+- 健康记录页是 scenic/full-bleed 页面，整页与局部均为纸面视觉（历史 health Figma 背景已随温室素材拆除）。
 - 页面根、scene 壳、hero、主舞台外壳不得成为业务滚动容器；历史列表、导入预览、饮食时间线、录入表单、右栏和常吃列表等业务滚动必须使用 `useTransientScrollbar`。
 - 饮食、饮水、睡眠写入继续走 `src/commands/wellness.ts` 和 `src/commands/settings.ts`，不要把主进程存储层（SQLite）写入逻辑散回页面层。
 
@@ -401,7 +378,7 @@
 - `src/pages/Notes/index.tsx`
 - `src/pages/JournalLibrary/index.tsx`
 - `src/pages/JournalLibrary/JournalLibraryWorkspace.tsx`
-- `src/pages/Notes/notes.css`（`.notes-greenhouse` 温室双栏工作台覆盖）
+- `src/pages/Notes/notes.css`（`.notes-greenhouse` 双栏工作台覆盖；名称为沿用旧名，实际已是纸面视觉）
 - `src/services/notes.ts`
 - `src/services/journalLibrary.ts`
 - `electron/notes.ts`
@@ -485,7 +462,7 @@
 - `UI 防重构`
 - `功能原型布局`
 - `AIChatBlock 显示规范`
-- `温室书房`
+- `温室书房`（历史视觉方向；2026-11-27 温室拆除后 AI 页面为纸面工作台，见 `scripts/visual-qa/ai-paper-parity.mjs`）
 - `设计/生图主提示词`
 
 如果任务是让 AI 从头到尾自动开发整条对话助手主线，优先在 implementation plan 内搜索：

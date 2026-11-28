@@ -2,8 +2,8 @@ import React from 'react';
 import { Button, InputNumber, Popconfirm, Select } from 'antd';
 import { DeleteOutlined, FolderOpenOutlined, PictureOutlined, UploadOutlined } from '@ant-design/icons';
 import LocalMediaThumbnail from '../../components/media/LocalMediaThumbnail';
-import { PaperTabs } from '../../components/paper';
-import { greenhouseModalFloatingPanelClassNames } from '../../components/greenhouse-modal';
+import { PaperTabs, paperFloatingPanelClassNames } from '../../components/paper';
+
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 
 type BackgroundItem = {
@@ -66,7 +66,7 @@ const BackgroundGridItem: React.FC<BackgroundGridItemProps> = React.memo(({ back
             onRemove(background.id);
           }}
           onCancel={(event) => event?.stopPropagation()}
-          classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
+          classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
         >
           <Button
             type="text"
@@ -193,7 +193,7 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
             size="small"
             style={{ width: 120 }}
             value={bgTimerSelectValue}
-            classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}
+            classNames={{ popup: { root: paperFloatingPanelClassNames.select } }}
             onChange={(value) => {
               if (value !== 'custom') {
                 onBgTimerIntervalChange(parseFloat(value));

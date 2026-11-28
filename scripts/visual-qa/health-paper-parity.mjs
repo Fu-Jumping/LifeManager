@@ -391,6 +391,7 @@ for (const viewport of viewports) {
     await page.waitForSelector('[data-testid="sleep-record-greenhouse-modal"]', { timeout: 20_000 });
     await page.waitForTimeout(500);
     const sleepModal = await evaluateModal(page, '[data-testid="sleep-record-greenhouse-modal"]');
+    // 温室拆除后贴图/雾层/藤蔓装饰节点已整体移除；「无装饰」当前合同是节点缺席（null）。
     recordCheck(
       'sleep record modal: paper shell and section cards',
       sleepModal?.shellBackground === 'rgb(255, 255, 255)'
@@ -398,9 +399,9 @@ for (const viewport of viewports) {
         && sleepModal?.sectionBackground === 'rgb(246, 243, 238)'
         && sleepModal?.sectionRadius === '10px'
         && sleepModal?.sectionBackdrop === 'none'
-        && sleepModal?.textureDisplay === 'none'
-        && sleepModal?.mistDisplay === 'none'
-        && sleepModal?.vineDisplay === 'none',
+        && sleepModal?.textureDisplay == null
+        && sleepModal?.mistDisplay == null
+        && sleepModal?.vineDisplay == null,
       sleepModal,
     );
     await capture(page, 'health-sleep-record-modal');
@@ -440,13 +441,14 @@ for (const viewport of viewports) {
     await page.waitForSelector('[data-testid="water-goal-paper-modal"]', { timeout: 20_000 });
     await page.waitForTimeout(500);
     const waterModal = await evaluateModal(page, '[data-testid="water-goal-paper-modal"]');
+    // 温室拆除后贴图装饰节点已整体移除；「无装饰」当前合同是节点缺席（null）。
     recordCheck(
       'water goal modal: paper shell and section cards',
       waterModal?.shellBackground === 'rgb(255, 255, 255)'
         && waterModal?.shellBackdrop === 'none'
         && waterModal?.sectionBackground === 'rgb(246, 243, 238)'
         && waterModal?.sectionRadius === '10px'
-        && waterModal?.textureDisplay === 'none',
+        && waterModal?.textureDisplay == null,
       waterModal,
     );
     await capture(page, 'health-water-goal-modal');

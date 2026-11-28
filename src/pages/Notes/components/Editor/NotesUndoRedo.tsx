@@ -14,11 +14,11 @@ import {
   REDO_COMMAND,
   UNDO_COMMAND,
 } from 'lexical';
-import { greenhouseModalFloatingPanelClassNames } from '../../../../components/greenhouse-modal';
+import { paperFloatingPanelClassNames } from '../../../../components/paper';
 
 const isApplePlatform =
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
-const notesToolbarTooltipClassNames = { root: greenhouseModalFloatingPanelClassNames.tooltip };
+const notesToolbarTooltipClassNames = { root: paperFloatingPanelClassNames.tooltip };
 
 export const NotesUndoRedo: React.FC = () => {
   const [iconComponentFor, activeEditor] = useCellValues(iconComponentFor$, activeEditor$);

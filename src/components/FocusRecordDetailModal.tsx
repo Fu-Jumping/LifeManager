@@ -8,8 +8,8 @@ import { getDB } from '../services/db';
 import type { FocusLog, Habit, Task } from '../types';
 import { buildFocusLogDraftFromForm, findFocusLogConflicts, isFocusLogDraftInFuture } from '../utils/focusLogForm';
 import { isActiveHabit } from '../utils/syncFilters';
-import { greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
-import { PaperModal } from './paper';
+
+import { PaperModal, paperFloatingPanelClassNames } from './paper';
 
 interface FocusRecordDetailModalProps {
   visible: boolean;
@@ -153,8 +153,8 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
     }
   };
 
-  const datePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
-  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+  const datePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
+  const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
 
   return (
     <>
@@ -178,7 +178,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
             okText="删除"
             cancelText="取消"
             okButtonProps={{ danger: true }}
-            classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
+            classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
           >
             <Button danger icon={<DeleteOutlined />} className="task-edit-greenhouse-form__delete">
               删除
