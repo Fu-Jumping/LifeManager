@@ -850,6 +850,65 @@ describe('syncRepository', () => {
     ).toBe('upsert');
   });
 
+  it('applies pulled pomodoro cycle settings as one userSettings path record', async () => {
+    const mod = await import('./syncRepository').catch(() => null);
+
+    expect(mod).not.toBeNull();
+    if (!mod) {
+      return;
+    }
+
+    const snapshot = createSnapshot();
+    const applySyncRecords = vi.fn(async (records: any[]) =>
+      applyWithHelper(snapshot, records),
+    );
+    const repository = mod.createSyncRepository({
+      appRepo: {
+        applySyncRecords,
+      } as any,
+    });
+
+    const result = await repository.applyPullRecords([
+      {
+        domain: 'userSettings',
+        recordId: 'focus.pomodoro',
+        operation: 'upsert',
+        payload: {
+          value: {
+            enabled: true,
+            rounds: 6,
+            shortBreakMinutes: 999,
+            longBreakMinutes: 0,
+            sets: 0,
+            autoStartNext: true,
+          },
+        },
+        updatedAt: '2026-11-04T10:00:00.000Z',
+        deviceId: 'device-remote',
+        idempotencyKey: 'remote-setting-focus-pomodoro',
+      },
+    ]);
+
+    expect(result.appliedCount).toBe(1);
+    expect(applySyncRecords).toHaveBeenCalledTimes(1);
+
+    const nextSnapshot = result.snapshot;
+    expect(nextSnapshot.settings.focus.pomodoro).toEqual({
+      enabled: true,
+      rounds: 6,
+      shortBreakMinutes: 60,
+      longBreakMinutes: 0,
+      sets: 0,
+      autoStartNext: true,
+    });
+    expect(
+      nextSnapshot.settings.syncMetadata?.userSettingsPathUpdatedAt?.['focus.pomodoro'],
+    ).toBe('2026-11-04T10:00:00.000Z');
+    expect(
+      nextSnapshot.settings.syncMetadata?.userSettingsPathOperations?.['focus.pomodoro'],
+    ).toBe('upsert');
+  });
+
   it('treats an identical delete tombstone as an idempotent no-op', async () => {
     const mod = await import('./syncRepository').catch(() => null);
 

@@ -7,6 +7,7 @@ import {
   USER_SETTINGS_PATHS,
   isSamePathValue,
   mergeSettings,
+  normalizePomodoroSettings,
 } from '../shared/settings';
 import type {
   AppSettings,
@@ -107,6 +108,8 @@ const getSettingsPathValue = (
       return settings.focus.defaultDuration;
     case 'focus.allowManualEntry':
       return settings.focus.allowManualEntry;
+    case 'focus.pomodoro':
+      return settings.focus.pomodoro;
     case 'focus.sounds.enabled':
       return settings.focus.sounds.enabled;
     case 'focus.display.clockMode':
@@ -192,6 +195,8 @@ const getDefaultSettingsPathValue = (path: UserSettingsPath): unknown => {
       return DEFAULT_USER_SETTINGS.focus.defaultDuration;
     case 'focus.allowManualEntry':
       return DEFAULT_USER_SETTINGS.focus.allowManualEntry;
+    case 'focus.pomodoro':
+      return DEFAULT_USER_SETTINGS.focus.pomodoro;
     case 'focus.sounds.enabled':
       return DEFAULT_USER_SETTINGS.focus.sounds.enabled;
     case 'focus.display.clockMode':
@@ -312,6 +317,9 @@ const setSettingsPathValue = (
     case 'focus.allowManualEntry':
       settings.focus.allowManualEntry =
         value as AppSettings['focus']['allowManualEntry'];
+      return;
+    case 'focus.pomodoro':
+      settings.focus.pomodoro = normalizePomodoroSettings(value);
       return;
     case 'focus.sounds.enabled':
       settings.focus.sounds.enabled =

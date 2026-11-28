@@ -328,6 +328,34 @@
 - 专注记录保存必须经过 `electron/focusSessionCommandAdapter.ts` 复用 `src/commands/focus.ts`，不要把跨午夜拆分、dailyStats、任务耗时、习惯记录或 progress 派生重新写回 renderer。
 - 后续改 `.figma/37_210` 相关 UI 时必须先跑 Focus 资产 manifest、renderer 定向测试和 `figma-greenhouse-parity.mjs` focus 截图 QA；不得恢复底部小贴士横条、伪造植物等级/经验，或把用户背景铺成整页温室背景。
 
+**番茄钟间隔休息与多轮循环（2026-11-04）**
+
+看：
+
+- `src/shared/pomodoroSettings.ts`
+- `src/shared/settings.ts`
+- `src/types/index.ts`（`PomodoroSettings` / `UserSettingsPath`）
+- `src/services/syncApply.ts`
+- `src/services/syncRepository.ts`
+- `src/shared/focusSessionTypes.ts`
+- `electron/focusSessionRuntime.ts`
+- `src/pages/focus-timer/useFocusTimerController.ts`
+- `src/components/settings/UserOptionsFocusTab.tsx`
+- `src/components/UserOptionsModalContent.tsx`
+- `electron/focusSessionRuntime.pomodoro.test.ts`
+- `src/components/UserOptionsModal.pomodoro.test.tsx`
+- `docs/plans/2026-11-04-pomodoro-interval-break-and-repeat-implementation-plan.md`
+
+搜索：`focus.pomodoro`、`PomodoroSettings`、`FocusCycleState`、`resolveNextCycleState`、`phase-changed`、`data-focus-phase`、`番茄钟循环`、`USER_SETTINGS_PATHS`。
+
+注意：
+
+- 循环阶段状态机只在主进程 `focusSessionRuntime`；不要在 renderer 监听 `completed` 后二次 `start()`，否则破坏唯一真源并让悬浮窗断链。
+- `focus.pomodoro` 属于 `userSettings` 路径级同步，整组对象 LWW；不要拆成 6 条逐字段路径，也不要放进 `deviceSettings` 或页面 localStorage。
+- 运行中修改在下次「开始」才生效；只有 `focus` 段落 `focusLogs`，休息段与阶段切换不产生记录或完成通知。
+- 远端值必须经 `normalizePomodoroSettings` clamp 后才能进入状态机。
+- 番茄钟专注时长读取 `settings.focus.defaultDuration`，不要再写死 25 分钟。
+
 ## 7.1 我想改健康记录睡眠、饮食/饮水温室工作台
 
 看：
@@ -370,15 +398,19 @@
 - `src/components/settings/UserOptionsAiTab.tsx`
 - `src/components/settings/UserOptionsDisplayTab.tsx`
 - `src/components/settings/UserOptionsFocusTab.tsx`
+- `src/shared/pomodoroSettings.ts`
 
 搜索：
 
 - `基础设置`
 - `时间设置`
 - `专注设置`
+- `番茄钟循环`
 - `数据设置`
 - `aiValidationResult`
 - `notifyFocusReminderInterval`
+- `focus.pomodoro`
+- `pomodoroEnabled`
 
 ## 9. 我想改 tooltip / passive popover / 全局滚动条基础样式
 

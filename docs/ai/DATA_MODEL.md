@@ -130,6 +130,8 @@ export interface DailyJournal {
 - 当前明确属于 `userSettings` / 可同步偏好的典型字段包括：
   - `schedule.*`
   - `focus.allowManualEntry`
+  - `focus.defaultDuration`
+  - `focus.pomodoro`（整组对象，单条路径）
   - `focus.sounds.enabled`
   - `focus.display.*`
   - `notifications.*`
@@ -170,6 +172,14 @@ export interface DailyJournal {
 - `timeSize`：主时间数字字号档位
 
 悬浮窗版式、任务名显隐和实际宽高不属于 `DBData.settings`，也不进入 userSettings；它们由 Electron 本地 store 保存为 `focusFloatingWindow.display`，当前字段为 `layoutPreset`、`showTargetName`、`width` 和 `height`。三档预设只是快捷入口，实际窗口尺寸以 `width / height` 为准。
+
+`focus.pomodoro` 属于跨设备 `userSettings`，但注册为**单条对象型路径**而非 6 条逐字段路径：
+
+- 字段：`enabled`、`rounds`（1..12）、`shortBreakMinutes`（1..60）、`longBreakMinutes`（0..60，0 跳过）、`sets`（0..12，0 持续循环）、`autoStartNext`
+- 默认值与 clamp 统一在 `src/shared/pomodoroSettings.ts` 的 `normalizePomodoroSettings`，供设置合并、表单回填、远端下发和主进程状态机入口共用
+- 单条路径 LWW 与设置页「整表单一次保存」的写入模式一致，避免远端逐字段下发产生半配置状态
+- 改动会写 `syncMetadata.userSettingsPathUpdatedAt['focus.pomodoro']` 与 `userSettingsPathOperations['focus.pomodoro']`
+- 循环运行态只存在于主进程 runtime 内存，不落 `DBData`，不跨应用重启恢复
 
 ### 2.5 DietRecord / DietFavorite
 

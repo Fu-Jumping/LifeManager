@@ -2146,3 +2146,10 @@
   4. 迁移基线只认 `%APPDATA%/lifemanager/db.json` 本体：目录内 `db.json.import-backup-*` 旧快照与仓库内 `artifacts/eval-backup-*` 评测快照一律不作为迁移基线；迁移必须幂等（已有可用库时跳过），迁移前自动备份 `db.json.pre-sqlite-<ts>` 并记录 md5，失败自动回退 JSON 路径。
 - 防复犯检查项：改存储层前先读 `docs/ai/DATA_MODEL.md`「存储形态」（payload JSON 文本列是记录唯一真源，列化字段只是派生索引）；做备份 / 评测备份时以「关闭应用后复制 `lifemanager.db` 单文件 + md5」为准，不再按旧 `db.json` 口径操作；验收时必须核查 `git diff` 不含 `apps/server/`、`src/`、`electron/preload.ts`、`index.html`。
 - 关联模块：electron/storage / electron/db.ts / docs/ai/DATA_MODEL.md 存储形态 / docs/ai/TESTING.md 迁移演练 / docs/plans/2026-10-18-storage-sqlite-migration-plan.md
+
+- 日期：2026-11-23
+- 对话类型：关键修改 / 桌面 UI 改版方向
+- 对话摘要：用户与团队决定放弃植物花园拟真材质，后续整体界面改用新版轻量、简洁的视觉方向。
+- 落地动作：通过 Figma MCP 只读核验 [新版「今日总结」](https://www.figma.com/design/GVbPZh4GR2J7qA9jEoSRU8/LifeManager--Copy-?node-id=31-1807) 及公共组件页，完成可读性和复刻可行性评估。本轮未实施新版界面。
+- 后续约束：新版按新稿评估视觉还原范围。当前文件仅核验到一张完整业务页面，其他页面、交互状态和窗口尺寸规格按后续确认的设计稿确定。
+- 关联模块：App Shell / DailySummary / 全局视觉规范

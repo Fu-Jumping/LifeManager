@@ -25,8 +25,12 @@ const readInitialMode = (): FocusTimerMode => {
   return isFocusTimerMode(savedMode) ? savedMode : 'stopwatch';
 };
 
-const resolveInitialSeconds = (mode: FocusTimerMode, customMinutes: number): number => {
-  if (mode === 'pomodoro') return 25 * 60;
+const resolveInitialSeconds = (
+  mode: FocusTimerMode,
+  customMinutes: number,
+  defaultDurationMinutes: number,
+): number => {
+  if (mode === 'pomodoro') return Math.max(1, defaultDurationMinutes) * 60;
   if (mode === 'custom') return Math.max(1, customMinutes) * 60;
   return 0;
 };
@@ -57,11 +61,12 @@ export const useFocusTimerController = (
   const [customMinutes, setCustomMinutesState] = React.useState(() => defaultDurationMinutes);
   const hasEditedCustomMinutesRef = React.useRef(false);
   const completedEventKeyRef = React.useRef<string | null>(null);
+  const phaseChangedEventKeyRef = React.useRef<string | null>(null);
 
   const mode = modeState;
   const snapshot = bridge.snapshot ?? focusSessionFallbackSnapshot;
   const isSharedSessionVisible = snapshot.status !== 'idle';
-  const idleInitialTimeSeconds = resolveInitialSeconds(mode, customMinutes);
+  const idleInitialTimeSeconds = resolveInitialSeconds(mode, customMinutes, defaultDurationMinutes);
   const canStart = canStartFocus(options.selection);
 
   React.useEffect(() => {
@@ -89,6 +94,21 @@ export const useFocusTimerController = (
     completedEventKeyRef.current = eventKey;
     options.onSessionCompleted?.();
   }, [options, snapshot.completedAtMs, snapshot.lastEvent, snapshot.startedAtMs, snapshot.status]);
+
+  React.useEffect(() => {
+    if (snapshot.lastEvent !== 'phase-changed') return;
+    const cycle = snapshot.cycle;
+    const eventKey = [
+      snapshot.startedAtMs ?? 'phase',
+      cycle?.phase ?? '',
+      cycle?.setIndex ?? 0,
+      cycle?.roundInSet ?? 0,
+    ].join(':');
+    if (phaseChangedEventKeyRef.current === eventKey) return;
+
+    phaseChangedEventKeyRef.current = eventKey;
+    options.playSfx('break');
+  }, [options, snapshot.cycle, snapshot.lastEvent, snapshot.startedAtMs]);
 
   const setMode = React.useCallback((nextMode: FocusTimerMode) => {
     if (isSharedSessionVisible) return;
@@ -127,8 +147,16 @@ export const useFocusTimerController = (
       initialTimeSeconds: idleInitialTimeSeconds,
       selection,
       soundsEnabled: options.soundsEnabled,
+      cycle: mode === 'pomodoro' ? options.pomodoroSettings : undefined,
     });
-  }, [bridge, customMinutes, idleInitialTimeSeconds, mode, options, snapshot.status]);
+  }, [
+    bridge,
+    customMinutes,
+    idleInitialTimeSeconds,
+    mode,
+    options,
+    snapshot.status,
+  ]);
 
   const pause = React.useCallback(async () => {
     if (snapshot.status !== 'running') return;
@@ -142,16 +170,17 @@ export const useFocusTimerController = (
 
   const requestStop = React.useCallback(() => {
     if (snapshot.status !== 'running' && snapshot.status !== 'paused') return;
+    const isOnBreak = Boolean(snapshot.cycle && snapshot.cycle.phase !== 'focus');
     options.confirmStop({
       onOk: async () => {
         options.playSfx('end');
-        if (snapshot.elapsedMs < 60_000) {
+        if (!isOnBreak && snapshot.elapsedMs < 60_000) {
           options.onInfo('时间太短，不保存记录');
         }
         await bridge.stop({ save: true });
       },
     });
-  }, [bridge, options, snapshot.elapsedMs, snapshot.status]);
+  }, [bridge, options, snapshot.cycle, snapshot.elapsedMs, snapshot.status]);
 
   const rejectExternalStartIfBusy = React.useCallback((): boolean => {
     if (snapshot.status === 'running' || snapshot.status === 'paused') {
@@ -177,6 +206,7 @@ export const useFocusTimerController = (
         modeStatusLabel: snapshot.modeStatusLabel,
         selection: snapshot.selection,
         canStart: canStartFocus(snapshot.selection),
+        cycle: snapshot.cycle ?? null,
       }
     : {
         status: 'idle' as const,
@@ -193,6 +223,7 @@ export const useFocusTimerController = (
         modeStatusLabel: `${MODE_LABELS[mode]} · 未开始`,
         selection: options.selection,
         canStart,
+        cycle: null,
       };
 
   return {

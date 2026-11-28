@@ -576,6 +576,16 @@ export interface StartupSnapshot extends StartupThemeSnapshot {
   showSplashScreen: boolean;
 }
 
+/** 番茄钟循环配置。整组作为单条 userSettings 路径参与跨设备同步。 */
+export interface PomodoroSettings {
+  enabled: boolean;
+  rounds: number;
+  shortBreakMinutes: number;
+  longBreakMinutes: number;
+  sets: number;
+  autoStartNext: boolean;
+}
+
 export interface AppSettings {
   general: {
     username: string;
@@ -609,6 +619,7 @@ export interface AppSettings {
   focus: {
     defaultDuration: number;
     allowManualEntry: boolean;
+    pomodoro: PomodoroSettings;
     sounds: {
       enabled?: boolean;
       volume: number;
@@ -673,6 +684,7 @@ export type UserSettingsPath =
   | 'schedule.dateSeparator'
   | 'focus.defaultDuration'
   | 'focus.allowManualEntry'
+  | 'focus.pomodoro'
   | 'focus.sounds.enabled'
   | 'focus.display.clockMode'
   | 'focus.display.clockHourCycle'
@@ -714,7 +726,8 @@ export type AppSettingsPatch = {
   general?: Partial<AppSettings['general']>;
   companion?: Partial<AppSettings['companion']>;
   schedule?: Partial<AppSettings['schedule']>;
-  focus?: Partial<Omit<AppSettings['focus'], 'sounds' | 'display'>> & {
+  focus?: Partial<Omit<AppSettings['focus'], 'sounds' | 'display' | 'pomodoro'>> & {
+    pomodoro?: Partial<PomodoroSettings>;
     sounds?: Partial<AppSettings['focus']['sounds']>;
     display?: Partial<AppSettings['focus']['display']>;
   };
@@ -739,6 +752,7 @@ export type UserSettings = {
   focus: {
     defaultDuration: AppSettings['focus']['defaultDuration'];
     allowManualEntry: AppSettings['focus']['allowManualEntry'];
+    pomodoro: AppSettings['focus']['pomodoro'];
     sounds: Pick<AppSettings['focus']['sounds'], 'enabled'>;
     display: AppSettings['focus']['display'];
   };

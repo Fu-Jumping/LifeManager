@@ -1,6 +1,7 @@
 import type React from 'react';
-import type { FocusLog, Habit, HabitRecord, Task } from '../../types';
+import type { FocusLog, Habit, HabitRecord, PomodoroSettings, Task } from '../../types';
 import type {
+  FocusCycleState,
   FocusSessionMode,
   FocusSessionSelection,
   FocusSessionStatus,
@@ -23,14 +24,16 @@ export interface FocusTimerControllerState {
   startedAtMs: number | null;
   elapsedMs: number;
   displayTime: string;
-  statusLabel: '未开始' | '专注中' | '暂停中' | '已完成';
+  statusLabel: '未开始' | '专注中' | '休息中' | '暂停中' | '已完成';
   modeStatusLabel: string;
   selection: FocusSelection;
   canStart: boolean;
+  cycle: FocusCycleState | null;
 }
 
 export interface UseFocusTimerControllerOptions {
   defaultDurationMinutes: number;
+  pomodoroSettings: PomodoroSettings;
   volume: number;
   soundsEnabled: boolean;
   selection: FocusSelection;

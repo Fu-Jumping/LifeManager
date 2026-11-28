@@ -295,11 +295,20 @@ metadata 需要记录健康场景根、active section、App shared greenhouse �
 优先看：
 
 - `electron/focusSessionRuntime.test.ts`
+- `electron/focusSessionRuntime.pomodoro.test.ts`
 - `electron/focusSessionCommandAdapter.test.ts`
 - `electron/focusFloatingWindow.test.ts`
 - `electron/db.handlers.test.ts`
 - `electron/notifications.test.ts`
 - `src/shared/settings.test.ts`
+- `src/shared/pomodoroSettings.test.ts`
+- `src/services/syncApply.pomodoro.test.ts`
+- `src/services/syncRepository.test.ts`（`focus.pomodoro` round-trip）
+- `src/components/settings/UserOptionsFocusTab.test.tsx`
+- `src/components/UserOptionsModal.pomodoro.test.tsx`
+- `src/pages/focus-timer/useFocusTimerController.pomodoro.test.tsx`
+- `src/pages/focus-timer/focusPomodoroSurfaces.test.tsx`
+- `src/focus-floating/FocusFloatingWindowApp.pomodoro.test.tsx`
 - `src/pages/focus-timer/focusDisplaySettings.test.ts`
 - `src/pages/focus-timer/useFocusDisplaySettings.test.tsx`
 - `src/pages/focus-timer/useFocusFloatingDisplaySettings.test.tsx`
@@ -336,6 +345,7 @@ npx vitest run --config vitest.electron.config.ts electron/db.handlers.test.ts e
 - 独立悬浮窗 renderer 不能依赖主窗口 localStorage；主窗口设置变化需要通过主进程 `db:updated` 广播让悬浮窗实时更新。
 - 系统专注休息提醒归主进程 `focusSessionRuntime -> notificationManager` 快照链路；renderer 页面级测试只验证 UI、页面不反向同步系统提醒、刷新联动和 IPC 调用，不重新断言 renderer 自己保存 focus log。
 - 跨午夜拆分、任务耗时、习惯记录、dailyStats 和 progress 派生归主进程 runtime / command adapter 测试覆盖。
+- 番茄钟循环回归必须覆盖：focus / shortBreak / longBreak 阶段推进、只有 focus 段落库、`sets = 0` 持续循环、`autoStartNext = false` 手动衔接、`enabled = false` 与 `custom` / `stopwatch` 保持旧行为、阶段切换只发 `phase-changed` 不触发完成通知；`focus.pomodoro` 路径还要覆盖设置规范化 clamp、同步 upsert / delete tombstone 与 `userSettingsPath*` 元数据。
 - 关闭/退出相关回归必须把主窗口 close、托盘退出、托盘菜单退出取消、`before-quit` 专注确认取消、second-instance 唤起和悬浮窗返回主界面一起覆盖；主窗口缺失时应验证恢复路径会重建主界面，并在窗口加载完成后再打开专注时钟。
 
 ### 3.6 WeekView / 课程

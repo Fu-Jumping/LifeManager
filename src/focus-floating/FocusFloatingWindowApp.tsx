@@ -415,6 +415,7 @@ const FocusFloatingWindowApp: React.FC = () => {
       className="focus-floating-window"
       data-testid="focus-floating-window"
       data-status={snapshot.status}
+      data-focus-phase={snapshot.cycle?.phase ?? 'none'}
       data-layout-preset={floatingDisplaySettings.layoutPreset}
       data-responsive-layout={responsiveMetrics.responsiveLayout}
       data-density={responsiveMetrics.density}

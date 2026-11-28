@@ -1,11 +1,13 @@
 import dayjs from 'dayjs';
-import type { FocusLog } from '../src/types';
+import type { FocusLog, PomodoroSettings } from '../src/types';
 import type {
+  FocusCycleState,
   FocusSessionLastEvent,
   FocusSessionSnapshot,
   FocusSessionStartInput,
   FocusSessionStopOptions,
 } from '../src/shared/focusSessionTypes';
+import { normalizePomodoroSettings } from '../src/shared/pomodoroSettings';
 
 type TimerId = ReturnType<typeof setInterval>;
 
@@ -31,6 +33,12 @@ const MODE_LABELS = {
   pomodoro: '番茄钟',
   custom: '自定义倒计时',
   stopwatch: '正计时',
+} as const;
+
+const PHASE_LABELS = {
+  focus: '专注',
+  shortBreak: '短休息',
+  longBreak: '长休息',
 } as const;
 
 const formatTime = (seconds: number): string => {
@@ -63,7 +71,116 @@ const createIdleSnapshot = (): FocusSessionSnapshot => ({
   progressPercent: 0,
   completedAtMs: null,
   lastEvent: 'idle',
+  cycle: null,
 });
+
+const buildModeStatusLabel = (
+  mode: FocusSessionSnapshot['mode'],
+  statusLabel: FocusSessionSnapshot['statusLabel'],
+  cycle?: FocusCycleState | null,
+): string => {
+  const modeLabel = MODE_LABELS[mode];
+  if (!cycle) return `${modeLabel} · ${statusLabel}`;
+  if (cycle.phase === 'focus') {
+    return `${modeLabel} · 第 ${cycle.roundInSet}/${cycle.roundsPerSet} 轮 · ${statusLabel}`;
+  }
+
+  const anchor = cycle.phase === 'longBreak'
+    ? `第 ${cycle.setIndex} 组结束`
+    : `第 ${cycle.roundInSet}/${cycle.roundsPerSet} 轮后`;
+  return `${modeLabel} · ${PHASE_LABELS[cycle.phase]} · ${anchor} · ${statusLabel}`;
+};
+
+const buildCycleState = (config: PomodoroSettings): FocusCycleState => ({
+  phase: 'focus',
+  roundInSet: 1,
+  setIndex: 1,
+  roundsPerSet: config.rounds,
+  totalSets: config.sets,
+  completedFocusRounds: 0,
+  plannedFocusRounds: config.sets > 0 ? config.sets * config.rounds : 0,
+});
+
+/** 纯函数：返回下一阶段；返回 null 表示整套循环结束。 */
+export const resolveNextCycleState = (
+  current: FocusCycleState,
+  config: PomodoroSettings,
+): FocusCycleState | null => {
+  const shared = {
+    roundsPerSet: current.roundsPerSet,
+    totalSets: current.totalSets,
+    plannedFocusRounds: current.plannedFocusRounds,
+  };
+
+  if (current.phase === 'focus') {
+    const completed = current.completedFocusRounds + 1;
+    if (config.sets > 0 && completed >= config.sets * config.rounds) return null;
+
+    if (current.roundInSet >= config.rounds) {
+      if (config.longBreakMinutes > 0) {
+        return {
+          ...shared,
+          phase: 'longBreak',
+          roundInSet: current.roundInSet,
+          setIndex: current.setIndex,
+          completedFocusRounds: completed,
+        };
+      }
+      return {
+        ...shared,
+        phase: 'focus',
+        roundInSet: 1,
+        setIndex: current.setIndex + 1,
+        completedFocusRounds: completed,
+      };
+    }
+
+    if (config.shortBreakMinutes > 0) {
+      return {
+        ...shared,
+        phase: 'shortBreak',
+        roundInSet: current.roundInSet,
+        setIndex: current.setIndex,
+        completedFocusRounds: completed,
+      };
+    }
+    return {
+      ...shared,
+      phase: 'focus',
+      roundInSet: current.roundInSet + 1,
+      setIndex: current.setIndex,
+      completedFocusRounds: completed,
+    };
+  }
+
+  if (current.phase === 'longBreak') {
+    return {
+      ...shared,
+      phase: 'focus',
+      roundInSet: 1,
+      setIndex: current.setIndex + 1,
+      completedFocusRounds: current.completedFocusRounds,
+    };
+  }
+
+  return {
+    ...shared,
+    phase: 'focus',
+    roundInSet: current.roundInSet + 1,
+    setIndex: current.setIndex,
+    completedFocusRounds: current.completedFocusRounds,
+  };
+};
+
+const phaseDurationSeconds = (
+  cycle: FocusCycleState,
+  config: PomodoroSettings,
+  focusSeconds: number,
+): number => {
+  if (cycle.phase === 'focus') return Math.max(1, focusSeconds);
+  if (cycle.phase === 'shortBreak') return config.shortBreakMinutes * 60;
+  return config.longBreakMinutes * 60;
+};
 
 export const createFocusSessionRuntime = ({
   addFocusSession,
@@ -73,6 +190,8 @@ export const createFocusSessionRuntime = ({
   clearInterval: cancelInterval = clearInterval,
 }: FocusSessionRuntimeDeps): FocusSessionRuntime => {
   let snapshot = createIdleSnapshot();
+  let cycleConfig: PomodoroSettings | null = null;
+  let focusSecondsForCycle = 0;
   let runningSinceMs: number | null = null;
   let elapsedMsSnapshot = 0;
   let timerId: TimerId | null = null;
@@ -131,7 +250,9 @@ export const createFocusSessionRuntime = ({
     const progressPercent = snapshot.mode === 'stopwatch' || snapshot.initialTimeSeconds <= 0
       ? 0
       : clampProgressPercent(((snapshot.initialTimeSeconds - timeSeconds) / snapshot.initialTimeSeconds) * 100);
-    const statusLabel = snapshot.status === 'running' ? '专注中' : '暂停中';
+    const statusLabel: FocusSessionSnapshot['statusLabel'] = snapshot.status === 'running'
+      ? (snapshot.cycle && snapshot.cycle.phase !== 'focus' ? '休息中' : '专注中')
+      : '暂停中';
 
     return {
       ...snapshot,
@@ -141,7 +262,7 @@ export const createFocusSessionRuntime = ({
       elapsedMs,
       displayTime: formatTime(timeSeconds),
       statusLabel,
-      modeStatusLabel: `${MODE_LABELS[snapshot.mode]} · ${statusLabel}`,
+      modeStatusLabel: buildModeStatusLabel(snapshot.mode, statusLabel, snapshot.cycle),
       progressPercent,
       lastEvent,
     };
@@ -166,6 +287,8 @@ export const createFocusSessionRuntime = ({
     runningSinceMs = null;
     elapsedMsSnapshot = 0;
     didComplete = false;
+    cycleConfig = null;
+    focusSecondsForCycle = 0;
     clearTimer();
     snapshot = {
       ...createIdleSnapshot(),
@@ -201,28 +324,95 @@ export const createFocusSessionRuntime = ({
     });
   };
 
-  const completeCountdown = async () => {
+  const enterPhase = (nextCycle: FocusCycleState, autoStart: boolean) => {
+    const config = cycleConfig;
+    if (!config) return snapshot;
+
+    const seconds = phaseDurationSeconds(nextCycle, config, focusSecondsForCycle);
+    const phaseStartedAtMs = now();
+    const statusLabel: FocusSessionSnapshot['statusLabel'] = autoStart
+      ? (nextCycle.phase === 'focus' ? '专注中' : '休息中')
+      : '暂停中';
+
+    elapsedMsSnapshot = 0;
+    runningSinceMs = autoStart ? phaseStartedAtMs : null;
+    didComplete = false;
+    clearTimer();
+
+    snapshot = {
+      ...createIdleSnapshot(),
+      status: autoStart ? 'running' : 'paused',
+      mode: 'pomodoro',
+      customMinutes: snapshot.customMinutes,
+      selection: snapshot.selection,
+      cycle: nextCycle,
+      hasStarted: true,
+      isActive: autoStart,
+      timeSeconds: seconds,
+      initialTimeSeconds: seconds,
+      elapsedMs: 0,
+      startedAtMs: phaseStartedAtMs,
+      startedDate: dayjs(phaseStartedAtMs).format('YYYY-MM-DD'),
+      startedTime: dayjs(phaseStartedAtMs).format('HH:mm'),
+      displayTime: formatTime(seconds),
+      statusLabel,
+      modeStatusLabel: buildModeStatusLabel('pomodoro', statusLabel, nextCycle),
+      progressPercent: 0,
+      completedAtMs: null,
+      lastEvent: 'phase-changed',
+    };
+
+    if (autoStart) ensureTimer();
+    return publish(snapshot);
+  };
+
+  const finishCountdown = async () => {
     if (didComplete) return;
     didComplete = true;
-    elapsedMsSnapshot = getElapsedMsAt(now());
+    const endedAtMs = now();
+    elapsedMsSnapshot = getElapsedMsAt(endedAtMs);
     runningSinceMs = null;
     clearTimer();
-    const completedSnapshot = publish({
-      ...buildSnapshot(now(), 'completed'),
+
+    // 先把结束瞬间的计时值写入内存态，保证落库读数与界面最后一眼一致。
+    const ended = buildSnapshot(endedAtMs, 'completed');
+    snapshot = ended;
+    const isFocusPhase = !ended.cycle || ended.cycle.phase === 'focus';
+    const config = cycleConfig;
+    const nextCycle = config && ended.cycle
+      ? resolveNextCycleState(ended.cycle, config)
+      : null;
+
+    if (nextCycle && config) {
+      if (isFocusPhase) await persistCurrentSession(true);
+      enterPhase(nextCycle, config.autoStartNext);
+      return;
+    }
+
+    const completedSnapshot: FocusSessionSnapshot = {
+      ...ended,
       status: 'completed',
       hasStarted: false,
       isActive: false,
       timeSeconds: 0,
       elapsedMs: elapsedMsSnapshot,
-      displayTime: formatTime(snapshot.initialTimeSeconds),
+      displayTime: formatTime(ended.initialTimeSeconds > 0 ? ended.initialTimeSeconds : Math.floor(ended.elapsedMs / 1000)),
       statusLabel: '已完成',
-      modeStatusLabel: `${MODE_LABELS[snapshot.mode]} · 已完成`,
+      modeStatusLabel: `${MODE_LABELS[ended.mode]} · 已完成`,
       progressPercent: 100,
-      completedAtMs: now(),
+      completedAtMs: endedAtMs,
       lastEvent: 'completed',
-    });
-    await persistCurrentSession(true);
+      cycle: ended.cycle ?? null,
+    };
+
+    // 非循环会话沿用既有顺序：先同步发布完成态，再落库，避免改动完成通知时序。
     publish(completedSnapshot);
+    if (isFocusPhase) {
+      await persistCurrentSession(true);
+      publish(completedSnapshot);
+    }
+    cycleConfig = null;
+    focusSecondsForCycle = 0;
   };
 
   const tick = () => {
@@ -234,7 +424,7 @@ export const createFocusSessionRuntime = ({
       next.timeSeconds <= 0 &&
       Math.floor(next.elapsedMs / 1000) >= next.initialTimeSeconds
     ) {
-      void completeCountdown();
+      void finishCountdown();
     }
   };
 
@@ -255,7 +445,19 @@ export const createFocusSessionRuntime = ({
         return snapshot;
       }
 
+      const config = input.mode === 'pomodoro' && input.cycle?.enabled
+        ? normalizePomodoroSettings(input.cycle)
+        : null;
+      cycleConfig = config;
+      focusSecondsForCycle = Math.max(1, input.initialTimeSeconds);
+
+      const cycle = config ? buildCycleState(config) : null;
+      const initialTimeSeconds = cycle && config
+        ? phaseDurationSeconds(cycle, config, focusSecondsForCycle)
+        : input.initialTimeSeconds;
       const startedAtMs = now();
+      const statusLabel: FocusSessionSnapshot['statusLabel'] = '专注中';
+
       runningSinceMs = startedAtMs;
       elapsedMsSnapshot = 0;
       didComplete = false;
@@ -265,17 +467,18 @@ export const createFocusSessionRuntime = ({
         mode: input.mode,
         customMinutes: Math.max(1, Math.floor(input.customMinutes || 1)),
         selection: input.selection,
+        cycle,
         hasStarted: true,
         isActive: true,
-        timeSeconds: input.initialTimeSeconds,
-        initialTimeSeconds: input.initialTimeSeconds,
+        timeSeconds: initialTimeSeconds,
+        initialTimeSeconds,
         elapsedMs: 0,
         startedAtMs,
         startedDate: dayjs(startedAtMs).format('YYYY-MM-DD'),
         startedTime: dayjs(startedAtMs).format('HH:mm'),
-        displayTime: formatTime(input.initialTimeSeconds),
-        statusLabel: '专注中',
-        modeStatusLabel: `${MODE_LABELS[input.mode]} · 专注中`,
+        displayTime: formatTime(initialTimeSeconds),
+        statusLabel,
+        modeStatusLabel: buildModeStatusLabel(input.mode, statusLabel, cycle),
         progressPercent: 0,
         completedAtMs: null,
         lastEvent: 'started',
@@ -297,7 +500,17 @@ export const createFocusSessionRuntime = ({
     },
     resume: () => {
       if (snapshot.status !== 'paused') return snapshot;
-      runningSinceMs = now();
+      const resumedAtMs = now();
+      // 手动衔接：阶段切换后等待用户确认的时间不应算进专注开始时间。
+      if (snapshot.lastEvent === 'phase-changed' && snapshot.elapsedMs === 0) {
+        snapshot = {
+          ...snapshot,
+          startedAtMs: resumedAtMs,
+          startedDate: dayjs(resumedAtMs).format('YYYY-MM-DD'),
+          startedTime: dayjs(resumedAtMs).format('HH:mm'),
+        };
+      }
+      runningSinceMs = resumedAtMs;
       snapshot = {
         ...snapshot,
         status: 'running',
@@ -315,24 +528,27 @@ export const createFocusSessionRuntime = ({
       runningSinceMs = null;
       snapshot = buildSnapshot(now(), options.completed ? 'completed' : 'stopped');
       clearTimer();
-      if (options.save) {
+      const isFocusPhase = !snapshot.cycle || snapshot.cycle.phase === 'focus';
+      if (options.save && isFocusPhase) {
         await persistCurrentSession(Boolean(options.completed));
       }
 
       if (options.completed) {
-        const completedSnapshot = {
+        const completedSnapshot: FocusSessionSnapshot = {
           ...snapshot,
-          status: 'completed' as const,
+          status: 'completed',
           hasStarted: false,
           isActive: false,
           timeSeconds: 0,
           displayTime: formatTime(snapshot.initialTimeSeconds > 0 ? snapshot.initialTimeSeconds : Math.floor(snapshot.elapsedMs / 1000)),
-          statusLabel: '已完成' as const,
+          statusLabel: '已完成',
           modeStatusLabel: `${MODE_LABELS[snapshot.mode]} · 已完成`,
           progressPercent: 100,
           completedAtMs: now(),
-          lastEvent: 'completed' as const,
+          lastEvent: 'completed',
         };
+        cycleConfig = null;
+        focusSecondsForCycle = 0;
         return publish(completedSnapshot);
       }
 

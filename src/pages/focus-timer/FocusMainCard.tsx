@@ -71,6 +71,7 @@ export const FocusMainCard: React.FC<FocusMainCardProps> = ({
   return (
     <section
       data-testid="focus-main-card"
+      data-focus-phase={state.cycle?.phase ?? 'none'}
       data-focus-background-asset={atmosphereBackgroundAssetName}
       data-focus-background-source={atmosphereBackgroundUrl || ''}
       data-side-panel-state={isSidePanelCollapsed ? 'collapsed' : 'expanded'}
@@ -144,6 +145,16 @@ export const FocusMainCard: React.FC<FocusMainCardProps> = ({
             disabled={state.hasStarted}
             onChange={controller.setMode}
           />
+
+          {state.cycle ? (
+            <span
+              className="focus-main-card__cycle-tag"
+              data-testid="focus-main-card-cycle-tag"
+              data-focus-phase={state.cycle.phase}
+            >
+              第 {state.cycle.roundInSet}/{state.cycle.roundsPerSet} 轮 · 第 {state.cycle.setIndex} 组
+            </span>
+          ) : null}
 
           {state.mode === 'custom' && !state.hasStarted ? (
             <label

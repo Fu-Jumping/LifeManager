@@ -4,6 +4,8 @@
 
 `专注时钟` 是执行态页面，当前形态是温室执行台。它让用户在同一屏内选择任务/习惯/自定义内容、启动计时、切换背景音、查看最近专注，并通过全屏模式或置顶悬浮窗进入更少干扰的沉浸计时。
 
+番茄钟默认按「专注 → 间隔休息 → 专注 → … → 组末长休息」循环推进，循环参数在 `用户选项 > 专注设置 > 番茄钟循环` 中调整并跨设备同步；关闭循环开关后回到单次倒计时。
+
 ## 界面结构
 
 ```mermaid
@@ -46,9 +48,34 @@ graph TD
 - 背景设置中的清除操作用于清除自选状态并回到第一默认 `植物温室`，不产生持久空背景
 - 计时模式：`正计时`、`番茄钟`、`自定义倒计时`
 - 未选择专注内容时，开始按钮仍可点击并显示提示，不会静默失效
-- 自定义倒计时在主卡内设置分钟；番茄钟固定 25 分钟；正计时隐藏时长输入
+- 自定义倒计时在主卡内设置分钟；番茄钟专注时长读取 `默认专注时长（分钟）`；正计时隐藏时长输入
+- 循环运行时模式区额外显示 `第 N/M 轮 · 第 K 组` 短标签；根节点带 `data-focus-phase` 暴露当前阶段
 - 底部控制使用普通态与全屏态共享的真实图标按钮：切换下一首背景音、开始/暂停/继续、结束专注
 - 右侧 `选择专注内容 / 成长预览 / 专注成就` 区域默认展开，可通过主卡右缘图标按钮折叠隐藏；折叠时计时区继续保留并扩展可用空间，不改变当前选择或计时状态
+
+### 番茄钟循环机制
+
+设置项位于 `用户选项 > 专注设置 > 番茄钟循环`：
+
+| 设置项 | 默认 | 说明 |
+| --- | --- | --- |
+| `启用间隔休息与多轮循环` | 开启 | 关闭后番茄钟退回单次倒计时，行为与改动前一致 |
+| `每组专注轮数` | 4 | 1..12 |
+| `重复组数（0 为持续循环）` | 1 | 0..12；0 表示不限组数，只能手动结束 |
+| `间隔休息（分钟）` | 5 | 1..60，每轮专注后进入短休息 |
+| `组末长休息（分钟，0 为跳过）` | 15 | 0..60；0 表示跳过长休息直接进入下一组 |
+| `自动进入下一段` | 开启 | 关闭时每段结束停在暂停态，点继续才开始下一段 |
+
+运行规则：
+
+- 三个阶段：`专注 / 短休息 / 长休息`，由主进程 runtime 统一推进，主页面、全屏沉浸窗和悬浮窗订阅同一 snapshot。
+- 每个专注段结束写入一条真实 `focusLogs`；休息段不写记录；阶段切换不弹「本次专注已完成」，只有整套循环结束才发完成通知。
+- 阶段切换播放 `break.wav`，只有整套循环结束才播放完成音。
+- 结束专注时只保存当前专注段，休息时长不计入。
+- 运行中修改设置在下一次「开始」时生效，不打断当前循环；设置页有对应说明。
+- 循环运行态只存在内存，不跨应用重启恢复。
+- `settings.focus.pomodoro` 属于可跨设备同步的正式偏好，注册为单条 `userSettings` 路径；悬浮窗版式等仍是设备本地偏好。
+- 正计时与自定义倒计时不受循环配置影响。
 
 ### 成长预览与成就
 
@@ -71,6 +98,7 @@ graph TD
 - 不显示普通温室左卡、成长面板或整页温室背景
 - 保留计时、开始/暂停/继续/结束、切换背景音、设置与退出全屏
 - 时间显示跟随同一套显示设置；真实时钟模式只显示当前时间，全部显示时计时为主、真实时钟为辅，完成态优先展示本次专注时长
+- 阶段与轮次跟随 `modeStatusText`，根节点同样带 `data-focus-phase`
 - 左侧提供横条式设置抽屉；默认只显示抽屉开关，展开后从左侧拉出并横向排列 `背景音设置 / 背景图设置 / 显示设置` 三个图标按钮
 - `退出全屏` 不进入设置抽屉，单独固定在右上角
 - 选择内容文案只保留白字与阴影，不额外叠加胶囊、玻璃片或卡片承托层
@@ -85,12 +113,12 @@ graph TD
 - 边缘/四角拖动结果会同步写回悬浮窗本地宽高设置，主窗口显示设置面板与悬浮窗实际尺寸保持一致
 - 悬浮窗按实际尺寸响应式排版：低高度使用横条布局，窄高尺寸把任务名和按钮移动到圆环下方，三行布局会压缩间距/控件避免裁切，其余尺寸使用标准布局并随空间放大
 - 手动从专注主卡打开；关闭按钮只隐藏悬浮窗，不停止当前专注
-- 展示当前专注内容、时间、状态和环形进度
+- 展示当前专注内容、时间、状态和环形进度；循环休息段状态显示 `休息中`
 - 可在显示设置中隐藏任务/专注内容名称；隐藏后悬浮窗不再渲染任务名，也不通过标题泄露任务名
 - 时间显示跟随主显示设置，可显示计时、真实时钟或双显；真实时钟可独立设置 12/24 小时制和是否显示秒数
 - 内容短时单行静止，溢出时才启用慢速横向滚动
 - 常驻控制为隐藏、暂停/继续、返回专注时钟
-- 运行态为浅绿色温室玻璃感，暂停态为琥珀色，完成态为柔金色
+- 运行态为浅绿色温室玻璃感，暂停态为琥珀色，完成态为柔金色，短/长休息态为偏蓝的静置色并停止呼吸动画；根节点带 `data-focus-phase`
 - 主窗口最小化或托盘隐藏时，悬浮窗可以继续显示在其他应用上方
 - 悬浮窗点击 `返回专注时钟` 时应恢复主窗口并切回专注时钟；如果主窗口已被关闭或缺失，需要重建主界面后再进入专注时钟
 - 进入全屏沉浸窗时自动隐藏；退出全屏后按用户本轮打开状态恢复
@@ -104,23 +132,34 @@ flowchart LR
     A[选择专注内容] --> B[开始专注]
     B --> C[计时中]
     C --> D[暂停/继续]
-    C --> E[结束专注]
     C --> H[悬浮窗同步显示]
-    E --> F[写入 focus log]
+    C --> P{番茄钟循环开启?}
+    P -- 否 --> E[结束专注]
+    P -- 是 --> Q[专注段结束落库]
+    Q --> R[短休息/长休息]
+    R --> S{还有下一阶段?}
+    S -- 是 --> C
+    S -- 否 --> T[整套循环完成通知]
+    Q --> F[写入 focus log]
+    E --> F
     F --> G[回流每日总结/统计/最近专注/成就]
 ```
 
 专注开始后由 Electron 主进程记录开始日期、开始时间、标签、关联任务或习惯。主页面和悬浮窗订阅同一个专注会话状态；结束或倒计时完成后写入 focus log，并参与每日总结、统计、最近专注和成就派生。
 
-显示偏好与会话状态分开管理：专注会话状态来自主进程 runtime；基础显示偏好保存在 `settings.focus.display` 并可同步；悬浮窗版式和任务名显隐是设备本地偏好，不参与跨设备同步。
+循环模式下，主进程 runtime 内建专注 / 短休息 / 长休息阶段状态机，是阶段推进、计时与落库的唯一真源。只有专注段落库，阶段切换只发 `phase-changed`，整套循环结束才发 `completed`。配置在启动时以快照形式传入，运行中修改在下次开始时生效。
+
+显示偏好与会话状态分开管理：专注会话状态来自主进程 runtime；基础显示偏好保存在 `settings.focus.display` 并可同步；番茄钟循环配置保存在 `settings.focus.pomodoro`，注册为单条 `userSettings` 同步路径；悬浮窗版式和任务名显隐是设备本地偏好，不参与跨设备同步。
 
 ## 当前实现映射
 
 - 页面编排：`src/pages/FocusTimer.tsx`
-- 主进程运行态：`electron/focusSessionRuntime.ts`
+- 主进程运行态（含循环状态机）：`electron/focusSessionRuntime.ts`
 - 主进程保存适配：`electron/focusSessionCommandAdapter.ts`
 - 悬浮窗管理：`electron/focusFloatingWindow.ts`
 - 共享类型：`src/shared/focusSessionTypes.ts`
+- 循环配置规范化：`src/shared/pomodoroSettings.ts`
+- 设置同步路径：`src/shared/settings.ts`、`src/services/syncApply.ts`、`src/services/syncRepository.ts`
 - renderer 会话桥接：`src/pages/focus-timer/useFocusSessionBridge.ts`
 - 页面计时控制：`src/pages/focus-timer/useFocusTimerController.ts`
 - 基础显示设置：`src/pages/focus-timer/useFocusDisplaySettings.ts`
@@ -128,6 +167,7 @@ flowchart LR
 - 悬浮窗本地显示设置：`src/pages/focus-timer/useFocusFloatingDisplaySettings.ts`
 - 悬浮窗显示设置工具：`src/focus-floating/focusFloatingDisplaySettings.ts`
 - 悬浮窗界面：`src/focus-floating/FocusFloatingWindowApp.tsx`
+- 循环设置表单：`src/components/settings/UserOptionsFocusTab.tsx`、`src/components/UserOptionsModalContent.tsx`
 - 媒体设置：`src/pages/focus-timer/useFocusTimerMedia.ts`
 - 今日任务/习惯：`src/pages/focus-timer/useFocusTargets.ts`
 - 最近记录/成就：`src/pages/focus-timer/useFocusRecords.ts`
@@ -135,3 +175,4 @@ flowchart LR
 - 全屏沉浸场景：`src/pages/focus-timer/FocusFullscreenScene.tsx`
 - 手动补录：`src/components/SupplementaryFocusModal.tsx`
 - 专注记录详情：`src/components/FocusRecordDetailModal.tsx`
+- 详细实施计划：`docs/plans/2026-11-04-pomodoro-interval-break-and-repeat-implementation-plan.md`

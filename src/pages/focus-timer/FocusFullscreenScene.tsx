@@ -92,6 +92,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
   return (
     <section
       data-testid="focus-fullscreen-scene"
+      data-focus-phase={state.cycle?.phase ?? 'none'}
       data-focus-background-asset={backgroundAssetName}
       data-focus-background-source={backgroundUrl || ''}
       className="focus-fullscreen-scene"

@@ -26,6 +26,7 @@ import {
 import type { UploadProps } from 'antd';
 import dayjs from 'dayjs';
 import { clearAllData, DEFAULT_SETTINGS, getDB, normalizeSettings, replaceAllData } from '../services/db';
+import { normalizePomodoroSettings } from '../shared/pomodoroSettings';
 import { saveSettings } from '../commands/settings';
 import type { DBData, AppSettings } from '../types';
 import type { AuthSessionInput } from '../types/auth';
@@ -568,6 +569,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 setSettings(currentSettings);
                 setAiValidationResult(currentAiSettings.lastValidation ?? null);
                 setAvatarUrl(currentSettings.general.avatar);
+                const normalizedPomodoro = normalizePomodoroSettings(currentSettings.focus.pomodoro);
 
                 form.setFieldsValue({
                     username: currentSettings.general.username,
@@ -589,6 +591,12 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     dateSeparator: currentSettings.schedule.dateSeparator,
                     defaultFocusDuration: currentSettings.focus.defaultDuration,
                     allowManualFocusEntry: currentSettings.focus.allowManualEntry,
+                    pomodoroEnabled: normalizedPomodoro.enabled,
+                    pomodoroRounds: normalizedPomodoro.rounds,
+                    pomodoroSets: normalizedPomodoro.sets,
+                    pomodoroShortBreak: normalizedPomodoro.shortBreakMinutes,
+                    pomodoroLongBreak: normalizedPomodoro.longBreakMinutes,
+                    pomodoroAutoStartNext: normalizedPomodoro.autoStartNext,
                     soundVolume: currentSettings.focus.sounds.volume,
                     focusSfxEnabled: currentSettings.focus.sounds.enabled ?? true,
                     notifyDailySummary: currentSettings.notifications.dailySummary.enabled,
@@ -1173,6 +1181,15 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 ...base.focus,
                 defaultDuration: values.defaultFocusDuration ?? base.focus.defaultDuration,
                 allowManualEntry: values.allowManualFocusEntry ?? base.focus.allowManualEntry,
+                pomodoro: normalizePomodoroSettings({
+                    ...base.focus.pomodoro,
+                    enabled: values.pomodoroEnabled ?? base.focus.pomodoro.enabled,
+                    rounds: values.pomodoroRounds ?? base.focus.pomodoro.rounds,
+                    sets: values.pomodoroSets ?? base.focus.pomodoro.sets,
+                    shortBreakMinutes: values.pomodoroShortBreak ?? base.focus.pomodoro.shortBreakMinutes,
+                    longBreakMinutes: values.pomodoroLongBreak ?? base.focus.pomodoro.longBreakMinutes,
+                    autoStartNext: values.pomodoroAutoStartNext ?? base.focus.pomodoro.autoStartNext,
+                }),
                 sounds: {
                     ...base.focus.sounds,
                     enabled: values.focusSfxEnabled ?? base.focus.sounds.enabled ?? true,
@@ -1865,6 +1882,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             children: (
                 <Suspense fallback={null}>
                     <UserOptionsFocusTab
+                        form={form}
                         sectionTitleStyle={sectionTitleStyle}
                     />
                 </Suspense>

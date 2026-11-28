@@ -157,6 +157,8 @@ const getSettingsPathValue = (
       return settings.focus.defaultDuration;
     case 'focus.allowManualEntry':
       return settings.focus.allowManualEntry;
+    case 'focus.pomodoro':
+      return settings.focus.pomodoro;
     case 'focus.sounds.enabled':
       return settings.focus.sounds.enabled;
     case 'focus.display.clockMode':
@@ -242,6 +244,8 @@ const getDefaultSettingsPathValue = (path: UserSettingsPath): unknown => {
       return DEFAULT_USER_SETTINGS.focus.defaultDuration;
     case 'focus.allowManualEntry':
       return DEFAULT_USER_SETTINGS.focus.allowManualEntry;
+    case 'focus.pomodoro':
+      return DEFAULT_USER_SETTINGS.focus.pomodoro;
     case 'focus.sounds.enabled':
       return DEFAULT_USER_SETTINGS.focus.sounds.enabled;
     case 'focus.display.clockMode':

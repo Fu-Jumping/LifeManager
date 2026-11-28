@@ -81,6 +81,14 @@ html.focus-floating-window-html body,
     linear-gradient(138deg, rgba(248, 230, 162, 0.94), rgba(213, 174, 84, 0.74) 58%, rgba(139, 110, 54, 0.72));
 }
 
+.focus-floating-window[data-focus-phase="shortBreak"],
+.focus-floating-window[data-focus-phase="longBreak"] {
+  animation: none;
+  background:
+    radial-gradient(circle at 14% 18%, rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0) 31%),
+    linear-gradient(138deg, rgba(184, 220, 230, 0.9), rgba(100, 158, 178, 0.74) 58%, rgba(60, 104, 124, 0.76));
+}
+
 .focus-floating-window__decor {
   position: absolute;
   pointer-events: none;

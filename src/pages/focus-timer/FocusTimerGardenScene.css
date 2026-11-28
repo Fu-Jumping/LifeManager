@@ -469,8 +469,36 @@
   min-height: 42px;
   align-items: center;
   justify-content: center;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 10px;
   margin-top: 14px;
+}
+
+.focus-main-card__cycle-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid rgba(205, 226, 190, 0.9);
+  border-radius: 999px;
+  background: rgba(255, 252, 229, 0.74);
+  color: #115332;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  box-shadow:
+    0 6px 14px rgba(48, 93, 45, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(9px);
+  -webkit-backdrop-filter: blur(9px);
+}
+
+.focus-main-card__cycle-tag[data-focus-phase='shortBreak'],
+.focus-main-card__cycle-tag[data-focus-phase='longBreak'] {
+  border-color: rgba(226, 200, 132, 0.9);
+  background: rgba(255, 247, 214, 0.84);
+  color: #77581a;
 }
 
 .focus-main-card__mode-pill {

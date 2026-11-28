@@ -5,6 +5,7 @@ import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { isProjectTask } from '../services/projectRules';
 import type { AppSettings, FocusLog, Task } from '../types';
 import { resolveAppAssetUrl } from '../utils/urlUtils';
+import { normalizePomodoroSettings } from '../shared/pomodoroSettings';
 import type { FocusSelection, FocusSettingsPanelKey } from './focus-timer/types';
 import { getDefaultFocusBackgroundId } from './focus-timer/focusBackgroundAssets';
 import { FocusFullscreenScene } from './focus-timer/FocusFullscreenScene';
@@ -230,8 +231,14 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     audio.play().catch(() => void 0);
   }, [appSettings?.focus?.sounds?.enabled, volume]);
 
+  const pomodoroSettings = React.useMemo(
+    () => normalizePomodoroSettings(appSettings?.focus?.pomodoro),
+    [appSettings?.focus?.pomodoro],
+  );
+
   const controller = useFocusTimerController({
     defaultDurationMinutes: appSettings?.focus?.defaultDuration ?? 25,
+    pomodoroSettings,
     volume,
     soundsEnabled: appSettings?.focus?.sounds?.enabled !== false,
     selection,
@@ -243,7 +250,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     confirmStop: ({ onOk }) => {
       modalApi.confirm({
         title: '结束本次专注？',
-        content: '结束后会保存本次专注记录。',
+        content: '结束后会保存当前专注段，休息时长不会计入。',
         okText: '结束',
         cancelText: '继续专注',
         onOk,

@@ -15,6 +15,10 @@ import type {
 import {
   getAIProviderPreset,
 } from './ai/providerPresets';
+import {
+  DEFAULT_POMODORO_SETTINGS,
+  normalizePomodoroSettings,
+} from './pomodoroSettings';
 import { normalizeThemeAccent } from './startupTheme';
 import type {
   AIConnectionValidationErrorCode,
@@ -50,6 +54,7 @@ export const USER_SETTINGS_PATHS: UserSettingsPath[] = [
   'schedule.dateSeparator',
   'focus.defaultDuration',
   'focus.allowManualEntry',
+  'focus.pomodoro',
   'focus.sounds.enabled',
   'focus.display.clockMode',
   'focus.display.clockHourCycle',
@@ -90,6 +95,8 @@ export const DEFAULT_FOCUS_DISPLAY_SETTINGS: AppSettings['focus']['display'] = {
   timeSize: 'normal',
 };
 
+export { DEFAULT_POMODORO_SETTINGS, normalizePomodoroSettings } from './pomodoroSettings';
+
 export const DEFAULT_USER_SETTINGS: UserSettings = {
   general: {
     username: '用户',
@@ -118,6 +125,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   focus: {
     defaultDuration: 25,
     allowManualEntry: true,
+    pomodoro: { ...DEFAULT_POMODORO_SETTINGS },
     sounds: {
       enabled: true,
     },
@@ -613,6 +621,10 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
   focus: {
     ...base.focus,
     ...settings?.focus,
+    pomodoro: normalizePomodoroSettings({
+      ...base.focus.pomodoro,
+      ...settings?.focus?.pomodoro,
+    }),
     sounds: {
       ...base.focus.sounds,
       ...settings?.focus?.sounds,
@@ -721,6 +733,7 @@ const buildUserSettings = (settings: AppSettings): UserSettings => ({
   focus: {
     defaultDuration: settings.focus.defaultDuration,
     allowManualEntry: settings.focus.allowManualEntry,
+    pomodoro: { ...settings.focus.pomodoro },
     sounds: {
       enabled: settings.focus.sounds.enabled,
     },
@@ -805,6 +818,8 @@ const getUserSettingsPathValue = (settings: UserSettings, path: UserSettingsPath
       return settings.focus.defaultDuration;
     case 'focus.allowManualEntry':
       return settings.focus.allowManualEntry;
+    case 'focus.pomodoro':
+      return settings.focus.pomodoro;
     case 'focus.sounds.enabled':
       return settings.focus.sounds.enabled;
     case 'focus.display.clockMode':

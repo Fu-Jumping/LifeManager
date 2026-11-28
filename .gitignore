@@ -63,6 +63,8 @@ docs/*
 !docs/ai/**
 !docs/product/
 !docs/product/**
+!docs/design/
+docs/design/*
 
 # Markdown files
 *.md
@@ -70,3 +72,4 @@ docs/*
 !AGENTS.md
 !docs/ai/**/*.md
 !docs/product/**/*.md
+!docs/design/figma-refresh-v1.md

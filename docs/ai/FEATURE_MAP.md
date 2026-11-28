@@ -278,6 +278,38 @@
   - `成长预览`
   - `refreshFocusRecords`
 
+### 4.1 番茄钟间隔休息与多轮循环（2026-11-04）
+
+- 主进程 `electron/focusSessionRuntime.ts` 仍是唯一 source of truth，循环阶段状态机内建在 runtime：
+  - `FocusSessionPhase = 'focus' | 'shortBreak' | 'longBreak'`
+  - `FocusCycleState` 记录 `phase / roundInSet / setIndex / roundsPerSet / totalSets / completedFocusRounds / plannedFocusRounds`
+  - `resolveNextCycleState(current, config)` 是纯函数；返回 `null` 表示整套循环结束
+  - 只有 `focus` 段落 `focusLogs`；阶段切换只发 `phase-changed`，只有整套循环结束才发 `completed` 并触发完成通知
+  - `autoStartNext = false` 时阶段切换停在暂停态等待用户继续；`sets = 0` 为持续循环，只能手动结束
+- 配置真源：`DBData.settings.focus.pomodoro`（`PomodoroSettings`），注册为**单条** `userSettings` 路径 `focus.pomodoro`，整组 LWW 参与跨设备同步。
+  - `src/shared/pomodoroSettings.ts` 的 `normalizePomodoroSettings` 是设置合并、表单回填、同步下发、runtime 入参共用的规范化入口
+  - 同步链路涉及 `src/shared/settings.ts`、`src/services/syncApply.ts`、`src/services/syncRepository.ts`、`src/types/index.ts`
+  - 运行中修改不打断当前循环，下一次「开始」才生效
+- 番茄钟专注时长不再写死 25 分钟，改为读取 `settings.focus.defaultDuration`。
+- 三处展示端沿用 `modeStatusText`，并通过 `data-focus-phase` 暴露阶段：
+  - `src/pages/focus-timer/FocusMainCard.tsx`（额外渲染 `第 N/M 轮 · 第 K 组` 短标签）
+  - `src/pages/focus-timer/FocusFullscreenScene.tsx`
+  - `src/focus-floating/FocusFloatingWindowApp.tsx` + `FocusFloatingWindowApp.css`（休息态独立配色）
+- 共享类型：`src/shared/focusSessionTypes.ts`；`cycle` 为可选字段，兼容历史 snapshot 与既有测试夹具。
+- 设置 UI：`src/components/settings/UserOptionsFocusTab.tsx` 的「番茄钟循环」分组，以及 `src/components/UserOptionsModalContent.tsx` 的回填 / 保存映射。
+- 新增测试入口：
+  - `electron/focusSessionRuntime.pomodoro.test.ts`
+  - `src/shared/pomodoroSettings.test.ts`
+  - `src/services/syncApply.pomodoro.test.ts`
+  - `src/pages/focus-timer/useFocusTimerController.pomodoro.test.tsx`
+  - `src/pages/focus-timer/focusPomodoroSurfaces.test.tsx`
+  - `src/focus-floating/FocusFloatingWindowApp.pomodoro.test.tsx`
+  - `src/components/settings/UserOptionsFocusTab.test.tsx`
+  - `src/components/UserOptionsModal.pomodoro.test.tsx`
+  - `src/services/syncRepository.test.ts`（`focus.pomodoro` 路径 round-trip）
+- 关键词：`focus.pomodoro`、`PomodoroSettings`、`FocusCycleState`、`resolveNextCycleState`、`phase-changed`、`data-focus-phase`、`番茄钟循环`。
+- 详细实施计划：`docs/plans/2026-11-04-pomodoro-interval-break-and-repeat-implementation-plan.md`。
+
 ## 5. 习惯 HabitTracker
 
 - 页面入口：
@@ -444,11 +476,17 @@
   - tooltip 与 passive popover 统一淡黄绿色圆角气泡
   - 后续全局温室浮层收口时，AI 抽屉候选卡下拉、块编辑器工具提示和 Notes 编辑器工具提示都应复用共享温室浮层类，不再回到黑色旧壳
   - 页面级滚动容器统一 transient scrollbar（thumb-only）
+  - 2026-11-04「专注设置」新增「番茄钟循环」分组（`启用间隔休息与多轮循环 / 每组专注轮数 / 重复组数 / 间隔休息 / 组末长休息 / 自动进入下一段`），整组写入 `settings.focus.pomodoro` 并以单条 `userSettings` 路径同步；非法值由 `normalizePomodoroSettings` clamp
 - 典型测试：
   - `src/components/UserOptionsModal.*.test.tsx`
+  - `src/components/UserOptionsModal.pomodoro.test.tsx`
+  - `src/components/settings/UserOptionsFocusTab.test.tsx`
   - `src/App.aiAssistantSurface.test.tsx`
 - 适合搜索的关键词：
   - `normalizeUserOptionsTab`
+  - `focus.pomodoro`
+  - `pomodoroEnabled`
+  - `normalizePomodoroSettings`
   - `notifyFocusReminderInterval`
   - `transient-scrollbars`
   - `ant-tooltip`

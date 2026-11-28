@@ -24,6 +24,7 @@ const createFallbackSnapshot = (): FocusSessionSnapshot => ({
   progressPercent: 0,
   completedAtMs: null,
   lastEvent: 'idle',
+  cycle: null,
 });
 
 export interface UseFocusSessionBridgeResult {

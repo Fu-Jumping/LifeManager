@@ -2,7 +2,7 @@
 
 适用范围：修改强调色系统、固定浅色视觉基底、设置保存、用户选项分组与 AI 连接配置
 
-最后更新时间：2026-05-16
+最后更新时间：2026-11-04
 
 ## 1. 模块角色
 
@@ -12,6 +12,7 @@
 - tooltip / popover / 滚动条等全局样式基线
 - 用户选项弹窗与设置写回
 - AI provider 配置、连接验证和模型发现
+- 专注设置中的番茄钟循环配置及其跨设备同步归属
 
 ## 2. 关键文件
 
@@ -33,9 +34,12 @@
 
 ### 数据与类型
 
-- `src/types/index.ts`（`AppSettings`）
+- `src/types/index.ts`（`AppSettings`、`PomodoroSettings`、`UserSettingsPath`）
 - `src/commands/settings.ts`
 - `src/shared/settings.ts`
+- `src/shared/pomodoroSettings.ts`
+- `src/services/syncApply.ts`
+- `src/services/syncRepository.ts`
 
 ## 3. 当前实现心智模型
 
@@ -91,6 +95,27 @@ AI 设置通过 `UserOptionsAiTab`：
 - `settings.general.theme` 仍是兼容字段名；当前产品语义是 accent color
 - 旧值 `soil / dark / auto / system / light` 只做读取兼容，归一为 `emerald`
 
+### 3.6 番茄钟循环设置与同步归属（2026-11-04）
+
+「专注设置」新增子分组 `番茄钟循环`，6 个控件：
+
+| 控件 | 表单字段 | 设置字段 | 范围 / 语义 |
+| --- | --- | --- | --- |
+| `启用间隔休息与多轮循环` | `pomodoroEnabled` | `enabled` | 关闭后番茄钟完全等价旧单次倒计时 |
+| `每组专注轮数` | `pomodoroRounds` | `rounds` | 1..12，默认 4 |
+| `重复组数（0 为持续循环）` | `pomodoroSets` | `sets` | 0..12，默认 1；0 表示只能手动结束 |
+| `间隔休息（分钟）` | `pomodoroShortBreak` | `shortBreakMinutes` | 1..60，默认 5 |
+| `组末长休息（分钟，0 为跳过）` | `pomodoroLongBreak` | `longBreakMinutes` | 0..60，默认 15；0 跳过 |
+| `自动进入下一段` | `pomodoroAutoStartNext` | `autoStartNext` | 默认开启；关闭时每段结束停在暂停态 |
+
+关键边界：
+
+- `settings.focus.pomodoro` 属于 `userSettings`，注册为**单条对象型路径** `focus.pomodoro`，整组 LWW 参与跨设备同步；不拆成 6 条逐字段路径，不进入 `deviceSettings` 或页面 localStorage。
+- `src/shared/pomodoroSettings.ts` 的 `normalizePomodoroSettings` 是设置合并、表单回填、同步下发、主进程 runtime 入参共用的规范化入口，对非法远端值逐字段 clamp。
+- 关闭循环开关时，4 个数字控件与「自动进入下一段」禁用，由 `Form.useWatch('pomodoroEnabled', form)` 驱动。
+- 表单带说明 `运行中修改在下次开始时生效`：配置在 `start` 时以快照形式传入主进程，运行中途同步改写不会让状态机变轨。
+- 番茄钟专注时长复用 `settings.focus.defaultDuration`，不新增重复字段。
+
 ## 4. 高频修改场景
 
 ### 4.1 改强调色变量或浅色基底
@@ -125,11 +150,24 @@ AI 设置通过 `UserOptionsAiTab`：
 - `src/services/aiModelDiscovery.ts`
 - `src/shared/ai/providerPresets.ts`
 
+### 4.5 改番茄钟循环设置或同步路径
+
+先看：
+
+- `src/shared/pomodoroSettings.ts`
+- `src/shared/settings.ts`（`USER_SETTINGS_PATHS`）
+- `src/services/syncApply.ts`、`src/services/syncRepository.ts`
+- `docs/plans/2026-11-04-pomodoro-interval-break-and-repeat-implementation-plan.md`
+
 ## 5. 高频测试入口
 
 - `src/components/UserOptionsModal.*.test.tsx`
+- `src/components/UserOptionsModal.pomodoro.test.tsx`
+- `src/components/settings/UserOptionsFocusTab.test.tsx`
 - `src/components/UserOptionsModal.aiSettings.test.tsx`
 - `src/components/UserOptionsModal.lazyTabs.test.tsx`
+- `src/shared/pomodoroSettings.test.ts`
+- `src/services/syncApply.pomodoro.test.ts`
 - `src/App.aiAssistantSurface.test.tsx`
 
 ## 6. 搜索关键词
@@ -141,3 +179,7 @@ AI 设置通过 `UserOptionsAiTab`：
 - `notifyFocusReminderInterval`
 - `transient-scrollbars`
 - `ant-popover:not(.ant-popconfirm)`
+- `focus.pomodoro`
+- `pomodoroEnabled`
+- `normalizePomodoroSettings`
+- `USER_SETTINGS_PATHS`
