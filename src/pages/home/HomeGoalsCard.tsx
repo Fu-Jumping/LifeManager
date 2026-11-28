@@ -9,6 +9,7 @@ import { HomeCheckbox, HomeEmpty, HomePill } from './HomePrimitives';
 type HomeGoalsCardProps = {
   tasks: HomeTaskView[];
   onAdd: () => void;
+  onOpenTomorrowPlan: () => void;
   onToggle: (taskId: string, completed: boolean) => void;
   onOpenTask: (task: Task) => void;
 };
@@ -16,6 +17,7 @@ type HomeGoalsCardProps = {
 const HomeGoalsCard: React.FC<HomeGoalsCardProps> = ({
   tasks,
   onAdd,
+  onOpenTomorrowPlan,
   onToggle,
   onOpenTask,
 }) => (
@@ -30,14 +32,23 @@ const HomeGoalsCard: React.FC<HomeGoalsCardProps> = ({
         <span className="lm-home-goals__count-value">{tasks.length}</span>
         <span className="lm-home-goals__count-unit"> 项</span>
       </span>
-      <HomePill
-        label="添加"
-        icon={homeV1Assets.plusIcon}
-        variant="outline"
-        onClick={onAdd}
-        testId="home-goals-add"
-        ariaLabel="添加今日计划"
-      />
+      <div className="lm-home-goals__actions">
+        <HomePill
+          label="明日计划"
+          variant="plain"
+          onClick={onOpenTomorrowPlan}
+          testId="home-goals-tomorrow-plan"
+          ariaLabel="打开明日计划"
+        />
+        <HomePill
+          label="添加"
+          icon={homeV1Assets.plusIcon}
+          variant="outline"
+          onClick={onAdd}
+          testId="home-goals-add"
+          ariaLabel="添加今日计划"
+        />
+      </div>
     </div>
 
     {tasks.length > 0 ? (

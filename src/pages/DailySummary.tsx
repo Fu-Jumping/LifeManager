@@ -889,6 +889,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
             setEditingTask(null);
             setIsTaskEditModalVisible(true);
           }}
+          onOpenTomorrowPlan={() => setIsPlanningModalVisible(true)}
           onSetHabitValue={(habit, value, recordId) => {
             void persistHabitValue(habit, value, recordId);
           }}

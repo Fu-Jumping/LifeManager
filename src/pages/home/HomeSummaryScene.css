@@ -663,6 +663,12 @@
   color: var(--lm-frame-ink-secondary);
 }
 
+.lm-home-goals__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .lm-home-goals__list {
   display: flex;
   flex-direction: column;

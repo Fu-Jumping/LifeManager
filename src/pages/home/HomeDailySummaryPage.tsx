@@ -33,6 +33,7 @@ type HomeDailySummaryPageProps = {
   onToggleTask: (taskId: string, completed: boolean) => void;
   onOpenTask: (task: Task) => void;
   onAddTask: () => void;
+  onOpenTomorrowPlan: () => void;
   onSetHabitValue: (habit: Habit, value: number, recordId?: string) => void;
   onStartHabitFocus: (habit: Habit) => void;
   onOpenFocusRecord: () => void;
@@ -59,6 +60,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
   onToggleTask,
   onOpenTask,
   onAddTask,
+  onOpenTomorrowPlan,
   onSetHabitValue,
   onStartHabitFocus,
   onOpenFocusRecord,
@@ -120,6 +122,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
             <HomeGoalsCard
               tasks={model.tasks}
               onAdd={onAddTask}
+              onOpenTomorrowPlan={onOpenTomorrowPlan}
               onToggle={onToggleTask}
               onOpenTask={onOpenTask}
             />
