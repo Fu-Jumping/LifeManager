@@ -58,6 +58,10 @@ describe('DietRecordPage legacy AI entry cleanup', () => {
     expect(screen.getByTestId('health-record-figma-scene')).toHaveClass(
       'health-record-figma-scene--diet',
     );
+    expect(screen.getByTestId('health-record-figma-scene')).toHaveAttribute(
+      'data-surface',
+      'paper-workbench',
+    );
     expect(screen.getByTestId('water-tracker')).toBeInTheDocument();
     expect(screen.getByTestId('diet-quick-entry-card')).toBeInTheDocument();
     expect(screen.getByTestId('diet-favorites-panel')).toBeInTheDocument();
@@ -83,14 +87,10 @@ describe('DietRecordPage legacy AI entry cleanup', () => {
       </AntdApp>,
     );
 
-    expect(screen.getByTestId('health-record-figma-scene')).toHaveAttribute(
-      'data-background-asset',
-      'daily-summary-garden/garden-ground.png',
-    );
-    expect(screen.getByTestId('health-record-figma-scene')).toHaveAttribute(
-      'data-health-surface-asset',
-      'ms1ylwks-ra8lxwo.png',
-    );
+    const scene = screen.getByTestId('health-record-figma-scene');
+    expect(scene).toHaveAttribute('data-background-source', 'paper');
+    expect(scene).not.toHaveAttribute('data-background-asset');
+    expect(scene).not.toHaveAttribute('data-health-surface-asset');
     expect(screen.getByTestId('health-record-active-section')).toHaveTextContent('diet');
     expect(screen.getByTestId('health-record-restore-selected-date')).toHaveTextContent('2026-04-21');
     expect(screen.queryByTestId('health-record-ai-chat-entry')).not.toBeInTheDocument();

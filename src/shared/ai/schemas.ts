@@ -35,6 +35,8 @@ import type {
   SleepQuality,
 } from '../../types';
 import { DIET_ICON_CATEGORIES } from '../../data/dietIcons';
+import { normalizeDateRange, parseDateRangePhrase } from './dateRangePhraseLexicon';
+import { parseRecurringPhrase } from './recurringPhraseLexicon';
 
 export const AI_ASSISTANT_PARSE_SCHEMA_NAME = 'life_manager_ai_assistant_parse';
 export const AI_ASSISTANT_COACH_SCHEMA_NAME = 'life_manager_ai_assistant_coach';
@@ -123,6 +125,14 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
             enum: ['todo', 'blocked', 'in_review', 'completed'],
           },
           isDailyPlan: { type: 'boolean' },
+          recurringPhrase: {
+            type: 'string',
+            description: '周期说法原样填入本字段（如「每天」「隔天」「每隔一天」「每两周」「每周三」「工作日」「每个月」）；禁止自行换算频率或间隔，本地会精确换算',
+          },
+          dateRangePhrase: {
+            type: 'string',
+            description: '有限跨天区间原样填入本字段（如「11月12日到15日」「从明天起连续四天」「接下来三天」）；禁止自行换算起止日期，本地会精确换算。无限重复请填 recurringPhrase，不要填本字段',
+          },
         },
       },
     },
@@ -279,6 +289,10 @@ export const AI_ASSISTANT_PARSE_JSON_SCHEMA = {
             enum: ['breakfast', 'lunch', 'dinner', 'snack'],
           },
           name: { type: 'string' },
+          quantityText: {
+            type: 'string',
+            description: '数量或分量文本原样填入（如「两碗」「一大杯」「半份」），没有数量就省略；禁止自行换算',
+          },
           icons: {
             type: 'array',
             items: { type: 'string' },
@@ -567,9 +581,45 @@ const getDaysInMonth = (year: number, month: number): number => {
 const toDateKey = (year: number, month: number, day: number): string =>
   `${year}-${`${month}`.padStart(2, '0')}-${`${day}`.padStart(2, '0')}`;
 
+/** 形状是否为「年-月-日 / 年月日」日期字面量（不含分隔符强弱）。 */
+const hasDateLikeShape = (normalized: string): boolean => {
+  const compact = normalizeWideCharacters(normalized).replace(/\s+/g, '');
+  return /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/u.test(compact)
+    || /^(\d{4})年(\d{1,2})月(\d{1,2})(?:日)?$/u.test(compact);
+};
+
+/** 形状为「年-月-日 / 年月日」的字符串是否指向真实存在的日期（2026-11-12 D9 越界收口）。 */
+const isCalendarDateString = (normalized: string): boolean => {
+  const compact = normalizeWideCharacters(normalized).replace(/\s+/g, '');
+  const dashMatch = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/u.exec(compact);
+  if (dashMatch) {
+    const year = Number.parseInt(dashMatch[1], 10);
+    const month = Number.parseInt(dashMatch[2], 10);
+    const day = Number.parseInt(dashMatch[3], 10);
+    return month >= 1 && month <= 12 && day >= 1 && day <= getDaysInMonth(year, month);
+  }
+
+  const chineseMatch = /^(\d{4})年(\d{1,2})月(\d{1,2})(?:日)?$/u.exec(compact);
+  if (chineseMatch) {
+    const year = Number.parseInt(chineseMatch[1], 10);
+    const month = Number.parseInt(chineseMatch[2], 10);
+    const day = Number.parseInt(chineseMatch[3], 10);
+    return month >= 1 && month <= 12 && day >= 1 && day <= getDaysInMonth(year, month);
+  }
+
+  // 非标准形状（短语、相对词等）不在本函数判定范围，交由日期词法层处理。
+  return true;
+};
+
 const normalizeOptionalDateString = (value: unknown): string | undefined => {
   const normalized = normalizeOptionalString(value);
   if (!normalized) {
+    return undefined;
+  }
+
+  // D9（2026-11-12 宁缺勿错，同 2026-11-10 时间字段收口哲学）：越界日期
+  // （如 2026-02-30、2026-13-05）不再原样透传进候选，改回 undefined 丢弃。
+  if (!isCalendarDateString(normalized)) {
     return undefined;
   }
 
@@ -579,11 +629,7 @@ const normalizeOptionalDateString = (value: unknown): string | undefined => {
     const year = Number.parseInt(dashMatch[1], 10);
     const month = Number.parseInt(dashMatch[2], 10);
     const day = Number.parseInt(dashMatch[3], 10);
-    if (month >= 1 && month <= 12 && day >= 1 && day <= getDaysInMonth(year, month)) {
-      return toDateKey(year, month, day);
-    }
-
-    return normalized;
+    return toDateKey(year, month, day);
   }
 
   const chineseMatch = /^(\d{4})年(\d{1,2})月(\d{1,2})(?:日)?$/u.exec(compact);
@@ -591,11 +637,7 @@ const normalizeOptionalDateString = (value: unknown): string | undefined => {
     const year = Number.parseInt(chineseMatch[1], 10);
     const month = Number.parseInt(chineseMatch[2], 10);
     const day = Number.parseInt(chineseMatch[3], 10);
-    if (month >= 1 && month <= 12 && day >= 1 && day <= getDaysInMonth(year, month)) {
-      return toDateKey(year, month, day);
-    }
-
-    return normalized;
+    return toDateKey(year, month, day);
   }
 
   return normalized;
@@ -637,7 +679,10 @@ const normalizeOptionalTimeString = (value: unknown): string | undefined => {
     }
   }
 
-  return normalized;
+  // 2026-11-10 说法覆盖面 G2（E24 根因收口）：非时刻形（如「晚上」）不再原样透传——
+  // 原透传会把时段词写进 startTime 提案参数成为错值；现改为丢弃（宁缺勿错），
+  // 提示词条目同批要求模型换算 HH:mm 或留空+澄清。
+  return undefined;
 };
 
 const normalizeNumber = (value: unknown): number | undefined => {
@@ -1246,6 +1291,34 @@ const collectHabitCandidateIssues = (
   });
 };
 
+/** 参与 invalid-date 巡检的日期字段名（D9：候选级日期字段，不含区间端点/嵌套明细）。 */
+const DATE_FIELD_NAMES = new Set(['date', 'planDate']);
+
+const collectDateStringIssues = (
+  container: unknown,
+  basePath: string,
+  issues: AIAssistantParseNormalizationIssue[],
+): void => {
+  if (Array.isArray(container)) {
+    container.forEach((item, index) => collectDateStringIssues(item, `${basePath}.${index}`, issues));
+    return;
+  }
+  if (!isPlainObject(container)) {
+    return;
+  }
+  for (const [key, raw] of Object.entries(container)) {
+    // 只报「长得像日期字面量但越界」的值——相对时间词（如「下周五」）允许原样
+    // 进 planDate 由确定性词法层换算，不得误报（2026-11-12 D9 收窄）。
+    if (typeof raw === 'string' && DATE_FIELD_NAMES.has(key) && hasDateLikeShape(raw) && !isCalendarDateString(raw)) {
+      issues.push(createNormalizationIssue(
+        `${basePath}.${key}`,
+        'invalid-date',
+        `日期字段 ${key} 的值「${raw}」不是真实存在的日期，已丢弃。`,
+      ));
+    }
+  }
+};
+
 const collectAIAssistantParseNormalizationIssues = (
   value: unknown,
 ): AIAssistantParseNormalizationIssue[] => {
@@ -1253,13 +1326,21 @@ const collectAIAssistantParseNormalizationIssues = (
     return [createNormalizationIssue('', 'invalid-type', 'AI 解析结果必须是对象。')];
   }
 
-  return [
+  const issues: AIAssistantParseNormalizationIssue[] = [
     ...collectDietCandidateIssues(value.dietCandidates),
     ...collectSleepNapIssues(isPlainObject(value.sleepCandidate) ? value.sleepCandidate.naps : undefined),
     ...collectWaterIntakeIssues(isPlainObject(value.waterCandidate) ? value.waterCandidate.intakes : undefined),
     ...collectHabitRecordIssues(value.habitRecordCandidates),
     ...collectHabitCandidateIssues(value.habitCandidates),
   ];
+  // D9（2026-11-12）：候选级日期字段越界时产出 invalid-date 问题码，
+  // 让 parseInput 的归一化警告把「已忽略 N 条不完整候选」如实提示给用户。
+  for (const [key, container] of Object.entries(value)) {
+    if (container !== null && container !== undefined) {
+      collectDateStringIssues(container, key, issues);
+    }
+  }
+  return issues;
 };
 
 const normalizeMealType = (value: unknown): AIAssistantDietCandidate['mealType'] => {
@@ -1403,7 +1484,10 @@ const normalizeMonthdayArray = (value: unknown): number[] | undefined => {
   return normalized.length > 0 ? normalized : undefined;
 };
 
-const normalizeTask = (value: unknown): AIAssistantTaskCandidate | null => {
+const normalizeTask = (
+  value: unknown,
+  options?: { activeDate?: string },
+): AIAssistantTaskCandidate | null => {
   if (!isPlainObject(value)) {
     return null;
   }
@@ -1422,6 +1506,19 @@ const normalizeTask = (value: unknown): AIAssistantTaskCandidate | null => {
   const scene = normalizeTaskScene(value.scene);
   const quadrant = normalizeTaskQuadrant(value.quadrant);
   const status = normalizeTaskStatus(value.status);
+  // 2026-11-10 G3 立项①：周期短语原样保留 + 本地词法换算（词表外保留短语、recurring 置空）。
+  const recurringPhrase = normalizeOptionalString(value.recurringPhrase);
+  const recurring = recurringPhrase ? parseRecurringPhrase(recurringPhrase) : undefined;
+  // 2026-11-11 R2：有限区间短语原样保留 + 本地词法换算。
+  // ① 草稿恢复 / 提案透传时对象已换算过，直接校验复用（不依赖锚点）；
+  // ② 语义互斥时周期优先：「11月12到15日每天」按周期处理，避免与既有 recurring 冲突。
+  const dateRangePhrase = normalizeOptionalString(value.dateRangePhrase);
+  const parsedFromPhrase = !recurring && dateRangePhrase && options?.activeDate
+    ? parseDateRangePhrase(dateRangePhrase, options.activeDate)
+    : null;
+  const dateRange = recurring
+    ? undefined
+    : normalizeDateRange(value.dateRange) ?? parsedFromPhrase ?? undefined;
 
   return {
     title,
@@ -1434,6 +1531,10 @@ const normalizeTask = (value: unknown): AIAssistantTaskCandidate | null => {
     ...(scene ? { scene } : {}),
     ...(quadrant ? { quadrant } : {}),
     ...(status ? { status } : {}),
+    ...(recurringPhrase ? { recurringPhrase } : {}),
+    ...(recurring ? { recurring } : {}),
+    ...(dateRangePhrase ? { dateRangePhrase } : {}),
+    ...(dateRange ? { dateRange } : {}),
     isDailyPlan: normalizeBoolean(value.isDailyPlan),
   };
 };
@@ -1732,11 +1833,14 @@ const normalizeDietCandidate = (value: unknown): AIAssistantDietCandidate | null
   const feeling = normalizeDietFeeling(value.feeling);
   const cost = normalizePositiveNumber(value.cost);
 
+  const quantityText = normalizeOptionalString(value.quantityText);
+
   return {
     ...(date ? { date } : {}),
     ...(time ? { time } : {}),
     ...(mealType ? { mealType } : {}),
     name,
+    ...(quantityText ? { quantityText } : {}),
     ...(icons ? { icons } : {}),
     ...(tags ? { tags } : {}),
     ...(feeling ? { feeling } : {}),
@@ -2119,7 +2223,7 @@ export const normalizeAIAssistantParsePayload = (
       : [],
     tasks: Array.isArray(value.tasks)
       ? value.tasks
-        .map((item) => normalizeTask(item))
+        .map((item) => normalizeTask(item, options))
         .filter((item): item is AIAssistantTaskCandidate => Boolean(item))
       : [],
     taskUpdates: Array.isArray(value.taskUpdates)

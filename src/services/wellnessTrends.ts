@@ -1,4 +1,5 @@
 import type { DailyWater, DietRecord, SleepRecord } from '../types';
+import { formatIsoDateLocal } from '../utils/dateFormatting';
 
 const MILLIS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -188,14 +189,16 @@ export interface DietTrendSummary extends WellnessTrendSummaryBase {
   suggestion: string;
 }
 
+// 默认兜底改用本地时区 ISO（包3 G9）：本地 formatDate 是 UTC 切片，东八区
+// 午夜 0–8 点会把「今天」兜底成昨天；且不能随用户 dateFormat 设置变形。
 export const resolveWellnessActiveDate = (
   activeDate?: string,
-  fallbackDate = formatDate(new Date()),
+  fallbackDate = formatIsoDateLocal(new Date()),
 ): string => parseDateValue(activeDate) === null ? fallbackDate : activeDate!;
 
 export const buildWellnessTrendWindow = (
   activeDate?: string,
-  fallbackDate = formatDate(new Date()),
+  fallbackDate = formatIsoDateLocal(new Date()),
 ): WellnessTrendWindow => {
   const resolvedActiveDate = resolveWellnessActiveDate(activeDate, fallbackDate);
 

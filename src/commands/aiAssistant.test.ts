@@ -3,6 +3,94 @@ import { createAIAssistantCommands } from './aiAssistant';
 import type { DBData, WeeklyReview } from '../types';
 
 describe('ai assistant commands', () => {
+  // 2026-11-10 S6 去重守卫：同名未归档拒绝创建（saveHabit 不得调用）；
+  // 归档与软删的同名不算重复；确认与动作提案两条路径汇聚于此单点。
+  const createHabitCommandsStub = () => ({
+    saveHabit: vi.fn(async (habit) => ({ habit, habits: [habit] })),
+    upsertHabitRecord: vi.fn(),
+    archiveHabit: vi.fn(),
+  });
+
+  it('confirmHabitCandidate rejects a duplicate active habit without writing (S6)', async () => {
+    const habitCommands = createHabitCommandsStub();
+    const commands = createAIAssistantCommands({
+      habitCommands,
+      readSnapshot: vi.fn(async () => ({
+        habits: [
+          {
+            id: 'h3', title: '背单词', type: 'count', goal: 50, unit: '个',
+            frequency: { type: 'daily' }, timeOfDay: 'any', icon: 'Book', color: '#3b82f6',
+            archived: false, createdAt: '2026-09-01T00:00:00.000Z', updatedAt: '2026-09-01T00:00:00.000Z', deletedAt: null,
+          },
+        ],
+      })),
+      createId: () => 'habit-dup-1',
+    });
+
+    await expect(commands.confirmHabitCandidate(
+      {
+        title: ' 背单词 ', type: 'count', goal: 20, unit: '个',
+        frequency: { type: 'weekly', days: [1, 2, 3, 4, 5] }, timeOfDay: 'morning',
+      },
+      { defaultDate: '2026-10-12', nowIso: '2026-10-12T08:00:00.000Z' },
+    )).rejects.toThrow('已存在同名习惯「背单词」');
+
+    expect(habitCommands.saveHabit).not.toHaveBeenCalled();
+  });
+
+  it('confirmHabitCandidate allows recreating a habit whose namesake is archived (S6)', async () => {
+    const habitCommands = createHabitCommandsStub();
+    const commands = createAIAssistantCommands({
+      habitCommands,
+      readSnapshot: vi.fn(async () => ({
+        habits: [
+          {
+            id: 'h-old', title: '背单词', type: 'count', goal: 50, unit: '个',
+            frequency: { type: 'daily' }, timeOfDay: 'any', icon: 'Book', color: '#3b82f6',
+            archived: true, createdAt: '2026-09-01T00:00:00.000Z', updatedAt: '2026-09-01T00:00:00.000Z', deletedAt: null,
+          },
+        ],
+      })),
+      createId: () => 'habit-arch-1',
+    });
+
+    await expect(commands.confirmHabitCandidate(
+      {
+        title: '背单词', type: 'count', goal: 20, unit: '个',
+        frequency: { type: 'daily' }, timeOfDay: 'morning',
+      },
+      { defaultDate: '2026-10-12', nowIso: '2026-10-12T08:00:00.000Z' },
+    )).resolves.toMatchObject({ habitResult: { habit: { id: 'habit-arch-1' } } });
+
+    expect(habitCommands.saveHabit).toHaveBeenCalledTimes(1);
+  });
+
+  it('confirmHabitCandidate allows recreating a habit whose namesake was soft-deleted (S6)', async () => {
+    const habitCommands = createHabitCommandsStub();
+    const commands = createAIAssistantCommands({
+      habitCommands,
+      readSnapshot: vi.fn(async () => ({
+        habits: [
+          {
+            id: 'h-del', title: '背单词', type: 'count', goal: 50, unit: '个',
+            frequency: { type: 'daily' }, timeOfDay: 'any', icon: 'Book', color: '#3b82f6',
+            archived: false, createdAt: '2026-09-01T00:00:00.000Z', updatedAt: '2026-09-01T00:00:00.000Z',
+            deletedAt: '2026-10-01T00:00:00.000Z',
+          },
+        ],
+      })),
+      createId: () => 'habit-del-1',
+    });
+
+    await expect(commands.confirmHabitCandidate(
+      {
+        title: '背单词', type: 'count', goal: 20, unit: '个',
+        frequency: { type: 'daily' }, timeOfDay: 'morning',
+      },
+      { defaultDate: '2026-10-12', nowIso: '2026-10-12T08:00:00.000Z' },
+    )).resolves.toMatchObject({ habitResult: { habit: { id: 'habit-del-1' } } });
+  });
+
   it('creates a task candidate through the existing task command boundary', async () => {
     const saveTask = vi.fn(async (task) => ({
       task,
@@ -56,6 +144,268 @@ describe('ai assistant commands', () => {
     );
   });
 
+  // 2026-11-10 G3 立项①：周期候选落库 dateMode/recurringRule/startDate。
+  it('persists recurring candidates as dateMode recurring with the parsed rule', async () => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => 'ai-task-r1',
+    });
+
+    await commands.confirmTaskCandidate(
+      {
+        title: '给工位的多肉浇水',
+        planDate: '2026-10-13',
+        isDailyPlan: false,
+        recurringPhrase: '每隔一天',
+        recurring: { frequency: 'daily', interval: 2 },
+      },
+      {
+        defaultPlanDate: '2026-10-12',
+        nowIso: '2026-10-12T10:00:00.000Z',
+      },
+    );
+
+    expect(saveTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '给工位的多肉浇水',
+        dateMode: 'recurring',
+        recurringRule: { frequency: 'daily', interval: 2 },
+        startDate: '2026-10-13',
+        planDate: '2026-10-13',
+      }),
+      '2026-10-12T10:00:00.000Z',
+    );
+  });
+
+  it('keeps non-recurring candidates free of dateMode fields (回归)', async () => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => 'ai-task-s1',
+    });
+
+    await commands.confirmTaskCandidate(
+      { title: '交作业', isDailyPlan: false },
+      { defaultPlanDate: '2026-10-12', nowIso: '2026-10-12T10:00:00.000Z' },
+    );
+
+    const payload = saveTask.mock.calls[0][0];
+    expect(payload.dateMode).toBeUndefined();
+    expect(payload.recurringRule).toBeUndefined();
+  });
+
+  // 2026-11-11 R2：有限区间候选落库 dateMode:'range' + 起止日期，
+  // planDate 锚定开始日，且不产生周期字段。
+  it('persists finite date range candidates as dateMode range', async () => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => 'ai-task-range-1',
+    });
+
+    await commands.confirmTaskCandidate(
+      {
+        title: '去杭州出差',
+        isDailyPlan: false,
+        dateRangePhrase: '11月12日到15日',
+        dateRange: { startDate: '2026-11-12', endDate: '2026-11-15', days: 4 },
+      },
+      {
+        defaultPlanDate: '2026-11-11',
+        nowIso: '2026-11-11T10:00:00.000Z',
+      },
+    );
+
+    expect(saveTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '去杭州出差',
+        dateMode: 'range',
+        startDate: '2026-11-12',
+        endDate: '2026-11-15',
+        planDate: '2026-11-12',
+      }),
+      '2026-11-11T10:00:00.000Z',
+    );
+    const payload = saveTask.mock.calls[0][0];
+    expect(payload.recurringRule).toBeUndefined();
+  });
+
+  it('drops an unusable range object and falls back to the single-day path (纵深防御)', async () => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => 'ai-task-range-2',
+    });
+
+    await commands.confirmTaskCandidate(
+      {
+        title: '去杭州出差',
+        isDailyPlan: false,
+        // 端点倒置：直调命令绕过 schema 归一化时也必须被拒绝。
+        dateRange: { startDate: '2026-11-15', endDate: '2026-11-12', days: 4 },
+      },
+      { defaultPlanDate: '2026-11-11', nowIso: '2026-11-11T10:00:00.000Z' },
+    );
+
+    const payload = saveTask.mock.calls[0][0];
+    expect(payload.dateMode).toBeUndefined();
+    expect(payload.startDate).toBeUndefined();
+    expect(payload.endDate).toBeUndefined();
+    expect(payload.planDate).toBe('2026-11-11');
+  });
+
+  it('does not warn about an unparsed planDate when the range supplies the start day', async () => {
+    const saveTask = vi.fn(async (task) => ({
+      task,
+      tasks: [task],
+      created: true,
+    }));
+    const commands = createAIAssistantCommands({
+      taskCommands: {
+        saveTask,
+        saveTasks: vi.fn(),
+        updateTaskFields: vi.fn(),
+        setTaskCompleted: vi.fn(),
+        completeTask: vi.fn(),
+        uncompleteTask: vi.fn(),
+        softDeleteTask: vi.fn(),
+        setTaskPlanDate: vi.fn(),
+        restoreDeletedTask: vi.fn(),
+        permanentlyDeleteTask: vi.fn(),
+        clearDeletedTasks: vi.fn(),
+      },
+      createId: () => 'ai-task-range-3',
+    });
+
+    const result = await commands.confirmTaskCandidate(
+      {
+        title: '去杭州出差',
+        isDailyPlan: false,
+        // 模型把区间短语误写进 planDate 时，区间本身已给出确定起点，不应回退告警。
+        planDate: '11月12日到15日',
+        dateRange: { startDate: '2026-11-12', endDate: '2026-11-15', days: 4 },
+      },
+      { defaultPlanDate: '2026-11-11', nowIso: '2026-11-11T10:00:00.000Z' },
+    );
+
+    expect(result.planDateWarning).toBeUndefined();
+    expect(saveTask.mock.calls[0][0].planDate).toBe('2026-11-12');
+  });
+
+  // 2026-11-10 G3 立项②：数量文本折入 name（不重复折叠）。
+  it('folds quantityText into the diet record name once', async () => {
+    const saveDietRecord = vi.fn(async (record) => ({ record }));
+    const commands = createAIAssistantCommands({
+      wellnessCommands: {
+        saveDietRecord,
+      },
+      wellnessRepo: {
+        readDietRecords: vi.fn(async () => []),
+      },
+      createId: () => 'diet-1',
+    });
+
+    await commands.confirmDietCandidate(
+      {
+        name: '米饭',
+        quantityText: '两碗',
+        mealType: 'lunch',
+        date: '2026-10-12',
+        time: '12:10',
+      },
+      {
+        defaultDate: '2026-10-12',
+        nowIso: '2026-10-12T12:00:00.000Z',
+      },
+    );
+    expect(saveDietRecord).toHaveBeenCalledWith(
+      expect.objectContaining({ name: '米饭（两碗）' }),
+      '2026-10-12T12:00:00.000Z',
+    );
+
+    await commands.confirmDietCandidate(
+      {
+        name: '米饭（两碗）',
+        quantityText: '两碗',
+        mealType: 'lunch',
+        date: '2026-10-12',
+        time: '12:10',
+      },
+      {
+        defaultDate: '2026-10-12',
+        nowIso: '2026-10-12T12:05:00.000Z',
+      },
+    );
+    expect(saveDietRecord).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: '米饭（两碗）' }),
+      '2026-10-12T12:05:00.000Z',
+    );
+  });
   it('defaults non-daily task candidates onto the provided active plan date when the AI omits planDate', async () => {
     const saveTask = vi.fn(async (task) => ({
       task,
@@ -786,6 +1136,32 @@ describe('ai assistant commands', () => {
       lifeLog: '上午推进同步。',
       showInLibrary: true,
     });
+  });
+
+  it('throws when the journal write reports failure so the draft is not silently dropped', async () => {
+    const upsertJournalEntry = vi.fn(async () => ({
+      success: false,
+      error: '磁盘写入失败',
+    }));
+    const commands = createAIAssistantCommands({
+      journalRepo: {
+        readAll: async () => ({}),
+        upsertEntry: upsertJournalEntry,
+      },
+      journalCommands: {
+        upsertJournalEntry,
+      },
+    });
+
+    // 2026-11-12 写入失败防线：主进程把异常转成 success:false 结果对象，
+    // 命令层必须转成异常上抛，否则消费方会移除草稿卡并提示成功（草稿静默丢失）。
+    await expect(
+      commands.appendDailySummaryDraft({
+        date: '2026-04-17',
+        appendText: '下午开始搭 AI 助手页面。',
+      }),
+    ).rejects.toThrow('磁盘写入失败');
+    expect(upsertJournalEntry).toHaveBeenCalledTimes(1);
   });
 
   it('appends the weekly review draft into the same active weekly record', async () => {

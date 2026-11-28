@@ -9,27 +9,27 @@ import './chatRichContent.css';
  * 语法错误等失败场景降级为提示行 + 源码代码块，不阻塞消息流渲染。
  */
 
-/** 温室浅色系 themeVariables：与 AI 页 --awb-* 令牌观感一致。 */
-const GREENHOUSE_THEME_VARIABLES = {
+/** 纸面 themeVariables：与 --lm-paper-* 观感一致，图表不再带温室绿底。 */
+const PAPER_THEME_VARIABLES = {
   background: '#ffffff',
-  primaryColor: '#eaf2e6',
-  primaryTextColor: '#3d5339',
-  primaryBorderColor: '#8aa981',
-  secondaryColor: '#f4f8f2',
-  secondaryTextColor: '#3a4e36',
-  secondaryBorderColor: '#b7d4ae',
-  tertiaryColor: '#f7faf5',
-  tertiaryTextColor: '#698267',
-  tertiaryBorderColor: '#deeade',
-  lineColor: '#8aa981',
-  textColor: '#3d5339',
+  primaryColor: '#f6f3ee',
+  primaryTextColor: '#1b1c1a',
+  primaryBorderColor: '#d6d1c9',
+  secondaryColor: '#ffffff',
+  secondaryTextColor: '#1b1c1a',
+  secondaryBorderColor: '#e7e2da',
+  tertiaryColor: '#f6f3ee',
+  tertiaryTextColor: '#565754',
+  tertiaryBorderColor: '#e7e2da',
+  lineColor: '#8a8b88',
+  textColor: '#1b1c1a',
   mainBkg: '#ffffff',
-  nodeBorder: '#8aa981',
-  clusterBkg: '#f7faf5',
-  clusterBorder: '#deeade',
-  titleColor: '#3d5339',
+  nodeBorder: '#d6d1c9',
+  clusterBkg: '#f6f3ee',
+  clusterBorder: '#e7e2da',
+  titleColor: '#1b1c1a',
   edgeLabelBackground: '#ffffff',
-  fontFamily: '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
+  fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
 };
 
 /** 模块级单例：mermaid 全局只需 initialize 一次，重复调用会重置内部状态。 */
@@ -43,7 +43,7 @@ const loadMermaid = (): Promise<Mermaid> => {
         startOnLoad: false,
         securityLevel: 'strict',
         theme: 'base',
-        themeVariables: GREENHOUSE_THEME_VARIABLES,
+        themeVariables: PAPER_THEME_VARIABLES,
       });
       return instance;
     });

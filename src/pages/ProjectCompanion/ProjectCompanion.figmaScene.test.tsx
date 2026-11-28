@@ -18,22 +18,28 @@ vi.mock('../../components/TaskEditModal', () => ({ default: () => null }));
 vi.mock('../../components/ProgressTaskInfoModal', () => ({ default: () => null }));
 vi.mock('../../hooks/useAphorism', () => ({ useDailyQuote: () => '测试每日格言' }));
 
-describe('ProjectCompanion Figma scene shell', () => {
+describe('ProjectCompanion paper scene shell', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('uses the shared greenhouse background and runtime header artwork', async () => {
-    render(<AntdApp><ProjectCompanion /></AntdApp>);
+  it('uses a warm-white paper workbench with no greenhouse background or runtime artwork', async () => {
+    const { container } = render(<AntdApp><ProjectCompanion /></AntdApp>);
 
     const scene = await screen.findByTestId('project-companion-page');
-    expect(scene).toHaveClass('project-companion-scene');
-    expect(scene).toHaveAttribute('data-background-source', 'app-shared-greenhouse');
-    expect(scene).toHaveAttribute('data-background-asset', 'daily-summary-garden/garden-ground.png');
-
-    const plant = screen.getByTestId('project-companion-header-plant');
-    expect(plant).toHaveAttribute('data-figma-asset-name', 'msx4i7d8-axxvsx2.png');
-    expect(plant.getAttribute('src') || '').not.toContain('.figma');
+    expect(scene).toHaveClass('paper-page--workbench');
+    expect(scene).toHaveAttribute('data-material', 'paper');
+    expect(scene).not.toHaveAttribute('data-background-source');
+    expect(scene).not.toHaveAttribute('data-background-asset');
+    expect(screen.getByTestId('project-companion-scene-header')).toHaveAttribute('data-material', 'paper');
     expect(screen.getByTestId('project-companion-scene-header')).toHaveTextContent('测试每日格言');
-    expect(screen.getByTestId('project-companion-section-switch-thumb')).toBeInTheDocument();
+    expect(screen.queryByTestId('project-companion-header-plant')).not.toBeInTheDocument();
+    expect(container.querySelector('[data-figma-asset-name]')).toBeNull();
+
+    const switcher = screen.getByTestId('project-companion-section-switch');
+    expect(switcher).toHaveAttribute('role', 'tablist');
+    expect(switcher).toHaveAttribute('aria-label', '项目陪跑子页面');
+    expect(screen.getByRole('tab', { name: '进度任务' })).toHaveAttribute('aria-controls', 'project-companion-panel-progress');
+    expect(screen.getByRole('tab', { name: '习惯打卡' })).toHaveAttribute('aria-controls', 'project-companion-panel-habits');
+    expect(screen.getByRole('tab', { name: '重要日子' })).toHaveAttribute('aria-controls', 'project-companion-panel-countdowns');
 
     fireEvent.click(screen.getByRole('tab', { name: '习惯打卡' }));
     expect(await screen.findByTestId('habit-scene-mock')).toBeInTheDocument();
@@ -41,9 +47,17 @@ describe('ProjectCompanion Figma scene shell', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: '重要日子' }));
     expect(await screen.findByTestId('countdown-scene-mock')).toBeInTheDocument();
-    expect(screen.getByTestId('project-companion-header-plant')).toHaveAttribute('data-figma-asset-name', 'msx4irtb-veb0014.png');
 
     fireEvent.click(screen.getByRole('tab', { name: '进度任务' }));
     expect(screen.getByTestId('project-companion-section-motion')).toHaveAttribute('data-transition-direction', 'from-left');
+  });
+
+  it('keeps paper section motion on the short fade-in contract', async () => {
+    render(<AntdApp><ProjectCompanion /></AntdApp>);
+    await screen.findByTestId('project-companion-page');
+
+    const section = screen.getByTestId('project-companion-section-motion').querySelector('[data-section="progress"]');
+    expect(section).toHaveClass('project-companion-page__section-motion--active');
+    expect(section).toHaveAttribute('data-active', 'true');
   });
 });

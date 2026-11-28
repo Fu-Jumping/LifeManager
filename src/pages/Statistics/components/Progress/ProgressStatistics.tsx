@@ -13,7 +13,7 @@ import { resolveTaskProgressMetrics } from '../../../../services/taskProgressMet
 import { buildProjectProgressSeries } from '../../progressChart';
 import { ClockCircleOutlined, CalendarOutlined, AppstoreOutlined, InfoCircleOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
 import GitHubHeatmap from '../../../../components/Heatmap/GitHubHeatmap';
-import { greenhouseModalFloatingPanelClassNames } from '../../../../components/greenhouse-modal';
+import { paperFloatingPanelClassNames } from '../../../../components/paper';
 
 const ProgressTaskInfoModal = lazy(() => import('../../../../components/ProgressTaskInfoModal'));
 const TaskEditModal = lazy(() => import('../../../../components/TaskEditModal'));
@@ -37,7 +37,7 @@ const ProgressStatistics: React.FC<ProgressStatisticsProps> = ({ tasks, records,
 
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [isEditModalVisible, setIsEditModalVisible] = useState(false);
-  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+  const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
 
   // Heatmap State (End Date)
   const [heatmapEndDate, setHeatmapEndDate] = useState(dayjs());

@@ -34,21 +34,22 @@ const record: HabitRecord = {
   completed: true,
 };
 
-describe('HabitTracker Figma scene', () => {
-  it('keeps desktop habit cards in the reference five-column layout at narrower widths', () => {
-    expect(habitSceneCss).not.toContain('container-type: inline-size;');
-    expect(habitSceneCss).not.toContain('@container (max-width: 760px)');
-    expect(habitSceneCss).not.toContain('grid-template-areas:');
-    expect(habitSceneCss).not.toMatch(/\.habit-tracker-scene__week\s*\{[^}]*grid-column:/);
+describe('HabitTracker paper scene', () => {
+  it('uses paper surfaces and keeps the desktop five-column habit layout', () => {
+    expect(habitSceneCss).not.toContain('backdrop-filter');
+    expect(habitSceneCss).not.toContain('--habit-glass');
+    expect(habitSceneCss).not.toContain('greenhouse');
+    expect(habitSceneCss).not.toContain('linear-gradient');
+    expect(habitSceneCss).toContain('background: var(--lm-paper-surface)');
     expect(habitSceneCss).toMatch(
-      /\.habit-tracker-scene__habit-card\s*\{[\s\S]*grid-template-columns: minmax\(76px, 88px\) minmax\(100px, 1\.05fr\) minmax\(90px, 132px\) minmax\(130px, 1\.15fr\) minmax\(96px, 118px\);/,
+      /\.habit-tracker-scene__habit-card\s*\{[\s\S]*grid-template-columns: minmax\(64px, 72px\) minmax\(100px, 1\.05fr\) minmax\(90px, 132px\) minmax\(130px, 1\.15fr\) minmax\(96px, 118px\);/,
     );
     expect(habitSceneCss).not.toMatch(
       /@media \(max-width: 1280px\) \{[\s\S]*\.habit-tracker-scene__habit-card \{[^}]*grid-template-columns:/,
     );
   });
 
-  it('renders the formal habit artwork and preserves scene interactions', () => {
+  it('renders paper habits with real records and preserves scene interactions', () => {
     const onCheckIn = vi.fn();
     const onAddHabit = vi.fn();
     const onTabChange = vi.fn();
@@ -75,33 +76,40 @@ describe('HabitTracker Figma scene', () => {
       />,
     );
 
-    expect(screen.getByTestId('habit-tracker-figma-scene')).toHaveAttribute('data-background-asset', 'msx4i7cr-k9hzbmf.png');
+    const scene = screen.getByTestId('habit-tracker-figma-scene');
+    expect(scene).toHaveAttribute('data-material', 'paper');
+    expect(scene).not.toHaveAttribute('data-background-asset');
     expect(screen.getByTestId('habit-scene-card-habit-1')).toHaveTextContent('连续 7 天');
     expect(screen.getByTestId('habit-scene-card-habit-1')).toHaveTextContent('近7天打卡');
-    expect(screen.getByTestId('habit-scene-card-habit-1').querySelector('img')).toHaveAttribute('data-figma-asset-name', 'msx4i7d8-w5338j2.png');
-    expect(container.querySelector('.habit-tracker-scene__heading-plant')).toHaveAttribute('data-figma-asset-name', 'msx4i7d8-gn87uui.png');
-    expect(container.querySelector('.habit-tracker-scene__overview-decor')).toHaveAttribute('data-figma-asset-name', 'msx4i7d8-xcfat1g.png');
+    expect(screen.getByTestId('habit-scene-card-habit-1')).toHaveAttribute('data-material', 'paper');
+    expect(container.querySelector('[data-figma-asset-name]')).toBeNull();
+    expect(container.querySelector('img')).toBeNull();
     expect(screen.queryByText('习惯构成')).not.toBeInTheDocument();
-    expect(container.querySelector('.habit-tracker-scene__projects-decor')).not.toBeInTheDocument();
-    expect(container.querySelector('[data-figma-asset-name="msx4i7d8-gwmuqt7.png"]')).not.toBeInTheDocument();
-    expect(screen.getByTestId('habit-tracker-view-tabs-thumb')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /全部展开/ })).not.toBeInTheDocument();
     expect(screen.queryByText(/小贴士/)).not.toBeInTheDocument();
     expect(screen.getByText('2026年8月')).toBeInTheDocument();
     expect(container.querySelector('input[type="date"]')).not.toBeInTheDocument();
     expect(container.querySelector('.habit-tracker-scene__date-picker.ant-picker')).toBeInTheDocument();
+
+    const tabs = screen.getByTestId('habit-tracker-view-tabs');
+    expect(tabs).toHaveAttribute('role', 'tablist');
+    expect(tabs).toHaveAttribute('aria-label', '习惯页面视图');
+    expect(screen.getByRole('tab', { name: /今日打卡/ })).toHaveAttribute('aria-controls', 'habit-tracker-panel-dashboard');
+    expect(screen.getByRole('tab', { name: /习惯管理/ })).toHaveAttribute('aria-controls', 'habit-tracker-panel-manage');
+
     fireEvent.click(screen.getByRole('button', { name: /添加习惯/ }));
     expect(onAddHabit).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole('button', { name: '上个月' }));
     expect(onDateChange).toHaveBeenCalledWith(expect.objectContaining({}));
+    fireEvent.click(screen.getByRole('button', { name: /取消晨间阅读打卡/ }));
+    expect(onCheckIn).toHaveBeenCalledWith(habit);
     fireEvent.keyDown(screen.getAllByRole('button', { name: /晨间阅读/ })[0], { key: ' ' });
     expect(onViewStats).toHaveBeenCalledWith(habit);
     fireEvent.click(screen.getByRole('tab', { name: /习惯管理/ }));
     expect(onTabChange).toHaveBeenCalledWith('manage');
-    for (const image of Array.from(container.querySelectorAll('img'))) expect(image.getAttribute('src') || '').not.toContain('.figma');
   });
 
-  it('shows generated empty-state artwork when no habits are due or managed', () => {
+  it('shows a paper empty state with the home 3D icon when no habits are due or managed', () => {
     const { container } = render(
       <HabitTrackerScene
         habits={[]}
@@ -123,9 +131,9 @@ describe('HabitTracker Figma scene', () => {
       />,
     );
 
-    const empty = screen.getByTestId('habit-tracker-figma-scene').querySelector('[data-generated-ui-asset-name="prop-project-companion-habits-empty"]');
-    expect(empty).toBeInTheDocument();
+    expect(screen.getByTestId('habit-tracker-scene-empty-dashboard')).toHaveAttribute('data-paper-empty-icon', 'cardHabits');
     expect(screen.getByText('今天没有安排习惯任务')).toBeInTheDocument();
     expect(container.querySelector('input[type="date"]')).not.toBeInTheDocument();
+    expect(container.querySelector('[data-generated-ui-asset-name]')).toBeNull();
   });
 });

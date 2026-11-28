@@ -204,7 +204,7 @@ graph LR
 - `AIActionRiskPolicy` 在本地判断自动执行、确认或阻断，不信任模型自报风险。
 - `useAIChatController`、`ChatShell`、`ChatMessageList`、`InspectorPanel`、`ComposerBar` 属于 UI 原型边界，后续设计师可以替换视觉 renderer。
 - 页面来源上下文由 `entryContextSummary / entrySourceUi` 统一生成，避免每个页面自己拼一套 AI 提示。
-- 视觉方向“温室书房”不进入业务合同；玻璃、木质、纸张、陶土等只属于表现层。
+- 视觉方向（历史称“温室书房”；2026-11-27 温室拆除后为全站纸面）不进入业务合同；纸面视觉（暖白底、白卡、近黑文字、暖灰线、12px 圆角）只属于表现层。
 
 ## Notes 与 JournalLibrary 的双轨结构
 

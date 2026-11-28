@@ -5,10 +5,6 @@ import dayjs from 'dayjs';
 import { Droppable, Draggable } from '@hello-pangea/dnd';
 import type { Task } from '../../../../types';
 import { TIME_COLUMN_WIDTH } from '../../utils';
-import {
-    figmaGreenhouseAssetGroups,
-    figmaGreenhouseAssets,
-} from '../../../../assets/figma-greenhouse/figmaAssetManifest';
 import { useTransientScrollbar } from '../../../../hooks/useTransientScrollbar';
 
 interface AllDayRowProps {
@@ -21,11 +17,11 @@ interface AllDayRowProps {
     onToggleCollapsed?: () => void;
 }
 
+type AllDayTaskStyle = React.CSSProperties & { '--calendar-task-accent': string };
+
 const ALL_DAY_ROW_MIN_HEIGHT = 124;
 const ALL_DAY_ROW_MAX_HEIGHT = 132;
 const ALL_DAY_ROW_COLLAPSED_HEIGHT = 0;
-const calendarFigmaAssets = figmaGreenhouseAssets.calendar;
-const calendarFigmaGroups = figmaGreenhouseAssetGroups.calendar;
 
 interface AllDayCellProps {
     dayIndex: number;
@@ -45,7 +41,7 @@ const AllDayCell: React.FC<AllDayCellProps> = ({
     const scrollbar = useTransientScrollbar();
 
     return (
-        <Droppable droppableId={droppableId} isDropDisabled>
+        <Droppable droppableId={droppableId}>
             {(provided) => (
                 <div
                     className="week-view-all-day-cell"
@@ -82,18 +78,19 @@ const AllDayCell: React.FC<AllDayCellProps> = ({
                                         title={task.title}
                                         aria-label={task.title}
                                         style={{
-                                            background: task.status === 'completed' ? 'var(--color-bg-subtle)' : 'var(--color-bg-container)',
+                                            '--calendar-task-accent': task.color || '#10B981',
+                                            background: 'var(--calendar-task-surface, #f7faf7)',
                                             fontSize: 11,
                                             padding: '2px 4px',
                                             marginBottom: 2,
                                             borderRadius: 4,
-                                            borderLeft: `2px solid ${task.color || '#10B981'}`,
+                                            borderLeft: '2px solid var(--calendar-task-accent)',
                                             display: 'flex',
                                             alignItems: 'center',
                                             cursor: 'pointer',
                                             opacity: task.status === 'completed' ? 0.7 : 1,
                                             ...dragProvided.draggableProps.style,
-                                        }}
+                                        } as AllDayTaskStyle}
                                     >
                                         <Checkbox
                                             checked={task.status === 'completed'}
@@ -180,14 +177,7 @@ const AllDayRow: React.FC<AllDayRowProps> = ({
                     </button>
                 ) : null}
                 {!collapsed ? (
-                    <img
-                        data-testid="calendar-figma-all-day-sign"
-                        className="week-view-all-day-label__sign"
-                        src={calendarFigmaAssets[calendarFigmaGroups.allDaySign]}
-                        alt=""
-                        aria-hidden="true"
-                        draggable={false}
-                    />
+                    <span className="week-view-all-day-label__text">全天</span>
                 ) : null}
             </div>
 

@@ -127,6 +127,8 @@ const buildFailureResult = (
   latencyMs: number,
   error: AIAssistantCoachError,
   overrides: Partial<AIAssistantCoachResponse> = {},
+  /** provider 层已捕获的思考（结构解析失败时保留），缺省不透传。 */
+  reasoning?: string,
 ): AIAssistantCoachResponse => {
   const preset = getAIProviderPreset(input.providerPreset);
 
@@ -141,6 +143,7 @@ const buildFailureResult = (
     coachedAt,
     latencyMs,
     message: overrides.message ?? (error.message.trim() || '学业陪跑生成失败'),
+    ...(reasoning?.trim() ? { reasoning: reasoning.trim() } : {}),
     warnings: overrides.warnings ?? [],
     coached: overrides.coached ?? createEmptyAIAssistantCoachResult(),
     error,
@@ -179,11 +182,22 @@ const normalizeProviderRawResult = (rawResult: unknown): Record<string, unknown>
   throw new Error('invalid-schema');
 };
 
+/** 读取 provider 层挂在错误对象上的已累积思考（见 structuredOutput 的 attachReasoningToError），无则空串。 */
+const readErrorReasoning = (error: unknown): string => {
+  if (typeof error !== 'object' || error === null) {
+    return '';
+  }
+  const reasoning = (error as { reasoning?: unknown }).reasoning;
+  return typeof reasoning === 'string' ? reasoning.trim() : '';
+};
+
 const normalizeThrownError = (
   error: unknown,
   input: AIAssistantCoachInput,
   coachedAt: string,
   latencyMs: number,
+  /** 结构解析失败时从错误对象读到的已累积思考，透传进失败结果（缺省不透传）。 */
+  reasoning?: string,
 ): AIAssistantCoachResponse => {
   if (error instanceof ProviderValidationHttpError) {
     const code = mapStatusCodeToErrorCode(error.statusCode, error.message);
@@ -200,6 +214,7 @@ const normalizeThrownError = (
       {
         surface: error.surface,
       },
+      reasoning,
     );
   }
 
@@ -208,7 +223,7 @@ const normalizeThrownError = (
       code: 'timeout',
       retryable: true,
       message: '学业陪跑生成超时',
-    });
+    }, {}, reasoning);
   }
 
   if (error instanceof Error && error.message === 'invalid-json') {
@@ -216,7 +231,7 @@ const normalizeThrownError = (
       code: 'invalid-json',
       retryable: false,
       message: 'AI 返回的陪跑结果无法解析',
-    });
+    }, {}, reasoning);
   }
 
   if (error instanceof Error && error.message === 'invalid-schema') {
@@ -224,7 +239,7 @@ const normalizeThrownError = (
       code: 'invalid-schema',
       retryable: false,
       message: 'AI 返回了不符合项目结构的陪跑结果',
-    });
+    }, {}, reasoning);
   }
 
   return buildFailureResult(input, coachedAt, latencyMs, {
@@ -234,7 +249,7 @@ const normalizeThrownError = (
       error instanceof Error && error.message.trim()
         ? error.message
         : '学业陪跑请求失败',
-  });
+  }, {}, reasoning);
 };
 
 const isMeaningfulCoachPayload = (payload: AIAssistantCoachResult): boolean =>
@@ -262,7 +277,8 @@ export const coachWithAI = async (
   const apiKey = normalizeOptionalString(deps.apiKey);
   const normalizedBaseUrl = normalizeBaseUrl(input.baseUrl);
   const normalizedModel = normalizeOptionalString(input.model);
-  const enableStreaming = normalizeBoolean(input.enableStreaming);
+  // 流式是为增量上屏服务的：没有 runId 就没有订阅者，强制走整段路径省掉 SSE 分帧开销。
+  const enableStreaming = normalizeBoolean(input.enableStreaming) && Boolean(deps.runId);
   const normalizedInput = normalizeOptionalString(input.input);
   const preset = getAIProviderPreset(input.providerPreset);
 
@@ -301,6 +317,14 @@ export const coachWithAI = async (
       input.contextPack,
     );
     const onDelta = buildOnDeltaFromRunId(deps.runId);
+    // 结构纠偏重试换新请求前先发 reset 清空渲染端已累积的正文/思考，再发状态文案
+    // （与 parseInput 重试梯子同款，避免新旧尝试的增量重复串接）。
+    const notifyRetryStatus = (message: string) => {
+      if (deps.runId) {
+        sendAIStreamDelta(deps.runId, { kind: 'reset', payload: '' });
+        sendAIStreamDelta(deps.runId, { kind: 'status', payload: message });
+      }
+    };
     const requestCoach = (userPrompt: string) => {
       const coachRequest: ProviderParseRequestWithStream = {
         providerPreset: input.providerPreset,
@@ -326,6 +350,7 @@ export const coachWithAI = async (
       if (!isStructureParseError(firstError)) {
         throw firstError;
       }
+      notifyRetryStatus('结构纠偏重试中…');
       providerResult = await requestCoach(baseUserPrompt + COACH_STRUCTURE_RETRY_NOTE);
     }
 
@@ -334,6 +359,7 @@ export const coachWithAI = async (
     );
 
     if (!isMeaningfulCoachPayload(normalizedPayload)) {
+      notifyRetryStatus('结构纠偏重试中…');
       const retryProviderResult = await requestCoach(
         baseUserPrompt + COACH_STRUCTURE_RETRY_NOTE,
       );
@@ -355,7 +381,7 @@ export const coachWithAI = async (
         surface: providerResult.surface,
         readiness: 'yellow',
         coached: normalizedPayload,
-      });
+      }, providerResult.reasoning);
     }
 
     const usedFallbackSurface = isProviderFallbackSurface(
@@ -402,6 +428,8 @@ export const coachWithAI = async (
       },
       coachedAt,
       Date.now() - startedAt,
+      // 结构解析失败时保留 provider 已累积的思考（挂在错误对象上），供渲染端透出。
+      readErrorReasoning(error) || undefined,
     );
   }
 };

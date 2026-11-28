@@ -5,7 +5,7 @@ import {
   AI_CHAT_FIXTURE_TOMORROW,
   createAIChatTaskFixtures,
 } from '../shared/ai/chatScenarioFixtures';
-import { buildAIActionProposalsFromUserText, buildTaskUpdateProposalFromCandidate, applyRelativeDateShiftToTaskUpdateCandidates } from './aiActionProposalBuilder';
+import { buildAIActionProposalsFromUserText, buildTaskUpdateProposalFromCandidate, applyRelativeDateShiftToTaskUpdateCandidates, resolveUniqueTaskUpdateTarget } from './aiActionProposalBuilder';
 import type { DailyWater, DietRecord, FocusLog, Habit, SleepRecord, Task } from '../types';
 
 const BASE_INPUT = {
@@ -681,12 +681,15 @@ describe('buildAIActionProposalsFromUserText', () => {
     });
   });
 
-  it('creates a course.upsert proposal with parsed schedule slot', () => {
+  it('creates a course.upsert proposal with parsed schedule slot (H4: 显式课表升高风险确认)', () => {
     const [proposal] = build({ text: '新建课程：高等数学 周一 08:00-09:40 教三401' });
 
     expect(proposal).toMatchObject({
       toolName: 'course.upsert',
-      riskLevel: 'low',
+      // H4（2026-10-28）：schedule 显式提供是数组整体替换形状，按覆写语义升为
+      // 高风险确认；此前硬编码 low 落 auto，模型漏字段时执行层宽容默认会静默重置课表。
+      riskLevel: 'high',
+      executionMode: 'confirm',
       arguments: {
         name: '高等数学',
         schedule: [
@@ -695,6 +698,49 @@ describe('buildAIActionProposalsFromUserText', () => {
         location: '教三401',
       },
     });
+    expect(proposal.preview?.fieldChanges).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        field: 'schedule',
+        label: '上课时间',
+        before: null,
+        after: '周一 08:00-09:40',
+      }),
+    ]));
+  });
+
+  it('H4: 更新既有课程时提案展示新旧课表完整对比', () => {
+    const existingCourse = {
+      id: 'course-1',
+      name: '高等数学',
+      color: '#10B981',
+      schedule: [
+        { id: 'slot-1', dayOfWeek: 2, startTime: '10:00', endTime: '11:40' },
+        { id: 'slot-2', dayOfWeek: 4, startTime: '14:00', endTime: '15:40' },
+      ],
+      semesterId: 'semester-current',
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      updatedAt: AI_CHAT_FIXTURE_NOW,
+      deletedAt: null,
+    };
+    const [proposal] = build({
+      text: '把周二的高等数学课调到周五同一时间',
+      courses: [existingCourse],
+    });
+
+    expect(proposal).toMatchObject({
+      toolName: 'course.upsert',
+      riskLevel: 'high',
+      executionMode: 'confirm',
+    });
+    expect(proposal.preview?.fieldChanges).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        field: 'schedule',
+        label: '上课时间',
+        before: '周二 10:00-11:40；周四 14:00-15:40',
+        // 周二槽位调到周五（时间保留），未提及的周四槽位原样保留。
+        after: '周五 10:00-11:40；周四 14:00-15:40',
+      }),
+    ]));
   });
 
   it('creates a course.softDelete proposal when the course name matches uniquely', () => {
@@ -834,6 +880,27 @@ describe('P2-3 action intents: colloquial completion, next-week words, target th
     expect(proposals[0].arguments).toMatchObject({ taskId: 't08', status: 'completed' });
   });
 
+  // 2026-11-10 说法覆盖面 G1（E06/E07/E08）：完成词族扩「刷完了/收工了/拿下了」等；
+  // 「黄了」是告吹不是完成，不得产出完成提案。
+  it('G1: recognizes expanded colloquial completion verbs (刷完了/收工了/拿下了)', () => {
+    const brushed = run('统计页数据导出刷完了');
+    expect(brushed).toHaveLength(1);
+    expect(brushed[0].arguments).toMatchObject({ taskId: 't08', status: 'completed' });
+
+    const wrapped = run('统计页数据导出收工了');
+    expect(wrapped).toHaveLength(1);
+    expect(wrapped[0].arguments).toMatchObject({ taskId: 't08', status: 'completed' });
+
+    const nailed = run('统计页数据导出拿下了');
+    expect(nailed).toHaveLength(1);
+    expect(nailed[0].arguments).toMatchObject({ taskId: 't08', status: 'completed' });
+  });
+
+  it('G1: collapse verbs (黄了/吹了) never produce completed proposals', () => {
+    expect(run('统计页数据导出黄了')).toEqual([]);
+    expect(run('统计页数据导出吹了')).toEqual([]);
+  });
+
   it('A06: keeps a multi-target next-week move as a confirm-by-hint proposal', () => {
     const proposals = run('把作业改到下周');
 
@@ -952,6 +1019,85 @@ describe('buildTaskUpdateProposalFromCandidate (capture upgrade)', () => {
       candidate: { targetHint: '日语课', planDate: '2026-10-16' },
       tasks,
     })).toBeNull();
+  });
+});
+
+// JT09（内容分拣专项）：目标错认防线——「开题报告改完了」只与种子任务「实验
+// 报告」共享通用词眼「报告」，不得升级为对实验报告的自动更新；真实同名任务
+// 的完成更新不受影响。升级候选保留在载荷里由用户人工确认。
+describe('buildTaskUpdateProposalFromCandidate 通用词眼目标错认防线 (JT09)', () => {
+  const ACTIVE = '2026-10-12';
+  const task = (overrides: Partial<Task> & { id: string; title: string }): Task => ({
+    status: 'todo',
+    planDate: ACTIVE,
+    dateMode: 'single',
+    startDate: ACTIVE,
+    quadrant: 'q2',
+    isDailyPlan: false,
+    timeSpent: 0,
+    createdAt: '2026-10-01T09:00:00.000Z',
+    updatedAt: '2026-10-01T09:00:00.000Z',
+    deletedAt: null,
+    ...overrides,
+  });
+
+  const baseInput = {
+    sessionId: 'session-1',
+    messageId: 'message-1',
+    nowIso: '2026-10-12T10:00:00.000Z',
+    createId: () => 'update-proposal-jt09',
+  };
+
+  it('开题报告的完成陈述不再升级为对实验报告的更新提案', () => {
+    const tasks = [task({ id: 't07', title: '实验报告', planDate: '2026-10-15', scene: 'study' })];
+
+    expect(buildTaskUpdateProposalFromCandidate({
+      ...baseInput,
+      candidate: { targetHint: '开题报告', planDate: ACTIVE, status: 'completed' },
+      tasks,
+    })).toBeNull();
+
+    expect(resolveUniqueTaskUpdateTarget('开题报告', tasks)).toBeNull();
+  });
+
+  it('实验报告本人的完成更新仍正常生成提案', () => {
+    const tasks = [task({ id: 't07', title: '实验报告', planDate: '2026-10-15', scene: 'study' })];
+
+    const proposal = buildTaskUpdateProposalFromCandidate({
+      ...baseInput,
+      candidate: { targetHint: '实验报告', planDate: '2026-10-11', status: 'completed' },
+      tasks,
+    });
+
+    expect(proposal).not.toBeNull();
+    expect(proposal?.arguments).toMatchObject({
+      taskId: 't07',
+      changes: { planDate: '2026-10-11', status: 'completed' },
+    });
+    expect(resolveUniqueTaskUpdateTarget('实验报告', tasks)?.id).toBe('t07');
+  });
+
+  it('纯通用词眼唯一命中同样不指认；多目标歧义通道保留（A06）', () => {
+    const both = [
+      task({ id: 't05', title: '高数作业' }),
+      task({ id: 't06', title: '数据库作业' }),
+    ];
+
+    // 唯一通用命中：与开题报告同款形状，绝不指认。
+    expect(resolveUniqueTaskUpdateTarget('报告', [task({ id: 't07', title: '实验报告' })])).toBeNull();
+
+    // 多目标歧义：确认类提案通道仍在（confirm-by-hint，由用户挑选目标）。
+    const proposals = buildAIActionProposalsFromUserText({
+      sessionId: baseInput.sessionId,
+      messageId: baseInput.messageId,
+      activeDate: ACTIVE,
+      nowIso: baseInput.nowIso,
+      createId: baseInput.createId,
+      tasks: both,
+      text: '把作业改到下周',
+    });
+    expect(proposals.length).toBeGreaterThanOrEqual(1);
+    expect(proposals[0].toolName).toBe('task.updateFields');
   });
 });
 
@@ -1465,5 +1611,86 @@ describe('MT05: 「推/延 N 天」相对改期动作管线确定性提案', () 
   it('「推荐两天的行程」无 shift 词不触发', () => {
     const proposals = build({ text: '推荐两天的行程', tasks: twoTasks() });
     expect(proposals).toHaveLength(0);
+  });
+});
+
+describe('包2 G3/G4/G5：改期词族、过去日期防线与逾期感知', () => {
+  it('改期到 12月31日 / 3天后 / 元旦 均可解析（G3 词族扩展）', () => {
+    expect(build({ text: '把统计页导出改到12月31日' })[0]?.arguments).toMatchObject({
+      taskId: 'task-export-1',
+      changes: { planDate: '2026-12-31' },
+    });
+    expect(build({ text: '把统计页导出改到3天后' })[0]?.arguments).toMatchObject({
+      changes: { planDate: '2026-05-27' },
+    });
+    expect(build({ text: '把统计页导出改到元旦' })[0]?.arguments).toMatchObject({
+      changes: { planDate: '2027-01-01' },
+    });
+  });
+
+  it('改期到过去（上周末）产出 confirm 提案，不再自动执行（G4）', () => {
+    // 锚点 2026-05-24（周日）：上周六 = 2026-05-16，在过去。
+    const [proposal] = build({ text: '把统计页导出改到上周末' });
+    expect(proposal?.toolName).toBe('task.updateFields');
+    expect(proposal?.arguments).toMatchObject({ changes: { planDate: '2026-05-16' } });
+    expect(proposal?.executionMode).toBe('confirm');
+  });
+
+  it('改期到未来日期保持 auto（防线不误伤）', () => {
+    expect(build({ text: '把统计页导出改到明天' })[0]?.executionMode).toBe('auto');
+  });
+
+  it('目标已逾期时提案摘要带逾期说明（G5），改期目标在过去则 confirm', () => {
+    const overdueTask: Task = {
+      id: 'task-overdue',
+      title: '逾期作业',
+      status: 'todo',
+      planDate: '2026-05-20',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      updatedAt: AI_CHAT_FIXTURE_NOW,
+    };
+    const [proposal] = build({ text: '把逾期作业改到明天', tasks: [overdueTask] });
+    expect(proposal?.summary).toContain('已过期');
+    expect(proposal?.summary).toContain('2026-05-20');
+    // 改到明天（未来）→ 过去日期防线不触发 → auto；逾期说明仅为提示。
+    expect(proposal?.executionMode).toBe('auto');
+
+    const [pastReschedule] = build({ text: '把逾期作业改到上周三', tasks: [overdueTask] });
+    // 锚点 2026-05-24（周日）：上周三 = 2026-05-13。
+    expect(pastReschedule?.arguments).toMatchObject({ changes: { planDate: '2026-05-13' } });
+    expect(pastReschedule?.executionMode).toBe('confirm');
+  });
+
+  it('候选升级提案携带 activeDate 时过去日期改期升级为 confirm（G4）', () => {
+    const tasks: Task[] = [{
+      id: 't20',
+      title: '统计页导出',
+      status: 'todo',
+      planDate: '2026-05-26',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      updatedAt: AI_CHAT_FIXTURE_NOW,
+    }];
+    const withAnchor = buildTaskUpdateProposalFromCandidate({
+      sessionId: 'session-1',
+      messageId: 'message-1',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+      candidate: { targetHint: '统计页导出', planDate: '2026-05-20' },
+      tasks,
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+    });
+    expect(withAnchor?.executionMode).toBe('confirm');
+
+    const withoutAnchor = buildTaskUpdateProposalFromCandidate({
+      sessionId: 'session-1',
+      messageId: 'message-1',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+      candidate: { targetHint: '统计页导出', planDate: '2026-05-20' },
+      tasks,
+    });
+    expect(withoutAnchor?.executionMode).toBe('auto');
   });
 });

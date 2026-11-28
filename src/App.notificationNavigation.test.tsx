@@ -67,6 +67,7 @@ vi.mock('./services/taskScheduler', () => ({
 
 vi.mock('./services/db', () => ({
   DB_UPDATED_EVENT: 'lifemanager:db-updated',
+  updateDB: vi.fn(async (_key: string, value: unknown) => value),
   getDB: vi.fn().mockResolvedValue({
     settings: {
       general: {
@@ -146,8 +147,9 @@ describe('App notification navigation', () => {
     });
     await advanceSharedGreenhouseTransition();
 
+    // 纸面专注页不再走共享温室过渡，改为立即切换；懒加载完成后确认真实专注场景挂载。
     await waitFor(() => {
-      expect(screen.getByText('FocusTimer')).toBeVisible();
-    });
+      expect(screen.getByTestId('focus-greenhouse-scene')).toBeVisible();
+    }, { timeout: 8000 });
   });
 });

@@ -393,6 +393,18 @@ export interface ProviderStreamDeltaCallbacks {
   onReasoningDelta?: (text: string) => void;
 }
 
+/**
+ * 把已累积的思考挂到即将重抛的错误对象上（供上层失败结果透传给渲染端）；
+ * 没有思考时不挂，错误对象保持原样。
+ */
+const attachReasoningToError = (error: unknown, reasoning: unknown): unknown => {
+  const trimmed = typeof reasoning === 'string' ? reasoning.trim() : '';
+  if (trimmed) {
+    (error as { reasoning?: string }).reasoning = trimmed;
+  }
+  return error;
+};
+
 /** 单个 SSE 事件的处理：返回增量片段（正文/思考），失败事件直接抛错。 */
 const consumeSseEvent = (
   event: ParsedSseEvent,
@@ -465,8 +477,16 @@ const accumulateFromSse = <T>(
     reasoningText = options.extractCompletedReasoning(completedPayload);
   }
 
+  // finalize（JSON 解析等）抛错时已累积的思考随异常丢失：挂到错误对象上再重抛。
+  let value: T;
+  try {
+    value = finalize(accumulatedText, completedPayload);
+  } catch (error) {
+    throw attachReasoningToError(error, reasoningText);
+  }
+
   return {
-    value: finalize(accumulatedText, completedPayload),
+    value,
     ...(reasoningText.trim() ? { reasoning: reasoningText.trim() } : {}),
   };
 };
@@ -567,10 +587,15 @@ export const parseResponsesStructuredBodyWithMeta = (
     }
 
     const reasoning = getResponsesOutputReasoning(payload);
-    return {
-      value: parseStructuredJsonText(outputText, 'responses'),
-      ...(reasoning.trim() ? { reasoning } : {}),
-    };
+    // 整段 JSON 解析失败发生在思考读取之后：同样把已读思考挂到错误对象上。
+    try {
+      return {
+        value: parseStructuredJsonText(outputText, 'responses'),
+        ...(reasoning.trim() ? { reasoning } : {}),
+      };
+    } catch (error) {
+      throw attachReasoningToError(error, reasoning);
+    }
   }
 
   return accumulateFromSse(text, 'responses', {
@@ -617,10 +642,15 @@ export const parseChatCompletionsStructuredBodyWithMeta = (
       }
 
       const reasoning = getChatMessageReasoning(payload);
-      return {
-        value: parseStructuredJsonText(outputText, 'chat-completions'),
-        ...(reasoning.trim() ? { reasoning } : {}),
-      };
+      // 整段 JSON 解析失败发生在思考读取之后：同样把已读思考挂到错误对象上。
+      try {
+        return {
+          value: parseStructuredJsonText(outputText, 'chat-completions'),
+          ...(reasoning.trim() ? { reasoning } : {}),
+        };
+      } catch (error) {
+        throw attachReasoningToError(error, reasoning);
+      }
     }
 
     return accumulateFromSse(text, 'chat-completions', {

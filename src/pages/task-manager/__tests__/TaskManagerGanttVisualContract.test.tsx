@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import dayjs from 'dayjs';
 import TaskManagerGanttView from '../components/TaskManagerGanttView';
 import type { Task } from '../../../types';
+import { homeV1Assets } from '../../../assets/home-v1/homeV1AssetManifest';
 
 const tasks: Task[] = [
   {
@@ -81,6 +82,15 @@ describe('TaskManagerGanttView visual contract', () => {
     expect(screen.getByTestId('task-gantt-segment-recent-past-task')).toBeInTheDocument();
   });
 
+  it('uses the active paper accent for uncolored task markers and bars', async () => {
+    render(<TaskManagerGanttView tasks={tasks} onView={vi.fn()} />);
+
+    const segment = await screen.findByTestId('task-gantt-segment-task-1');
+    const marker = screen.getByTestId('task-gantt-row-label-task-1').querySelector('.task-manager-gantt__row-copy > span');
+    expect(segment).toHaveStyle({ backgroundColor: 'var(--lm-paper-accent)' });
+    expect(marker).toHaveStyle({ backgroundColor: 'var(--lm-paper-accent)' });
+  });
+
   it('uses matching material classes for the left task column and timeline header', async () => {
     render(<TaskManagerGanttView tasks={tasks} onView={vi.fn()} />);
 
@@ -118,7 +128,7 @@ describe('TaskManagerGanttView visual contract', () => {
     expect(screen.getByTestId('task-gantt-grid-background')).toBeInTheDocument();
     expect(screen.getByTestId('task-gantt-header-label')).toBeInTheDocument();
     expect(screen.getByText('当前时间范围暂无任务')).toBeInTheDocument();
-    expect(document.querySelector('img[data-generated-ui-asset-name="prop-task-empty-seedling-tray"]')).toBeInTheDocument();
+    expect(document.querySelector('.task-manager-empty-state__icon')).toHaveAttribute('src', homeV1Assets.metricTasks);
     expect(screen.queryByTestId('task-gantt-empty-grid-note')).not.toBeInTheDocument();
     expect(screen.queryByText('当前范围暂无任务')).not.toBeInTheDocument();
     expect(screen.queryByText('暂无带日期的任务')).not.toBeInTheDocument();

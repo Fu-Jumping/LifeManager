@@ -123,7 +123,7 @@ describe('App lazy splash loading', () => {
       getStartupSnapshot: vi.fn(() => ({
         userTheme: 'emerald',
         theme: 'emerald',
-        backgroundColor: '#F0FDF4',
+        backgroundColor: '#FBF9F6',
         colorScheme: 'light',
         showSplashScreen: false,
       })),

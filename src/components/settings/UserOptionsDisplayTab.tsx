@@ -2,7 +2,7 @@ import React from 'react';
 import { Form, Select, Switch, Typography } from 'antd';
 import type { FormInstance } from 'antd';
 import { DragDropContext, Draggable, Droppable, type DropResult } from '@hello-pangea/dnd';
-import { greenhouseModalFloatingPanelClassNames } from '../greenhouse-modal';
+import { paperFloatingPanelClassNames } from '../paper';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -214,7 +214,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
           <Title level={5} style={{ marginTop: 0 }}>界面显示</Title>
           <div className="user-options-greenhouse__form-grid user-options-greenhouse__form-grid--two">
             <Form.Item name="theme" label="强调色">
-              <Select classNames={{ popup: { root: greenhouseModalFloatingPanelClassNames.select } }}>
+              <Select classNames={{ popup: { root: `${paperFloatingPanelClassNames.select} settings-paper-floating` } }}>
                 <Option value="emerald">翠叶</Option>
                 <Option value="sunrise">朝阳</Option>
                 <Option value="sky">晴空</Option>

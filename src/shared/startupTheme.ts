@@ -7,7 +7,7 @@ export interface ThemePalette {
   windowButton: string;
 }
 
-const FIXED_LIGHT_BACKGROUND = '#F0FDF4';
+const FIXED_LIGHT_BACKGROUND = '#FBF9F6';
 const FIXED_COLOR_SCHEME = 'light' as const;
 
 export const THEME_PALETTES: Record<ResolvedThemeMode, ThemePalette> = {

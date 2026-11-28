@@ -73,7 +73,7 @@ describe('DietRecordPage layout', () => {
     localStorage.setItem('health-record:last-section', 'diet');
   });
 
-  it('renders the diet greenhouse three-column workspace', () => {
+  it('renders the diet paper three-column workspace', () => {
     render(
       <AntdApp>
         <DietRecordPage />
@@ -81,17 +81,12 @@ describe('DietRecordPage layout', () => {
     );
 
     expect(screen.getByText('健康记录')).toBeInTheDocument();
-    expect(screen.getByTestId('health-record-figma-scene')).toHaveClass(
-      'health-record-figma-scene--diet',
-    );
-    expect(screen.getByTestId('health-record-figma-scene')).toHaveAttribute(
-      'data-background-asset',
-      'daily-summary-garden/garden-ground.png',
-    );
-    expect(screen.getByTestId('health-record-figma-scene')).toHaveAttribute(
-      'data-health-surface-asset',
-      'ms1ylwks-ra8lxwo.png',
-    );
+    const scene = screen.getByTestId('health-record-figma-scene');
+    expect(scene).toHaveClass('health-record-figma-scene--diet');
+    expect(scene).toHaveAttribute('data-background-source', 'paper');
+    expect(scene).toHaveAttribute('data-surface', 'paper-workbench');
+    expect(scene).not.toHaveAttribute('data-background-asset');
+    expect(scene).not.toHaveAttribute('data-health-surface-asset');
     expect(screen.getByTestId('health-record-active-section')).toHaveTextContent('diet');
     expect(screen.queryByRole('button', { name: /添加饮食记录/ })).not.toBeInTheDocument();
 

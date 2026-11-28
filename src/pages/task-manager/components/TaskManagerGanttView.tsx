@@ -5,7 +5,6 @@ import dayjs from 'dayjs';
 import type { AppSettings, DBData, Task } from '../../../types';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { formatDateRange } from '../../../utils/dateFormatting';
-import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import TaskManagerEmptyState from './TaskManagerEmptyState';
 
@@ -16,6 +15,7 @@ type TaskManagerGanttViewProps = {
   taskOccurrences?: NonNullable<DBData['taskOccurrences']>;
   settings?: AppSettings | null;
   onView: (task: Task) => void;
+  onAddTask?: () => void;
   onTaskUpdate?: (task: Task) => void | Promise<void>;
   onDelete?: (task: Task) => void | Promise<void>;
 };
@@ -128,6 +128,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   taskOccurrences = [],
   settings,
   onView,
+  onAddTask,
   onTaskUpdate,
   onDelete,
 }) => {
@@ -422,7 +423,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                     style={{ width: labelColumnWidth }}
                   >
                     <div className="task-manager-gantt__row-copy">
-                      <span style={{ backgroundColor: row.task.color || '#6f973f' }} />
+                      <span style={{ backgroundColor: row.task.color || 'var(--lm-paper-accent)' }} />
                       {row.isRecurring ? <Tag color="processing">重复</Tag> : null}
                       <button type="button" onClick={() => onView(row.task)} title={row.task.title}>
                         {row.task.title}
@@ -453,7 +454,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                           okText="删除"
                           cancelText="取消"
                           okButtonProps={{ danger: true }}
-                          classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
+                          classNames={{ root: 'task-manager-paper-popconfirm' }}
                         >
                           <Button type="text" size="small" icon={<DeleteOutlined />} aria-label="删除" danger />
                         </Popconfirm>
@@ -473,7 +474,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                         height: segmentHeight,
                         backgroundColor: segment.task.status === 'completed'
                           ? '#52c41a'
-                          : (segment.task.color || row.task.color || '#6f973f'),
+                          : (segment.task.color || row.task.color || 'var(--lm-paper-accent)'),
                       }}
                       onClick={() => onView(segment.task)}
                       title={segment.task.title}
@@ -491,6 +492,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
             view="gantt"
             density="compact"
             className="task-manager-gantt__empty-overlay"
+            onAddTask={onAddTask}
           />
         ) : null}
       </div>

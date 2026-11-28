@@ -2,11 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   App,
 } from 'antd';
+import { HistoryOutlined, PlusCircleOutlined } from '@ant-design/icons';
 import type { Dayjs } from 'dayjs';
-import {
-  figmaGreenhouseAssetGroups,
-  figmaGreenhouseAssets,
-} from '../../../assets/figma-greenhouse/figmaAssetManifest';
 import type { DietFavorite, DietRecord } from '../../../types';
 import { saveDietFavorite } from '../../../commands/wellness';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
@@ -17,11 +14,6 @@ import DietFavoritesPanel from '../../DietRecord/components/DietFavoritesPanel';
 import DietQuickEntryCard from '../../DietRecord/components/DietQuickEntryCard';
 import DietTimeline from '../../DietRecord/components/DietTimeline';
 import HealthRecordRangeSwitch from './HealthRecordRangeSwitch';
-
-const healthAssets = figmaGreenhouseAssets.health;
-const dietAssets = figmaGreenhouseAssetGroups.health.diet;
-
-const getHealthAssetUrl = (assetName: keyof typeof healthAssets): string => healthAssets[assetName];
 
 interface DietHealthSectionProps {
   selectedDate: Dayjs;
@@ -113,14 +105,14 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
   };
 
   return (
-    <section className="health-diet-layout" data-testid="health-diet-layout">
+    <section className="health-diet-layout" data-testid="health-diet-layout" data-surface="paper">
       <aside
-        className="health-record-glass-panel health-diet-timeline-column"
+        className="health-record-paper-panel health-diet-timeline-column"
         data-testid="health-diet-timeline-column"
       >
         <div className="health-record-panel-header">
           <div className="health-record-panel-title">
-            <img src={getHealthAssetUrl(dietAssets.timeline.titleIcon)} alt="" draggable={false} />
+            <HistoryOutlined aria-hidden="true" />
             <span>
               {showAllDates ? '最近饮食记录' : `${selectedDate.format('M月D日')} 饮食记录`}
             </span>
@@ -175,22 +167,16 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
             ]}
             onChange={(value) => setShowAllDates(value === 'all')}
           />
-          <img
-            src={getHealthAssetUrl(dietAssets.timeline.wateringCan)}
-            alt=""
-            className="health-diet-timeline-column__decor"
-            draggable={false}
-          />
         </div>
       </aside>
 
       <section
-        className="health-record-glass-panel health-diet-entry-column"
+        className="health-record-paper-panel health-diet-entry-column"
         data-testid="health-diet-entry-column"
       >
         <div className="health-record-panel-header">
           <div className="health-record-panel-title">
-            <img src={getHealthAssetUrl(dietAssets.entryForm.titleIcon)} alt="" draggable={false} />
+            <PlusCircleOutlined aria-hidden="true" />
             <span>{editingRecord ? '编辑这顿饭' : '记录一餐'}</span>
           </div>
         </div>

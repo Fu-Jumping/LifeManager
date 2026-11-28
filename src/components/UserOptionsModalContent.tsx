@@ -4,7 +4,6 @@ import {
     Input,
     Select,
     Switch,
-    Button,
     TimePicker,
     InputNumber,
     Upload,
@@ -58,7 +57,9 @@ import {
     type RegisteredDeviceDiagnostics,
 } from '../services/deviceDiagnostics';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
-import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
+
+import { PaperButton, PaperModal, paperFloatingPanelClassNames } from './paper';
+import './settings/settings-paper.css';
 
 const { Title } = Typography;
 const { Option } = Select;
@@ -104,8 +105,16 @@ const sectionTitleStyle: React.CSSProperties = {
     marginBottom: 16,
 };
 
-const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
-const timePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
+const selectClassNames = {
+    popup: { root: `${paperFloatingPanelClassNames.select} settings-paper-floating` },
+};
+const timePickerClassNames = {
+    popup: { root: `${paperFloatingPanelClassNames.datePicker} settings-paper-floating` },
+};
+const confirmModalClassNames = {
+    rootClassName: 'settings-paper-confirm-root',
+    className: 'settings-paper-confirm',
+};
 
 const formatSyncTime = (value?: string | null): string =>
     value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '从未';
@@ -1045,6 +1054,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
 
     const handleRemoveDevice = (deviceId: string) => {
         modal.confirm({
+            ...confirmModalClassNames,
             title: '确认移除这台设备？',
             content: `移除后，这台设备需要重新登记后才能继续同步。`,
             okText: '确认移除',
@@ -1078,6 +1088,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
 
     const handleResetCurrentDeviceRegistration = (deviceId: string) => {
         modal.confirm({
+            ...confirmModalClassNames,
             title: '确认重置当前设备登记？',
             content: `重置后，本机下次手动同步会重新登记设备 ${deviceId}。`,
             okText: '确认重置',
@@ -1474,6 +1485,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 }
 
                 modal.confirm({
+                    ...confirmModalClassNames,
                     title: '确认导入数据？',
                     content: '导入会覆盖当前已有数据，建议先导出一次备份。',
                     okText: '确认导入',
@@ -1496,6 +1508,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const handleClearData = () => {
         let confirmText = '';
         const confirmModal = modal.confirm({
+            ...confirmModalClassNames,
             title: '危险操作：清除所有数据',
             content: (
                 <div>
@@ -1933,7 +1946,11 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                             <Switch aria-label="启用联网搜索" data-testid="ai-web-search-enabled" />
                         </Form.Item>
                         <Form.Item name="aiWebSearchProvider" label="搜索路径">
-                            <Select aria-label="搜索路径" data-testid="ai-web-search-provider">
+                            <Select
+                                aria-label="搜索路径"
+                                data-testid="ai-web-search-provider"
+                                classNames={selectClassNames}
+                            >
                                 <Option value="tavily">Tavily 搜索服务</Option>
                                 <Option value="native">模型原生搜索（尚未接入，选择后搜索会提示不可用）</Option>
                             </Select>
@@ -1968,14 +1985,14 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                     placeholder={aiWebSearchKeyStatus ? '已保存（输入新值可更换）' : '输入 Tavily API Key'}
                                     autoComplete="new-password"
                                 />
-                                <Button
+                                <PaperButton
                                     data-testid="ai-web-search-key-save"
                                     onClick={() => void persistAIWebSearchKey()}
                                     loading={aiWebSearchKeySaving}
                                     disabled={aiWebSearchKeyStatus === null}
                                 >
                                     保存密钥 / 清除（留空即清除）
-                                </Button>
+                                </PaperButton>
                             </Space>
                         </Form.Item>
                     </section>
@@ -2023,7 +2040,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     ];
 
     return (
-        <GreenhouseModal
+        <PaperModal
             open={visible}
             title="用户选项"
             subtitle="个人资料、显示、时间、专注、AI 与数据设置"
@@ -2032,14 +2049,14 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             size="wide"
             width="min(960px, calc(100vw - 48px))"
             fixedFooter
-            bodyClassName="user-options-greenhouse"
+            bodyClassName="user-options-greenhouse settings-paper"
             dataTestId="user-options-greenhouse-shell"
             maskClosable={false}
             footer={[
-                <Button key="close" onClick={handleRequestClose}>
+                <PaperButton key="close" onClick={handleRequestClose}>
                     关闭
-                </Button>,
-                <Button
+                </PaperButton>,
+                <PaperButton
                     key="save"
                     type="primary"
                     aria-label="保存设置"
@@ -2047,7 +2064,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     disabled={loading || !settings}
                 >
                     保存设置
-                </Button>,
+                </PaperButton>,
             ]}
         >
             <Form form={form} layout="vertical" className="user-options-greenhouse__form" component={false}>
@@ -2101,7 +2118,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     </div>
                 </div>
             </Form>
-        </GreenhouseModal>
+        </PaperModal>
     );
 };
 

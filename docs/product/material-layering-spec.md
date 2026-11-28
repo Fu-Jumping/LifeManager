@@ -1,6 +1,8 @@
 # 界面材质分层规范
 
-最后更新时间：2026-08-20
+> **已失效标注（2026-11-27）**：温室系统已整体拆除，全站为纸面视觉基线（暖白底 `#FBF9F6`、白卡、近黑文字、暖灰线、12px 圆角；浮层为纸面白底 + 轻阴影，无玻璃、水雾、凝露、水纹）。本规范的玻璃 / 水雾 / 凝露材质语言与下方「当前落点」「基线」中列出的温室文件（`src/styles/greenhouse.css`、`src/components/greenhouse-modal/`）均已失效或删除，本文仅作历史设计记录；新的浮层与材质规范以 `docs/product/modules/*` 与 `src/styles/paper.css` / `paper-overlays.css` 为准。滑动互斥按钮（现为 `PaperSegmentedControl`）与主操作按钮的确认基线继续有效。
+
+最后更新时间：2026-08-20（2026-11-27 标注失效）
 
 ## 1. 问题与目标
 
@@ -26,7 +28,7 @@
 ### 1.3 适用范围
 
 - 桌面端所有主导航可达页面。
-- 温室弹窗、普通弹窗、抽屉、下拉、日期面板、确认气泡、提示气泡等浮层。
+- 弹窗（现为 `PaperModal`）、抽屉、下拉、日期面板、确认气泡、提示气泡等浮层。
 - 专注全屏、专注悬浮窗、窗口控制按钮、全局 AI 悬浮按钮等特殊场景按第 6 节执行，不强行套用普通页面材质。
 
 ## 2. 核心原则
@@ -43,10 +45,10 @@
 
 ### 3.1 L0：页面根与共享背景
 
-- 用途：所有温室页面共享的整页背景。
-- 材质：不透明浅色基地，允许共享花园底图与石墙下沿对齐。
-- 限制：不在页面根层整体叠加 `backdrop-filter`、水雾或凝露。
-- 当前落点：`src/App.tsx` 的共享温室背景、`src/styles/greenhouse.css` 的共享背景变量、各场景页的 `data-background-source` 标记。
+- 用途：所有页面共享的整页背景（历史温室共享背景已拆除）。
+- 材质：不透明暖白基地 `#FBF9F6`。
+- 限制：不在页面根层整体叠加 `backdrop-filter`。
+- 当前落点：`src/App.tsx` 全屏页集合 `FULL_BLEED_PAGE_KEYS`、`src/styles/paper.css` 纸面 token。
 
 ### 3.2 L1：主内容面
 
@@ -151,13 +153,13 @@
 - `--lm-material-shadow`：层级阴影。
 - `--lm-primary-action-*`：主操作按钮统一变量。
 
-当前已经存在的部分实现可作为基线：
+历史实现基线（2026-11-27 核对，前两项已删除）：
 
-- `src/styles/greenhouse.css`：共享温室背景、玻璃凝露纹理、日历动作按钮。
+- ~~`src/styles/greenhouse.css`：共享温室背景、玻璃凝露纹理、日历动作按钮。~~（已随温室拆除删除）
 - `src/index.css`：全局提示气泡、浅色基底、主操作按钮变量。
-- `src/components/greenhouse-modal/GreenhouseModal.css`：浮层强玻璃、水雾、凝露、边缘高光。
-- `src/pages/Statistics/StatisticsScene.css`：统计页 L2 控制带和玻璃卡。
-- `src/pages/task-manager/TaskManagerScene.css`：任务管理 L2 工具栏和 L1 内容面。
+- ~~`src/components/greenhouse-modal/GreenhouseModal.css`：浮层强玻璃、水雾、凝露、边缘高光。~~（已删除；浮层样式现位于 `src/components/paper/PaperModal.css` 与 `src/styles/paper-overlays.css`）
+- `src/pages/Statistics/StatisticsScene.css`：统计页顶部控制带和内容卡。
+- `src/pages/task-manager/TaskManagerScene.css`：任务管理工具栏和内容面。
 
 ## 8. 建议实施顺序
 

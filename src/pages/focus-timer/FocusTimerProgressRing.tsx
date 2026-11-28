@@ -7,7 +7,6 @@ export interface FocusTimerProgressRingProps {
   hasStarted: boolean;
   initialTimeSeconds: number;
   timeSeconds: number;
-  assetName: string;
 }
 
 const formatProgress = (progress: number): string => Number(progress.toFixed(3)).toString();
@@ -17,7 +16,6 @@ export const FocusTimerProgressRing: React.FC<FocusTimerProgressRingProps> = ({
   hasStarted,
   initialTimeSeconds,
   timeSeconds,
-  assetName,
 }) => {
   const progress = getFocusTimerProgress({
     mode,
@@ -32,7 +30,7 @@ export const FocusTimerProgressRing: React.FC<FocusTimerProgressRingProps> = ({
   return (
     <svg
       data-testid="focus-timer-ring"
-      data-figma-asset-name={assetName}
+      data-surface="paper"
       className="focus-main-card__timer-ring"
       viewBox="0 0 320 320"
       role="img"

@@ -18,6 +18,8 @@ vi.mock('../commands/reflectionLetters', () => ({
 vi.mock('./aiActionExecutor', () => ({
   executeAIActionProposal: executeAIActionProposalMock,
   undoAIActionExecution: undoAIActionExecutionMock,
+  // M7（2026-10-28）：风险裁决调用点改消费真实撤销信号；测试按「工具可撤销」放行。
+  isAIActionToolUndoable: vi.fn(() => true),
 }));
 
 vi.mock('../repositories/aiChatRepository', () => ({

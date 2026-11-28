@@ -80,7 +80,7 @@ describe('App settings snapshot bootstrap', () => {
       getStartupThemeSnapshot: vi.fn(() => ({
         userTheme: 'sky',
         theme: 'sky',
-        backgroundColor: '#F0FDF4',
+        backgroundColor: '#FBF9F6',
         colorScheme: 'light',
       })),
     };
@@ -115,7 +115,7 @@ describe('App settings snapshot bootstrap', () => {
       getStartupThemeSnapshot: vi.fn(() => ({
         userTheme: 'sky',
         theme: 'sky',
-        backgroundColor: '#F0FDF4',
+        backgroundColor: '#FBF9F6',
         colorScheme: 'light',
       })),
     };
@@ -126,8 +126,8 @@ describe('App settings snapshot bootstrap', () => {
 
     expect(document.documentElement).toHaveAttribute('data-theme', 'sky');
     expect(document.body).toHaveAttribute('data-theme', 'sky');
-    expect(document.documentElement.style.backgroundColor).toBe('rgb(240, 253, 244)');
-    expect(document.body.style.backgroundColor).toBe('rgb(240, 253, 244)');
+    expect(document.documentElement.style.backgroundColor).toBe('rgb(251, 249, 246)');
+    expect(document.body.style.backgroundColor).toBe('rgb(251, 249, 246)');
 
     expect(await screen.findByTestId('daily-summary-page')).toBeInTheDocument();
     view.unmount();

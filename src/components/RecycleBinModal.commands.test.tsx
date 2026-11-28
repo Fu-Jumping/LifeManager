@@ -92,16 +92,16 @@ describe('RecycleBinModal command wiring', () => {
     vi.clearAllMocks();
   });
 
-  it('接入温室外壳，并用卡片展示任务标题、删除时间和查看详情入口', async () => {
+  it('接入纸面兼容外壳，并用卡片展示任务标题、删除时间和查看详情入口', async () => {
     renderRecycleBinModal();
 
     expect(await screen.findByTestId('recycle-bin-greenhouse-modal')).toBeInTheDocument();
-    expect(document.querySelector('.greenhouse-modal--recycle')).toBeInTheDocument();
+    expect(screen.getByTestId('recycle-bin-greenhouse-modal').closest('.ant-modal')).toHaveClass('paper-modal');
     expect(document.querySelector('.recycle-bin-greenhouse__card')).toBeInTheDocument();
     expect(screen.getByText('Deleted task')).toBeInTheDocument();
     expect(screen.getAllByText(/删除时间：2026-03-23/).length).toBeGreaterThan(0);
     expect(screen.getAllByRole('button', { name: '查看任务详情' }).length).toBeGreaterThan(0);
-    expect(document.querySelector('.greenhouse-modal__footer')).toContainElement(
+    expect(document.querySelector('.paper-modal__footer')).toContainElement(
       await screen.findByTestId('recycle-bin-close'),
     );
   });
@@ -120,6 +120,8 @@ describe('RecycleBinModal command wiring', () => {
     renderRecycleBinModal();
 
     fireEvent.click(await screen.findByTestId('recycle-bin-delete-deleted-task'));
+    expect(await screen.findByText('确定彻底删除吗？')).toBeInTheDocument();
+    expect(document.querySelector('.greenhouse-modal-floating-panel')).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: '确认彻底删除' }));
 
     await waitFor(() => {
@@ -145,6 +147,7 @@ describe('RecycleBinModal command wiring', () => {
 
     const detailModal = await screen.findByTestId('task-info-greenhouse-modal');
     expect(detailModal).toBeInTheDocument();
+    expect(detailModal.closest('.ant-modal')).toHaveClass('paper-modal');
     expect(screen.getByText('只读查看')).toBeInTheDocument();
     expect(within(detailModal).getByRole('button', { name: '关闭详情' })).toBeInTheDocument();
     expect(within(detailModal).queryByRole('button', { name: '编辑任务' })).not.toBeInTheDocument();
@@ -161,6 +164,6 @@ describe('RecycleBinModal command wiring', () => {
     fireEvent.click(await screen.findByTestId('recycle-bin-preview-deleted-task'));
 
     expect(await screen.findByTestId('task-info-greenhouse-modal')).toBeInTheDocument();
-    expect(document.querySelector('.greenhouse-modal--stack-top')).toBeInTheDocument();
+    expect(document.querySelector('.paper-modal--stack-top')).toBeInTheDocument();
   });
 });

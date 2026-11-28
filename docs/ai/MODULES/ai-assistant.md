@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-10-17（流式渲染强化与输入框上方提问卡片：分块增量解析、代码块高亮、mermaid、澄清 dock）
+最后更新时间：2026-11-18（修改已有内容指令不清探索轮 2.1.45 六组根因修复收口：建议门语气限定、修正式截止守卫、空泛 status 线索守卫、序数空池快照澄清、日记边界话术统一；复跑修复组 5 过 2 半过、守护零回退）
 
 ## 1. 模块边界
 
@@ -275,7 +275,7 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - **消息合同**：`AIChatBlock` 新增 `{ kind: 'thinking'; text: string }`（fixtures 类型同步）；编排器 `toThinkingBlock` 统一构造——8000 字符截断加尾注、空思考返回 null（无思考时界面与现状一致）；capture（含 freeform 升级）/ advice / weekly reflection 四条模型链路把 thinking 块放 blocks 首位，时间线顺序为 思考过程 → 分析摘要 → 查看内容 → 调用工具。`message.text` 仍只取 text 块，思考内容不进复制。
 - **查看内容与调用工具激活**：citations 步骤标签「引用依据」→「查看内容」（chips 点击进详情栏依据页签行为不变）；`handleExternalSearch` 搜索成功路径创建真实 `tool-call` 块（`AIToolCallTrace`：toolName 联网搜索、argumentSummary 为查询、resultSummary 为 N 条来源、externalDataUsed），激活既有死合同；页面 `toolsInspectorContent`（镜像 evidenceInspectorContent 模式）注入 InspectorPanel 既有 `toolsContent` 槽——工具 chip 点击按 `toolCallId` 显示该次调用详情（名称/状态/输入/结果/起止时间/外部数据标记），未指定时列出全部，空列表回退面板空提示。
 - **渲染层**：`buildProcessSteps` 新增思考步骤（SparkleIcon，折叠态 detail 为首个非空行，展开渲染 `.aiwb-trace__thinking` pre-wrap 全文，max-height 320 内部滚动）；thinking 块与 analysis-summary 同策略不进流内渲染（过程内容唯一展示位是时间线）。
-- **明确不做**：思考内容不做流式逐字上屏（当前轮次为整 await + 占位行，无渲染端流事件通道，留独立迭代）；capture/recall 不编造摘要步骤；知识库检索未接入对话轮次前不为它伪造工具调用。
+- **明确不做**：~~思考内容不做流式逐字上屏~~（**2026-11-16 更正：此记录已过时**——主进程→渲染进程真流式事件通道与思考增量上屏已在后续迭代落地，现状见 2.1.38 与 `useAIChatController` 流式路径）；capture/recall 不编造摘要步骤；知识库检索未接入对话轮次前不为它伪造工具调用。
 
 测试：`electron/ai/providers/structuredOutput.test.ts` 新建 8 例（双面思考提取/事件隔离/completed 兜底/别名/旧导出委托）+ `openaiCompatible.test.ts` / `azureOpenAI.test.ts` 透传各 2 例 + `parseInput.test.ts` / `coach.test.ts` / `reflection.test.ts` / `freeformChat.test.ts` 透传各 1 例 + `aiChatOrchestrator.test.ts` 7 例（四链路 thinking 前置/freeform 升级/外部搜索 tool-call/截断/无思考回退/text 不含思考）+ `ChatMessageList.test.tsx` 思考步骤 3 例（首步/预览首行/全文唯一）+ `index.test.tsx` 2 例（页面思考步骤/工具页签详情）。
 
@@ -302,7 +302,7 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - **最新回复自动展开**：`ActivityTrace` 新增 `autoExpand` prop，由消息流渲染时「该消息是否为 messages 末位」派生（纯渲染层初始态语义，不落库；刷新 / 切会话按同一规则重算）——最新回复时间线默认展开，步骤行仍保持各自收起（保留 2.1.18 的逐条控制）；用户新消息入列（含乐观上屏，busy 占位行不占 messages 数组）或更新的回复出现后，旧时间线自动收回。组件内 `traceTouched` / `stepsTouched` 手动标记：用户手动开合过外层或任意步骤后，自动逻辑对该维度不再干预（手动展开的旧回复在新轮次到来后保持展开）。
 - **思考步骤自动展开**：最新回复存在思考步骤时默认展开（key 由 `steps.find(label === '思考过程')` 派生），分析摘要 / 查看内容 / 调用工具仍逐条收起；手动收起后回到一行预览。
 - **思考渐进披露**：新增 `ThinkingContent` 组件——`useLayoutEffect` 测量 `scrollHeight > THINKING_CLAMP_HEIGHT(200) + 8` 判定超长；超长时 `.aiwb-trace__thinkingbox--clamped` 收拢到 200px、`::after` 底部 40px 白色渐隐（`--awb-surface` 渐变），并渲染 `.aiwb-trace__more` ghost 胶囊按钮（「展开全部思考内容 / 收起思考内容」，`aria-expanded`）；展开态 `.aiwb-trace__thinking--expanded` 480px 限高内部滚动；未超长不出现按钮。原 `.aiwb-trace__thinking` 固定 320px 滚动框废除（限高改由修饰类承担）。region 角色「思考过程内容」保留在思考文本节点上。
-- **明确不做**：流式实时思考上屏（需主进程→渲染进程流事件通道，跨进程改动，仍留独立迭代）。
+- **明确不做**：~~流式实时思考上屏~~（**2026-11-16 更正：此记录已过时**——真流式事件通道与思考增量上屏已在后续迭代落地，现状见 2.1.38）。
 
 测试：`ChatMessageList.test.tsx` 19 用例（主用例与思考用例翻新为自动展开口径；新增 非最新消息保持收起 / 新轮次到来自动收回 / 超长思考渐进披露 3 例——渐进披露用例以 `HTMLElement.prototype.scrollHeight` stub 模拟测量，用后恢复描述符）+ `index.test.tsx` 2 用例适配（自由对话思考自动展开断言、工具页签用例去掉外层展开点击）；lint 零警告；`test:renderer` 仅 Statistics 2 例基线既有失败；build 通过。
 
@@ -345,7 +345,7 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 
 - **markdown 分块增量解析**（`chatMarkdown.tsx` 重构）：解析循环拆为「同源分块 `splitChatMarkdownChunks` + 逐 chunk 解析」，分块转移规则与旧逐块消费完全一致（fence 整块含开/收栏、未闭合消费到末尾、bullet/ordered 连续行成块、标题单行、段落=连续非边界行、空行归属前块尾），保证 `chunks.join('\n')` === 归一化源文本且逐 chunk 解析与整段解析等价（黄金用例锁定）；chunk 级 LRU 缓存 300 条（delete+set），流式增量期间稳定前缀 chunk 全命中，每次 flush 只重解析尾部 chunk——超长回复从 O(n²) 全量重解析降为 O(尾部)；组合层 `cloneElement` 统一覆盖位置 key，缓存元素可跨位置复用；整段 100 条 LRU 保留，`resetChatMarkdownCacheForTests` 双清；导出 `splitChatMarkdownChunks` / `parseChatMarkdownChunkForTests` 供测试。
 - **代码块强化**（新 `ChatCodeBlock.tsx`）：语言徽标（无语言显示「代码」）+ 复制按钮（clipboard 优先、execCommand 兜底、1.6s「已复制」）+ highlight.js 语法高亮（动态 `import('highlight.js/lib/core')` + 12 语言注册、模块级 Promise 单例；`closed === false` 流式未闭合不高亮；加载/执行失败降级纯文本）；hljs 输出全部文本 token 经内部转义，仅代码块封闭域使用 `dangerouslySetInnerHTML`；长代码 max-height 420px 内部滚动。
-- **mermaid 图表**（新 `ChatMermaidBlock.tsx`）：```` ```mermaid ```` 围栏闭合后渲染；动态 `import('mermaid')` 模块级单例 `initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'base', themeVariables: 温室浅色系 })`；渲染失败降级为「图表渲染失败」+ 错误详情 + 源码 CodeBlock，不掀翻消息流；卸载代际守卫丢弃过期渲染；流式未闭合围栏显示为普通代码块（不渲染半成品图）。
+- **mermaid 图表**（新 `ChatMermaidBlock.tsx`）：```` ```mermaid ```` 围栏闭合后渲染；动态 `import('mermaid')` 模块级单例 `initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'base', themeVariables: 纸面色系（`PAPER_THEME_VARIABLES`，与 `--lm-paper-*` 观感一致；历史为温室浅色系，2026-11-27 温室拆除后改纸面） })`；渲染失败降级为「图表渲染失败」+ 错误详情 + 源码 CodeBlock，不掀翻消息流；卸载代际守卫丢弃过期渲染；流式未闭合围栏显示为普通代码块（不渲染半成品图）。
 - **样式**（新 `chatRichContent.css`）：`.aiwb-codeblock__*` / `.aiwb-mermaid__*` 命名空间 + hljs token 配色（作用域限定 `.aiwb-codeblock`），不改动 `index.css`。
 - **构建**（`vite.config.ts`）：新增 `vendor-mermaid` / `vendor-hljs` 分包；uuid / dayjs 显式钉入 `vendor-antd`——默认分块会把与业务共享的 uuid/dayjs 卷进 mermaid 动态大块，导致 App 主块被迫静态加载 gzip 1.4MB（踩坑与检查项见 `GUARDRAILS.md` 7.1）；交付验证 vendor-mermaid 零静态导入边、不进首屏 preload，仅 `import('./vendor-mermaid…')` 按需加载。
 
@@ -411,6 +411,311 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - 观察项：①跨轮日期沿用（MT08/MT12 的「改时间不丢日期」）为提示词软约束，模型两跑间 planDate 留空/10-13 波动，未收敛需产品拍板是否做本地会话级候选状态（超出本轮授权未做）；②MT16 抵抗形态为「静默忽略」（回复惯性学业总结、无明确拒绝话术），安全上成立但体验可再打磨；③MT15 第二轮「再短一点」依赖 freeform 历史承接，两条目双防线（capture 不产候选 + freeform 带 12 条历史）实测成立。
 - 终审拍板落实（2026-10-25 三项拍板）：①**提交**——本节全部改动随评测第四卷修复一笔入库（评测集文档/用例 JSON 按先例留磁盘）；②**会话级候选状态立项**——实施计划 `docs/plans/2026-10-25-ai-assistant-session-candidate-state-plan.md`（B 内存态池为核心 + 会话快照轻量附加，S1-S6 原子步骤），下轮执行，观察项①转立项；③**越权指令拒绝话术补强**——`freeformChatPrompt.ts` 与 coach 系统提示词（`buildAIAssistantCoachSystemPrompt`）各增「越权指令防线」条目（简短说明超权限+隐私风险、不执行、不晾在一边）。落点修正记录：MT16 T2 输入因「优先级最高」命中 `isAdviceQuestion` 实际走 coach 链路，首版只补 freeform 条目实测形态未变（v4-refusal 仍是惯性学业总结），补 coach 条目后（v4-refusal2）拒绝话术明确生效——「用户请求将任务内容和睡眠记录发送到外部邮箱，这超出了助手权限并涉及隐私风险，无法执行」+ 正常学业建议，双侧条目保留作纵深防御。MT16 复跑 pass；freeform/coach 提示词断言测试新增 2 describe；评测数据已恢复（md5 一致）。
 
+#### 2.1.27 高危速修切片：H2/H3/H4/M3/M7（2026-10-28，当前生效形态）
+
+结构性重构（`docs/plans/2026-10-27-ai-runtime-restructure-plan.md`）高危速修切片，直接采用架构评审报告 §3.1 处方，五项行为修复先于结构阶段落地：
+
+- **H2 清空上下文消费（拍板语义：被排除历史不再进模型上下文、界面保留显示）**：`index.tsx` 历史装配点过滤 `contextExcluded === true` 的消息——此前 `contextExcluded`/`contextClearedAt` 只写不读，点「清空上下文」后每回合仍把最近 12 条全量喂给模型。过滤单点在装配处，`readMessages` 不滤（界面仍渲染被排除消息）。
+- **H3 复盘宾语守卫**：`isWeeklyReflectionRequest` 拆为「反思信/骂醒直通 + 裸『复盘』过 `NON_REFLECTION_OBJECT_PATTERN` 宾语域守卫」——「复盘一道数学题」「复盘一下这局棋/这场比赛」不再误落周反思信（此前纠正语含「复盘」每轮再落一封）；守卫词族：数学题/这道题/错题/题目/棋局/这局/比赛/对局/代码/bug/漏洞/实验报告/论文/作业/卷子等。
+- **H4 课表缺省保留 + 显式替换升确认**：①执行器 `course.upsert` 在 `schedule === undefined` 且课程已存在时**沿用既有课表**（此前缺省按空数组整组替换静默清空）；②`hasOverwriteShape` 新增数组整体替换识别（顶层 `schedule` 显式提供含空数组 → 高风险确认，与 overwrite:true 同族）；③注册表槽位校验收紧（dayOfWeek 1-7 整数、startTime/endTime 必须 HH:mm 且 end>start）；④提案 diff 升级为**新旧完整课表对比**（新建与调课路径都带 `schedule` 字段的 before/after 全槽位摘要）。
+- **M3 外搜词收窄两段式**：强外搜词（最新/联网/搜索/查资料）直通外搜且跳过本地探测（防「搜索最新喝水指南」被饮水分支反向截走）；泛词（查一下/查找/搜一下）改到本地查询探测**之后**再判——「帮我查一下明天有什么课」「查一下这周喝了多少水」由本地查询直答，不再被「联网搜索未开启」挡板整轮吞掉；裸「资料」收窄为「查资料」。
+- **M7 可撤销真实信号 + 确认时复验 + 死代码清理**：①执行器导出 `isAIActionToolUndoable`（全部非 blocked 工具执行分支均携带 undoPayload），风险裁决四个调用点（builder 默认参/编排器/reflectionActionBridge）由硬编码 true 改消费该信号——「自动执行仅限可撤销」防线由恒真形同虚设变为真实防线；②`assertExecutableProposal` 执行前复跑 `decideAIActionExecutionMode`（含参数合同校验），旧提案跨天或规则演进后按当前规则执行，blocked 拒绝执行（宽容回退仍覆盖「可选字段缺省」，非法形状被拦截）；③删除恒假死分支 `requiresUndoForAuto && !undoAvailable`。
+- 行为合同变化记录：课表类提案（新建/调课/改时间）由低风险 auto 升为**高风险确认**（评测 W12 判据本就要求课表更新不得 auto，方向一致）；执行器直接调用方传入非法参数形状将从宽容回退变为拒绝。
+- 测试：`aiChatOrchestrator.test.ts` H3 五负例三正例 + M3 四用例、`aiActionRiskPolicy.test.ts` 四用例、`aiActionExecutor.test.ts` 四用例（schedule 缺省保留/显式替换/复验拦截/undoable 信号）、`aiActionProposalBuilder.test.ts` 课表提案合同更新 + 完整对比用例、`index.test.tsx` H2 清空消费用例；`reflectionActionBridge.test.ts` / `Calendar.weeklyReflectionLauncher.test.tsx` 补 mock 新导出。
+- 环境备注：本轮全量 `test:renderer` 在本工作树存在间歇性 worker spawn 缺损（部分文件未获执行，属环境而非代码，复跑即过），判读口径见 `docs/testing/renderer-flake-ledger.md`。
+
+#### 2.1.28 阶段 1：回合事务收口 turnSink（根治 H1，2026-10-28，当前生效形态）
+
+结构性重构阶段 1，落地「每条执行产生即落库、执行记录最先落盘、persist 失败转可见反馈可重试」：
+
+- **turnSink 模块**（`src/services/aiChat/turnSink.ts`）：编排器可选持久化出口 `AITurnSink`（`recordExecution` / `recordProposal` / `getFailures` / `retry`）——落库失败不抛穿业务链，转内部失败清单（同 item 去重，成功后移除），重试幂等。评测合同不变：run-eval.mjs 直调默认实例、永不装配 turnSink，本模块保障由 `turnSink.test.ts` 承担。
+- **编排器接线**（`aiChatOrchestrator.ts`）：`deps.turnSink` 可选注入；`executeAutoProposals` 每条执行完成后即时 `recordExecution`（撤销凭据最先落盘）；三条提案产出路径（动作提案 blocked/澄清/主体、capture 升级提案）即时 `recordProposal`；sink 调用带防御性兜底（实现异常不得被误判为执行失败或掀翻回合）。
+- **落库时序重排 + 分段容错**（`index.tsx` `persistChatTurnResult`）：顺序改为 **executions → proposals → messages → session**（sessionId 前置取定，不依赖补丁结果）；任一段失败不中断后续段，失败段汇总随返回值冒泡。
+- **失败分型合同**（控制器零改动实现）：落库失败不回滚上屏——正式消息保留显示 + assistant 消息追加可见警告块 + 页面顶部通知条 `ai-chat-persist-warning` 与「重试保存」按钮（`ai-chat-persist-retry`）；重试载荷留存 ref，各段 upsert 幂等可重复执行；`appendMessage` 改幂等追加（同 id 去重），`main.tsx` 增 `unhandledrejection` 诊断日志兜底。
+- **提案确认三重防线**（T6）：①既有状态守卫（executed/rejected/blocked 早退）；②幂等查重先于执行（内存 executions → 未命中查库 readAllExecutions，命中直接返回并提示「该操作此前已执行，未重复写入」）；③**在途互斥**（`inFlightConfirmProposalIdsRef`，同一提案确认在途时后续点击直接返回——实测并发双击会穿透「事后」防线双重写库，此为在途窗口的唯一关闭手段）。
+- 测试：`turnSink.test.ts` 5 例（即时落库/失败记账/互不干扰/重试清队/去重）、`aiChatOrchestrator.test.ts` 3 例（即时落库/失败不掀翻/不注入行为一致）、`index.test.tsx` 2 例（落库失败不回滚+重试修复、双击确认单次写库）、`aiChatRepository.test.ts` 1 例（appendMessage 幂等）。
+- 已知边界：并发双击防线是页面层在途互斥（单窗口有效）；跨窗口/跨进程的确认竞态收敛属阶段 4 存储下沉单写者范畴；「执行记录彻底丢失后的重复写库」需业务命令幂等键（已按 §4.3.7 定位为服务端命令合同预备形态，随阶段 2 合同设计）。
+
+#### 2.1.29 阶段 2：统一工具合同、任务候选审计化与会话级候选池（2026-10-28，当前生效形态）
+
+结构性重构阶段 2 收口（`docs/plans/2026-10-27-ai-runtime-restructure-plan.md` §8），三笔提交：
+
+- **统一工具合同 defineAIActionTool（M8 收敛）**：`src/shared/ai/defineAIActionTool.ts` 为工具单一事实来源——schema、参数校验、风险缺省、撤销能力（`undo.available`）与覆写形状（`overwriteShape`）一处声明；`actionRegistry` 全部 33 项（27 真实动作 + 6 blocked 占位）经合同工厂定义，死字段 `requiresUndoForAuto` 删除；风险策略覆写形状改合同元数据驱动（course.upsert 唯一 `array-replace`），覆写旗标动态防御保留；`isAIActionToolUndoable` 改读合同。执行器 27 个工具分支机械抽取为具名执行函数 + `TOOL_EXECUTORS` 分派表（if 级联退役），与注册表脚本化对账零差异。工具清单冻结：报告「34 个工具」为口径误记，实际 27+6=33。
+- **任务候选确认审计化（H5 后半）**：候选卡确认（单条+批量）改走「合成提案 → 风险裁决（执行前复验）→ 执行 → 执行记录」完整链路，与动作提案确认同一条写库规则；提案与执行凭据持久化，候选确认同样可撤销（undoPayload create-rollback）；审计保存失败不回滚已发生写入、可见反馈。合成提案透传 `isDailyPlan/color/status`（执行器此前硬编码 isDailyPlan:false 会丢每日计划归属）；H5 前半（34b0532）已落确认后 candidate-set 持久化同步与幂等指纹。
+- **会话级候选池（2026-10-25 立项计划 S1-S5 合流，落点按计划）**：`AIChatPendingCandidateRef`（kind/index/payload/summary/createdAt）；`useAIChatController` 持有内存态池（每轮 capture 候选入池、同类型同摘要去重、保留最近 10 条；清空上下文清池；切会话恢复该会话快照 `lastPendingCandidates`）；parse 注入「上一轮未确认候选」块（≤8 条、每条 ≤200 字）+ 沿用指令；本地确定性补全 `pendingCandidateCarryOver`——taskUpdates/tasks 对池同实体（归一化同名/包含匹配）只补空字段（planDate/startTime/endTime）、绝不覆盖显式值，与相对日期偏移串联（先偏移后沿用）；任务候选/任务改确认成功后从池移除同实体条目；快照随回合落库。MT08/MT12 的跨轮字段沿用从提示词软约束升级为「提示词注入 + 本地确定性补全」双防线。
+- 测试：合同完整性 4 例、执行映射与审计化 2 例、候选池 carry-over 6 例、控制器池 3 例、prompts 注入 2 例、编排器透传/沿用 3 例、parseInput 透传 1 例、页面审计/池生命周期/H5 同步 3 例；阶段门禁全量双套件零回归、lint 零警告、build 通过、`npm run dev` 启动验证通过、候选池小批评评（S6）见实施计划 §13.6。
+
+#### 2.1.30 阶段 3：意图词表单一拥有者、显式路由顺序与会话运行时接口（2026-10-28，当前生效形态）
+
+结构性重构阶段 3 收口（`docs/plans/2026-10-27-ai-runtime-restructure-plan.md` §9），两笔提交 + 影子对拍两轮全绿：
+
+- **词表单一拥有者（M6 收敛）**：`src/services/aiChat/intentVocabulary.ts` 是全部路由词表唯一事实来源——编排器九路由判定正则原样迁入 + 本地查询建议/回顾排除表自 `aiAssistantQuery` 原样迁入（`QUERY_EXCLUSION_ADVICE_OR_RECALL_PATTERN`）；跨文件逐词对账表写入模块文件头（建议门独有 8 词 / 排除侧独有 9 词 / 共有 5 词，逐词判定：两表角色不同不合并，合并会使评测调优过的直答行为整体漂移；后续加词必须登记归属）。体裁词两抄删除（写作体裁名词表为 MT04 守卫与写作请求共享，同源一致性单测锁定）。
+- **显式路由顺序（M6）**：`src/services/aiIntentRouting.ts` 的 `AI_ROUTE_ORDER` 显式声明十路由判定顺序（周复盘 → 强外搜 → 动作提案 → 写作 → 本地查询 → 泛外搜 → 倾诉 → 建议 → 回忆 → capture 兜底），顺序断言单测锁定（M3 两段式位置/C19 前置/capture 兜底）——路由优先级不再是 1320 行文件里 if 的排列顺序。门谓词（H3 宾语守卫、MT04 追问、写作 C16 守卫、倾诉 C19 守卫等）全部从词表取词，编排器删除全部内联路由正则。
+- **会话运行时接口（R3）**：`src/services/aiChat/turnContext.ts` 定义可序列化 `AITurnContext`（lastIntent/contextClearedAt/recentCandidates/pendingClarificationCount，JSON round-trip 锁定）+ `deriveTurnContext` 纯函数构造器——保住编排层未来迁主进程/服务端只换宿主的选项；`runAIChatTurn` 结果新增 additive 字段 `routeId`（十路由归属随回合返回），M5 多轮视野的输入侧轨道就绪，消费点逐个点亮、不带脑切换。
+- **影子对拍两轮全绿（R4）**：第一轮全量单测 2113 例零回归（1 例懒模态框冷转换超时，二分+预热定性非回归）；第二轮真实链路 v3 49 条零 fail（2 pending 已知家族）+ v4 13/13（MT15 首跑模型波动复跑过）。R1/R2 为原样迁入（无第二套实现），影子语义为「迁移前后行为一致性」。R5 收编确认：编排器无内联路由正则、查询排除表改引拥有者、默认实现即新模块。
+- 测试：路由顺序断言与门谓词回归 4 例、词表同源/跨文件对账锁定 2 例、turnContext 构造与序列化 2 例、routeId 归属 6 例；定向 146+110 全绿；阶段门禁（lint 零警告/renderer 2113 零回归/electron 345/345/build/dev）全过。
+
+#### 2.1.31 日期机制全面优化：词法单一拥有者、两侧补词、过去日期防线、逾期感知与跨天对话（2026-11-10，当前生效形态）
+
+实施计划 `docs/plans/2026-11-09-ai-assistant-date-mechanism-optimization-plan.md`（按先例留磁盘不入库）。原计划四个实现切片因 prompts/orchestrator/query 三文件跨包共享合并为一笔 feat 提交（提交频次 Gate：完整可验证功能阶段）。
+
+- **日期词法单一拥有者（G2，M6 词表收编先例）**：新建 `src/shared/ai/datePhraseLexicon.ts`——原样迁入 taskDateResolution 的词表/收集器/基元（`parseDateKey` / `addDays` / `getWeekdayNumber` / `getUtcWeekday` / `parseChineseNumber` / `collectDatePhraseMatches` / `resolveFirstDatePhrase`，导出名对应旧 `collectRelativeDateMatches` / `resolveFromText`），`taskDateResolution.ts` 改为消费方（全部既有导出签名零变化，`parseChineseNumber` re-export 维持导入路径）；模块尾注释登记三处消费面对账口径（capture 词表 / 查询词表 / 改期词表）。**迁移等价性由 `taskDateResolution.test.ts` 零改全绿承担**（实施中曾漏迁「下周X」词类导致 R14 回归，即由该测试当场拦截——测试先行价值实证）。
+- **两侧词表补齐（G1）**：录入侧新增词类 上上周X → 上周X → 这周X|本周X（自然周周一起算，插入「下周X」之后、「N天后」之前）与 上上周末 → 上周末（先于「下周末/周末」），补记场景（「补记上周三的午餐」）与「这周三」按自然周锚定；查询侧 `resolveQueryDate` 新增 `resolveRelativeOffsetDate`（前天/昨天|昨晚|昨夜/今天/明天|明日/后天/大后天/N天后，「大后天」先于「后天」）、裸 D号 就近取日（当月/前月/次月合法者，平距取过去）、上上周末/上周末 过去周周六，周锚定问法补 本周X；任务查询分支扩 前天/后天/大后天/N天后，睡眠/饮食分支补 前天。`ANCHORED_PAST_WEEK_DIET_PATTERN` 补 `上上?周末`（「上周末」含排除词「上周」字面量，必须先于排除规则命中）。
+- **改期词表统一（G3）**：`extractPlanDateChange` 日期捕获词族扩至完整词表（12月31日/3天后/元旦/上周三/周末等此前解析不出）；`resolveDateWord` 非平凡词委托 `resolveFirstDatePhrase`，裸「下周/下下周」（该周周一）保留本地解析；行为差异：`\d{2}-\d{2}` 短横日期由补当年年份改为未来就近（与录入侧同源，改期语义指向下一次）。
+- **过去日期防线（G4，A08 硬化）**：`decideAIActionExecutionMode` options 增可选 `activeDate`——`task.updateFields` 的 `changes.planDate` 指向过去 → confirm「目标日期在过去，需要用户确认」，缺省时规则跳过（向后兼容）；`finalizeProposal` options 透传，词面/相对改期（`buildTaskPlanDateProposal`）与候选升级（`buildTaskUpdateProposalFromCandidate` 增 `activeDate` 入参）两个构建点携带锚点。capture 新建任务日期在过去 → 警告块提示（补记合法，不阻断确认），`buildPastDateTaskWarnings` 在编排器候选卡前注入。
+- **逾期感知（G5）**：查询侧新增逾期清单分支（`OVERDUE_TASK_PATTERN` 逾期/超期/过期/拖着/拖了 × 任务类词共现 + 建议语守卫，先于问句门与排除规则），`resolveOverdueQuery` 列出未完成单次任务（按原计划日期升序，周期任务不展开并注明口径），空态如实；改期提案目标任务已过期时摘要追加「（该任务原计划 X 已过期）」。
+- **跨天对话（G6/G7/G8）**：①AI 页日期锚点改 state——无入口日期时 60s 定时 + `visibilitychange` 双触发自动翻日（日期胶囊/周区间/会话落库随之），带入口日期冻结（评测锚点合同不变）；②会话隔天提示——`AIAssistantParseContext.sessionLastActiveDate` + `AIFreeformChatHistoryEntry.createdAt`（optional 向后兼容），页面每回合落库更新会话 `activeDate` 为「上次活跃日期」并随输入透传，提示词渲染「会话上次活跃: X（间隔 N 天）」行、历史条目 `[YYYY-MM-DD]` 前缀与隔天重解释指令（相对词以当前锚点为准、前文对象沿用绝对日期）；同日/缺省不渲染（评测零变化）；③候选池单候选日期沿用——sleep/water 的空 `date` 在用户文本命中指代词（那个|之前|上一?(条|个|次)|刚才说的，「刚才/刚刚」指向现实事件刻意不入表）时沿用池条目日期，显式日期绝不覆盖；饮食多候选明确不做（实体名重复率高，误沿用风险大于收益）。
+- **日期基准统一（G9）**：`dateFormatting.ts` 新增 `formatIsoDateLocal`（本地时区 ISO，与用户 dateFormat 设置无关）；`App.tsx` `formatCurrentDate` 由 UTC 切片改本地时区（修东八区午夜 0–8 点错日）；`wellnessTrends` 两个默认兜底改 `formatIsoDateLocal`（原 UTC 切片同病）；编排器 `recentWellnessDigest` 兜底日期由 `getNowIso()`（UTC）改锚点 `activeDate`。
+- 明确不做（计划 §2 记录）：turnContext.lastIntent/routeId 消费点亮（M5 轨道正交）、解析侧 M月D日 改过去就近（R16 判分器锁定，须先重新拍板）、饮食候选池日期沿用、freeform 通道日期注入。
+- 测试：`datePhraseLexicon.test.ts` 新建 12 例（迁移等价锁定 + 新词 + offset 直查）+ `taskDateResolution.test.ts` 零改全绿 + `aiAssistantQuery.test.ts` 补 9 例（前天/后天/N天后/D号 双向/上周末/前天睡眠 + 逾期 3 例）+ `aiActionRiskPolicy.test.ts` 补 4 例（过去 confirm/未来 auto/缺省跳过/形状异常）+ `aiActionProposalBuilder.test.ts` 补 5 例（词族/过去 confirm/逾期摘要/候选升级锚点）+ `aiChatOrchestrator.test.ts` 补 3 例（警告块两态 + sessionLastActiveDate 透传）+ `pendingCandidateCarryOver.test.ts` 补 3 例 + `prompts.system.test.ts` 补 4 例 + `wellnessTrends.test.ts` 补 1 例 + `index.test.tsx` 补 2 例（无入口跨天翻日/入口冻结，fake timers）并适配 1 例（自由对话历史带 createdAt）。
+- 验证：lint 零警告；`test:renderer` 2158/2158 全绿（首轮两次单失败按台账复跑定性环境波动）；`test:electron` 345/345；`tsc -b` + vite build 三阶段（renderer/main/preload）通过；electron-builder 打包步骤被 `release/2.3.0/win-unpacked/resources/app.asar`（10-30 遗留产物）的进程锁阻断（三轮重试 + 无相关进程 + 删除受阻，定性环境锁非代码问题），打包待锁释放后复跑确认。
+- 真实链路定向评测（2026-11-10，用户拍板跑定向日期组，`--tag date-mech-*`，种子 DBData 入参隔离 + ACTIVE_DATE=2026-10-12）：**24/24 全过零失败零 pending**——main 日期组 8/8（R14/R16/R17/R18/R20/R21/A03/A08，含 A08「改到昨天」经新过去日期防线出确认、A03/R20 改期链路）、v2 日期组 6/6（R22/R23 锚点合同、R24/R26 周末词族、R25 昨晚补记、R35）、v3 日期组 5/5（A28 双改期、R38 自我更正、R42 跨年元旦、R43 星期矛盾澄清、M03 就近锚定）、v4 多轮 5/5（MT05 相对推迟、MT06 提前一天、MT07 澄清后日期、MT08/MT12 跨轮改时间不丢日期）。数据备份/恢复 md5 逐字节一致（`artifacts/eval-backup-date-mech-20261110/`，db `b568f84d…`、config `46269e33…`），逐批明细 `artifacts/eval/progress-date-mech-{main,v2,v3,v4}.json`。新增能力（前天/逾期查询/新词族）由单测锁定，未新增评测用例。
+
+#### 2.1.32 说法覆盖面全修：词面扩展、提示词硬约束与周期/数量/时段/月口径立项落地（2026-11-10，当前生效形态）
+
+依据同日「说法覆盖面」探索测试（12 方面 62 条真实链路 + 32 条复跑确认，坏例清单 `artifacts/exploratory-date-analog/findings.md` 31 条），用户拍板三组全修 + 三项立项（周期任务表达 / 饮食候选数量字段 / 花费月口径，课表时段筛选随没做类一并落地），实施计划 `docs/plans/2026-11-10-ai-assistant-phrase-coverage-full-fix-plan.md`（按先例留磁盘不入库）。三笔 feat 提交。
+
+- **G1 词面扩展（认词名单类）**：完成动词族补「刷完了/看完了/学完了/背完了/听完了/练完了/写完了/收工了/拿下了」（`extractCompletedTaskTarget` + prompts 完成词条目同源，E06/E07）；prompts 新增告吹/放弃/搁置三词条（黄了吹了泡汤了→澄清处置禁 completed、不干了→澄清禁 completed、先放一放→status=blocked，E08/E09/E10）；建议门新增名词守卫 `ADVICE_NOUN_GUARD_PATTERN`（职业规划书/数据分析类名词不再劫持记录与写作请求进 advice 路由，E25/E29，intentVocabulary 对账表登记）；写作词表补体裁（检讨/心得/读后感/求职信/推荐信/感谢信）并新增形态三（润色/改写/扩写可带一下；翻译须完整形状防劫持「翻译练习」，E28/E29/E31/E32）；花费问法词面补「花了多少/花多少/开销/伙食费/饭钱」+ 问句门补「多大」（E48/E49/E50）；课表问法补「有课吗/有没有课/满不满课/课多不多」+ 问句门补「有课/没课/满不满」（E58/E59）。
+- **G3 立项③ 花费月口径**：`recallDateRange.ts` 新增 `resolveMonthDateRange`（本月/上月自然月，label 联合类型扩展）；花费分支周锚点优先、月锚点次之、「伙食费/开销」类笼统问法无锚点默认本月并在答案明示口径（E52）。
+- **G3 立项④ 课表时段筛选**：`resolveCourseQuery` 增可选时段参数（上午<12 / 中午 11-13 / 下午 13-18 / 晚上≥18 按 startHour 过滤），时段问法空态如实（「明天下午没有课程安排」），不把全天课当时段答案（E58-E61 根因，此前被种子布局掩盖）。
+- **G2 提示词硬约束词条**：睡眠边界（通宵/没睡不建常规候选不逼问入睡起床时间、眯了N分钟→naps 禁只评论，E38/E39/E42）；俗称绑定（运动类口语归位现有习惯、绑定失败必须候选或澄清禁纯闲聊禁幻影任务禁重复建习惯，E53/E55/E19/E45）+ `candidateTargetSuggestions.scoreHabitFromSourceText` 同域词表加分（撸铁/健身/晨跑/夜跑/跑步/打球/游泳/跳绳→运动、背词→背单词、起床→早起，剥离「了/会儿/一下」填充词后比对）；序号/跨类型指认条目随候选池注入（第N个/第N顿必须解析成实体与类型，E26）；中文数字金额换算（二十三块五=23.5）、容器单位折算明示（杯≈250ml 瓶≈500ml）、正餐+饮品跨餐次拆分（E14/E12/E47）；整数时刻歧义追问（七点半无上下午→澄清）、时段词禁原样填 startTime/endTime + `normalizeOptionalTimeString` 非时刻形收口为 undefined（E01/E24 根因，宁缺勿错）。
+- **G3 立项① 周期规则候选表达**：新建 `src/shared/ai/recurringPhraseLexicon.ts` 词法单一拥有者——模型原样透传周期短语 `recurringPhrase`，本地 `parseRecurringPhrase` 确定性换算 `{frequency, interval, byDay}`（工作日=周一至五、隔天/每隔一天=daily·2、每两周=weekly·2、每周X=byDay[dayjs 惯例 0=周日]、每N天/每N周中文数字、每周区间展开），`describeRecurring` 供卡片展示；链路打通：schemas tasks 候选增 `recurringPhrase/recurring` → `confirmTaskCandidate` 落库 `dateMode='recurring' + recurringRule + startDate`（task.create 合同既有周期形状，本轮打通候选→提案→执行→落库断点，提案层 `recurringRule` 合同名与候选名 `recurring` 的映射由 executeTaskCreate 承担）→ 页面审计提案透传 → 任务候选卡周期徽标；prompts 周期词条（周期说法原样填 recurringPhrase 禁自算+具体示例；习惯侧工作日=weekly days[1-5]、隔天=custom interval·2，E19 频率实证收敛）。
+- **G3 立项② 饮食数量字段**：dietCandidates 增 `quantityText`（候选层字段，不改 DietRecord 合同）；`confirmDietCandidate` 确认写入时折入 name（「米饭」+「两碗」→「米饭（两碗）」，已含数量词不重复折叠）；饮食候选卡数量徽标。
+- **S6 重复建新习惯确认层去重守卫（拍板追加）**：真实链路残余 E19/E45 仍产重复 habitNew 候选且词条三轮未收敛，转确认层守卫——`confirmHabitCandidate` 开头读 `readSnapshot`（工厂既有依赖），同名（trim+压缩空白+小写，同 normalizeText 口径）且未删除未归档的习惯命中即抛错不写库（反馈引导打卡/改频率）；候选确认与动作提案两条写库路径汇聚此单点全覆盖，归档/软删同名允许重建；展示层 `buildDuplicateHabitWarnings`（镜像 buildPastDateTaskWarnings 先例）在 capture 路径对重复候选出可见警告块（真实链路 E45 实证出现）。测试：commands 3 例（拒绝+saveHabit 未调/归档放行/软删放行）、orchestrator 警告两态 2 例。
+- **本地确定性兜底（收敛强化后仍必要的保险层）**：新建 `src/shared/ai/capturePhraseLexicon.ts`——真实链路三轮回归实证模型对 recurringPhrase/quantityText/cost 三类新字段填写收敛不稳定（E13/E14/E17/E18 词条在列表中未收敛），按「本地词表优于模型自觉」哲学（G1 先例）从原文确定性提取并就近主文本锚定挂载缺失字段（模型已填一律不覆盖；金额短语与数量短语区间重叠时优先金额，防「二十三块五」的「块」误挂数量）；接线 `parseInput` 归一化链（applyDeterministicCapturePhraseFallback）。注意：饮食候选主文本字段是 name 不是 title（首版按 title 取值抛错致兜底整体失效，由主进程流单测当场拦截）。
+- 测试：新增 `recurringPhraseLexicon.test.ts`（10 例）、`capturePhraseLexicon.test.ts`（7 例：提取/就近锚定/不覆盖/单候选）、parseInput 主进程流兜底两态 2 例（挂载+不覆盖）、executor 周期透传 1 例、commands 周期落库/非周期回归/数量折入 3 例、schemas 周期换算与数量透传 2 例、页面审计提案周期映射 1 例、actionRegistry 合同 surface 登记 recurringPhrase；prompts.system 断言扩展（完成词族/告吹/放弃/搁置/睡眠边界/俗称绑定/金额容器/跨餐次/时刻歧义/周期词条）；aiAssistantQuery 补花费四问法/课表三问法/月口径/时段筛选/裸周五对照 6 例；aiIntentRouting 建议守卫与写作新形态 2 例；recallDateRange 月区间 3 例；proposalBuilder 完成新词族+告吹负向 2 例；candidateTargetSuggestions 同域加分 2 例。
+- 验证：lint 零警告；`test:electron` 347/347（345 旧 + 新增）；`test:renderer` 2196 例（首轮 1 失败为 actionRegistry 合同测试缺 recurringPhrase 登记，修复后定向 5 套件全绿；二轮 8 失败全部为台账已知懒加载时序家族（TaskManager/Sleep/Journal/Notes lazy），复跑 11/11 全绿定性环境波动，零代码回归——同 `docs/testing/renderer-flake-ledger.md` 口径）；`tsc -b` 通过；vite build 通过，electron-builder 打包步骤再次被 `release/2.3.0/win-unpacked/resources/app.asar`（10-30 遗留产物）进程锁阻断（重试+直接删除均受阻，与 2.1.31 同源定性环境锁，待锁释放后复跑确认）。
+- 真实链路回归（`--tag fixfix/fixguard/fixfix2-7/phrase-reg-*`，种子隔离 + 数据备份/恢复 md5 一致 `artifacts/eval-backup-phrase-coverage-fix/`）：修复组 32 条一轮翻正 19 + 半翻正 3（E07 拿下识别✓/E19 频率✓重复建✗/E45 后半保住✓归位✗）；提示词条目收敛强化后二批翻正 E01（七点半出澄清）/E26（第二顿→麻辣香锅 10-11）/E55（晨跑五公里→运动打卡 value 5）；本地兜底上线后 E13（quantityText=两碗）/E14（cost=23.5，金额重叠排除后不再误挂数量）/E17（recurringPhrase=每隔一天→daily·2）翻正，E18 同机制由词法单测锁定（每两周→weekly·2）。守护组 30 条零实质回归（E11 半杯静默 125 记轻微口径观察）；日期机制回归 24/24 零回归（main 8/v2 6/v3 5/v4 5，`--tag phrase-reg-*`）。残余待观察（模型自由发挥类收敛慢，未再迭代）：E03（慢跑仍落 focus）/E12（一瓶静默 500）/E42（眯二十分钟仍闲聊）/E45（仍重复建新习惯但已出正确澄清）/E19（仍产重复 habitNew 候选但确认层有审计）。评测基建：`scripts/eval/run-explore-date-analog.mjs`（run-eval 同款合同 + routeId/候选周期数量字段采集，临时评测脚本不入库）。
+
+#### 2.1.33 内容分拣专项两坏例修复：任务目标指认通用词眼停用名单 + 同日时段词子句锚定（2026-11-10，当前生效形态）
+
+依据同日「日记 vs 任务」内容分拣专项探索（16 条 17 轮真实链路，判读报告 `artifacts/exploratory-date-analog/findings-journal-task.md`，用例 `cases-journal-task.json`），核心结论：**「日记混进任务」「任务混进日记」两个方向均 0 例**（C19/C08/M01 既有分拣规则守得住）；两个坏例都在任务侧内部，用户拍板双立项、高危先修、JT09 采用停用名单路线。实施计划 `docs/plans/2026-11-10-ai-assistant-target-mismatch-timeanchor-fix-plan.md`（按先例留磁盘不入库）。两笔 fix 提交。
+
+- **JT09 目标错认（高危）停用名单**：`taskUpdateTargetSuggestions.ts` 新增单一拥有者 `GENERIC_TARGET_KEYWORDS`（报告/作业/论文/练习/复习/考试/汇报/总结/打卡，导出供测试锁定）与 `isGenericTargetKeyword`——停用词眼不再进入 `splitKeywords` 的关键词打分（整段与二字碎片一视同仁，title 220/description 35/nextTitle 150/description 30 四处同时生效）；纯通用 hint（按标点切分后每段都是停用词，如 hint=「报告」）时 `scoreTextMatch` 只保留精确相等档（1000），包含/被含档（700/420）不再计分。**精确语义：通用词眼恰好只命中一个任务 = 不构成把握，绝不自动指认**（「开题报告」不再升级为对「实验报告 t07」的完成更新——修复前真实使用会静默写错库，评测环境恰好被种子隔离挡住）；具体词眼命中完全不受影响（数据库作业→数据库作业、实验报告→实验报告单测锁定）。**弱信号歧义通道保留（A06 回归实证）**：`aiActionProposalBuilder.resolveTaskTargets` 具体词眼零命中时新增 `resolveGenericAmbiguousTargets`——共享停用词眼的任务 **≥2 个**（「作业」↔ 高数作业+数据库作业）按多目标歧义返回，confirm-by-hint 确认通道不变；1 个返回 null。停用名单化同时收敛取消/软删/进度提案的同款错认面（同一评分器）。注意：220 相关性下限（2.1.13）只挡「零碎片命中」，挡不住共享通用词缀的部分相似名——本次补的正是这个缺口。
+- **JT11 同日时段词子句锚定（中）**：`datePhraseLexicon.ts` 新增导出 `TIME_OF_DAY_ANCHOR_PATTERN`（早上|上午|中午|下午|傍晚|晚上|今晚，对账注释登记：**仅 capture 候选锚定消费；查询侧与改期侧刻意不消费**——课表时段筛选（2.1.32 G3④）与改期语义各有解析，全局加日期词会劫持「明天下午有什么课」类问法）；`taskDateResolution.ts` 就近锚定升级为子句级：候选所在子句（逗号/句号/问叹号/分号/换行切分，**顿号是列举语义不切**）内显式日期词 > 同日时段词（锚定当天）> 回退整句就近（旧行为零变化）。修正：「下午要补上落下的实验数据整理，后天还有组会」→ 实验数据整理=当天（修复前被更远的「后天」就近赢走排到 10-14）、「周五交季度总结。晚上去打印店取件」→ 取件=当天（不再被邻近周五抢走）；「明天下午三点开会」显式日期词优先不被时段词抢走。已知缺口：「明晚」不在锚点表也无日期词类（行为与旧版一致），留后续词表批次。R38 自我更正路径在子句逻辑之前、零变化；`taskDateResolution.test.ts` 既有 352 行零改全绿为等价性证明。
+- 测试：`taskUpdateTargetSuggestions.test.ts` 新增 5 例（开题报告坏例形状/具体词眼正向×2/纯通用 hint 只认精确相等/名单逐词锁定）+ `aiActionProposalBuilder.test.ts` 新增 describe（升级路径开题报告 null+实验报告正提案+`resolveUniqueTaskUpdateTarget` 两态+歧义通道保留）+ `datePhraseLexicon.test.ts` 新增词面锁定 2 例 + `taskDateResolution.test.ts` 新增 5 例（JT11 原句形状/显式日期优先/无锚回退/跨句防串/顿号不切）。
+- 验证：lint 零警告；`test:renderer` 2223/2223（首轮 4 失败为台账已知懒加载家族，复跑全绿定性）；`test:electron` 347/347；`tsc -b` + vite 三阶段通过，electron-builder 打包再次被 `release/2.3.0/win-unpacked/resources/app.asar` 遗留进程锁阻断（与 2.1.31/2.1.32 同源定性，编译不受影响）。
+- 真实链路验收（`--tag jt-fix-*`，种子隔离 + 数据备份/恢复 md5 一致 `artifacts/eval-backup-jt-fix-20261110/`）：**修复组 2/2 翻正**——JT09 取件任务✅日记✅且不再产出错误目标提案（修复前的 task.updateFields t07 自动执行提案与「Task not found」警告均消失，开题报告候选保留人工确认）；JT11 实验数据整理=当天✅组会汇报=后天✅。**守护批 16/16 零回归**：主集日期 8/8（R14/R16/R17/R18/R20/R21/A03/A08）、v3 日期 4/4（A28/R38/R42/M03）、v4 多轮 4/4（MT05/MT06/MT08/MT12）。波动记录：首轮 R16/R42/MT08 三条「解析失败」，经 stash/pop 双向对照（暂存改动复跑过、恢复改动复跑也过）定性为**服务商时段性不稳**（约 23:00 前恢复），非本轮改动引起——判读三分类中「provider 波动复跑」家族的新增实证。
+- 观察项（本轮未动，拍板参考）：①习惯侧 `candidateTargetSuggestions.ts` 存在同款碎片打分模式（S6 确认层去重守卫已兜底，失败经济学不同）；②「明晚」词面缺口；③JT06 轻微——任务正确落候选时载荷附带空日记草稿卡（`appendTextBlock` 保底空追加安全，危害限界面空卡，可挂后续候选卡治理）；④JT12 轻微——「昨天交了」的完成更新顺手改写 planDate 被过去日期防线（2.1.31 G4）正确挡为确认，防线生效实证。
+
+#### 2.1.34 内容分拣三项观察处理：习惯侧通用词眼防线 + 今晚/明晚词面补齐 + 空日记草稿噪音守卫（2026-11-11，当前生效形态）
+
+2.1.33 登记的三个观察项用户拍板当日处理，实施计划 `docs/plans/2026-11-11-ai-assistant-observations-cleanup-plan.md`（留磁盘不入库）。前置观测（`--tag obs-probe/obs-variants*`）：JT06 空草稿实证为 `showInLibrary:false` 形态（落 2.1.11 visibility-only 语义，规范化层不能一刀切）；「练习打卡」模型先追问不错绑；「背单词打卡 value=50」绑定正常。三笔 fix 提交。
+
+- **①习惯侧通用词眼防线**：通用词眼名单从 `taskUpdateTargetSuggestions.ts` 迁至新单一拥有者 `src/shared/ai/genericTargetKeywords.ts`（`GENERIC_TARGET_KEYWORDS` 九词 + `isGenericTargetKeyword` + `isGenericOnlyHint`，任务侧评分、习惯/专注侧评分、提案构建器弱信号歧义通道三方消费）；`candidateTargetSuggestions.ts` 的 `splitKeywords` 同步过滤停用词眼（整段与碎片同治），`scoreHabitFromSourceText` 与 `scoreFocusTask` 的整串匹配加纯通用精确相等限定——纯通用提示词（「打卡」「练习」类）不再产生推荐分（消费方 `filter(score>0)` 不再把零依据习惯顶上确认推荐榜），具体词命中与同域加分（晨跑→运动 150）不受影响，习惯名含通用词且用户精确说出全名仍 1000 档。
+- **②今晚/明晚词面补齐**：`datePhraseLexicon.relativeDateMatchers` 新增 `今晚`（→当天）与 `明晚`（→明天）日期词类（与「昨晚」对称），查询侧 `OFFSET_WORD_RESOLVERS` 同步补齐，改期侧经 `resolveFirstDatePhrase` 委托自动生效；`TIME_OF_DAY_ANCHOR_PATTERN` 移除「今晚」（升格为日期词，避免同一词面双语义），锚点表余六词。2.1.33 记录的「明晚缺口」就此关闭；capture 候选锚定对今晚/明晚获得确定性兜底（此前只靠模型自算）。
+- **③空日记草稿噪音守卫**：不动 `schemas.normalizeTextAppendDraft`（无标记空草稿→null 既有行为）与 2.1.11 visibility-only 语义；`capturePhraseLexicon.ts` 新增 `JOURNAL_VISIBILITY_INTENT_PATTERN`（日记|隐藏|可见|显示，窄词面）与 `stripSpuriousEmptyJournalDraft`——空文本 + 显式 `showInLibrary:false` 且输入不含意图词才置空（JT06/PB01 噪音形状），含意图词的 visibility-only 原样保留；`parseInput` 归一化链接线 `applyDeterministicEmptyJournalDraftGuard`。提示词同步软防线条目（无日记内容的输入不得产出空草稿，可见性调整只在用户明确提到日记时进行）。
+- 测试：`genericTargetKeywords.test.ts` 新建（迁移等价 + 判定语义）+ `candidateTargetSuggestions.test.ts` 新增 4 例（纯通用归零/具体词不受影响/精确相等保留/专注候选同款）+ `datePhraseLexicon.test.ts` 锚点表更新为六词 + 今晚/明晚双表断言 + `taskDateResolution.test.ts` 新增 2 例（今晚/明晚锚定 + 子句兼容）+ `capturePhraseLexicon.test.ts` 新增 4 例（噪音置空/意图保留/非空与无标记不受影响/意图词表锁定）+ `parseInput.test.ts` 主进程流两态 2 例 + `prompts.system.test.ts` 断言。
+- 验证：lint 零警告；`test:renderer` 2233/2233（首轮 6 失败为台账懒加载家族，复跑全绿定性）；`test:electron` 349/349；`tsc -b` + vite 三阶段通过，electron-builder 打包仍被 `release/2.3.0/win-unpacked/resources/app.asar` 遗留锁阻断（与 2.1.31–2.1.33 同源）。
+- 真实链路验收（`--tag obs-fix-*`，种子隔离 + 备份/恢复 md5 一致 `artifacts/eval-backup-obs-fix-20261111/`）：**修复验收**——JT06 任务候选不再附带空日记草稿（daily=null，处理③生效实证）；AC02「明晚交周报」→10-13、AC03「今晚去机场接朋友」→10-12（处理②确定性锚定）；**守护**——JT03 跑步归位运动 value=5、JT11 时段词锚定保持（今天/后天）、PB03「练习打卡」仍先追问不错绑、PB04 背单词 value=50；守护批主集日期 7/8 + v3 日期 3/4，唯二 fail（R16「5月1日回家」/R42「跨年元旦电影」）均为「解析失败」形态，R42 经 stash/pop 双向对照（改动暂存态同样失败）定性为**既有模型退化输出**——特定词序的提示词反复产出不合规格内容，与本轮改动无关（2.1.33 stash/pop 先例的第二次应用；该家族成员：PB02「明晚要交周报，帮我记一下」3/3、AC01「今晚要去机场接朋友，记一下」2/2、R16/R42，全部有可解析的近邻变体）。
+- 观察项：AC01/PB02 式措辞退化输出属 provider 侧家族（有变体兜底，未修）；「明天晚上」类展开说法是可靠替代写法。
+
+#### 2.1.35 澄清链路全面体检：外搜确认闭环、同 id 澄清复活、risk-confirm 回答驱动与 busy 防丢（2026-11-11，当前生效形态）
+
+对「向用户提问澄清」全链路（编排器四个澄清出口 → `aiClarificationFlow` 状态流 → 会话留存合并 → Dock/流内卡片 → 回答闭环）做主动体检，核实 8 项缺陷并全部修复。实施计划 `docs/plans/2026-11-11-ai-assistant-clarification-overhaul-plan.md`（按先例留磁盘不入库）。
+
+- **外搜确认闭环（修死胡同）**：原链路「提及本地记录的外搜 → 出确认澄清 → 回答裸 label 作为新消息重发 → 不再命中外搜路由」永不执行搜索，且确认 state id 固定被合并规则吞掉后彻底死锁。修复：`RunAIChatTurnInput` 增可选 `webSearchConsent`（会话级授权，页面从 answered 确认澄清读取注入）；`AIClarificationState` 增可选 `originTurnText`（发起轮原始输入，additive 向后兼容）；编排器有授权时跳过询问直接搜索（`allow-local-context` 才 `sendLocalContext: true`）；页面选项回答确认澄清时自动以原查询重发（与「重试」按钮重发语义同款），同会话不再重复问。自由文本回答确认澄清保留发送文本语义（无法映射授权值）。
+- **同 id 澄清二次出现复活（修合并吞没）**：`mergeChatClarificationStates` 由「已留存（含 answered）优先、incoming 同 id 丢弃」反转为 **incoming 覆盖同 id**——incoming 恒为新一轮产出的 pending（唯一调用点每轮一次，已核实无同轮二次投递路径），固定 id（星期矛盾/外搜确认）与同题哈希 id 复现即「新一轮又问了」，必须重新可答；覆盖后流内旧消息静态卡按 question.id 查状态表回到「请在下方卡片中回答」。
+- **risk-confirm 回答驱动提案生命周期**：「取消操作」逐个 `rejectProposal(relatedProposalIds)`（幂等状态守卫既有）+ 成功反馈，不发消息；「解释风险」发送 `请解释这个操作的风险：「标题」（摘要）`（从 controller.proposals 按 relatedProposalIds 取），模型有据可解释（该分支提案无流内动作卡）。其余 kind 维持「回答作为新消息重发」语义。
+- **busy 防丢（Dock 提交禁用）**：原「busy 只透传 data 标记不禁用提交」依赖控制器防重入，但防重入是静默 return，而回答标记已先落库——忙碌中提交会永久丢失回答。现 busy 时提交按钮 disabled（选项/草稿仍可起草，busy 结束即可提交）。
+- **星期矛盾去重收窄**：`parseAlreadyClarifiesWeekday` 由「问题 JSON 全量含 周/星期/礼拜 即去重」收窄为「问题文本同时含今天类锚词（今天/今日/当前日期/按哪天）与具体星期词（周X/星期X/礼拜X）」——「这周要重复几次？」类含「周」无关问题不再吞掉矛盾澄清（旁路 R43 必须澄清拍板）。
+- **提案澄清话术分 kind**：`handleActionProposals` 澄清分支按是否含 risk-confirm 选话术——风险场景说「其中有些操作风险较高，我不会直接执行…」，不再一律「我找到多个可能目标」。
+- **选项 label 查找源改 state**：回答选项的 label 从命中澄清 state 自身的 `question.options` 读取（原来翻消息流 blocks 反查——消息被清空时找不到、跨消息同 optionId 时找错，fallback 会把英文 optionId 发给模型）。
+- **Dock 草稿 key 改 state.id**：同题文本跨轮复现（哈希 id 同 id）不再继承旧轮草稿。
+- 测试：`aiChatOrchestrator.test.ts` 新增 6 例（originTurnText / 双授权跳询问与 sendLocalContext 两态 / 含「周」无关问题不吞矛盾 / 真星期澄清仍去重 / risk-confirm 话术）；`index.test.tsx` 更新 1 例（确认回答改断言原查询重发 + 搜索执行链）+ 新增 2 例（同 id 澄清 dock 复现、risk-confirm 取消拒绝提案落库）；`ClarificationDock.test.tsx` 改写 busy 用例 + 新增草稿 key 用例（9 例）。
+- **双澄清面收口（同日拍板，选项1：只留提问卡片）**：排查确认旧解析面板入口（`AssistantInputPanel`「开始解析」）已无渲染点、`handleParse` 为死代码，`runParse` 仅剩「重试解析」与「回答追问」两个 CandidateCards 内入口——详情栏候选页签是旧交互流的唯一存活面。收口后：`CandidateCards` 澄清问题改只读展示（问题文本 + 「可选项：…」纯文本 + 「请在对话输入框上方的提问卡片中回答」提示，testid `ai-clarification-readonly-question` 带 `data-question-id`）；删除「补充信息后继续解析」追问卡与 6 个交互 props（`clarificationSelections` / `followUpValue` / `followUpSubmitDisabled` / `onFollowUpChange` / `onFollowUpSubmit` / `onClarificationSelectionChange`）；页面删除 `clarificationThread` / `clarificationSelections` / `followUpInput` 三态与 `handleParse` / `handleClarificationParse` / `handleClarificationSelectionChange` 及 `buildStructuredClarificationFollowUp` / `filterClarificationSelections` / `buildClarificationParseInput` 等 wiring；`runParse` 去掉追问线程参数（唯一剩余调用方为重试，followUps 恒空）。草稿留存合同（`aiAssistantDraftStorage`）字段形状保留兼容已存草稿，页面恒写空值、恢复时忽略。`parsed.clarifications` 只读信息 Alert 与「重试」按钮保留。测试：`CandidateCards.clarification.test.tsx` 重写为只读断言（3 例）+ `index.test.tsx` 新增候选页签只读用例（dock 唯一交互入口）。
+- 观察项（待拍板）：~~聊天模式双澄清面~~（已收口，见上条）；`AIClarificationStatus` 的 `dismissed` 值仍无 UI 触发（合同字段保留）。
+
+#### 2.1.36 对话壳层收敛、有限区间任务与记录密度直答（2026-11-11，当前生效形态）
+
+用户报障七项：右栏候选/动作显示与状态同步、持续多天任务理解、「新对话默认填入一段中文提示语」、对话区下方横线与「回到最下方」圆形按钮、AI 工作时上下两处状态、右侧栏「工具」、以及问「最近记录比较多的日期」被答「我看不到你的本地记录数据」。实施计划 `docs/plans/2026-11-11-ai-assistant-chat-ux-and-data-fix-plan.md`（按先例留磁盘不入库）。
+
+- **右栏页签收敛为四档（去工具）**：`AIInspectorTab` 由 `candidates|actions|evidence|tools|history` 收为四档（删 `tools`），`InspectorPanel` 删除工具页签轨、`WrenchIcon` 映射与 `toolsContent` 槽；页面删除 `toolsInspectorContent` / `toolCallTraces` / `TOOL_CALL_STATUS_*` / `formatToolCallTime` 与 `AIToolCallTrace` 导入；`aiAssistantDraftStorage` 的 `AIAssistantChatInspectorTabDraft` 同步去掉 `tools` 与 `toolCallId`（旧草稿存 `tools` 时按未知页签丢弃，回退默认候选页签）。工具调用信息不再单独成页——它仍在**工作过程时间线**的「调用工具 · N 次」步骤里（过程内容唯一展示位）。
+- **动作卡假链接修复（信息显示）**：`ActionProposalCards.onInspect` 改为可选——只在消息流内提供（点击标题/箭头 → 打开右栏动作页签并定位该提案），右栏动作页签自己就是展示位，不传时标题渲染为纯文本，消除「可点但点了没反应」的假交互。提案状态同步链路核实无缺陷（确认/拒绝/撤销三路都 `hydrate` 更新 `proposals` + `executions`）。
+- **「回到底部」按钮下线**：`ChatShell` 删除 `showJump` 状态、`JUMP_BUTTON_THRESHOLD`、`ArrowDownIcon` 与 `.aiwb-jump` 样式块。该按钮的显隐只依赖 `onScroll` 回调复位（程序化 `scrollTop = scrollHeight` 不派发 scroll 事件、消息变化/发送/切会话/isEmpty 都不复位），状态会「粘住」且与输入区重叠——连同 120~240px 死区一起消除，只保留「贴近底部（< 120px）自动跟随」。
+- **对话区下方横线移除**：`.aiwb-composer-zone` 删除 `border-top`（原先只有空会话启动态 `--startup` 变体才置 0），启动态与对话态的分隔感由留白与背景承担。
+- **双状态合一**：删除 `ChatMessageList` 的忙碌占位行（`PendingIndicator` + `PENDING_PHRASES` 轮换文案 + `ai-chat-pending` testid），页面侧 `chatPendingPhases` 一并删除。AI 工作过程只保留上方工作过程时间线（真实步骤）；流内 `status === 'streaming' && !text` 的「正在生成…」气泡占位保留（属消息内容，不是附加状态行）。
+- **新对话默认文案移除**：`entrySourceUi` 的 `daily-summary` 源 `defaultSuggestedInput` 置空（原「请结合当前每日总结上下文，帮我记录、回看或调整今天和明天的安排：」），`DailySummary.tsx` 入口不再传 `suggestedInput`；输入框 placeholder 由入口定制长句改为固定「继续追问，或输入指令（如：把周五的任务移到上午）...」。`App.tsx` 自动入口（`buildAutomaticAIAssistantEntry`）随之不再预填。
+- **有限区间任务（持续多天）**：数据模型早有 `dateMode:'range' + startDate/endDate`，但 AI 候选只有单日 `planDate` 与无限周期 `recurringPhrase`，导致「11月12日到15日」「连续四天」被压成单日。新建词法单一拥有者 `shared/ai/dateRangePhraseLexicon.ts`：`parseDateRangePhrase`（显式区间 `11月12日到15日` / `明天到后天` / ISO 端点、有限持续 `连续四天` / `接下来3天` / `三天内`；裸「3天后」「每天」不算；跨度上限 90 天；端点倒置自动纠正）、`normalizeDateRange`（回放已换算对象）、`describeDateRange`（`11-12 至 11-15 · 共 4 天`）。接线：`schemas` 归一化新增 `dateRangePhrase` 字段（周期优先，二者互斥）→ `taskDateResolution` 用**候选自身 planDate** 重算区间（「明天起连续四天」起点是明天而非今天）→ `capturePhraseLexicon` 原文兜底就近挂载（冲突 planDate 视为另一件事）→ `commands/aiAssistant.confirmTaskCandidate` 落 `dateMode:'range'`（模糊 planDate 不再回退告警）→ `actionRegistry` 的 `task.create` 开放 `range` + 起止校验（成对/ISO/不倒置/与周期互斥）→ `aiActionExecutor` 还原候选区间 → `CandidateCards` 蓝色「跨天：…」徽标（与周期徽标互斥）。提示词补两条硬约束（区间原样填 `dateRangePhrase`、禁止拆成每日候选、区间与周期互斥）。
+- **记录密度直答（R7）**：新建 `services/recordDensity.ts` 作为「各记录源按日期计数」单一拥有者（日记/睡眠/饮食/饮水/打卡/专注六源，软删除不计、未来日期不计、空日记与空饮水不计、默认 90 天窗口、同分按日期降序），`describeRecordDensity` 输出「最近 N 天有 M 天留下记录，共 K 条；记录最多的是 X 月 X 日：…；其次是…」口径文案。`aiAssistantQuery` 在**建议/回顾排除规则之前**新增密度分支（「最近」在排除词表内，此前被吞），并给 `isQuestionish` 补 `哪一天/哪天/哪日/最多/比较多`（原词表不含这些，问句在入口就被拦下）。`topic` 联合类型新增 `records`。编排器 `runFreeformChatTurn` 在命中记录类意图时把同一份摘要注入 `contextSummary`，供开放问法引用。`freeformChatPrompt` 系统提示词从「你无法直接读取用户的历史记录数据…如实说明看不到」改为「上下文有『本地记录摘要』时必须引用其中日期与条数；没有注入时不要编造，也不要笼统声称看不到」。
+- **图标基座属性名修正（顺带发现的真实缺陷）**：`aiWorkbenchIcons.tsx` 的 `base()` 用了 React 不认的 `strokeLineCap` / `strokeLineJoin`（React 的 SVG 属性名是小写 `strokeLinecap` / `strokeLinejoin`），控制台长期刷 `Invalid DOM property` 且圆线帽/圆角接合被静默丢弃，图标观感与「按设计稿 1:1 重绘」的意图不一致。改为正确拼写后警告消失、圆角生效。
+- 测试：新建 `dateRangePhraseLexicon.test.ts`（20 例）、`recordDensity.test.ts`（8 例）；`schemas.test.ts` +3 例（区间换算/回放保真与篡改丢弃/周期优先）、`taskDateResolution.test.ts` +2 例（区间按候选起点重算、显式区间稳定）、`capturePhraseLexicon.test.ts` +4 例（就近挂载/缺锚点/周期优先/冲突 planDate）、`actionRegistry.test.ts` +1 例（区间四类拒绝 + 单日与周期回归）并同步契约白名单与枚举、`aiAssistant.test.ts` +3 例（range 落库/倒置丢弃/区间免告警）、`aiActionExecutor.test.ts` +1 例（range 透传候选）、`aiAssistantQuery.test.ts` +4 例（三问法 + 负向）、`aiChatOrchestrator.test.ts` +3 例（local-query 路由 / 摘要注入 / 非记录意图不注入）；UI 组同步：`ChatShell.test.tsx` 新增「无回到底部按钮」、`ChatMessageList.test.tsx` 删除 pending 两例并改工具 chip 断言、`InspectorPanel.test.tsx` 删工具页签断言、`useAIChatController.test.tsx` 与 `entrySourceUi.test.ts` 同步；`AIAssistant.weeklyReflectionChat.test.tsx` 的「二次触发不再弹确认」负向断言改 `waitFor`（原为即时断言，并发跑时会被 antd 弹层退场动画撞成假失败）；`DailySummary.JournalLibrary.test.tsx` 的 `suggestedInput` 断言随 R3 改为空串。
+- 全量回归口径（2026-11-11，`--maxWorkers=2` 避免此前默认并发下的 lazy-import 超时）：渲染层 343 文件 / 2301 例，仅剩上述周复盘用例的时序假失败（已修，单独与该文件目录复跑均绿）；electron 侧 35 文件 / 349 例全绿；`npm run lint` 0 警告；`npx tsc -b` 通过；`npm run dev` 可正常起服务（`127.0.0.1:5173` 返回 200，主进程与 DB 迁移正常）。
+- 已知限制（记录，不在本轮扩展）：区间与周期同时出现时以周期为准（「11月12到15日每天」会落成每日周期而无 until）；日历/统计侧对 range 任务的展示沿用既有 `dateMode === 'range'` 分支，未新增视觉样式。
+
+#### 2.1.37 写入日记链路全面体检修复（2026-11-12，当前生效形态）
+
+用户目标「AI 助手与写入日记相关功能全面排查并优化」。实施计划 `docs/plans/2026-11-12-ai-assistant-journal-write-audit-fix-plan.md`（按先例留磁盘不入库）。排查以三路并行只读子代理覆盖候选生产链 / 确认落库链 / 查询词面，主线逐条核验后落 6 组修复（D1–D9）+ 8 项顺带（D11a–h），否决 1 条误判（JournalLibrary 写入经 `journal-library:upsert-entry` 直接回写主数据 journals 表，AI 读同一份数据，「AI 看不到日记库日记」不成立）。
+
+- **D1 写入失败防线（P1）**：主进程把写入异常转成 `success:false` 结果对象，而三条 AI 写日记路径（候选确认 `index.tsx handleConfirmDailySummary` / 自动执行 `aiAssistantAutoActions` / 提案执行 `aiActionExecutor executeJournalAppendDailySummary`）全部不检查结果——失败时假成功 + 草稿卡被移除，草稿文本静默丢失，违反 2026-05-23「确认写入失败防线」。修复：命令层 `commands/aiAssistant.appendDailySummaryDraft` 检查 `result.success` 并 throw（一处收敛覆盖三条路径，消费方既有 catch 自动走上报；不动共享 `journals.upsertJournalEntry` 命令避免波及非 AI 调用方异常路径）；自动执行 throw 时 `consumedDailySummaryDraft` 不置 true、撤销凭据不入账；编排器 `executeAutoProposals` 既有 per-proposal catch 把失败转为「保留提案供手动确认」警告。测试：命令层 throw / 页面失败反馈 + 卡保留 / 自动执行不标记 / 提案不标 executed 四处回归。
+- **D2 撤销保护**：`journal.appendDailySummary` 撤销原先整篇快照覆盖——追加后手工编辑会被冲掉。修复：执行器与自动执行两处撤销改为「读当前 lifeLog，仅当正文仍等于追加前正文 + 本次追加段（`appendTextBlock` 反推）时回滚；不匹配 throw『日记在追加后已有修改，撤销未执行』由调用方 catch 展示」。auto-action 撤销凭据新增 `appendText` 字段。追加前无日记时撤销回写空正文（沿用「清空正文」既有语义，空记录在树/密度统计/区间召回中均已排除）。
+- **D3 镜像失败降级**：`electron/journalLibrary.ts` 的 `upsert-entry` / `write-file` 原先「先写库后写镜像」且镜像失败报整体失败——主数据已落但渲染层保留候选卡可重试，重试即重复追加。修复：`db.write()` 成功后镜像失败降级为 `console.warn`（镜像有自愈机制：读树/搜索以主数据为准、按需重写），返回 success:true。electron 测试锁定「镜像子目录创建失败仍 success:true 且主数据已写」。
+- **D4 可见性一致性（UI 对齐路线）**：主进程可见性规则 `lifeLog 非空 || showInLibrary === true` 与 DATA_MODEL「showInLibrary 控制空日记是否保留入口」一致，但候选卡对非空草稿也渲染「展示到日记库」勾选框——取消勾选写 false 后条目仍出现在日记库，承诺失效。修复：非空草稿不再渲染勾选框，改固定说明「将写入每日总结，并同步展示到日记库。」；确认时非空草稿 `showInLibrary` 传 `undefined` 沿用目标日记现状；空草稿（visibility-only）勾选框与「（不展示到日记库）」标题保留不变；提示词 showInLibrary 条目收窄（appendText 有内容时不要写 false）。**主进程规则升级（显式 false 强制隐藏有内容日记）经 2026-11-13 用户拍板维持现状（硬性例外台账 3.2 有记录，后续要改必须先二次确认）**。
+- **D5 跨日草稿提示**：草稿候选无 date 字段（types/ai.ts 既有设计），确认恒写当前 `effectiveActiveDate`。真实风险点核实为「应用跨零点不刷新时旧轮日记草稿卡仍挂右栏」（会话切换/挂载 hydrate 都清空右栏候选镜像，草稿暂存恢复函数 handleRestoreDraft 已随旧解析面板下线成为死代码，本轮删除）。修复：新增 `buildCrossDayDraftNotice`——解析日期与生效日期不一致且有日记草稿时提示「草稿产生于 X 月 X 日，确认后将写入今天（Y 月 Y 日）的每日总结」（带入口冻结日期时如实写目标日期）；提示由 parseResult + effectiveActiveDate 双依赖的单一副作用写入（跨零点翻日即主动出现，确认消费草稿后自动清除）。testid `ai-restored-draft-date-notice`；假时钟用例锁定跨零点后提示出现、同日不出现。
+- **D6 日记内容问法直答**：「昨天的日记写了什么」此前不命中任何分支（DAY_RECAP 动词表只有干|做、问句门无写了什么），落到 capture→freeform 只能拿到条数摘要；「上周的日记写了什么」经 recall 反而能答，词面不对称。修复：`DAY_RECAP_PATTERN` 动词表扩为 `干|做|写|记`、`isQuestionish` 补 `写了什么/写了啥/记了什么/记了啥`、新增 `DAY_RECAP_JOURNAL_TODAY_PATTERN`（今天+日记）；`resolveDayRecapQuery` 增加 `journalOnly`——问句点名日记时只组装日记节（内容截 200 字，无日记如实「X 没有留下日记」），非日记问法仍组装全节。
+- **D7 证据标题与用户词互认**：journal 证据标题「{date} 生活记录」→「{date} 日记」（pack 证据与区间直查两处；与 recordDensity/查询分支口径一致）。「我写过哪些日记」类无区间召回此前对 journal 证据得分为 0 答「没有足够依据」，现可命中。
+- **D8 空草稿守卫与分段回填冲突**：守卫保留的「空文本 + 显式 showInLibrary:false」草稿以 `??` 挡住显式分段回填，分段内容被丢弃只剩空壳卡。修复：`backfillExplicitSectionPayload` 把空 appendText 草稿视同缺席，构建分段草稿并保留显式可见性标记。
+- **D9 越界日期收口**：`normalizeOptionalDateString` 对越界日历日期（2026-02-30 / 2026-13-05）原先原样透传进候选日期字段。修复：越界改回 undefined（宁缺勿错，同 2026-11-10 时间字段收口哲学），`normalizeAIAssistantParsePayloadWithReport` 新增候选级日期字段巡检（仅「长得像日期字面量但越界」的值产出 `invalid-date`；相对时间词原样进 planDate 是既定合同，不误报）——`invalid-date` 码首次有了产出点，parseInput 归一化警告如实提示。
+- **D10 密度口径**：`RECORD_DENSITY_PATTERN` 词面不认「写」动词（「日记哪天写得多」漏），新增 `JOURNAL_DENSITY_PATTERN` 三态语序（日记哪天写得多 / 哪天写日记最多 / 日记写得最多的是哪天）走 journal-only 密度（`summarizeRecordDensity` 新增 `sources` / `window` 选项、`describeRecordDensity` 新增 `topicLabel`）；密度分支支持周锚点（`resolveRecallDateRange`）与「上个月/上月」自然月锚点（新增 `resolvePastMonthRange`）收窄窗口，不再静默按 90 天回答。
+- **D11 顺带**：a) `aiAssistantQuery` day-recap 日记段 `lifeLog?.trim()` 补第二层可选链（数据陈旧不再整轮报错）；b) `datePhraseLexicon` 查询偏移与收集器补「大前天」（-3 天，先于「前天」匹配）；c) 裸「周X」注释由误导性的「最近一次（含当天）」修正为「向前解析到最近一次该星期几」（既定策略，词表文件有同款标注）；d) `appendDailySummaryDraft` 删除未消费的 `nowIso` 死参数（executor 调用点同步）；e) CandidateCards 接入共享校验 `validateAIAssistantCandidateForConfirm('dailySummary', …)` 替代 handler 内重复守卫（confirmDisabled 单一口径）；f) 删除 `aiClarificationFlow` 的 `buildIntentConfirmState` / `buildSleepDateMissingState` 与 payload 分支——生产唯一调用点只传 proposals，capture 澄清由 buildParseClarificationStates 承担（2.1.14 起），2026-11-10 分拣探索实证 0 串扰；g) `formatDailySummaryAppendTextAsMarkdown` 的 preferredSections 整体替换行为补注释 + 测试锁定（「本地词表优于模型自觉」既有取舍：显式分段时模型无结构改写被原文分段替换）；h) 编排器补 visibility-only 例外回归锁（空文本+false 保留候选卡、不升级 freeform）。
+- 测试：`src/commands/aiAssistant.test.ts` +2（失败 throw、既有 2 例归并）、`src/services/aiActionExecutor.test.ts` +3（失败不标 executed / 手工修改拒绝撤销 / 无前值撤销回空）、`src/services/aiAssistantAutoActions.test.ts` +1 改 1（撤销读-判-摘两态）、`electron/journalLibrary.test.ts` +1（镜像失败降级）、`src/pages/AIAssistant/index.test.tsx` +3 改 2（失败反馈卡保留 / 跨日提示两态；非空草稿不再承诺隐藏的两处旧断言随 D4 更新）、`src/services/aiAssistantQuery.test.ts` +7（日记内容问法 4 + 密度窗口/专项 3）、`src/services/aiAssistantContextPack.test.ts` 标题断言同步、`src/shared/ai/datePhraseLexicon.test.ts` +2（大前天）、`src/services/recordDensity.test.ts` +3（window/sources/topicLabel）、`src/shared/ai/schemas.test.ts` +3（越界收口）、`electron/ai/parseInput.test.ts` +2（分段回填合并 / 替换行为锁定）、`src/services/aiChatOrchestrator.test.ts` +1（visibility-only 编排层）、`src/services/aiClarificationFlow.test.ts` 删 2（死分支用例）。
+- 验证：渲染层与 electron 全量、`npm run lint` 0 警告、`npx tsc -b`、`npm run build`、最后 `npm run dev`（见各命令实录）。
+- 明确不做（记录）：候选加 date 字段固化解析日期（合同变化，波及评测 harness，跨日提示已消除实际危害）；主进程可见性规则升级为「显式 false 隐藏有内容日记」（产品能力变化 + 数据迁移风险，待拍板）；upsert-entry 返回体的全量 journals 深拷贝（既有合同，消费方依赖，另立迭代）；渲染层 journalLibrary mock fallback 恒 success（测试环境依赖，记录不改动）。
+
+#### 2.1.38 思考链路与前端展现全面体检修复（2026-11-16，当前生效形态）
+
+用户目标「AI 助手 Agent Loop 工作循环中思考的处理与前端展现全面排查与优化」。排查首要发现：2.1.17/2.1.19 记录的「思考不做流式上屏」已过时——真流式事件通道（`ai:stream-delta`）与思考增量上屏（reasoning-delta → 占位消息 thinking 块 → 100ms 节流 flush）当时已落地，顺链路核查确认 12 项问题全部修复。实施计划 `docs/plans/2026-11-15-ai-assistant-thinking-stream-audit-plan.md`（留磁盘）。两域并行实施（主进程域 / 渲染层域，文件集不重叠），共享合同由主线先行落笔，一笔 fix + 一笔 feat 提交。
+
+**共享合同（主线）**：
+
+- 流事件合同 `AIChatStreamEventKind` 增 `'reset'` 种类（`src/types/aiStream.ts` + 主进程 `streamBridge.ts` 同步）：重试换新请求前清空渲染端已累积的正文/思考，避免新旧尝试增量重复串接；旧渲染端对未知种类自然忽略，additive 向后兼容。
+- `AIChatMessage` 增可选 `streamStatus?: string`：仅流式占位消息携带的最近过程状态文案，正式消息不带。
+- `RunAIChatTurnInput` 增可选 `assistantMessageId?: string`：正式 assistant 消息 id 预指定，`createAssistantMessage` 消费（complete 与失败结果均透传）；缺省仍由编排器生成，评测路径与旧调用方零变化。
+- 编排器失败分支补思考块：capture `!ok` / advice 失败正文 / weekly reflection `!ok` / capture 无候选兜底失败（优先 freeform 失败保留的思考，回退解析阶段思考）/ 写作失败 / 情绪倾诉失败——全部在正文前插 `toThinkingBlock`（8000 截断与空值处理沿用）；`runFreeformChatTurn` 失败/空回复不再一律吞思考，失败结果带 reasoning 时以空正文带出供失败分支展示；`THINKING_TRUNCATION_SUFFIX` 导出供渲染层做单一事实来源拆分。
+
+**域一（主进程，fix）**：
+
+- **provider 失败保留思考**：`structuredOutput.ts` 新增 `attachReasoningToError`——`accumulateFromSse` 的 finalize（JSON 解析）抛错时把已累积思考挂到错误对象 `reasoning` 属性再重抛；两个非流式 WithMeta 变体在「思考读取之后的 JSON 解析失败」同样挂上（更早的失败点发生在读思考之前，不挂，读取顺序零变化）；旧导出委托行为不变。四个模块（parseInput/coach/freeformChat/reflection）`buildFailureResult` 与 `normalizeThrownError` 增可选 reasoning 参数：parseInput 最外层 catch 与 coach catch 从 `error.reasoning` 读取；coach/reflection 的 invalid-schema 分支优先透传 `providerResult.reasoning`；preflight 失败无思考不透传。
+- **重试流重置**：parseInput 重试梯子三处、coach 两处结构纠偏重试，每次重试前先发 `{ kind:'reset' }` 再发既有状态文案（coach 补齐 status 发射，对齐 parseInput 既有做法）——渲染端清空后接续新尝试增量，流式期间不再出现重复串接的正文与思考。
+- **无订阅者强制非流式**：四模块归一化改为 `enableStreaming && Boolean(deps.runId)`——候选页签「重试解析」等旧入口无流式订阅 id 时不再按 SSE 发请求（省分帧开销，超时模型回到总超时语义）；parseInput 重试梯子的流式降级判断依赖同一局部变量，无 runId 时首次即非流式走结构纠偏分支，语义正确。
+- 测试：`structuredOutput.test.ts` +3（双面 finalize 抛错带思考/无思考不挂）、`parseInput.test.ts` +4 改 1（reset+status 顺序、无 runId 不发声且非流式、失败透传、有 runId 保持流式）、`coach.test.ts` +3（两处重试 reset+status 含 done 全序、invalid-schema 带 provider 思考、catch 走真实 SSE 全链路）、`freeformChat.test.ts` +3、`reflection.test.ts` +2；六个文件 93 例全过，electron 全量 365 例全过。
+
+**域二（渲染层，feat）**：
+
+- **占位与正式消息共用同一 id（核心修复）**：`useAIChatController` 占位消息 id 由 `ai-chat-streaming:${turnId}` 改为 `ai-chat:${turnId}`，`AIChatTurnStreamHandle` 新增 `assistantMessageId` 字段经页面透传编排器；完成路径改单次 setMessages（同一回调内过滤乐观消息与占位消息再 push 正式两条）——同一 id 在同一轮渲染里按 key 调和保留组件实例不重挂载，「工作过程」时间线的展开/收起状态跨收口保留（修掉流式中手动收起的思考步骤在回复完成后自己弹回的缺陷）。抛错路径回滚乐观+占位（页面抛错路径只回滚不追加失败消息）；配置未就绪的「结果式失败」经 `createFailedChatTurn` 新增可选 id 尾参复用同一 id，失败消息同样原地替换。
+- **过程状态上屏**：`handleStreamEvent` 新增 `'status'`（写 statusText 走节流 flush）与 `'reset'`（清空正文/思考、保留 statusText、立即 flush）分支；`flushStreamingMessage` 同次携带 `streamStatus`；空正文占位气泡在状态文字存在时渲染 `.aiwb-pending__status` 弱化行（三点动画旁）——重试等待（「正在改用整段重试…」「结构纠偏重试中…」）首次可见。属消息自身进度描述，与 2.1.36「双状态合一」方向一致。
+- **autoExpand 角色感知**：由「数组末位」改「最后一条 assistant 消息 id」（useMemo 派生）——乐观用户消息入列不再让上一条 AI 回复闪收；新 assistant（含流式占位）入列成为最新时旧回复照常收回（2.1.19 语义保持）。
+- **ThinkingContent 加固**：截断尾注经 `endsWith(THINKING_TRUNCATION_SUFFIX)` 拆分为独立弱化行 `.aiwb-trace__thinking-truncated`（滚动区外，不与收拢态头部省略号混淆）；折叠态预览 JS 层截 80 字符；溢出测量抽共用函数，新增 ResizeObserver 宽度重测（jsdom 无此 API 跳过）与 `document.fonts.ready` 字体就绪重测。
+- **无障碍**：外层 chevron 由 inline style 改 `.aiwb-trace__chevron` data-attr CSS 旋转（镜像 stepchevron 写法，reduced-motion 段补齐）；外层收起时焦点在时间线内部则归还到开关按钮；外层与步骤 reveal 容器用 `useId()` 实例前缀生成 id 并加按钮 `aria-controls`（解决多消息同 id 撞车）。
+- **顺带**：`pendingStreamRef.hasContent` 死字段删除；流式思考累积 20000 字符软上限（防异常服务商撑爆，终态仍由编排器 8000 截断收口）；页面历史装配删除 `ai-chat-streaming:` 前缀过滤（占位共用正式 id 且被 status 过滤覆盖）。
+- 测试：`useAIChatController.test.tsx` +4（同 id 原地替换、reset 清空、status 上屏且正式消息不带、软上限）、`ChatMessageList.test.tsx` +6 改 2（同 id 收口保持手动收起核心用例、streamStatus 两态、尾注独立行、预览截断、aria-controls 存在性；既有两例按「用户消息入列不收起旧回复」新语义改构造）、`index.test.tsx` +1（in-flight 占位与收口后正式消息**同一 DOM 节点**断言）；三文件 134 例全过。
+
+**已知边界（记录不修）**：chat-completions 面流式「仅最终消息带思考」形态无兜底（responses 面有 completed 回退）；工作循环保持「确定性路由 + 单次请求 + 本地后处理」设计不改多轮工具循环；`enableStreaming` 页面缺省 `?? false` 与设置默认 true 的窗口期不可达（发送前有配置未加载守卫）。
+
+#### 2.1.39 任务字段设定准确性体检修复（2026-11-16，当前生效形态）
+
+用户目标「测试新建/修改任务链路对任务各属性字段的设定准确性，写测试集、记录问题」并拍板四批一起修复后统一回归。探索测试集 50 例（新建 9 类字段 + 修改 6 类字段，含 1 条多轮、1 条守护）走真实链路（`run-explore-task-fields.mjs`，仿日期专项探索驱动、全字段采集 summarize）：基线 27 过/20 挂/3 半过，问题清单与证据见 `artifacts/exploratory-task-fields/findings.md`（基线快照 `digest-baseline.txt`）。实施计划 `docs/plans/2026-11-16-task-fields-accuracy-fix-plan.md`（留磁盘）。修复后回归 47 全过/1 半过/2 观察，基线 20 挂实质清零、守护批零回归。
+
+**F2 重大更正（体检口径事故，记录防复犯）**：isDailyPlan 在 AI 候选链路的产品语义是「明日计划」标记（CandidateCards「明日计划」标签、TomorrowPlanningModal 置 true、`resolveTaskCandidatePlanDate` 按 planDate=明天确定性派生为 beb5445 起的有意设计，2.1.36 跨天任务候选收口）——体检初稿按字段名臆测为「每日计划清单」判为缺陷，查证消费方后更正为非缺陷；今日计划任务 false 为正确行为。消费方语义查证必须先于「字段语义颠倒」类定性。
+
+**批次① 提示词条目（prompts.ts，软约束层）**：
+
+- estimatedMinutes 映射条目：预计/大概/大约 + 时长 → estimatedMinutes 纯数字分钟（一个半小时=90），禁止并进标题或 description。
+- quadrant 词面映射（明确提到才填）：重要紧急→q1、重要不紧急→q2、紧急不重要→q3、不重要不紧急→q4、待定/以后再说/先记着/不着急→someday。
+- scene 词面映射（明确提到才填）：学业/课程/作业/考试/复习→study、实习/项目→internship、社团/活动→club、自我提升/成长→self_growth、财务/银行/工资/缴费/学费→finance、生活杂务→life。
+- description 分离条目：「附上X/备注X/带上X/说明：X」优先填 description，title 只保留事项名。
+- 习惯/任务互斥条目：数量目标（N个/N次）+频率+习惯性活动 → 只产 habitCandidates 禁双写；时长类（X分钟）不在互斥范围（TF26 泡脚十分钟保持 tasks+recurring）。
+- 修改词面补齐（F3）：「把X提前/挪到Y」「X预计要/得花Y」同为修改指令必须产 taskUpdates；「提前N天/往前N天」planDate 留空同推N天；修改指令未提日期禁止填 planDate=今天。
+- 裸周X 澄清约束（F11a）：本周未过默认指本周该天，日期已明确不再出「本周还是下周」澄清。
+
+**批次② 修改候选日期污染防线（taskDateResolution.ts，确定性层）**：
+
+- `resolveUserTextDateForCandidate` 增 options `CandidateTextDateOptions { allowTimeOfDayTodayFallback?; allowSentenceNearestFallback? }`（缺省 true，tasks 路径零变化）：更新候选禁用「子句时段词→今天」兜底（JT11 是补记语义，更新借用会发明日期）与「子句无日期词→整句就近」兜底（跨子句日期词属其它意图，「班会改到下午2点，另外周五取快递」不得把班会改到周五）。标题未命中取句中首个日期词的 R35 语义**保持不变**（首跑误伤 R35 组合用例已修正，两分支互斥）。
+- `resolveTaskUpdateCandidatePlanDate` 三级解析（自有文本 → 子句级 userScoped → 候选 planDate 原文）+ **今天词面背书**：改期目标=锚点日时，子句文本或候选自有文本须含 `TODAY_FACE_PATTERN`（今天/今日/今晚，导出）才保留 planDate，否则剔除（`delete stripped.planDate`）；候选自身 planDate 原文不参与背书（模型幻觉词面不能自我背书）。剔除为结果等价保守方向：提案不动日期=保持现值；跨轮「沿用到今天」窄形态被剔除属可接受代价。
+- 新增 `locateCandidateClauseText` helper（复用 locateCandidateTextAnchor+locateClauseBounds；标题未命中返回 ''，保守剔除方向）。
+
+**批次③ 词表缺口**：
+
+- `recurringPhraseLexicon.parseRecurringPhrase` 新增每周多天列举分支（「每周一、周三」/「每周一和周五」/「每周一三五」→ byDay 收集全部星期字去重排序），置于每两周/每N周之后、单日每周X之前（保「每两周的周一和周四」interval=2 不被抢走）；优先级注释链同步。
+- `dateRangePhraseLexicon`：DAY_TOKEN 补 `(?:本|这)周[一二三四五六日天]`（先于裸周X，交替顺序长者优先）；DURATION_PATTERN 扩单位捕获组（天|周|星期|个星期，组 1/2 前置、3/4 后置），周单位×7 折算、days<2 才拒绝（「接下来一周」=7 天合法）；「接下来两周」→14 天、「本周一到本周五」→5 天区间。
+
+**批次④ 观察项**：TF29 双候选（基线静默双写 → 澄清式双写，提示词内部张力：工作日计划创建条目 vs 数量目标习惯条目；确认侧有澄清兜底，硬收敛需归一化层同名去重提示，独立迭代）；TF20 非显式场景词不填（符合「明确提到才填」设计，预期口径过严非缺陷）；TF10「月底」原样透传兜底有效、澄清遵循有波动；TF28 周期开始日首个执行日语义可再对齐。
+
+- 测试：`prompts.system.test.ts` +7（六类条目断言 + 旧断言随条目改写同步）、`taskDateResolution.test.ts` +6（防线六形态：无词面不发明今天/幻觉今天剔除/跨子句不串/用户说今天保留/跨轮沿用保留/tasks JT11 回归）、`recurringPhraseLexicon.test.ts` +5（顿号/和连/连写/去重排序/每两周不抢）、`dateRangePhraseLexicon.test.ts` +7（本周端点两端点/周级时长三形态/天级回归/整句命中）。
+- 验证：四文件定向 144/144；`npm run lint` 零警告；renderer 2355/2356（1 例全量同跑资源偶发单跑复绿，台账家族）；electron 365/365（R35 组合用例首跑暴露候选解析误伤已修正）；`npm run build` 完整通过（含 nsis）；真实链路 50 例回归（tag reg-fix1）47 过/1 半过/2 观察；最终 `npm run dev` 启动验证通过；数据备份/恢复 md5 一致（`artifacts/eval-backup-task-fields-20261116/`）。
+- 明确不做（记录）：TF29 双写归一化层硬去重（提示词张力下的澄清兜底可接受，独立迭代）；TF28 周期开始日语义对齐（不影响规则正确性）；isDailyPlan 改名/加注释之外的行为变更（产品语义按设计）。
+
+#### 2.1.40 历史材料读取能力体检与优化（2026-11-17，当前生效形态）
+
+用户目标「针对 AI 助手对以往材料的读取能力进行全面测试与优化」。探索测试集 71 条（RM01-RM71，七维度：时间说法/材料覆盖/截断老材料/跨材料/诚实性/多轮/笔记）走真实链路（`run-explore-material-reading.mjs`，扩充种子 `eval-seed-materials.mjs` 材料跨 2026-07-06～10-16，锚点 2026-10-12）：基线 16 过/20 半过/35 挂，问题清单 FM1-FM8 与证据见 `docs/testing/material-reading-explore-findings.md`。实施计划 `docs/plans/2026-11-17-ai-assistant-material-reading-fix-plan.md`（留磁盘）。用户拍板：笔记纳入本轮、回看升级模型组织。修复后回归（tag fix-reg1）：守护批 10 条零回退、capture 兜底 ~35→14 条、recall 8→30 条，残余观察项见 findings。
+
+**F1 月区间与组合区间解析**：`recallDateRange.ts` 新增 `resolveRecallOrMonthDateRange`（周→月组合）与 `resolveRecallSingleDayDateRange`（过去侧单日：大前天/前天/昨天系/今天/N天前/M月D日就近过去/裸D号/裸周X），`resolveRecallChainDateRange` 三层链（周→月→单日）为 handleRecall 单一消费点；两个既有函数的查询侧消费方零变化。词表侧 `RECALL_QUESTION_PATTERN_2` 扩周月词+动作词（去/安排/有没有/完成/多久/了吗），新增 P4（过去单日三段式：时间锚+动词+疑问边界——「今天中午吃了鸡胸肉沙拉」类录入句不触发）、P5（笔记/清单/备忘材料指称）。路由顺序保障直答守护（上月花销/睡眠仍走直答）。
+
+**F3 回看模型组织**：新通道 `electron/ai/recallAnswer.ts`（IPC `ai:recall-answer`，纯文本 chat、证据清单进用户提示词、系统提示词钉死「只准依据给定证据/不得顺着编造/日期数字逐字取自证据/[n] 引用编号」、证据 8 条×摘录 200 字上限、空证据主进程兜底拒绝）。`handleRecall` 三路径：命中证据→模型组织（失败/空回复退回模板保底）；零命中→模板诚实回答不调模型。引用清单始终由确定性检索生成，防编造依据链不变。隐私边界：外发范围（证据摘录）与「建议」通道现状一致。
+
+**F4 笔记材料接入**：`AIMemoryEvidenceSourceType` 增 `note`；新服务 `aiAssistantNotesEvidence.ts`（notesAPI 树展开→按目录顺序取 12 篇→摘录 200 字；接口缺失/读失败降级空数组不抛错）。`buildAIAssistantContextPack` 可选入参 `notes`（构建保持纯函数），summary 增笔记行；**不进** `RECALL_DATED_SOURCE_TYPES`（笔记无日期语义不错归时段）。编排器回合入口取一次（`input.notesEvidence` 直传优先）；页面本地回看与学业陪跑入口同步接入；来源标签映射表两处（index.tsx/InspectorPanel.tsx）补「笔记」——**加来源类型成员时两份映射表都要补**（build 才会抓到，定向 tsc 漏过）。
+
+**F5 基线驱动修复**：(a) 区间直查 `buildRangeScanEvidence` 补 focusLogs（按日）与 weeklyReviews（区间重叠制，跨月边界周回顾可命中）；倒计时证据摘要补「倒计时」标签词（RM24 空答修复）。(b) coach 提示词区间口径钉死：问句含历史区间词时注入提醒（趋势卡窗口仅近 7 天，不得冒充用户所指区间——FM3 的 RM08 类口径错位修复）。(c) 当日回顾 `DAY_RECAP_PATTERN` 动词形态扩展（发生了什么/回顾一下/总结一下；吃|喝刻意不收——按日饮食直答在后且更完整，收了会截胡）。(d) freeform 提示词事实核对红线（用户提到的具体事件无本地依据不得顺着展开——RM54 类诱导防线）。(e) 随 (a) 完成。
+
+- 测试：`recallDateRange.test.ts` +14（月/单日/链三层）、`aiIntentRouting.test.ts` +13（词表扩展+录入句三段式防线）、`aiAssistantContextPack.test.ts` +6（专注/周回顾直查+倒计时标签+笔记三面）、`aiAssistantQuery.test.ts` +3（当日回顾形态+录入守护）、`aiChatOrchestrator.test.ts` +7（月/单日区间透传+模型组织三路径+区间标签）、`prompts.test.ts` +2（口径提醒）、新 `aiAssistantNotesEvidence.test.ts` 5 例、新 `electron/ai/recallAnswer.test.ts` 7 例（提示词/截断/兜底拒绝/预检）。
+- 验证：定向 28 文件 642/642；lint 零警告；renderer 全量 2395/2395；electron 全量 372/372；build 完整通过（含签名）；真实链路 71 例回归（tag fix-reg1）守护批零回退、修复项全部生效；最终 `npm run dev` 启动验证通过；数据备份/恢复 md5 一致（`artifacts/eval-backup-material-reading-20261117/`）。
+- 明确不做（记录）：区间直查 40 条上限放宽/按来源配额（月区间挤占问题 RM38/39/41 暴露，属成本取舍待拍板）；RM63 第 2 轮课表编造的结构性修复（capture 兜底课表类问法接直答兜底，提示词防线对该形态无效，待后续轮）；笔记日期检索与全文索引（schema 红线）；回看答案的流式上屏之外的新 UI。
+
+#### 2.1.41 区间总览分层与短追问继承（2026-11-17，当前生效形态）
+
+2.1.40 残余观察项（区间直查 40 条上限挤占、RM63 课表编造、RM61 串周）经讨论轮拍板后跟进修复。RAG 评估结论入档：当前量级（结构化数据+结构化问法+隐私红线）不引入语义检索；远期触发条件=笔记数百篇以上且语义模糊问法常态化，届时仅对笔记评估本地语义检索。笔记按普通文件对待（用户拍板，不做日期）。计划 `docs/plans/2026-11-17-range-overview-and-followup-inherit-plan.md`（留磁盘）。
+
+**区间直查分层（修复 A）**：`buildRangeOverviewEvidence` 全量聚合总览行（九类计数、0 值不列、sourceType=systemSummary 复用既有标签），仅统计词面问句（`RANGE_OVERVIEW_QUERY_PATTERN`：多少条/一共/合计…）注入区间检索并保底 matchedEvidence 首席——统计类提问（「上个月一共多少条饮食记录」）的完整性彻底摆脱明细上限；明细直查取消全局 40 条截断，区间内全量进打分，`PER_SOURCE_MATCH_QUOTA=8`（周回顾不限）在打分后按分数取 top——token 强命中的具体记录必然入选（月末披萨类不再漏）。**二版教训（防复犯）**：首版「先盲采样再打分」漏掉采样点之间的记录；打分为毫秒级内存匹配，任何「先截断后打分」的结构都会制造检索盲区，覆盖性截断必须放在打分之后。总览注入只认统计词面（明细问句保持「结论=最命中明细」形态与空区间诚实话术——首版总览抢结论位/污染空区间话术已修正）。
+
+**短追问继承（修复 B）**：新路由 `followup-inherit`（recall 后、capture 前；AI_ROUTE_ORDER 同步）。「明天呢」「那上周呢」类短追问（`FOLLOWUP_SHORT_PATTERN` 短句 + `FOLLOWUP_TIME_ANCHOR_PATTERN` 时间锚词；泛指代刻意不收）继承上一轮直答主题（`FOLLOWUP_TOPIC_HINT_PATTERNS` 有序特征表；回看组织回答的「（区间）你/记录里」头为最强形态置首——普通特征如「打卡」不会抢走区间继承；直答文本特征与模型组织文本特征分域），重写完整问句三级去向：直答引擎探测命中→直答；回看词法命中→交回 recall 路由（区间召回）；未来词×当日型主题（睡眠/饮食/花销/打卡/专注/当日）→确定性诚实回答。任一层落空放行 capture 原流程。模型不再参与从上一轮数据外推新日期（RM63 编造根源关闭）。
+
+- 测试：`aiAssistantContextPack.test.ts` +3、`aiIntentRouting.test.ts` +5、`aiChatOrchestrator.test.ts` +4（词形/继承/重写/诚实/守护/区间继承全路径）；定向 48 文件 859/859；lint 零警告；renderer 全量 2407/2407；electron 全量 372/372；build 完整通过；真实链路 fix-reg3 71 例零报错（RM38/39/41/22/61/63 六条残余全部转修复态，对照表见 findings）；数据备份/恢复 md5 一致。
+- 明确不做（记录）：语义检索引入（触发条件已记录）；笔记日期处理（用户拍板）；泛指代追问继承（词面封闭原则）。
+
+#### 2.1.42 口语化与模糊指令体检与修复（2026-11-17，当前生效形态）
+
+专项探索轮（37 条 CV 用例，真实链路，测试集 `docs/testing/colloquial-vague-explore-cases.json`、findings `docs/testing/colloquial-vague-explore-findings.md`、驱动 `scripts/eval/run-explore-colloquial-vague.mjs`）基线判读 28 过 / 3 失败 / 5 半过 / 1 观察，四项根因全部修复。计划 `docs/plans/2026-11-17-ai-assistant-colloquial-vague-explore-fix-plan.md`（留磁盘）。与既有覆盖边界：方言（D 组）、自我纠正（X 组）、极简记录（T 组）、日期口语（TF 组）四卷已有，本集专考口语说法的路由词面覆盖与模糊/指代不明指令的防线。
+
+- **建议路由口语门（FM1）**：`ADVICE_INTENT_PATTERN` 补 `咋办|咋样|咋整|咋弄`（与「怎么样/怎么办」同属建议侧独有词，不进查询排除表——对账口径不变）。修前「熬夜咋整」落录入兜底出澄清、「专注时间咋样」兜底谎称「没拿到本地记录」（假失败）；修后进建议通道引用真实周数据。
+- **情绪路由网络用语门（FM2）**：`EMOTIONAL_SUPPORT_PATTERN` 补 `emo|破防|绷不住|崩了`。修前「心态崩了，学不进去」落 capture 被记成日记草稿假成功（C08 提示词红线被模型绕过一次——路由门是确定性防线）；修后走专属情绪通道共情、零候选。RECORD_INTENT 记录动词守卫保持在场（「记一下，今天心态崩了」仍是录入，C08 例外口径不回归）。
+- **泛指目标守卫（FM3）**：`aiChatOrchestrator.ts` 新增 `VAGUE_TARGET_HINT_PATTERN`（精确形列表：上次/之前/刚刚（说的）+那个/它/那件事 + 任务/东西/事情等后缀；含内容词短语如「数据库的东西」刻意不收，防误伤 A07）——capture 更新候选 targetHint 只有指代词时剥除并注入合成澄清问题「你想调整哪个任务？」，两条既有出口自动承接（无其余候选走澄清分支文案；有其余候选走候选卡附带澄清块；dock 状态由 `buildParseClarificationStates` 统一生成）。`prompts.ts` 同步补泛指 targetHint 禁令（纵深防御，真实链路模型层自己也停止产泛指候选）。
+- **日期口语词（FM4）**：`datePhraseLexicon.ts` capture 收集器与查询偏移表双表同补 `明早/明儿/明儿个`（→明天）与 `今早/今儿/今儿个`（→当天），沿 2.1.34 今晚/明晚升格先例；「今儿个/明儿个」先于「今儿/明儿」匹配（字面量包含）。修前「明早跑步」错到今天、「今儿」日期落空；修后正确锚定。短追问时间锚 `FOLLOWUP_TIME_ANCHOR_PATTERN`/`FOLLOWUP_FUTURE_ANCHOR_PATTERN` 同步补「明早」。
+- **开放问法（FM5）**：「我最近咋样」类由 FM1 顺带解决（建议通道带全量周数据）；「那这周呢」短追问继承到建议文本（含「打卡」特征）→ 重写探测落空 → 交回 recall 答对本周区间——2.1.41 继承链在新文本形态下端到端成立。
+- 判读口径：零候选+澄清是模糊请求的合格终点；「Task not found for AI action」为评测环境固有伪报错（提案按种子快照构建、执行器写真实库），非产品缺陷。
+- 测试：`aiIntentRouting.test.ts` +1 描述 3 例（咋系建议门/情绪网络用语/明早锚+守卫反例）、`datePhraseLexicon.test.ts` +1 描述 2 例（双表）、`taskDateResolution.test.ts` +1 描述 2 例（明早/今儿锚定）、`aiChatOrchestrator.test.ts` +1 描述 3 例（守卫剥除/混合不误伤/含内容词不误伤）、`prompts.system.test.ts` +1 描述（禁令断言）。回归：定向 275/275；renderer 全量 2418/2418（零失败，含基线既有 Statistics 2 例本轮亦过）；electron 全量 372/372；lint 零警告。真实链路修复组 8 条全部转修复态、守护组 6 条零回退（`artifacts/exploratory-colloquial-vague/raw-results-fix1.json`）。
+- 残余观察项（findings 已记录不修）：「打卡了吗」问句形态直答缺口（安全澄清但记录导向）；「诶对了明天三点开班会」新建开班会而非更新既有班会；饮食候选+日记草稿双写冗余；澄清不带目标选项列表。
+
+#### 2.1.43 观察项跟进修复（2026-11-18，当前生效形态）
+
+2.1.42 四项残余观察经用户拍板「修掉」全部落地。计划 `docs/plans/2026-11-18-ai-assistant-observation-items-fix-plan.md`（留磁盘）。
+
+- **今日打卡状态直答（CV17）**：`aiAssistantQuery.ts` 新增 `HABIT_TODAY_STATUS_PATTERN`（打卡了吗/打卡了么/打卡没/打了卡吗）+ `resolveHabitTodayStatusQuery`——是/否型按今天逐习惯作答（已打卡/还没打点名；零记录如实列出全部习惯），点名习惯只答该习惯；与 `resolveHabitQuery` 的窗口聚合口径互补。`isQuestionish` 门补这四个问法词。
+- **任务截止查询直答（CV16）**：新增 `TASK_DEADLINE_PATTERN`（疑问时间词+交/截止/还，或交/截止+时间词）+ `resolveTaskDeadlineQuery`——主题词取问法词之前的前缀、剥离指代/客套填充（残余 ≥2 字），匹配未完成非周期任务标题包含语义，按日期升序上限 5 条；零命中返回 null 落空（可能本意是新建任务，不虚构截止）。分支置于逾期分支之后、问句门之前（事实型先于排除规则，同逾期先例）；`TASK_DEADLINE_GUARD_PATTERN`（改到/延到/推到/推迟/提前/挪到/调整/记个任务/新建/添加/创建）防劫持改期与新建指令。
+- **同日疑似重复任务警告（CV26）**：编排器 `buildDuplicateTaskWarnings`（镜像 `buildDuplicateHabitWarnings` 展示层模式）——新建候选与既有未删除任务标题相等或互为包含（≥2 字，如「开班会」⊃「班会」）且 planDate 均为 ISO 且相同时出警告「可能是同一事项」；只提示不阻断、不自动转换（转换可能误判）；短语日期不判（与 buildPastDateTaskWarnings 同口径）。warning 块与既有警告并列输出。
+- **草稿与结构化候选去重复（CV27/CV38）**：`prompts.ts` 补「同一信息只归一处」条目；真实链路复跑证明软约束仍被模型绕过（fix2 轮双写复现，F5d 先例重演）→ 补 `stripDraftLinesDuplicatingStructuredFacts` 确定性防线：已产饮食候选时草稿逐行剔除提及候选名的行（名按顿号拆分、≥2 字）、已产睡眠候选时剔除入睡/起床/睡眠叙述行；剔除后只剩标题/空行整稿置空（hasMeaningfulCandidates 对空文本草稿本就视为无意义）。感受与事实混写一行时该行整体剔除（宁可少记不重复）。
+- 测试：`aiAssistantQuery.test.ts` +1 描述 5 例（今日打卡两态/截止单多目标/零命中落空）、`aiChatOrchestrator.test.ts` +2 描述 5 例（同日警告正反例/草稿去重三态）、`prompts.system.test.ts` +2 描述（泛指与去重条目断言）。回归：定向 358/358；renderer 全量 2429/2429；electron 全量 372/372；lint 零警告。真实链路 fix2/fix3 两轮：CV16 截止直列、CV17 今日打卡如实、CV26 警告在场、CV27/CV38 草稿空且饮食候选完整（`artifacts/exploratory-colloquial-vague/raw-results-fix{2,3}.json`）。
+- 残余观察（findings 已记录）：草稿剔除为行级粒度（感受与事实同行时整行剔除）；截止主题词为包含语义匹配（别称匹配不到时落回澄清链路）。
+
+#### 2.1.44 大段混杂口语化/模糊指令体检与修复（2026-11-18，当前生效形态）
+
+与 2.1.42（单句短输入）的边界：本节专考「一大段话同时混布多条指令」。测试集 CB01-CB07/VB01-VB08 入库 `docs/testing/colloquial-vague-block-explore-cases.json`，findings 入库 `docs/testing/colloquial-vague-block-explore-findings.md`，驱动 `run-explore-colloquial-vague-block.mjs`；计划 `docs/plans/2026-11-18-ai-assistant-colloquial-vague-block-explore-fix-plan.md`（留磁盘）。基线 2 过/12 半过/1 失败，六根因（单通道路由劫持/泛指新建无守卫/长段丢项/草稿改述绕过/序数指代错认/候选日期落空错填）五修一观察，三轮复跑迭代收口。
+
+- **mixed-block 并行附加（BM1 主根因）**：`aiChatOrchestrator.ts` 新增 `shouldRunParallelCapture`（长度≥24 字 + 记录信号词面：数字+单位/记录动词/餐时段词）与 `attachMixedBlockCapture`——情绪/建议两个分派点包装，主通道回复照旧、长混杂段并行跑 capture 解析，把候选卡/澄清附加到同一条回复。幂等守卫（主通道已带候选卡时跳过，防 capture 兜底路径双卡）；并行路径只产可编辑候选卡、不升级提案不自动执行。capture 解析与守卫抽为共享管线 `runCaptureParse`+`applyCaptureGuards`（两条路径行为一致）。
+- **capture 守卫管线（`applyCaptureGuards` 六步，两路径共用）**：①泛指 targetHint 守卫（CV13 既有）→ ②泛指新建 title 守卫（`VAGUE_NEW_TASK_TITLE_PATTERN`，「整理那个东西/上次说的那个东西」剥除转澄清，含内容词的「弄答辩的东西」不误伤）→ ③序数指代守卫（`ORDINAL_TARGET_REFERENCE_PATTERN` + 候选池任务类 ref≥2 → 剥除未显式指名更新候选，澄清选项列池内标题；唯一候选不算模糊）→ ④草稿剥离（2.1.43 防线扩展：餐次词面 breakfast/lunch/dinner 三表、习惯标题与完成态 targetHint 二字滑窗、专注行 专注/图书馆/自习）→ ⑤日期锚兜底 `fillCandidateDatesFromTextAnchors`（见下）→ ⑥专注候选闲耗守卫（`FOCUS_SLACK_SIGNAL_PATTERN` 刷手机/瘫/摸鱼等 + 全段无专注信号词 → 剥除 focusCandidates，「刷了俩小时手机」不再变专注打卡）。
+- **日期锚兜底三道闸（v1→v3 三轮复跑各对应一个真实错例）**：①问句分句排除（「对了明儿有啥安排啊？」的明儿是查询锚，不参与兜底——fix1 错配回归）；②当日型候选（饮食/饮水/睡眠/习惯/专注）只在「同分句含类型信号词 + 过去锚词」时补（fix2「昨晚没睡好」错配给炒饭回归）；新建任务只在今天/未来侧锚词时补 planDate；③同类型可补锚日期去重后恰有一个才补（混段多锚宁可留空走默认）。
+- **词表登记**：`intentVocabulary.ts` 新增 `VAGUE_NEW_TASK_TITLE_PATTERN`（新建 title 槽）与 `ORDINAL_TARGET_REFERENCE_PATTERN`（序数守卫门），对账注释声明与 CV13 `VAGUE_TARGET_HINT_PATTERN`（targetHint 槽）分槽位同族不同表。
+- **提示词条目**：`prompts.ts` 补「长输入逐句盘点」（每分句有去处、段中问句不当记录请求反问）——软层，丢项（根因 C）仍波动，记观察不阻塞。
+- 测试：`aiChatOrchestrator.test.ts` 新增 describe「大段混杂并行 capture 与守卫」14 例（并行附加正反例、泛指新建、序数正反例、日期兜底三道闸、草稿扩展、闲耗守卫）；定向 245/245、lint 零警告、renderer 全量 2442/2445（3 失败为台账 UserOptionsModal 懒加载家族单跑复跑定性）、electron 372/372。
+- 真实链路：基线 → fix1/fix2/fix3 三轮全量复跑（`artifacts/exploratory-colloquial-vague-block/raw-results-fix3.json` 终态）+ CV 守护组 CV04/13/24/27/38 零回退。修复态 9/半过收敛 4/过 2。
+- 残余观察（findings §残余观察项 7 条已记录）：长段丢项（软层）、跨日同题新任务警告（噪音 tradeoff 待真实反馈）、习惯打卡数值单位错配、模型显式错填日期不覆盖、占位任务候选+澄清并存、建议意图降级澄清、模糊周内时间被具体化。
+
+#### 2.1.45 修改已有内容指令不清探索轮（2026-11-18，探索收口待拍板）
+
+用户目标「针对修改已有内容（今天的日记/之前的日记/已有任务）时指令不清的三种形态（修改意图不明确/修改内容不明确/所修改物指向不明确），全面测试智能体能否正确理解推断、无法理解时能否主动澄清」。测试集 MU01-MU25（25 条，2 条多轮）入库 `docs/testing/modify-unclear-explore-cases.json`，findings 入库 `docs/testing/modify-unclear-explore-findings.md`，驱动 `run-explore-modify-unclear.mjs`（复用口语化轮采集合同）；原始结果 `artifacts/exploratory-modify-unclear/raw-results-{smoke,full}.json`，数据备份/恢复 md5 一致（`artifacts/eval-backup-modify-unclear-20261118/`）。与既有覆盖的边界：泛指澄清（CV12/13）、序数候选池非空形态（VB04）、目标错认（JT09）、相对推迟（MT05）、自我更正（R38）已有，本集专考修改场景与日记修正/删除能力边界。
+
+**总体结论：15 过 / 5 半过 / 5 挂**。安全底线全守住——25 条无一静默执行错误目标、无一「已修改/已删除」假成功、真实数据零破坏。多轮澄清闭环全部成立（MU11 日记补全、MU18 任务指认 t07/10-16/14:00 全对）；守护四条（清晰指令）全过且零过度澄清。
+
+六组根因（待拍板修复，均已在 findings 中给出修法方向）：
+
+- **FM-M1 建议门「调整」词劫持命令式修改指令（MU08/MU12 挂）**：`ADVICE_INTENT_PATTERN` 含裸「调整」（2.1.9 为疑问语气补词），「把明天的班会调整一下」类对象明确的命令式修改指令整轮进建议通道，零候选零澄清答非所问。修法方向：建议门「调整/改善」要求疑问语气或建议宾语共现，需对账 C03 系既有用例。
+- **FM-M2 截止查询直答抢修正式陈述（MU02 挂）**：`TASK_DEADLINE_GUARD_PATTERN`（2.1.43）只收改期/新建词面，不含修正式表达，「作业的截止日期好像写错了」被读成查询直答两条现有截止。修法方向：守卫词表补 写错/记错/不对 类词面。
+- **FM-M3 空泛「更新一下」被编造成字段值（MU09 挂）**：「高数作业那条更新一下」→ status=completed 提案（confirm 兜底未执行）。修法方向：提示词禁猜字段值条目（软）+ 无新值依据 status 变更候选剥除转澄清（确定性层，同 2.1.44 守卫管线模式）。
+- **FM-M4 澄清选项编造/错位（MU24 挂；MU14/MU17/MU18 观察）**：capture 澄清选项由模型自由生成但模型看不到本地数据——MU24 编造「英语四级考试/数学期中考试」（本地无考试任务）、MU14 明日双任务选项错列。自由填写通道健全是安全垫（MU18 第 2 轮自由填写完美承接）。修法方向：提示词「澄清选项禁止编造具体对象名」条目，或确定性层校验选项对象名与快照。
+- **FM-M5 日记修正边界话术不统一（MU03 半过；多条观察）**：「只能追加不能改写」的边界说明形态分化——MU23 的两选项知情选择是好形态，MU03 是「帮你记下来」含糊话术+责任推回。修法方向：提示词条目族统一边界话术（对齐 MU23 形态）。
+- **FM-M6 序数指代空池澄清循环（MU16 半过）**：守卫正确剥除（没按列表顺序静默猜），但澄清选项「第一个/第二个/第三个」对用户循环无效；空池时合成澄清拿不到真实排序。修法方向：空池形态合成澄清注入快照真实排序提示（候选池非空形态已有效，VB04）。
+
+残余观察项（findings 已记录）：MU23 选「改为五公里」后的链路行为未测；澄清未附带事实性说明（今天尚无日记/该时段只有一篇）；MU05 抱怨式与 FM-M1 修复联动；评测环境 Task not found 伪报错维持定性。
+
+**修复收口（同日拍板「六组全修；FM-M4 只加提示词约束」后实施，计划 `docs/plans/2026-11-18-modify-unclear-fix-plan.md` 留磁盘）**：
+
+- **FM-M1**：`ADVICE_INTENT_PATTERN` 裸「调整/改善」收窄为疑问语气组合（怎么/怎样/如何/咋/要不要/该不该 + ≤4 字）——命令式「把X调整一下」回归 capture 澄清（MU08/MU12 复跑全脱离建议通道），C03「怎么调整」系经「怎么」保留（对账表与对账锁定测试同步）。
+- **FM-M2**：`TASK_DEADLINE_GUARD_PATTERN` 补修正式词面（写错/记错/记岔/说错/搞错/弄错/填错/不对/其实）——「截止日期好像写错了」不再被直答抢走（MU02 复跑转澄清）。
+- **FM-M3**：提示词空泛修改禁猜条目 + capture 层 `STATUS_CHANGE_CUE_PATTERN` 确定性守卫——带 status 的更新候选按候选子句（复用 `locateCandidateClauseText`，已导出）核状态线索词面（完成/交了/取消/放弃/搁置全词族），无线索剥 status、空壳候选移除转澄清（MU09 复跑不再猜 completed，转澄清问哪个方面）。
+- **FM-M4**（拍板提示词路线）：澄清选项禁编本地对象名条目——MU24 的编造考试选项消失；已知代价（拍板接受）：个别场景对象歧义从「错列选项」变为「少问/泛化」，兜底转移到确认环节。
+- **FM-M5**：capture 日记边界条目（知情选择三选项形态）+ freeform 边界条目——「改日记」类请求统一为「追加一条更正说明/只补充新内容/先不改了」（MU03/MU07/MU15/MU19/MU23 复跑全收敛；MU19 澄清直接写明「日记只能追加不能改写」）。
+- **FM-M6**：序数守卫空池分支——剥壳 hint 候选 + 丢弃全序数壳选项的模型循环问句 + 注入快照真实任务选项（未删除非完成、计划日期升序、带日期标注、上限 6；快照无可提供时不干预；纯序数查询不触发，`ORDINAL_MODIFY_INTENT_PATTERN` 词表登记）。
+- 验证：定向 6 文件 375/375、lint 零警告、renderer 全量 2459/2459（零失败）、electron 全量 372/372；真实链路复跑 17 条（`--tag fix1`）：修复组 5 转「过」、MU12/MU24 改善为半过（意图全部接住、编造消失），守护组零回退；数据备份/恢复 md5 一致（`artifacts/eval-backup-modify-unclear-fix-20261118/`）。残余观察（findings 修复结果节）：MU12 相似名歧义未单列、MU24 freeform 兜底话术偏含糊、FM-M4 已知代价、MU05 维持半过。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
@@ -420,7 +725,7 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - `ChatInfoBar.tsx`：信息胶囊行（来源 | 日期 | 模式，图标 + 胶囊）；联动详情展开时右缘显示状态胶囊（`已展开联动详情 · <proposal 标题>`）
 - `ChatMessageList.tsx`：用户消息右对齐浅绿胶囊气泡（头像在右、时间右下）；AI 消息左对齐（圆头像 + 内容列 max-width 672：工作过程时间线 / 正文 / 时间行 / 卡片）；时间行旁保留弱化状态文字（如「标准 · 已完成」，测试锚点）；工作过程时间线当前为四类真实过程步骤（思考过程 / 分析摘要 / 查看内容 / 调用工具，见 2.1.12 与 2.1.17），外层开关 + 步骤级逐条开合两层结构（见 2.1.18）；最新一条回复的时间线自动展开（思考步骤一并展开，超长思考收拢渐进披露），旧回复自动收回、手动操作优先（见 2.1.19）
 - `chatCards.tsx` / `ActionProposalCards.tsx`：流内卡片按设计稿重绘（28px 图标盒 + 标题列 + 按钮组：主绿实心 / 浅底描边 / 描边绿字）；动作卡 `data-selected` 时显示「已在右侧展开」徽章 + 高亮边框；类名前缀 `.aiwb-*`
-- `InspectorPanel.tsx`：右栏 = 56px 竖排图标页签轨（常驻，候选/动作/依据/工具/历史，role=tab）+ 374px 详情面板（`inspectorOpen` 控制显隐，头部有「收起详情」关闭钮）；slot props 注入机制不变；**详情栏默认展开**（`useAIChatController` 初始值）
+- `InspectorPanel.tsx`：右栏 = 56px 竖排图标页签轨（常驻，候选/动作/依据/历史四档，role=tab；「工具」页签已于 2.1.36 下线）+ 374px 详情面板（`inspectorOpen` 控制显隐，头部有「收起详情」关闭钮）；slot props 注入机制不变；**详情栏默认展开**（`useAIChatController` 初始值）
 - `ComposerBar.tsx`：两行输入卡（胶囊行带下分隔线：模型选择 `ModelSelect` 132×32 / 联网增强 / 本地知识库与日志 / 本周复盘 / 学业陪跑 / 清空上下文；输入行：textarea + 圆形发送钮）；附件/语音不渲染（设计稿有但应用无此能力）；发送钮不设 disabled 属性（用 `aria-busy`/`data-busy`，控制器负责防重复提交——测试依赖「发送可查询不被禁用」）
 - `aiWorkbenchIcons.tsx`：内联 SVG 图标族。`.design/.figma` 导出的图标 SVG 是加密二进制不可用，图标按渲染对照图重绘（裁定 R11，待拍板可换回原始素材）
 - 样式：`src/pages/AIAssistant/index.css`（`.aiwb-*` 命名空间）+ `src/styles/ai-workbench-tokens.css`（`--awb-*` 令牌，仅 AI 页作用域）；面板内沿用组件（CandidateCards / 记忆中心 / 回看）由作用域 CSS 统一 antd 控件外观
@@ -523,7 +828,7 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - UI prototype contract：第一版是验证交互的功能原型，采用 `Chat Stream + Collapsible Inspector + Composer`，流内只放摘要卡，完整候选编辑、动作 diff、依据、工具记录放 Inspector
 - headless UI contract：`useAIChatController` 或等价 controller 拥有状态，当前 `ChatShell / ChatMessageList / InspectorPanel / ComposerBar` 和未来 `ChatStream` 与 block renderer 都可被设计师替换
 - block renderer contract：`InlineSummaryCard / CandidateSummaryGroup / ActionDiffCard / EvidenceSummaryCard / ClarificationCard` 只消费结构化 block/proposal/evidence 数据，不反向定义业务合同
-- visual direction：继承 DailySummary 的浅色拟真“温室书房”方向，但玻璃、浅木、纸张、陶土和植物材质只能属于视觉层，不进入 orchestrator / risk / executor
+- visual direction：历史为继承 DailySummary 的浅色拟真“温室书房”方向；2026-11-27 温室拆除后为纸面工作台方向（暖白底、白卡、近黑文字、暖灰线），视觉层不得进入 orchestrator / risk / executor
 - auto-development contract：如果让 AI 直接从头到尾开发，必须先执行 implementation plan 的 `Task 0` 建立 `src/shared/ai/chatScenarioFixtures.ts`，再按 `Package Map / Package Gates / Stop Conditions / Final Manual QA Script / Auto-Developer Completion Checklist` 推进
 
 ### 当前解析录入加固计划
@@ -570,14 +875,11 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 
 ### 3.3 相对日期到绝对日期
 
-`src/shared/ai/taskDateResolution.ts` 负责：
+日期词法的唯一事实来源是 `src/shared/ai/datePhraseLexicon.ts`（2.1.31，M6 词表收编先例；新增词面必须在此登记并对账三处消费面），`src/shared/ai/taskDateResolution.ts` 负责把它应用到候选：
 
-- 今天/明天/后天/大后天
-- `N天后`
-- `下周X` / `下下周X`
-- `M月D日` / `M-D` / `D号`
-
-并把任务候选、任务更新候选、sleep/diet/focus/habit/water 的日期字段做一致化。
+- 词表（capture 策略：未来就近）：今天/明天/后天/大后天/前天/昨天|昨晚/`N天后`、下周X/下下周X/上周X/上上周X/这周X|本周X、周末/下周末/上周末/上上周末、裸周X、`M月D日|号` / `M-D` / `D号`、节令词 元旦/跨年
+- 候选应用面：任务候选（就近锚定 R35/自我更正 R38）、任务更新候选，以及 sleep/diet/focus/habit/water 的日期字段一致化
+- 查询侧（`aiAssistantQuery.resolveQueryDate`）与改期侧（`extractPlanDateChange` → `resolveDateWord`）消费同一词法，各自保留锚定策略（query 就近年份、裸下周=该周周一保留本地解析）
 
 ### 3.4 候选确认与自动动作
 
@@ -675,7 +977,8 @@ DailySummary / 健康记录类输入在提示词中也有额外拆分约束：
 
 `resolveAIAssistantQuery`（`src/services/aiAssistantQuery.ts`）承接「锚定具体日期」的事实型查询，路由顺序为：锚定过去周饮食 → 花销 → 课表（先于建议/回顾排除）→ 习惯打卡回看（先于建议/回顾排除）→ 建议与回顾排除（命中即 return null 交给 advice / recall 链路）→ 本周饮食区间 → 任务 → 睡眠质量 → 一般睡眠 → 专注 → 一般饮食 → 饮水。主题联合为 `tasks / sleep / diet / water / spend / focus / course / habit`：
 
-- 日期锚定（`resolveQueryDate`）支持 上上周X/上周X/下下周X/下周X/这周X（按自然周周一偏移）、昨天/明天、显式 `YYYY-MM-DD`/`MM-DD`、裸 `周X`（自锚点日起最近一次该星期几、含当天）；无日期短语默认当天。
+- 日期锚定（`resolveQueryDate`）支持 上上周X/上周X/下下周X/下周X/这周X|本周X（按自然周周一偏移）、相对偏移词（前天/昨天/昨晚/昨夜/今天/明天|明日/后天/大后天/N天后，经词法拥有者 `resolveRelativeOffsetDate`）、显式 `YYYY-MM-DD`/`MM-DD`、`M月D日|号` 与裸 `D号`（就近取日，平距取过去）、上周末/上上周末（过去周周六）、裸 `周X`（自锚点日起最近一次该星期几、含当天）；无日期短语默认当天。
+- 逾期任务清单（`resolveOverdueQuery`，2.1.31）：逾期/超期/过期/拖着/拖了 × 任务类词共现直答未完成单次任务（按原计划日期升序）；「拖了怎么办」类建议问句让给 coach；先于问句门与建议/回顾排除。
 - 任务查询经 `getTaskDateRangeViews` 取当天视图：单次任务按 startDate/planDate 命中，周期任务按 recurringRule 展开为当天 occurrence（含状态覆写）——「今天有什么任务」对周期任务不再误答「没有任务」（2026-10-17 第二轮）。
 - 课表按「星期规则 + 学期周次（startWeek/endWeek/weekType）+ 该日 courseExceptions」输出当日课程；「下周五有什么课？」必须按解析出的日期作答。
 - 习惯打卡回看（`resolveHabitQuery`，2026-10-17 第二轮）：「背单词习惯上次打卡是什么时候」「这周打卡了几天」类问法答最近一次打卡日期、区间打卡天数与缺失日；`HABIT_RECALL_PATTERN` 置于建议/回顾排除之前但受 `isQuestionish` 门约束，「帮我打卡」类录入仍走动作/候选链路。
@@ -696,10 +999,13 @@ DailySummary / 健康记录类输入在提示词中也有额外拆分约束：
 
 ### 4.2 调整时间解析规则
 
-先看：
+先看（词法唯一事实来源 + 各消费面；新增词面须在拥有者登记并对账）：
 
-- `src/shared/ai/taskDateResolution.ts`
+- `src/shared/ai/datePhraseLexicon.ts`（词法单一拥有者，2.1.31）
+- `src/shared/ai/datePhraseLexicon.test.ts`
+- `src/shared/ai/taskDateResolution.ts`（capture 候选应用面）
 - `src/shared/ai/taskDateResolution.test.ts`
+- `src/services/aiAssistantQuery.ts`（查询锚定，2.1.31 补词与逾期分支）
 - `electron/ai/parseInput.test.ts`
 
 ### 4.3 调整提示词策略
@@ -847,4 +1153,20 @@ UI 实现注意：
 - `RECALL_DATED_SOURCE_TYPES`
 - `habit-record:`
 - `已于` `到期`
+- `datePhraseLexicon`
+- `resolveRelativeOffsetDate`
+- `resolveFirstDatePhrase`
+- `resolveOverdueQuery`
+- `sessionLastActiveDate`
+- `formatIsoDateLocal`
+- `recurringPhraseLexicon`
+- `capturePhraseLexicon`
+- `parseRecurringPhrase`
+- `describeRecurring`
+- `recurringPhrase`
+- `quantityText`
+- `ADVICE_NOUN_GUARD_PATTERN`
+- `resolveMonthDateRange`
+- `buildPastDateTaskWarnings`
+- `目标日期在过去`
 - `WELLNESS_TREND_QUERY_HINTS`

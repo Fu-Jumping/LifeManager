@@ -60,6 +60,8 @@ import {
   softDeleteWeeklyReview as defaultSoftDeleteWeeklyReview,
 } from '../commands/weeklyReviews';
 import { getAIActionDefinition } from '../shared/ai/actionRegistry';
+import { normalizeDateRange } from '../shared/ai/dateRangePhraseLexicon';
+import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
 import { taskRepository } from '../repositories/taskRepository';
 import { journalRepository } from '../repositories/journalRepository';
 import { weeklyReviewRepository } from '../repositories/weeklyReviewRepository';
@@ -531,6 +533,14 @@ const createExecution = (
   undoPayload,
 });
 
+// M7（2026-10-28 高危速修）→ 阶段 2（统一工具合同）：撤销能力信号由工具合同
+// 声明派生（undo.available）。此前风险裁决调用点三处硬编码 undoAvailable:true，
+// 使「自动执行仅限可撤销」防线恒真形同虚设；当前全部非 blocked 工具的执行分支
+// （含经 executeTaskPatch 的任务分支）都在构造执行记录时携带 undoPayload，
+// 合同声明与实现一一对应，新增执行分支时须同步合同 undo 声明。
+export const isAIActionToolUndoable = (toolName: string): boolean =>
+  getAIActionDefinition(toolName)?.undo.available === true;
+
 const assertExecutableProposal = (proposal: AIActionProposal): void => {
   if (proposal.executionMode === 'blocked' || proposal.riskLevel === 'blocked') {
     throw new Error('Blocked AI action cannot be executed');
@@ -538,6 +548,16 @@ const assertExecutableProposal = (proposal: AIActionProposal): void => {
 
   if (!getAIActionDefinition(proposal.toolName)) {
     throw new Error(`Unsupported AI action tool: ${proposal.toolName}`);
+  }
+
+  // M7 确认时复验：手动确认路径此前不复跑参数校验与风险裁决，旧提案跨天或规则
+  // 演进后仍按构建时刻的裁决执行。执行前按当前规则复验，blocked 拒绝执行；
+  // confirm 语义已由调用方满足（用户确认 / 自动链路在途裁决），不再二次拦截。
+  const recheck = decideAIActionExecutionMode(proposal, {
+    undoAvailable: isAIActionToolUndoable(proposal.toolName),
+  });
+  if (recheck.executionMode === 'blocked') {
+    throw new Error(`执行前复验未通过：${recheck.reason}`);
   }
 };
 
@@ -670,1098 +690,1260 @@ export const createAIActionExecutor = (
     };
   };
 
+  const executeTaskMarkStatus = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const taskId = readRequiredString(args, 'taskId');
+  const status = readRequiredString(args, 'status') as Task['status'];
+  return executeTaskPatch(input, taskId, { status }, `已更新任务状态为 ${status}`);
+  };
+
+  const executeTaskUpdateFields = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const taskId = readRequiredString(args, 'taskId');
+  const changes = asRecord(args.changes);
+  const patch = extractTaskPatch(changes);
+  const recurringFields = extractTaskRecurringFields(changes);
+  return executeTaskPatch(input, taskId, patch, '已更新任务字段', recurringFields);
+  };
+
+  const executeTaskCreate = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  // 2026-11-11 R2：有限区间任务（dateMode:'range' + 起止日期）还原成候选区间对象，
+  // 由 confirmTaskCandidate 落 dateMode/startDate/endDate；非区间任务为 undefined。
+  const dateRange = args.dateMode === 'range'
+    ? normalizeDateRange({ startDate: args.startDate, endDate: args.endDate }) ?? undefined
+    : undefined;
+  const candidate: AIAssistantTaskCandidate = {
+    title: readRequiredString(args, 'title'),
+    description: readOptionalString(args, 'description'),
+    planDate: readOptionalString(args, 'planDate'),
+    // 注册表 schema 已统一为 estimatedTime（与 executor 白名单一致），
+    // 候选合同字段名保持 estimatedMinutes 不变，在此处映射。
+    estimatedMinutes: readOptionalNumber(args, 'estimatedTime'),
+    startTime: readOptionalString(args, 'startTime'),
+    endTime: readOptionalString(args, 'endTime'),
+    quadrant: readOptionalString(args, 'quadrant') as Task['quadrant'] | undefined,
+    scene: readOptionalString(args, 'scene') as Task['scene'] | undefined,
+    // H5 审计化：候选卡确认走本执行分支，isDailyPlan 须随合成提案透传
+    //（此前硬编码 false，会丢失每日计划任务的归属）；color/status 同样透传，
+    // 命令侧对缺省值有回退。
+    color: readOptionalString(args, 'color'),
+    status: readOptionalString(args, 'status') as Task['status'] | undefined,
+    isDailyPlan: args.isDailyPlan === true,
+    // 2026-11-10 G3 立项①：周期候选（dateMode/recurringRule 为合同字段；
+    // recurringPhrase 为审计原短语，仅透传展示）。合同名 recurringRule → 候选字段 recurring。
+    ...(args.dateMode === 'recurring' && readOptionalString(args, 'recurringPhrase')
+      ? { recurringPhrase: readOptionalString(args, 'recurringPhrase') }
+      : {}),
+    ...((() => {
+      const rule = args.recurringRule;
+      if (!rule || typeof rule !== 'object') {
+        return {};
+      }
+      const typed = rule as { frequency?: string; interval?: number; byDay?: number[] };
+      if (typed.frequency !== 'daily' && typed.frequency !== 'weekly' && typed.frequency !== 'monthly') {
+        return {};
+      }
+      if (typeof typed.interval !== 'number' || typed.interval < 1) {
+        return {};
+      }
+      return {
+        recurring: {
+          frequency: typed.frequency,
+          interval: typed.interval,
+          ...(Array.isArray(typed.byDay) && typed.byDay.length > 0 ? { byDay: typed.byDay } : {}),
+        } as NonNullable<AIAssistantTaskCandidate['recurring']>,
+      };
+    })()),
+    // 2026-11-11 R2：区间任务随候选透传（dateMode/startDate/endDate 由命令层写入）。
+    ...(dateRange ? { dateRange } : {}),
+  };
+  const result = await aiAssistantCommands.confirmTaskCandidate(
+    candidate,
+    {
+      defaultPlanDate: input.activeDate,
+      nowIso,
+    },
+  );
+
+  // 周期任务字段（能力#6）：候选合同没有这两个字段，创建后经 saveTask 补写。
+  const recurringFields = readOptionalRecurringFields(args);
+  if (hasRecurringFields(recurringFields)) {
+    await taskCommands.saveTask({
+      ...mergeRecurringFields(result.task, recurringFields),
+      updatedAt: nowIso,
+    }, nowIso);
+  }
+
+  const execution = createExecution(input, createId, `已创建任务「${result.task.title}」`, {
+    kind: 'create-rollback',
+    domain: 'task',
+    recordId: result.task.id,
+  });
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeTaskSoftDelete = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const taskId = readRequiredString(args, 'taskId');
+  const previousTask = await taskRepo.findById(taskId);
+  if (!previousTask) {
+    throw new Error(`Task not found for AI action: ${taskId}`);
+  }
+  if (previousTask.deletedAt) {
+    throw new Error(`Task is already in the recycle bin: ${taskId}`);
+  }
+
+  await taskCommands.softDeleteTask(taskId, input.nowIso);
+  const execution = createExecution(
+    input,
+    createId,
+    `已将任务「${previousTask.title}」移入回收站`,
+    {
+      kind: 'snapshot-restore',
+      domain: 'task',
+      record: { ...previousTask } as unknown as Record<string, unknown>,
+    },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeSleepUpsert = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const date = readOptionalString(args, 'date') ?? input.activeDate;
+  const previousRecord = (await wellnessRepo.readSleepRecords())
+    .find((record) => record.date === date && !record.deletedAt) ?? null;
+  // 睡眠细节字段（能力#5）走候选命令既有的宽容归一化，不在这里二次校验。
+  const rawTags = args.tags;
+  const rawNaps = args.naps;
+  const result = await aiAssistantCommands.confirmSleepCandidate({
+    date,
+    bedtime: readRequiredString(args, 'bedtime'),
+    wakeTime: readRequiredString(args, 'wakeTime'),
+    quality: readOptionalNumber(args, 'quality') as AIAssistantSleepCandidate['quality'],
+    note: readOptionalString(args, 'note'),
+    ...(Array.isArray(rawTags)
+      ? { tags: rawTags.filter((tag): tag is string => typeof tag === 'string') }
+      : {}),
+    ...(readOptionalNumber(args, 'sleepLatencyMinutes') !== undefined
+      ? { sleepLatencyMinutes: readOptionalNumber(args, 'sleepLatencyMinutes') }
+      : {}),
+    ...(readOptionalNumber(args, 'nightAwakenings') !== undefined
+      ? { nightAwakenings: readOptionalNumber(args, 'nightAwakenings') }
+      : {}),
+    ...(readOptionalNumber(args, 'wakeEnergy') !== undefined
+      ? { wakeEnergy: readOptionalNumber(args, 'wakeEnergy') as AIAssistantSleepCandidate['wakeEnergy'] }
+      : {}),
+    ...(Array.isArray(rawNaps)
+      ? {
+          naps: rawNaps.flatMap((nap) => {
+            if (!nap || typeof nap !== 'object') {
+              return [];
+            }
+            const record = nap as Record<string, unknown>;
+            const startTime = typeof record.startTime === 'string' ? record.startTime : undefined;
+            const endTime = typeof record.endTime === 'string' ? record.endTime : undefined;
+            if (!startTime || !endTime) {
+              return [];
+            }
+            return [{
+              startTime,
+              endTime,
+              ...(typeof record.duration === 'number' ? { duration: record.duration } : {}),
+              ...(typeof record.note === 'string' ? { note: record.note } : {}),
+            }];
+          }),
+        }
+      : {}),
+  }, { defaultDate: input.activeDate, nowIso });
+
+  const execution = createExecution(
+    input,
+    createId,
+    previousRecord
+      ? `已更新 ${date} 的睡眠记录`
+      : `已记录 ${date} 的睡眠`,
+    previousRecord
+      ? {
+          kind: 'snapshot-restore',
+          domain: 'sleep',
+          record: previousRecord as unknown as Record<string, unknown>,
+        }
+      : {
+          kind: 'create-rollback',
+          domain: 'sleep',
+          recordId: result.record.id,
+        },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeSleepSoftDelete = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const records = await wellnessRepo.readSleepRecords();
+  const recordId = readOptionalString(args, 'recordId');
+  const date = readOptionalString(args, 'date') ?? input.activeDate;
+  const target = recordId
+    ? records.find((record) => record.id === recordId && !record.deletedAt)
+    : records.find((record) => record.date === date && !record.deletedAt);
+  if (!target) {
+    throw new Error(`Sleep record not found for AI action: ${recordId ?? date}`);
+  }
+
+  await wellnessCommands.softDeleteSleepRecord(target.id, nowIso);
+  const execution = createExecution(
+    input,
+    createId,
+    `已删除 ${target.date} 的睡眠记录`,
+    {
+      kind: 'snapshot-restore',
+      domain: 'sleep',
+      record: target as unknown as Record<string, unknown>,
+    },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeDietCreate = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const rawTags = args.tags;
+  const rawIcons = args.icons;
+  const feeling = readOptionalString(args, 'feeling');
+  // 候选合同的 tags 是 FoodSource 枚举数组（确认命令会再做宽容归一化）。
+  const FOOD_SOURCE_VALUES: readonly string[] = [
+    'canteen',
+    'takeout',
+    'homemade',
+    'restaurant',
+    'fruit',
+    'snack',
+    'drink',
+    'other',
+    'healthy',
+  ];
+  const candidate: AIAssistantDietCandidate = {
+    date: readOptionalString(args, 'date'),
+    time: readOptionalString(args, 'time'),
+    mealType: readOptionalString(args, 'mealType') as AIAssistantDietCandidate['mealType'],
+    name: readRequiredString(args, 'name'),
+    cost: readOptionalNumber(args, 'cost'),
+    ...(Array.isArray(rawTags)
+      ? {
+          tags: rawTags.filter(
+            (tag) => typeof tag === 'string' && FOOD_SOURCE_VALUES.includes(tag),
+          ) as AIAssistantDietCandidate['tags'],
+        }
+      : {}),
+    ...(feeling
+      ? { feeling: feeling as AIAssistantDietCandidate['feeling'] }
+      : {}),
+    ...(Array.isArray(rawIcons)
+      ? { icons: rawIcons.filter((icon): icon is string => typeof icon === 'string') }
+      : {}),
+  };
+  const result = await aiAssistantCommands.confirmDietCandidate(
+    candidate,
+    { defaultDate: input.activeDate, nowIso },
+  );
+
+  const execution = createExecution(
+    input,
+    createId,
+    `已记录饮食「${result.record.name}」`,
+    {
+      kind: 'create-rollback',
+      domain: 'diet',
+      recordId: result.record.id,
+    },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeDietSoftDelete = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const recordId = readRequiredString(args, 'recordId');
+  const records = await wellnessRepo.readDietRecords();
+  const target = records.find((record) => record.id === recordId && !record.deletedAt);
+  if (!target) {
+    throw new Error(`Diet record not found for AI action: ${recordId}`);
+  }
+
+  await wellnessCommands.softDeleteDietRecord(target.id, nowIso);
+  const execution = createExecution(
+    input,
+    createId,
+    `已删除饮食记录「${target.name}」`,
+    {
+      kind: 'snapshot-restore',
+      domain: 'diet',
+      record: target as unknown as Record<string, unknown>,
+    },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeWaterSetAmount = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const amount = readOptionalNumber(args, 'amount');
+  if (amount === undefined || amount <= 0) {
+    throw new Error('AI water action requires a positive amount');
+  }
+  const date = readOptionalString(args, 'date') ?? input.activeDate;
+  const result = await wellnessCommands.addWaterIntake(
+    {
+      date,
+      amount,
+      time: readOptionalString(args, 'time'),
+    },
+    { nowIso },
+  );
+
+  const execution = createExecution(
+    input,
+    createId,
+    `已记录 ${date} 饮水 ${amount}ml`,
+    {
+      kind: 'create-rollback',
+      domain: 'water',
+      recordId: result.intake.intakeId,
+      context: { date },
+    },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeWaterSoftDeleteIntake = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const date = readOptionalString(args, 'date') ?? input.activeDate;
+  const intakeId = readOptionalString(args, 'intakeId');
+  const dayRecord = (await wellnessRepo.readWaterRecords())
+    .find((record) => record.date === date);
+  const activeIntakes = (dayRecord?.intakes ?? []).filter((intake) => !intake.deletedAt);
+  const target = intakeId
+    ? activeIntakes.find((intake) => intake.intakeId === intakeId)
+    : activeIntakes.length === 1
+      ? activeIntakes[0]
+      : undefined;
+  if (!target) {
+    throw new Error(`Water intake not found for AI action: ${date}`);
+  }
+
+  const intakeSnapshot: WaterIntake = { ...target };
+  await wellnessCommands.softDeleteWaterIntake(
+    { date, intakeId: target.intakeId },
+    { nowIso },
+  );
+  const execution = createExecution(
+    input,
+    createId,
+    `已删除 ${date} 的饮水记录（${target.amount}ml）`,
+    {
+      kind: 'snapshot-restore',
+      domain: 'water',
+      record: {
+        date,
+        intake: intakeSnapshot,
+      } as unknown as Record<string, unknown>,
+    },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeHabitCheckIn = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const habitId = readRequiredString(args, 'habitId');
+  const date = readOptionalString(args, 'date') ?? input.activeDate;
+  const value = readOptionalNumber(args, 'value') ?? 1;
+  const previousRecord = (await habitRepo.readHabitRecords())
+    .find((record) => record.habitId === habitId && record.date === date && !record.deletedAt)
+    ?? null;
+  const result = await aiAssistantCommands.confirmHabitRecordCandidate({
+    habitTargetHint: habitId,
+    selectedHabitId: habitId,
+    date,
+    value,
+    note: readOptionalString(args, 'note'),
+  }, { defaultDate: input.activeDate, nowIso });
+
+  const execution = createExecution(
+    input,
+    createId,
+    previousRecord
+      ? `已更新习惯打卡（${date}，${value}）`
+      : `已完成习惯打卡（${date}，${value}）`,
+    previousRecord
+      ? {
+          kind: 'snapshot-restore',
+          domain: 'habitRecord',
+          record: previousRecord as unknown as Record<string, unknown>,
+        }
+      : {
+          kind: 'create-rollback',
+          domain: 'habitRecord',
+          recordId: result.record.id,
+        },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeHabitCreate = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const goal = readOptionalNumber(args, 'goal');
+  const candidate = buildHabitCandidateFromToolArgs(args, {
+    title: readRequiredString(args, 'title'),
+    goal: goal !== undefined && goal > 0 ? goal : 1,
+    unit: readOptionalString(args, 'unit') ?? '次',
+  });
+  const result = await aiAssistantCommands.confirmHabitCandidate(
+    candidate,
+    { defaultDate: input.activeDate, nowIso },
+  );
+
+  const execution = createExecution(
+    input,
+    createId,
+    `已创建习惯「${result.habitResult.habit.title}」`,
+    {
+      kind: 'create-rollback',
+      domain: 'habit',
+      recordId: result.habitResult.habit.id,
+    },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeHabitArchive = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const habitId = readRequiredString(args, 'habitId');
+  const habits = await habitRepo.readHabits();
+  const target = habits.find((habit) => habit.id === habitId && !habit.deletedAt);
+  if (!target) {
+    throw new Error(`Habit not found for AI action: ${habitId}`);
+  }
+
+  const habitSnapshot: Habit = { ...target };
+  await habitCommands.archiveHabit(habitId, nowIso);
+  const execution = createExecution(
+    input,
+    createId,
+    `已归档习惯「${target.title}」`,
+    {
+      kind: 'snapshot-restore',
+      domain: 'habit',
+      record: habitSnapshot as unknown as Record<string, unknown>,
+    },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeFocusLogCreate = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const date = readOptionalString(args, 'date') ?? input.activeDate;
+  const startTime = readRequiredString(args, 'startTime');
+  const endTime = readRequiredString(args, 'endTime');
+  const beforeLogIds = new Set((await focusRepo.readAll()).map((log) => log.id));
+  const result = await aiAssistantCommands.confirmFocusCandidate({
+    date,
+    startTime,
+    endTime,
+    duration: readOptionalNumber(args, 'duration'),
+    tag: readOptionalString(args, 'tag') || '专注补记',
+    // 能力#4：关联字段映射到既有确认命令的 selectedTaskId/selectedHabitId 入参
+    // （与候选路径 aiAssistant.ts confirmFocusCandidate 的形态一致）。
+    ...(readOptionalString(args, 'taskId')
+      ? { selectedTaskId: readOptionalString(args, 'taskId') }
+      : {}),
+    ...(readOptionalString(args, 'habitId')
+      ? { selectedHabitId: readOptionalString(args, 'habitId') }
+      : {}),
+  }, { defaultDate: input.activeDate, nowIso });
+
+  const createdLog = result.focusLogs.find((log) => !beforeLogIds.has(log.id));
+  if (!createdLog) {
+    throw new Error('Focus session was not created for AI action');
+  }
+
+  const execution = createExecution(
+    input,
+    createId,
+    `已补记 ${date} ${startTime}-${endTime} 的专注`,
+    {
+      kind: 'create-rollback',
+      domain: 'focusLog',
+      recordId: createdLog.id,
+    },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeFocusLogDelete = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const date = readOptionalString(args, 'date') ?? input.activeDate;
+  const recordId = readOptionalString(args, 'recordId');
+  const logs = await focusRepo.readAll();
+  const activeLogs = logs.filter((log) => log.date === date && !log.deletedAt);
+  const target = recordId
+    ? activeLogs.find((log) => log.id === recordId)
+    : activeLogs.length === 1
+      ? activeLogs[0]
+      : undefined;
+  if (!target) {
+    throw new Error(`Focus log not found for AI action: ${recordId ?? date}`);
+  }
+
+  const relatedLogs = target.sessionId
+    ? logs.filter((log) => log.sessionId === target.sessionId && !log.deletedAt)
+    : [target];
+  const logSnapshots = relatedLogs.map((log) => ({ ...log }));
+  await focusCommands.deleteFocusSession(target.id);
+  const execution = createExecution(
+    input,
+    createId,
+    `已删除 ${date} ${target.startTime}-${target.endTime} 的专注记录`,
+    {
+      kind: 'snapshot-restore',
+      domain: 'focusLog',
+      record: {
+        logs: logSnapshots,
+      } as unknown as Record<string, unknown>,
+    },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeJournalReplaceDay = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const date = readOptionalString(args, 'date') ?? input.activeDate;
+  const content = readRequiredString(args, 'content');
+  const journals = await journalRepo.readAll();
+  const previousJournal = journals[date];
+
+  await journalCommands.upsertJournalEntry({
+    date,
+    lifeLog: content,
+    showInLibrary: previousJournal?.showInLibrary,
+  });
+
+  const execution = createExecution(
+    input,
+    createId,
+    `已覆写 ${date} 的今日总结`,
+    {
+      kind: 'snapshot-restore',
+      domain: 'journal',
+      record: {
+        date,
+        lifeLog: previousJournal?.lifeLog ?? '',
+        showInLibrary: previousJournal?.showInLibrary,
+      } as unknown as Record<string, unknown>,
+    },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeWeeklyReviewReplace = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const content = readRequiredString(args, 'content');
+  const nextWeekPlan = readOptionalString(args, 'nextWeekPlan');
+  const reviews = await weeklyReviewRepo.readAll();
+  const previousReview = getActiveWeeklyReview(reviews, input.weekRange);
+  const result = await weeklyReviewCommands.saveWeeklyReview({
+    startDate: input.weekRange.start,
+    endDate: input.weekRange.end,
+    content,
+    nextWeekPlan: nextWeekPlan ?? previousReview?.nextWeekPlan,
+    statsSnapshot: previousReview?.statsSnapshot,
+  }, nowIso);
+
+  const execution = createExecution(
+    input,
+    createId,
+    previousReview
+      ? `已覆写 ${input.weekRange.start} 的周回顾`
+      : `已创建 ${input.weekRange.start} 的周回顾`,
+    previousReview
+      ? {
+          kind: 'snapshot-restore',
+          domain: 'weeklyReview',
+          record: previousReview as unknown as Record<string, unknown>,
+        }
+      : {
+          kind: 'create-rollback',
+          domain: 'weeklyReview',
+          recordId: result.review.id,
+        },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeWeeklyReviewSoftDelete = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const recordId = readOptionalString(args, 'recordId');
+  const reviews = await weeklyReviewRepo.readAll();
+  const target = recordId
+    ? reviews.find((review) => review.id === recordId && !review.deletedAt)
+    : getActiveWeeklyReview(reviews, input.weekRange);
+  if (!target) {
+    throw new Error(`Weekly review not found for AI action: ${recordId ?? input.weekRange.start}`);
+  }
+
+  await weeklyReviewCommands.softDeleteWeeklyReview(target.id, nowIso);
+  const execution = createExecution(
+    input,
+    createId,
+    `已删除 ${target.startDate} 的周回顾`,
+    {
+      kind: 'snapshot-restore',
+      domain: 'weeklyReview',
+      record: target as unknown as Record<string, unknown>,
+    },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeJournalAppendDailySummary = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const date = readOptionalString(args, 'date') ?? input.activeDate;
+  const appendText = readRequiredString(args, 'appendText');
+  const journals = await journalRepo.readAll();
+  const previousJournal = journals[date];
+
+  await aiAssistantCommands.appendDailySummaryDraft({
+    date,
+    appendText,
+    showInLibrary: typeof args.showInLibrary === 'boolean'
+      ? args.showInLibrary
+      : undefined,
+  });
+
+  const execution = createExecution(input, createId, '已追加到今日总结', {
+    kind: 'journal.appendDailySummary',
+    date,
+    previousLifeLog: previousJournal?.lifeLog ?? '',
+    previousShowInLibrary: previousJournal?.showInLibrary,
+    appendText,
+  });
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeWeeklyReviewAppend = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const appendText = readRequiredString(args, 'appendText');
+  const nextWeekPlanAppend = readOptionalString(args, 'nextWeekPlanAppend');
+  const reviews = await weeklyReviewRepo.readAll();
+  const previousReview = getActiveWeeklyReview(reviews, input.weekRange);
+  const result = await aiAssistantCommands.confirmWeeklyReviewDraft({
+    startDate: input.weekRange.start,
+    endDate: input.weekRange.end,
+    draft: {
+      contentAppend: appendText,
+      ...(nextWeekPlanAppend ? { nextWeekPlanAppend } : {}),
+    },
+  }, input.nowIso);
+
+  const execution = createExecution(input, createId, '已追加到周回顾', {
+    kind: 'weeklyReview.append',
+    startDate: input.weekRange.start,
+    endDate: input.weekRange.end,
+    previousReview,
+    createdReviewId: result.review.id,
+  });
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeCourseUpsert = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const courses = await calendarRepo.readCourses();
+  const courseId = readOptionalString(args, 'courseId');
+  const name = readRequiredString(args, 'name');
+  const existing = courseId
+    ? courses.find((course) => course.id === courseId && !course.deletedAt)
+    : courses.find(
+        (course) => !course.deletedAt && course.name.trim() === name.trim(),
+      );
+
+  // H4（2026-10-28 高危速修）：schedule 缺省时保留既有课表——此前缺省一律按空
+  // 数组整体替换，模型漏给课表会静默清空原上课时间；只有显式提供 schedule
+  // （含空数组）才是整组替换，且该形状已被风险层识别为覆写、升确认后才到这里。
+  const currentSemester = await calendarCommands.getCurrentSemester();
+  const schedule: CourseSchedule[] = Array.isArray(args.schedule)
+    ? args.schedule.map((slot) => {
+      const record = slot as Record<string, unknown>;
+      const startWeek = typeof record.startWeek === 'number' && record.startWeek > 0
+        ? record.startWeek
+        : 1;
+      // 单双周与周区间对齐 CourseSchedule 数据模型（能力#2）；
+      // 缺省保持既有默认 all/1/totalWeeks，endWeek 低于 startWeek 时回退学期总周数。
+      const endWeek = typeof record.endWeek === 'number' && record.endWeek >= startWeek
+        ? record.endWeek
+        : currentSemester?.totalWeeks ?? 16;
+      const rawWeekType = typeof record.weekType === 'string' ? record.weekType : 'all';
+      const weekType = rawWeekType === 'odd' || rawWeekType === 'even'
+        ? rawWeekType
+        : 'all';
+      return {
+        id: createRecordId(),
+        dayOfWeek: typeof record.dayOfWeek === 'number' ? record.dayOfWeek : 1,
+        startTime: typeof record.startTime === 'string' ? record.startTime : '08:00',
+        endTime: typeof record.endTime === 'string' ? record.endTime : '09:40',
+        location: readOptionalString(record, 'location'),
+        weekType,
+        startWeek,
+        endWeek,
+      };
+    })
+    : existing?.schedule ?? [];
+
+  const result = await calendarCommands.saveCourse({
+    id: existing?.id ?? createRecordId(),
+    name,
+    teacher: readOptionalString(args, 'teacher'),
+    color: readOptionalString(args, 'color') ?? existing?.color ?? '#10B981',
+    defaultLocation: readOptionalString(args, 'location'),
+    schedule,
+    semesterId: existing?.semesterId ?? currentSemester?.id ?? 'default',
+    createdAt: existing?.createdAt ?? nowIso,
+    updatedAt: nowIso,
+    deletedAt: existing?.deletedAt ?? null,
+  }, nowIso);
+
+  const execution = createExecution(
+    input,
+    createId,
+    existing
+      ? `已更新课程「${result.course.name}」`
+      : `已创建课程「${result.course.name}」`,
+    existing
+      ? {
+          kind: 'snapshot-restore',
+          domain: 'course',
+          record: existing as unknown as Record<string, unknown>,
+        }
+      : {
+          kind: 'create-rollback',
+          domain: 'course',
+          recordId: result.course.id,
+        },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeCourseSoftDelete = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const courseId = readRequiredString(args, 'courseId');
+  const courses = await calendarRepo.readCourses();
+  const target = courses.find((course) => course.id === courseId && !course.deletedAt);
+  if (!target) {
+    throw new Error(`Course not found for AI action: ${courseId}`);
+  }
+
+  await calendarCommands.softDeleteCourse(target.id, nowIso);
+  const execution = createExecution(
+    input,
+    createId,
+    `已删除课程「${target.name}」`,
+    {
+      kind: 'snapshot-restore',
+      domain: 'course',
+      record: target as unknown as Record<string, unknown>,
+    },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeSemesterUpsert = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const semesters = await calendarRepo.readSemesters();
+  const semesterId = readOptionalString(args, 'semesterId');
+  const name = readRequiredString(args, 'name');
+  const existing = semesterId
+    ? semesters.find((semester) => semester.id === semesterId && !semester.deletedAt)
+    : semesters.find(
+        (semester) => !semester.deletedAt && semester.name.trim() === name.trim(),
+      );
+  const previousCurrent = existing
+    ? undefined
+    : semesters.find((semester) => semester.isCurrent && !semester.deletedAt);
+
+  const result = await calendarCommands.saveSemesterConfig({
+    id: existing?.id,
+    name,
+    startDate: readRequiredString(args, 'startDate'),
+    totalWeeks: readOptionalNumber(args, 'totalWeeks') ?? 16,
+    isCurrent: args.isCurrent === undefined ? true : args.isCurrent === true,
+    ...(existing ? { deletedAt: existing.deletedAt ?? null } : {}),
+  }, nowIso);
+
+  const execution = createExecution(
+    input,
+    createId,
+    existing
+      ? `已更新学期「${result.semester.name}」`
+      : `已创建学期「${result.semester.name}」`,
+    existing
+      ? {
+          kind: 'snapshot-restore',
+          domain: 'semester',
+          record: existing as unknown as Record<string, unknown>,
+        }
+      : {
+          kind: 'create-rollback',
+          domain: 'semester',
+          recordId: result.semester.id,
+          context: previousCurrent
+            ? { previousCurrent: previousCurrent as unknown as Record<string, unknown> }
+            : undefined,
+        },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeCountdownUpsert = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const countdowns = await countdownRepo.readAll();
+  const countdownId = readOptionalString(args, 'countdownId');
+  const title = readRequiredString(args, 'title');
+  const existing = countdownId
+    ? countdowns.find((countdown) => countdown.id === countdownId)
+    : countdowns.find(
+        (countdown) => countdown.title.trim() === title.trim(),
+      );
+
+  const result = await countdownCommands.saveCountdown({
+    ...(existing ? { id: existing.id } : {}),
+    title,
+    targetDate: readRequiredString(args, 'targetDate'),
+    category: readOptionalString(args, 'category') ?? existing?.category ?? 'custom',
+    color: readOptionalString(args, 'color') ?? existing?.color,
+    createdAt: existing?.createdAt ?? nowIso,
+  }, nowIso);
+
+  const execution = createExecution(
+    input,
+    createId,
+    existing
+      ? `已更新倒计时「${result.countdown.title}」`
+      : `已创建倒计时「${result.countdown.title}」`,
+    existing
+      ? {
+          kind: 'snapshot-restore',
+          domain: 'countdown',
+          record: existing as unknown as Record<string, unknown>,
+        }
+      : {
+          kind: 'create-rollback',
+          domain: 'countdown',
+          recordId: result.countdown.id,
+        },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeCountdownSoftDelete = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const countdownId = readRequiredString(args, 'countdownId');
+  const target = (await countdownRepo.readAll())
+    .find((countdown) => countdown.id === countdownId);
+  if (!target) {
+    throw new Error(`Countdown not found for AI action: ${countdownId}`);
+  }
+
+  await countdownCommands.deleteCountdown(target.id);
+  const execution = createExecution(
+    input,
+    createId,
+    `已删除倒计时「${target.title}」`,
+    {
+      kind: 'snapshot-restore',
+      domain: 'countdown',
+      record: target as unknown as Record<string, unknown>,
+    },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeCourseSetException = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const courseId = readRequiredString(args, 'courseId');
+  const exceptionDate = readRequiredString(args, 'date');
+  const rawAction = readRequiredString(args, 'action');
+  const exceptionType = rawAction === 'cancel'
+    ? 'cancel'
+    : rawAction === 'note'
+      ? 'note'
+      : 'modify';
+  const newStartTime = readOptionalString(args, 'newStartTime');
+  const newEndTime = readOptionalString(args, 'newEndTime');
+  const newLocation = readOptionalString(args, 'newLocation');
+  const note = readOptionalString(args, 'note');
+
+  const result = await aiAssistantCommands.confirmCourseException({
+    courseId,
+    date: exceptionDate,
+    type: exceptionType,
+    ...(newStartTime ? { newStartTime } : {}),
+    ...(newEndTime ? { newEndTime } : {}),
+    ...(newLocation ? { newLocation } : {}),
+    ...(note ? { note } : {}),
+  }, input.nowIso);
+
+  const actionLabel = exceptionType === 'cancel'
+    ? '停课'
+    : exceptionType === 'modify'
+      ? '调课'
+      : '备注';
+  const execution = createExecution(
+    input,
+    createId,
+    `已为课程「${result.courseName}」记录 ${exceptionDate} 的${actionLabel}例外`,
+    {
+      kind: 'create-rollback',
+      domain: 'courseException',
+      recordId: result.courseException.id,
+    },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  const executeProgressLog = async (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ): Promise<ExecuteAIActionProposalResult> => {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const taskId = readRequiredString(args, 'taskId');
+  const value = readOptionalNumber(args, 'value');
+  if (value === undefined) {
+    throw new Error('AI progress action requires a numeric value');
+  }
+  const previousTask = await taskRepo.findById(taskId);
+  if (!previousTask) {
+    throw new Error(`Task not found for AI action: ${taskId}`);
+  }
+
+  const result = await progressCommands.applyTaskProgress({
+    taskId,
+    date: readOptionalString(args, 'date') ?? input.activeDate,
+    mode: readOptionalString(args, 'mode') === 'absolute' ? 'absolute' : 'delta',
+    value,
+    source: 'manual',
+    deltaNote: readOptionalString(args, 'note'),
+    absoluteNote: readOptionalString(args, 'note'),
+  }, nowIso);
+
+  if (!result.changed || !result.record) {
+    throw new Error('Progress action did not change any record');
+  }
+
+  const execution = createExecution(
+    input,
+    createId,
+    `已记录「${previousTask.title}」的进度（${value}）`,
+    {
+      kind: 'snapshot-restore',
+      domain: 'progress',
+      record: {
+        recordId: result.record.id,
+        task: previousTask,
+      } as unknown as Record<string, unknown>,
+    },
+  );
+
+  return {
+    proposal: {
+      ...input.proposal,
+      status: 'executed',
+    },
+    execution,
+  };
+  };
+
+  // 阶段 2（统一工具合同）：执行映射表——每工具一个执行函数，分派不再走 if 级联；
+  // 新增执行分支时在此注册并同步合同 undo/overwriteShape 声明。
+  const TOOL_EXECUTORS: Readonly<Record<string, (
+    input: ExecuteAIActionProposalInput,
+    args: Record<string, unknown>,
+  ) => Promise<ExecuteAIActionProposalResult>>> = {
+    'task.markStatus': executeTaskMarkStatus,
+    'task.updateFields': executeTaskUpdateFields,
+    'task.create': executeTaskCreate,
+    'task.softDelete': executeTaskSoftDelete,
+    'sleep.upsert': executeSleepUpsert,
+    'sleep.softDelete': executeSleepSoftDelete,
+    'diet.create': executeDietCreate,
+    'diet.softDelete': executeDietSoftDelete,
+    'water.setAmount': executeWaterSetAmount,
+    'water.softDeleteIntake': executeWaterSoftDeleteIntake,
+    'habit.checkIn': executeHabitCheckIn,
+    'habit.create': executeHabitCreate,
+    'habit.archive': executeHabitArchive,
+    'focusLog.create': executeFocusLogCreate,
+    'focusLog.delete': executeFocusLogDelete,
+    'journal.replaceDay': executeJournalReplaceDay,
+    'weeklyReview.replace': executeWeeklyReviewReplace,
+    'weeklyReview.softDelete': executeWeeklyReviewSoftDelete,
+    'journal.appendDailySummary': executeJournalAppendDailySummary,
+    'weeklyReview.append': executeWeeklyReviewAppend,
+    'course.upsert': executeCourseUpsert,
+    'course.softDelete': executeCourseSoftDelete,
+    'semester.upsert': executeSemesterUpsert,
+    'countdown.upsert': executeCountdownUpsert,
+    'countdown.softDelete': executeCountdownSoftDelete,
+    'course.setException': executeCourseSetException,
+    'progress.log': executeProgressLog,
+  };
+
   const executeAIActionProposal = async (
     input: ExecuteAIActionProposalInput,
   ): Promise<ExecuteAIActionProposalResult> => {
     assertExecutableProposal(input.proposal);
 
+    const toolExecutor = TOOL_EXECUTORS[input.proposal.toolName];
+    if (!toolExecutor) {
+      throw new Error(`Unsupported AI action tool: ${input.proposal.toolName}`);
+    }
+
     const args = asRecord(input.proposal.arguments);
-
-    if (input.proposal.toolName === 'task.markStatus') {
-      const taskId = readRequiredString(args, 'taskId');
-      const status = readRequiredString(args, 'status') as Task['status'];
-      return executeTaskPatch(input, taskId, { status }, `已更新任务状态为 ${status}`);
-    }
-
-    if (input.proposal.toolName === 'task.updateFields') {
-      const taskId = readRequiredString(args, 'taskId');
-      const changes = asRecord(args.changes);
-      const patch = extractTaskPatch(changes);
-      const recurringFields = extractTaskRecurringFields(changes);
-      return executeTaskPatch(input, taskId, patch, '已更新任务字段', recurringFields);
-    }
-
-    if (input.proposal.toolName === 'task.create') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const candidate: AIAssistantTaskCandidate = {
-        title: readRequiredString(args, 'title'),
-        description: readOptionalString(args, 'description'),
-        planDate: readOptionalString(args, 'planDate'),
-        // 注册表 schema 已统一为 estimatedTime（与 executor 白名单一致），
-        // 候选合同字段名保持 estimatedMinutes 不变，在此处映射。
-        estimatedMinutes: readOptionalNumber(args, 'estimatedTime'),
-        startTime: readOptionalString(args, 'startTime'),
-        endTime: readOptionalString(args, 'endTime'),
-        quadrant: readOptionalString(args, 'quadrant') as Task['quadrant'] | undefined,
-        scene: readOptionalString(args, 'scene') as Task['scene'] | undefined,
-        isDailyPlan: false,
-      };
-      const result = await aiAssistantCommands.confirmTaskCandidate(
-        candidate,
-        {
-          defaultPlanDate: input.activeDate,
-          nowIso,
-        },
-      );
-
-      // 周期任务字段（能力#6）：候选合同没有这两个字段，创建后经 saveTask 补写。
-      const recurringFields = readOptionalRecurringFields(args);
-      if (hasRecurringFields(recurringFields)) {
-        await taskCommands.saveTask({
-          ...mergeRecurringFields(result.task, recurringFields),
-          updatedAt: nowIso,
-        }, nowIso);
-      }
-
-      const execution = createExecution(input, createId, `已创建任务「${result.task.title}」`, {
-        kind: 'create-rollback',
-        domain: 'task',
-        recordId: result.task.id,
-      });
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'task.softDelete') {
-      const taskId = readRequiredString(args, 'taskId');
-      const previousTask = await taskRepo.findById(taskId);
-      if (!previousTask) {
-        throw new Error(`Task not found for AI action: ${taskId}`);
-      }
-      if (previousTask.deletedAt) {
-        throw new Error(`Task is already in the recycle bin: ${taskId}`);
-      }
-
-      await taskCommands.softDeleteTask(taskId, input.nowIso);
-      const execution = createExecution(
-        input,
-        createId,
-        `已将任务「${previousTask.title}」移入回收站`,
-        {
-          kind: 'snapshot-restore',
-          domain: 'task',
-          record: { ...previousTask } as unknown as Record<string, unknown>,
-        },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'sleep.upsert') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const date = readOptionalString(args, 'date') ?? input.activeDate;
-      const previousRecord = (await wellnessRepo.readSleepRecords())
-        .find((record) => record.date === date && !record.deletedAt) ?? null;
-      // 睡眠细节字段（能力#5）走候选命令既有的宽容归一化，不在这里二次校验。
-      const rawTags = args.tags;
-      const rawNaps = args.naps;
-      const result = await aiAssistantCommands.confirmSleepCandidate({
-        date,
-        bedtime: readRequiredString(args, 'bedtime'),
-        wakeTime: readRequiredString(args, 'wakeTime'),
-        quality: readOptionalNumber(args, 'quality') as AIAssistantSleepCandidate['quality'],
-        note: readOptionalString(args, 'note'),
-        ...(Array.isArray(rawTags)
-          ? { tags: rawTags.filter((tag): tag is string => typeof tag === 'string') }
-          : {}),
-        ...(readOptionalNumber(args, 'sleepLatencyMinutes') !== undefined
-          ? { sleepLatencyMinutes: readOptionalNumber(args, 'sleepLatencyMinutes') }
-          : {}),
-        ...(readOptionalNumber(args, 'nightAwakenings') !== undefined
-          ? { nightAwakenings: readOptionalNumber(args, 'nightAwakenings') }
-          : {}),
-        ...(readOptionalNumber(args, 'wakeEnergy') !== undefined
-          ? { wakeEnergy: readOptionalNumber(args, 'wakeEnergy') as AIAssistantSleepCandidate['wakeEnergy'] }
-          : {}),
-        ...(Array.isArray(rawNaps)
-          ? {
-              naps: rawNaps.flatMap((nap) => {
-                if (!nap || typeof nap !== 'object') {
-                  return [];
-                }
-                const record = nap as Record<string, unknown>;
-                const startTime = typeof record.startTime === 'string' ? record.startTime : undefined;
-                const endTime = typeof record.endTime === 'string' ? record.endTime : undefined;
-                if (!startTime || !endTime) {
-                  return [];
-                }
-                return [{
-                  startTime,
-                  endTime,
-                  ...(typeof record.duration === 'number' ? { duration: record.duration } : {}),
-                  ...(typeof record.note === 'string' ? { note: record.note } : {}),
-                }];
-              }),
-            }
-          : {}),
-      }, { defaultDate: input.activeDate, nowIso });
-
-      const execution = createExecution(
-        input,
-        createId,
-        previousRecord
-          ? `已更新 ${date} 的睡眠记录`
-          : `已记录 ${date} 的睡眠`,
-        previousRecord
-          ? {
-              kind: 'snapshot-restore',
-              domain: 'sleep',
-              record: previousRecord as unknown as Record<string, unknown>,
-            }
-          : {
-              kind: 'create-rollback',
-              domain: 'sleep',
-              recordId: result.record.id,
-            },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'sleep.softDelete') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const records = await wellnessRepo.readSleepRecords();
-      const recordId = readOptionalString(args, 'recordId');
-      const date = readOptionalString(args, 'date') ?? input.activeDate;
-      const target = recordId
-        ? records.find((record) => record.id === recordId && !record.deletedAt)
-        : records.find((record) => record.date === date && !record.deletedAt);
-      if (!target) {
-        throw new Error(`Sleep record not found for AI action: ${recordId ?? date}`);
-      }
-
-      await wellnessCommands.softDeleteSleepRecord(target.id, nowIso);
-      const execution = createExecution(
-        input,
-        createId,
-        `已删除 ${target.date} 的睡眠记录`,
-        {
-          kind: 'snapshot-restore',
-          domain: 'sleep',
-          record: target as unknown as Record<string, unknown>,
-        },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'diet.create') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const rawTags = args.tags;
-      const rawIcons = args.icons;
-      const feeling = readOptionalString(args, 'feeling');
-      // 候选合同的 tags 是 FoodSource 枚举数组（确认命令会再做宽容归一化）。
-      const FOOD_SOURCE_VALUES: readonly string[] = [
-        'canteen',
-        'takeout',
-        'homemade',
-        'restaurant',
-        'fruit',
-        'snack',
-        'drink',
-        'other',
-        'healthy',
-      ];
-      const candidate: AIAssistantDietCandidate = {
-        date: readOptionalString(args, 'date'),
-        time: readOptionalString(args, 'time'),
-        mealType: readOptionalString(args, 'mealType') as AIAssistantDietCandidate['mealType'],
-        name: readRequiredString(args, 'name'),
-        cost: readOptionalNumber(args, 'cost'),
-        ...(Array.isArray(rawTags)
-          ? {
-              tags: rawTags.filter(
-                (tag) => typeof tag === 'string' && FOOD_SOURCE_VALUES.includes(tag),
-              ) as AIAssistantDietCandidate['tags'],
-            }
-          : {}),
-        ...(feeling
-          ? { feeling: feeling as AIAssistantDietCandidate['feeling'] }
-          : {}),
-        ...(Array.isArray(rawIcons)
-          ? { icons: rawIcons.filter((icon): icon is string => typeof icon === 'string') }
-          : {}),
-      };
-      const result = await aiAssistantCommands.confirmDietCandidate(
-        candidate,
-        { defaultDate: input.activeDate, nowIso },
-      );
-
-      const execution = createExecution(
-        input,
-        createId,
-        `已记录饮食「${result.record.name}」`,
-        {
-          kind: 'create-rollback',
-          domain: 'diet',
-          recordId: result.record.id,
-        },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'diet.softDelete') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const recordId = readRequiredString(args, 'recordId');
-      const records = await wellnessRepo.readDietRecords();
-      const target = records.find((record) => record.id === recordId && !record.deletedAt);
-      if (!target) {
-        throw new Error(`Diet record not found for AI action: ${recordId}`);
-      }
-
-      await wellnessCommands.softDeleteDietRecord(target.id, nowIso);
-      const execution = createExecution(
-        input,
-        createId,
-        `已删除饮食记录「${target.name}」`,
-        {
-          kind: 'snapshot-restore',
-          domain: 'diet',
-          record: target as unknown as Record<string, unknown>,
-        },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'water.setAmount') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const amount = readOptionalNumber(args, 'amount');
-      if (amount === undefined || amount <= 0) {
-        throw new Error('AI water action requires a positive amount');
-      }
-      const date = readOptionalString(args, 'date') ?? input.activeDate;
-      const result = await wellnessCommands.addWaterIntake(
-        {
-          date,
-          amount,
-          time: readOptionalString(args, 'time'),
-        },
-        { nowIso },
-      );
-
-      const execution = createExecution(
-        input,
-        createId,
-        `已记录 ${date} 饮水 ${amount}ml`,
-        {
-          kind: 'create-rollback',
-          domain: 'water',
-          recordId: result.intake.intakeId,
-          context: { date },
-        },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'water.softDeleteIntake') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const date = readOptionalString(args, 'date') ?? input.activeDate;
-      const intakeId = readOptionalString(args, 'intakeId');
-      const dayRecord = (await wellnessRepo.readWaterRecords())
-        .find((record) => record.date === date);
-      const activeIntakes = (dayRecord?.intakes ?? []).filter((intake) => !intake.deletedAt);
-      const target = intakeId
-        ? activeIntakes.find((intake) => intake.intakeId === intakeId)
-        : activeIntakes.length === 1
-          ? activeIntakes[0]
-          : undefined;
-      if (!target) {
-        throw new Error(`Water intake not found for AI action: ${date}`);
-      }
-
-      const intakeSnapshot: WaterIntake = { ...target };
-      await wellnessCommands.softDeleteWaterIntake(
-        { date, intakeId: target.intakeId },
-        { nowIso },
-      );
-      const execution = createExecution(
-        input,
-        createId,
-        `已删除 ${date} 的饮水记录（${target.amount}ml）`,
-        {
-          kind: 'snapshot-restore',
-          domain: 'water',
-          record: {
-            date,
-            intake: intakeSnapshot,
-          } as unknown as Record<string, unknown>,
-        },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'habit.checkIn') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const habitId = readRequiredString(args, 'habitId');
-      const date = readOptionalString(args, 'date') ?? input.activeDate;
-      const value = readOptionalNumber(args, 'value') ?? 1;
-      const previousRecord = (await habitRepo.readHabitRecords())
-        .find((record) => record.habitId === habitId && record.date === date && !record.deletedAt)
-        ?? null;
-      const result = await aiAssistantCommands.confirmHabitRecordCandidate({
-        habitTargetHint: habitId,
-        selectedHabitId: habitId,
-        date,
-        value,
-        note: readOptionalString(args, 'note'),
-      }, { defaultDate: input.activeDate, nowIso });
-
-      const execution = createExecution(
-        input,
-        createId,
-        previousRecord
-          ? `已更新习惯打卡（${date}，${value}）`
-          : `已完成习惯打卡（${date}，${value}）`,
-        previousRecord
-          ? {
-              kind: 'snapshot-restore',
-              domain: 'habitRecord',
-              record: previousRecord as unknown as Record<string, unknown>,
-            }
-          : {
-              kind: 'create-rollback',
-              domain: 'habitRecord',
-              recordId: result.record.id,
-            },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'habit.create') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const goal = readOptionalNumber(args, 'goal');
-      const candidate = buildHabitCandidateFromToolArgs(args, {
-        title: readRequiredString(args, 'title'),
-        goal: goal !== undefined && goal > 0 ? goal : 1,
-        unit: readOptionalString(args, 'unit') ?? '次',
-      });
-      const result = await aiAssistantCommands.confirmHabitCandidate(
-        candidate,
-        { defaultDate: input.activeDate, nowIso },
-      );
-
-      const execution = createExecution(
-        input,
-        createId,
-        `已创建习惯「${result.habitResult.habit.title}」`,
-        {
-          kind: 'create-rollback',
-          domain: 'habit',
-          recordId: result.habitResult.habit.id,
-        },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'habit.archive') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const habitId = readRequiredString(args, 'habitId');
-      const habits = await habitRepo.readHabits();
-      const target = habits.find((habit) => habit.id === habitId && !habit.deletedAt);
-      if (!target) {
-        throw new Error(`Habit not found for AI action: ${habitId}`);
-      }
-
-      const habitSnapshot: Habit = { ...target };
-      await habitCommands.archiveHabit(habitId, nowIso);
-      const execution = createExecution(
-        input,
-        createId,
-        `已归档习惯「${target.title}」`,
-        {
-          kind: 'snapshot-restore',
-          domain: 'habit',
-          record: habitSnapshot as unknown as Record<string, unknown>,
-        },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'focusLog.create') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const date = readOptionalString(args, 'date') ?? input.activeDate;
-      const startTime = readRequiredString(args, 'startTime');
-      const endTime = readRequiredString(args, 'endTime');
-      const beforeLogIds = new Set((await focusRepo.readAll()).map((log) => log.id));
-      const result = await aiAssistantCommands.confirmFocusCandidate({
-        date,
-        startTime,
-        endTime,
-        duration: readOptionalNumber(args, 'duration'),
-        tag: readOptionalString(args, 'tag') || '专注补记',
-        // 能力#4：关联字段映射到既有确认命令的 selectedTaskId/selectedHabitId 入参
-        // （与候选路径 aiAssistant.ts confirmFocusCandidate 的形态一致）。
-        ...(readOptionalString(args, 'taskId')
-          ? { selectedTaskId: readOptionalString(args, 'taskId') }
-          : {}),
-        ...(readOptionalString(args, 'habitId')
-          ? { selectedHabitId: readOptionalString(args, 'habitId') }
-          : {}),
-      }, { defaultDate: input.activeDate, nowIso });
-
-      const createdLog = result.focusLogs.find((log) => !beforeLogIds.has(log.id));
-      if (!createdLog) {
-        throw new Error('Focus session was not created for AI action');
-      }
-
-      const execution = createExecution(
-        input,
-        createId,
-        `已补记 ${date} ${startTime}-${endTime} 的专注`,
-        {
-          kind: 'create-rollback',
-          domain: 'focusLog',
-          recordId: createdLog.id,
-        },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'focusLog.delete') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const date = readOptionalString(args, 'date') ?? input.activeDate;
-      const recordId = readOptionalString(args, 'recordId');
-      const logs = await focusRepo.readAll();
-      const activeLogs = logs.filter((log) => log.date === date && !log.deletedAt);
-      const target = recordId
-        ? activeLogs.find((log) => log.id === recordId)
-        : activeLogs.length === 1
-          ? activeLogs[0]
-          : undefined;
-      if (!target) {
-        throw new Error(`Focus log not found for AI action: ${recordId ?? date}`);
-      }
-
-      const relatedLogs = target.sessionId
-        ? logs.filter((log) => log.sessionId === target.sessionId && !log.deletedAt)
-        : [target];
-      const logSnapshots = relatedLogs.map((log) => ({ ...log }));
-      await focusCommands.deleteFocusSession(target.id);
-      const execution = createExecution(
-        input,
-        createId,
-        `已删除 ${date} ${target.startTime}-${target.endTime} 的专注记录`,
-        {
-          kind: 'snapshot-restore',
-          domain: 'focusLog',
-          record: {
-            logs: logSnapshots,
-          } as unknown as Record<string, unknown>,
-        },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'journal.replaceDay') {
-      const date = readOptionalString(args, 'date') ?? input.activeDate;
-      const content = readRequiredString(args, 'content');
-      const journals = await journalRepo.readAll();
-      const previousJournal = journals[date];
-
-      await journalCommands.upsertJournalEntry({
-        date,
-        lifeLog: content,
-        showInLibrary: previousJournal?.showInLibrary,
-      });
-
-      const execution = createExecution(
-        input,
-        createId,
-        `已覆写 ${date} 的今日总结`,
-        {
-          kind: 'snapshot-restore',
-          domain: 'journal',
-          record: {
-            date,
-            lifeLog: previousJournal?.lifeLog ?? '',
-            showInLibrary: previousJournal?.showInLibrary,
-          } as unknown as Record<string, unknown>,
-        },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'weeklyReview.replace') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const content = readRequiredString(args, 'content');
-      const nextWeekPlan = readOptionalString(args, 'nextWeekPlan');
-      const reviews = await weeklyReviewRepo.readAll();
-      const previousReview = getActiveWeeklyReview(reviews, input.weekRange);
-      const result = await weeklyReviewCommands.saveWeeklyReview({
-        startDate: input.weekRange.start,
-        endDate: input.weekRange.end,
-        content,
-        nextWeekPlan: nextWeekPlan ?? previousReview?.nextWeekPlan,
-        statsSnapshot: previousReview?.statsSnapshot,
-      }, nowIso);
-
-      const execution = createExecution(
-        input,
-        createId,
-        previousReview
-          ? `已覆写 ${input.weekRange.start} 的周回顾`
-          : `已创建 ${input.weekRange.start} 的周回顾`,
-        previousReview
-          ? {
-              kind: 'snapshot-restore',
-              domain: 'weeklyReview',
-              record: previousReview as unknown as Record<string, unknown>,
-            }
-          : {
-              kind: 'create-rollback',
-              domain: 'weeklyReview',
-              recordId: result.review.id,
-            },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'weeklyReview.softDelete') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const recordId = readOptionalString(args, 'recordId');
-      const reviews = await weeklyReviewRepo.readAll();
-      const target = recordId
-        ? reviews.find((review) => review.id === recordId && !review.deletedAt)
-        : getActiveWeeklyReview(reviews, input.weekRange);
-      if (!target) {
-        throw new Error(`Weekly review not found for AI action: ${recordId ?? input.weekRange.start}`);
-      }
-
-      await weeklyReviewCommands.softDeleteWeeklyReview(target.id, nowIso);
-      const execution = createExecution(
-        input,
-        createId,
-        `已删除 ${target.startDate} 的周回顾`,
-        {
-          kind: 'snapshot-restore',
-          domain: 'weeklyReview',
-          record: target as unknown as Record<string, unknown>,
-        },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'journal.appendDailySummary') {
-      const date = readOptionalString(args, 'date') ?? input.activeDate;
-      const appendText = readRequiredString(args, 'appendText');
-      const journals = await journalRepo.readAll();
-      const previousJournal = journals[date];
-
-      await aiAssistantCommands.appendDailySummaryDraft({
-        date,
-        appendText,
-        showInLibrary: typeof args.showInLibrary === 'boolean'
-          ? args.showInLibrary
-          : undefined,
-      }, input.nowIso);
-
-      const execution = createExecution(input, createId, '已追加到今日总结', {
-        kind: 'journal.appendDailySummary',
-        date,
-        previousLifeLog: previousJournal?.lifeLog ?? '',
-        previousShowInLibrary: previousJournal?.showInLibrary,
-        appendText,
-      });
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'weeklyReview.append') {
-      const appendText = readRequiredString(args, 'appendText');
-      const nextWeekPlanAppend = readOptionalString(args, 'nextWeekPlanAppend');
-      const reviews = await weeklyReviewRepo.readAll();
-      const previousReview = getActiveWeeklyReview(reviews, input.weekRange);
-      const result = await aiAssistantCommands.confirmWeeklyReviewDraft({
-        startDate: input.weekRange.start,
-        endDate: input.weekRange.end,
-        draft: {
-          contentAppend: appendText,
-          ...(nextWeekPlanAppend ? { nextWeekPlanAppend } : {}),
-        },
-      }, input.nowIso);
-
-      const execution = createExecution(input, createId, '已追加到周回顾', {
-        kind: 'weeklyReview.append',
-        startDate: input.weekRange.start,
-        endDate: input.weekRange.end,
-        previousReview,
-        createdReviewId: result.review.id,
-      });
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'course.upsert') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const courses = await calendarRepo.readCourses();
-      const courseId = readOptionalString(args, 'courseId');
-      const name = readRequiredString(args, 'name');
-      const existing = courseId
-        ? courses.find((course) => course.id === courseId && !course.deletedAt)
-        : courses.find(
-            (course) => !course.deletedAt && course.name.trim() === name.trim(),
-          );
-
-      const scheduleInput = Array.isArray(args.schedule) ? args.schedule : [];
-      const currentSemester = await calendarCommands.getCurrentSemester();
-      const schedule: CourseSchedule[] = scheduleInput.map((slot) => {
-        const record = slot as Record<string, unknown>;
-        const startWeek = typeof record.startWeek === 'number' && record.startWeek > 0
-          ? record.startWeek
-          : 1;
-        // 单双周与周区间对齐 CourseSchedule 数据模型（能力#2）；
-        // 缺省保持既有默认 all/1/totalWeeks，endWeek 低于 startWeek 时回退学期总周数。
-        const endWeek = typeof record.endWeek === 'number' && record.endWeek >= startWeek
-          ? record.endWeek
-          : currentSemester?.totalWeeks ?? 16;
-        const rawWeekType = typeof record.weekType === 'string' ? record.weekType : 'all';
-        const weekType = rawWeekType === 'odd' || rawWeekType === 'even'
-          ? rawWeekType
-          : 'all';
-        return {
-          id: createRecordId(),
-          dayOfWeek: typeof record.dayOfWeek === 'number' ? record.dayOfWeek : 1,
-          startTime: typeof record.startTime === 'string' ? record.startTime : '08:00',
-          endTime: typeof record.endTime === 'string' ? record.endTime : '09:40',
-          location: readOptionalString(record, 'location'),
-          weekType,
-          startWeek,
-          endWeek,
-        };
-      });
-
-      const result = await calendarCommands.saveCourse({
-        id: existing?.id ?? createRecordId(),
-        name,
-        teacher: readOptionalString(args, 'teacher'),
-        color: readOptionalString(args, 'color') ?? existing?.color ?? '#10B981',
-        defaultLocation: readOptionalString(args, 'location'),
-        schedule,
-        semesterId: existing?.semesterId ?? currentSemester?.id ?? 'default',
-        createdAt: existing?.createdAt ?? nowIso,
-        updatedAt: nowIso,
-        deletedAt: existing?.deletedAt ?? null,
-      }, nowIso);
-
-      const execution = createExecution(
-        input,
-        createId,
-        existing
-          ? `已更新课程「${result.course.name}」`
-          : `已创建课程「${result.course.name}」`,
-        existing
-          ? {
-              kind: 'snapshot-restore',
-              domain: 'course',
-              record: existing as unknown as Record<string, unknown>,
-            }
-          : {
-              kind: 'create-rollback',
-              domain: 'course',
-              recordId: result.course.id,
-            },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'course.softDelete') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const courseId = readRequiredString(args, 'courseId');
-      const courses = await calendarRepo.readCourses();
-      const target = courses.find((course) => course.id === courseId && !course.deletedAt);
-      if (!target) {
-        throw new Error(`Course not found for AI action: ${courseId}`);
-      }
-
-      await calendarCommands.softDeleteCourse(target.id, nowIso);
-      const execution = createExecution(
-        input,
-        createId,
-        `已删除课程「${target.name}」`,
-        {
-          kind: 'snapshot-restore',
-          domain: 'course',
-          record: target as unknown as Record<string, unknown>,
-        },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'semester.upsert') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const semesters = await calendarRepo.readSemesters();
-      const semesterId = readOptionalString(args, 'semesterId');
-      const name = readRequiredString(args, 'name');
-      const existing = semesterId
-        ? semesters.find((semester) => semester.id === semesterId && !semester.deletedAt)
-        : semesters.find(
-            (semester) => !semester.deletedAt && semester.name.trim() === name.trim(),
-          );
-      const previousCurrent = existing
-        ? undefined
-        : semesters.find((semester) => semester.isCurrent && !semester.deletedAt);
-
-      const result = await calendarCommands.saveSemesterConfig({
-        id: existing?.id,
-        name,
-        startDate: readRequiredString(args, 'startDate'),
-        totalWeeks: readOptionalNumber(args, 'totalWeeks') ?? 16,
-        isCurrent: args.isCurrent === undefined ? true : args.isCurrent === true,
-        ...(existing ? { deletedAt: existing.deletedAt ?? null } : {}),
-      }, nowIso);
-
-      const execution = createExecution(
-        input,
-        createId,
-        existing
-          ? `已更新学期「${result.semester.name}」`
-          : `已创建学期「${result.semester.name}」`,
-        existing
-          ? {
-              kind: 'snapshot-restore',
-              domain: 'semester',
-              record: existing as unknown as Record<string, unknown>,
-            }
-          : {
-              kind: 'create-rollback',
-              domain: 'semester',
-              recordId: result.semester.id,
-              context: previousCurrent
-                ? { previousCurrent: previousCurrent as unknown as Record<string, unknown> }
-                : undefined,
-            },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'countdown.upsert') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const countdowns = await countdownRepo.readAll();
-      const countdownId = readOptionalString(args, 'countdownId');
-      const title = readRequiredString(args, 'title');
-      const existing = countdownId
-        ? countdowns.find((countdown) => countdown.id === countdownId)
-        : countdowns.find(
-            (countdown) => countdown.title.trim() === title.trim(),
-          );
-
-      const result = await countdownCommands.saveCountdown({
-        ...(existing ? { id: existing.id } : {}),
-        title,
-        targetDate: readRequiredString(args, 'targetDate'),
-        category: readOptionalString(args, 'category') ?? existing?.category ?? 'custom',
-        color: readOptionalString(args, 'color') ?? existing?.color,
-        createdAt: existing?.createdAt ?? nowIso,
-      }, nowIso);
-
-      const execution = createExecution(
-        input,
-        createId,
-        existing
-          ? `已更新倒计时「${result.countdown.title}」`
-          : `已创建倒计时「${result.countdown.title}」`,
-        existing
-          ? {
-              kind: 'snapshot-restore',
-              domain: 'countdown',
-              record: existing as unknown as Record<string, unknown>,
-            }
-          : {
-              kind: 'create-rollback',
-              domain: 'countdown',
-              recordId: result.countdown.id,
-            },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'countdown.softDelete') {
-      const countdownId = readRequiredString(args, 'countdownId');
-      const target = (await countdownRepo.readAll())
-        .find((countdown) => countdown.id === countdownId);
-      if (!target) {
-        throw new Error(`Countdown not found for AI action: ${countdownId}`);
-      }
-
-      await countdownCommands.deleteCountdown(target.id);
-      const execution = createExecution(
-        input,
-        createId,
-        `已删除倒计时「${target.title}」`,
-        {
-          kind: 'snapshot-restore',
-          domain: 'countdown',
-          record: target as unknown as Record<string, unknown>,
-        },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'course.setException') {
-      const courseId = readRequiredString(args, 'courseId');
-      const exceptionDate = readRequiredString(args, 'date');
-      const rawAction = readRequiredString(args, 'action');
-      const exceptionType = rawAction === 'cancel'
-        ? 'cancel'
-        : rawAction === 'note'
-          ? 'note'
-          : 'modify';
-      const newStartTime = readOptionalString(args, 'newStartTime');
-      const newEndTime = readOptionalString(args, 'newEndTime');
-      const newLocation = readOptionalString(args, 'newLocation');
-      const note = readOptionalString(args, 'note');
-
-      const result = await aiAssistantCommands.confirmCourseException({
-        courseId,
-        date: exceptionDate,
-        type: exceptionType,
-        ...(newStartTime ? { newStartTime } : {}),
-        ...(newEndTime ? { newEndTime } : {}),
-        ...(newLocation ? { newLocation } : {}),
-        ...(note ? { note } : {}),
-      }, input.nowIso);
-
-      const actionLabel = exceptionType === 'cancel'
-        ? '停课'
-        : exceptionType === 'modify'
-          ? '调课'
-          : '备注';
-      const execution = createExecution(
-        input,
-        createId,
-        `已为课程「${result.courseName}」记录 ${exceptionDate} 的${actionLabel}例外`,
-        {
-          kind: 'create-rollback',
-          domain: 'courseException',
-          recordId: result.courseException.id,
-        },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    if (input.proposal.toolName === 'progress.log') {
-      const nowIso = input.nowIso ?? new Date().toISOString();
-      const taskId = readRequiredString(args, 'taskId');
-      const value = readOptionalNumber(args, 'value');
-      if (value === undefined) {
-        throw new Error('AI progress action requires a numeric value');
-      }
-      const previousTask = await taskRepo.findById(taskId);
-      if (!previousTask) {
-        throw new Error(`Task not found for AI action: ${taskId}`);
-      }
-
-      const result = await progressCommands.applyTaskProgress({
-        taskId,
-        date: readOptionalString(args, 'date') ?? input.activeDate,
-        mode: readOptionalString(args, 'mode') === 'absolute' ? 'absolute' : 'delta',
-        value,
-        source: 'manual',
-        deltaNote: readOptionalString(args, 'note'),
-        absoluteNote: readOptionalString(args, 'note'),
-      }, nowIso);
-
-      if (!result.changed || !result.record) {
-        throw new Error('Progress action did not change any record');
-      }
-
-      const execution = createExecution(
-        input,
-        createId,
-        `已记录「${previousTask.title}」的进度（${value}）`,
-        {
-          kind: 'snapshot-restore',
-          domain: 'progress',
-          record: {
-            recordId: result.record.id,
-            task: previousTask,
-          } as unknown as Record<string, unknown>,
-        },
-      );
-
-      return {
-        proposal: {
-          ...input.proposal,
-          status: 'executed',
-        },
-        execution,
-      };
-    }
-
-    throw new Error(`Unsupported AI action tool: ${input.proposal.toolName}`);
+    return toolExecutor(input, args);
   };
+
 
   const undoSnapshotRestore = async (
     payload: SnapshotRestoreUndoPayload,
@@ -2026,6 +2208,15 @@ export const createAIActionExecutor = (
         }
       }
     } else if (undoPayload.kind === 'journal.appendDailySummary') {
+      // 2026-11-12 撤销保护：整篇快照覆盖会把追加之后的手工编辑一起冲掉。
+      // 只在「当前正文 = 追加前正文 + 本次追加段」时回滚；不匹配说明用户
+      // 在追加后编辑过日记，如实报错不写库，由调用方的 catch 展示反馈。
+      const journals = await journalRepo.readAll();
+      const currentLifeLog = journals[undoPayload.date]?.lifeLog ?? '';
+      const expectedLifeLog = appendTextBlock(undoPayload.previousLifeLog, undoPayload.appendText);
+      if (currentLifeLog !== expectedLifeLog) {
+        throw new Error('日记在追加后已有修改，撤销未执行');
+      }
       await journalCommands.upsertJournalEntry({
         date: undoPayload.date,
         lifeLog: undoPayload.previousLifeLog,

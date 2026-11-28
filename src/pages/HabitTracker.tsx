@@ -8,8 +8,8 @@ import type { DBData, Habit, HabitRecord } from '../types';
 import { findActiveHabitRecord, isActiveHabit, isActiveHabitRecord } from '../utils/syncFilters';
 import HabitForm from '../components/HabitForm';
 import PageLoadingState from '../components/PageLoadingState';
-import { greenhouseModalCompatClassNames } from '../components/greenhouse-modal';
-import { GeneratedEmptyState } from '../components/generated-ui-assets/GeneratedEmptyState';
+import { paperModalCompatClassNames } from '../components/paper';
+import PaperEmptyState from './ProjectCompanion/components/PaperEmptyState';
 import HabitTrackerScene from './HabitTracker/HabitTrackerScene';
 
 const { Title, Text } = Typography;
@@ -124,7 +124,13 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false }) => {
     message.success('保存成功');
   };
 
-  if (loading) return <PageLoadingState size={48} />;
+  if (loading) {
+    return (
+      <div className="habit-tracker-page" data-testid="habit-tracker-page" data-material="paper">
+        <PageLoadingState size={48} />
+      </div>
+    );
+  }
 
   const selectedRecords = selectedStatsHabit
     ? records.filter((record) => record.habitId === selectedStatsHabit.id && isActiveHabitRecord(record))
@@ -170,7 +176,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false }) => {
           width={500}
           onClose={() => setStatsVisible(false)}
           open={statsVisible}
-          rootClassName={greenhouseModalCompatClassNames.drawer}
+          rootClassName={paperModalCompatClassNames.drawer}
         >
           <Card>
             <div style={{ display: 'flex', justifyContent: 'space-around', textAlign: 'center' }}>
@@ -181,11 +187,11 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false }) => {
           <Title level={5}>打卡日历</Title>
           <Calendar fullscreen={false} value={selectedDate} onSelect={(date) => setSelectedDate(date)} dateFullCellRender={(date) => <div style={{ borderRadius: 4, background: getRecord(selectedStatsHabit.id, date)?.completed ? `${selectedStatsHabit.color || '#206236'}30` : 'transparent', textAlign: 'center' }}>{date.date()}</div>} />
           {selectedRecords.length === 0 ? (
-            <GeneratedEmptyState
-              assetName="prop-project-companion-habits-empty"
+            <PaperEmptyState
+              icon="cardHabits"
               density="inline"
               className="habit-tracker-page__stats-empty"
-              description="暂无记录"
+              title="暂无记录"
             />
           ) : null}
         </Drawer>

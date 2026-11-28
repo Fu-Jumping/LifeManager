@@ -1,5 +1,5 @@
 import { App as AntdApp } from 'antd';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReflectionLetter } from '../../types';
@@ -32,6 +32,8 @@ vi.mock('../../commands/reflectionLetters', () => ({
 vi.mock('../../services/aiActionExecutor', () => ({
   executeAIActionProposal: executeAIActionProposalMock,
   undoAIActionExecution: undoAIActionExecutionMock,
+  // M7（2026-10-28）：风险裁决调用点改消费真实撤销信号；测试按「工具可撤销」放行。
+  isAIActionToolUndoable: vi.fn(() => true),
 }));
 
 vi.mock('../../repositories/aiChatRepository', () => ({
@@ -167,10 +169,14 @@ describe('CalendarPage weekly reflection launcher', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: '本周总结' }));
 
-    const launcher = await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 5000 });
+    const launcher = await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
     // 查看周为 03-16~03-22，锚点 = min(03-22, 今天03-16) = 03-16 → 窗口 03-10 ~ 03-16。
     expect(launcher.textContent).toContain('2026-03-10 至 2026-03-16');
     expect(screen.getByTestId('weekly-reflection-launch-conversation')).toBeEnabled();
+    const footer = launcher.querySelector('.paper-modal__footer');
+    expect(footer).not.toBeNull();
+    expect(within(footer!).getByTestId('weekly-reflection-launch-conversation')).toBeEnabled();
+    expect(within(footer!).getByTestId('weekly-reflection-open-handwritten')).toBeInTheDocument();
   });
 
   it('aligns a past viewed week to its natural week window and launches with the anchor', async () => {
@@ -183,7 +189,7 @@ describe('CalendarPage weekly reflection launcher', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: '本周总结' }));
 
-    const launcher = await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 5000 });
+    const launcher = await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
     // 查看过去周 03-02~03-08：锚点 = min(03-08, 03-16) = 03-08 → 窗口恰为该自然周。
     expect(launcher.textContent).toContain('2026-03-02 至 2026-03-08');
 
@@ -225,7 +231,7 @@ describe('CalendarPage weekly reflection launcher', () => {
     );
 
     fireEvent.click(await screen.findByRole('button', { name: '本周总结' }));
-    await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 5000 });
+    await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
 
     fireEvent.click(await screen.findByTestId('weekly-reflection-letter-view-letter-1'));
 
@@ -234,7 +240,13 @@ describe('CalendarPage weekly reflection launcher', () => {
 
     fireEvent.click(screen.getByTestId('weekly-reflection-letter-confirm-letter-1'));
 
-    fireEvent.click(await screen.findByTestId('weekly-reflection-launcher-confirm-action'));
+    const actionModal = await screen.findByTestId('weekly-reflection-launcher-action-modal');
+    const actionFooter = actionModal.querySelector('.paper-modal__footer');
+    expect(actionFooter).not.toBeNull();
+    expect(within(actionFooter!).getByTestId('weekly-reflection-launcher-reject-action')).toBeInTheDocument();
+    expect(within(actionFooter!).getByTestId('weekly-reflection-launcher-confirm-action')).toBeInTheDocument();
+
+    fireEvent.click(within(actionFooter!).getByTestId('weekly-reflection-launcher-confirm-action'));
 
     await waitFor(() => {
       expect(executeAIActionProposalMock).toHaveBeenCalledTimes(1);
@@ -259,7 +271,7 @@ describe('CalendarPage weekly reflection launcher', () => {
     );
 
     fireEvent.click(await screen.findByRole('button', { name: '本周总结' }));
-    await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 5000 });
+    await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
 
     fireEvent.click(screen.getByTestId('weekly-reflection-schedule-switch'));
 

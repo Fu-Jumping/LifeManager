@@ -11,7 +11,6 @@ import {
   InputNumber,
   Select,
   Space,
-  Tag,
   TimePicker,
   Typography,
   theme,
@@ -37,13 +36,13 @@ import {
   TAG_LABELS,
 } from '../../../constants/diet';
 import { DIET_ICON_CATEGORIES } from '../../../data/dietIcons';
-import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
+import { PaperTag } from '../../../components/paper';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { useAuthorizedLocalMediaUrl } from '../../../services/mediaAuthorization';
 import type { DietFavorite, DietFeeling, DietRecord, FoodSource, MealType } from '../../../types';
 import { ICON_MAP } from '../../../utils/icons';
 import { filePathToLifeManagerFileUrl } from '../../../utils/urlUtils';
-import GreenhouseSegmentedControl from '../../../components/GreenhouseSegmentedControl';
+import PaperSegmentedControl from '../../../components/PaperSegmentedControl';
 import { GeneratedIcon } from '../../../components/generated-icons/GeneratedIcon';
 import { IconLabel } from '../../../components/generated-icons/IconLabel';
 import type { GeneratedIconName } from '../../../assets/generated-icons/generatedIconManifest';
@@ -150,8 +149,8 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   const [successVisible, setSuccessVisible] = useState(false);
   const authorizedImageUrl = useAuthorizedLocalMediaUrl(imagePath);
   const iconPickerScrollbar = useTransientScrollbar();
-  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
-  const timePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
+  const selectClassNames = { popup: { root: 'paper-floating' } };
+  const timePickerClassNames = { popup: { root: 'paper-floating' } };
 
   const applyCreateDefaults = () => {
     form.setFieldsValue(buildBaseDraft());
@@ -373,20 +372,15 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   };
 
   const contextTag = editingRecord
-    ? <Tag color="gold">编辑中</Tag>
+    ? <PaperTag tone="accent">编辑中</PaperTag>
     : activeFavorite
-      ? <Tag color="blue">来自常吃</Tag>
+      ? <PaperTag>来自常吃</PaperTag>
       : null;
 
   return (
     <Card
-      className="diet-quick-entry-card"
+      className="diet-quick-entry-card health-diet-entry-card"
       styles={{ body: { padding: 14 } }}
-      style={{
-        borderRadius: 20,
-        border: `1px solid ${token.colorBorderSecondary}`,
-        background: token.colorBgContainer,
-      }}
       title={(
         <Space size={8}>
           <span>{editingRecord ? '编辑这顿饭' : '快速记一餐'}</span>
@@ -497,18 +491,8 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
               {iconPickerExpanded ? (
                 <div
                   data-testid="diet-icon-picker-scroll-container"
-                  className={`${iconPickerScrollbar.scrollbarClassName} greenhouse-modal-scroll-panel`}
+                  className={`${iconPickerScrollbar.scrollbarClassName} diet-icon-picker-scroll`}
                   onScroll={iconPickerScrollbar.handleScroll}
-                  style={{
-                    border: `1px solid ${token.colorBorderSecondary}`,
-                    borderRadius: 16,
-                    padding: 10,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10,
-                    maxHeight: 276,
-                    overflowY: 'auto',
-                  }}
                 >
                   {DIET_ICON_CATEGORIES.map((category) => (
                     <div key={category.id}>
@@ -588,7 +572,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
           </div>
 
           <Form.Item name="feeling" label="吃完感觉" style={{ marginBottom: 12 }}>
-            <GreenhouseSegmentedControl
+            <PaperSegmentedControl
               options={FEELING_OPTIONS.map((option) => ({
                 value: option.value,
                 label: (
@@ -604,7 +588,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                 ),
               }))}
               ariaLabel="吃完感觉"
-              className="diet-quick-entry-card__feeling"
+              className="diet-quick-entry-card__feeling health-paper-segmented"
               testId="diet-quick-entry-feeling-switch"
             />
           </Form.Item>

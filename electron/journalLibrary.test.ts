@@ -243,4 +243,34 @@ describe('journal library backend', () => {
     expect(fsMock.writeFile).toHaveBeenCalledWith(filePath, '', 'utf-8');
     expect(fsMock.unlink).not.toHaveBeenCalled();
   });
+
+  it('reports success when the mirror write fails after the main data was saved', async () => {
+    // 2026-11-12（D3）：主数据落库成功后镜像失败降级为警告——渲染层若收到整体失败
+    // 会把候选卡保留并重试，导致同一段日记内容重复追加。
+    const mod = await import('./journalLibrary');
+    mod.setupJournalLibraryHandlers();
+
+    // 仅让镜像子目录（YYYY\YYYY-MM）创建失败，根目录创建保持正常。
+    fsMock.mkdir.mockImplementation(async (dir: unknown) => {
+      if (String(dir).includes('2026')) {
+        throw new Error('disk full');
+      }
+      return undefined;
+    });
+
+    const handler = handlers.get('journal-library:upsert-entry');
+    expect(handler).toBeTruthy();
+
+    const result = await handler!({}, {
+      date: '2026-03-18',
+      lifeLog: 'new body',
+      showInLibrary: true,
+    });
+
+    expect(result.success).toBe(true);
+    expect(journalsState.data.journals['2026-03-18']).toEqual(
+      expect.objectContaining({ date: '2026-03-18', lifeLog: 'new body' }),
+    );
+    expect(journalsState.write).toHaveBeenCalledTimes(1);
+  });
 });

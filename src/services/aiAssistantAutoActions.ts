@@ -1,4 +1,4 @@
-import { appendDailySummaryDraft, confirmWeeklyReviewDraft } from '../commands/aiAssistant';
+import { appendDailySummaryDraft, appendTextBlock, confirmWeeklyReviewDraft } from '../commands/aiAssistant';
 import { upsertJournalEntry } from '../commands/journals';
 import { updateTaskFields } from '../commands/tasks';
 import { saveWeeklyReview, softDeleteWeeklyReview } from '../commands/weeklyReviews';
@@ -66,6 +66,8 @@ export type AIAssistantUndoableAutoAction =
       date: string;
       previousLifeLog: string;
       previousShowInLibrary?: boolean;
+      /** 本次自动追加的正文段，撤销时用它核对日记是否仍处于「追加后原样」状态。 */
+      appendText: string;
       executedAt: string;
     }
   | {
@@ -248,6 +250,7 @@ export const executeAIAssistantAutoActionPlan = async ({
       date: activeDate,
       previousLifeLog,
       previousShowInLibrary,
+      appendText: plan.dailySummaryDraft.appendText,
       executedAt,
     });
     history.push({
@@ -323,6 +326,15 @@ export const undoAIAssistantAutoAction = async (
   }
 
   if (action.kind === 'daily-summary-append') {
+    // 2026-11-12 撤销保护（与提案撤销同语义）：整篇快照覆盖会把追加之后的
+    // 手工编辑一起冲掉。只在「当前正文 = 追加前正文 + 本次追加段」时回滚；
+    // 不匹配说明用户在追加后编辑过日记，如实报错不写库。
+    const journals = await journalRepository.readAll();
+    const currentLifeLog = journals[action.date]?.lifeLog ?? '';
+    const expectedLifeLog = appendTextBlock(action.previousLifeLog, action.appendText);
+    if (currentLifeLog !== expectedLifeLog) {
+      throw new Error('日记在追加后已有修改，撤销未执行');
+    }
     await upsertJournalEntry({
       date: action.date,
       lifeLog: action.previousLifeLog,

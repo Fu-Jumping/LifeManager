@@ -7,23 +7,12 @@ import type {
   DraggableProvidedDraggableProps,
 } from '@hello-pangea/dnd';
 import type { Task } from '../../../types';
-import { getProjectStatus, isProjectTask } from '../../../services/projectRules';
+import { getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
-import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
 import { IconLabel } from '../../../components/generated-icons/IconLabel';
 
 const { Text } = Typography;
-
-const GREENHOUSE_STATUS_LABELS: Record<string, string> = {
-  todo: '待办',
-  blocked: '等待',
-  in_review: '复习',
-  completed: '完成',
-  pending: '未开始',
-  active: '进行中',
-  paused: '暂停',
-};
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -71,7 +60,7 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
     : (TASK_STATUSES[task.status] || TASK_STATUSES.todo);
   const projectStatus = isProjectTask(task) ? getProjectStatus(task) : null;
   const metrics = isProjectTask(task) ? resolveTaskProgressMetrics(task, dayjs().format('YYYY-MM-DD')) : null;
-  const color = task.color || accentColor || '#6f973f';
+  const color = task.color || accentColor || 'var(--lm-paper-accent)';
   const cardStyle: DraggableTaskCardStyle = {
     ...(draggableProps?.style as React.CSSProperties | undefined),
     '--task-manager-card-accent': color,
@@ -151,7 +140,7 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
               <IconLabel name={statusMeta.iconName} label={statusMeta.label} size={14} />
             </Tag>
           ) : null}
-          {projectStatus ? <Tag>{GREENHOUSE_STATUS_LABELS[projectStatus] ?? projectStatus}</Tag> : null}
+          {projectStatus ? <Tag>{PROJECT_STATUS_META[projectStatus].label}</Tag> : null}
         </div>
 
         {metrics ? (
@@ -203,7 +192,7 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
             okText="删除"
             cancelText="取消"
             okButtonProps={{ danger: true }}
-            classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
+            classNames={{ root: 'task-manager-paper-popconfirm' }}
           >
             <Tooltip title="删除">
               <Button type="text" size="small" icon={<DeleteOutlined />} danger aria-label="删除" />

@@ -30,7 +30,7 @@ try {
     await page.setViewportSize(viewport);
     await page.goto(`${baseUrl}/?lmVisualPage=calendar`, { waitUntil: 'domcontentloaded' });
     await page.waitForLoadState('load', { timeout: 30_000 }).catch(() => undefined);
-    await page.waitForSelector('[data-testid="calendar-figma-scene"]', { timeout: 30_000 });
+    await page.waitForSelector('[data-testid="calendar-paper-scene"]', { timeout: 30_000 });
     await page.waitForTimeout(1200);
 
     const closedPath = path.join(outputDir, `calendar-reflection-launcher-${suffix}-closed.png`);
@@ -53,16 +53,16 @@ try {
       screenshotPath: openPath,
     });
 
-    // 核对工具栏结构在打开弹层后保持不变（按钮仍在、贴图资产仍引用 Figma 素材）。
+    // 打开周复盘后，工具栏入口与纸面周视图仍保持可用。
     const toolbarCheck = await page.evaluate(() => {
-      const scene = document.querySelector('[data-testid="calendar-figma-scene"]');
+      const scene = document.querySelector('[data-testid="calendar-paper-scene"]');
       const summaryButton = document.querySelector('[data-testid="calendar-open-weekly-review"]');
-      const icon = document.querySelector('[data-testid="calendar-figma-action-icon-weekly-review"]');
+      const buttonRect = summaryButton?.getBoundingClientRect();
       return {
         scenePresent: Boolean(scene),
         summaryButtonPresent: Boolean(summaryButton),
-        figmaIconPresent: Boolean(icon),
-        figmaIconIsAsset: Boolean(icon?.getAttribute('src')?.includes('data:image') || icon?.getAttribute('src')),
+        summaryButtonVisible: Boolean(buttonRect && buttonRect.width > 0 && buttonRect.height > 0),
+        summaryButtonEnabled: !summaryButton?.hasAttribute('disabled'),
       };
     });
     metadata.push({

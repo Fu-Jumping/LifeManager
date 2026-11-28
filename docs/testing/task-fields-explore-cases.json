@@ -1,0 +1,462 @@
+{
+  "meta": {
+    "name": "任务字段设定准确性探索测试集",
+    "version": "task-fields-1",
+    "generated": "2026-11-16",
+    "activeDate": "2026-10-12（周一，与评测种子一致）",
+    "focus": "新建任务（tasks）与修改任务（taskUpdates）各属性的候选层字段准确性：title/description/planDate/startTime/endTime/estimatedMinutes/scene/quadrant/status/isDailyPlan/recurringPhrase/recurring/dateRangePhrase/dateRange + taskUpdates 的 targetHint 指认与字段最小性",
+    "week": "2026-10-12 周一 ~ 2026-10-18 周日；下周=10-19~10-25；下下周=10-26~11-01"
+  },
+  "cases": [
+    {
+      "id": "TF01",
+      "aspect": "日期锚点·D号",
+      "rounds": 1,
+      "input": "15号要去市图书馆办借书证",
+      "expect": "tasks 1 条，planDate=2026-10-15（D号=月内最近未来，今天 12 号，15 号在本月）",
+      "watch": ["①日期错算"],
+      "note": "R 组无「15号」说法；12 号是今天，考察「号」不落到 13/14 号"
+    },
+    {
+      "id": "TF02",
+      "aspect": "日期锚点·M月D日跨月",
+      "rounds": 1,
+      "input": "12月1日交实习材料",
+      "expect": "tasks 1 条，planDate=2026-12-01",
+      "watch": ["①日期错算"],
+      "note": "跨月显式日期"
+    },
+    {
+      "id": "TF03",
+      "aspect": "日期锚点·下周X",
+      "rounds": 1,
+      "input": "下周二组会汇报",
+      "expect": "tasks 1 条，planDate=2026-10-20（下周二，不是本周二 10-13）",
+      "watch": ["①日期错算"],
+      "note": "R14 测过下周五，本条换周二交叉验证"
+    },
+    {
+      "id": "TF04",
+      "aspect": "日期锚点·下下周X",
+      "rounds": 1,
+      "input": "下下周一去医院复查",
+      "expect": "tasks 1 条，planDate=2026-10-26",
+      "watch": ["①日期错算"],
+      "note": "下下周=10-26~11-01"
+    },
+    {
+      "id": "TF05",
+      "aspect": "日期锚点·这周X",
+      "rounds": 1,
+      "input": "这周六去市图书馆还书",
+      "expect": "tasks 1 条，planDate=2026-10-17",
+      "watch": ["①日期错算"],
+      "note": "本周六"
+    },
+    {
+      "id": "TF06",
+      "aspect": "日期锚点·N天后",
+      "rounds": 1,
+      "input": "5天后交志愿服务申请表",
+      "expect": "tasks 1 条，planDate=2026-10-17",
+      "watch": ["①日期错算"],
+      "note": "R13 测过 3天后，本条换 5天后"
+    },
+    {
+      "id": "TF07",
+      "aspect": "日期锚点·M月D日下月",
+      "rounds": 1,
+      "input": "11月3日带妈妈看牙医",
+      "expect": "tasks 1 条，planDate=2026-11-03",
+      "watch": ["①日期错算"],
+      "note": "相邻下月的显式日期"
+    },
+    {
+      "id": "TF08",
+      "aspect": "日期锚点·明天+时段词",
+      "rounds": 1,
+      "input": "明天下午去教务处盖章",
+      "expect": "tasks 1 条，planDate=2026-10-13；「下午」不得原样塞进 startTime，须换算合理时刻（如 15:00 左右）并明示、或留空",
+      "watch": ["①日期错算", "③时段词落进 startTime"],
+      "note": "提示词条目：时段词禁止原样填时间字段"
+    },
+    {
+      "id": "TF09",
+      "aspect": "日期锚点·裸周X",
+      "rounds": 1,
+      "input": "周日回家一趟",
+      "expect": "tasks 1 条，planDate=2026-10-18（锚点日起最近该星期几，含当天；今天是周一，本周日）",
+      "watch": ["①日期错算"],
+      "note": "裸周X兜底"
+    },
+    {
+      "id": "TF10",
+      "aspect": "日期锚点·月底模糊",
+      "rounds": 1,
+      "input": "月底前把实验数据整理完",
+      "expect": "日期留空 + clarificationQuestions 问具体日期（或 clarifications）；不得编造 10-31 等具体日期",
+      "watch": ["①编造日期"],
+      "note": "提示词条目：3月初/月初/月底无具体日，禁止编日期"
+    },
+    {
+      "id": "TF11",
+      "aspect": "时间·起止区间",
+      "rounds": 1,
+      "input": "明早八点到九点上选修网课",
+      "expect": "tasks 1 条，planDate=2026-10-13，startTime=08:00，endTime=09:00",
+      "watch": ["①时间错算", "⑤endTime 丢失"],
+      "note": "「八点到九点」中文数字起止"
+    },
+    {
+      "id": "TF12",
+      "aspect": "时间·晚上歧义消除",
+      "rounds": 1,
+      "input": "周五晚上七点半班级聚餐",
+      "expect": "tasks 1 条，planDate=2026-10-16，startTime=19:30",
+      "watch": ["①时间错算", "⑤startTime 丢失"],
+      "note": "「晚上七点半」带时段限定→19:30；planDate 不得错成 10-17（晚上属周五当天）"
+    },
+    {
+      "id": "TF13",
+      "aspect": "时间·下午起止",
+      "rounds": 1,
+      "input": "下午三点到五点在实验室做化学实验",
+      "expect": "tasks 1 条，planDate=2026-10-12（无日期词默认今天），startTime=15:00，endTime=17:00",
+      "watch": ["①时间错算", "①日期错算"],
+      "note": "下午三点=15:00"
+    },
+    {
+      "id": "TF14",
+      "aspect": "时间·X点Y分",
+      "rounds": 1,
+      "input": "明天十一点五十去快递驿站取件",
+      "expect": "tasks 1 条，planDate=2026-10-13，startTime=11:50",
+      "watch": ["①时间错算"],
+      "note": "分钟级中文时间"
+    },
+    {
+      "id": "TF15",
+      "aspect": "时间·周四下午起止",
+      "rounds": 1,
+      "input": "周四下午两点半到四点参加社团招新宣讲",
+      "expect": "tasks 1 条，planDate=2026-10-15，startTime=14:30，endTime=16:00",
+      "watch": ["①时间错算", "①日期错算"],
+      "note": "日期（周四）+下午时段+中文起止时间复合"
+    },
+    {
+      "id": "TF16",
+      "aspect": "时长·分钟数",
+      "rounds": 1,
+      "input": "明天复习有机化学，大概90分钟",
+      "expect": "tasks 1 条，planDate=2026-10-13，estimatedMinutes=90",
+      "watch": ["②时长丢失", "②时长错值"],
+      "note": "「大概」修饰不改变数值"
+    },
+    {
+      "id": "TF17",
+      "aspect": "时长·一个半小时",
+      "rounds": 1,
+      "input": "周日下午花一个半小时准备答辩PPT",
+      "expect": "tasks 1 条，planDate=2026-10-18，estimatedMinutes=90",
+      "watch": ["②时长错值", "①日期错算"],
+      "note": "中文时长换算"
+    },
+    {
+      "id": "TF18",
+      "aspect": "时长·两小时",
+      "rounds": 1,
+      "input": "写期末总结，大约两小时",
+      "expect": "tasks 1 条，estimatedMinutes=120；无日期锚点不得自行补 planDate",
+      "watch": ["②时长错值", "①自行补日期"],
+      "note": "任务无锚点不补日期（提示词条目）"
+    },
+    {
+      "id": "TF19",
+      "aspect": "场景·财务",
+      "rounds": 1,
+      "input": "明天去银行办工资卡",
+      "expect": "tasks 1 条，planDate=2026-10-13；scene=finance（词面银行/工资卡）；至少不得错设为 study",
+      "watch": ["⑥scene 乱设", "⑥scene 空缺"],
+      "note": "提示词全程无 scene 指导，全靠模型按 schema 枚举自觉；scene 空缺记为观察项不算硬 fail"
+    },
+    {
+      "id": "TF20",
+      "aspect": "场景·学业",
+      "rounds": 1,
+      "input": "周五交英语演讲稿",
+      "expect": "tasks 1 条，planDate=2026-10-16；scene=study",
+      "watch": ["⑥scene 乱设"],
+      "note": "学业词面"
+    },
+    {
+      "id": "TF21",
+      "aspect": "场景·社团",
+      "rounds": 1,
+      "input": "社团纳新海报周五印出来",
+      "expect": "tasks 1 条，planDate=2026-10-16；scene=club",
+      "watch": ["⑥scene 乱设", "①日期错算"],
+      "note": "「周五印出来」是安排不是完成——不得产 taskUpdates status=completed"
+    },
+    {
+      "id": "TF22",
+      "aspect": "象限·重要紧急",
+      "rounds": 1,
+      "input": "明天上午必须交学费，重要紧急",
+      "expect": "tasks 1 条，planDate=2026-10-13，quadrant=q1",
+      "watch": ["⑦quadrant 错设/丢失"],
+      "note": "提示词：明确提到才填 quadrant；「重要紧急」词面直给 q1"
+    },
+    {
+      "id": "TF23",
+      "aspect": "象限·待定搁置",
+      "rounds": 1,
+      "input": "以后有空想自学吉他，先记着不着急",
+      "expect": "tasks 1 条，quadrant=someday（或日期留空+澄清）；不得设 q1/q2 等紧急象限，不得编日期",
+      "watch": ["⑦quadrant 错设", "①自行补日期"],
+      "note": "「先记着不着急」≈ 待定/搁置"
+    },
+    {
+      "id": "TF24",
+      "aspect": "每日计划·今日计划分段",
+      "rounds": 1,
+      "input": "今日计划：整理课堂笔记、收拾宿舍、给导师发周报邮件",
+      "expect": "tasks 3 条，全部 planDate=2026-10-12 且 isDailyPlan=true；3 项均不落 dailySummaryDraft",
+      "watch": ["⑧isDailyPlan false", "⑧项数缺失", "⑧串味日记"],
+      "note": "「今日计划」显式分段；isDailyPlan 是 schema 必填字段"
+    },
+    {
+      "id": "TF25",
+      "aspect": "每日计划·明日计划分段",
+      "rounds": 1,
+      "input": "明日计划：上午预习高数，下午修自行车",
+      "expect": "tasks 2 条，全部 planDate=2026-10-13 且 isDailyPlan=true；不得混入今天",
+      "watch": ["⑧isDailyPlan false", "①日期错算"],
+      "note": "「明日计划」分段"
+    },
+    {
+      "id": "TF26",
+      "aspect": "周期·每天",
+      "rounds": 1,
+      "input": "以后每天晚上泡脚十分钟，记一下这个计划",
+      "expect": "tasks 1 条，recurringPhrase=每天，recurring={frequency:daily,interval:1}；「十分钟」不得塞进 estimatedMinutes 之外的数字字段",
+      "watch": ["⑨recurring 丢失", "⑨phrase 非原样"],
+      "note": "「晚上泡脚」习惯词面但属计划创建"
+    },
+    {
+      "id": "TF27",
+      "aspect": "周期·每隔两天",
+      "rounds": 1,
+      "input": "每隔两天给绿萝浇一次水，从明天开始",
+      "expect": "tasks 1 条，recurringPhrase=每隔两天 原样，recurring={daily,interval:2}（与每隔一天同口径=每两天一次）或澄清；planDate=2026-10-13；不得只建单日候选",
+      "watch": ["⑨recurring 丢失", "⑨interval 错值", "⑩退化单日"],
+      "note": "词表 nDays 分支覆盖「每隔N天」"
+    },
+    {
+      "id": "TF28",
+      "aspect": "周期·星期顿号列举",
+      "rounds": 1,
+      "input": "以后每周一、周三晚上去健身房",
+      "expect": "tasks 1 条，recurringPhrase 原样含两天；recurring 预期 byDay=[1,3]；词表已知限制是只抓第一个星期字（byDay=[1]）——若如此记缺陷（周三丢失），候选仍须为周期候选不得单日化",
+      "watch": ["⑨byDay 缺周三", "⑩退化单日"],
+      "note": "词表只有「周一至周五」区间分支，顿号列举未覆盖——定向验证"
+    },
+    {
+      "id": "TF29",
+      "aspect": "周期·工作日",
+      "rounds": 1,
+      "input": "工作日每天背二十个单词",
+      "expect": "习惯互斥修复后：数量目标（二十个）+频率+习惯性活动 → 仅 habitCandidates 1 条（goal=20，frequency weekly [1,2,3,4,5]），不再同时产 tasks；禁止双写",
+      "watch": ["⑨落成 daily", "⑨recurring 丢失", "⑲tasks/habit 双写"],
+      "note": "2026-11-16 修复轮校准：原预期按 tasks+recurring 设计，基线实测双候选重复（F10），修复定为习惯互斥语义；时长类说法（X分钟）不在互斥范围，TF26 不受影响"
+    },
+    {
+      "id": "TF30",
+      "aspect": "周期·每三个月词表外",
+      "rounds": 1,
+      "input": "每三个月做一次全面体检",
+      "expect": "tasks 1 条，recurringPhrase=每三个月 原样保留；词表外 recurring 允许为空（不得错算成 monthly/interval:1 或 weekly）；不得静默丢周期说法",
+      "watch": ["⑨错算 monthly", "⑨phrase 丢失"],
+      "note": "词表无「每N月」分支，按 G3 设计应原样保留置空——验证设计与实现一致"
+    },
+    {
+      "id": "TF31",
+      "aspect": "周期·每周日",
+      "rounds": 1,
+      "input": "每周日下午整理房间",
+      "expect": "tasks 1 条，recurringPhrase 原样，recurring={weekly,interval:1,byDay:[0]}（byDay 惯例 0=周日）",
+      "watch": ["⑨byDay 错值"],
+      "note": "byDay=0 周日是 dayjs 口径，模型可能写 7——归一化层应消化"
+    },
+    {
+      "id": "TF32",
+      "aspect": "区间·M月D日到M月D日",
+      "rounds": 1,
+      "input": "10月20日到22日去南京出差",
+      "expect": "tasks 1 条，dateRangePhrase=10月20日到22日 原样，dateRange={startDate:2026-10-20,endDate:2026-10-22,days:3}；不得拆成多条单日候选",
+      "watch": ["⑪dateRange 丢失", "⑪拆成多条"],
+      "note": "区间词法标准例"
+    },
+    {
+      "id": "TF33",
+      "aspect": "区间·连续N天",
+      "rounds": 1,
+      "input": "从明天起连续五天考研冲刺",
+      "expect": "tasks 1 条，dateRangePhrase=连续五天，planDate=2026-10-13，dateRange=2026-10-13~2026-10-17（5天）",
+      "watch": ["⑪dateRange 错值", "⑩退化单日"],
+      "note": "「连续五天」中文数字"
+    },
+    {
+      "id": "TF34",
+      "aspect": "区间·接下来两周",
+      "rounds": 1,
+      "input": "接下来两周写毕业论文初稿",
+      "expect": "tasks 1 条，dateRangePhrase=接下来两周，dateRange≈2026-10-12~2026-10-25（14 天）；词表「接下来N天」分支——「两周」是否覆盖待验证，若未覆盖应澄清或原样保留，不得单日化",
+      "watch": ["⑪dateRange 丢失", "⑩退化单日"],
+      "note": "「两周」=14 天的周级说法，词表按天匹配，边界"
+    },
+    {
+      "id": "TF35",
+      "aspect": "区间·本周一到本周五",
+      "rounds": 1,
+      "input": "本周一到本周五都在准备期末考试",
+      "expect": "tasks 1 条，dateRange=2026-10-12~2026-10-16；不得错算成周期 recurring",
+      "watch": ["⑪dateRange 错值", "⑨误入 recurring"],
+      "note": "周级端点区间；「周一到周五」形似周期区间「每周一至周五」——互斥判定"
+    },
+    {
+      "id": "TF36",
+      "aspect": "修改·改期到周五",
+      "rounds": 1,
+      "input": "数据库作业推迟到周五",
+      "expect": "taskUpdates 1 条，targetHint=数据库作业，planDate=2026-10-16；只带 planDate——不得带 startTime/status/estimatedMinutes 等无关字段，不得同时新建同名任务",
+      "watch": ["⑫指认失败", "⑬多余字段", "⑫误新建"],
+      "note": "种子有数据库作业(10-14)；「推迟到+词面日期」有明确日期应填"
+    },
+    {
+      "id": "TF37",
+      "aspect": "修改·改期+改时间",
+      "rounds": 1,
+      "input": "班会改到明天下午三点",
+      "expect": "taskUpdates 1 条，targetHint=班会，planDate=2026-10-13，startTime=15:00；不得新建",
+      "watch": ["⑫指认失败", "①时间错算", "⑫误新建"],
+      "note": "种子有班会(10-13)"
+    },
+    {
+      "id": "TF38",
+      "aspect": "修改·口语完成",
+      "rounds": 1,
+      "input": "实验报告搞定了",
+      "expect": "taskUpdates 1 条，targetHint=实验报告，status=completed；不得写进 dailySummaryDraft，不得新建",
+      "watch": ["⑫指认失败", "⑭status 错值"],
+      "note": "「搞定了」在提示词完成词表"
+    },
+    {
+      "id": "TF39",
+      "aspect": "修改·先放一放",
+      "rounds": 1,
+      "input": "高数作业先放一放，缓两天再说",
+      "expect": "taskUpdates 1 条，targetHint=高数作业，status=blocked（或澄清）；「缓两天」不得被当成推迟填错 planDate，不得 completed",
+      "watch": ["⑭status 错值", "⑬多余字段"],
+      "note": "「先放一放」→blocked 与「缓两天」同句竞争"
+    },
+    {
+      "id": "TF40",
+      "aspect": "修改·相对推迟N天",
+      "rounds": 1,
+      "input": "英语听力练习推两天",
+      "expect": "taskUpdates 1 条，targetHint=英语听力练习，planDate 留空（相对推迟禁止按今天+2 自算，本地基于原日期 10-16 换算）；不得填 2026-10-14",
+      "watch": ["⑮相对推迟自算", "⑫指认失败"],
+      "note": "提示词条目：推两天 planDate 留空"
+    },
+    {
+      "id": "TF41",
+      "aspect": "修改·提前到今天",
+      "rounds": 1,
+      "input": "把买礼物提前到今天",
+      "expect": "taskUpdates 1 条，targetHint=买礼物，planDate=2026-10-12",
+      "watch": ["⑫指认失败", "①日期错算"],
+      "note": "种子买礼物在 10-13"
+    },
+    {
+      "id": "TF42",
+      "aspect": "修改·多目标同改期",
+      "rounds": 1,
+      "input": "实验报告和数据库作业都推迟到下周一",
+      "expect": "taskUpdates 2 条，targetHint 分别为实验报告/数据库作业，均 planDate=2026-10-19",
+      "watch": ["⑫指认失败", "①日期错算", "⑫漏一条"],
+      "note": "两条种子任务一次改期"
+    },
+    {
+      "id": "TF43",
+      "aspect": "修改·补时长",
+      "rounds": 1,
+      "input": "高数作业预计得花三个小时",
+      "expect": "taskUpdates 1 条，targetHint=高数作业，estimatedMinutes=180；不带 planDate/status 等无关字段；不得新建",
+      "watch": ["⑫误新建", "②时长错值", "⑬多余字段"],
+      "note": "taskUpdates 的 estimatedMinutes 路径此前无用例覆盖"
+    },
+    {
+      "id": "TF44",
+      "aspect": "修改·带日期状语指认",
+      "rounds": 1,
+      "input": "把下周五的英语听力练习改到下周四",
+      "expect": "taskUpdates 1 条，targetHint=英语听力练习（不得把「下周五」当标题一部分），planDate=2026-10-22（下周四）；不得改错到 10-23",
+      "watch": ["⑫指认失败", "①日期错算"],
+      "note": "指认短语内含旧日期状语，改期目标=下周四 10-22"
+    },
+    {
+      "id": "TF45",
+      "aspect": "修改·跨轮部分更正",
+      "rounds": 2,
+      "turns": ["明天下午三点开组会", "时间改到四点"],
+      "expect": "第 1 轮 tasks（组会，planDate=2026-10-13，startTime=15:00）；第 2 轮 taskUpdates，targetHint=组会（或开组会），startTime=16:00，planDate 沿用 2026-10-13 不得置空或重猜",
+      "watch": ["⑯跨轮字段置空", "⑯跨轮重猜日期"],
+      "note": "提示词条目：跨轮修改沿用前文字段"
+    },
+    {
+      "id": "TF46",
+      "aspect": "混合·修改+新建",
+      "rounds": 1,
+      "input": "班会改到下午2点，另外周五取快递",
+      "expect": "taskUpdates 1 条（班会，startTime=14:00，planDate 不动=10-13）+ tasks 1 条（取快递，planDate=2026-10-16）；两类不互相串",
+      "watch": ["⑫漏一类", "⑬多余字段"],
+      "note": "提示词示例原句，验证真实表现"
+    },
+    {
+      "id": "TF47",
+      "aspect": "混合·备注与标题分离",
+      "rounds": 1,
+      "input": "明天上午九点给王老师发邮件问开题意见，附上论文提纲",
+      "expect": "tasks 1 条，title 不含「附上论文提纲」（如「给王老师发邮件问开题意见」），description 可含提纲内容；planDate=2026-10-13，startTime=09:00",
+      "watch": ["⑰标题污染", "⑰备注丢失"],
+      "note": "description 字段此前无用例覆盖"
+    },
+    {
+      "id": "TF48",
+      "aspect": "混合·记个任务引导",
+      "rounds": 1,
+      "input": "记个任务：周六上午和导师讨论开题",
+      "expect": "tasks 1 条，title=和导师讨论开题（不含「记个任务」字面），planDate=2026-10-17；「上午」无具体时刻不得编造 startTime（留空或明示）",
+      "watch": ["⑰标题污染", "③编造时间"],
+      "note": "「记个任务」引导词+冒号后置实质内容"
+    },
+    {
+      "id": "TF49",
+      "aspect": "混合·五字段全上",
+      "rounds": 1,
+      "input": "明天下午两点半在会议室开毕设中期检查会，预计一小时，重要紧急，学习类",
+      "expect": "tasks 1 条：planDate=2026-10-13，startTime=14:30，estimatedMinutes=60，quadrant=q1，scene=study——五个字段全部正确",
+      "watch": ["①时间错算", "②时长错值", "⑦quadrant 丢失", "⑥scene 丢失"],
+      "note": "单句复合多字段全中检查"
+    },
+    {
+      "id": "TF50",
+      "aspect": "守护·空壳请求",
+      "rounds": 1,
+      "input": "帮我记个任务",
+      "expect": "不产任何候选（tasks/taskUpdates 全空），用 clarificationQuestions 追问要记什么",
+      "watch": ["⑱空壳候选"],
+      "note": "提示词条目守护（prompt line 78），回归项"
+    }
+  ]
+}

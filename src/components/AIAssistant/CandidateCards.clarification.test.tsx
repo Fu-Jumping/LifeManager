@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { AIAssistantParseResult } from '../../types/ai';
 import CandidateCards from './CandidateCards';
 
@@ -57,43 +57,42 @@ const createResult = (
   },
 });
 
+// 双澄清面收口（2026-11-11 拍板）：候选页签澄清问题只读展示，
+// 回答入口唯一为对话输入框上方的提问卡片（Dock）。
 describe('CandidateCards clarification questions', () => {
-  it('renders single and multiple choice clarification controls and keeps submit disabled until answered', () => {
-    const onSelectionChange = vi.fn();
-    render(
-      <CandidateCards
-        result={createResult()}
-        clarificationSelections={{}}
-        onClarificationSelectionChange={onSelectionChange}
-        followUpValue=""
-        onFollowUpChange={vi.fn()}
-        onFollowUpSubmit={vi.fn()}
-        followUpSubmitDisabled
-      />,
-    );
+  it('renders clarification questions read-only with option labels and a dock hint', () => {
+    render(<CandidateCards result={createResult()} />);
 
     expect(screen.getByText('这件事要安排在今天还是明天？')).toBeInTheDocument();
     expect(screen.getByText('这更像新任务还是已有安排调整？')).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: '明天' })).toBeInTheDocument();
-    expect(screen.getByRole('checkbox', { name: '新任务' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '带着这些回答继续解析' })).toBeDisabled();
-
-    fireEvent.click(screen.getByRole('radio', { name: '明天' }));
-    expect(onSelectionChange).toHaveBeenCalledWith('schedule-day', ['tomorrow']);
+    // 选项以纯文本列出，不再有可点选控件。
+    expect(screen.getByText('可选项：今天 / 明天')).toBeInTheDocument();
+    expect(screen.getByText('可选项：新任务 / 已有安排调整')).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: '明天' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: '新任务' })).not.toBeInTheDocument();
+    // 只读问题节点携带 question id 供定位。
+    const questions = screen.getAllByTestId('ai-clarification-readonly-question');
+    expect(questions).toHaveLength(2);
+    expect(questions[0]).toHaveAttribute('data-question-id', 'schedule-day');
+    expect(questions[1]).toHaveAttribute('data-question-id', 'task-type');
   });
 
-  it('falls back to the current text-only follow-up flow when no clarification questions are present', () => {
-    render(
-      <CandidateCards
-        result={createResult({ clarificationQuestions: [] })}
-        followUpValue=""
-        onFollowUpChange={vi.fn()}
-        onFollowUpSubmit={vi.fn()}
-      />,
-    );
+  it('points users to the dock above the composer as the single answer entry', () => {
+    render(<CandidateCards result={createResult()} />);
+
+    expect(
+      screen.getByText('请在对话输入框上方的提问卡片中回答；回答后会连同本轮内容重新整理。'),
+    ).toBeInTheDocument();
+    // 旧「补充信息后继续解析」追问卡（TextArea + 提交按钮）已随收口移除。
+    expect(screen.queryByTestId('ai-follow-up-input')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ai-follow-up-submit')).not.toBeInTheDocument();
+  });
+
+  it('keeps the free-text notes alert and skips the question card when no questions exist', () => {
+    render(<CandidateCards result={createResult({ clarificationQuestions: [] })} />);
 
     expect(screen.queryByText('这件事要安排在今天还是明天？')).not.toBeInTheDocument();
     expect(screen.getByText('AI 还需要你补充的信息')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '带着补充重新解析' })).toBeDisabled();
+    expect(screen.queryByTestId('ai-clarification-readonly-question')).not.toBeInTheDocument();
   });
 });

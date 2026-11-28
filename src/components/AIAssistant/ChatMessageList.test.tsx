@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { vi } from 'vitest';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEmptyAIAssistantParsePayload } from '../../shared/ai/schemas';
+import { THINKING_TRUNCATION_SUFFIX } from '../../services/aiChatOrchestrator';
 import { ChatMessageList } from './ChatMessageList';
 import { aiAssistantRenderCounters } from './useAIChatController';
 import type {
@@ -406,10 +407,10 @@ describe('ChatMessageList 渲染性能（流式#6 memo 治理）', () => {
       />,
     );
     expect(screen.getByText('部分正文')).toBeInTheDocument();
-    // status:'streaming' 元信息分支激活（data-status 标记 + 生成中文案）。
+    // 生成中状态不在页脚重复显示，过程反馈统一由消息内工作过程时间线承载。
     const statusNode = document.querySelector('[data-status="streaming"]');
     expect(statusNode).not.toBeNull();
-    expect(statusNode?.textContent).toContain('生成中');
+    expect(statusNode?.textContent).not.toContain('生成中');
   });
 });
 
@@ -449,13 +450,15 @@ describe('ChatMessageList', () => {
     fireEvent.click(screen.getByRole('button', { name: '展开查看内容' }));
     fireEvent.click(screen.getByRole('button', { name: '展开调用工具' }));
     expect(screen.getByRole('button', { name: '查看依据 统计页导出' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '查看工具调用 web.search' })).toBeInTheDocument();
+    // 工具调用细节只在上方工作过程里静态展示，不再跳右栏工具页签。
+    expect(screen.getByText('web.search')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /查看工具调用/u })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '查看依据 统计页导出' }));
-    fireEvent.click(screen.getByRole('button', { name: '查看工具调用 web.search' }));
 
     expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({ tab: 'evidence' }));
-    expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({ tab: 'tools' }));
+    // 防回加：右栏 tools 页签已移除，任何入口都不应再跳到该页签。
+    expect(onInspect).not.toHaveBeenCalledWith(expect.objectContaining({ tab: 'tools' }));
 
     // 流程内运营卡不受影响。
     expect(screen.getByText('已阻止删除')).toBeInTheDocument();
@@ -617,18 +620,18 @@ describe('ChatMessageList 澄清静态化（状态表命中渲染静态卡，doc
 });
 
 describe('ChatMessageList agent working-process affordances', () => {
-  it('renders a live pending indicator while the turn is busy', () => {
+  it('keeps working-process feedback only in the message trace while busy', () => {
     render(
       <ChatMessageList
         {...baseProps}
         messages={[message]}
         onInspect={vi.fn()}
-        busy
       />,
     );
 
-    expect(screen.getByTestId('ai-chat-pending')).toBeInTheDocument();
-    expect(screen.getByText('正在理解你的请求…')).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-chat-pending')).toBeNull();
+    expect(screen.queryByText('正在理解你的请求…')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '收起工作过程' })).toBeInTheDocument();
   });
 
   it('derives a collapsible working-process trace with process content only', () => {
@@ -839,19 +842,17 @@ describe('ChatMessageList agent working-process affordances', () => {
     expect(onEditUserMessage).toHaveBeenCalledWith('帮我整理任务');
   });
 
-  it('cycles tool-aware pending phases when provided', () => {
+  it('does not render a second status row with rotating phase text', () => {
     render(
       <ChatMessageList
         {...baseProps}
         messages={[message]}
         onInspect={vi.fn()}
-        busy
-        pendingPhases={['正在理解你的请求…', '正在联网检索…']}
       />,
     );
 
-    expect(screen.getByTestId('ai-chat-pending')).toBeInTheDocument();
-    expect(screen.getByText('正在理解你的请求…')).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-chat-pending')).toBeNull();
+    expect(screen.queryByText('正在理解你的请求…')).not.toBeInTheDocument();
     expect(screen.queryByText('正在检索本地记录…')).not.toBeInTheDocument();
   });
 });
@@ -929,7 +930,37 @@ describe('ChatMessageList 思考过程步骤', () => {
     expect(screen.queryByText('思考过程')).not.toBeInTheDocument();
   });
 
-  it('keeps non-latest messages collapsed until manually expanded', () => {
+  it('keeps non-latest messages collapsed until manually expanded (非最新按角色判定)', () => {
+    // 语义更新（autoExpand 角色感知）：「非最新」以最后一条 assistant 消息为准，
+    // 后随的用户消息不再让旧回复收起，故此用例改用后随 assistant 消息构造非最新态。
+    const followUpAssistantMessage: AIChatMessage = {
+      ...message,
+      id: 'message-assistant-followup',
+      createdAt: '2026-05-24T09:06:00.000Z',
+      text: '新一轮回复',
+      blocks: [{ kind: 'text', text: '新一轮回复' }],
+    };
+
+    const { container } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[message, followUpAssistantMessage]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    // 历史回复不再是最新一条 assistant 消息：时间线保持收起，手动可展开。
+    // 两条回复各有时间线，断言按消息行作用域收敛到历史那条。
+    const historyArticle = container.querySelector('article[data-message-id="message-1"]');
+    expect(historyArticle).not.toBeNull();
+    const historyToggle = within(historyArticle as HTMLElement).getByRole('button', { name: '展开工作过程' });
+    expect(historyToggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(historyToggle);
+    expect(within(historyArticle as HTMLElement).getByRole('button', { name: '收起工作过程' }))
+      .toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('collapses a previous reply automatically once a newer assistant turn arrives (用户消息入列不收起)', () => {
     const followUpUserMessage: AIChatMessage = {
       id: 'message-user-followup',
       sessionId: 'session-1',
@@ -939,30 +970,12 @@ describe('ChatMessageList 思考过程步骤', () => {
       text: '再帮我看一眼',
       blocks: [{ kind: 'text', text: '再帮我看一眼' }],
     };
-
-    render(
-      <ChatMessageList
-        {...baseProps}
-        messages={[message, followUpUserMessage]}
-        onInspect={vi.fn()}
-      />,
-    );
-
-    // 历史回复不再是最新一条：时间线保持收起，手动可展开。
-    expect(screen.getByRole('button', { name: '展开工作过程' })).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(screen.getByRole('button', { name: '展开工作过程' }));
-    expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
-  });
-
-  it('collapses a previous reply automatically once a newer turn arrives', () => {
-    const followUpUserMessage: AIChatMessage = {
-      id: 'message-user-followup',
-      sessionId: 'session-1',
-      role: 'user',
-      createdAt: '2026-05-24T09:05:00.000Z',
-      status: 'complete',
-      text: '再帮我看一眼',
-      blocks: [{ kind: 'text', text: '再帮我看一眼' }],
+    const followUpAssistantMessage: AIChatMessage = {
+      ...message,
+      id: 'message-assistant-followup',
+      createdAt: '2026-05-24T09:06:00.000Z',
+      text: '新一轮回复',
+      blocks: [{ kind: 'text', text: '新一轮回复' }],
     };
 
     const { rerender } = render(
@@ -974,11 +987,22 @@ describe('ChatMessageList 思考过程步骤', () => {
     );
     expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
 
-    // 用户新消息入列后，旧回复失去「最新」身份并自动收回。
+    // 语义更新（autoExpand 角色感知）：用户消息（含乐观占位）入列后，
+    // 旧回复仍是最后一条 assistant，不再闪收。
     rerender(
       <ChatMessageList
         {...baseProps}
         messages={[message, followUpUserMessage]}
+        onInspect={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
+
+    // 新的 assistant 消息入列成为最新后，旧回复才自动收回。
+    rerender(
+      <ChatMessageList
+        {...baseProps}
+        messages={[message, followUpUserMessage, followUpAssistantMessage]}
         onInspect={vi.fn()}
       />,
     );
@@ -1032,5 +1056,173 @@ describe('ChatMessageList 思考过程步骤', () => {
         Object.defineProperty(HTMLElement.prototype, 'scrollHeight', originalScrollHeight);
       }
     }
+  });
+
+  it('思考超长截断尾注拆为独立弱化行，不混入滚动正文区域', () => {
+    const truncatedThinkingMessage: AIChatMessage = {
+      ...message,
+      id: 'message-truncated-thinking',
+      blocks: [
+        { kind: 'thinking', text: `主体思考第一段${THINKING_TRUNCATION_SUFFIX}` },
+        { kind: 'text', text: '回答' },
+      ],
+    };
+    const { container } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[truncatedThinkingMessage]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    // 尾注渲染为 thinkingbox 内、thinking 滚动区外的独立弱化行。
+    const truncatedNode = container.querySelector('.aiwb-trace__thinking-truncated');
+    expect(truncatedNode).not.toBeNull();
+    expect(truncatedNode?.textContent).toBe(THINKING_TRUNCATION_SUFFIX.trim());
+    // 正文滚动区域只承载主文本，不再拼接尾注。
+    const region = screen.getByRole('region', { name: '思考过程内容' });
+    expect(region.textContent).toBe('主体思考第一段');
+  });
+
+  it('折叠态思考预览在 80 字符处截断并加省略号', () => {
+    const longLine = '这'.repeat(120);
+    const previewThinkingMessage: AIChatMessage = {
+      ...message,
+      id: 'message-preview-thinking',
+      blocks: [
+        { kind: 'thinking', text: `${longLine}\n第二行思考` },
+        { kind: 'text', text: '回答' },
+      ],
+    };
+    const { container } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[previewThinkingMessage]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    // 默认展开；手动收起思考步骤回到一行预览。
+    fireEvent.click(screen.getByRole('button', { name: '收起思考过程' }));
+    const detail = container.querySelector('.aiwb-trace__detail');
+    expect(detail?.textContent).toBe(`${'这'.repeat(80)}…`);
+  });
+
+  it('工作过程开关与思考步骤开关暴露 aria-controls 且指向实际存在的容器 id', () => {
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[thinkingMessage]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    const traceToggle = screen.getByRole('button', { name: '收起工作过程' });
+    const traceRevealId = traceToggle.getAttribute('aria-controls');
+    expect(traceRevealId).toBeTruthy();
+    expect(document.getElementById(traceRevealId ?? '')).not.toBeNull();
+
+    const stepToggle = screen.getByRole('button', { name: '收起思考过程' });
+    const stepRevealId = stepToggle.getAttribute('aria-controls');
+    expect(stepRevealId).toBeTruthy();
+    expect(document.getElementById(stepRevealId ?? '')).not.toBeNull();
+  });
+});
+
+describe('ChatMessageList 流式占位收口与过程状态（占位/正式消息共用同一 id）', () => {
+  it('同一 id 从 streaming 收口为 complete 时思考步骤保持手动收起状态（不弹回）', () => {
+    const streamingMessage: AIChatMessage = {
+      id: 'ai-chat:1',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-05-24T09:00:00.000Z',
+      status: 'streaming',
+      text: '部分正文',
+      blocks: [
+        { kind: 'thinking', text: '流式思考中' },
+        { kind: 'text', text: '部分正文' },
+      ],
+    };
+
+    const { rerender } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[streamingMessage]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    // 占位阶段：最新回复时间线与思考步骤默认展开；用户手动收起思考步骤。
+    expect(screen.getByRole('button', { name: '收起思考过程' })).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(screen.getByRole('button', { name: '收起思考过程' }));
+    expect(screen.getByRole('button', { name: '展开思考过程' })).toHaveAttribute('aria-expanded', 'false');
+
+    // 收口：同一 id、status complete 的正式消息重渲染。React 按 key 调和保留组件
+    // 实例，手动收起状态（stepsTouched）不丢失——若 id 变化引发重挂载则会弹回展开。
+    const completedMessage: AIChatMessage = {
+      ...streamingMessage,
+      status: 'complete',
+      text: '正式回复全文',
+      blocks: [
+        { kind: 'thinking', text: '完整思考内容' },
+        { kind: 'text', text: '正式回复全文' },
+      ],
+    };
+    rerender(
+      <ChatMessageList
+        {...baseProps}
+        messages={[completedMessage]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: '展开思考过程' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: '收起思考过程' })).toBeNull();
+    expect(screen.getByText('正式回复全文')).toBeInTheDocument();
+  });
+
+  it('streaming 空正文占位在三点动画旁展示 streamStatus，无状态时渲染与现状一致', () => {
+    const settledMessage: AIChatMessage = {
+      id: 'message-settled-status',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-05-24T08:58:00.000Z',
+      status: 'complete',
+      text: '历史回复',
+      blocks: [{ kind: 'text', text: '历史回复' }],
+    };
+    const streamingWithStatus: AIChatMessage = {
+      id: 'ai-chat:2',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-05-24T09:00:00.000Z',
+      status: 'streaming',
+      text: '',
+      streamStatus: '正在检索本地记录…',
+      blocks: [{ kind: 'text', text: '' }],
+    };
+
+    const { rerender } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[settledMessage, streamingWithStatus]}
+        onInspect={vi.fn()}
+      />,
+    );
+    const pending = screen.getByTestId('ai-chat-streaming-empty');
+    const statusNode = pending.querySelector('.aiwb-pending__status');
+    expect(statusNode).not.toBeNull();
+    expect(statusNode?.textContent).toBe('正在检索本地记录…');
+
+    // 无 streamStatus 的占位：不渲染状态行（现状不变）。
+    const streamingBare: AIChatMessage = { ...streamingWithStatus, id: 'ai-chat:3', streamStatus: undefined };
+    rerender(
+      <ChatMessageList
+        {...baseProps}
+        messages={[settledMessage, streamingBare]}
+        onInspect={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('ai-chat-streaming-empty').querySelector('.aiwb-pending__status')).toBeNull();
   });
 });

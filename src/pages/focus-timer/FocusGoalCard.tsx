@@ -1,5 +1,5 @@
 import React from 'react';
-import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../assets/figma-greenhouse/figmaAssetManifest';
+import { ClipboardList, Plus, Sprout } from 'lucide-react';
 import type { FocusLog } from '../../types';
 import type {
   FocusHabitView,
@@ -23,9 +23,6 @@ export interface FocusGoalCardProps {
   actions: FocusTargetsActions;
 }
 
-const focusAssets = figmaGreenhouseAssets.focus;
-const focusGroups = figmaGreenhouseAssetGroups.focus;
-
 export const FocusGoalCard: React.FC<FocusGoalCardProps> = ({
   tasks,
   habits,
@@ -41,28 +38,9 @@ export const FocusGoalCard: React.FC<FocusGoalCardProps> = ({
 
   return (
     <section className="focus-goal-card" data-testid="focus-goal-card" aria-label="今日目标">
-      <img
-        className="focus-goal-card__decor focus-goal-card__decor--left"
-        src={focusAssets[focusGroups.leftCardDecor.leftVine]}
-        alt=""
-        data-figma-asset-name={focusGroups.leftCardDecor.leftVine}
-      />
-      <img
-        className="focus-goal-card__decor focus-goal-card__decor--right"
-        src={focusAssets[focusGroups.leftCardDecor.rightVine]}
-        alt=""
-        data-figma-asset-name={focusGroups.leftCardDecor.rightVine}
-      />
-      <img
-        className="focus-goal-card__decor focus-goal-card__decor--foreground"
-        src={focusAssets[focusGroups.leftCardDecor.foregroundPlant]}
-        alt=""
-        data-figma-asset-name={focusGroups.leftCardDecor.foregroundPlant}
-      />
-
       <div className="focus-goal-card__shell">
         <header className="focus-goal-card__header">
-          <img src={focusAssets[focusGroups.leftCardDecor.titlePlant]} alt="" />
+          <ClipboardList aria-hidden="true" />
           <h2>今日目标</h2>
         </header>
 
@@ -79,7 +57,7 @@ export const FocusGoalCard: React.FC<FocusGoalCardProps> = ({
             className={`focus-goal-card__tab${isTasksTab ? ' is-active' : ''}`}
             onClick={() => onTabChange('tasks')}
           >
-            {isTasksTab && <img src={focusAssets[focusGroups.leftCardDecor.activeTabPlant]} alt="" />}
+            {isTasksTab ? <ClipboardList aria-hidden="true" /> : null}
             今日任务
           </button>
           <button
@@ -89,7 +67,7 @@ export const FocusGoalCard: React.FC<FocusGoalCardProps> = ({
             className={`focus-goal-card__tab${!isTasksTab ? ' is-active' : ''}`}
             onClick={() => onTabChange('habits')}
           >
-            {!isTasksTab && <img src={focusAssets[focusGroups.leftCardDecor.activeTabPlant]} alt="" />}
+            {!isTasksTab ? <Sprout aria-hidden="true" /> : null}
             习惯打卡
           </button>
         </div>
@@ -137,7 +115,7 @@ export const FocusGoalCard: React.FC<FocusGoalCardProps> = ({
 
         {allowManualEntry && (
           <button type="button" className="focus-goal-card__manual" onClick={onManualEntry}>
-            <img src={focusAssets[focusGroups.targetActions.manualEntry]} alt="" />
+            <Plus aria-hidden="true" />
             补录今日专注记录
           </button>
         )}

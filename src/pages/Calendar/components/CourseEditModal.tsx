@@ -1,6 +1,6 @@
 // src/pages/Calendar/components/CourseEditModal.tsx
 import React, { useEffect, useState } from 'react';
-import { Button, Form, Input, InputNumber, Popconfirm, Select, Space, TimePicker, message } from 'antd';
+import { Button, Form, Input, InputNumber, Popconfirm, Segmented, Select, Space, TimePicker, message } from 'antd';
 import { DeleteOutlined, MinusCircleOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -10,8 +10,9 @@ import {
   softDeleteCourse,
 } from '../../../commands/calendar';
 import type { Course, CourseSchedule } from '../../../types';
-import GreenhouseSegmentedControl from '../../../components/GreenhouseSegmentedControl';
-import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
+import { PaperModal } from '../../../components/paper';
+
+const CALENDAR_PAPER_FLOATING_PANEL_CLASS = 'paper-floating calendar-paper-floating-panel';
 
 const { Option } = Select;
 
@@ -202,13 +203,14 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
     }
   };
 
-  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
-  const timePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
+  const selectClassNames = { popup: { root: CALENDAR_PAPER_FLOATING_PANEL_CLASS } };
+  const timePickerClassNames = { popup: { root: CALENDAR_PAPER_FLOATING_PANEL_CLASS } };
 
   return (
     <>
       <Form form={form} component={false} />
-      <GreenhouseModal
+      <PaperModal
+        className="calendar-paper-modal"
         title={course ? '编辑课程' : '新建课程'}
         open={visible}
         subtitle={course ? '调整课程信息与上课时间' : '添加课程到当前学期'}
@@ -228,7 +230,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
               okText="删除"
               cancelText="取消"
               okButtonProps={{ danger: true }}
-              classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
+              classNames={{ root: CALENDAR_PAPER_FLOATING_PANEL_CLASS }}
             >
               <Button danger icon={<DeleteOutlined />} className="task-edit-greenhouse-form__delete">
                 删除
@@ -289,13 +291,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                 {fields.map(({ key, name, ...restField }) => (
                   <div
                     key={key}
-                    style={{
-                      padding: 16,
-                      borderRadius: 8,
-                      border: '1px solid rgba(126, 164, 102, 0.24)',
-                      background: 'rgba(249, 255, 239, 0.18)',
-                      position: 'relative',
-                    }}
+                    className="course-edit-paper-schedule-card"
                   >
                     <Space wrap style={{ display: 'flex', marginBottom: 8 }} align="start">
                       <Form.Item
@@ -357,15 +353,15 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                         initialValue="all"
                         style={{ marginBottom: 0, marginLeft: 8 }}
                       >
-                        <GreenhouseSegmentedControl
+                        <Segmented
                           options={[
                             { value: 'all', label: '每周' },
                             { value: 'odd', label: '单周' },
                             { value: 'even', label: '双周' },
                           ]}
-                          ariaLabel="周类型"
+                          aria-label="周类型"
                           className="course-edit-modal__week-type"
-                          testId="course-edit-week-type-switch"
+                          data-testid="course-edit-week-type-switch"
                         />
                       </Form.Item>
                     </Space>
@@ -399,7 +395,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
           </Form.List>
           </section>
         </Form>
-      </GreenhouseModal>
+      </PaperModal>
     </>
   );
 };

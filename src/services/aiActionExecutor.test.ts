@@ -896,6 +896,95 @@ describe('aiActionExecutor', () => {
     expect(journals[AI_CHAT_FIXTURE_ACTIVE_DATE]?.lifeLog).toBe('旧记录');
   });
 
+  it('keeps the proposal pending when the journal append reports failure', async () => {
+    const { executor, journals, aiAssistantCommands } = createHarness();
+
+    // 2026-11-12 写入失败防线：命令层把 success:false 转成异常后，
+    // 提案不得被标成 executed，日志也不得写入。
+    aiAssistantCommands.appendDailySummaryDraft.mockRejectedValueOnce(
+      new Error('磁盘写入失败'),
+    );
+
+    await expect(
+      executor.executeAIActionProposal({
+        proposal: createProposal({
+          toolName: 'journal.appendDailySummary',
+          arguments: {
+            date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+            appendText: '追加内容',
+          },
+        }),
+        activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+        weekRange: WEEK_RANGE,
+        executor: 'auto',
+        nowIso: AI_CHAT_FIXTURE_NOW,
+      }),
+    ).rejects.toThrow('磁盘写入失败');
+
+    expect(journals[AI_CHAT_FIXTURE_ACTIVE_DATE]?.lifeLog ?? '').not.toContain('追加内容');
+  });
+
+  it('does not blind-undo a journal append when the entry was edited afterwards', async () => {
+    const { executor, journals, journalCommands } = createHarness();
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'journal.appendDailySummary',
+        arguments: {
+          date: AI_CHAT_FIXTURE_ACTIVE_DATE,
+          appendText: '追加内容',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    // 追加之后用户手工补写了一段：整篇快照覆盖会把它冲掉，撤销必须拒绝。
+    journals[AI_CHAT_FIXTURE_ACTIVE_DATE] = {
+      ...journals[AI_CHAT_FIXTURE_ACTIVE_DATE]!,
+      lifeLog: '旧记录\n\n追加内容\n\n手工补充',
+    };
+
+    await expect(
+      executor.undoAIActionExecution(result.execution, {
+        nowIso: '2026-05-24T10:00:00.000Z',
+      }),
+    ).rejects.toThrow('日记在追加后已有修改，撤销未执行');
+    expect(journalCommands.upsertJournalEntry).not.toHaveBeenCalled();
+    expect(journals[AI_CHAT_FIXTURE_ACTIVE_DATE]?.lifeLog).toBe('旧记录\n\n追加内容\n\n手工补充');
+  });
+
+  it('undoes a journal append to an empty log when no journal existed before', async () => {
+    const { executor, journals, journalCommands } = createHarness();
+    const emptyDate = '2026-05-25';
+
+    const result = await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'journal.appendDailySummary',
+        arguments: {
+          date: emptyDate,
+          appendText: '追加内容',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    await executor.undoAIActionExecution(result.execution, {
+      nowIso: '2026-05-24T10:00:00.000Z',
+    });
+
+    // 追加前该日期没有日记：撤销回写到空正文（沿用「清空正文」语义，不留旧内容）。
+    expect(journalCommands.upsertJournalEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ date: emptyDate, lifeLog: '' }),
+    );
+    expect(journals[emptyDate]?.lifeLog).toBe('');
+  });
+
   it('executes weeklyReview.append through AI assistant commands', async () => {
     const { executor, weeklyReviews, aiAssistantCommands } = createHarness();
 
@@ -1049,6 +1138,72 @@ describe('aiActionExecutor', () => {
     expect(taskCommands.softDeleteTask).toHaveBeenCalledWith(
       'task-created-1',
       '2026-05-24T10:00:00.000Z',
+    );
+  });
+
+  // 2026-11-10 G3 立项①：周期候选参数（dateMode/recurringRule/recurringPhrase）透传候选。
+  it('passes recurring args through task.create into the candidate', async () => {
+    const { executor, aiAssistantCommands } = createHarness();
+
+    await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'task.create',
+        title: '新建周期任务',
+        summary: '新建任务「给多肉浇水」',
+        arguments: {
+          title: '给多肉浇水',
+          planDate: '2026-10-13',
+          dateMode: 'recurring',
+          recurringRule: { frequency: 'daily', interval: 2 },
+          recurringPhrase: '每隔一天',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(aiAssistantCommands.confirmTaskCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '给多肉浇水',
+        recurringPhrase: '每隔一天',
+        recurring: { frequency: 'daily', interval: 2 },
+      }),
+      expect.anything(),
+    );
+  });
+
+  // 2026-11-11 R2：dateMode:'range' 的起止日期必须还原成候选 dateRange，
+  // 否则执行层会把多天任务写成单日任务。
+  it('passes finite date range args through task.create into the candidate', async () => {
+    const { executor, aiAssistantCommands } = createHarness();
+
+    await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'task.create',
+        title: '新建跨天任务',
+        summary: '新建任务「去杭州出差」',
+        arguments: {
+          title: '去杭州出差',
+          dateMode: 'range',
+          startDate: '2026-11-12',
+          endDate: '2026-11-15',
+          dateRangePhrase: '11月12日到15日',
+        },
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user-confirmed',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(aiAssistantCommands.confirmTaskCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '去杭州出差',
+        dateRange: { startDate: '2026-11-12', endDate: '2026-11-15', days: 4 },
+      }),
+      expect.anything(),
     );
   });
 
@@ -1469,7 +1624,7 @@ describe('aiActionExecutor', () => {
     );
   });
 
-  it('falls back to count/daily when habit.create args are incomplete', async () => {
+  it('falls back to count/daily when habit.create args are incomplete (可选字段缺省，形状须过合同)', async () => {
     const { executor, aiAssistantCommands } = createHarness();
 
     await executor.executeAIActionProposal({
@@ -1477,9 +1632,11 @@ describe('aiActionExecutor', () => {
         toolName: 'habit.create',
         title: '新建习惯',
         summary: '新建习惯「拉伸」',
+        // M7（2026-10-28）：执行前复验会按当前合同校验参数形状——此前这里放的是
+        // 非法的 frequency:{type:'weekly'}（weekly 缺 byDay），现改用可选字段缺省
+        // 形状；宽容回退仍覆盖「缺省可选字段」，非法形状由复验拦截（见复验用例）。
         arguments: {
           title: '拉伸',
-          frequency: { type: 'weekly' },
         },
       }),
       activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
@@ -2211,5 +2368,116 @@ describe('aiActionExecutor', () => {
     })).rejects.toThrow('Blocked AI action cannot be executed');
 
     expect(taskCommands.updateTaskFields).not.toHaveBeenCalled();
+  });
+});
+
+describe('高危速修 2026-10-28：课表缺省保留（H4）与执行前复验（M7）', () => {
+  it('course.upsert 未提供 schedule 时保留既有课表（只改教师不丢上课时间）', async () => {
+    const { executor, calendarRepo, calendarCommands } = createHarness();
+    const existingSchedule: CourseSchedule[] = [{
+      id: 'slot-1',
+      dayOfWeek: 2,
+      startTime: '10:00',
+      endTime: '11:40',
+      location: '教一 101',
+      weekType: 'all',
+      startWeek: 1,
+      endWeek: 18,
+    }];
+    calendarRepo.readCourses.mockResolvedValue([{
+      id: 'course-1',
+      name: '高等数学',
+      teacher: '旧教师',
+      color: '#10B981',
+      schedule: existingSchedule,
+      semesterId: 'semester-current',
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      updatedAt: AI_CHAT_FIXTURE_NOW,
+      deletedAt: null,
+    }]);
+
+    await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'course.upsert',
+        title: '更新课程',
+        summary: '只改教师',
+        arguments: { courseId: 'course-1', name: '高等数学', teacher: '新教师' },
+        executionMode: 'confirm',
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(calendarCommands.saveCourse).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'course-1',
+        name: '高等数学',
+        teacher: '新教师',
+        schedule: existingSchedule,
+      }),
+      AI_CHAT_FIXTURE_NOW,
+    );
+  });
+
+  it('course.upsert 显式提供 schedule 时按整组替换执行（风险层已升确认）', async () => {
+    const { executor, calendarCommands } = createHarness();
+
+    await executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'course.upsert',
+        title: '更新课程',
+        summary: '改时间',
+        arguments: {
+          name: '高等数学',
+          schedule: [{ dayOfWeek: 3, startTime: '14:00', endTime: '15:40' }],
+        },
+        executionMode: 'confirm',
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    const saveCall = calendarCommands.saveCourse.mock.calls[0]?.[0] as {
+      schedule: CourseSchedule[];
+    } | undefined;
+    expect(saveCall?.schedule).toHaveLength(1);
+    expect(saveCall?.schedule[0]).toMatchObject({
+      dayOfWeek: 3,
+      startTime: '14:00',
+      endTime: '15:40',
+    });
+  });
+
+  it('旧提案参数未过当前校验时执行前复验拦截（M7：不按构建时刻的旧裁决执行）', async () => {
+    const { executor, calendarCommands } = createHarness();
+
+    await expect(executor.executeAIActionProposal({
+      proposal: createProposal({
+        toolName: 'course.upsert',
+        title: '更新课程',
+        summary: '残缺槽位',
+        // 槽位缺时间字段：按 2026-10-28 之前的校验规则放行，当前规则拦截。
+        arguments: { name: '高等数学', schedule: [{ dayOfWeek: 1 }] },
+        executionMode: 'confirm',
+      }),
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      executor: 'user',
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    })).rejects.toThrow('执行前复验未通过');
+
+    expect(calendarCommands.saveCourse).not.toHaveBeenCalled();
+  });
+
+  it('isAIActionToolUndoable 以真实撤销能力为信号（M7）', async () => {
+    const { isAIActionToolUndoable } = await import('./aiActionExecutor');
+    expect(isAIActionToolUndoable('task.create')).toBe(true);
+    expect(isAIActionToolUndoable('course.upsert')).toBe(true);
+    expect(isAIActionToolUndoable('blocked.delete')).toBe(false);
+    expect(isAIActionToolUndoable('nonexistent.tool')).toBe(false);
   });
 });

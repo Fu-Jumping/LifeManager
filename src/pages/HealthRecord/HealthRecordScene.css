@@ -1,3 +1,11 @@
+@font-face {
+  font-family: 'HealthPaperDisplay';
+  src: url('../../assets/home-v1/fonts/ChillJinshuSong_CompactRegular.otf') format('opentype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 .health-record-page-root {
   height: 100%;
   min-height: 0;
@@ -5,445 +13,195 @@
 }
 
 .health-record-figma-scene {
-  --health-record-green: #206236;
-  --health-record-green-dark: #084b2a;
-  --health-record-text: #295b3c;
-  --health-record-text-soft: #55694c;
-  --health-record-muted: #8b927f;
-  --health-record-border: rgba(217, 223, 200, 0.92);
-  --health-record-border-strong: rgba(181, 200, 158, 0.88);
-  --health-record-glass: rgba(253, 252, 247, 0.78);
-  --health-record-glass-strong: rgba(255, 255, 250, 0.9);
-  --health-record-glass-shell: var(--lm-material-float);
-  --health-record-glass-border: rgba(213, 226, 195, 0.86);
-  --health-record-glass-shadow: rgba(72, 102, 67, 0.1);
-  --health-record-glass-blur: 7px;
-  --health-record-panel-shadow: 0 14px 26px rgba(65, 95, 52, 0.1);
-  --health-record-stone-top-offset: var(--greenhouse-stone-top-offset, clamp(124px, 14.5vh, 168px));
-  --health-record-page-inset: var(--greenhouse-page-inset, clamp(16px, 1.65vw, 30px));
-  --health-record-scrollbar-thumb: rgba(32, 98, 54, 0.46);
-  --health-record-glass-texture-opacity: 0.08;
-  --health-record-paper-texture-opacity: 0.06;
-  --health-record-mist-texture-opacity: 0.08;
-  --generated-health-glass-texture-size: clamp(1120px, 82vw, 1760px) clamp(1120px, 82vw, 1760px);
-  --generated-health-paper-texture-size: clamp(920px, 70vw, 1420px) clamp(920px, 70vw, 1420px);
   position: relative;
   width: 100%;
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  color: var(--health-record-text);
-  background: transparent;
-  isolation: isolate;
-  font-family: "Alibaba PuHuiTi", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  color: var(--lm-paper-text);
+  background: var(--lm-paper-bg);
+  font-family: var(--lm-paper-font);
+  animation: health-record-paper-enter var(--lm-paper-motion-base) var(--lm-paper-ease);
 }
 
-.health-record-figma-scene::before {
-  content: "";
+.health-record-figma-scene button,
+.health-record-figma-scene input,
+.health-record-figma-scene textarea,
+.health-record-figma-scene select {
+  font-family: var(--lm-paper-font);
+}
+
+.health-record-figma-scene .ant-btn-primary:not(.ant-btn-dangerous),
+.diet-entry-paper-modal .ant-btn-primary:not(.ant-btn-dangerous),
+.diet-icon-picker-paper-modal .ant-btn-primary:not(.ant-btn-dangerous),
+.water-goal-paper-modal .ant-btn-primary:not(.ant-btn-dangerous) {
+  border-color: var(--lm-paper-accent);
+  background: var(--lm-paper-accent);
+  color: var(--lm-paper-text-inverse);
+  box-shadow: none;
+}
+
+.health-record-figma-scene .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):hover,
+.health-record-figma-scene .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):focus-visible,
+.diet-entry-paper-modal .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):hover,
+.water-goal-paper-modal .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):hover {
+  border-color: var(--lm-paper-accent-hover);
+  background: var(--lm-paper-accent-hover);
+  color: var(--lm-paper-text-inverse);
+}
+
+@keyframes health-record-paper-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.health-record-figma-scene__frame {
   position: absolute;
   inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.1), transparent 24%),
-    radial-gradient(circle at 12% 8%, rgba(255, 250, 223, 0.18), transparent 26%),
-    radial-gradient(circle at 88% 15%, rgba(202, 225, 174, 0.12), transparent 28%);
-}
-
-.health-record-figma-scene__workspace {
-  position: absolute;
-  top: clamp(8px, 1vh, 14px);
-  bottom: var(--health-record-stone-top-offset);
-  z-index: 1;
   left: 50%;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: clamp(8px, 1.1vh, 14px);
-  width: min(calc(100% - (var(--health-record-page-inset) * 2)), 1604px);
-  height: auto;
+  display: flex;
+  width: min(calc(100% - 32px), 1500px);
   min-height: 0;
-  margin-top: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  overflow: visible;
+  align-items: stretch;
+  padding: 16px 0;
   box-sizing: border-box;
   transform: translateX(-50%);
-}
-
-.health-record-figma-scene__workspace::before,
-.health-record-figma-scene__workspace::after {
-  content: "";
-  position: absolute;
-  pointer-events: none;
-}
-
-.health-record-figma-scene__workspace::before {
-  display: none;
-}
-
-.health-record-figma-scene__workspace::after {
-  display: none;
-}
-
-.health-record-figma-scene--diet .health-record-figma-scene__workspace::after {
-  opacity: 0.14;
-}
-
-.health-record-figma-scene__workspace > * {
-  position: relative;
-  z-index: 1;
-}
-
-.health-record-figma-scene__hero {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(330px, 1fr) auto;
-  align-items: center;
-  gap: clamp(10px, 1vw, 16px);
-  min-width: 0;
-  min-height: clamp(104px, 12vh, 126px);
-  padding: clamp(8px, 1vh, 12px) clamp(12px, 1.25vw, 18px);
-  border: 1px solid rgba(220, 230, 204, 0.64);
-  border-radius: 16px;
-  background:
-    var(--greenhouse-glass-condensation-mist, none),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.2), transparent 24% 78%, rgba(255, 255, 255, 0.11)),
-    linear-gradient(180deg, rgba(253, 252, 247, 0.42), rgba(253, 252, 247, 0.08));
-  background-repeat: repeat, no-repeat, no-repeat;
-  background-size: 640px 640px, 100% 100%, 100% 100%;
-  background-position: -62px -164px, center, center;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.72),
-    inset 0 -1px 0 rgba(141, 174, 126, 0.12);
-  backdrop-filter: blur(6px) saturate(142%);
-  -webkit-backdrop-filter: blur(6px) saturate(142%);
   overflow: hidden;
 }
 
-.health-record-figma-scene__hero::after {
-  content: "";
-  position: absolute;
-  inset: 7px;
-  border: 1px solid rgba(222, 226, 204, 0.74);
+.health-record-figma-scene__workspace {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ---------------- Hero ---------------- */
+
+.health-record-figma-scene__hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  min-height: 72px;
+  padding: 12px 16px;
+  border: 1px solid var(--lm-paper-line);
   border-radius: 12px;
-  pointer-events: none;
+  box-sizing: border-box;
+  background: var(--lm-paper-surface);
+  box-shadow: var(--lm-paper-shadow-card);
 }
 
 .health-record-figma-scene__hero-copy {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  grid-template-columns: clamp(104px, 8.5vw, 142px) minmax(0, 1fr);
-  align-items: center;
-  gap: clamp(10px, 1vw, 16px);
   min-width: 0;
 }
 
-.health-record-figma-scene__hero-plant {
-  width: 100%;
-  height: clamp(72px, 8.5vh, 96px);
-  object-fit: contain;
-  object-position: left center;
-  opacity: 0.9;
-  pointer-events: none;
-  user-select: none;
-}
-
-.health-record-figma-scene__hero-text {
-  min-width: 0;
-}
-
-.health-record-figma-scene__hero-text h1 {
+.health-record-figma-scene__hero-text h1,
+.health-record-figma-scene__hero-copy h1 {
   margin: 0;
-  color: var(--health-record-green-dark);
-  font-size: clamp(26px, 1.9vw, 34px);
-  line-height: 1.05;
-  font-weight: 800;
+  color: var(--lm-paper-text);
+  font-family: 'HealthPaperDisplay', var(--lm-home-title-font, 'Songti SC', 'Noto Serif SC', serif);
+  font-size: 24px;
+  font-weight: 400;
+  line-height: 1.2;
   letter-spacing: 0;
 }
 
-.health-record-figma-scene__hero-text p {
-  margin: 8px 0 0;
-  color: var(--health-record-muted);
-  font-size: clamp(13px, 0.86vw, 15px);
-  line-height: 1.32;
-  letter-spacing: 0;
+.health-record-figma-scene__hero-text p,
+.health-record-figma-scene__hero-copy p {
+  margin: 4px 0 0;
+  overflow: hidden;
+  color: var(--lm-paper-text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .health-record-figma-scene__hero-controls {
-  position: relative;
-  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: clamp(7px, 0.8vw, 12px);
+  gap: 8px;
   min-width: 0;
   flex-wrap: nowrap;
 }
 
-.health-record-section-switch {
-  --health-record-section-switch-gap: 4px;
-  --health-record-section-switch-sleep-width: 112px;
-  --health-record-section-switch-diet-width: 154px;
-  --health-record-section-switch-thumb-width: var(--health-record-section-switch-sleep-width);
-  --health-record-section-switch-thumb-x: 0px;
-  position: relative;
-  display: grid;
-  grid-template-columns: var(--health-record-section-switch-sleep-width) var(--health-record-section-switch-diet-width);
-  gap: var(--health-record-section-switch-gap);
-  align-items: center;
-  height: 44px;
-  padding: 4px;
-  border: 1px solid rgba(213, 226, 195, 0.82);
-  border-radius: 22px;
-  background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.18) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.1) calc(100% - 1px)),
-    var(--greenhouse-glass-condensation-droplets, none),
-    var(--greenhouse-glass-condensation-streaks, none),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.44), rgba(248, 252, 236, 0.18)),
-    rgba(255, 254, 244, 0.74);
-  background-repeat: no-repeat, repeat, repeat, no-repeat, no-repeat;
-  background-size: 100% 100%, 420px 420px, 520px 520px, 100% 100%, 100% 100%;
-  background-position: center, 228px 88px, -284px 132px, center, center;
-  box-shadow:
-    0 6px 14px rgba(55, 78, 32, 0.1),
-    inset 0 1px 0 rgba(255, 255, 255, 0.76),
-    inset 0 -1px 0 rgba(124, 161, 108, 0.12);
-  backdrop-filter: blur(5px) saturate(142%);
-  -webkit-backdrop-filter: blur(5px) saturate(142%);
+.health-record-section-tabs.paper-tabs {
+  flex: 0 0 auto;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--lm-paper-fill);
 }
 
-.health-record-section-switch[data-active-section="diet"] {
-  --health-record-section-switch-thumb-width: var(--health-record-section-switch-diet-width);
-  --health-record-section-switch-thumb-x: calc(var(--health-record-section-switch-sleep-width) + var(--health-record-section-switch-gap));
-}
-
-.health-record-section-switch__thumb {
-  position: absolute;
-  top: 4px;
-  bottom: 4px;
-  left: 4px;
-  z-index: 0;
-  width: var(--health-record-section-switch-thumb-width);
-  border: 1px solid rgba(226, 238, 214, 0.68);
-  border-radius: 18px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.18), transparent 38%),
-    linear-gradient(135deg, #2b7b45, var(--health-record-green));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    inset 0 -1px 0 rgba(0, 42, 22, 0.18),
-    0 6px 12px rgba(32, 98, 54, 0.18);
-  transform: translateX(var(--health-record-section-switch-thumb-x));
-  transition:
-    width 380ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 380ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 260ms ease;
-  pointer-events: none;
-}
-
-.health-record-section-switch__item {
-  position: relative;
-  z-index: 1;
+.health-record-section-tabs .paper-tab {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  width: 100%;
-  height: 34px;
-  min-width: 0;
-  border: 1px solid transparent;
-  border-radius: 18px;
-  color: var(--health-record-text-soft);
-  background: transparent;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 650;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 13px;
   line-height: 1;
+}
+
+.health-record-section-tabs .paper-tab .anticon {
+  font-size: 15px;
+}
+
+.health-record-section-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   white-space: nowrap;
-  cursor: pointer;
-  transition:
-    color 260ms ease,
-    transform 220ms ease;
-}
-
-.health-record-section-switch__item img {
-  width: 18px;
-  height: 18px;
-  object-fit: contain;
-  flex: 0 0 auto;
-}
-
-.health-record-section-switch__item.is-active {
-  color: #fbfbf5;
-  border-color: transparent;
-  background: transparent;
-  box-shadow: none;
-  text-shadow: 0 1px 8px rgba(0, 45, 25, 0.24);
-}
-
-.health-record-section-switch__item.is-active img {
-  filter: brightness(0) invert(1);
-  opacity: 0.96;
-}
-
-.health-record-section-switch__item:not(.is-active):hover {
-  color: var(--health-record-green-dark);
-  transform: translateY(-1px);
-}
-
-.health-record-section-switch__item:active {
-  transform: translateY(1px) scale(0.98);
-}
-
-.health-record-section-switch__item:focus-visible {
-  outline: 2px solid rgba(32, 98, 54, 0.54);
-  outline-offset: 2px;
-}
-
-.health-record-range-switch {
-  --health-record-range-thumb-x: 0%;
-  position: relative;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 34px;
-  padding: 4px;
-  border: 1px solid rgba(213, 226, 195, 0.82);
-  border-radius: 999px;
-  background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.18) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.1) calc(100% - 1px)),
-    var(--greenhouse-glass-condensation-droplets, none),
-    var(--greenhouse-glass-condensation-streaks, none),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.44), rgba(248, 252, 236, 0.18)),
-    rgba(255, 254, 244, 0.74);
-  background-repeat: no-repeat, repeat, repeat, no-repeat, no-repeat;
-  background-size: 100% 100%, 420px 420px, 520px 520px, 100% 100%, 100% 100%;
-  background-position: center, 228px 88px, -284px 132px, center, center;
-  box-shadow:
-    0 6px 14px rgba(55, 78, 32, 0.1),
-    inset 0 1px 0 rgba(255, 255, 255, 0.76),
-    inset 0 -1px 0 rgba(124, 161, 108, 0.12);
-  backdrop-filter: blur(5px) saturate(142%);
-  -webkit-backdrop-filter: blur(5px) saturate(142%);
-  overflow: hidden;
-}
-
-.health-record-range-switch[data-active-option="second"] {
-  --health-record-range-thumb-x: 100%;
-}
-
-.health-record-range-switch__thumb {
-  position: absolute;
-  inset: 4px auto 4px 4px;
-  z-index: 0;
-  width: calc((100% - 8px) / 2);
-  border: 1px solid rgba(226, 238, 214, 0.68);
-  border-radius: 999px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.18), transparent 38%),
-    linear-gradient(135deg, #2b7b45, var(--health-record-green));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    inset 0 -1px 0 rgba(0, 42, 22, 0.18),
-    0 6px 12px rgba(32, 98, 54, 0.18);
-  transform: translateX(var(--health-record-range-thumb-x));
-  transition:
-    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 180ms ease;
-  pointer-events: none;
-}
-
-.health-record-range-switch__item {
-  position: relative;
-  z-index: 1;
-  min-width: 0;
-  border: 0;
-  border-radius: 999px;
-  color: rgba(49, 83, 55, 0.68);
-  background: transparent;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 750;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    color 160ms ease,
-    transform 150ms ease;
-}
-
-.health-record-range-switch__item.is-active {
-  color: #fbfbf5;
-  text-shadow: 0 1px 8px rgba(0, 45, 25, 0.24);
-}
-
-.health-record-range-switch__item:not(.is-active):hover {
-  color: var(--health-record-green-dark);
-  transform: translateY(-1px);
-}
-
-.health-record-range-switch__item:active {
-  transform: translateY(1px) scale(0.98);
-}
-
-.health-record-range-switch__item:focus-visible {
-  outline: 2px solid rgba(32, 98, 54, 0.48);
-  outline-offset: 1px;
 }
 
 .health-record-hero-button.ant-btn,
 .health-record-date-picker.ant-picker {
-  height: 44px;
-  border: 1px solid rgba(221, 225, 210, 0.94);
-  border-radius: 22px;
-  color: var(--health-record-green);
-  background: rgba(250, 250, 240, 0.82);
-  box-shadow:
-    0 9px 18px rgba(62, 88, 48, 0.1),
-    inset 0 1px 0 rgba(255, 255, 255, 0.82);
-  font-size: 14px;
-  font-weight: 650;
+  height: 40px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 8px;
+  background: var(--lm-paper-surface);
+  box-shadow: none;
+  font-size: 13px;
 }
 
 .health-record-hero-button.ant-btn {
-  padding-inline: 16px;
+  padding-inline: 14px;
+  color: var(--lm-paper-text);
 }
 
-.health-record-hero-button.ant-btn:hover,
-.health-record-hero-button.ant-btn:focus-visible,
-.health-record-date-picker.ant-picker:hover,
-.health-record-date-picker.ant-picker-focused {
-  border-color: rgba(32, 98, 54, 0.46);
-  color: var(--health-record-green-dark);
-  background: rgba(255, 255, 246, 0.92);
-  box-shadow:
-    0 12px 24px rgba(32, 98, 54, 0.13),
-    inset 0 1px 0 rgba(255, 255, 255, 0.88);
-}
-
-.health-record-hero-button.ant-btn:active {
-  transform: translateY(1px) scale(0.985);
-  box-shadow:
-    0 6px 14px rgba(32, 98, 54, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.82);
+.health-record-hero-button.ant-btn:not(:disabled):hover,
+.health-record-hero-button.ant-btn:not(:disabled):focus-visible {
+  border-color: var(--lm-paper-accent);
+  color: var(--lm-paper-accent);
+  background: var(--lm-paper-accent-soft);
 }
 
 .health-record-date-picker.ant-picker {
-  width: clamp(156px, 11vw, 184px);
-  padding-inline: 16px;
+  width: 142px;
+  padding-inline: 11px;
+}
+
+.health-record-date-picker.ant-picker:hover,
+.health-record-date-picker.ant-picker-focused {
+  border-color: var(--lm-paper-accent);
+  box-shadow: 0 0 0 2px var(--lm-paper-accent-soft);
 }
 
 .health-record-date-picker .ant-picker-input > input {
-  color: var(--health-record-green);
-  font-size: 14px;
-  font-weight: 650;
+  color: var(--lm-paper-text);
+  font-size: 13px;
+}
+
+.health-record-date-picker .ant-picker-suffix {
+  color: var(--lm-paper-text-tertiary);
 }
 
 .health-record-sr-state {
@@ -455,17 +213,136 @@
   white-space: nowrap;
 }
 
+/* ---------------- Range switch ---------------- */
+
+.health-record-range-switch {
+  --health-record-range-thumb-x: 0%;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  padding: 3px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 8px;
+  box-sizing: border-box;
+  background: var(--lm-paper-fill);
+  overflow: hidden;
+}
+
+.health-record-range-switch[data-active-option="second"] {
+  --health-record-range-thumb-x: 100%;
+}
+
+.health-record-range-switch__thumb {
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  z-index: 0;
+  width: calc((100% - 6px) / 2);
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 6px;
+  background: var(--lm-paper-surface);
+  box-shadow: 0 1px 2px rgba(43, 37, 30, 0.08);
+  transform: translateX(var(--health-record-range-thumb-x));
+  transition: transform var(--lm-paper-motion-fast) var(--lm-paper-ease);
+  pointer-events: none;
+}
+
+.health-record-range-switch__item {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  border: 0;
+  border-radius: 6px;
+  color: var(--lm-paper-text-secondary);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--lm-paper-motion-fast) var(--lm-paper-ease);
+}
+
+.health-record-range-switch__item.is-active {
+  color: var(--lm-paper-text);
+  font-weight: 600;
+}
+
+.health-record-range-switch__item:not(.is-active):hover {
+  color: var(--lm-paper-text);
+}
+
+.health-record-range-switch__item:focus-visible {
+  outline: 2px solid var(--lm-paper-accent);
+  outline-offset: 1px;
+}
+
+/* ---------------- Stage and panels ---------------- */
+
 .health-record-figma-scene__stage {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  animation: health-record-section-enter 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: health-record-paper-enter var(--lm-paper-motion-base) var(--lm-paper-ease);
 }
+
+.health-record-paper-panel {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+  padding: 14px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 12px;
+  box-sizing: border-box;
+  background: var(--lm-paper-surface);
+  box-shadow: var(--lm-paper-shadow-card);
+  overflow: hidden;
+}
+
+.health-record-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  min-height: 24px;
+}
+
+.health-record-panel-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--lm-paper-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.health-record-panel-title > .anticon {
+  flex: 0 0 auto;
+  color: var(--lm-paper-text-tertiary);
+  font-size: 16px;
+}
+
+.health-record-panel-title span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------------- Sleep ---------------- */
 
 .health-sleep-layout {
   display: grid;
-  grid-template-columns: minmax(286px, 360px) minmax(390px, 1fr) minmax(300px, 460px);
-  gap: clamp(10px, 1vw, 18px);
+  grid-template-columns: minmax(236px, 0.76fr) minmax(360px, 1.42fr) minmax(272px, 1fr);
+  gap: 12px;
   width: 100%;
   height: 100%;
   min-width: 0;
@@ -476,14 +353,14 @@
 .health-sleep-main-column,
 .health-sleep-side-column {
   display: grid;
-  gap: clamp(10px, 1.05vh, 14px);
+  gap: 12px;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
 }
 
 .health-sleep-main-column {
-  grid-template-rows: minmax(330px, 1fr) minmax(132px, 0.24fr);
+  grid-template-rows: minmax(250px, 0.95fr) minmax(250px, 1.05fr);
 }
 
 .health-sleep-side-column {
@@ -491,274 +368,134 @@
 }
 
 .health-sleep-history-panel {
-  display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: 10px;
-  padding: 14px 12px 10px;
 }
 
 .health-sleep-history-list {
   display: flex;
   min-height: 0;
   flex-direction: column;
-  gap: 8px;
-  overflow-y: auto;
+  gap: 6px;
   padding-right: 3px;
+  overflow-y: auto;
+}
+
+.health-sleep-history-list .ant-empty {
+  margin: auto 0;
+  color: var(--lm-paper-text-secondary);
 }
 
 .health-sleep-history-item {
   position: relative;
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto minmax(0, auto);
+  grid-template-columns: 18px minmax(0, 1fr) auto 14px;
   align-items: center;
   gap: 8px;
-  min-height: 48px;
-  padding: 8px 10px;
-  border: 1px solid rgba(217, 223, 200, 0.72);
-  border-radius: 12px;
-  color: var(--health-record-text);
-  background: var(--lm-material-surface);
+  min-height: 42px;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--lm-paper-text);
+  background: transparent;
   font: inherit;
-  font-size: 13px;
+  font-size: 12px;
   text-align: left;
   cursor: pointer;
   transition:
-    border-color 160ms ease,
-    background-color 160ms ease,
-    box-shadow 160ms ease,
-    transform 160ms ease;
+    border-color var(--lm-paper-motion-fast) var(--lm-paper-ease),
+    background-color var(--lm-paper-motion-fast) var(--lm-paper-ease);
 }
 
 .health-sleep-history-item:hover {
-  border-color: rgba(160, 197, 128, 0.72);
-  background: var(--lm-material-surface-strong);
-  box-shadow: 0 8px 16px rgba(65, 95, 52, 0.08);
-}
-
-.health-sleep-history-item:active {
-  transform: translateY(1px) scale(0.992);
-  box-shadow: 0 4px 10px rgba(65, 95, 52, 0.08);
+  background: var(--lm-paper-surface-hover);
 }
 
 .health-sleep-history-item:focus-visible {
-  outline: 2px solid rgba(32, 98, 54, 0.55);
+  outline: 2px solid var(--lm-paper-accent);
   outline-offset: 1px;
 }
 
-.health-sleep-history-item > span {
+.health-sleep-history-item.is-selected {
+  border-color: color-mix(in srgb, var(--lm-paper-accent) 26%, transparent);
+  background: var(--lm-paper-accent-soft);
+}
+
+.health-sleep-history-item__moon {
+  color: var(--lm-paper-text-tertiary);
+  font-size: 14px;
+}
+
+.health-sleep-history-item.is-selected .health-sleep-history-item__moon {
+  color: var(--lm-paper-accent);
+}
+
+.health-sleep-history-item__date {
   min-width: 0;
   overflow: hidden;
+  color: var(--lm-paper-text);
+  font-size: 12px;
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.health-sleep-history-item.is-selected {
-  padding-right: 32px;
-  border-color: rgba(160, 197, 128, 0.92);
-  background: var(--lm-material-control-strong);
-}
-
-.health-sleep-history-item img {
-  width: 18px;
-  height: 18px;
-  object-fit: contain;
-}
-
-.health-sleep-history-item__type {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--health-record-muted);
+.health-sleep-history-item__weekday {
+  color: var(--lm-paper-text-tertiary);
+  font-size: 11px;
   white-space: nowrap;
 }
 
 .health-sleep-history-item__chevron {
-  position: absolute;
-  top: 50%;
-  right: 10px;
-  width: 16px !important;
-  height: 16px !important;
-  transform: translateY(-50%) rotate(180deg);
-  pointer-events: none;
+  color: var(--lm-paper-accent);
+  font-size: 10px;
 }
 
 .health-sleep-history-footer {
   display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  min-width: 0;
-}
-
-.health-sleep-history-all {
-  display: inline-flex;
-  flex: 1 1 auto;
   align-items: center;
-  justify-content: center;
   gap: 8px;
   min-width: 0;
-  height: 32px;
-  border: 1px solid var(--health-record-green);
-  border-radius: 999px;
-  color: var(--health-record-green);
-  background: var(--lm-material-surface);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 650;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    border-color 160ms ease,
-    background-color 160ms ease,
-    box-shadow 160ms ease,
-    color 160ms ease,
-    transform 160ms ease;
-}
-
-.health-sleep-history-all:hover,
-.health-sleep-history-all:focus-visible,
-.health-diet-timeline-all:hover,
-.health-diet-timeline-all:focus-visible {
-  border-color: rgba(32, 98, 54, 0.58);
-  color: var(--health-record-green-dark);
-  background: rgba(255, 255, 246, 0.9);
-  box-shadow:
-    0 9px 18px rgba(32, 98, 54, 0.1),
-    inset 0 1px 0 rgba(255, 255, 255, 0.78);
-}
-
-.health-sleep-history-all:active,
-.health-diet-timeline-all:active {
-  transform: translateY(1px) scale(0.99);
-  box-shadow: 0 4px 10px rgba(32, 98, 54, 0.1);
-}
-
-.health-sleep-history-panel__decor {
-  flex: 0 0 auto;
-  width: clamp(38px, 3.8vw, 56px);
-  pointer-events: none;
 }
 
 .health-sleep-main-panel {
-  display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  gap: 10px;
-  padding: 14px 18px;
 }
 
 .health-sleep-main-card {
-  position: relative;
+  display: flex;
   min-height: 0;
-  --health-sleep-main-density: compact-record;
-  border: 1px solid rgba(217, 223, 200, 0.82);
-  border-radius: 14px;
-  background: var(--lm-material-surface);
+  flex-direction: column;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 10px;
+  box-sizing: border-box;
+  background: var(--lm-paper-surface-subtle);
   overflow: hidden;
 }
 
 .health-sleep-main-card--has-record {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.06)),
-    var(--lm-material-surface);
+  background: var(--lm-paper-surface-subtle);
 }
 
 .health-sleep-main-card--empty {
-  display: flex;
   align-items: center;
   justify-content: center;
-  padding: clamp(16px, 2.6vh, 24px) clamp(16px, 2vw, 24px) clamp(56px, 7.2vh, 72px);
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0.08)),
-    var(--lm-material-surface);
-}
-
-.health-sleep-main-card--empty::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  border-radius: inherit;
-  background: var(--generated-health-paper-texture, none);
-  background-repeat: repeat;
-  background-size: var(--generated-health-paper-texture-size);
-  background-position: 46% 42%;
-  opacity: var(--health-record-paper-texture-opacity);
-  pointer-events: none;
-}
-
-.health-sleep-main-card--empty .health-sleep-main-card__bed-shell {
-  right: -3%;
-  bottom: -10%;
-  width: min(39%, 340px);
-  opacity: 0.32;
-}
-
-.health-sleep-main-card__empty-state.generated-empty-state {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  width: min(100%, 280px);
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  color: var(--health-record-muted);
-  text-align: center;
-}
-
-.health-sleep-main-card__empty-state .generated-empty-state__image {
-  width: min(190px, 58%);
-  margin: 0 auto;
-  filter: drop-shadow(0 10px 18px rgba(83, 105, 61, 0.12));
-}
-
-.health-sleep-main-card__empty-state .generated-empty-state__description {
-  color: var(--health-record-muted);
-  font-size: 13px;
-  line-height: 1.4;
-}
-
-.health-sleep-main-card__bed-shell {
-  position: absolute;
-  right: -2%;
-  bottom: -9%;
-  width: min(46%, 420px);
-  max-height: 92%;
-  opacity: 0.74;
-  -webkit-mask-image:
-    linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.1) 12%, #000 34%, #000 100%);
-  mask-image:
-    linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.1) 12%, #000 34%, #000 100%);
-  pointer-events: none;
-}
-
-.health-sleep-main-card__bed {
-  display: block;
-  width: 100%;
-  max-height: inherit;
-  object-fit: contain;
 }
 
 .health-sleep-main-card__content {
-  position: relative;
-  z-index: 1;
   display: flex;
-  height: 100%;
-  max-width: min(62%, 480px);
+  min-height: 0;
+  flex: 1 1 auto;
   flex-direction: column;
-  justify-content: flex-start;
+  justify-content: center;
   gap: 8px;
-  padding: clamp(44px, 6.6vh, 68px) clamp(18px, 2.2vw, 32px) clamp(18px, 2.8vh, 34px);
-}
-
-.health-sleep-main-card--has-record .health-sleep-main-card__content {
-  padding-top: clamp(42px, 6.2vh, 62px);
-  padding-right: clamp(18px, 2.4vw, 34px);
+  padding: 22px 20px 10px;
 }
 
 .health-sleep-main-card__content > strong {
-  color: #37624a;
-  font-size: clamp(20px, 1.45vw, 25px);
+  color: var(--lm-paper-text);
+  font-family: 'HealthPaperDisplay', var(--lm-home-title-font, 'Songti SC', 'Noto Serif SC', serif);
+  font-size: clamp(28px, 2.15vw, 36px);
+  font-weight: 400;
   line-height: 1.1;
 }
 
@@ -767,191 +504,241 @@
   align-items: baseline;
   gap: 7px;
   flex-wrap: wrap;
-  color: var(--health-record-green);
-  font-size: clamp(16px, 1.08vw, 20px);
+  color: var(--lm-paper-text-secondary);
+  font-size: 13px;
 }
 
 .health-sleep-main-card__metrics b {
-  color: #1a9a58;
-  font-size: 1.16em;
+  color: var(--lm-paper-text);
+  font-size: 15px;
+  font-weight: 600;
 }
 
 .health-sleep-main-card__metrics .health-sleep-quality {
-  color: #dd8b45;
+  color: var(--lm-paper-accent);
 }
 
 .health-sleep-main-card__content p {
   margin: 0;
-  color: var(--health-record-muted);
-  font-size: 13px;
+  color: var(--lm-paper-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.health-sleep-main-card__empty-state {
+  display: flex;
+  width: min(100%, 320px);
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 18px;
+  text-align: center;
+}
+
+.health-sleep-main-card__empty-icon {
+  display: inline-grid;
+  width: 46px;
+  height: 46px;
+  margin-bottom: 2px;
+  border-radius: 50%;
+  place-items: center;
+  color: var(--lm-paper-accent);
+  background: var(--lm-paper-accent-soft);
+  font-size: 20px;
+}
+
+.health-sleep-main-card__empty-state strong {
+  color: var(--lm-paper-text);
+  font-family: 'HealthPaperDisplay', var(--lm-home-title-font, 'Songti SC', 'Noto Serif SC', serif);
+  font-size: 17px;
+  font-weight: 400;
+}
+
+.health-sleep-main-card__empty-state p {
+  margin: 0;
+  color: var(--lm-paper-text-secondary);
+  font-size: 12px;
   line-height: 1.45;
 }
 
+.health-sleep-main-card__actions {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  padding: 0 16px 14px;
+}
+
+.health-sleep-main-card--empty .health-sleep-main-card__actions {
+  justify-content: center;
+  padding-top: 10px;
+}
+
 .health-sleep-main-card__edit-button.ant-btn {
-  position: absolute;
-  z-index: 2;
-  bottom: clamp(12px, 2vh, 20px);
-  left: 50%;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding-inline: 18px;
-  border: 2px solid rgba(254, 255, 251, 0.95);
-  border-radius: 12px;
-  color: #fefffb;
-  background: #72a176;
-  box-shadow: 0 10px 20px rgba(62, 88, 48, 0.18);
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+.health-sleep-main-card__edit-button.ant-btn .anticon {
   font-size: 14px;
-  font-weight: 650;
-  transform: translateX(-50%);
-  transition:
-    background-color 160ms ease,
-    border-color 160ms ease,
-    box-shadow 160ms ease,
-    transform 160ms ease,
-    filter 160ms ease;
 }
 
-.health-sleep-main-card__edit-button.ant-btn:hover,
-.health-sleep-main-card__edit-button.ant-btn:focus-visible {
-  border-color: #fefffb;
-  color: #ffffff;
-  background: #628d66;
-  box-shadow:
-    0 13px 24px rgba(32, 98, 54, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.34);
-  filter: saturate(1.03);
+.health-sleep-import-panel {
+  grid-template-rows: auto minmax(0, 1fr);
+  padding-bottom: 12px;
 }
 
-.health-sleep-main-card__edit-button.ant-btn:active {
-  transform: translateX(-50%) translateY(1px) scale(0.985);
-  box-shadow: 0 7px 14px rgba(32, 98, 54, 0.16);
+.health-sleep-import-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 3px;
 }
 
-.health-sleep-main-card--has-record .health-sleep-main-card__edit-button.ant-btn {
-  top: clamp(12px, 1.5vh, 18px);
-  right: clamp(12px, 1.4vw, 20px);
-  bottom: auto;
-  left: auto;
-  border-radius: 999px;
-  transform: none;
+.health-sleep-import-panel__content {
+  width: 100%;
+  min-height: 0;
 }
 
-.health-sleep-main-card--has-record .health-sleep-main-card__edit-button.ant-btn:active {
-  transform: translateY(1px) scale(0.985);
+.health-sleep-import-panel__controls {
+  display: grid !important;
+  grid-template-columns: minmax(104px, 0.9fr) minmax(136px, 1fr);
+  gap: 8px;
+  width: 100%;
 }
 
-.health-sleep-main-card__edit-button img {
-  width: 14px;
-  height: 14px;
-  object-fit: contain;
+.health-sleep-import-panel__controls .ant-select,
+.health-sleep-import-panel__controls .ant-btn {
+  width: 100%;
+}
+
+.health-sleep-import-panel__controls .ant-select-selector,
+.health-sleep-import-panel__controls .ant-btn {
+  border-radius: 8px;
+}
+
+.health-sleep-import-panel__confirm-row {
+  min-width: 0;
+}
+
+.health-sleep-import-confirm.ant-btn {
+  height: 32px;
+  border-radius: 8px;
+  box-shadow: none;
+}
+
+.health-sleep-import-panel .ant-alert {
+  padding: 7px 10px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 8px;
+  background: var(--lm-paper-surface-subtle);
+}
+
+.health-sleep-import-panel .ant-alert .ant-alert-icon {
+  color: var(--lm-paper-accent);
+}
+
+.health-sleep-import-panel .ant-alert .ant-alert-title,
+.health-sleep-import-panel .ant-alert .ant-alert-message {
+  color: var(--lm-paper-text-secondary);
+  font-size: 12px;
+}
+
+.health-sleep-import-mapping,
+.health-sleep-import-preview {
+  max-height: 150px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 8px;
+  background: var(--lm-paper-surface-subtle);
+  overflow: auto;
+}
+
+.health-sleep-import-mapping {
+  padding: 8px;
+}
+
+.health-sleep-import-mapping__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.health-sleep-import-mapping .ant-select-selector {
+  border-radius: 6px;
+}
+
+.health-sleep-import-preview .ant-table {
+  background: transparent;
+  font-size: 12px;
+}
+
+.health-sleep-import-preview .ant-table-cell {
+  padding: 6px 8px;
+}
+
+.health-sleep-import-preview .ant-table-thead > tr > th {
+  color: var(--lm-paper-text-secondary);
+  background: var(--lm-paper-fill);
+  font-size: 11px;
+  font-weight: 500;
 }
 
 .health-sleep-trend-panel {
-  display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  gap: 10px;
-  padding: 14px 18px;
-}
-
-.health-sleep-side-column .health-sleep-trend-panel {
-  min-height: 0;
 }
 
 .health-sleep-trend-body {
-  position: relative;
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(232px, 0.95fr);
-  gap: clamp(12px, 1.5vw, 22px);
-  min-width: 0;
-  min-height: 0;
-  padding: 12px 8px 20px;
-  border: 1px solid rgba(217, 223, 200, 0.64);
-  border-radius: 12px;
-  background: rgba(255, 255, 250, 0.34);
-}
-
-.health-sleep-side-column .health-sleep-trend-body {
-  grid-template-columns: 1fr;
   grid-template-rows: auto minmax(0, 1fr);
   align-content: stretch;
-  gap: clamp(10px, 1.2vh, 16px);
-  padding: 14px 12px 26px;
-}
-
-.health-sleep-side-column .health-sleep-trend-copy {
-  padding: 2px 8px 0;
-}
-
-.health-sleep-side-column .health-sleep-trend-copy .ant-typography {
-  font-size: 13px;
-  line-height: 1.38;
-}
-
-.health-sleep-side-column .health-sleep-trend-chart {
-  min-height: 210px;
-  padding-right: 10px;
+  gap: 14px;
+  min-width: 0;
+  min-height: 0;
 }
 
 .health-sleep-trend-copy {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 8px;
-  padding: 3px 0 0 18px;
+  gap: 6px;
 }
 
 .health-sleep-trend-copy .ant-typography {
-  color: var(--health-record-text);
-  font-size: 13px;
+  margin: 0;
+  color: var(--lm-paper-text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 .health-sleep-trend-copy p.ant-typography {
-  margin: 4px 0 0;
-  color: var(--health-record-muted);
+  color: var(--lm-paper-text-tertiary);
 }
 
 .health-sleep-trend-chart {
   position: relative;
-  z-index: 2;
   min-width: 0;
-  min-height: 0;
-  padding: 14px 6px 18px 32px;
-}
-
-.health-sleep-trend-chart::before {
-  content: "";
-  position: absolute;
-  top: 12px;
-  bottom: 28px;
-  left: 29px;
-  width: 1px;
-  background: rgba(198, 213, 178, 0.88);
+  min-height: 190px;
+  padding: 14px 6px 22px 30px;
+  border-left: 1px solid var(--lm-paper-line);
+  border-bottom: 1px solid var(--lm-paper-line);
+  box-sizing: border-box;
+  background-image: linear-gradient(to top, var(--lm-paper-line) 1px, transparent 1px);
+  background-size: 100% 33.333%;
+  background-position: 0 100%;
 }
 
 .health-sleep-trend-chart__tick {
   position: absolute;
   left: 0;
-  color: var(--health-record-muted);
-  font-size: 11px;
+  color: var(--lm-paper-text-tertiary);
+  font-size: 10px;
 }
 
-.health-sleep-trend-chart__tick--12 {
-  top: 10px;
-}
-
-.health-sleep-trend-chart__tick--8 {
-  top: 35%;
-}
-
-.health-sleep-trend-chart__tick--4 {
-  top: 61%;
-}
-
-.health-sleep-trend-chart__tick--0 {
-  bottom: 24px;
-}
+.health-sleep-trend-chart__tick--12 { top: 8px; }
+.health-sleep-trend-chart__tick--8 { top: 34%; }
+.health-sleep-trend-chart__tick--4 { top: 62%; }
+.health-sleep-trend-chart__tick--0 { bottom: 18px; }
 
 .health-sleep-trend-chart__bars {
   display: grid;
@@ -959,7 +746,7 @@
   align-items: end;
   gap: clamp(4px, 0.8vw, 14px);
   height: 100%;
-  min-height: 122px;
+  min-height: 150px;
 }
 
 .health-sleep-trend-chart__bar-cell {
@@ -974,252 +761,26 @@
 .health-sleep-trend-chart__bar {
   display: block;
   width: 100%;
-  max-width: 18px;
+  max-width: 16px;
   margin: 0 auto;
-  border: 1px solid rgba(184, 209, 150, 0.82);
-  border-radius: 8px 8px 3px 3px;
-  background: rgba(211, 229, 184, 0.74);
+  border: 1px solid color-mix(in srgb, var(--lm-paper-accent) 24%, transparent);
+  border-radius: 4px 4px 2px 2px;
+  background: color-mix(in srgb, var(--lm-paper-accent) 22%, var(--lm-paper-surface));
 }
 
 .health-sleep-trend-chart__bar-cell small {
-  color: var(--health-record-muted);
-  font-size: 11px;
+  color: var(--lm-paper-text-tertiary);
+  font-size: 10px;
   text-align: center;
   white-space: nowrap;
 }
 
-.health-sleep-trend-panel__left-decor,
-.health-sleep-trend-panel__fence-decor,
-.health-sleep-trend-panel__right-decor {
-  position: absolute;
-  z-index: 1;
-  pointer-events: none;
-}
-
-.health-sleep-trend-panel__left-decor {
-  left: 10px;
-  bottom: 8px;
-  width: clamp(18px, 2vw, 26px);
-}
-
-.health-sleep-trend-panel__fence-decor {
-  left: 34px;
-  bottom: 8px;
-  width: clamp(84px, 9vw, 128px);
-}
-
-.health-sleep-trend-panel__right-decor {
-  right: 10px;
-  bottom: 8px;
-  width: clamp(64px, 7.5vw, 118px);
-}
-
-.health-sleep-import-panel {
-  position: relative;
-  isolation: isolate;
-  display: grid;
-  grid-template-rows: auto auto;
-  align-content: start;
-  gap: 8px;
-  padding: 12px 14px 8px;
-  overflow: hidden;
-}
-
-.health-sleep-import-panel__content {
-  position: relative;
-  z-index: 2;
-  width: 100%;
-  min-height: 0;
-}
-
-.health-sleep-main-column .health-sleep-import-panel__content.ant-space {
-  gap: 8px !important;
-}
-
-.health-sleep-import-panel__controls {
-  display: grid !important;
-  grid-template-columns: minmax(106px, 0.9fr) minmax(136px, 1fr);
-  gap: 8px;
-  width: 100%;
-}
-
-.health-sleep-import-panel__controls .ant-select,
-.health-sleep-import-panel__controls .ant-btn {
-  width: 100%;
-}
-
-.health-sleep-import-panel__confirm-row {
-  position: relative;
-  min-width: 0;
-  padding-top: 4px;
-}
-
-.health-sleep-import-mapping,
-.health-sleep-import-preview {
-  max-height: 96px;
-  overflow: auto;
-  border-radius: 12px;
-}
-
-.health-sleep-import-mapping {
-  padding: 8px;
-  border: 1px solid rgba(217, 223, 200, 0.72);
-  background: rgba(255, 255, 250, 0.52);
-}
-
-.health-sleep-import-mapping__grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.health-sleep-import-preview .ant-table {
-  background: rgba(255, 255, 250, 0.64);
-}
-
-.health-sleep-import-panel__garden-decor,
-.health-sleep-import-panel__lower-decor {
-  position: absolute;
-  z-index: 4;
-  pointer-events: none;
-  user-select: none;
-}
-
-.health-sleep-import-panel__garden-decor {
-  right: clamp(6px, 0.8vw, 14px);
-  bottom: clamp(3px, 0.55vh, 8px);
-  width: clamp(84px, 7.5vw, 118px);
-  opacity: 0.72;
-}
-
-.health-sleep-import-panel__lower-decor {
-  bottom: clamp(3px, 0.55vh, 8px);
-  left: clamp(6px, 0.8vw, 14px);
-  width: clamp(42px, 4vw, 58px);
-  rotate: 180deg;
-  opacity: 0.8;
-}
-
-.health-sleep-import-confirm.ant-btn {
-  position: relative;
-  z-index: 1;
-  height: 36px;
-  padding-inline: 16px;
-  border: 1px solid var(--lm-primary-action-border);
-  border-radius: var(--lm-primary-action-radius);
-  color: var(--lm-primary-action-text);
-  background:
-    var(--lm-primary-action-glow),
-    var(--lm-primary-action-bg);
-  box-shadow: var(--lm-primary-action-shadow);
-  font-size: 14px;
-  font-weight: 650;
-}
-
-.health-sleep-import-confirm.ant-btn:hover,
-.health-sleep-import-confirm.ant-btn:focus-visible {
-  border-color: var(--lm-primary-action-border-hover);
-  color: var(--lm-primary-action-text);
-  background:
-    var(--lm-primary-action-glow-hover),
-    var(--lm-primary-action-bg-hover);
-  box-shadow:
-    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
-    0 8px 18px rgba(70, 95, 44, 0.13);
-}
-
-.health-sleep-import-confirm.ant-btn:disabled,
-.health-sleep-import-confirm.ant-btn.ant-btn-disabled {
-  border-color: #dde4d2;
-  color: rgba(32, 98, 54, 0.55);
-  background: rgba(229, 236, 214, 0.72);
-}
-
-.health-record-figma-scene .ant-input,
-.health-record-figma-scene .ant-input-number,
-.health-record-figma-scene .ant-picker,
-.health-record-figma-scene .ant-select:not(.ant-select-customize-input) .ant-select-selector,
-.health-record-figma-scene .ant-btn-default,
-.health-record-figma-scene .ant-btn-dashed,
-.health-record-figma-scene .ant-upload-wrapper .ant-btn {
-  border-color: rgba(126, 164, 102, 0.32) !important;
-  color: var(--health-record-text) !important;
-  background:
-    radial-gradient(ellipse at 18% 0%, rgba(255, 255, 255, 0.44), transparent 54%),
-    linear-gradient(180deg, rgba(255, 255, 246, 0.44), rgba(238, 249, 221, 0.2)),
-    rgba(249, 252, 236, 0.6) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.72),
-    inset 0 -1px 0 rgba(120, 151, 95, 0.08) !important;
-  backdrop-filter: blur(6px) saturate(126%);
-  -webkit-backdrop-filter: blur(6px) saturate(126%);
-}
-
-.health-record-figma-scene .ant-input:hover,
-.health-record-figma-scene .ant-input:focus,
-.health-record-figma-scene .ant-input-number:hover,
-.health-record-figma-scene .ant-input-number-focused,
-.health-record-figma-scene .ant-picker:hover,
-.health-record-figma-scene .ant-picker-focused,
-.health-record-figma-scene .ant-select:not(.ant-select-customize-input) .ant-select-selector:hover,
-.health-record-figma-scene .ant-select-focused:not(.ant-select-customize-input) .ant-select-selector,
-.health-record-figma-scene .ant-btn-default:hover,
-.health-record-figma-scene .ant-btn-default:focus-visible,
-.health-record-figma-scene .ant-btn-dashed:hover,
-.health-record-figma-scene .ant-btn-dashed:focus-visible {
-  border-color: rgba(72, 134, 70, 0.54) !important;
-  background:
-    radial-gradient(ellipse at 18% 0%, rgba(255, 255, 255, 0.56), transparent 54%),
-    linear-gradient(180deg, rgba(255, 255, 246, 0.58), rgba(231, 247, 206, 0.32)),
-    rgba(250, 254, 235, 0.78) !important;
-  box-shadow:
-    0 0 0 3px rgba(168, 215, 129, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.8) !important;
-}
-
-.health-record-figma-scene .ant-btn-default:active,
-.health-record-figma-scene .ant-btn-dashed:active {
-  transform: translateY(1px) scale(0.99);
-}
-
-.health-sleep-import-preview .ant-table,
-.health-sleep-import-preview .ant-table-container,
-.health-sleep-import-preview .ant-table-cell {
-  border-color: rgba(126, 164, 102, 0.22) !important;
-  color: var(--health-record-text) !important;
-  background: rgba(248, 252, 235, 0.54) !important;
-}
-
-.health-sleep-import-preview .ant-table-thead > tr > th {
-  color: rgba(49, 83, 55, 0.76) !important;
-  background: rgba(229, 241, 205, 0.72) !important;
-}
-
-.health-sleep-tip-panel {
-  padding: 14px;
-}
-
-.health-sleep-tip-panel p {
-  max-width: 72%;
-  margin: clamp(28px, 5vh, 62px) 0 0 16px;
-  color: var(--health-record-text-soft);
-  font-size: clamp(14px, 0.9vw, 16px);
-  line-height: 1.65;
-}
-
-.health-sleep-tip-panel__decor {
-  position: absolute;
-  right: 8px;
-  bottom: 8px;
-  width: min(42%, 205px);
-  pointer-events: none;
-}
+/* ---------------- Diet ---------------- */
 
 .health-diet-layout {
   display: grid;
-  grid-template-columns: minmax(300px, 0.95fr) minmax(380px, 1.08fr) minmax(300px, 0.98fr);
-  gap: clamp(10px, 1.1vw, 18px);
+  grid-template-columns: minmax(252px, 0.86fr) minmax(360px, 1.18fr) minmax(272px, 0.96fr);
+  gap: 12px;
   width: 100%;
   height: 100%;
   min-width: 0;
@@ -1229,10 +790,7 @@
 
 .health-diet-timeline-column,
 .health-diet-entry-column {
-  display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  gap: 10px;
-  padding: 14px 18px;
 }
 
 .health-diet-timeline-column {
@@ -1240,89 +798,82 @@
 }
 
 .health-diet-timeline-scroll,
-.health-diet-entry-scroll,
-.health-diet-side-column {
-  min-height: 0;
-  overflow: auto;
-}
-
-.health-diet-timeline-scroll {
-  padding-right: 4px;
-}
-
-.health-diet-timeline-scroll > div {
-  margin-top: 8px !important;
-}
-
-.health-diet-timeline-scroll .ant-empty {
-  margin: 42px 0 !important;
-}
-
-.health-diet-timeline-scroll .ant-card {
-  border-color: rgba(217, 223, 200, 0.78) !important;
-  border-radius: 14px !important;
-  background: rgba(255, 255, 250, 0.56) !important;
-  box-shadow: 0 10px 18px rgba(65, 95, 52, 0.07);
-}
-
-.health-diet-timeline-scroll .ant-card .ant-typography {
-  color: var(--health-record-text);
-}
-
-.health-diet-timeline-day > h4 {
-  margin: 14px 0 4px 2px;
-  color: var(--health-record-muted);
-  font-size: 13px;
-  font-weight: 650;
-}
-
-.health-diet-timeline-day:first-child > h4 {
-  margin-top: 4px;
-}
-
-.health-diet-timeline-footer {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
-  min-width: 0;
-}
-
-.health-diet-timeline-all {
-  display: inline-flex;
-  flex: 1 1 auto;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-width: 0;
-  height: 32px;
-  border: 1px solid var(--health-record-green);
-  border-radius: 999px;
-  color: var(--health-record-green);
-  background: var(--lm-material-surface);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 650;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    border-color 160ms ease,
-    background-color 160ms ease,
-    box-shadow 160ms ease,
-    color 160ms ease,
-    transform 160ms ease;
-}
-
-.health-diet-timeline-column__decor {
-  flex: 0 0 auto;
-  width: clamp(36px, 3.6vw, 54px);
-  pointer-events: none;
-}
-
 .health-diet-entry-scroll {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding-right: 4px;
+  padding-right: 3px;
+}
+
+.health-diet-timeline-scroll .ant-empty {
+  margin: 42px 0;
+  color: var(--lm-paper-text-secondary);
+}
+
+.health-diet-timeline-day > h4 {
+  margin: 12px 0 4px 2px;
+  color: var(--lm-paper-text-tertiary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.health-diet-timeline-day:first-child > h4 {
+  margin-top: 2px;
+}
+
+.health-diet-timeline-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.health-diet-timeline-card.ant-card {
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 10px;
+  background: var(--lm-paper-surface);
+  box-shadow: none;
+  overflow: hidden;
+}
+
+.health-diet-timeline-card.ant-card .ant-card-body {
+  min-width: 0;
+}
+
+.health-diet-timeline-card .health-diet-timeline-card__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--lm-paper-text);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.health-diet-timeline-card .health-diet-timeline-card__time {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border-radius: 5px;
+  color: var(--lm-paper-text-secondary);
+  background: var(--lm-paper-fill);
+  font-size: 12px;
+}
+
+.health-diet-timeline-card .health-diet-timeline-card__cost {
+  color: var(--lm-paper-text-secondary);
+  font-size: 12px;
+}
+
+.health-diet-timeline-card .ant-space {
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+
+.health-diet-timeline-card .ant-space-item,
+.health-diet-timeline-card .ant-typography {
+  white-space: nowrap;
 }
 
 .health-diet-entry-shell {
@@ -1335,9 +886,9 @@
   display: grid;
   height: 100%;
   min-height: 0;
-  border: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .health-diet-entry-column .diet-quick-entry-card .ant-card-head {
@@ -1362,12 +913,21 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  padding-right: 3px;
+}
+
+.health-diet-entry-column .ant-form-item {
+  margin-bottom: 10px;
+}
+
+.health-diet-entry-column .ant-form-item-label {
+  padding-bottom: 3px;
 }
 
 .health-diet-entry-column .ant-form-item-label > label {
-  color: var(--health-record-text);
-  font-size: 13px;
-  font-weight: 650;
+  height: 20px;
+  color: var(--lm-paper-text-secondary);
+  font-size: 12px;
 }
 
 .health-diet-entry-column .ant-input,
@@ -1376,768 +936,466 @@
 .health-diet-entry-column .ant-input-number-input,
 .health-diet-entry-column .ant-picker,
 .health-diet-entry-column .ant-select-selector {
-  border-color: rgba(217, 223, 200, 0.86) !important;
-  border-radius: 12px !important;
-  background: rgba(255, 255, 250, 0.62) !important;
-  font-size: 13px !important;
+  border-color: var(--lm-paper-line-strong);
+  border-radius: 8px;
+  background: var(--lm-paper-surface);
+  box-shadow: none;
 }
 
-.health-diet-entry-column .ant-input-number,
-.health-diet-entry-column .ant-picker,
-.health-diet-entry-column .ant-select-selector {
-  min-height: 34px !important;
-}
-
-.health-diet-entry-column .ant-input-affix-wrapper.diet-quick-entry-name-input {
-  background:
-    radial-gradient(ellipse at 18% 0%, rgba(255, 255, 255, 0.44), transparent 54%),
-    linear-gradient(180deg, rgba(255, 255, 246, 0.44), rgba(238, 249, 221, 0.2)),
-    rgba(249, 252, 236, 0.6) !important;
-}
-
-.health-diet-entry-column .ant-input-affix-wrapper.diet-quick-entry-name-input .ant-input,
-.health-diet-entry-column .ant-input.diet-quick-entry-name-input {
-  border: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
-}
-
-.health-diet-entry-column .ant-radio-button-wrapper {
-  min-width: 0;
-  padding: 4px 8px !important;
-  border-color: rgba(217, 223, 200, 0.78) !important;
-  background: rgba(255, 255, 250, 0.52);
-  font-size: 13px;
-}
-
-.health-diet-entry-column .ant-radio-button-wrapper-checked {
-  border-color: rgba(65, 182, 118, 0.82) !important;
-  color: #24915a !important;
-  background: rgba(241, 253, 241, 0.8) !important;
+.health-diet-entry-column .ant-input:focus,
+.health-diet-entry-column .ant-input-affix-wrapper:focus-within,
+.health-diet-entry-column .ant-input-number-focused,
+.health-diet-entry-column .ant-picker-focused,
+.health-diet-entry-column .ant-select-focused .ant-select-selector {
+  border-color: var(--lm-paper-accent);
+  box-shadow: 0 0 0 2px var(--lm-paper-accent-soft);
 }
 
 .health-diet-entry-column .ant-btn {
-  border-radius: 999px;
-  font-size: 13px;
-  white-space: nowrap;
-  transition:
-    border-color 160ms ease,
-    background-color 160ms ease,
-    box-shadow 160ms ease,
-    color 160ms ease,
-    transform 160ms ease;
-}
-
-.health-diet-entry-column .ant-btn:not(.ant-btn-primary):hover,
-.health-diet-entry-column .ant-btn:not(.ant-btn-primary):focus-visible {
-  border-color: rgba(32, 98, 54, 0.48);
-  color: var(--health-record-green-dark);
-  background: rgba(255, 255, 246, 0.9);
-  box-shadow: 0 8px 16px rgba(65, 95, 52, 0.09);
-}
-
-.health-diet-entry-column .ant-btn-primary {
-  border-color: var(--lm-primary-action-border);
-  border-radius: var(--lm-primary-action-radius);
-  background:
-    var(--lm-primary-action-glow),
-    var(--lm-primary-action-bg);
-  color: var(--lm-primary-action-text);
-  box-shadow: var(--lm-primary-action-shadow);
-}
-
-.health-diet-entry-column .ant-btn-primary:hover,
-.health-diet-entry-column .ant-btn-primary:focus-visible {
-  border-color: var(--lm-primary-action-border-hover);
-  background:
-    var(--lm-primary-action-glow-hover),
-    var(--lm-primary-action-bg-hover);
-  color: var(--lm-primary-action-text);
-  box-shadow:
-    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
-    0 8px 18px rgba(70, 95, 44, 0.13);
-}
-
-.health-diet-entry-column .ant-btn:active {
-  transform: translateY(1px) scale(0.985);
-  box-shadow: 0 5px 12px rgba(32, 98, 54, 0.12);
+  border-radius: 8px;
 }
 
 .health-diet-entry-column .diet-quick-entry-actions {
-  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
   padding-top: 10px;
-  margin-top: 0 !important;
-  border-top: 1px solid rgba(217, 223, 200, 0.68);
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.08)),
-    rgba(253, 252, 247, 0.2);
+  border-top: 1px solid var(--lm-paper-line);
+}
+
+.diet-icon-picker-scroll {
+  display: flex;
+  max-height: 276px;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 10px;
+  background: var(--lm-paper-surface-subtle);
+  overflow-y: auto;
 }
 
 .health-diet-side-column {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  gap: clamp(10px, 1.1vh, 14px);
-  overflow-y: auto;
-  overflow-x: hidden;
-}
-
-.health-diet-side-column .water-tracker-card.ant-card,
-.health-diet-side-column .diet-favorites-panel-card.ant-card {
-  position: relative;
+  gap: 12px;
+  min-width: 0;
   min-height: 0;
-  border-color: var(--health-record-border) !important;
-  border-radius: 14px !important;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.52), rgba(255, 255, 255, 0.16)),
-    var(--lm-material-surface) !important;
-  background-size: 100% 100%, 100% 100% !important;
-  box-shadow: var(--health-record-panel-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.86) !important;
   overflow: hidden;
 }
 
-.health-diet-side-column .water-tracker-card.ant-card::before,
-.health-diet-side-column .diet-favorites-panel-card.ant-card::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  border-radius: inherit;
-  background: var(--greenhouse-glass-condensation-mist, none);
-  background-repeat: repeat;
-  background-size: 760px 760px;
-  background-position: -142px -218px;
-  opacity: var(--health-record-mist-texture-opacity);
-  pointer-events: none;
+.water-tracker-card.ant-card {
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 12px;
+  background: var(--lm-paper-surface);
+  box-shadow: var(--lm-paper-shadow-card);
 }
 
-.health-diet-side-column .water-tracker-card.ant-card > *,
-.health-diet-side-column .diet-favorites-panel-card.ant-card > * {
-  position: relative;
-  z-index: 1;
-}
-
-.health-diet-side-column .water-tracker-card.ant-card {
-  display: flex;
-  max-height: clamp(190px, 28vh, 282px);
-  flex-direction: column;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.52), rgba(255, 255, 255, 0.16)),
-    var(--lm-material-surface) !important;
-  background-repeat: no-repeat, no-repeat !important;
-  background-size: 100% 100%, 100% 100% !important;
-  background-position: center, center !important;
-}
-
-.health-diet-side-column .water-tracker-card.ant-card::before {
-  background:
-    var(--generated-health-paper-texture, none),
-    var(--greenhouse-glass-condensation-mist, none);
-  background-repeat: repeat, repeat;
-  background-size: var(--generated-health-paper-texture-size), 760px 760px;
-  background-position: 52% 30%, -142px -218px;
-  opacity: var(--health-record-paper-texture-opacity);
-}
-
-.health-diet-side-column .water-tracker-card.ant-card .ant-card-body {
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-.health-diet-side-column .water-tracker-card .ant-card-body {
-  padding: 14px 18px !important;
-}
-
-.water-tracker-card__ring {
-  position: relative;
-  flex: 0 0 auto;
-  width: 72px;
-  height: 72px;
-}
-
-.water-tracker-card[data-water-hydrated="false"] {
-  min-height: 176px;
-}
-
-.water-tracker-card__ring .ant-progress {
-  position: relative;
-  z-index: 1;
-}
-
-.water-tracker-card__ring[data-over-goal="true"] .ant-progress-text {
-  color: #2f7a45 !important;
-  font-weight: 800;
-}
-
-.water-tracker-card--over-goal .ant-progress-circle-path {
-  filter: drop-shadow(0 0 5px rgba(72, 134, 70, 0.22));
+.water-tracker-card.ant-card .ant-card-body {
+  padding: 16px 18px;
 }
 
 .water-tracker-card__content {
-  position: relative;
-  z-index: 1;
   display: flex;
-  height: 100%;
-  min-height: 0;
+  min-width: 0;
   flex-direction: column;
+  gap: 12px;
+}
+
+.water-tracker-card__header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.water-tracker-card__ring {
+  flex: 0 0 auto;
+}
+
+.water-tracker-card__ring .ant-progress-text {
+  color: var(--lm-paper-text) !important;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.water-tracker-card__ring[data-over-goal="true"] .ant-progress-text {
+  color: var(--lm-paper-accent) !important;
+}
+
+.water-tracker-card__summary {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.water-tracker-card__title-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.water-tracker-card .water-tracker-card__title {
+  overflow: hidden;
+  color: var(--lm-paper-text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.water-tracker-card .water-tracker-card__goal-button.ant-btn {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  color: var(--lm-paper-text-tertiary);
+}
+
+.water-tracker-card .water-tracker-card__amount {
+  margin-top: 2px;
+  color: var(--lm-paper-text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.water-tracker-card__quick-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .water-tracker-card__records {
   position: relative;
-  display: flex;
-  min-height: 0;
-  flex: 1 1 auto;
-  flex-direction: column;
-  margin-top: 14px;
-  padding-top: 10px;
-  border-top: 1px solid rgba(217, 223, 200, 0.68);
+  min-width: 0;
 }
 
 .water-tracker-card__empty-prop {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  z-index: 0;
-  width: min(118px, 36%);
-  opacity: 0.88;
-  pointer-events: none;
-  filter: drop-shadow(0 10px 18px rgba(54, 97, 98, 0.12));
+  display: inline-grid;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 8px;
+  border-radius: 50%;
+  place-items: center;
+  color: var(--lm-paper-accent);
+  background: var(--lm-paper-accent-soft);
 }
 
 .water-tracker-card__empty-message {
-  position: relative;
-  z-index: 1;
-  min-height: 72px;
-  padding-right: min(128px, 38%);
+  display: block;
+  color: var(--lm-paper-text-secondary) !important;
+  font-size: 12px;
 }
 
 .water-tracker-card__intake-scroll {
-  position: relative;
-  z-index: 1;
-  min-height: 32px;
-  max-height: clamp(52px, 9.5vh, 116px);
-  overflow-x: hidden;
+  max-height: 118px;
+  min-height: 0;
   overflow-y: auto;
-  padding-right: 2px;
-  scrollbar-gutter: auto;
+  padding-right: 3px;
 }
 
 .water-tracker-card__intake-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+}
+
+.water-tracker-card__intake-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--lm-paper-surface-subtle);
 }
 
 .water-tracker-card__quick-button.ant-btn {
-  width: 40px;
-  height: 40px;
-  border-color: rgba(73, 142, 168, 0.74);
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.04)),
-    #4f9bb0;
-  box-shadow:
-    0 9px 18px rgba(49, 112, 132, 0.18),
-    inset 0 1px 0 rgba(255, 255, 255, 0.34);
-  transition:
-    border-color 160ms ease,
-    background-color 160ms ease,
-    box-shadow 160ms ease,
-    filter 160ms ease,
-    transform 160ms ease;
+  display: inline-flex;
+  width: 100%;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 8px;
+  box-shadow: none;
+  font-size: 12px;
 }
 
-.water-tracker-card__quick-button.ant-btn:hover,
-.water-tracker-card__quick-button.ant-btn:focus-visible {
-  border-color: rgba(42, 116, 143, 0.84);
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.06)),
-    #478da1;
-  box-shadow:
-    0 12px 22px rgba(49, 112, 132, 0.24),
-    inset 0 1px 0 rgba(255, 255, 255, 0.38);
-  filter: saturate(1.04);
+.water-tracker-card__quick-button--bottle.ant-btn {
+  color: var(--lm-paper-text);
+  border-color: var(--lm-paper-line-strong);
+  background: var(--lm-paper-surface);
 }
 
-.water-tracker-card__quick-button.ant-btn:active {
-  transform: translateY(1px) scale(0.96);
-  box-shadow: 0 6px 12px rgba(49, 112, 132, 0.18);
-}
-
-.health-diet-side-column .ant-progress-text {
-  color: var(--health-record-text) !important;
-}
-
-.health-diet-side-column .diet-favorites-panel-card {
-  display: grid;
-  grid-template-rows: 38px minmax(0, 1fr);
+.health-diet-favorites-card.ant-card {
+  display: flex;
   min-height: 0;
+  flex-direction: column;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 12px;
+  background: var(--lm-paper-surface);
+  box-shadow: var(--lm-paper-shadow-card);
+  overflow: hidden;
 }
 
-.health-diet-side-column .diet-favorites-panel-card .ant-card-head {
-  min-height: 38px;
-  height: 38px;
-  padding: 0 12px !important;
-  border-bottom-color: rgba(217, 223, 200, 0.72);
+.health-diet-favorites-card.ant-card .ant-card-head {
+  min-height: 42px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--lm-paper-line);
+  background: transparent;
 }
 
-.health-diet-side-column .diet-favorites-panel-card .ant-card-head-wrapper {
-  min-height: 0;
-  height: 100%;
-}
-
-.health-diet-side-column .diet-favorites-panel-card .ant-card-head-title {
-  min-width: 0;
-  padding: 0 !important;
-  color: var(--health-record-green);
+.health-diet-favorites-card.ant-card .ant-card-head-title {
+  padding: 10px 0;
+  color: var(--lm-paper-text);
   font-size: 14px;
-  font-weight: 800;
+  font-weight: 600;
 }
 
-.health-diet-side-column .diet-favorites-panel-card .ant-card-extra {
-  padding: 0 !important;
-}
-
-.diet-favorites-panel-card__title,
-.diet-favorites-panel-card__meta {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.health-diet-side-column .diet-favorites-panel-card .ant-card-body {
+.health-diet-favorites-card.ant-card .ant-card-body {
+  display: flex;
   min-height: 0;
-  overflow: hidden;
-  padding: 10px 12px !important;
+  flex: 1 1 auto;
+  flex-direction: column;
+  padding: 12px 14px;
 }
 
 .diet-favorites-panel-list {
   display: flex;
-  height: 100%;
-  max-height: none;
   min-height: 0;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 8px;
+  padding-right: 3px;
   overflow-y: auto;
-  padding-right: 4px;
 }
 
-.diet-favorites-panel-list > div {
-  border-color: rgba(217, 223, 200, 0.74) !important;
-  background: rgba(236, 246, 231, 0.66) !important;
+.diet-favorite-item {
+  padding: 10px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 10px;
+  background: var(--lm-paper-surface-subtle);
 }
 
-.health-diet-side-column .ant-btn {
-  border-radius: 999px;
+.diet-favorite-item.is-active {
+  border-color: color-mix(in srgb, var(--lm-paper-accent) 34%, transparent);
+  background: var(--lm-paper-accent-soft);
 }
 
-.health-record-glass-panel {
-  position: relative;
+.diet-favorites-panel-card__title {
   min-width: 0;
-  min-height: 0;
-  border: 1px solid var(--health-record-glass-border);
-  border-radius: 16px;
-  background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.1) 0 1px, transparent 1px calc(100% - 1px), rgba(255, 255, 255, 0.08) calc(100% - 1px)),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.104) 0 2px, transparent 2px calc(100% - 2px), rgba(130, 166, 123, 0.12) calc(100% - 2px)),
-    var(--greenhouse-glass-condensation-mist),
-    var(--greenhouse-glass-condensation-droplets),
-    var(--greenhouse-glass-condensation-streaks),
-    radial-gradient(circle at 10% 8%, rgba(255, 255, 255, 0.14), transparent 18%),
-    radial-gradient(circle at 92% 7%, rgba(255, 255, 255, 0.1), transparent 16%),
-    radial-gradient(ellipse at 88% 90%, rgba(181, 224, 145, 0.06), transparent 34%),
-    linear-gradient(112deg, transparent 0 15%, rgba(255, 255, 255, 0.108) 20%, rgba(255, 255, 255, 0.05) 27%, transparent 36% 74%, rgba(255, 247, 215, 0.11) 80%, transparent 88%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.32), rgba(248, 252, 246, 0.14) 38%, rgba(232, 241, 228, 0.06)),
-    var(--lm-material-surface);
-  background-repeat: no-repeat, no-repeat, repeat, repeat, repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
-  background-size: 100% 100%, 100% 100%, 560px 560px, 480px 480px, 680px 680px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
-  background-position: center, center, -96px 112px, 188px -134px, -224px 76px, center, center, center, center, center, center;
-  background-blend-mode: normal, normal, screen, screen, screen, normal, normal, normal, normal, normal, normal;
-  box-shadow:
-    0 14px 26px rgba(72, 102, 67, 0.07),
-    inset 0 2px 0 rgba(255, 255, 255, 0.8),
-    inset 0 -1px 0 rgba(130, 166, 123, 0.12),
-    inset 10px 0 18px rgba(255, 255, 255, 0.1),
-    inset -10px 0 18px rgba(102, 148, 90, 0.05),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.26);
-  backdrop-filter: blur(var(--lm-material-blur)) saturate(var(--lm-material-saturate)) contrast(103%);
-  -webkit-backdrop-filter: blur(var(--lm-material-blur)) saturate(var(--lm-material-saturate)) contrast(103%);
-  overflow: hidden;
 }
 
-.health-record-glass-panel::before {
-  content: '';
-  position: absolute;
-  inset: 7px;
-  z-index: 0;
-  border-radius: 12px;
-  background:
-    var(--generated-health-glass-texture, none),
-    var(--greenhouse-glass-condensation-mist, none),
-    radial-gradient(ellipse at 50% -12%, rgba(255, 255, 255, 0.42), transparent 42%),
-    radial-gradient(ellipse at 104% 54%, rgba(221, 255, 190, 0.16), transparent 36%),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.04) 16% 84%, rgba(255, 255, 255, 0.16)),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.02) 32% 74%, rgba(206, 230, 210, 0.1));
-  background-repeat: repeat, repeat, no-repeat, no-repeat, no-repeat, no-repeat;
-  background-size: var(--generated-health-glass-texture-size), 760px 760px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
-  background-position: 44% 38%, -164px -226px, center, center, center, center;
-  opacity: var(--health-record-glass-texture-opacity);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.84),
-    inset 0 -1px 0 rgba(154, 190, 157, 0.14),
-    inset 0 0 24px rgba(255, 255, 255, 0.16),
-    inset 6px 0 14px rgba(255, 255, 255, 0.1),
-    inset -6px 0 14px rgba(98, 143, 88, 0.05);
-  pointer-events: none;
+/* ---------------- Paper segmented control (page scoped) ---------------- */
+
+.health-record-figma-scene .health-paper-segmented.paper-segmented-control {
+  padding: 3px;
+  border: 1px solid var(--lm-paper-line) !important;
+  border-radius: 8px !important;
+  background: var(--lm-paper-fill) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
-.health-record-glass-panel::after {
-  content: '';
-  position: absolute;
-  inset: 9px;
-  z-index: 1;
-  border-radius: 13px;
-  background:
-    var(--greenhouse-glass-condensation-droplets, none),
-    var(--greenhouse-glass-condensation-streaks, none),
-    linear-gradient(112deg, transparent 0 18%, rgba(255, 255, 255, 0.16) 24%, rgba(255, 255, 255, 0.04) 30%, transparent 38% 72%, rgba(255, 248, 208, 0.1) 78%, transparent 86%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.14), transparent 24% 74%, rgba(110, 156, 95, 0.08));
-  background-repeat: repeat, repeat, no-repeat, no-repeat;
-  background-size: 480px 480px, 640px 640px, 100% 100%, 100% 100%;
-  background-position: 188px -134px, -224px 76px, center, center;
-  opacity: 0.14;
-  mix-blend-mode: screen;
-  pointer-events: none;
+.health-record-figma-scene .health-paper-segmented .paper-segmented-control__thumb {
+  border: 1px solid var(--lm-paper-line) !important;
+  border-radius: 6px !important;
+  background: var(--lm-paper-surface) !important;
+  box-shadow: 0 1px 2px rgba(43, 37, 30, 0.08) !important;
 }
 
-.health-record-panel-header {
+.health-record-figma-scene .health-paper-segmented .paper-segmented-control__button {
+  color: var(--lm-paper-text-secondary) !important;
+  text-shadow: none !important;
+}
+
+.health-record-figma-scene .health-paper-segmented .paper-segmented-control__button.is-active {
+  color: var(--lm-paper-text) !important;
+  font-weight: 600;
+}
+
+.health-record-figma-scene .health-paper-segmented .paper-segmented-control__button:not(.is-active):hover {
+  color: var(--lm-paper-text) !important;
+}
+
+/* ---------------- Paper modal interiors ---------------- */
+
+.diet-entry-paper-modal .paper-modal-section-card,
+.diet-entry-paper-modal .greenhouse-modal-section-card,
+.diet-icon-picker-paper-modal .paper-modal-section-card,
+.diet-icon-picker-paper-modal .greenhouse-modal-section-card,
+.water-goal-paper-modal .greenhouse-modal-section-card {
+  padding: 12px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 10px;
+  background: var(--lm-paper-surface-subtle);
+  box-shadow: none;
+}
+
+.diet-entry-paper-modal .paper-modal-form-stack,
+.diet-entry-paper-modal .greenhouse-modal-form-stack,
+.diet-icon-picker-paper-modal .paper-modal-form-stack,
+.diet-icon-picker-paper-modal .greenhouse-modal-form-stack,
+.water-goal-paper-modal .greenhouse-modal-form-stack {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 10px;
-  min-width: 0;
-  color: var(--health-record-green);
-  font-size: 16px;
-  font-weight: 800;
-  line-height: 1.2;
 }
 
-.health-record-panel-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
+.diet-entry-paper-modal .paper-modal-form-row,
+.diet-entry-paper-modal .greenhouse-modal-form-row {
+  display: flex;
+  gap: 12px;
 }
 
-.health-record-panel-title img {
-  width: 18px;
-  height: 18px;
-  object-fit: contain;
-  flex: 0 0 auto;
+/* ---------------- Shared sleep modal on the health page ---------------- */
+
+body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .greenhouse-modal-section-card,
+body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__night-time,
+body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__quality,
+body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__tag-group,
+body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__nap-card,
+body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__memo {
+  border-color: var(--lm-paper-line) !important;
+  border-radius: 10px;
+  background: var(--lm-paper-surface-subtle) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
-.health-record-panel-title span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__duration {
+  border-color: var(--lm-paper-line);
+  border-radius: 8px;
+  color: var(--lm-paper-text-secondary);
+  background: var(--lm-paper-accent-soft);
+  box-shadow: none;
 }
 
-.health-record-card-button.ant-btn-primary {
-  border: 1px solid var(--lm-primary-action-border);
-  border-radius: var(--lm-primary-action-radius);
-  background:
-    var(--lm-primary-action-glow),
-    var(--lm-primary-action-bg);
-  color: var(--lm-primary-action-text);
-  box-shadow: var(--lm-primary-action-shadow);
+body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__duration .ant-typography-strong {
+  color: var(--lm-paper-accent);
 }
 
-.health-record-card-button.ant-btn-primary:hover,
-.health-record-card-button.ant-btn-primary:focus-visible {
-  border-color: var(--lm-primary-action-border-hover);
-  background:
-    var(--lm-primary-action-glow-hover),
-    var(--lm-primary-action-bg-hover);
-  color: var(--lm-primary-action-text);
-  box-shadow:
-    inset 0 -1px 0 rgba(255, 255, 255, 0.36),
-    0 8px 18px rgba(70, 95, 44, 0.13);
+body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__quality-option {
+  border-color: var(--lm-paper-line);
+  border-radius: 8px;
+  color: var(--lm-paper-text-secondary);
+  background: var(--lm-paper-surface);
+  box-shadow: none;
 }
 
-.health-record-card-button.ant-btn {
-  min-height: 32px;
-  font-size: 13px;
+body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__quality-option:hover,
+body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__quality-option.is-selected {
+  border-color: color-mix(in srgb, var(--lm-paper-accent) 34%, transparent);
+  color: var(--lm-paper-text);
+  background: var(--lm-paper-accent-soft);
+  box-shadow: none;
 }
 
-.health-record-card-button.ant-btn-default,
-.health-record-card-button.ant-btn-dashed {
-  border-color: rgba(197, 211, 174, 0.86);
-  color: var(--health-record-green);
-  background: rgba(255, 255, 250, 0.64);
+body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form .ant-form-item-label > label,
+body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__tag-label {
+  color: var(--lm-paper-text-secondary);
 }
 
-.health-record-figma-scene .transient-scrollbars::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-.health-record-figma-scene .transient-scrollbars::-webkit-scrollbar-track,
-.health-record-figma-scene .transient-scrollbars::-webkit-scrollbar-track-piece,
-.health-record-figma-scene .transient-scrollbars::-webkit-scrollbar-corner,
-.health-record-figma-scene .transient-scrollbars::-webkit-scrollbar-button {
-  background: transparent !important;
-}
-
-.health-record-figma-scene .transient-scrollbars::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: 999px;
-  background: transparent;
-  background-clip: padding-box;
-}
-
-.health-record-figma-scene .transient-scrollbars.is-scrolling::-webkit-scrollbar-thumb {
-  background: var(--health-record-scrollbar-thumb);
-  background-clip: padding-box;
-}
-
-@keyframes health-record-section-enter {
-  from {
-    opacity: 0;
-    transform: translate3d(8px, 0, 0);
-  }
-
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .health-record-section-switch__thumb,
-  .health-record-section-switch__item,
-  .health-record-range-switch__thumb,
-  .health-record-range-switch__item,
-  .health-record-hero-button.ant-btn,
-  .health-sleep-main-card__edit-button.ant-btn,
-  .health-diet-entry-column .ant-btn,
-  .water-tracker-card__quick-button.ant-btn,
-  .health-record-figma-scene__workspace::after,
-  .health-record-figma-scene__stage {
-    animation: none;
-    transition: none;
-  }
-}
+/* ---------------- Responsive ---------------- */
 
 @media (max-width: 1420px) {
-  .health-record-figma-scene__workspace {
-    width: calc(100% - 24px);
-  }
-
   .health-sleep-layout {
-    grid-template-columns: minmax(258px, 0.82fr) minmax(354px, 1.16fr) minmax(258px, 0.86fr);
+    grid-template-columns: minmax(220px, 0.74fr) minmax(340px, 1.42fr) minmax(250px, 0.98fr);
     gap: 10px;
   }
 
   .health-diet-layout {
-    grid-template-columns: minmax(270px, 0.92fr) minmax(330px, 1.06fr) minmax(270px, 0.92fr);
+    grid-template-columns: minmax(238px, 0.84fr) minmax(340px, 1.16fr) minmax(252px, 0.94fr);
     gap: 10px;
   }
 
-  .health-record-figma-scene__hero {
-    grid-template-columns: minmax(300px, 1fr) auto;
-    align-items: center;
+  .health-sleep-main-column,
+  .health-sleep-side-column,
+  .health-diet-side-column {
     gap: 10px;
-  }
-
-  .health-record-figma-scene__hero-controls {
-    justify-content: flex-end;
-    flex-wrap: nowrap;
-    gap: 8px;
   }
 }
 
 @media (max-width: 1180px) {
   .health-record-figma-scene__workspace {
-    width: calc(100% - 18px);
-    top: 8px;
-    bottom: clamp(96px, 11.5vh, 122px);
-    gap: 8px;
+    gap: 10px;
   }
 
   .health-record-figma-scene__hero {
-    min-height: 100px;
-    padding: 8px 12px;
+    min-height: 66px;
+    padding: 10px 12px;
+    gap: 12px;
   }
 
-  .health-record-figma-scene__hero-copy {
-    grid-template-columns: 92px minmax(0, 1fr);
-    gap: 10px;
+  .health-record-figma-scene__hero-copy h1 {
+    font-size: 22px;
   }
 
-  .health-record-figma-scene__hero-plant {
-    height: 68px;
+  .health-record-section-tabs .paper-tab {
+    min-height: 32px;
+    padding-inline: 10px;
+    font-size: 12px;
   }
 
-  .health-record-figma-scene__hero-text h1 {
-    font-size: 25px;
+  .health-record-hero-button.ant-btn,
+  .health-record-date-picker.ant-picker {
+    height: 38px;
   }
 
-  .health-record-figma-scene__hero-text p {
-    margin-top: 6px;
-    font-size: 13px;
+  .health-record-date-picker.ant-picker {
+    width: 132px;
   }
 
-  .health-record-figma-scene__hero-controls {
-    gap: 8px;
-  }
-
-  .health-sleep-history-panel,
-  .health-sleep-main-panel,
-  .health-sleep-trend-panel,
-  .health-sleep-import-panel,
-  .health-diet-timeline-column,
-  .health-diet-entry-column {
+  .health-record-paper-panel {
     padding: 12px;
   }
 
+  .health-sleep-layout {
+    grid-template-columns: minmax(206px, 0.72fr) minmax(330px, 1.42fr) minmax(238px, 0.98fr);
+  }
+
+  .health-diet-layout {
+    grid-template-columns: minmax(224px, 0.82fr) minmax(330px, 1.16fr) minmax(240px, 0.94fr);
+  }
+
   .health-sleep-main-card__content {
-    max-width: 62%;
-    padding: 20px 18px;
-  }
-
-  .health-sleep-trend-body {
-    grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
-    gap: 10px;
-    padding: 10px 8px 14px;
-  }
-
-  .health-sleep-trend-copy {
     gap: 6px;
-    padding-left: 10px;
+    padding: 18px 16px 8px;
   }
 
-  .health-sleep-trend-copy .ant-typography {
-    font-size: 14px;
-    line-height: 1.34;
+  .health-sleep-main-card__content > strong {
+    font-size: 26px;
   }
 
-  .health-sleep-trend-copy p.ant-typography {
-    display: -webkit-box;
-    margin-top: 0;
-    overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-  }
-
-  .health-sleep-trend-chart {
-    padding: 14px 6px 16px 28px;
-  }
-
-  .health-sleep-trend-chart::before {
-    top: 12px;
-    bottom: 26px;
-    left: 25px;
-  }
-
-  .health-sleep-trend-chart__bars {
-    min-height: 120px;
-  }
-
-  .health-sleep-trend-panel__left-decor {
-    bottom: 4px;
-    width: 16px;
-  }
-
-  .health-sleep-trend-panel__fence-decor {
-    bottom: 4px;
-    left: 28px;
-    width: 72px;
-  }
-
-  .health-sleep-trend-panel__right-decor {
-    bottom: 4px;
-    width: 52px;
-  }
-
-  .health-sleep-import-panel__garden-decor {
-    width: 96px;
-  }
-
-  .health-sleep-import-panel__lower-decor {
-    width: 46px;
+  .health-sleep-main-card__actions {
+    padding: 0 12px 12px;
   }
 
   .health-sleep-history-item {
-    gap: 8px;
-    padding: 10px;
-    font-size: 13px;
-  }
-
-  .health-sleep-history-item img {
-    width: 18px;
-    height: 18px;
+    grid-template-columns: 16px minmax(0, 1fr) auto 12px;
+    gap: 6px;
+    padding: 6px 8px;
   }
 
   .health-sleep-history-item.is-selected {
-    padding-right: 26px;
+    padding-right: 8px;
   }
 
-  .health-sleep-import-panel__controls {
-    grid-template-columns: minmax(104px, 0.9fr) minmax(128px, 1fr);
+  .health-sleep-trend-chart {
+    min-height: 170px;
   }
 
-  .health-sleep-main-column {
-    grid-template-rows: minmax(304px, 1fr) minmax(126px, 0.26fr);
+  .health-diet-entry-column .ant-form-item {
+    margin-bottom: 8px;
   }
 
-  .health-sleep-side-column .health-sleep-trend-chart {
-    min-height: 186px;
-  }
-
-  .health-diet-entry-column .diet-quick-entry-card .ant-form-item {
-    margin-bottom: 7px !important;
-  }
-
-  .health-diet-entry-column .ant-form-item-label {
-    padding-bottom: 2px;
-  }
-
-  .health-diet-entry-column .ant-form-item-label > label {
-    height: 20px;
-    font-size: 14px;
-  }
-
-  .health-diet-entry-column .ant-radio-button-wrapper {
-    padding: 5px 3px !important;
-  }
-
-  .health-diet-entry-column .ant-collapse > .ant-collapse-item > .ant-collapse-header {
-    padding: 4px 0 !important;
-  }
-
-  .health-diet-entry-column .ant-collapse-content > .ant-collapse-content-box {
-    padding: 4px 0 0 !important;
-  }
-
-  .health-diet-entry-column .diet-quick-entry-actions {
-    margin-top: 0 !important;
-  }
-
-  .health-record-section-switch {
-    --health-record-section-switch-sleep-width: 96px;
-    --health-record-section-switch-diet-width: 132px;
-    height: 40px;
-  }
-
-  .health-record-section-switch__item,
-  .health-record-hero-button.ant-btn,
-  .health-record-date-picker.ant-picker,
-  .health-record-date-picker .ant-picker-input > input {
-    height: 32px;
-    font-size: 13px;
-  }
-
-  .health-record-hero-button.ant-btn {
-    padding-inline: 12px;
+  .water-tracker-card__intake-scroll {
+    max-height: 100px;
   }
 }
 
@@ -2151,21 +1409,56 @@
     justify-content: flex-start;
     flex-wrap: wrap;
   }
+
+  .health-sleep-layout {
+    grid-template-columns: minmax(200px, 0.7fr) minmax(320px, 1.3fr) minmax(230px, 0.92fr);
+  }
+
+  .health-diet-layout {
+    grid-template-columns: minmax(216px, 0.78fr) minmax(320px, 1.18fr) minmax(232px, 0.92fr);
+  }
 }
 
 @media (max-width: 980px) {
-  .health-sleep-layout,
-  .health-diet-layout {
-    grid-template-columns: 1fr;
+  .health-record-figma-scene__stage {
     overflow-y: auto;
   }
 
+  .health-sleep-layout,
+  .health-diet-layout {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+    min-height: 100%;
+    overflow: visible;
+  }
+
   .health-sleep-history-panel,
-  .health-sleep-main-column,
-  .health-sleep-side-column,
+  .health-sleep-main-panel,
+  .health-sleep-trend-panel,
+  .health-sleep-import-panel,
   .health-diet-timeline-column,
   .health-diet-entry-column,
   .health-diet-side-column {
     min-height: 320px;
+  }
+
+  .health-sleep-main-column {
+    grid-template-rows: minmax(300px, auto) minmax(220px, auto);
+  }
+
+  .health-diet-side-column {
+    grid-template-rows: auto minmax(280px, auto);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .health-record-figma-scene,
+  .health-record-figma-scene__stage,
+  .health-record-section-tabs .paper-tab,
+  .health-record-range-switch__thumb,
+  .health-record-range-switch__item,
+  .health-sleep-history-item {
+    animation: none;
+    transition: none;
   }
 }

@@ -158,7 +158,8 @@ describe('DailySummary export path persistence', () => {
             sleep: true,
             focus: false,
             diet: true,
-            journal: false,
+            // 导出入口已迁至今日记录卡「更多」菜单，需要开启记录分区才能触达。
+            journal: true,
             tasks: true,
             projectProgress: true,
             habits: true,
@@ -184,7 +185,8 @@ describe('DailySummary export path persistence', () => {
       </AntdApp>,
     );
 
-    fireEvent.click(await screen.findByTestId('daily-summary-export-button'));
+    fireEvent.click(await screen.findByTestId('home-journal-more'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '导出图片' }));
 
     await waitFor(() => {
       expect(updateDeviceSettingsMock).toHaveBeenCalledWith({
@@ -197,7 +199,7 @@ describe('DailySummary export path persistence', () => {
     expect(capturedDailySummaryExportProps.at(-1)?.sectionVisibility).toEqual(
       expect.objectContaining({
         focus: false,
-        journal: false,
+        journal: true,
         tomorrowTasks: false,
         sleep: true,
       }),
@@ -278,7 +280,8 @@ describe('DailySummary export path persistence', () => {
       </AntdApp>,
     );
 
-    fireEvent.click(await screen.findByTestId('daily-summary-export-button'));
+    fireEvent.click(await screen.findByTestId('home-journal-more'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '导出图片' }));
 
     await waitFor(() => {
       expect(captureElementToPngDataUrlMock).toHaveBeenCalledWith(

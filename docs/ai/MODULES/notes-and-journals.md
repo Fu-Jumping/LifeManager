@@ -2,7 +2,9 @@
 
 适用范围：修改 Notes 工作区、JournalLibrary、Markdown 编辑器、文件树、日记镜像链路
 
-最后更新时间：2026-05-09
+最后更新时间：2026-11-27
+
+> **温室拆除标注（2026-11-27）**：温室系统已整体拆除，Notes / JournalLibrary 现为纸面工作台（暖白底、白卡、近黑文字、暖灰线）。下文历史收口点中的温室视觉叙述为当时记录；`.notes-greenhouse` 等类名为沿用旧名，不代表温室视觉还在。
 
 ## 1. 模块边界
 
@@ -102,7 +104,7 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
 
 - Notes 工作区侧栏三点菜单改为不受侧栏 `overflow` 裁切的弹层实现（优先 portal 容器）
 - JournalLibrary “清空正文但保留入口”提示卡在浅色主题下使用主题 token，避免白字不可见
-- 2026-05-24 后 Notes / JournalLibrary 共享 `.figma/35_183` 温室工作台视觉：顶部搜索/动作横条、左侧文件树卡、右侧编辑器卡都使用浅色双边框材质，并通过共享 greenhouse 背景让底部贴近石墙上沿
+- 2026-05-24 后 Notes / JournalLibrary 共享 `.figma/35_183` 工作台视觉（历史为温室稿：浅色双边框与共享 greenhouse 背景；2026-11-27 温室拆除后为纸面工作台）：顶部搜索/动作横条、左侧文件树卡、右侧编辑器卡保持既有布局
 - Notes 侧栏保留折叠和拖拽宽度，默认宽度范围调整为 `320-420px`；JournalLibrary 复用视觉壳层但仍然保持主进程存储层 journals（SQLite）镜像边界，不与 Notes 文件系统主数据合并
 
 ## 4. 高频修改场景
@@ -126,7 +128,7 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
 
 - `MdxEditorWrapper` 仍是 Notes / JournalLibrary 共用的外部入口，调用方不要绕过它直接写编辑器保存逻辑。
 - 编辑态 surface 只负责 MDXEditor、toolbar、CodeMirror 和 paste 捕获；阅读态 surface 只包装 `MarkdownReadRenderer`，不接收 `onChange` 或 paste handler。
-- 温室工作台相关覆盖在 `notes.css` 的 `.notes-greenhouse` 范围内，不要把编辑器内部主题变量改成全局硬编码
+- 工作台相关覆盖在 `notes.css` 的 `.notes-greenhouse` 范围内（类名为沿用旧名，现为纸面样式），不要把编辑器内部主题变量改成全局硬编码
 - 编辑器 toolbar 需要保持单行可达；空间不足时优先横向滚动或折叠菜单，不要撑破右侧编辑器卡
 - Notes / JournalLibrary 的粘贴合同现在由 `markdownPastePolicy` 统一管理；只拦截 `text/markdown` 和可识别的 Markdown-like `text/plain`，HTML 路径默认放行，不要把富 HTML 转 Markdown 静默塞回编辑态
 

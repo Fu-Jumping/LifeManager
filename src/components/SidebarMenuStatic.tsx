@@ -18,7 +18,7 @@ const SidebarMenuStatic: React.FC<SidebarMenuStaticProps> = ({
   const sidebarStateClass = collapsed ? 'sidebar-item--collapsed' : 'sidebar-item--expanded';
 
   return (
-    <div style={{ padding: '0 8px' }}>
+    <div className="lm-sidebar-menu-list">
       {items.map((item) => (
         <Tooltip
           key={item.key}

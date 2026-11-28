@@ -31,6 +31,11 @@ describe('native boot splash', () => {
     expect(indexHtml).toContain("setAttribute('data-lm-boot-hidden', 'true')");
   });
 
+  it('hides the native boot splash on reloads after the session splash already finished', () => {
+    expect(indexHtml).toContain("sessionStorage.getItem('splashShown') === 'true'");
+    expect(indexHtml).toMatch(/snapshot\.showSplashScreen === false[\s\S]*sessionStorage\.getItem\('splashShown'\) === 'true'/);
+  });
+
   it('starts the raw dbRead only for the normal app entry', () => {
     expect(indexHtml).toContain("params.get('notes-export') === '1'");
     expect(indexHtml).toContain("params.get('focusFloating') === '1'");

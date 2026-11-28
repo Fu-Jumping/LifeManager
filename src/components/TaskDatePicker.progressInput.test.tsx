@@ -98,7 +98,7 @@ describe('TaskDatePicker project input', () => {
     expect(totalInputAfter.value).toContain('12');
   });
 
-  it('日期配置弹窗使用温室外壳并保留四种配置入口', async () => {
+  it('日期配置弹窗使用纸面兼容外壳并保留四种配置入口', async () => {
     (window as any).electronAPI = {
       dbRead: async () => dbStub,
       dbUpdate: async () => ({}),
@@ -109,12 +109,17 @@ describe('TaskDatePicker project input', () => {
     const dialog = await openConfigDialog();
 
     expect(screen.getByTestId('task-date-config-greenhouse-modal')).toBeInTheDocument();
-    expect(document.querySelector('.greenhouse-modal--form')).toBeInTheDocument();
+    expect(screen.getByTestId('task-date-config-greenhouse-modal').closest('.ant-modal')).toHaveClass('paper-modal');
     expect(within(dialog).getByText('日期与项目设置')).toBeInTheDocument();
-    expect(within(dialog).getByRole('tab', { name: '单日' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('tab', { name: '范围' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('tab', { name: '重复' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('tab', { name: '项目' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('radio', { name: '单日' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('radio', { name: '范围' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('radio', { name: '重复' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('radio', { name: '项目' })).toBeInTheDocument();
+
+    const modeSwitch = screen.getByTestId('task-date-config-mode-switch');
+    expect(modeSwitch).toHaveClass('ant-segmented');
+    expect(modeSwitch).not.toHaveClass('paper-segmented-control');
+    expect(modeSwitch).toHaveAttribute('aria-label', '日期类型');
   });
 
   it('切换为时长型时，保存结果应强制回落到预设单位', async () => {
@@ -138,7 +143,7 @@ describe('TaskDatePicker project input', () => {
     );
 
     const dialog = await openConfigDialog();
-    fireEvent.click(within(dialog).getByRole('tab', { name: '时长' }));
+    fireEvent.click(within(dialog).getByRole('radio', { name: '时长' }));
 
     await clickProjectConfigSave();
 

@@ -1,6 +1,5 @@
 import React, { Suspense, lazy, useEffect, useState, useRef, useMemo } from 'react';
-import { App, Button, Calendar, Checkbox, Popover, Progress, Space, Tag, Tooltip, Typography } from 'antd';
-import { SmileOutlined, CheckCircleOutlined, ClockCircleOutlined, ExportOutlined, FireOutlined, CalendarOutlined, PlusCircleOutlined, PlayCircleFilled, InfoCircleOutlined, DownOutlined, UpOutlined, SettingOutlined, DeleteOutlined, RiseOutlined, MoonOutlined, CoffeeOutlined, RightOutlined } from '@ant-design/icons';
+import { App, Button, Typography } from 'antd';
 import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
@@ -18,7 +17,7 @@ import { isProjectTask } from '../services/projectRules';
 import { resolveTasksForDate } from '../services/recurringTasks';
 import { authorizeLocalMarkdownMedia } from '../services/mediaAuthorization';
 import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
-import { formatDuration, formatTimeRange, getGreetingMessage, formatDate, formatWeekday } from '../utils/timeUtils';
+import { getGreetingMessage } from '../utils/timeUtils';
 import { findActiveHabitRecord, isActiveFocusLog, isActiveHabit, isActiveSyncEntity } from '../utils/syncFilters';
 import { useDailyQuote } from '../hooks/useAphorism';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
@@ -27,20 +26,14 @@ import { runExportWithDefaultPath } from '../utils/defaultExportPathFlow';
 import { buildExportHtml2CanvasOptions, captureElementToPngDataUrl, ExportTooLargeError } from '../utils/exportCapture';
 import { waitForExportContainerReady } from '../utils/exportRender';
 import { buildDailySummaryExportData } from '../utils/dailySummaryExport';
-import { buildDailySummaryAIContextSummary } from '../shared/ai/entryContextSummary';
-import {
-  buildAIAssistantLaunchRequest,
-  getAIAssistantEntrySourceUi,
-} from '../shared/ai/entrySourceUi';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
-import DailySummaryGardenScene from './daily-summary/DailySummaryGardenScene';
-import { buildDailySummaryGardenLayout } from './daily-summary/gardenLayout';
-import type { DailySummaryGardenCardKey } from './daily-summary/gardenLayout';
+import HomeDailySummaryPage from './home/HomeDailySummaryPage';
 import type {
   AIAssistantDailySummarySourceState,
   AIAssistantLaunchRequest,
 } from '../types/ai';
-import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from '../components/greenhouse-modal';
+
+import { PaperModal } from '../components/paper';
 import PageLoadingState from '../components/PageLoadingState';
 
 dayjs.locale('zh-cn');
@@ -201,72 +194,6 @@ const formatCompactMinutes = (minutes: number): string => {
   return `${remainderMinutes}m`;
 };
 
-interface DailySummaryGardenPanelProps {
-  slot: DailySummaryGardenCardKey;
-  panelTestId?: string;
-  headerTestId?: string;
-  titleWrapTestId?: string;
-  actionsTestId?: string;
-  bodyTestId?: string;
-  title: React.ReactNode;
-  actions?: React.ReactNode;
-  bodyClassName?: string;
-  children: React.ReactNode;
-}
-
-const DailySummaryGardenPanel: React.FC<DailySummaryGardenPanelProps> = ({
-  slot,
-  panelTestId,
-  headerTestId,
-  titleWrapTestId,
-  actionsTestId,
-  bodyTestId,
-  title,
-  actions,
-  bodyClassName,
-  children,
-}) => {
-  return (
-    <section
-      data-testid={panelTestId}
-      className={`daily-summary-garden-panel daily-summary-garden-panel--${slot}`}
-    >
-    <div className="daily-summary-garden-panel__inner">
-      <span
-        className="daily-summary-garden-panel__material"
-        data-testid="daily-summary-card-material"
-        aria-hidden="true"
-      />
-      <div
-        data-testid={headerTestId}
-        className="daily-summary-garden-panel__header"
-      >
-        <div
-          data-testid={titleWrapTestId}
-          className="daily-summary-garden-panel__title-wrap"
-        >
-          {title}
-        </div>
-        {actions ? (
-          <div
-            data-testid={actionsTestId}
-            className="daily-summary-garden-panel__actions"
-          >
-            {actions}
-          </div>
-        ) : null}
-      </div>
-      <div
-        data-testid={bodyTestId}
-        className={`daily-summary-garden-panel__body${bodyClassName ? ` ${bodyClassName}` : ''}`}
-      >
-        {children}
-      </div>
-    </div>
-    </section>
-  );
-};
-
 function isHabitDueOnDate(habit: Habit, date: string) {
   if (!isActiveHabit(habit)) {
     return false;
@@ -293,8 +220,6 @@ function isHabitDueOnDate(habit: Habit, date: string) {
   return false;
 }
 
-const dailySummaryAiEntryUi = getAIAssistantEntrySourceUi('daily-summary');
-
 const DailySummary: React.FC<DailySummaryProps> = ({
   onNavigate,
   onOpenAIAssistant,
@@ -312,7 +237,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   type ViewMode = 'today' | 'yesterday' | 'past';
   const [viewMode, setViewMode] = useState<ViewMode>(() => resolveDailySummaryViewMode(initialRestoreDate));
   const [pastDate, setPastDate] = useState(() => initialRestoreDate ?? dayjs().subtract(2, 'day').format('YYYY-MM-DD'));
-  const [isPastPickerOpen, setIsPastPickerOpen] = useState(false);
 
   // Refs - must be declared before useEffect to maintain Hooks order
   const pageRef = useRef<HTMLDivElement>(null);
@@ -325,9 +249,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const defaultViewModeInitializedRef = useRef(Boolean(initialRestoreDate));
   const appliedRestoreDateRef = useRef<string | null>(initialRestoreDate ?? null);
   const pageScrollbar = useTransientScrollbar();
-  const focusListScrollbar = useTransientScrollbar();
-  const goalsScrollbar = useTransientScrollbar();
-  const tomorrowScrollbar = useTransientScrollbar();
 
   const [isManualModalVisible, setIsManualModalVisible] = useState(false);
   const [isPlanningModalVisible, setIsPlanningModalVisible] = useState(false);
@@ -430,6 +351,30 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
     return result;
   }, [emitJournalsUpdated]);
+
+  const flushJournalSave = React.useCallback(async () => {
+    if (journalsUpdateTimer.current) {
+      clearTimeout(journalsUpdateTimer.current);
+      journalsUpdateTimer.current = null;
+    }
+    const pending = pendingJournalSaveRef.current;
+    pendingJournalSaveRef.current = null;
+    if (!pending) return;
+    try {
+      await persistJournalEntry(pending);
+    } catch (error) {
+      console.error('Failed to flush journal save:', error);
+      message.error('保存失败，请重试');
+    }
+  }, [message, persistJournalEntry]);
+
+  const handleStartHabitFocus = React.useCallback((habit: Habit) => {
+    if (localStorage.getItem('focus_active') === '1') {
+      message.warning('请先结束当前专注');
+      return;
+    }
+    window.dispatchEvent(new CustomEvent('start-focus-habit', { detail: habit }));
+  }, [message]);
 
   const applyHabitRecords = React.useCallback((nextRecords: DBData['habitRecords']) => {
     setData((prev) => (prev ? { ...prev, habitRecords: nextRecords } : prev));
@@ -886,139 +831,6 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     };
   }, [currentDate, data]);
   
-  const formatDurationText = (minutes: number) => {
-    const d = formatDuration(minutes);
-    return d.unit === 'h' ? `${d.value}h` : `${d.value}min`;
-  };
-
-  const todayStats = useMemo(() => {
-    if (!data) return { focus: '0min', words: 0, completion: '0/0', tomorrow: 0 };
-    
-    // Focus
-    const focus = formatDurationText(totalFocusTime);
-    
-    // Words
-    const words = data.journals[currentDate]?.lifeLog?.length || 0;
-    
-    // Completion
-    const completed = displayRegularTasks.filter(t => t.status === 'completed').length;
-    const total = displayRegularTasks.length;
-    const completion = `${completed}/${total}`;
-    
-    // Tomorrow
-    const tomorrowCount = tomorrowTasks.length;
-    
-    return { focus, words, completion, tomorrow: tomorrowCount };
-  }, [data, currentDate, totalFocusTime, displayRegularTasks, tomorrowTasks]);
-
-  const dailySummaryAIContextSummary = useMemo(() => {
-    if (!data) return '';
-
-    return buildDailySummaryAIContextSummary({
-      currentDate,
-      todayTaskTotal: displayRegularTasks.length,
-      todayTaskCompleted: displayRegularTasks.filter((task) => task.status === 'completed').length,
-      tomorrowTaskCount: tomorrowTasks.length,
-      sleepSummary: todaySleepRecord
-        ? {
-          bedTime: todaySleepRecord.bedTime,
-          wakeTime: todaySleepRecord.wakeTime,
-          durationMinutes: todaySleepRecord.duration,
-          qualityLabel: todaySleepQualityLabel,
-          highlights: [
-            todaySleepRecord.tags.length > 0
-              ? `标签：${todaySleepRecord.tags.map((tag) => formatAISleepTagLabel(tag)).join(' / ')}`
-              : '',
-            todaySleepRecord.sleepLatencyMinutes !== undefined
-              ? `入睡耗时 ${todaySleepRecord.sleepLatencyMinutes} 分钟`
-              : '',
-            todaySleepRecord.nightAwakenings !== undefined
-              ? `夜醒 ${todaySleepRecord.nightAwakenings} 次`
-              : '',
-            formatAIWakeEnergyLabel(todaySleepRecord.wakeEnergy)
-              ? `起床精力${formatAIWakeEnergyLabel(todaySleepRecord.wakeEnergy)}`
-              : '',
-            todaySleepRecord.naps && todaySleepRecord.naps.length > 0
-              ? `午睡：${todaySleepRecord.naps.slice(0, 2).map((nap) => formatAISleepNapHighlight(nap)).join(' / ')}`
-              : '',
-          ],
-        }
-        : null,
-      dietSummary: todayDietRecords.length > 0
-        ? {
-          mealCount: todayDietRecords.length,
-          highlights: todayDietRecords.slice(0, 3).map((record) => ({
-            title: `${formatAIDietMealLabel(record.type)} ${record.name.trim()}`,
-            meta: [
-              formatAIDietFeelingLabel(record.feeling) ?? '',
-              ...record.tags.slice(0, 2).map((tag) => formatAIDietTagLabel(tag)),
-              formatAICurrency(record.cost) ?? '',
-            ],
-          })),
-        }
-        : null,
-      waterSummary: todayWaterRecord || data.settings?.diet?.dailyWaterGoal
-        ? {
-          totalAmount: todayWaterRecord?.amount ?? null,
-          goalAmount: todayWaterRecord?.goal ?? data.settings?.diet?.dailyWaterGoal ?? null,
-          intakeCount: todayWaterRecord?.intakes.filter((intake) => !intake.deletedAt).length ?? null,
-        }
-        : null,
-      focusSummary: todayFocusDisplayLogs.length > 0
-        ? {
-          totalMinutes: totalFocusTime,
-          sessionCount: todayFocusDisplayLogs.length,
-          highlights: todayFocusDisplayLogs
-            .slice(0, 3)
-            .map((log) => log.tag?.trim())
-            .filter((tag): tag is string => Boolean(tag)),
-        }
-        : null,
-      habitSummary: todayHabitSummary.dueCount > 0
-        ? {
-          completedCount: todayHabitSummary.completedCount,
-          dueCount: todayHabitSummary.dueCount,
-          pendingTitles: todayHabitSummary.pendingTitles,
-        }
-        : null,
-      projectProgressSummary: displayProjects.length > 0
-        ? {
-          activeCount: displayProjects.length,
-          highlights: displayProjects.slice(0, 3).map((project) => project.title),
-        }
-        : null,
-      lifeLogText: data.journals[currentDate]?.lifeLog ?? '',
-    });
-  }, [
-    currentDate,
-    data,
-    displayProjects,
-    displayRegularTasks,
-    todayDietRecords,
-    todayFocusDisplayLogs,
-    todayHabitSummary,
-    todaySleepQualityLabel,
-    todaySleepRecord,
-    todayWaterRecord,
-    tomorrowTasks,
-    totalFocusTime,
-  ]);
-
-  const handleOpenDailySummaryAIAssistant = () => {
-    if (!onOpenAIAssistant) {
-      return;
-    }
-
-    onOpenAIAssistant(buildAIAssistantLaunchRequest('daily-summary', {
-      activeDate: currentDate,
-      suggestedInput: `请结合 ${currentDate} 的每日总结上下文，帮我记录、回看或调整今天和明天的安排：\n\n`,
-      contextSummary: dailySummaryAIContextSummary,
-      sourceState: {
-        activeDate: currentDate,
-      },
-    }));
-  };
-
   const dailySummaryExportData = useMemo(
     () => (data ? buildDailySummaryExportData(data, currentDate) : null),
     [currentDate, data],
@@ -1032,940 +844,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     ...DEFAULT_DAILY_SUMMARY_SECTIONS,
     ...data.settings?.dailySummary?.sections,
   };
-  const gardenLayout = buildDailySummaryGardenLayout(sectionVisibility);
-  const hasGoalsCard = sectionVisibility.tasks || sectionVisibility.projectProgress || sectionVisibility.habits;
-  const hasTomorrowCard = sectionVisibility.tomorrowTasks;
-
-  const dateControlIndex = viewMode === 'today' ? 0 : viewMode === 'yesterday' ? 1 : 2;
   const greetingMeta = getGreetingMessage(data.settings?.general.username, data.settings, {
     plannedCount: displayRegularTasks.length,
     focusMinutes: totalFocusTime,
   });
-  const { title: heroGreetingTitle, subtitle: heroGreetingSubtitle } = splitGreetingText(greetingMeta.greeting);
-
-  const dateControlNode = (
-    <div
-      data-testid="daily-summary-date-controls"
-      className="daily-summary-date-tabs"
-      style={{
-        '--daily-summary-date-index': dateControlIndex,
-        '--daily-summary-date-count': 3,
-      } as React.CSSProperties}
-    >
-      <span
-        data-testid="daily-summary-date-slider"
-        className="daily-summary-date-tabs__thumb"
-        aria-hidden="true"
-      />
-      <button
-        type="button"
-        aria-pressed={viewMode === 'today'}
-        data-testid="daily-summary-view-today"
-        className={`daily-summary-date-tabs__button${viewMode === 'today' ? ' is-active' : ''}`}
-        onClick={() => {
-          setIsPastPickerOpen(false);
-          setViewMode('today');
-        }}
-      >
-        今日
-      </button>
-      <button
-        type="button"
-        aria-pressed={viewMode === 'yesterday'}
-        data-testid="daily-summary-view-yesterday"
-        className={`daily-summary-date-tabs__button${viewMode === 'yesterday' ? ' is-active' : ''}`}
-        onClick={() => {
-          setIsPastPickerOpen(false);
-          setViewMode('yesterday');
-        }}
-      >
-        昨日
-      </button>
-      <Popover
-        open={isPastPickerOpen}
-        onOpenChange={(open) => setIsPastPickerOpen(open)}
-        trigger="click"
-        placement="bottomRight"
-        classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}
-        content={(
-          <div style={{ width: 320 }}>
-            <Calendar
-              fullscreen={false}
-              value={dayjs(viewMode === 'past' ? pastDate : currentDate)}
-              onSelect={(d) => {
-                const selected = d;
-                const today = dayjs();
-                const yesterday = dayjs().subtract(1, 'day');
-
-                if (selected.isSame(today, 'day')) {
-                  setViewMode('today');
-                } else if (selected.isSame(yesterday, 'day')) {
-                  setViewMode('yesterday');
-                } else {
-                  setPastDate(selected.format('YYYY-MM-DD'));
-                  setViewMode('past');
-                }
-                setIsPastPickerOpen(false);
-              }}
-            />
-          </div>
-        )}
-      >
-        <button
-          type="button"
-          aria-pressed={viewMode === 'past'}
-          aria-expanded={isPastPickerOpen}
-          data-testid="daily-summary-view-past"
-          className={`daily-summary-date-tabs__button${viewMode === 'past' ? ' is-active' : ''}`}
-          onClick={() => {
-            setIsPastPickerOpen(true);
-          }}
-        >
-          自选
-        </button>
-      </Popover>
-    </div>
-  );
-
-  const topBarControlsColumnStyle = {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'flex-end',
-    gap: 8,
-    maxWidth: '100%',
-  } satisfies React.CSSProperties;
-
-  const topBarPrimaryControlsStyle = {
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: 8,
-    flexWrap: 'wrap',
-    maxWidth: '100%',
-  } satisfies React.CSSProperties;
-
-  const topBarJournalLibraryEntryButtonStyle = {
-    height: 42,
-    paddingInline: 16,
-    borderRadius: 999,
-    border: '1px solid var(--daily-summary-garden-button-subtle-border)',
-    background: 'var(--daily-summary-garden-button-subtle-bg)',
-    color: 'var(--daily-summary-garden-button-subtle-text)',
-    fontWeight: 600,
-    boxShadow: '0 8px 20px rgba(90, 105, 73, 0.12)',
-  } satisfies React.CSSProperties;
-
-  const topBarAIAssistantEntryButtonStyle = {
-    height: 42,
-    paddingInline: 16,
-    borderRadius: 999,
-    border: '1px solid var(--daily-summary-garden-button-subtle-border)',
-    background: 'var(--daily-summary-garden-button-subtle-bg)',
-    color: 'var(--daily-summary-garden-button-subtle-text)',
-    fontWeight: 700,
-    boxShadow: '0 8px 20px rgba(90, 105, 73, 0.12)',
-  } satisfies React.CSSProperties;
-
-  const heroMetaNode = (
-    <div className="daily-summary-hero-meta-row">
-      <div className="daily-summary-hero-meta-row__date">
-        <CalendarOutlined />
-        <span>{formatDate(dayjs(currentDate), data?.settings)} {formatWeekday(dayjs(currentDate))}</span>
-      </div>
-      <div className="daily-summary-hero-meta-row__divider" />
-      <Space size={18} wrap>
-        <span>专注: {todayStats.focus}</span>
-        <span>记录: {todayStats.words}字</span>
-        <span>完成: {todayStats.completion}</span>
-        <span>计划: {todayStats.tomorrow}个</span>
-      </Space>
-    </div>
-  );
-
-  const heroControlsNode = (
-    <div style={topBarControlsColumnStyle}>
-      <div
-        data-testid="daily-summary-topbar-primary-controls"
-        style={topBarPrimaryControlsStyle}
-      >
-        {dateControlNode}
-        <Button
-          data-testid="daily-summary-topbar-ai-button"
-          type="default"
-          size="middle"
-          shape="round"
-          icon={<SmileOutlined />}
-          disabled={!onOpenAIAssistant}
-          style={topBarAIAssistantEntryButtonStyle}
-          onClick={handleOpenDailySummaryAIAssistant}
-        >
-          {dailySummaryAiEntryUi.entryButtonLabel}
-        </Button>
-        <Button
-          data-testid="daily-summary-topbar-journal-button"
-          type="default"
-          size="middle"
-          shape="round"
-          style={topBarJournalLibraryEntryButtonStyle}
-          onClick={() => onNavigate?.('10')}
-        >
-          查看日记库
-        </Button>
-        <Button
-          data-testid="daily-summary-export-button"
-          type="primary"
-          icon={<ExportOutlined />}
-          onClick={handleExport}
-          size="middle"
-          shape="round"
-          style={{
-            height: 42,
-            padding: '0 18px',
-            border: '1px solid var(--daily-summary-garden-button-solid)',
-            background: 'var(--daily-summary-garden-button-solid)',
-            color: 'var(--daily-summary-garden-button-solid-text)',
-            fontWeight: 700,
-            boxShadow: '0 10px 24px rgba(74, 91, 58, 0.18)',
-          }}
-        >
-          导出图片
-        </Button>
-      </div>
-    </div>
-  );
-
-  const sleepTagLabels = todaySleepRecord?.tags.slice(0, 2).map(formatAISleepTagLabel) ?? [];
-  const waterSummaryText = todayWaterRecord
-    ? `${todayWaterRecord.amount} / ${todayWaterRecord.goal} ml`
-    : '暂无记录';
-  const latestDietRecord = todayDietRecords[todayDietRecords.length - 1] ?? null;
-  const dietMealSummary = latestDietRecord
-    ? `${formatAIDietMealLabel(latestDietRecord.type)} · ${latestDietRecord.name.trim() || '未命名餐次'}`
-    : todayDietRecords.length > 0
-      ? `已记录 ${todayDietRecords.length} 餐`
-      : '暂无饮食记录';
-
-  const sleepCardNode = sectionVisibility.sleep ? (
-    <DailySummaryGardenPanel
-      slot="sleep"
-      panelTestId="daily-summary-sleep-panel"
-      bodyTestId="daily-summary-sleep-body"
-      bodyClassName="daily-summary-garden-panel__body--compact daily-summary-garden-panel__body--sleep"
-      title={(
-        <div className="daily-summary-garden-panel__title">
-          <MoonOutlined style={{ color: 'var(--daily-summary-garden-accent)' }} />
-          <span>昨夜睡眠</span>
-        </div>
-      )}
-      actions={(
-        <Tooltip title="进入健康记录">
-          <Button
-            type="text"
-            size="small"
-            aria-label="进入睡眠记录"
-            icon={<RightOutlined />}
-            onClick={() => onNavigate?.('8')}
-          />
-        </Tooltip>
-      )}
-    >
-      <div className={`daily-summary-sleep-card ${todaySleepRecord ? 'daily-summary-sleep-card--filled' : 'daily-summary-sleep-card--empty-state'}`}>
-        {todaySleepRecord ? (
-          <>
-            <div className="daily-summary-sleep-card__main">
-              <div className="daily-summary-sleep-card__duration">
-                {formatCompactMinutes(todaySleepRecord.duration)}
-              </div>
-              {todaySleepQualityLabel ? (
-                <span className="daily-summary-sleep-card__quality">{todaySleepQualityLabel}</span>
-              ) : null}
-            </div>
-            <div className="daily-summary-sleep-card__times">
-              <span>入睡 {todaySleepRecord.bedTime}</span>
-              <span>起床 {todaySleepRecord.wakeTime}</span>
-            </div>
-            {sleepTagLabels.length > 0 ? (
-              <div className="daily-summary-sleep-card__tags">
-                {sleepTagLabels.map((tag) => (
-                  <span key={tag} className="daily-summary-compact-tag">{tag}</span>
-                ))}
-              </div>
-            ) : null}
-          </>
-        ) : (
-          <div className="daily-summary-sleep-card__empty">
-            <div className="daily-summary-sleep-card__empty-visual" aria-hidden="true" />
-            <div className="daily-summary-sleep-card__empty-copy">昨晚睡得好吗？记录睡眠开启活力一天</div>
-            <Button
-              type="primary"
-              size="small"
-              shape="round"
-              onClick={() => onNavigate?.('8')}
-            >
-              记录睡眠
-            </Button>
-          </div>
-        )}
-      </div>
-    </DailySummaryGardenPanel>
-  ) : null;
-
-  const dietCardNode = sectionVisibility.diet ? (
-    <DailySummaryGardenPanel
-      slot="diet"
-      panelTestId="daily-summary-diet-panel"
-      bodyTestId="daily-summary-diet-body"
-      bodyClassName="daily-summary-garden-panel__body--compact daily-summary-garden-panel__body--diet"
-      title={(
-        <div className="daily-summary-garden-panel__title">
-          <CoffeeOutlined style={{ color: 'var(--daily-summary-garden-accent)' }} />
-          <span>今日饮食</span>
-        </div>
-      )}
-      actions={(
-        <Tooltip title="进入健康记录">
-          <Button
-            type="text"
-            size="small"
-            aria-label="进入饮食记录"
-            icon={<RightOutlined />}
-            onClick={() => onNavigate?.('8')}
-          />
-        </Tooltip>
-      )}
-    >
-      <div className="daily-summary-diet-card">
-        <div className="daily-summary-diet-card__water">
-          <span className="daily-summary-diet-card__water-label">饮水</span>
-          <span className="daily-summary-diet-card__water-value">{waterSummaryText}</span>
-        </div>
-        <div className="daily-summary-diet-card__meal">
-          <span className="daily-summary-diet-card__meal-count">
-            {todayDietRecords.length > 0 ? `${todayDietRecords.length} 餐` : '未记录'}
-          </span>
-          <span className="daily-summary-diet-card__meal-title">{dietMealSummary}</span>
-        </div>
-        <Button
-          type="link"
-          size="small"
-          className="daily-summary-diet-card__entry"
-          onClick={() => onNavigate?.('8')}
-        >
-          去补充
-        </Button>
-      </div>
-    </DailySummaryGardenPanel>
-  ) : null;
-
-  const focusCardNode = sectionVisibility.focus ? (
-    <DailySummaryGardenPanel
-      slot="focus"
-      panelTestId="daily-summary-focus-panel"
-      bodyTestId="daily-summary-focus-body"
-      title={(
-        <div className="daily-summary-garden-panel__title">
-          <ClockCircleOutlined style={{ color: 'var(--daily-summary-garden-accent)' }} />
-          <span>今日专注</span>
-        </div>
-      )}
-      actions={allowManualFocusEntry ? (
-        <Button
-          type="default"
-          size="small"
-          shape="round"
-          icon={<PlusCircleOutlined />}
-          onClick={() => setIsManualModalVisible(true)}
-          style={{
-            color: 'var(--daily-summary-garden-button-subtle-text)',
-            borderColor: 'var(--daily-summary-garden-button-subtle-border)',
-            background: 'var(--daily-summary-garden-button-subtle-bg)',
-            fontSize: 12,
-            fontWeight: 600,
-          }}
-        >
-          补录
-        </Button>
-      ) : null}
-      bodyClassName="daily-summary-garden-panel__body--focus"
-    >
-      <div className="daily-summary-focus-card">
-        {todayFocusDisplayEntries.length > 0 ? (
-          <>
-            <div className="daily-summary-focus-card__compact-summary">
-              <div className="daily-summary-focus-card__compact-caption">今日总专注</div>
-              <div className="daily-summary-focus-card__compact-value">
-                {(() => {
-                  const d = formatDuration(totalFocusTime);
-                  if (d.unit === 'h') {
-                    return (
-                      <>
-                        <span className="daily-summary-focus-card__compact-value-number">{d.value}</span>
-                        <span className="daily-summary-focus-card__compact-value-unit">小时</span>
-                      </>
-                    );
-                  }
-                  if (d.value.includes('h ')) {
-                    const [h, m] = d.value.split('h ');
-                    return (
-                      <>
-                        <span className="daily-summary-focus-card__compact-value-number">{h}</span>
-                        <span className="daily-summary-focus-card__compact-value-unit">小时</span>
-                        <span className="daily-summary-focus-card__compact-value-number" style={{ marginLeft: 6 }}>{m}</span>
-                        <span className="daily-summary-focus-card__compact-value-unit">分钟</span>
-                      </>
-                    );
-                  }
-                  return (
-                    <>
-                      <span className="daily-summary-focus-card__compact-value-number">{d.value}</span>
-                      <span className="daily-summary-focus-card__compact-value-unit">分钟</span>
-                    </>
-                  );
-                })()}
-              </div>
-            </div>
-            <div
-              className={`daily-summary-focus-card__list ${focusListScrollbar.scrollbarClassName}`}
-              onScroll={focusListScrollbar.handleScroll}
-            >
-              {todayFocusDisplayEntries.map(({ item, sessionRecord, displayLog }) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="daily-summary-focus-card__list-item"
-                  onClick={() => {
-                    setSelectedFocusLog(sessionRecord);
-                    setIsFocusDetailVisible(true);
-                  }}
-                >
-                  <div className="daily-summary-focus-card__list-copy">
-                    <Tag color="blue">
-                      {formatTimeRange(displayLog.startTime, displayLog.endTime, data?.settings)}
-                    </Tag>
-                    <span className="daily-summary-focus-card__list-title">{item.tag}</span>
-                  </div>
-                  <span className="daily-summary-focus-card__list-duration">
-                    {formatDurationText(item.duration)}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="daily-summary-focus-card__summary">
-              <div className="daily-summary-focus-card__value">
-                {(() => {
-                  const d = formatDuration(totalFocusTime);
-                  if (d.unit === 'h') {
-                    return (
-                      <>
-                        <span className="daily-summary-focus-card__value-number">{d.value}</span>
-                        <span className="daily-summary-focus-card__value-unit">H</span>
-                      </>
-                    );
-                  }
-                  if (d.value.includes('h ')) {
-                    const [h, m] = d.value.split('h ');
-                    return (
-                      <span className="daily-summary-focus-card__value-pair">
-                        <span>
-                          <span className="daily-summary-focus-card__value-number daily-summary-focus-card__value-number--split">{h}</span>
-                          <span className="daily-summary-focus-card__value-unit daily-summary-focus-card__value-unit--split">小时</span>
-                        </span>
-                        <span>
-                          <span className="daily-summary-focus-card__value-number daily-summary-focus-card__value-number--split">{m}</span>
-                          <span className="daily-summary-focus-card__value-unit daily-summary-focus-card__value-unit--split">分钟</span>
-                        </span>
-                      </span>
-                    );
-                  }
-                  return (
-                    <>
-                      <span className="daily-summary-focus-card__value-number">{d.value}</span>
-                      <span className="daily-summary-focus-card__value-unit">分钟</span>
-                    </>
-                  );
-                })()}
-              </div>
-              <div className="daily-summary-focus-card__caption">今日总专注时长</div>
-            </div>
-            <div
-              data-testid="daily-summary-focus-empty-state"
-              className="daily-summary-focus-card__empty"
-            >
-              <div>暂无专注记录，</div>
-              <div>开始学习吧！</div>
-            </div>
-          </>
-        )}
-      </div>
-    </DailySummaryGardenPanel>
-  ) : null;
-
-  const journalCardNode = sectionVisibility.journal ? (
-    <DailySummaryGardenPanel
-      slot="journal"
-      panelTestId="daily-summary-journal-panel"
-      headerTestId="daily-summary-journal-header"
-      titleWrapTestId="daily-summary-journal-title-wrap"
-      actionsTestId="daily-summary-journal-actions"
-      bodyClassName="daily-summary-garden-panel__body--journal"
-      title={(
-        <div className="daily-summary-garden-panel__title">
-          <SmileOutlined style={{ color: 'var(--daily-summary-garden-accent)' }} />
-          <span>今日记录</span>
-        </div>
-      )}
-      actions={(
-        <>
-          <Tooltip title="清空内容">
-            <Button
-              type="text"
-              size="small"
-              icon={<DeleteOutlined />}
-              onClick={handleClearContent}
-            />
-          </Tooltip>
-          <Tooltip title="模板设置">
-            <Button
-              type="text"
-              size="small"
-              icon={<SettingOutlined />}
-              onClick={() => setIsTemplateModalVisible(true)}
-            />
-          </Tooltip>
-          <Tooltip title={editorToolbarCollapsed ? '展开工具栏' : '收起工具栏'}>
-            <Button
-              type="text"
-              size="small"
-              icon={editorToolbarCollapsed ? <DownOutlined /> : <UpOutlined />}
-              onClick={toggleEditorToolbar}
-            />
-          </Tooltip>
-        </>
-      )}
-    >
-      <div className="daily-summary-journal-card">
-        <style>
-          {`
-            .daily-summary-journal-editor .block-editor-container {
-              border: none !important;
-              border-radius: 0 !important;
-              overflow: hidden !important;
-              background: transparent !important;
-              box-shadow: none !important;
-              height: 100% !important;
-              display: flex !important;
-              flex-direction: column !important;
-            }
-            .daily-summary-journal-editor .block-editor-toolbar {
-              transition: height 0.15s ease, opacity 0.15s ease, overflow 0.15s ease;
-              overflow: hidden;
-              height: ${editorToolbarCollapsed ? '0 !important' : 'auto'};
-              opacity: ${editorToolbarCollapsed ? '0' : '1'};
-              padding: ${editorToolbarCollapsed ? '0 !important' : '4px 6px !important'};
-              border-bottom: ${editorToolbarCollapsed ? 'none !important' : '1px solid rgba(213, 219, 189, 0.92)'};
-              display: ${editorToolbarCollapsed ? 'none !important' : 'flex'};
-              gap: 2px !important;
-              flex-wrap: nowrap !important;
-              background: rgba(255, 255, 255, 0.35) !important;
-            }
-            .daily-summary-journal-editor .block-editor-toolbar .ant-btn-sm {
-              width: 22px !important;
-              min-width: 22px !important;
-              height: 22px !important;
-              padding: 0 !important;
-              font-size: 11px !important;
-              line-height: 20px !important;
-              border-radius: 7px !important;
-            }
-            .daily-summary-journal-editor .block-editor-toolbar .ant-btn-sm .anticon {
-              font-size: 12px !important;
-            }
-            .daily-summary-journal-editor .block-editor-content {
-              min-height: 0 !important;
-              padding: calc(var(--daily-summary-scroll-fade-size, 18px) + 8px) 0 24px !important;
-              background: transparent !important;
-              flex: 1 1 auto !important;
-              overflow: auto !important;
-              box-sizing: border-box !important;
-              position: relative !important;
-            }
-            .daily-summary-journal-editor .block-editor-content .mdxeditor-content-editable {
-              min-height: 100% !important;
-            }
-            .daily-summary-journal-editor .block-editor-content::before {
-              content: attr(data-placeholder);
-              position: absolute;
-              left: 50%;
-              top: 42%;
-              transform: translate(-50%, -50%);
-              width: min(320px, calc(100% - 32px));
-              max-width: calc(100% - 32px);
-              color: var(--daily-summary-garden-text-muted);
-              pointer-events: none;
-              font-style: normal;
-              font-size: clamp(15px, 1.1vw, 17px);
-              line-height: 1.7;
-              letter-spacing: 0.02em;
-              text-align: center;
-              opacity: 0;
-              white-space: normal;
-              overflow-wrap: break-word;
-              text-wrap: balance;
-              z-index: 10;
-              transition: opacity 0.18s ease;
-            }
-            .daily-summary-journal-editor .block-editor-content:has(.block-item:first-child .block-content-editable[data-empty="true"])::before {
-              opacity: 0.92;
-            }
-            .daily-summary-journal-editor .block-editor-content .block-item:first-child .block-content-editable[data-empty="true"]::before {
-              content: none;
-            }
-            .daily-summary-journal-editor .ProseMirror,
-            .daily-summary-journal-editor .block-content-editable,
-            .daily-summary-journal-editor .block-editor-container,
-            .daily-summary-journal-editor .block-editor-content {
-              background: transparent !important;
-            }
-          `}
-        </style>
-        <div className="daily-summary-journal-editor-shell">
-          <div className="daily-summary-journal-editor">
-            <Suspense
-              fallback={(
-                <div
-                  data-testid="daily-summary-markdown-editor-loading"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    minHeight: '100%',
-                    color: 'var(--daily-summary-garden-text-muted)',
-                  }}
-                >
-                  正在准备今日记录编辑器…
-                </div>
-              )}
-            >
-              <MarkdownEditor
-                value={data.journals[currentDate]?.lifeLog || ''}
-                onChange={(val) => handleLifeLogChange(val || '')}
-                placeholder="记录今天发生的趣事、感悟..."
-                height="100%"
-                preview="live"
-                focusToEndOnContainerClick
-              />
-            </Suspense>
-          </div>
-        </div>
-      </div>
-    </DailySummaryGardenPanel>
-  ) : null;
-
-  const goalsCardNode = hasGoalsCard ? (
-    <DailySummaryGardenPanel
-      slot="goals"
-      panelTestId="daily-summary-goals-panel"
-      title={(
-        <div className="daily-summary-garden-panel__title">
-          <CheckCircleOutlined style={{ color: 'var(--daily-summary-garden-accent)' }} />
-          <span>今日目标</span>
-        </div>
-      )}
-      actions={(
-        <Tooltip title="添加任务">
-          <Button
-            type="text"
-            size="small"
-            icon={<PlusCircleOutlined />}
-            onClick={() => {
-              setEditingTask(null);
-              setIsTaskEditModalVisible(true);
-            }}
-          />
-        </Tooltip>
-      )}
-      bodyClassName="daily-summary-garden-panel__body--scroll"
-    >
-      <div
-        className={`daily-summary-goals-card ${goalsScrollbar.scrollbarClassName}`}
-        onScroll={goalsScrollbar.handleScroll}
-      >
-        {sectionVisibility.tasks ? (
-          <section className="daily-summary-goals-card__section">
-            <div className="daily-summary-goals-card__section-title">
-              <CheckCircleOutlined style={{ color: '#22c58b' }} />
-              <span>待办清单</span>
-            </div>
-            <div className="daily-summary-goals-card__section-content">
-              {displayRegularTasks.length > 0 ? (
-                displayRegularTasks.map((item) => (
-                  <div key={item.id} className="daily-summary-goals-card__task-row">
-                    <div className="daily-summary-goals-card__task-main">
-                      <Checkbox
-                        checked={item.status === 'completed'}
-                        onChange={(e) => handleTaskCheck(item.id, e.target.checked)}
-                        style={{ marginTop: 2, flexShrink: 0 }}
-                      />
-                      <button
-                        type="button"
-                        className="daily-summary-goals-card__task-title"
-                        data-completed={item.status === 'completed' ? 'true' : 'false'}
-                        onClick={() => setViewingTask(item)}
-                      >
-                        {item.title}
-                      </button>
-                    </div>
-                    <div className="daily-summary-goals-card__task-actions">
-                      <Tooltip title="查看详情">
-                        <Button
-                          type="text"
-                          size="small"
-                          icon={<InfoCircleOutlined style={{ color: 'var(--color-text-tertiary)' }} />}
-                          onClick={() => {
-                            setViewingTask(item);
-                          }}
-                        />
-                      </Tooltip>
-                      <Tooltip title="开始专注">
-                        <Button
-                          type="text"
-                          size="small"
-                          icon={<PlayCircleFilled style={{ color: 'var(--daily-summary-garden-accent)' }} />}
-                          onClick={() => {
-                            if (localStorage.getItem('focus_active') === '1') {
-                              message.warning('请先结束当前专注');
-                              return;
-                            }
-                            window.dispatchEvent(new CustomEvent('start-focus-task', { detail: item }));
-                          }}
-                        />
-                      </Tooltip>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <div className="daily-summary-goals-card__empty-block">
-                  <span>还没有待办任务，先种下一件今天要完成的小事。</span>
-                  <Button
-                    type="default"
-                    size="small"
-                    shape="round"
-                    icon={<PlusCircleOutlined />}
-                    onClick={() => {
-                      setEditingTask(null);
-                      setIsTaskEditModalVisible(true);
-                    }}
-                  >
-                    新建任务
-                  </Button>
-                </div>
-              )}
-            </div>
-          </section>
-        ) : null}
-
-        {sectionVisibility.projectProgress ? (
-          <section className="daily-summary-goals-card__section">
-            <div className="daily-summary-goals-card__section-title">
-              <RiseOutlined style={{ color: '#5d8df4' }} />
-              <span>项目进度</span>
-            </div>
-            <div className="daily-summary-goals-card__section-content">
-              {displayProjects.length > 0 ? (
-                displayProjects.map((item) => (
-                  <ProgressTaskItem
-                    key={item.id}
-                    task={item}
-                    onUpdate={fetchData}
-                    onStartFocus={(task) => {
-                      if (localStorage.getItem('focus_active') === '1') {
-                        message.warning('请先结束当前专注');
-                        return;
-                      }
-                      window.dispatchEvent(new CustomEvent('start-focus-task', { detail: task }));
-                    }}
-                  />
-                ))
-              ) : (
-                <div className="daily-summary-goals-card__inline-tip">暂无进行中的子项目</div>
-              )}
-            </div>
-          </section>
-        ) : null}
-
-        {sectionVisibility.habits ? (
-          <section className="daily-summary-goals-card__section">
-            <div className="daily-summary-goals-card__section-title">
-              <FireOutlined style={{ color: '#f5a623' }} />
-              <span>习惯打卡</span>
-            </div>
-            <div className="daily-summary-goals-card__section-content">
-              {data.habits.filter((item) => isHabitDueOnDate(item, currentDate)).length > 0 ? (
-                data.habits.map((item: Habit) => {
-                  const todayRecord = findActiveHabitRecord(data.habitRecords, item.id, currentDate);
-                  const current = todayRecord?.value || 0;
-                  const isCompleted = todayRecord?.completed || false;
-                  const percent = Math.min(100, Math.round((current / item.goal) * 100));
-                  const isDue = isHabitDueOnDate(item, currentDate);
-
-                  if (!isDue) {
-                    return null;
-                  }
-
-                  return (
-                    <div key={item.id} className="daily-summary-goals-card__habit-row">
-                      <div className="daily-summary-goals-card__habit-top">
-                        <button
-                          type="button"
-                          className="daily-summary-goals-card__habit-title"
-                          data-completed={isCompleted ? 'true' : 'false'}
-                          onClick={async () => {
-                            if (item.type === 'boolean') {
-                              const newValue = isCompleted ? 0 : item.goal;
-                              await persistHabitValue(item, newValue, todayRecord?.id);
-                            }
-                          }}
-                        >
-                          {item.title}
-                        </button>
-                        <div className="daily-summary-goals-card__habit-actions">
-                          <span className="daily-summary-goals-card__habit-count">{current}/{item.goal} {item.unit}</span>
-                          {item.type === 'boolean' ? (
-                            <Button
-                              type={isCompleted ? 'primary' : 'default'}
-                              size="small"
-                              shape="circle"
-                              icon={<CheckCircleOutlined />}
-                              onClick={async (e) => {
-                                e.stopPropagation();
-                                const newValue = isCompleted ? 0 : item.goal;
-                                await persistHabitValue(item, newValue, todayRecord?.id);
-                              }}
-                            />
-                          ) : null}
-                          {item.type === 'count' ? (
-                            <Button
-                              type="text"
-                              size="small"
-                              icon={<PlusCircleOutlined />}
-                              onClick={async (e) => {
-                                e.stopPropagation();
-                                const newValue = current + 1;
-                                await persistHabitValue(item, newValue, todayRecord?.id);
-                              }}
-                            />
-                          ) : null}
-                          {item.type === 'time' ? (
-                            <Button
-                              type="text"
-                              size="small"
-                              icon={<PlayCircleFilled style={{ color: 'var(--daily-summary-garden-accent)' }} />}
-                              onClick={() => {
-                                if (localStorage.getItem('focus_active') === '1') {
-                                  message.warning('请先结束当前专注');
-                                  return;
-                                }
-                                window.dispatchEvent(new CustomEvent('start-focus-habit', { detail: item }));
-                              }}
-                            />
-                          ) : null}
-                        </div>
-                      </div>
-                      <Progress percent={percent} size="small" strokeColor={item.color || '#f5a623'} showInfo={false} />
-                    </div>
-                  );
-                })
-              ) : (
-                <div className="daily-summary-goals-card__inline-tip">今日暂无计时习惯</div>
-              )}
-            </div>
-          </section>
-        ) : null}
-      </div>
-    </DailySummaryGardenPanel>
-  ) : null;
-
-  const tomorrowCardNode = hasTomorrowCard ? (
-    <DailySummaryGardenPanel
-      slot="tomorrow"
-      panelTestId="daily-summary-tomorrow-panel"
-      headerTestId="daily-summary-tomorrow-header"
-      titleWrapTestId="daily-summary-tomorrow-title-wrap"
-      actionsTestId="daily-summary-tomorrow-actions"
-      bodyClassName="daily-summary-garden-panel__body--scroll"
-      title={(
-        <div className="daily-summary-garden-panel__title">
-          <CalendarOutlined style={{ color: 'var(--daily-summary-garden-accent)' }} />
-          <span>明日计划</span>
-        </div>
-      )}
-      actions={(
-        <Button
-          type="primary"
-          size="small"
-          shape="round"
-          icon={<PlusCircleOutlined />}
-          onClick={() => setIsPlanningModalVisible(true)}
-        >
-          开始计划
-        </Button>
-      )}
-    >
-      <div
-        className={`daily-summary-tomorrow-card ${tomorrowScrollbar.scrollbarClassName}`}
-        onScroll={tomorrowScrollbar.handleScroll}
-      >
-        {tomorrowTasks.length > 0 ? (
-          tomorrowTasks.map((item) => (
-            <div
-              key={item.id}
-              role="button"
-              tabIndex={0}
-              className="daily-summary-tomorrow-card__item"
-              onClick={() => {
-                setViewingTask(item);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault();
-                  setViewingTask(item);
-                }
-              }}
-            >
-              <span className="daily-summary-tomorrow-card__dot" />
-              <span className="daily-summary-tomorrow-card__title">{item.title}</span>
-              <Button
-                type="text"
-                size="small"
-                icon={<InfoCircleOutlined style={{ color: 'var(--color-text-tertiary)', fontSize: 12 }} />}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setViewingTask(item);
-                }}
-              />
-            </div>
-          ))
-        ) : (
-          <div className="daily-summary-tomorrow-card__empty">
-            <div className="daily-summary-tomorrow-card__empty-copy">暂无明日计划</div>
-            <div className="daily-summary-tomorrow-card__empty-subtitle">先给明天留下一颗计划的种子。</div>
-          </div>
-        )}
-      </div>
-    </DailySummaryGardenPanel>
-  ) : null;
-
-  const gardenCards: Partial<Record<DailySummaryGardenCardKey, React.ReactNode>> = {
-    sleep: sleepCardNode,
-    focus: focusCardNode,
-    diet: dietCardNode,
-    journal: journalCardNode,
-    goals: goalsCardNode,
-    tomorrow: tomorrowCardNode,
-  };
+  const { title: heroGreetingTitle } = splitGreetingText(greetingMeta.greeting);
 
   return (
     <div
@@ -1974,28 +857,51 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       className={pageScrollbar.scrollbarClassName}
       onScroll={pageScrollbar.handleScroll}
       style={{
-        height: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        minHeight: 0,
-        overflow: 'hidden',
+        minHeight: '100%',
+        height: 'auto',
+        display: 'block',
+        overflow: 'visible',
         padding: 0,
         boxSizing: 'border-box',
       }}
     >
-      <DailySummaryGardenScene
-        heroTitle={heroGreetingTitle}
-        heroSubtitle={heroGreetingSubtitle || undefined}
-        heroQuote={`“${quote}”`}
-        heroMeta={heroMetaNode}
-        heroControls={heroControlsNode}
-        columns={gardenLayout.columns}
-        cards={gardenCards}
-        decorVisibility={{
-          focus: todayFocusDisplayEntries.length === 0,
-        }}
-      />
-      
+      <HomeDailySummaryPage
+          data={data}
+          currentDate={currentDate}
+          viewMode={viewMode}
+          pastDate={pastDate}
+          greetingTitle={heroGreetingTitle}
+          quote={quote}
+          sectionVisibility={sectionVisibility}
+          allowManualFocusEntry={allowManualFocusEntry}
+          onSelectToday={() => setViewMode('today')}
+          onSelectYesterday={() => setViewMode('yesterday')}
+          onSelectPast={(date) => {
+            setPastDate(date);
+            setViewMode('past');
+          }}
+          onNavigate={onNavigate}
+          onToggleTask={(taskId, completed) => {
+            void handleTaskCheck(taskId, completed);
+          }}
+          onOpenTask={(task) => setViewingTask(task)}
+          onAddTask={() => {
+            setEditingTask(null);
+            setIsTaskEditModalVisible(true);
+          }}
+          onOpenTomorrowPlan={() => setIsPlanningModalVisible(true)}
+          onSetHabitValue={(habit, value, recordId) => {
+            void persistHabitValue(habit, value, recordId);
+          }}
+          onStartHabitFocus={handleStartHabitFocus}
+          onOpenFocusRecord={() => setIsManualModalVisible(true)}
+          onExportJournal={handleExport}
+          onClearJournal={handleClearContent}
+          onOpenJournalTemplate={() => setIsTemplateModalVisible(true)}
+          onJournalChange={handleLifeLogChange}
+          onFlushJournalSave={flushJournalSave}
+        />
+
       <Suspense fallback={null}>
         {isManualModalVisible ? (
           <SupplementaryFocusModal
@@ -2090,7 +996,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         ) : null}
       </Suspense>
 
-      <GreenhouseModal
+      <PaperModal
         title="今日记录模板设置"
         open={isTemplateModalVisible}
         subtitle="新的一天开始时自动填充"
@@ -2125,7 +1031,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
                     alignItems: 'center',
                     justifyContent: 'center',
                     height: 400,
-                    color: 'var(--daily-summary-garden-text-muted)',
+                    color: 'var(--lm-paper-text-tertiary)',
                   }}
                 >
                   <PageLoadingState size={32} />
@@ -2143,7 +1049,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         </div>
         </section>
         </div>
-      </GreenhouseModal>
+      </PaperModal>
 
       {/* Hidden Export Component */}
       {showExportContent && dailySummaryExportData && DailySummaryExportComponent && (

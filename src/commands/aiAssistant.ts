@@ -97,6 +97,7 @@ import {
   inferTaskSceneFromText,
   normalizeAIAssistantTaskScene,
 } from '../shared/taskDefaults';
+import { normalizeDateRange } from '../shared/ai/dateRangePhraseLexicon';
 
 export interface AppendJournalDraftInput {
   date: string;
@@ -221,7 +222,6 @@ export interface AIAssistantCommands {
   ) => Promise<ConfirmProjectProgressCandidateResult>;
   appendDailySummaryDraft: (
     input: AppendJournalDraftInput,
-    nowIso?: string,
   ) => ReturnType<JournalCommands['upsertJournalEntry']>;
   confirmWeeklyReviewDraft: (
     input: ConfirmWeeklyReviewDraftInput,
@@ -274,7 +274,8 @@ interface AIAssistantCommandDeps {
   createId?: () => string;
 }
 
-const appendTextBlock = (existingText: string | undefined, appendText: string): string => {
+/** 追加合并的唯一实现：追加段以空行拼在既有正文之后；撤销回滚也用它反推「追加后应有正文」。 */
+export const appendTextBlock = (existingText: string | undefined, appendText: string): string => {
   const existing = existingText?.trim() ?? '';
   const incoming = appendText.trim();
 
@@ -608,6 +609,11 @@ const assertHabitFrequencyIsComplete = (candidate: AIAssistantHabitCandidate): v
   }
 };
 
+// 2026-11-10 S6 去重守卫：同名判定与 candidateTargetSuggestions.normalizeText 同口径
+//（trim + 压缩空白 + 小写），避免「背单词/背单词 」绕过。
+const normalizeHabitTitleForDedupe = (value: string): string =>
+  value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+
 export const createAIAssistantCommands = (
   deps: AIAssistantCommandDeps = {},
 ): AIAssistantCommands => {
@@ -643,11 +649,30 @@ export const createAIAssistantCommands = (
         : undefined;
       const isIsoPlanDate = typeof candidatePlanDate === 'string'
         && /^\d{4}-\d{2}-\d{2}$/.test(candidatePlanDate);
-      const planDate = isIsoPlanDate ? candidatePlanDate : options.defaultPlanDate;
-      const planDateWarning = candidatePlanDate && !isIsoPlanDate
-        ? `未能解析日期「${candidatePlanDate}」，已改用${planDate ?? '（空）'}；请补充具体日期（YYYY-MM-DD）`
-        : undefined;
 
+      // 2026-11-11 R2：有限区间候选（「11月12日到15日」「连续四天」）优先落
+      // dateMode:'range'——起止日期由本地词法换算，planDate 锚定开始日。
+      // 纵深防御：直接调用本命令时可跳过 schema 归一化，这里再校验一次。
+      const dateRange = candidate.recurring ? undefined : normalizeDateRange(candidate.dateRange) ?? undefined;
+      // 区间候选自带确定起止日，模糊 planDate 不再触发回退警告。
+      const planDate = dateRange
+        ? dateRange.startDate
+        : isIsoPlanDate ? candidatePlanDate : options.defaultPlanDate;
+      const planDateWarning = isIsoPlanDate || dateRange
+        ? undefined
+        : candidatePlanDate
+          ? `未能解析日期「${candidatePlanDate}」，已改用${planDate ?? '（空）'}；请补充具体日期（YYYY-MM-DD）`
+          : undefined;
+
+      // 2026-11-10 G3 立项①：周期候选落库 dateMode/recurringRule/startDate
+      //（结构化规则由本地词法 parseRecurringPhrase 换算，startDate 用已解析 planDate 锚定）。
+      const recurringRule = candidate.recurring
+        ? {
+          frequency: candidate.recurring.frequency,
+          interval: candidate.recurring.interval,
+          ...(candidate.recurring.byDay?.length ? { byDay: candidate.recurring.byDay } : {}),
+        }
+        : undefined;
       const saved = await taskCommands.saveTask(
         {
           id: createId(),
@@ -657,6 +682,19 @@ export const createAIAssistantCommands = (
           scene: resolveTaskSceneForWrite(candidate),
           quadrant: candidate.quadrant ?? getFallbackTaskQuadrant(),
           planDate,
+          ...(dateRange
+            ? {
+              dateMode: 'range' as const,
+              startDate: dateRange.startDate,
+              endDate: dateRange.endDate,
+            }
+            : recurringRule
+              ? {
+                dateMode: 'recurring' as const,
+                recurringRule,
+                startDate: planDate,
+              }
+              : {}),
           isDailyPlan: candidate.isDailyPlan,
           estimatedTime: candidate.estimatedMinutes,
           ...(candidate.startTime?.trim() ? { startTime: candidate.startTime.trim() } : {}),
@@ -780,17 +818,22 @@ export const createAIAssistantCommands = (
         reopened: false,
       };
     },
-    appendDailySummaryDraft: async (
-      input,
-    ) => {
+    appendDailySummaryDraft: async (input) => {
       const journals = await journalRepo.readAll();
       const existingJournal = journals[input.date];
 
-      return journalCommands.upsertJournalEntry({
+      const result = await journalCommands.upsertJournalEntry({
         date: input.date,
         lifeLog: appendTextBlock(existingJournal?.lifeLog, input.appendText),
         showInLibrary: input.showInLibrary ?? existingJournal?.showInLibrary,
       });
+      // 2026-11-12 写入失败防线：主进程把写入异常转成 success:false 的结果对象，
+      // 这里不检查会让三条消费方（候选确认 / 自动执行 / 提案执行）把失败当成功，
+      // 移除草稿卡导致草稿静默丢失。失败必须以异常上抛，消费方既有 catch 展示反馈。
+      if (!result?.success) {
+        throw new Error(result?.error || '日记写入失败');
+      }
+      return result;
     },
     confirmWeeklyReviewDraft: async (
       input,
@@ -935,6 +978,22 @@ export const createAIAssistantCommands = (
       const nowIso = options.nowIso ?? new Date().toISOString();
       assertHabitCandidateBasics(candidate);
       assertHabitFrequencyIsComplete(candidate);
+
+      // 2026-11-10 S6 去重守卫（E19/E45 收敛残余）：已存在同名（未删除且未归档）
+      // 习惯时拒绝重复创建，反馈引导打卡/改频率；候选确认与动作提案两条写库路径
+      // 都汇聚于此，单点覆盖。归档与软删的同名不算重复（允许重建）。
+      const existingHabits = (await readSnapshot()).habits;
+      const normalizedCandidateTitle = normalizeHabitTitleForDedupe(candidate.title);
+      const duplicateHabit = existingHabits.find((habit) => (
+        !habit.deletedAt
+        && !habit.archived
+        && normalizeHabitTitleForDedupe(habit.title) === normalizedCandidateTitle
+      ));
+      if (duplicateHabit) {
+        throw new Error(
+          `已存在同名习惯「${duplicateHabit.title}」，未重复创建。如想记录一次打卡请直接说打卡；如想调整频率或目标请说改频率。`,
+        );
+      }
       let initialValue: number | undefined;
       if (candidate.initialRecord) {
         initialValue = requireCandidateHabitValue(
@@ -1002,7 +1061,13 @@ export const createAIAssistantCommands = (
       const requestedTime = normalizeTime(candidate.time, fallbackTime);
       const existingDietRecords = await wellnessRepo.readDietRecords();
       const time = resolveAvailableDietTime(existingDietRecords, date, requestedTime);
-      const name = candidate.name.trim();
+      // 2026-11-10 G3 立项②：数量文本（quantityText）确认写入时折入 name
+      //（「米饭」+「两碗」→「米饭（两碗）」）；name 已含同数量词时不重复折叠。
+      const rawName = candidate.name.trim();
+      const quantity = candidate.quantityText?.trim();
+      const name = quantity && !rawName.includes(quantity)
+        ? `${rawName}（${quantity}）`
+        : rawName;
 
       return wellnessCommands.saveDietRecord(
         {

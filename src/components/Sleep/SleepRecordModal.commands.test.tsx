@@ -72,7 +72,7 @@ describe('SleepRecordModal command wiring', () => {
 
     await screen.findByText('8h 0m');
     const modalShell = screen.getByTestId('sleep-record-greenhouse-modal');
-    expect(modalShell).toHaveClass('greenhouse-modal__shell');
+    expect(modalShell).toHaveClass('paper-modal__shell');
     expect(modalShell.closest('.sleep-record-greenhouse-modal')).toBeInTheDocument();
     expect(document.querySelector('.sleep-record-greenhouse-form')).toBeInTheDocument();
     expect(document.querySelector('.sleep-record-greenhouse-form__duration')).toHaveTextContent('8h 0m');

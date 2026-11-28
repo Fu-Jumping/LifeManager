@@ -1,0 +1,58 @@
+:root {
+  --lm-paper-bg: #FBF9F6;
+  --lm-paper-surface: #FFFFFF;
+  --lm-paper-surface-subtle: #F6F3EE;
+  --lm-paper-surface-hover: #F1EDE7;
+  --lm-paper-text: #1B1C1A;
+  --lm-paper-text-secondary: rgba(27, 28, 26, 0.70);
+  --lm-paper-text-tertiary: rgba(27, 28, 26, 0.44);
+  --lm-paper-text-inverse: #FFFFFF;
+  --lm-paper-accent: #2A8851;
+  --lm-paper-accent-hover: #237246;
+  --lm-paper-accent-soft: rgba(42, 136, 81, 0.10);
+  --lm-paper-fill: rgba(48, 49, 47, 0.05);
+  --lm-paper-line: rgba(27, 28, 26, 0.10);
+  --lm-paper-line-strong: rgba(27, 28, 26, 0.18);
+  --lm-paper-danger: #B54736;
+  --lm-paper-danger-soft: rgba(181, 71, 54, 0.08);
+  --lm-paper-radius-sm: 6px;
+  --lm-paper-radius-md: 12px;
+  --lm-paper-radius-lg: 16px;
+  --lm-paper-space-1: 4px;
+  --lm-paper-space-2: 8px;
+  --lm-paper-space-3: 12px;
+  --lm-paper-space-4: 16px;
+  --lm-paper-space-6: 24px;
+  --lm-paper-space-8: 32px;
+  --lm-paper-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --lm-paper-line-height: 1.5;
+  --lm-paper-shadow-card: 0 1px 2px rgba(43, 37, 30, 0.04);
+  --lm-paper-shadow-float: 0 18px 48px rgba(43, 37, 30, 0.14);
+  --lm-paper-motion-fast: 120ms;
+  --lm-paper-motion-base: 180ms;
+  --lm-paper-ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+[data-theme='sunrise'] {
+  --lm-paper-accent: #D98B16;
+  --lm-paper-accent-hover: #B8750F;
+  --lm-paper-accent-soft: rgba(217, 139, 22, 0.12);
+}
+
+[data-theme='sunset'] {
+  --lm-paper-accent: #7950C9;
+  --lm-paper-accent-hover: #6741AC;
+  --lm-paper-accent-soft: rgba(121, 80, 201, 0.11);
+}
+
+[data-theme='mist'] {
+  --lm-paper-accent: #5E6C7D;
+  --lm-paper-accent-hover: #4B5869;
+  --lm-paper-accent-soft: rgba(94, 108, 125, 0.11);
+}
+
+[data-theme='sky'] {
+  --lm-paper-accent: #1688BE;
+  --lm-paper-accent-hover: #1073A4;
+  --lm-paper-accent-soft: rgba(22, 136, 190, 0.11);
+}

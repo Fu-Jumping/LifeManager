@@ -1,3 +1,4 @@
+/* 专注悬浮窗纸面皮肤：保留原生窗口圆角/拖动/缩放契约，仅替换可见表面 */
 html.focus-floating-window-html,
 html.focus-floating-window-html body,
 .focus-floating-window-body {
@@ -31,6 +32,14 @@ html.focus-floating-window-html body,
   --floating-padding-block: var(--focus-floating-padding-block, 10px);
   --floating-target-height: var(--focus-floating-target-height, 22px);
   --floating-target-size: var(--focus-floating-target-size, 13px);
+  --floating-paper-bg: var(--lm-paper-bg, #FBF9F6);
+  --floating-paper-surface: var(--lm-paper-surface, #FFFFFF);
+  --floating-paper-text: var(--lm-paper-text, #1B1C1A);
+  --floating-paper-secondary: var(--lm-paper-text-secondary, rgba(27, 28, 26, 0.7));
+  --floating-paper-line: var(--lm-paper-line, rgba(27, 28, 26, 0.1));
+  --floating-paper-line-strong: var(--lm-paper-line-strong, rgba(27, 28, 26, 0.18));
+  --floating-paper-accent: var(--lm-paper-accent, #2A8851);
+  --floating-paper-accent-soft: var(--lm-paper-accent-soft, rgba(42, 136, 81, 0.1));
 
   position: relative;
   box-sizing: border-box;
@@ -43,16 +52,14 @@ html.focus-floating-window-html body,
   grid-template-columns: calc(var(--floating-ring-size) + var(--floating-gap)) minmax(0, 1fr);
   gap: var(--floating-gap);
   padding: var(--floating-padding-block) var(--floating-padding-inline);
-  color: #fff;
+  color: var(--floating-paper-text);
   border-radius: var(--floating-native-corner-radius);
-  background:
-    radial-gradient(circle at 14% 18%, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0) 31%),
-    linear-gradient(138deg, rgba(181, 231, 195, 0.88), rgba(107, 176, 132, 0.72) 54%, rgba(71, 133, 100, 0.76));
+  background: var(--floating-paper-bg);
   box-shadow: none;
   cursor: grab;
   -webkit-app-region: drag;
   user-select: none;
-  font-family: Inter, "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  font-family: var(--lm-paper-font, 'OPPO Sans 4.0', 'Noto Sans SC', 'Microsoft YaHei', sans-serif);
 }
 
 .focus-floating-window[data-responsive-layout="bar"] {
@@ -69,49 +76,15 @@ html.focus-floating-window-html body,
   animation: focusFloatingBreathe 3.4s ease-in-out infinite;
 }
 
-.focus-floating-window[data-status="paused"] {
-  background:
-    radial-gradient(circle at 14% 18%, rgba(255, 255, 255, 0.68), rgba(255, 255, 255, 0) 31%),
-    linear-gradient(138deg, rgba(244, 218, 149, 0.9), rgba(192, 143, 65, 0.72) 58%, rgba(126, 95, 43, 0.74));
-}
-
+.focus-floating-window[data-status="paused"],
 .focus-floating-window[data-status="completed"] {
-  background:
-    radial-gradient(circle at 14% 18%, rgba(255, 255, 255, 0.74), rgba(255, 255, 255, 0) 31%),
-    linear-gradient(138deg, rgba(248, 230, 162, 0.94), rgba(213, 174, 84, 0.74) 58%, rgba(139, 110, 54, 0.72));
+  background: var(--floating-paper-bg);
 }
 
 .focus-floating-window[data-focus-phase="shortBreak"],
 .focus-floating-window[data-focus-phase="longBreak"] {
   animation: none;
-  background:
-    radial-gradient(circle at 14% 18%, rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0) 31%),
-    linear-gradient(138deg, rgba(184, 220, 230, 0.9), rgba(100, 158, 178, 0.74) 58%, rgba(60, 104, 124, 0.76));
-}
-
-.focus-floating-window__decor {
-  position: absolute;
-  pointer-events: none;
-}
-
-.focus-floating-window__decor--leaf {
-  width: 44px;
-  height: 21px;
-  right: 25px;
-  top: 7px;
-  border-radius: 100% 0 100% 0;
-  background: rgba(236, 255, 226, 0.25);
-  transform: rotate(-21deg);
-}
-
-.focus-floating-window__decor--dew {
-  width: 7px;
-  height: 7px;
-  right: 62px;
-  bottom: 19px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.46);
-  box-shadow: 22px -42px 0 rgba(255, 255, 255, 0.2);
+  background: var(--floating-paper-bg);
 }
 
 .focus-floating-window__icon-button {
@@ -122,19 +95,24 @@ html.focus-floating-window-html body,
   align-items: center;
   justify-content: center;
   padding: 0;
-  color: #f8fff8;
-  border: 1px solid rgba(255, 255, 255, 0.38);
-  border-radius: 999px;
-  background: rgba(31, 83, 57, 0.22);
-  box-shadow: 0 5px 11px rgba(23, 67, 47, 0.18);
+  color: var(--floating-paper-secondary);
+  border: 1px solid var(--floating-paper-line);
+  border-radius: 8px;
+  background: var(--floating-paper-surface);
   cursor: pointer;
   position: relative;
   z-index: 9;
   -webkit-app-region: no-drag;
+  transition:
+    color 180ms ease,
+    border-color 180ms ease,
+    background-color 180ms ease;
 }
 
 .focus-floating-window__icon-button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.25);
+  border-color: var(--floating-paper-accent);
+  background: var(--floating-paper-accent-soft);
+  color: var(--floating-paper-accent);
 }
 
 .focus-floating-window__icon-button:disabled {
@@ -164,15 +142,12 @@ html.focus-floating-window-html body,
   justify-content: center;
   padding: 0 10px;
   overflow: hidden;
-  color: #5d4515;
-  border: 1px solid rgba(255, 249, 211, 0.78);
+  color: var(--floating-paper-accent);
+  border: 1px solid var(--floating-paper-line);
   border-radius: 999px;
-  background: rgba(255, 239, 169, 0.9);
-  box-shadow:
-    0 8px 16px rgba(74, 60, 25, 0.22),
-    inset 0 1px 0 rgba(255, 255, 255, 0.68);
+  background: var(--floating-paper-accent-soft);
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 600;
   line-height: 1;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -193,7 +168,6 @@ html.focus-floating-window-html body,
   width: var(--floating-ring-size);
   height: var(--floating-ring-size);
   transform: rotate(-90deg);
-  filter: drop-shadow(0 5px 10px rgba(21, 67, 46, 0.22));
 }
 
 .focus-floating-window__ring-track,
@@ -203,11 +177,11 @@ html.focus-floating-window-html body,
 }
 
 .focus-floating-window__ring-track {
-  stroke: rgba(255, 255, 255, 0.26);
+  stroke: var(--floating-paper-line-strong);
 }
 
 .focus-floating-window__ring-value {
-  stroke: rgba(241, 255, 236, 0.92);
+  stroke: var(--floating-paper-accent);
   transition: stroke-dashoffset 240ms ease;
 }
 
@@ -219,14 +193,15 @@ html.focus-floating-window-html body,
   align-items: center;
   justify-content: center;
   text-align: center;
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
 }
 
 .focus-floating-window__time strong {
   max-width: var(--focus-floating-primary-max-width, calc(var(--floating-ring-size) - 14px));
+  color: var(--floating-paper-text);
   font-size: var(--focus-floating-time-primary-size, 21px);
   line-height: 1;
-  font-weight: 800;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0;
   white-space: nowrap;
 }
@@ -238,7 +213,7 @@ html.focus-floating-window-html body,
   overflow: hidden;
   font-size: var(--focus-floating-status-size, 11px);
   line-height: 1;
-  color: rgba(255, 255, 255, 0.88);
+  color: var(--floating-paper-secondary);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -246,7 +221,7 @@ html.focus-floating-window-html body,
 .focus-floating-window__secondary-time {
   margin-top: 3px;
   font-size: var(--focus-floating-time-secondary-size, 10px);
-  color: rgba(255, 255, 255, 0.78);
+  color: var(--floating-paper-secondary);
 }
 
 .focus-floating-window__content {
@@ -268,11 +243,10 @@ html.focus-floating-window-html body,
   height: var(--floating-target-height);
   min-height: 0;
   overflow: hidden;
-  color: rgba(255, 255, 255, 0.94);
+  color: var(--floating-paper-text);
   font-size: var(--floating-target-size);
-  font-weight: 700;
+  font-weight: 600;
   line-height: var(--floating-target-height);
-  text-shadow: 0 2px 7px rgba(0, 0, 0, 0.48);
   white-space: nowrap;
 }
 
@@ -306,7 +280,7 @@ html.focus-floating-window-html body,
 }
 
 .focus-floating-window[data-responsive-layout="bar"] .focus-floating-window__ring-svg {
-  opacity: 0.74;
+  opacity: 0.9;
 }
 
 .focus-floating-window[data-responsive-layout="bar"] .focus-floating-window__content {
@@ -341,10 +315,6 @@ html.focus-floating-window-html body,
   justify-items: center;
 }
 
-.focus-floating-window[data-responsive-layout="stack"] .focus-floating-window__decor {
-  opacity: 0.45;
-}
-
 .focus-floating-window[data-responsive-layout="stack"] .focus-floating-window__ring {
   align-self: center;
 }
@@ -371,10 +341,11 @@ html.focus-floating-window-html body,
 @keyframes focusFloatingBreathe {
   0%,
   100% {
-    filter: brightness(1) saturate(1);
+    filter: brightness(1);
   }
+
   50% {
-    filter: brightness(1.04) saturate(1.06);
+    filter: brightness(1.012);
   }
 }
 
@@ -383,6 +354,7 @@ html.focus-floating-window-html body,
   18% {
     transform: translateX(0);
   }
+
   82%,
   100% {
     transform: translateX(calc(-100% + var(--focus-floating-target-width, 100%)));
@@ -394,8 +366,20 @@ html.focus-floating-window-html body,
     opacity: 0;
     transform: translateY(4px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .focus-floating-window[data-status="running"] {
+    animation: none;
+  }
+
+  .focus-floating-window__icon-button,
+  .focus-floating-window__ring-value {
+    transition: none;
   }
 }

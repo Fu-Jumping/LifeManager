@@ -1,5 +1,4 @@
 import React from 'react';
-import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../assets/figma-greenhouse/figmaAssetManifest';
 import type {
   FocusSettingsPanelKey,
   UseFocusRecordsResult,
@@ -31,9 +30,6 @@ export interface FocusTimerGardenSceneProps {
   onStartUnavailable?: () => void;
 }
 
-const focusFigmaAssets = figmaGreenhouseAssets.focus;
-const focusFigmaGroups = figmaGreenhouseAssetGroups.focus;
-
 export const FocusTimerGardenScene: React.FC<FocusTimerGardenSceneProps> = ({
   controller,
   media,
@@ -52,12 +48,12 @@ export const FocusTimerGardenScene: React.FC<FocusTimerGardenSceneProps> = ({
 }) => (
   <div
     data-testid="focus-greenhouse-scene"
-    data-background-source="app-shared-greenhouse"
-    data-background-asset="daily-summary-garden/garden-ground.png"
+    data-surface="paper"
+    data-background-source="none"
     className="focus-greenhouse-scene"
-    >
-      <div className="focus-greenhouse-scene__content">
-        <FocusGoalCard
+  >
+    <div className="focus-greenhouse-scene__content">
+      <FocusGoalCard
         tasks={targets.state.tasks}
         habits={targets.state.habits}
         recentRecords={records.recentRecords}
@@ -96,11 +92,5 @@ export const FocusTimerGardenScene: React.FC<FocusTimerGardenSceneProps> = ({
         )}
       />
     </div>
-    <img
-      className="focus-greenhouse-scene__decor focus-greenhouse-scene__decor--watering-can"
-      src={focusFigmaAssets[focusFigmaGroups.sceneDecor.lowerRightWateringCan]}
-      alt=""
-      data-figma-asset-name={focusFigmaGroups.sceneDecor.lowerRightWateringCan}
-    />
   </div>
 );

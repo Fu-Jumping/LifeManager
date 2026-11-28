@@ -21,10 +21,7 @@ import { buildExportHtml2CanvasOptions, captureElementToPngDataUrl, ExportTooLar
 import { runExportWithDefaultPath } from '../../../utils/defaultExportPathFlow';
 import { waitForExportContainerReady } from '../../../utils/exportRender';
 import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../../utils/syncFilters';
-import {
-    greenhouseModalCompatClassNames,
-    greenhouseModalFloatingPanelClassNames,
-} from '../../../components/greenhouse-modal';
+const CALENDAR_PAPER_FLOATING_PANEL_CLASS = 'paper-floating calendar-paper-floating-panel';
 
 const TaskEditModal = lazy(() => import('../../../components/TaskEditModal'));
 const TaskInfoModal = lazy(() => import('../../../components/TaskInfoModal'));
@@ -445,8 +442,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 okText: '保存并关闭',
                 cancelText: '直接关闭',
                 closable: true,
-                rootClassName: greenhouseModalCompatClassNames.root,
-                className: greenhouseModalCompatClassNames.confirm,
+                rootClassName: 'calendar-paper-confirm-root',
+                className: 'calendar-paper-confirm',
                 onOk: async () => {
                     const saved = await handleSave();
                     if (saved) {
@@ -675,8 +672,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             open={visible}
             onCancel={handleClose}
             width={900}
-            rootClassName={greenhouseModalCompatClassNames.root}
-            className={`${greenhouseModalCompatClassNames.modal} greenhouse-modal-compat--weekly-review`}
+            rootClassName="calendar-paper-confirm-root"
+            className="calendar-paper-review-modal"
             title={
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16 }}>
                     <Button 
@@ -698,26 +695,29 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                     />
                 </div>
             }
-            footer={null}
+            footer={
+                <div className="calendar-paper-review-footer">
+                    <Space>
+                        {!isReadOnly && <Button icon={<SaveOutlined />} type="primary" onClick={handleSave} loading={loading}>保存</Button>}
+                        <Tooltip title={exportButtonText} classNames={{ root: CALENDAR_PAPER_FLOATING_PANEL_CLASS }}>
+                            <span>
+                                <Button data-testid="weekly-review-export-button" icon={<DownloadOutlined />} onClick={handleExport}>{exportButtonText}</Button>
+                            </span>
+                        </Tooltip>
+                    </Space>
+                </div>
+            }
             style={{ top: 20 }}
             styles={{ body: { padding: 0, overflow: 'hidden', borderRadius: 8, backgroundColor: 'var(--color-bg-container)' } }}
         >
-            <div style={{ display: 'flex', height: '80vh', backgroundColor: 'var(--color-bg-container)' }}>
+            <div className="calendar-paper-review-layout">
                 {/* Left: Content & Edit */}
-                <div style={{ flex: 1, padding: 24, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
+                <div className="calendar-paper-review-layout__content" style={{ padding: 24, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
                         <div>
                             <Title level={3} style={{ margin: 0, color: 'var(--color-text-main)' }}>{weekTitle}</Title>
                             <Text style={{ color: 'var(--color-text-secondary)' }}>{startStr} - {endStr}</Text>
                         </div>
-                        <Space>
-                            {!isReadOnly && <Button icon={<SaveOutlined />} type="primary" onClick={handleSave} loading={loading}>保存</Button>}
-                            <Tooltip title={exportButtonText} classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}>
-                                <span>
-                                    <Button data-testid="weekly-review-export-button" icon={<DownloadOutlined />} onClick={handleExport}>{exportButtonText}</Button>
-                                </span>
-                            </Tooltip>
-                        </Space>
                     </div>
 
                     <Tabs
@@ -840,7 +840,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                                                 <Popconfirm
                                                                     title="确定删除吗？"
                                                                     onConfirm={() => handleTaskDelete(item.id)}
-                                                                    classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
+                                                                    classNames={{ root: CALENDAR_PAPER_FLOATING_PANEL_CLASS }}
                                                                 >
                                                                     <Button
                                                                         type="text"
@@ -882,8 +882,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 {/* Right: Preview / Export Area (Hidden from view but used for generation, or shown as sidebar) */}
                 {/* Let's show it as a sidebar preview */}
                 <div 
+                    className="calendar-paper-review-layout__preview"
                     style={{ 
-                        width: 350, 
                         background: 'var(--color-bg-layout)', 
                         borderLeft: '1px solid var(--color-border-light)', 
                         overflowY: 'auto',

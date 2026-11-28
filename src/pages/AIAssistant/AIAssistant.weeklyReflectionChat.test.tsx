@@ -121,6 +121,8 @@ vi.mock('../../commands/reflectionLetters', () => ({
 vi.mock('../../services/aiActionExecutor', () => ({
   executeAIActionProposal: executeAIActionProposalMock,
   undoAIActionExecution: undoAIActionExecutionMock,
+  // M7（2026-10-28）：风险裁决调用点改消费真实撤销信号；测试按「工具可撤销」放行。
+  isAIActionToolUndoable: vi.fn(() => true),
 }));
 
 vi.mock('../../repositories/aiChatRepository', () => ({
@@ -407,7 +409,10 @@ describe('AIAssistantPage weekly reflection conversation', () => {
     await waitFor(() => {
       expect(runReflectionMock).toHaveBeenCalledTimes(2);
     });
-    expect(screen.queryByTestId('reflection-consent-modal')).not.toBeInTheDocument();
+    // 弹层退场动画期间 DOM 仍在，负向断言必须等它真正卸载（否则并发跑时出现时序假失败）。
+    await waitFor(() => {
+      expect(screen.queryByTestId('reflection-consent-modal')).not.toBeInTheDocument();
+    });
   });
 
   it('opens the consent modal even when AI is not ready and surfaces the real error after confirm', async () => {

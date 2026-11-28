@@ -82,6 +82,12 @@ const getYearMonthParts = (date: string) => {
 };
 
 export const getJournalRoot = (): string => {
+  // 隔离验收/自动化场景可通过 LM_JOURNAL_ROOT 把 Markdown 镜像重定向到临时目录。
+  // 未设置时保持正式行为（Documents/LifeManager/Journals）。
+  const override = process.env.LM_JOURNAL_ROOT?.trim();
+  if (override) {
+    return override;
+  }
   return path.join(app.getPath('documents'), 'LifeManager', 'Journals');
 };
 
@@ -338,7 +344,14 @@ export const setupJournalLibraryHandlers = () => {
         },
       };
       await db.write();
-      await syncJournalMirror(root, date, content, { showInLibrary });
+      // 2026-11-12（D3）：主数据落库成功后，镜像文件失败不再作为整体失败上报——
+      // 渲染层若收到失败会重试，导致同一段内容重复追加。镜像有自愈机制
+      // （读树/搜索均以主数据为准、按需重写），失败仅记录警告。
+      try {
+        await syncJournalMirror(root, date, content, { showInLibrary });
+      } catch (mirrorError) {
+        console.warn('[journal-library] journal mirror sync failed:', mirrorError);
+      }
       return { success: true };
     } catch (error) {
       return toErrorResult(error, 'Failed to write journal');
@@ -368,7 +381,14 @@ export const setupJournalLibraryHandlers = () => {
         },
       };
       await db.write();
-      const filePath = await syncJournalMirror(root, date, payload.lifeLog, { showInLibrary });
+      // 2026-11-12（D3）：镜像失败降级为警告（同 write-file 注释），主数据已落库
+      // 即返回成功，避免渲染层把失败当「可重试」而重复追加日记内容。
+      let filePath = '';
+      try {
+        filePath = await syncJournalMirror(root, date, payload.lifeLog, { showInLibrary });
+      } catch (mirrorError) {
+        console.warn('[journal-library] journal mirror sync failed:', mirrorError);
+      }
       return {
         success: true,
         journal: db.data.journals[date],

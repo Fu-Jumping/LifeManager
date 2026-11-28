@@ -1,7 +1,11 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { sendAIStreamDelta } from './streamBridge';
 import { parseAIInput } from './parseInput';
 import { ProviderValidationHttpError } from './providerRegistry';
+
+// 流事件出口替换为可观测的 mock（渲染端订阅不在本文件测试范围）。
+vi.mock('./streamBridge', () => ({ sendAIStreamDelta: vi.fn() }));
 
 const createRegistry = (adapterOverrides: Partial<{
   parseInput: (request: unknown) => Promise<{
@@ -42,6 +46,115 @@ const createRegistry = (adapterOverrides: Partial<{
       },
     })),
   }),
+});
+
+describe('parseAIInput capture phrase fallback', () => {
+  const baseInput = {
+    providerPreset: 'openai' as const,
+    baseUrl: 'https://api.openai.com/v1/',
+    model: 'gpt-4.1-mini',
+    enableStreaming: false,
+    input: '以后每隔一天给工位的多肉浇一次水，午饭两碗米饭花了二十三块五',
+    context: {
+      currentDate: '2026-10-12',
+      timezone: 'Asia/Shanghai',
+      weekStartDate: '2026-10-12',
+      weekEndDate: '2026-10-18',
+      dailyWaterGoal: 2000,
+    },
+  };
+
+  const registry = createRegistry({
+    parseInput: vi.fn(async () => ({
+      surface: 'responses' as const,
+      message: '解析完成',
+      rawResult: {
+        clarifications: [],
+        clarificationQuestions: [],
+        tasks: [
+          { title: '给工位的多肉浇水', planDate: '明天', isDailyPlan: false },
+        ],
+        taskUpdates: [],
+        dailySummaryDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        focusCandidates: [],
+        dietCandidates: [
+          { date: '2026-10-12', mealType: 'lunch', name: '米饭' },
+        ],
+        habitRecordCandidates: [],
+        habitCandidates: [],
+        waterCandidate: null,
+        memoryDrafts: [],
+        unclassifiedText: '',
+      },
+    })),
+  });
+
+  // 2026-11-10 G3 收敛兜底：模型漏填 recurringPhrase/quantityText/cost 时，
+  // 本地从原文确定性提取并就近锚定挂载（真实链路三轮实证模型填写不稳定）。
+  it('attaches recurring/quantity/cost deterministically when the model omits them', async () => {
+    const result = await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-10-12T12:00:00.000Z',
+      registry,
+    });
+
+    expect(result.parsed.tasks[0]).toMatchObject({
+      title: '给工位的多肉浇水',
+      recurringPhrase: '每隔一天',
+      recurring: { frequency: 'daily', interval: 2 },
+    });
+    expect(result.parsed.dietCandidates[0]).toMatchObject({
+      name: '米饭',
+      quantityText: '两碗',
+      cost: 23.5,
+    });
+  });
+
+  it('never overwrites fields the model already filled', async () => {
+    const filledRegistry = createRegistry({
+      parseInput: vi.fn(async () => ({
+        surface: 'responses' as const,
+        message: '解析完成',
+        rawResult: {
+          clarifications: [],
+          clarificationQuestions: [],
+          tasks: [
+            {
+              title: '给工位的多肉浇水',
+              planDate: '明天',
+              isDailyPlan: false,
+              recurringPhrase: '每三天',
+              recurring: { frequency: 'daily', interval: 3 },
+            },
+          ],
+          taskUpdates: [],
+          dailySummaryDraft: null,
+          weeklyReviewDraft: null,
+          sleepCandidate: null,
+          focusCandidates: [],
+          dietCandidates: [
+            { date: '2026-10-12', mealType: 'lunch', name: '米饭', cost: 12 },
+          ],
+          habitRecordCandidates: [],
+          habitCandidates: [],
+          waterCandidate: null,
+          memoryDrafts: [],
+          unclassifiedText: '',
+        },
+      })),
+    });
+
+    const result = await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-10-12T12:00:00.000Z',
+      registry: filledRegistry,
+    });
+
+    expect(result.parsed.tasks[0].recurring).toEqual({ frequency: 'daily', interval: 3 });
+    expect(result.parsed.dietCandidates[0].cost).toBe(12);
+  });
 });
 
 describe('parseAIInput', () => {
@@ -166,7 +279,7 @@ describe('parseAIInput', () => {
     });
   });
 
-  it('passes the streaming preference through to the provider adapter', async () => {
+  it('forces non-streaming when enableStreaming is set but no runId subscriber exists', async () => {
     const parseInputMock = vi.fn(async () => ({
       surface: 'responses' as const,
       message: '解析完成',
@@ -199,6 +312,51 @@ describe('parseAIInput', () => {
         registry: createRegistry({
           parseInput: parseInputMock,
         }),
+      },
+    );
+
+    expect(parseInputMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enableStreaming: false,
+      }),
+    );
+    expect(vi.mocked(sendAIStreamDelta)).not.toHaveBeenCalled();
+  });
+
+  it('keeps streaming on when enableStreaming is set and a runId subscriber exists', async () => {
+    const parseInputMock = vi.fn(async () => ({
+      surface: 'responses' as const,
+      message: '解析完成',
+      rawResult: {
+        clarifications: [],
+        clarificationQuestions: [],
+        tasks: [],
+        taskUpdates: [],
+        dailySummaryDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        focusCandidates: [],
+        dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
+        waterCandidate: null,
+        memoryDrafts: [],
+        unclassifiedText: '',
+      },
+    }));
+
+    await parseAIInput(
+      {
+        ...baseInput,
+        enableStreaming: true,
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-04-17T12:00:00.000Z',
+        registry: createRegistry({
+          parseInput: parseInputMock,
+        }),
+        runId: 'run-stream',
       },
     );
 
@@ -1537,6 +1695,7 @@ describe('parseAIInput', () => {
         registry: createRegistry({
           parseInput: parseInputMock,
         }),
+        runId: 'run-stream-retry',
       },
     );
 
@@ -1725,6 +1884,123 @@ describe('parseAIInput structure retry', () => {
     expect(result.ok).toBe(false);
     expect(result.error).toMatchObject({ code: 'invalid-json' });
   });
+
+  it('carries error-attached reasoning into the failure result when the retry ladder is exhausted', async () => {
+    const reasoningError = new ProviderValidationHttpError(
+      200,
+      'Provider returned invalid JSON content',
+      'responses',
+    );
+    (reasoningError as { reasoning?: string }).reasoning = '解析前的思考';
+    const parseInputMock = vi.fn(async () => {
+      throw reasoningError;
+    });
+
+    const result = await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-04-17T12:00:00.000Z',
+      registry: createRegistry({ parseInput: parseInputMock as never }),
+    });
+
+    expect(parseInputMock).toHaveBeenCalledTimes(2);
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatchObject({ code: 'invalid-json' });
+    expect(result.reasoning).toBe('解析前的思考');
+  });
+});
+
+// 重试换新请求前先发 reset 清空渲染端已累积的正文/思考，再发本次尝试的状态文案。
+describe('parseAIInput stream reset events', () => {
+  const baseInput = {
+    providerPreset: 'openai' as const,
+    baseUrl: ' https://api.openai.com/v1/ ',
+    model: ' gpt-4.1-mini ',
+    enableStreaming: true,
+    input: '今天把统计页导出问题处理掉，顺便写进今日总结',
+    context: {
+      currentDate: '2026-04-17',
+      timezone: 'Asia/Shanghai',
+      weekStartDate: '2026-04-13',
+      weekEndDate: '2026-04-19',
+      dailyWaterGoal: 2000,
+    },
+  };
+
+  beforeEach(() => {
+    vi.mocked(sendAIStreamDelta).mockClear();
+  });
+
+  it('emits a reset event before each retry status across the retry ladder', async () => {
+    const parseInputMock = vi.fn()
+      .mockRejectedValueOnce(new Error('invalid-json'))
+      .mockRejectedValueOnce(
+        new ProviderValidationHttpError(200, 'Provider returned invalid JSON content', 'responses'),
+      )
+      .mockResolvedValueOnce({
+        surface: 'responses' as const,
+        message: '解析完成',
+        rawResult: {
+          clarifications: [],
+          clarificationQuestions: [],
+          tasks: [
+            { title: '第三次尝试成功', isDailyPlan: false },
+          ],
+          taskUpdates: [],
+          dailySummaryDraft: null,
+          weeklyReviewDraft: null,
+          sleepCandidate: null,
+          focusCandidates: [],
+          dietCandidates: [],
+          habitRecordCandidates: [],
+          habitCandidates: [],
+          waterCandidate: null,
+          memoryDrafts: [],
+          unclassifiedText: '',
+        },
+      });
+
+    const result = await parseAIInput(baseInput, {
+      apiKey: 'sk-openai',
+      now: () => '2026-04-17T12:00:00.000Z',
+      registry: createRegistry({ parseInput: parseInputMock as never }),
+      runId: 'run-reset',
+    });
+
+    expect(result.ok).toBe(true);
+    expect(parseInputMock).toHaveBeenCalledTimes(3);
+    const events = vi.mocked(sendAIStreamDelta).mock.calls.filter(
+      ([runId]) => runId === 'run-reset',
+    );
+    expect(events.map(([, input]) => input.kind)).toEqual(['reset', 'status', 'reset', 'status']);
+    expect(events.map(([, input]) => input.payload)).toEqual([
+      '',
+      '流式解析失败，正在改用整段重试…',
+      '',
+      '第 2 次结构纠偏重试中…',
+    ]);
+  });
+
+  it('emits no events when no runId subscriber exists even during retries', async () => {
+    const parseInputMock = vi.fn(async () => {
+      throw new ProviderValidationHttpError(200, 'Provider returned invalid JSON content', 'responses');
+    });
+
+    const result = await parseAIInput(
+      {
+        ...baseInput,
+        enableStreaming: false,
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-04-17T12:00:00.000Z',
+        registry: createRegistry({ parseInput: parseInputMock as never }),
+      },
+    );
+
+    expect(result.ok).toBe(false);
+    expect(parseInputMock).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(sendAIStreamDelta)).not.toHaveBeenCalled();
+  });
 });
 
 describe('parseAIInput reasoning capture', () => {
@@ -1836,5 +2112,128 @@ describe('parseAIInput chat-history wiring', () => {
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
       userPrompt: expect.stringContaining('禁止原样照抄指代词'),
     }));
+  });
+});
+
+// P4-S3：会话级候选池随载荷透传，渲染「上一轮未确认候选」块。
+describe('parseAIInput recent-candidates wiring', () => {
+  it('renders the pending-candidate block when recentCandidates are provided', async () => {
+    const parseInputMock = vi.fn(async () => ({
+      surface: 'responses' as const,
+      message: '解析完成',
+      rawResult: {
+        clarifications: [],
+        tasks: [],
+        taskUpdates: [],
+        dailySummaryDraft: null,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        focusCandidates: [],
+        dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
+        waterCandidate: null,
+        memoryDrafts: [],
+        unclassifiedText: '',
+      },
+    }));
+
+    await parseAIInput(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1/',
+        model: 'gpt-4.1-mini',
+        enableStreaming: false,
+        input: '改到十点半',
+        recentCandidates: [{
+          kind: 'tasks',
+          index: 0,
+          payload: { title: '组会', planDate: '2026-05-26', startTime: '09:00', isDailyPlan: false },
+          summary: '新建任务「组会」，planDate=2026-05-26，startTime=09:00',
+          createdAt: '2026-05-24T09:00:00.000Z',
+        }],
+        context: {
+          currentDate: '2026-10-12',
+          timezone: 'Asia/Shanghai',
+          activeDate: '2026-10-12',
+        },
+      },
+      {
+        apiKey: 'sk-openai',
+        now: () => '2026-10-12T12:00:00.000Z',
+        registry: createRegistry({ parseInput: parseInputMock }),
+      },
+    );
+
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('上一轮未确认候选'),
+    }));
+    expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: expect.stringContaining('新建任务「组会」，planDate=2026-05-26'),
+    }));
+  });
+});
+
+// 2.1.34 观察处理③：空日记草稿噪音守卫主进程流两态。任务类输入附带的空
+// visibility-only 草稿被确定性置空；含日记意图词的输入原样保留（2.1.11）。
+describe('parseAIInput empty journal draft guard (2.1.34)', () => {
+  const baseInput = {
+    providerPreset: 'openai' as const,
+    baseUrl: 'https://api.openai.com/v1/',
+    model: 'gpt-4.1-mini',
+    enableStreaming: false,
+    context: {
+      currentDate: '2026-10-12',
+      timezone: 'Asia/Shanghai',
+      weekStartDate: '2026-10-12',
+      weekEndDate: '2026-10-18',
+      dailyWaterGoal: 2000,
+    },
+  };
+
+  const registryWithDraft = (draft: unknown) => createRegistry({
+    parseInput: vi.fn(async () => ({
+      surface: 'responses' as const,
+      message: '解析完成',
+      rawResult: {
+        clarifications: [],
+        clarificationQuestions: [],
+        tasks: [
+          { title: '把中期报告初稿发给导师', isDailyPlan: false },
+        ],
+        taskUpdates: [],
+        dailySummaryDraft: draft,
+        weeklyReviewDraft: null,
+        sleepCandidate: null,
+        focusCandidates: [],
+        dietCandidates: [],
+        habitRecordCandidates: [],
+        habitCandidates: [],
+        waterCandidate: null,
+        memoryDrafts: [],
+        unclassifiedText: '',
+      },
+    })),
+  });
+
+  it('strips the spurious empty visibility-only draft on task-only input', async () => {
+    const result = await parseAIInput(
+      { ...baseInput, input: '周五之前要把中期报告初稿发给导师，帮我记一下' },
+      { apiKey: 'sk-openai', now: () => '2026-10-12T12:00:00.000Z', registry: registryWithDraft({ appendText: '', showInLibrary: false }) },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.parsed.dailySummaryDraft).toBeNull();
+    expect(result.parsed.tasks[0]?.title).toBe('把中期报告初稿发给导师');
+  });
+
+  it('keeps the visibility-only draft when the input mentions journal intent', async () => {
+    const result = await parseAIInput(
+      { ...baseInput, input: '今天的日记先隐藏掉' },
+      { apiKey: 'sk-openai', now: () => '2026-10-12T12:00:00.000Z', registry: registryWithDraft({ appendText: '', showInLibrary: false }) },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(result.parsed.dailySummaryDraft).toMatchObject({ appendText: '', showInLibrary: false });
   });
 });

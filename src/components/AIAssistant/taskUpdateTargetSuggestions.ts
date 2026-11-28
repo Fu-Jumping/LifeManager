@@ -1,5 +1,6 @@
 import type { AIAssistantTaskUpdateCandidate } from '../../types/ai';
 import type { Task } from '../../types';
+import { isGenericOnlyHint, isGenericTargetKeyword } from '../../shared/ai/genericTargetKeywords';
 
 export interface RankedTaskUpdateTarget {
   task: Task;
@@ -8,6 +9,9 @@ export interface RankedTaskUpdateTarget {
 
 const normalizeText = (value: string | undefined): string =>
   (value ?? '').trim().toLocaleLowerCase();
+
+// 通用词眼停用名单的单一拥有者在 src/shared/ai/genericTargetKeywords.ts
+// （2.1.34 迁入：任务侧、习惯/专注侧评分与提案构建器三方共用）。
 
 const buildFragments = (value: string): string[] => {
   if (value.length < 3) {
@@ -33,15 +37,22 @@ const splitKeywords = (value: string): string[] => Array.from(new Set(
 
       return [normalized, ...buildFragments(normalized)];
     }),
-));
+    // 停用名单条目（整段或碎片）不进入关键词打分：单独命中不构成把握。
+)).filter((keyword) => !isGenericTargetKeyword(keyword));
 
-const scoreTextMatch = (needle: string, haystack: string): number => {
+const scoreTextMatch = (needle: string, haystack: string, exactOnly = false): number => {
   if (!needle || !haystack) {
     return 0;
   }
 
   if (haystack === needle) {
     return 1000;
+  }
+
+  // 纯通用 hint 只认精确相等：包含/被含关系（「报告」⊂「实验报告」）对
+  // 通用词眼不构成把握，是 JT09 同款错认的整串通道。
+  if (exactOnly) {
+    return 0;
   }
 
   if (haystack.includes(needle)) {
@@ -73,7 +84,7 @@ const scoreTask = (
 
   let score = 0;
 
-  score += scoreTextMatch(hint, title);
+  score += scoreTextMatch(hint, title, isGenericOnlyHint(hint));
   score += scoreTextMatch(nextTitle, title);
   score += scoreKeywordMatches(hintKeywords, title, 220);
   score += scoreKeywordMatches(hintKeywords, description, 35);

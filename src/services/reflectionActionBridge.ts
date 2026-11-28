@@ -2,7 +2,7 @@ import dayjs from 'dayjs';
 import type { ReflectionLetter } from '../types';
 import type { AIActionExecution, AIActionProposal } from '../types/ai';
 import { updateReflectionLetterAction } from '../commands/reflectionLetters';
-import { executeAIActionProposal, undoAIActionExecution } from './aiActionExecutor';
+import { executeAIActionProposal, undoAIActionExecution, isAIActionToolUndoable } from './aiActionExecutor';
 import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
 import { aiChatRepository } from '../repositories/aiChatRepository';
 
@@ -170,7 +170,10 @@ export const confirmReflectionLetterAction = async (
   const originalTitle = letter.suggestedAction.title;
   const isRewritten = finalTitle !== originalTitle;
   const proposal = buildReflectionLetterProposal(letter, finalTitle, context);
-  const decision = decideAIActionExecutionMode(proposal, { undoAvailable: true });
+  // M7：真实撤销信号（执行器全部非 blocked 工具均携带 undoPayload）。
+  const decision = decideAIActionExecutionMode(proposal, {
+    undoAvailable: isAIActionToolUndoable(proposal.toolName),
+  });
   if (decision.executionMode === 'blocked') {
     return { ok: false, reason: `这个动作没有通过本地安全校验：${decision.reason}` };
   }

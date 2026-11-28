@@ -2,7 +2,9 @@
 
 适用范围：本仓库内的 Claude / Codex / Cursor / Trae 等 AI 编程工具
 
-最后更新时间：2026-10-18
+最后更新时间：2026-11-27
+
+> **温室拆除标注（2026-11-27）**：温室系统已整体拆除，纸面（暖白底 `#FBF9F6`、白卡、近黑文字、暖灰线、12px 圆角）是唯一视觉基线。`GreenhouseModal`、`GreenhouseSegmentedControl`、共享温室背景、`src/components/greenhouse-modal/`、`src/styles/greenhouse.css`、`src/assets/figma-greenhouse/`、`src/assets/daily-summary-garden/` 与旧温室 QA 脚本均已删除；主弹窗用 `PaperModal`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`。历史文档与收口点中出现的「温室 / greenhouse」字样为当时叙述，不代表现状。
 
 ## 1. 推荐读取顺序
 
@@ -57,7 +59,7 @@
   - `../plans/2026-05-23-ai-chat-assistant-automation-implementation-plan.md`
   - 这两份文档聚焦 `chat orchestrator -> tool/action registry -> risk policy -> command executor`，推荐采用单一对话窗口、澄清追问、自然分析层 + 操作层、低风险自动执行 + undo、中高风险确认、破坏性/设置类动作阻断的长期路线
   - 模型参数、工具能力、能力显示、联网搜索、知识库和 MCP 的产品形态按 Cherry Studio 对齐，但 LifeManager 对本地记录外发增加额外隐私确认
-  - 如果本轮要做 AI 对话助手 UI 原型或交给设计师重画，仍优先看这两份文档中的 `UI 防重构原则`、`功能原型布局`、`AIChatBlock 显示规范`、`温室书房视觉方向` 和 `设计/生图主提示词`
+  - 如果本轮要做 AI 对话助手 UI 原型或交给设计师重画，仍优先看这两份文档中的 `UI 防重构原则`、`功能原型布局`、`AIChatBlock 显示规范`、`视觉方向`（历史称温室书房；2026-11-27 起为纸面工作台）和 `设计/生图主提示词`
   - UI 第一版是功能原型：`useAIChatController` 保持 headless，当前 `ChatShell / ChatMessageList / InspectorPanel / ComposerBar` 和未来 `ChatStream` 都只是可替换壳层；未来设计师重构只替换 renderer，不改 orchestrator / risk policy / executor
   - 如果目标是让 AI 从头到尾自动开发，必须从 implementation plan 的 `End-to-End Auto-Development Control` 和 `Task 0: Add shared AI chat scenario fixtures` 开始，再按 `Package Map / Package Gates / Stop Conditions / Final Manual QA Script` 执行，不要直接跳到 UI 或 orchestrator
   - 当前已落地第一版对话助手基线：`AIChatSession / AIChatMessage / AIChatBlock / AIActionProposal / AIActionExecution` 类型、`aiChatRepository` 与 `aiChat` commands、`runAIChatTurn`、`useAIChatController`、`ChatShell / ChatMessageList / InspectorPanel / ComposerBar / ModelCapabilityBar / ActionProposalCards`
@@ -66,7 +68,7 @@
 - 想修正 `.figma/24_295` 周历、`.figma/35_183` 笔记/日记、`.figma/35_508` 每日总结导出长图的高拟真还原问题：先看
   - `../plans/2026-05-25-figma-greenhouse-ui-parity-correction-plan.md`
   - 这份文档是本轮 UI 事故后的强制执行计划，重点是 Figma 资产 100% 盘点、运行时资产迁移、Calendar/Notes/JournalLibrary full-bleed scenic page、DailySummaryExport 1600px 内容驱动长图、超长背景不重复不空白、以及截图差异闭环
-  - 实施前必须同步对照 `GUARDRAILS.md` 的 `Figma 高拟真 / full-bleed 场景 Gate`，不得再把 1:1 还原降级为通用 greenhouse shell
+  - 实施前必须同步对照 `GUARDRAILS.md` 的 `Figma 高拟真 / full-bleed 场景 Gate`（历史温室 Gate 条款已于 2026-11-27 随温室拆除失效，仅 full-bleed 容器与资产盘点等通用要求继续适用）
 - 想快速判断 AI v2 哪些已经落地、哪些还没做完：优先看
   - `../plans/2026-04-18-ai-assistant-v2-expansion-plan.md` 中 `2.3 V2 当前完成度快照（2026-04-23）`
   - 当前真实状态是：`V2-1 ~ V2-7` 与 `V2-CQ1` 已完成；当前详细执行参考切到 `../plans/2026-05-01-ai-assistant-post-cq1-hardening-implementation-plan.md`
@@ -212,16 +214,16 @@
 为了让 AI 在“界面细节收口 + AI 解析细节增强”这条线上能直接定位到最新实现，本轮文档索引已统一补充以下入口：
 
 - 每日总结三态日期胶囊（今日/昨日/自选）与首屏后无闪屏切换
-- `.figma/24_295 / 35_183 / 35_508` 温室工作台重构：周历、笔记/日记共享 `src/styles/greenhouse.css` 背景/石墙贴边/浅色双边框；`DailySummaryExport` 改为 1600px 内容驱动高度长图，且不改应用内 DailySummary 六卡舞台
-- `.figma/37_210` 专注时钟温室执行台：2026-05-27 已按从干净基线重做计划完成普通温室执行台与全屏沉浸窗；2026-05-28 又针对主卡坐标、右窗圆角、右侧面板嵌入、idle 动态进度、全屏图标按钮、模式菜单和设置 Popover 行为完成回归修正，并补充右侧栏折叠/展开能力。右侧专注主卡与全屏沉浸窗共享同一个氛围背景状态，默认预设顺序为 `植物温室`（`focustimerbackground.png`）优先、`沙漏背景`（`Defaultpicture.jpg`）第二。全屏沉浸窗必须通过 Electron `BrowserWindow.setFullScreen` 进入系统级全屏，覆盖 Windows 任务栏，并通过 `entering/exiting` 过渡态连接普通态与全屏态。2026-06-05 新增桌面端专注悬浮窗：专注会话运行态以主进程 `electron/focusSessionRuntime.ts` 为唯一 source of truth，主页面和 `src/focus-floating/FocusFloatingWindowApp.tsx` 都通过 preload focus session IPC 订阅同一 snapshot；悬浮窗由 `electron/focusFloatingWindow.ts` 创建置顶小窗，入口在专注主卡工具栏，关闭只隐藏不停止计时。2026-06-06 悬浮窗扩展为三档预设 + 本地宽高设置，并通过入口层填满视口、实际尺寸响应式布局修复圆角外白底和横条排版问题；2026-06-07 悬浮窗使用非透明无边框、`roundedCorners:true`、`thickFrame:true` 的 Windows 原生边缘可缩放窗口，真实边缘/四角 resize 由系统命中；安装版稳定性修复后 renderer 不再渲染 8 向贴边热区，也不在 `pointermove` 中高频调用窗口 move/resize IPC，拖动交给 Electron `-webkit-app-region: drag`，最终 bounds、clamp、低频持久化和广播仍由主进程统一完成。执行计划见 `../plans/2026-05-27-focus-timer-greenhouse-rebuild-from-clean-plan.md`、`../superpowers/plans/2026-06-05-focus-floating-window-implementation-plan.md`、`../superpowers/plans/2026-06-06-focus-floating-transparent-responsive-size-plan.md` 与 `../superpowers/plans/2026-06-07-focus-floating-freeze-and-resize-stability-fix-plan.md`，防复犯记录见 `GUARDRAILS.md` 的 FocusTimer 条目，视觉 QA 证据见 `../../artifacts/visual-qa/figma-greenhouse/focus-*.png` 与 `../../artifacts/visual-qa/figma-greenhouse/diff-notes.md`。后续改动仍必须遵守 FocusTimer 防复犯 Gate，不能复用已回退的失败 `focusTimerGarden.css` 思路。
+- `.figma/24_295 / 35_183 / 35_508` 工作台重构（历史称温室稿；2026-11-27 温室拆除，周历、笔记/日记与导出长图现为纸面视觉，`src/styles/greenhouse.css` 已删除）：`DailySummaryExport` 保持 1600px 内容驱动高度长图，且不改应用内 DailySummary 六卡舞台
+- `.figma/37_210` 专注时钟执行台：2026-05-27 已按从干净基线重做计划完成普通执行台与全屏沉浸窗（历史称温室执行台；2026-11-27 温室拆除后为纸面执行台）；2026-05-28 又针对主卡坐标、右窗圆角、右侧面板嵌入、idle 动态进度、全屏图标按钮、模式菜单和设置 Popover 行为完成回归修正，并补充右侧栏折叠/展开能力。右侧专注主卡与全屏沉浸窗共享同一个氛围背景状态，2026-11-27 起唯一内置预设为「纸面光影」（`focus-paper-background.png`；旧 `植物温室` / `沙漏背景` 预设已拆除）。全屏沉浸窗必须通过 Electron `BrowserWindow.setFullScreen` 进入系统级全屏，覆盖 Windows 任务栏，并通过 `entering/exiting` 过渡态连接普通态与全屏态。2026-06-05 新增桌面端专注悬浮窗：专注会话运行态以主进程 `electron/focusSessionRuntime.ts` 为唯一 source of truth，主页面和 `src/focus-floating/FocusFloatingWindowApp.tsx` 都通过 preload focus session IPC 订阅同一 snapshot；悬浮窗由 `electron/focusFloatingWindow.ts` 创建置顶小窗，入口在专注主卡工具栏，关闭只隐藏不停止计时。2026-06-06 悬浮窗扩展为三档预设 + 本地宽高设置，并通过入口层填满视口、实际尺寸响应式布局修复圆角外白底和横条排版问题；2026-06-07 悬浮窗使用非透明无边框、`roundedCorners:true`、`thickFrame:true` 的 Windows 原生边缘可缩放窗口，真实边缘/四角 resize 由系统命中；安装版稳定性修复后 renderer 不再渲染 8 向贴边热区，也不在 `pointermove` 中高频调用窗口 move/resize IPC，拖动交给 Electron `-webkit-app-region: drag`，最终 bounds、clamp、低频持久化和广播仍由主进程统一完成。执行计划见 `../plans/2026-05-27-focus-timer-greenhouse-rebuild-from-clean-plan.md`、`../superpowers/plans/2026-06-05-focus-floating-window-implementation-plan.md`、`../superpowers/plans/2026-06-06-focus-floating-transparent-responsive-size-plan.md` 与 `../superpowers/plans/2026-06-07-focus-floating-freeze-and-resize-stability-fix-plan.md`，防复犯记录见 `GUARDRAILS.md` 的 FocusTimer 条目，视觉 QA 证据见 `../../artifacts/visual-qa/figma-greenhouse/focus-*.png` 与 `../../artifacts/visual-qa/figma-greenhouse/diff-notes.md`。后续改动仍必须遵守 FocusTimer 防复犯 Gate，不能复用已回退的失败 `focusTimerGarden.css` 思路。
 - WeekView 上方/全天/下方网格竖线对齐补偿与滚动条行为
 - TaskManager 日历月份下拉修复、甘特图左列拖拽改宽
-- 全局 transient scrollbar（滚动显隐）与温室绿色 tooltip/passive popover 样式基线
+- 全局 transient scrollbar（滚动显隐）与 tooltip/passive popover 样式基线（历史为温室绿色气泡；2026-11-27 起为纸面气泡）
 - 用户选项分组重组（基础设置/时间设置/专注设置/数据设置）
 - AI 解析链路（`electron/ai/parseInput.ts`）与 schema/日期解析规则（`src/shared/ai/*`）
 - AI 解析录入闭环新一轮加固计划（`2026-05-23-ai-parse-entry-hardening-*`）：稳定性、准确性、字段精细度、候选 UI 校验和确认写入失败防线
 - AI 对话助手与智能自动执行计划（`2026-05-23-ai-chat-assistant-automation-*`）：聊天式入口、历史记录问答、建议、动作卡、低风险自动执行和 undo
-- AI 对话助手 UI 雏形与设计交接补充：功能原型采用对话流 + 可收起 Inspector，消息流只放摘要卡，完整候选编辑、动作 before/after、依据、工具记录放右侧详情栏；视觉方向为继承 DailySummary 的“温室书房”，但业务逻辑和消息/action 合同保持 headless
+- AI 对话助手 UI 雏形与设计交接补充：功能原型采用对话流 + 可收起 Inspector，消息流只放摘要卡，完整候选编辑、动作 before/after、依据、工具记录放右侧详情栏；视觉方向历史为继承 DailySummary 的“温室书房”，2026-11-27 温室拆除后为纸面工作台，业务逻辑和消息/action 合同保持 headless
 - AI 对话助手自动开发总控：`2026-05-23-ai-chat-assistant-automation-implementation-plan.md` 已补齐 `Task 0` 共享场景夹具、包级执行顺序、阶段门禁、停止条件、组件 API 合同、最终手工 QA 和完成清单，后续 AI 可以按该计划从类型/夹具一路执行到最终启动验证
 - AI 对话助手第一版实现补充：当前已有聊天会话持久化、清消息/清上下文、模型与工具状态、页面来源上下文、动作卡与安全 policy；视觉和完整 Inspector 详情仍按功能原型迭代，不把现有 AntD 卡片壳当长期设计合同
 - AI 会话侧边栏（2026-10-12）：工作台新增可折叠左侧对话列表（ChatGPT / Claude 形态），支持会话切换 / 新对话 / 首条消息自动生成标题 / 上次会话记忆；`aiChatRepository` 消息保留改为按会话各 200 条、活跃会话上限 100；详见 `docs/plans/2026-10-12-ai-assistant-conversation-sidebar-plan.md` 与 `MODULES/ai-assistant.md` 2.1.3

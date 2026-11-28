@@ -19,10 +19,10 @@ import {
   Pilcrow,
   Quote,
 } from 'lucide-react';
-import { greenhouseModalFloatingPanelClassNames } from '../../../../components/greenhouse-modal';
+import { paperFloatingPanelClassNames } from '../../../../components/paper';
 
 const HEADING_LEVELS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const;
-const notesToolbarTooltipClassNames = { root: greenhouseModalFloatingPanelClassNames.tooltip };
+const notesToolbarTooltipClassNames = { root: paperFloatingPanelClassNames.tooltip };
 
 const HEADING_ICON_MAP = {
   h1: Heading1,
@@ -110,7 +110,7 @@ export const NotesBlockTypeControls: React.FC = () => {
           menu={headingMenu}
           trigger={['click']}
           placement="bottomLeft"
-          classNames={{ root: greenhouseModalFloatingPanelClassNames.dropdown }}
+          classNames={{ root: paperFloatingPanelClassNames.dropdown }}
         >
           <Tooltip title={headingLabel} placement="top" classNames={notesToolbarTooltipClassNames}>
             <button

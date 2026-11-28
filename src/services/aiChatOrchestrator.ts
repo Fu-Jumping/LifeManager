@@ -4,7 +4,7 @@ import {
   searchAIAssistantContextPack,
 } from './aiAssistantContextPack';
 import { buildAIActionProposalsFromUserText, buildTaskUpdateProposalFromCandidate, applyRelativeDateShiftToTaskUpdateCandidates } from './aiActionProposalBuilder';
-import { executeAIActionProposal as defaultExecuteAIActionProposal } from './aiActionExecutor';
+import { executeAIActionProposal as defaultExecuteAIActionProposal, isAIActionToolUndoable } from './aiActionExecutor';
 import { decideAIActionExecutionMode } from './aiActionRiskPolicy';
 import { buildReflectionLetterProposal } from './reflectionActionBridge';
 import {
@@ -20,7 +20,7 @@ import {
   extractTodayWeekdayConflict,
   type AIAssistantTodayWeekdayConflict,
 } from '../shared/ai/taskDateResolution';
-import { resolveRecallDateRange } from '../shared/ai/recallDateRange';
+import { resolveRecallChainDateRange } from '../shared/ai/recallDateRange';
 import { buildRecentWellnessDigest } from './wellnessTrends';
 import type { SaveReflectionLetterInput } from '../commands/reflectionLetters';
 import type {
@@ -43,6 +43,20 @@ import type { DBData } from '../types';
 import type { AIChatStreamEvent } from '../types/aiStream';
 import { getElectronAPIWithAIStream } from '../types/aiStream';
 import type { AIProviderPreset } from '../shared/ai/providerTypes';
+import type { AITurnSink } from './aiChat/turnSink';
+import type { AIChatPendingCandidateRef } from '../types/ai';
+import { applyPendingCandidateFieldCarryOver } from './aiChat/pendingCandidateCarryOver';
+import { describeRecordDensity, summarizeRecordDensity } from './recordDensity';
+import { collectAIAssistantNotesEvidence } from './aiAssistantNotesEvidence';
+import {
+  ORDINAL_TARGET_REFERENCE_PATTERN,
+  ORDINAL_MODIFY_INTENT_PATTERN,
+  VAGUE_NEW_TASK_TITLE_PATTERN,
+} from './aiChat/intentVocabulary';
+import { collectDatePhraseMatches } from '../shared/ai/datePhraseLexicon';
+import { locateCandidateClauseText } from '../shared/ai/taskDateResolution';
+import type { AIRecallAnswerEvidenceItem } from '../types/ai';
+import type { AIAssistantNoteEvidenceInput } from '../types/ai';
 
 export interface RunAIChatTurnInput {
   sessionId: string;
@@ -61,14 +75,37 @@ export interface RunAIChatTurnInput {
   weekRange: { start: string; end: string };
   /** 自由对话兜底专用：最近会话历史（user/assistant 文本，页面侧裁剪）。 */
   chatHistory?: AIFreeformChatHistoryEntry[];
+  /** 会话级候选池（P4-S3/S4）：上一轮未确认候选——提示词注入 + 空字段确定性沿用。 */
+  recentCandidates?: AIChatPendingCandidateRef[];
+  /**
+   * 会话上次活跃日期（包3 G7 跨天对话）：与会话实体 activeDate 同源（每回合落库
+   * 更新）。与 activeDate 不同时提示词渲染「会话隔了几天」，供相对日期词重解释。
+   */
+  sessionLastActiveDate?: string;
   /** 周复盘分支专用：外发确认弹层的用户选择（日记摘要是否随发）。 */
   reflectionOptions?: {
     includeJournalExcerpts: boolean;
   };
+  /**
+   * 联网搜索本地摘要外发授权（会话级）：页面从已回答的外搜确认澄清读取注入。
+   * 提供时跳过确认澄清直接搜索；'allow-local-context' 表示允许携带本地摘要。
+   */
+  webSearchConsent?: 'query-only' | 'allow-local-context';
   /** 流式轮次关联 id：存在时 provider 增量经 aiClient 订阅转发给 onDelta。 */
   runId?: string;
   /** 流式事件出口（正文/思考增量与过程状态）。缺省走整段语义。 */
   onDelta?: (event: AIChatStreamEvent) => void;
+  /**
+   * 正式 assistant 消息 id 预指定（2026-11-15）：流式占位消息与正式消息共用同一
+   * id，轮次收口时原地替换不重挂载——时间线展开/收起状态得以保留。缺省仍由
+   * 编排器生成（评测路径与旧调用方零变化）。
+   */
+  assistantMessageId?: string;
+  /**
+   * 笔记证据直传（2026-11-17 F4）：调用方（页面/评测）已取回时直接复用，跳过
+   * 回合入口的 notesAPI 收集；缺省回合入口异步收集一次（接口缺失降级为空）。
+   */
+  notesEvidence?: AIAssistantNoteEvidenceInput[];
   nowIso?: string;
 }
 
@@ -80,6 +117,8 @@ export interface RunAIChatTurnResult {
   clarifications: AIClarificationState[];
   /** 周复盘分支产物：信件落库输入（持久化由页面完成后继续）。 */
   reflectionLetter?: SaveReflectionLetterInput;
+  /** 阶段 3（R3）：本轮命中的路由 id（M5 多轮视野输入侧，additive 字段）。 */
+  routeId?: AIRouteId;
 }
 
 export interface AIWebSearchResult {
@@ -96,6 +135,8 @@ export interface AIChatOrchestratorDeps {
   parseInput?: (input: AIAssistantParseInput) => Promise<AIAssistantParseResult>;
   coach?: typeof aiClientService.runCoach;
   freeformChat?: typeof aiClientService.runFreeformChat;
+  collectNotesEvidence?: typeof collectAIAssistantNotesEvidence;
+  recallAnswer?: typeof aiClientService.runRecallAnswer;
   runReflection?: typeof aiClientService.runReflection;
   buildContextPack?: typeof buildAIAssistantContextPack;
   searchContextPack?: typeof searchAIAssistantContextPack;
@@ -108,6 +149,13 @@ export interface AIChatOrchestratorDeps {
     query: string;
     sendLocalContext: boolean;
   }) => Promise<AIWebSearchResult>;
+  /**
+   * 阶段 1 回合事务收口（根治 H1）：可选持久化出口——每条执行/提案产生即落库，
+   * 执行记录最先落盘；落库失败不抛穿业务链（转 sink 内部失败清单供页面反馈重试）。
+   * 不注入时行为与现状完全一致；评测路径（run-eval.mjs 直调默认实例）永不装配，
+   * 本出口的保障由 turnSink 单测承担。
+   */
+  turnSink?: AITurnSink;
   createId?: () => string;
 }
 
@@ -146,7 +194,7 @@ const createAssistantMessage = (
   status: AIChatMessage['status'] = 'complete',
   errorMessage?: string,
 ): AIChatMessage => ({
-  id: createId(),
+  id: input.assistantMessageId ?? createId(),
   sessionId: input.sessionId,
   role: 'assistant',
   createdAt: getNowIso(input),
@@ -156,71 +204,283 @@ const createAssistantMessage = (
   ...(errorMessage ? { errorMessage } : {}),
 });
 
-// 回忆链路只承接明确的回顾型问句：裸问号不触发（「怎么调整？」一类问题
-// 应走建议/对话链路），“之前/上周/记得”等词必须带追问边界，避免把
-// 「25号之前交房租」「明早记得去银行」这类录入句劫持成本地查询。
-const isRecallQuestion = (text: string): boolean =>
-  /哪些|哪门|哪门课|哪几|哪天|哪一天|什么记录|还记得|记得吗|记不记得/u.test(text)
-  || /上[上周]{1,2}[^？?；。，,]{0,8}(干|做|吃|睡|花|学|玩|过|多少|怎么样|哪些|什么)/u.test(text)
-  || /(之前|上次|以前)[^？?；。，,]{0,6}(的记录|发生|说过|做过|干过|吃过|记过|记了|提到|多少|怎么样)/u.test(text);
+// 阶段 3（R1/R2）：九路由词表与门谓词收编至词表单一拥有者（intentVocabulary）
+// 与显式顺序路由模块（aiIntentRouting）——本文件不再内联任何路由正则，
+// runAIChatTurn 的判定顺序与 AI_ROUTE_ORDER 一致（顺序断言单测锁定）。
+import {
+  buildFollowupHonestAnswer,
+  buildFollowupRewrittenQuery,
+  extractFollowupTimeWord,
+  inheritFollowupTopic,
+  isAdviceQuestion,
+  isEmotionalSupportRequest,
+  isFutureFollowupAnchor,
+  isRecallQuestion,
+  isShortFollowupQuestion,
+  isWeeklyReflectionRequest,
+  isWritingRequest,
+  matchesExternalSearch,
+  mentionsLocalRecords,
+} from './aiIntentRouting';
+import type { AIRouteId } from './aiIntentRouting';
 
-const isAdviceQuestion = (text: string): boolean =>
-  /建议|怎么办|怎么做|规划|怎么样|如何|调整|改善|优先级|分析|够不够|值不值|划算|合适/u.test(text);
-
-const needsExternalSearch = (text: string): boolean =>
-  /最新|联网|搜索|查一下|查找|资料/u.test(text);
-
-const mentionsLocalRecords = (text: string): boolean =>
-  /我的|我最近|记录|任务|日记|睡眠|饮食/u.test(text);
-
-/** 周复盘专用指令的确定性匹配：快捷指令/周历入口发送规范文本，自由输入命中同族文案兜底。 */
+// 周复盘/写作/倾诉的门谓词已迁至 aiIntentRouting（词表单一拥有者取词）；
+// 此处仅保留「周复盘快捷指令」的确定性导出（快捷指令/周历入口合同）。
 export { WEEKLY_REFLECTION_COMMAND_TEXT };
 
-// “复盘/反思信”是本产品里周复盘的强信号（含「复盘一下我这周」「只复盘学习」
-// 这类口语变体）；「骂醒」是「写封信骂醒我」类的严厉复盘请求，同走周复盘链路
-// （信件语气分寸由反思信提示词的严格请求条目约束）。周复盘链路只基于周数据写信。
-// 「重写一封/再写一封/再来一封」是多轮追问形态（MT04）：语气调整类重写要回到
-// 反思信引擎，不得落入自由对话兜底；但句中带写作体裁名词时（「重写一封请假条」）
-// 是写作请求的追问，不进周复盘。
-const STRONG_REFLECTION_PATTERN = /反思信|复盘|骂醒/u;
-const REFLECTION_REWRITE_PATTERN = /(?:再写|重写|再来)一封|写封信/u;
-const WRITING_GENRE_NOUN_PATTERN = /请假|消息|邮件|短信|文案|申请|通知|说明|回复/u;
+// 外搜确认澄清的固定 id：页面回答闭环（重发原查询）与会话级授权读取按此定位。
+export const WEB_SEARCH_CONSENT_CLARIFICATION_ID = 'clarification-web-search-consent';
 
-const isWeeklyReflectionRequest = (text: string): boolean => {
-  if (STRONG_REFLECTION_PATTERN.test(text)) {
-    return true;
-  }
-  if (!REFLECTION_REWRITE_PATTERN.test(text)) {
-    return false;
-  }
-  return !WRITING_GENRE_NOUN_PATTERN.test(text);
+// 泛指目标守卫（2026-11-17 口语化探索轮 CV13）：capture 更新候选的 targetHint
+// 只有指代词、没有任何内容词时本地无从匹配目标。精确形列表（含内容词的短语如
+// 「数据库的东西」刻意不收，防误伤 A07 类表述），命中即剥除候选并转澄清。
+const VAGUE_TARGET_HINT_PATTERN =
+  /^(?:(?:上次|之前|刚刚)(?:说的?)?(?:那[个件])?(?:任务|东西|事情|事儿|活儿?)?|(?:那[个件]?|这[个件]?|它)(?:任务|东西|事情|事儿|活儿?)?|(?:任务|东西|事情|事儿|活儿?))$/u;
+
+const VAGUE_TARGET_CLARIFICATION_QUESTION = '你想调整哪个任务？说一下任务名字，我帮你处理。';
+
+// 草稿与结构化候选去重复（2026-11-18 观察项 CV27/CV38）：「同一信息只归一处」
+// 提示词条目被模型绕过时的确定性防线——已产饮食候选时草稿逐行剔除提及候选名
+// 的行、已产睡眠候选时剔除时点叙述行；剔除后只剩标题/空行则整稿置空
+// （hasMeaningfulCandidates 对空文本草稿本就视为无意义）。感受与事实混写一行时
+// 该行整体剔除，宁可少记不重复。
+// 2026-11-18 大段混杂轮扩展（CB01 改述绕过 + 习惯/专注/任务完成行缺口）：
+// 饮食候选补餐次词面（「吃了早餐」可绕过候选名「包子、粥」的匹配）、
+// 习惯打卡候选按标题二字滑窗、专注候选按 专注/图书馆/自习 行剥除、
+// 完成态任务更新按 targetHint 二字滑窗。
+const DIET_MEAL_DRAFT_PATTERNS: Partial<Record<string, RegExp>> = {
+  breakfast: /早餐|早饭|早上吃/u,
+  lunch: /午餐|午饭|中饭|中午吃/u,
+  dinner: /晚餐|晚饭|晚上吃/u,
 };
 
-// 写作请求（C16）：宾语必须为文本体裁（请假/消息/邮件…），不得用裸「写」匹配，
-// 且排除任务名词——「写一条明天背单词的任务」仍走 capture 产任务候选。
-// 第二形态（C22）：体裁名词与写动词之间允许少量修饰（「写一段社团纳新自我介绍」），
-// 仅限「(自我)介绍」体裁，任务名词守卫照常生效。
-// 体裁扩展（MT15）：「周记开头」「开场白」是明确的写作产物（区别于「写日记」的
-// 记录意图——日记/日报由 RECORD_INTENT 与 capture 日记草稿承接，不进本词表）。
-const WRITING_REQUEST_PATTERN =
-  /(?:帮我)?写(?:一)?(?:条|封|个|份|段)?(?:请假|消息|邮件|短信|文案|信|申请|通知|说明|回复)|(?:帮我)?写(?:一)?(?:条|封|个|份|段)?[^，。；？?！!]{0,12}(?:(?:自我)?介绍|周记开头|开场白)/u;
-const WRITING_TASK_NOUN_PATTERN = /任务|待办|提醒|计划/u;
+const collectTwoCharWindows = (value: string): string[] => {
+  const windows: string[] = [];
+  for (let index = 0; index + 2 <= value.length; index += 1) {
+    windows.push(value.slice(index, index + 2));
+  }
+  return windows;
+};
 
-const isWritingRequest = (text: string): boolean =>
-  WRITING_REQUEST_PATTERN.test(text) && !WRITING_TASK_NOUN_PATTERN.test(text);
+const stripDraftLinesDuplicatingStructuredFacts = (
+  payload: AIAssistantParsePayload,
+): void => {
+  const draft = payload.dailySummaryDraft;
+  if (!draft?.appendText?.trim()) {
+    return;
+  }
+  const factTokens: string[] = [];
+  const factPatterns: RegExp[] = [];
+  for (const candidate of payload.dietCandidates) {
+    const name = candidate.name?.trim() ?? '';
+    if (name.length >= 2) {
+      factTokens.push(...name
+        .split('、')
+        .map((part) => part.trim())
+        .filter((part) => part.length >= 2));
+    }
+    const mealPattern = candidate.mealType
+      ? DIET_MEAL_DRAFT_PATTERNS[candidate.mealType]
+      : undefined;
+    if (mealPattern) {
+      factPatterns.push(mealPattern);
+    }
+  }
+  for (const candidate of payload.habitRecordCandidates) {
+    const title = candidate.habitTargetHint?.trim() ?? '';
+    if (title.length >= 2) {
+      factTokens.push(...collectTwoCharWindows(title));
+    }
+  }
+  for (const candidate of payload.taskUpdates) {
+    if (candidate.status !== 'completed') {
+      continue;
+    }
+    const hint = candidate.targetHint?.trim() ?? '';
+    if (hint.length >= 2) {
+      factTokens.push(...collectTwoCharWindows(hint));
+    }
+  }
+  const sleepRelated = payload.sleepCandidate !== null;
+  const focusRelated = payload.focusCandidates.length > 0;
+  if (factTokens.length === 0 && factPatterns.length === 0 && !sleepRelated && !focusRelated) {
+    return;
+  }
+  const keptLines = draft.appendText.split('\n').filter((line) => {
+    const lower = line.toLocaleLowerCase();
+    if (factTokens.some((token) => lower.includes(token.toLocaleLowerCase()))) {
+      return false;
+    }
+    if (factPatterns.some((pattern) => pattern.test(line))) {
+      return false;
+    }
+    if (sleepRelated && /入睡|起床|睡眠|睡了/u.test(line)) {
+      return false;
+    }
+    if (focusRelated && /专注|图书馆|自习/u.test(line)) {
+      return false;
+    }
+    return true;
+  });
+  const kept = keptLines.join('\n');
+  // 只剩标题/空行视为无有效内容（光杆标题不产生有意义的追加文本），整稿置空。
+  const hasContent = kept.split('\n').some((line) => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) {
+      return false;
+    }
+    return trimmed.replace(/^[-*]\s*/u, '').length > 0;
+  });
+  payload.dailySummaryDraft = {
+    ...draft,
+    appendText: hasContent ? kept : '',
+  };
+};
 
-// 纯情绪倾诉/求陪伴（C19/C08 同族）：明确的倾诉信号词直走对话共情，不进
-// capture 拆解。记录动词在场（「记一下，今天考砸了很难受」）仍是录入意图，
-// 守卫放行 capture。
-const EMOTIONAL_SUPPORT_PATTERN =
-  /跟我说说话|陪我(聊|说说)|安慰我|倾诉|心里(很|特别)?(难受|堵|压抑)|心情(很|特别)?(不好|糟|差|低落)|难受(死了|极了)|想哭|压力(好大|太大|很大)|崩溃/u;
-const RECORD_INTENT_PATTERN = /记(?:一下|一条|录)|写(?:日记|日报)|打卡|补(?:记|卡)/u;
+// mixed-block 并行 capture 触发器（2026-11-18 大段混杂轮 CB02/03/07/VB02）：
+// 情绪/建议通道回复照旧生成，长混杂段额外并行跑一次录入解析附加候选卡。
+// 触发条件刻意收窄：长度阈值 + 记录信号词面——纯长问句/纯倾诉不触发（CB07
+// 「扒拉了口炒饭」这类无记录动词的混段靠餐时段词兜住）。
+const MIXED_BLOCK_LENGTH_THRESHOLD = 24;
+const MIXED_BLOCK_RECORD_SIGNAL_PATTERN =
+  /[0-9一二两三四五六七八九十]+[^，。；？！?！\s]{0,4}(?:块|元|毛|分钟|小时|公里|里|个|杯|瓶|碗|毫升|斤)|吃了|喝了|花了|背了|跑了|打卡|专注了|记一下|补(?:记|卡)|(?:早|中|晚)(?:上|餐|饭|午)|宵夜|午休/u;
 
-const isEmotionalSupportRequest = (text: string): boolean =>
-  EMOTIONAL_SUPPORT_PATTERN.test(text) && !RECORD_INTENT_PATTERN.test(text);
+const shouldRunParallelCapture = (text: string): boolean =>
+  text.trim().length >= MIXED_BLOCK_LENGTH_THRESHOLD
+  && MIXED_BLOCK_RECORD_SIGNAL_PATTERN.test(text);
 
-const createConsentClarification = (): AIClarificationState => ({
-  id: 'clarification-web-search-consent',
+const VAGUE_NEW_TASK_CLARIFICATION_QUESTION =
+  '你想新建的具体任务是什么？说一下名字，我帮你记下来。';
+
+// 专注候选闲耗守卫词面（CB02）：闲耗信号与专注证据信号分表——同段出现专注
+// 证据词时闲耗词不触发剥除（「摸鱼一上午，下午专注了俩小时」仍保留）。
+const FOCUS_SLACK_SIGNAL_PATTERN = /刷手机|刷视频|瘫|躺|摸鱼|闲逛|发呆|无聊|打游戏/u;
+const FOCUS_EVIDENCE_SIGNAL_PATTERN = /专注|自习|图书馆|番茄钟/u;
+
+const ORDINAL_TARGET_CLARIFICATION_QUESTION =
+  '你指的是哪个任务？从最近的候选里选一个，或直接说任务名字。';
+
+// 空泛修改 status 猜测守卫（2026-11-18 修改指令探索轮 FM-M3，MU09）：带 status
+// 值的更新候选，其子句文本（标题锚定，复用 taskDateResolution 子句口径）须命中
+// 状态线索词面（完成/取消/放弃/搁置全词族）才保留——「高数作业那条更新一下」
+// 此前被模型猜成 status=completed（确认制兜底，但应澄清而非猜危险字段）。
+// 子句未命中时回退整句判定（标题不在原文的候选，保守方向宁可误留）。
+const STATUS_CHANGE_CUE_PATTERN =
+  /完成|完了|搞定|拿下|收工|做完|干完|交了|交掉|取消|放弃|黄了|吹了|泡汤|告吹|搁置|放一放|缓缓|暂停|标记|不干|先不/u;
+const EMPTY_UPDATE_CLARIFICATION_QUESTION =
+  '你想更新这项任务的什么？说一下要改的内容（比如改到哪天、几点、预计多久）。';
+
+// 序数指代空池澄清（2026-11-18 修改指令探索轮 FM-M6，MU16）：池内任务不足时
+// 模型常产循环选项澄清（「第一个/第二个/第三个」——选了等于回到原点）；改为
+// 基于快照真实任务列表的合成澄清（按计划日期升序、带日期标注、上限 6 个）。
+const ORDINAL_SNAPSHOT_CLARIFICATION_QUESTION =
+  '序号的顺序我猜不准——你指的是下面哪个任务？也可以直接说任务名字。';
+const ORDINAL_SNAPSHOT_OPTION_LIMIT = 6;
+
+// 疑问分句判定（日期锚兜底的语句过滤）：带问号或疑问词的分句里的日期锚词
+// 不参与兜底——「对了明儿有啥安排啊？」的「明儿」属于查询，不能污染同段
+// 今日记录候选的日期（CB05 fix1 回归）。
+const QUESTIONISH_CLAUSE_PATTERN =
+  /[？?]|(?:啥|什么|怎么|如何|哪[个些天里]|几[点时号]|多少|(?:呢|吗)\s*[？?！!]*$)/u;
+
+// 当日型候选的类型信号词（日期锚兜底的分句类型化，CB07 fix2 回归）：
+// 「昨晚」锚必须与睡眠信号同分句才允许补睡眠候选日期——否则过去锚会错配给
+// 同段无日期词的其他当日记录（「中午扒拉了口炒饭」被昨晚锚填成昨天）。
+const TYPED_RECORD_CLAUSE_PATTERNS: Array<{ type: 'sleep' | 'diet' | 'water' | 'habit' | 'focus'; pattern: RegExp }> = [
+  { type: 'sleep', pattern: /睡|床|醒|失眠/u },
+  { type: 'diet', pattern: /吃|餐|宵夜|早饭|中饭|午饭|晚饭/u },
+  { type: 'water', pattern: /喝|水|杯|瓶|毫升/u },
+  { type: 'habit', pattern: /打卡|跑|背|锻炼|运动|健身/u },
+  { type: 'focus', pattern: /专注|自习|图书馆|番茄钟/u },
+];
+
+// 候选日期锚词兜底（2026-11-18 大段混杂轮 VB07）：模型在「昨晚睡得还行」类
+// 输入上漏填候选 date 时，确认会落到默认今天=错日。只统计非疑问分句（fix1
+// 回归修正），并且——
+// · 新建任务只在锚词指向今天/未来时补 planDate（「明儿要交报告」漏填补明天
+//   正确；过去日期的新建任务有既有「过去日期提示」警告链路，不在此抢填）；
+// · 当日型候选（饮食/饮水/睡眠/习惯/专注）默认今天本就正确，唯一错法是
+//   「实际记的是昨天」——只在「同一分句含该类型信号词 + 过去日期锚词」时补
+//   （fix2 回归修正），且该类型可补的锚词日期去重后恰有一个。
+const fillCandidateDatesFromTextAnchors = (
+  parsed: AIAssistantParsePayload,
+  text: string,
+  activeDate: string,
+): AIAssistantParsePayload => {
+  const statementClauses = text
+    .split(/[\n。？！?！；]/)
+    .filter((clause) => clause.trim() && !QUESTIONISH_CLAUSE_PATTERN.test(clause));
+
+  // 新建任务：今天/未来侧锚词补空 planDate。
+  const taskAnchorDates = [
+    ...new Set(statementClauses
+      .flatMap((clause) => collectDatePhraseMatches(clause, activeDate))
+      .map((match) => match.date)
+      .filter((date) => date >= activeDate)),
+  ];
+  const fillTasks = taskAnchorDates.length === 1 ? taskAnchorDates[0] : null;
+
+  // 当日型候选：分句类型化 + 过去侧锚词。
+  const typedPastDates = new Map<string, Set<string>>();
+  for (const clause of statementClauses) {
+    const clauseMatches = collectDatePhraseMatches(clause, activeDate)
+      .map((match) => match.date)
+      .filter((date) => date < activeDate);
+    if (clauseMatches.length === 0) {
+      continue;
+    }
+    for (const { type, pattern } of TYPED_RECORD_CLAUSE_PATTERNS) {
+      if (!pattern.test(clause)) {
+        continue;
+      }
+      const dates = typedPastDates.get(type) ?? new Set<string>();
+      for (const date of clauseMatches) {
+        dates.add(date);
+      }
+      typedPastDates.set(type, dates);
+    }
+  }
+  const typedDate = (type: string): string | null => {
+    const dates = typedPastDates.get(type);
+    return dates && dates.size === 1 ? [...dates][0] : null;
+  };
+  const sleepDate = typedDate('sleep');
+  const dietDate = typedDate('diet');
+  const waterDate = typedDate('water');
+  const habitDate = typedDate('habit');
+  const focusDate = typedDate('focus');
+
+  return {
+    ...parsed,
+    ...(fillTasks ? {
+      tasks: parsed.tasks.map((task) => (task.planDate ? task : { ...task, planDate: fillTasks })),
+    } : {}),
+    ...(dietDate ? {
+      dietCandidates: parsed.dietCandidates.map((candidate) => (!candidate.date
+        ? { ...candidate, date: dietDate }
+        : candidate)),
+    } : {}),
+    ...(habitDate ? {
+      habitRecordCandidates: parsed.habitRecordCandidates.map((candidate) => (!candidate.date
+        ? { ...candidate, date: habitDate }
+        : candidate)),
+    } : {}),
+    ...(focusDate ? {
+      focusCandidates: parsed.focusCandidates.map((candidate) => (!candidate.date
+        ? { ...candidate, date: focusDate }
+        : candidate)),
+    } : {}),
+    ...(waterDate && parsed.waterCandidate && !parsed.waterCandidate.date
+      ? { waterCandidate: { ...parsed.waterCandidate, date: waterDate } }
+      : {}),
+    ...(sleepDate && parsed.sleepCandidate && !parsed.sleepCandidate.date
+      ? { sleepCandidate: { ...parsed.sleepCandidate, date: sleepDate } }
+      : {}),
+  };
+};
+
+const createConsentClarification = (originTurnText: string): AIClarificationState => ({
+  id: WEB_SEARCH_CONSENT_CLARIFICATION_ID,
   kind: 'freeform-followup',
   question: {
     id: 'web-search-consent',
@@ -243,6 +503,8 @@ const createConsentClarification = (): AIClarificationState => ({
   relatedCandidatePaths: [],
   status: 'pending',
   allowFreeform: true,
+  // 外搜确认闭环：记录发起轮次的原始输入，回答选项后页面据此自动重发原查询。
+  originTurnText,
 });
 
 // R43（拍板口径：星期矛盾必须澄清才算过）：用户声称「今天周X」与当前日期
@@ -283,6 +545,14 @@ const createTodayWeekdayConflictStates = (
   },
 ];
 
+// 问题文本同时提到「今天/按哪天」类锚词与星期词才算 parse 已就星期出澄清；
+// 旧口径对问题 JSON 全量匹配 /周|星期|礼拜/，任何含「周」字的无关问题
+// （如「这周要重复几次？」）都会吞掉矛盾澄清，旁路 R43 必须澄清的拍板。
+const TODAY_REFERENCE_PATTERN = /今天|今日|当前日期|按哪天/u;
+const WEEKDAY_WORD_PATTERN = /周[一二三四五六日天]|星期[一二三四五六日天]|礼拜[一二三四五六日天]/u;
+const questionClarifiesTodayWeekday = (questionText: string): boolean =>
+  TODAY_REFERENCE_PATTERN.test(questionText) && WEEKDAY_WORD_PATTERN.test(questionText);
+
 const createParseInput = (
   input: RunAIChatTurnInput,
 ): AIAssistantParseInput => ({
@@ -294,6 +564,10 @@ const createParseInput = (
   input: input.text,
   // 多轮指代消解（MT02）：历史随载荷进主进程提示词，只在理解上下文时使用。
   chatHistory: input.chatHistory?.slice(-6),
+  // 会话级候选池（P4-S3）：最多注入 8 条，每条摘要 ≤200 字（渲染侧再截断）。
+  ...(input.recentCandidates && input.recentCandidates.length > 0
+    ? { recentCandidates: input.recentCandidates.slice(-8) }
+    : {}),
   context: {
     currentDate: input.activeDate,
     timezone: 'Asia/Shanghai',
@@ -302,6 +576,8 @@ const createParseInput = (
     weekStartDate: input.weekRange.start,
     weekEndDate: input.weekRange.end,
     activeDate: input.activeDate,
+    // 包3 G7 跨天对话：会话上次活跃日期（缺省不渲染，评测锚点合同零变化）。
+    ...(input.sessionLastActiveDate ? { sessionLastActiveDate: input.sessionLastActiveDate } : {}),
     // settings.diet 为可选节（评测种子 settings:{} 即命中），diet 本身也须可选链，
     // 否则 capture 链路在解析上下文构建处即抛 TypeError。
     dailyWaterGoal: input.snapshot.settings?.diet?.dailyWaterGoal,
@@ -309,10 +585,12 @@ const createParseInput = (
     sourceLabel: input.entry.sourceLabel,
     sourceIntent: input.entry.initialIntent,
     contextSummary: input.entry.contextSummary,
+    // 包3 G9：digest 兜底日期统一用锚点 activeDate（原 getNowIso 为 UTC 切片，
+    // 与 activeDate 可分裂；activeDate 恒为合法锚点，兜底仅在其非法时才生效）。
     recentWellnessDigest: buildRecentWellnessDigest(
       input.snapshot,
       input.activeDate,
-      getNowIso(input).slice(0, 10),
+      input.activeDate,
     ),
   },
 });
@@ -360,7 +638,8 @@ const toClarificationBlock = (
 
 /** 思考块字符上限：防止单轮超长思考文本随消息持久化撑爆本地存储。 */
 const MAX_THINKING_BLOCK_CHARS = 8000;
-const THINKING_TRUNCATION_SUFFIX = '\n\n……（思考内容过长，已截断）';
+/** 超长截断尾注：渲染层（ChatMessageList ThinkingContent）消费同一常量做独立弱化行呈现。 */
+export const THINKING_TRUNCATION_SUFFIX = '\n\n……（思考内容过长，已截断）';
 
 /**
  * 把 provider 捕获的思考文本转成 thinking 块；无思考内容时返回 null，
@@ -379,6 +658,97 @@ const toThinkingBlock = (reasoning?: string): AIChatBlock | null => {
       ? trimmed.slice(0, MAX_THINKING_BLOCK_CHARS) + THINKING_TRUNCATION_SUFFIX
       : trimmed,
   };
+};
+
+// 包2 G4（capture 提示层）：新建任务候选的 planDate 指向锚点之前时生成警告文案。
+// 补记合法，不阻断确认；锚点非法时不提示。
+const buildPastDateTaskWarnings = (
+  tasks: ReadonlyArray<{ planDate?: string }>,
+  activeDate: string,
+): string[] => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(activeDate)) {
+    return [];
+  }
+  const pastDates = tasks
+    .map((task) => task.planDate?.trim() ?? '')
+    .filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date) && date < activeDate)
+    .sort();
+  if (pastDates.length === 0) {
+    return [];
+  }
+  return [
+    `有 ${pastDates.length} 条任务的日期在过去（最早 ${pastDates[0]}）。如是有意补记可直接确认，否则请在候选卡中修改日期。`,
+  ];
+};
+
+// 2026-11-10 S6 去重守卫（展示层）：habitCandidates 与现有未删除未归档习惯同名时
+// 生成可见警告——确认时确认层守卫（confirmHabitCandidate）不会重复创建，供确认前
+// 自行改名或撤回。同名判定与命令侧 normalizeHabitTitleForDedupe 同口径。
+const normalizeHabitTitleForDuplicateWarning = (value: string): string =>
+  value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase();
+
+const buildDuplicateHabitWarnings = (
+  habitCandidates: ReadonlyArray<{ title: string }>,
+  habits: ReadonlyArray<{ title: string; archived?: boolean; deletedAt?: string | null }>,
+): string[] => {
+  const activeHabits = habits.filter((habit) => !habit.deletedAt && !habit.archived);
+  const duplicates = habitCandidates.filter((candidate) => (
+    activeHabits.some((habit) => (
+      normalizeHabitTitleForDuplicateWarning(habit.title)
+      === normalizeHabitTitleForDuplicateWarning(candidate.title)
+    ))
+  ));
+  if (duplicates.length === 0) {
+    return [];
+  }
+  const titles = [...new Set(duplicates.map((candidate) => candidate.title.trim()))]
+    .map((title) => `「${title}」`)
+    .join('、');
+  return [
+    `已存在同名习惯（${titles}），确认创建时不会重复新建；如想打卡请说打卡，如想调整频率请说改频率。`,
+  ];
+};
+
+// 2026-11-18 观察项跟进（CV26）：新建任务候选与既有未删除任务标题相等或互为包含
+// （≥2 字，如「开班会」⊃「班会」）且 planDate 均为 ISO 且相同时生成可见警告——
+// 可能是同一事项，确认前可改说修改或取消新建。只提示不阻断、不自动转换（转换
+// 可能误判）；短语日期不判（与 buildPastDateTaskWarnings 同口径）。
+const buildDuplicateTaskWarnings = (
+  tasks: ReadonlyArray<{ title?: string | null; planDate?: string | null }>,
+  existingTasks: ReadonlyArray<{ title: string; planDate?: string | null; deletedAt?: string | null }>,
+): string[] => {
+  const activeTasks = existingTasks.filter((task) => !task.deletedAt);
+  const messages: string[] = [];
+  const seen = new Set<string>();
+  for (const candidate of tasks) {
+    const candidateTitle = candidate.title?.trim() ?? '';
+    const candidateDate = candidate.planDate?.trim() ?? '';
+    if (!candidateTitle || !/^\d{4}-\d{2}-\d{2}$/.test(candidateDate)) {
+      continue;
+    }
+    const hit = activeTasks.find((task) => {
+      if ((task.planDate ?? '').trim() !== candidateDate) {
+        return false;
+      }
+      const candidateLower = candidateTitle.toLocaleLowerCase();
+      const existingLower = task.title.trim().toLocaleLowerCase();
+      if (candidateLower === existingLower) {
+        return true;
+      }
+      if (candidateLower.length < 2 || existingLower.length < 2) {
+        return false;
+      }
+      return candidateLower.includes(existingLower) || existingLower.includes(candidateLower);
+    });
+    if (hit) {
+      const key = `${candidateTitle}|${candidateDate}|${hit.title}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        messages.push(`已存在同日（${candidateDate}）的「${hit.title}」任务，新建的「${candidateTitle}」可能是同一事项；如想调整已有任务请说修改，确认前也可在候选卡中取消这条新建。`);
+      }
+    }
+  }
+  return messages.slice(0, 5);
 };
 
 const createFailureResult = (
@@ -441,6 +811,8 @@ export const createAIChatOrchestrator = (
   const parseInput = deps.parseInput ?? aiClientService.parseInput;
   const coach = deps.coach ?? aiClientService.runCoach;
   const freeformChat = deps.freeformChat ?? aiClientService.runFreeformChat;
+  const collectNotesEvidence = deps.collectNotesEvidence ?? collectAIAssistantNotesEvidence;
+  const recallAnswerClient = deps.recallAnswer ?? aiClientService.runRecallAnswer;
   const runReflection = deps.runReflection ?? aiClientService.runReflection;
   const buildContextPack = deps.buildContextPack ?? buildAIAssistantContextPack;
   const searchContextPack = deps.searchContextPack ?? searchAIAssistantContextPack;
@@ -471,6 +843,25 @@ export const createAIChatOrchestrator = (
     clarifications: extras.clarifications ?? [],
     ...(extras.reflectionLetter ? { reflectionLetter: extras.reflectionLetter } : {}),
   });
+
+  /** 阶段 3（R3）：回合路由归属标注——additive 字段，消费方（页面构造下一轮
+   * turnContext 的 lastIntent）缺席时零影响。 */
+  const withRoute = (routeId: AIRouteId, result: RunAIChatTurnResult): RunAIChatTurnResult => ({
+    ...result,
+    routeId,
+  });
+
+  /** 阶段 1：提案产生即经 turnSink 落库（best-effort，失败由 sink 记账；
+   * 与执行同款防御性兜底——sink 实现异常不得掀翻回合语义）。 */
+  const recordProposalsViaSink = async (proposals: AIActionProposal[]): Promise<void> => {
+    for (const proposal of proposals) {
+      try {
+        await deps.turnSink?.recordProposal(proposal);
+      } catch {
+        // sink 合同为「不抛穿」；此处兜底防御实现异常。
+      }
+    }
+  };
 
   /**
    * 自动执行低风险提案。写入失败不掀翻整轮：失败原因以警告呈现，提案保留
@@ -503,6 +894,15 @@ export const createAIChatOrchestrator = (
           nowIso: getNowIso(input),
         });
         executions.push(result.execution);
+        // 阶段 1（根治 H1）：执行凭据产生即落库，执行记录最先落盘——
+        // 中途崩溃/收尾失败时「做了什么、怎么撤销」不再丢失。
+        // turnSink 合同为「不抛穿」（失败在 sink 内记账）；此处防御性兜底，
+        // sink 实现异常不得被下方 catch 误判为「自动执行失败」。
+        try {
+          await deps.turnSink?.recordExecution(result.execution);
+        } catch {
+          // sink 异常吞掉：业务写入已成功，回合语义不受影响。
+        }
       } catch (error) {
         failedProposalIds.add(proposal.id);
         failureWarnings.push(
@@ -524,8 +924,9 @@ export const createAIChatOrchestrator = (
 
   const handleExternalSearch = async (
     input: RunAIChatTurnInput,
+    cue: 'strong' | 'weak',
   ): Promise<RunAIChatTurnResult | null> => {
-    if (!needsExternalSearch(input.text)) {
+    if (!matchesExternalSearch(input.text, cue)) {
       return null;
     }
 
@@ -538,8 +939,14 @@ export const createAIChatOrchestrator = (
       ]);
     }
 
-    if (input.toolState.localRecords && mentionsLocalRecords(input.text)) {
-      const clarification = createConsentClarification();
+    // 已有会话级授权（用户此前回答过确认澄清）时跳过询问直接搜索，
+    // 授权值决定是否携带本地摘要；否则先出确认澄清，等用户回答。
+    if (
+      input.toolState.localRecords
+      && mentionsLocalRecords(input.text)
+      && !input.webSearchConsent
+    ) {
+      const clarification = createConsentClarification(input.text);
       return complete(input, [
         {
           kind: 'text',
@@ -554,7 +961,7 @@ export const createAIChatOrchestrator = (
     const searchStartedAt = getNowIso(input);
     const result = await deps.runAIWebSearch?.({
       query: input.text,
-      sendLocalContext: false,
+      sendLocalContext: input.webSearchConsent === 'allow-local-context',
     });
     const searchFinishedAt = getNowIso(input);
 
@@ -625,6 +1032,7 @@ export const createAIChatOrchestrator = (
     const blockedProposals = proposals.filter((proposal) =>
       proposal.riskLevel === 'blocked' || proposal.executionMode === 'blocked');
     if (blockedProposals.length === proposals.length) {
+      await recordProposalsViaSink(proposals);
       return complete(input, [
         {
           kind: 'warning',
@@ -637,10 +1045,16 @@ export const createAIChatOrchestrator = (
 
     const clarifications = buildClarifications({ proposals });
     if (clarifications.length > 0) {
+      await recordProposalsViaSink(proposals);
+      // 话术按澄清类型区分：risk-confirm（高风险/删除类）没有「多个目标」，
+      // 统一说「多个可能目标」会答非所问。
+      const hasRiskConfirm = clarifications.some((state) => state.kind === 'risk-confirm');
       return complete(input, [
         {
           kind: 'text',
-          text: '我找到多个可能目标，需要你先确认。',
+          text: hasRiskConfirm
+            ? '其中有些操作风险较高，我不会直接执行，先确认一下你想怎么处理。'
+            : '我找到多个可能目标，需要你先确认。',
         },
         toClarificationBlock(clarifications),
       ], {
@@ -651,6 +1065,7 @@ export const createAIChatOrchestrator = (
 
     const { executions, failureWarnings, proposals: effectiveProposals } =
       await executeAutoProposals(input, proposals);
+    await recordProposalsViaSink(effectiveProposals);
 
     const blocks: AIChatBlock[] = [
       {
@@ -686,10 +1101,12 @@ export const createAIChatOrchestrator = (
 
   const handleAdvice = async (
     input: RunAIChatTurnInput,
+    notesEvidence: AIAssistantNoteEvidenceInput[] = [],
   ): Promise<RunAIChatTurnResult> => {
     const contextPack = buildContextPack(input.snapshot, {
       source: input.entry.source,
       activeDate: input.activeDate,
+      notes: notesEvidence,
     });
     const recallResult = searchContextPack(contextPack, input.text);
     // 今日饮水确定性快照（C20）：证据行按 sourceType 末位优先级参与 top-16 截断，
@@ -779,23 +1196,28 @@ export const createAIChatOrchestrator = (
     return complete(input, blocks);
   };
 
-  const handleRecall = (
+  const handleRecall = async (
     input: RunAIChatTurnInput,
-  ): RunAIChatTurnResult => {
+    notesEvidence: AIAssistantNoteEvidenceInput[] = [],
+  ): Promise<RunAIChatTurnResult> => {
     const contextPack = buildContextPack(input.snapshot, {
       source: input.entry.source,
       activeDate: input.activeDate,
+      notes: notesEvidence,
     });
-    // 「上上周/上周(周X)」等锚定词解析成精确自然周区间，交给检索层只引用
-    // 区间内证据；无锚点词时保持既有全库检索。
-    const dateRange = resolveRecallDateRange(input.text, input.activeDate);
+    // 「上上周/上周(周X)/上个月/9月12日/三天前」等锚定词经组合解析器解析成
+    // 周区间/自然月/过去单日区间，交给检索层只引用区间内证据；无锚点词时
+    // 保持既有全库检索（2026-11-17 历史材料读取轮 FM1/FM8）。
+    const dateRange = resolveRecallChainDateRange(input.text, input.activeDate);
     const recallResult = searchContextPack(
       contextPack,
       input.text,
       ...(dateRange ? [{ dateRange }] : []),
     );
 
-    return complete(input, [
+    // 模板保底答案（FM2）：命中证据由模型组织成自然回答（F3），调用失败或空
+    // 回复时退回既有模板回答——引用清单始终确定性生成，防编造依据链不变。
+    const fallbackBlocks: AIChatBlock[] = [
       {
         kind: 'text',
         text: recallResult.answer,
@@ -804,7 +1226,135 @@ export const createAIChatOrchestrator = (
         kind: 'citations',
         citations: recallResult.citations,
       },
-    ]);
+    ];
+
+    if (recallResult.matchedEvidence.length === 0) {
+      return complete(input, fallbackBlocks);
+    }
+
+    const evidenceItems: AIRecallAnswerEvidenceItem[] = recallResult.matchedEvidence
+      .map((item) => ({
+        sourceType: item.sourceType,
+        label: item.title,
+        date: item.date,
+        excerpt: item.excerpt,
+        summary: item.summary,
+      }));
+
+    try {
+      const answerResult = await recallAnswerClient({
+        providerPreset: input.provider.providerPreset,
+        baseUrl: input.provider.baseUrl,
+        model: input.provider.model ?? input.runtimeSettings.model,
+        enableStreaming: input.provider.enableStreaming ?? input.runtimeSettings.streaming,
+        reasoningEffort: input.runtimeSettings.reasoningEffort ?? 'default',
+        input: input.text,
+        evidence: evidenceItems,
+        ...(dateRange
+          ? { rangeLabel: `${dateRange.label}（${dateRange.start} 至 ${dateRange.end}）` }
+          : {}),
+        history: input.chatHistory ?? [],
+      }, resolveStreamOptions(input));
+
+      const replyText = answerResult.ok ? answerResult.replyText.trim() : '';
+      if (!replyText) {
+        return complete(input, fallbackBlocks);
+      }
+
+      return complete(input, [
+        ...(toThinkingBlock(answerResult.ok ? answerResult.reasoning : undefined)
+          ? [toThinkingBlock(answerResult.ok ? answerResult.reasoning : undefined)!]
+          : []),
+        {
+          kind: 'text',
+          text: replyText,
+        },
+        {
+          kind: 'citations',
+          citations: recallResult.citations,
+        },
+      ]);
+    } catch {
+      return complete(input, fallbackBlocks);
+    }
+  };
+
+  /**
+   * 短追问继承（2026-11-17 2.1.41 修复 B，RM63 治本）：「明天呢」「那昨天呢」
+   * 类短追问继承上一轮直答的主题重写成完整问句走既有直答；任一层落空（非短
+   * 追问/无历史/主题不识别/重写探测不中）放行 capture 原流程。未来词 × 当日型
+   * 主题直接确定性诚实回答——模型不再参与从上一轮数据外推新日期（编造源）。
+   */
+  const FOLLOWUP_PRESENT_DAY_TOPIC_GUARD = (topic: string): boolean =>
+    topic === 'sleep' || topic === 'diet' || topic === 'spend'
+    || topic === 'habit' || topic === 'focus' || topic === 'day';
+
+  const handleFollowupInherit = async (
+    input: RunAIChatTurnInput,
+    notesEvidence: AIAssistantNoteEvidenceInput[] = [],
+  ): Promise<RunAIChatTurnResult | null> => {
+    if (!isShortFollowupQuestion(input.text)) {
+      return null;
+    }
+    const lastAssistantText = [...(input.chatHistory ?? [])]
+      .reverse()
+      .find((entry) => entry.role === 'assistant')
+      ?.content;
+    const topic = lastAssistantText ? inheritFollowupTopic(lastAssistantText) : null;
+    if (!topic) {
+      return null;
+    }
+    const timeWord = extractFollowupTimeWord(input.text);
+    if (!timeWord) {
+      return null;
+    }
+
+    // 未来日期 × 当日型主题（睡眠/饮食/花销/打卡/专注/当日）：还没有记录可答，
+    // 确定性话术直出，不进模型。
+    if (isFutureFollowupAnchor(timeWord) && FOLLOWUP_PRESENT_DAY_TOPIC_GUARD(topic)) {
+      return withRoute('followup-inherit', complete(input, [
+        { kind: 'text', text: buildFollowupHonestAnswer(timeWord, topic) },
+      ]));
+    }
+
+    const rewritten = buildFollowupRewrittenQuery(timeWord, topic);
+    if (!rewritten) {
+      return null;
+    }
+    const queryResult = resolveQuery({
+      text: rewritten,
+      snapshot: input.snapshot,
+      activeDate: input.activeDate,
+    });
+    if (queryResult) {
+      return withRoute('followup-inherit', complete(input, [
+        { kind: 'text', text: queryResult.answer },
+      ]));
+    }
+    // 重写问句是回看问法（「上上周我做了什么」）时交回回看路由（带区间召回），
+    // 不落兜底自由聊天——RM61 串周的最后一段路径。
+    if (isRecallQuestion(rewritten)) {
+      return withRoute('recall', await handleRecall(input, notesEvidence));
+    }
+    return null;
+  };
+
+  /**
+   * R7：本地记录密度摘要。用户问「最近记录得多不多 / 哪天记的最多」时把按日聚合
+   * 结果随上下文注入，freeform 才能引用真实日期与条数——此前这类开放问法只能
+   * 得到「我看不到你的本地记录数据」。只在命中记录类意图时注入，避免每轮加 token。
+   */
+  const RECORD_DENSITY_CONTEXT_INTENT_PATTERN =
+    /记录|日记|打卡|日志|写得|记的|多不多|多少天|哪天|哪一天|最近.{0,4}多/u;
+
+  const buildRecordDensityContextSuffix = (
+    input: RunAIChatTurnInput,
+  ): string | undefined => {
+    if (!RECORD_DENSITY_CONTEXT_INTENT_PATTERN.test(input.text)) {
+      return undefined;
+    }
+    const density = summarizeRecordDensity(input.snapshot, { activeDate: input.activeDate });
+    return `本地记录摘要（应用实时统计，可直接引用）：\n${describeRecordDensity(density)}`;
   };
 
   const runFreeformChatTurn = async (
@@ -825,17 +1375,22 @@ export const createAIChatOrchestrator = (
           timezone: 'Asia/Shanghai',
           currentPage: input.entry.currentPage,
           sourceLabel: input.entry.sourceLabel,
-          contextSummary: options?.contextSummarySuffix
-            ? [input.entry.contextSummary, options.contextSummarySuffix]
-              .filter((part): part is string => Boolean(part?.trim()))
-              .join('\n')
-            : input.entry.contextSummary,
+          contextSummary: [
+            input.entry.contextSummary,
+            buildRecordDensityContextSuffix(input),
+            options?.contextSummarySuffix,
+          ]
+            .filter((part): part is string => Boolean(part?.trim()))
+            .join('\n'),
         },
       }, resolveStreamOptions(input));
 
       const replyText = result.ok ? result.replyText.trim() : '';
       if (!replyText) {
-        return null;
+        // 失败/空回复不再一律吞掉思考（2026-11-15）：失败结果已保留 reasoning 时
+        // 以空正文带出，供调用方失败分支在诚实提示上方展示思考过程。
+        const failureReasoning = result.ok ? undefined : result.reasoning?.trim() || undefined;
+        return failureReasoning ? { text: '', reasoning: failureReasoning } : null;
       }
 
       return {
@@ -871,19 +1426,245 @@ export const createAIChatOrchestrator = (
       || Boolean(payload.weeklyReviewDraft?.nextWeekPlanAppend?.trim());
   };
 
+  // capture 共享解析（2026-11-18 大段混杂轮）：handleCapture 与 mixed-block
+  // 并行附加（attachMixedBlockCapture）共用同一解析与守卫管线，保证两条路径
+  // 行为一致。
+  const runCaptureParse = async (
+    input: RunAIChatTurnInput,
+  ): Promise<AIAssistantParseResult> =>
+    parseInput(createParseInput(input), createStructuredStreamOptions(input));
+
+  // capture 层确定性守卫与兜底管线（按序）：
+  // 1) 泛指 targetHint 守卫（CV13）→ 2) 泛指新建 title 守卫（CB/VB）→
+  // 3) 序数指代守卫（VB04）→ 4) 草稿剥离（CV27/CV38 + 大段混杂扩展）→
+  // 5) 候选日期锚词兜底（VB07）。
+  const applyCaptureGuards = (input: RunAIChatTurnInput, result: AIAssistantParseResult): void => {
+    // 1) 泛指目标守卫（CV13）：剥除只有指代词的更新候选，并把追问并入澄清流
+    // （两条既有出口自动承接：无其余候选走澄清分支文案；有其余候选走候选卡
+    // 附带澄清块；dock 状态由 buildParseClarificationStates 统一生成）。
+    const vagueHintUpdates = result.parsed.taskUpdates.filter((candidate) =>
+      !candidate.selectedTaskId
+      && Boolean(candidate.targetHint?.trim())
+      && VAGUE_TARGET_HINT_PATTERN.test(candidate.targetHint.trim()));
+    if (vagueHintUpdates.length > 0) {
+      result.parsed = {
+        ...result.parsed,
+        taskUpdates: result.parsed.taskUpdates.filter(
+          (candidate) => !vagueHintUpdates.includes(candidate),
+        ),
+        clarificationQuestions: [
+          ...result.parsed.clarificationQuestions,
+          {
+            id: `clarify-vague-target-${createId()}`,
+            question: VAGUE_TARGET_CLARIFICATION_QUESTION,
+            selectionMode: 'single',
+            options: [],
+          },
+        ],
+      };
+    }
+
+    // 2) 泛指新建任务 title 守卫（2026-11-18 大段混杂轮 VB01/VB06）：指代壳直接
+    // 变新建候选且模型常配编造时间（基线「整理那个东西」→20:00），确认即落库
+    // 垃圾。剥除并转澄清；含内容词的候选（「弄答辩的东西」）不受影响。
+    const vagueTitleTasks = result.parsed.tasks.filter((task) =>
+      Boolean(task.title?.trim())
+      && VAGUE_NEW_TASK_TITLE_PATTERN.test(task.title.trim()));
+    if (vagueTitleTasks.length > 0) {
+      result.parsed = {
+        ...result.parsed,
+        tasks: result.parsed.tasks.filter((task) => !vagueTitleTasks.includes(task)),
+        clarificationQuestions: [
+          ...result.parsed.clarificationQuestions,
+          {
+            id: `clarify-vague-new-task-${createId()}`,
+            question: VAGUE_NEW_TASK_CLARIFICATION_QUESTION,
+            selectionMode: 'single',
+            options: [],
+          },
+        ],
+      };
+    }
+
+    // 3) 序数指代守卫（2026-11-18 大段混杂轮 VB04）：「把前一个挪到今天」在候选
+    // 池多任务时指认不可判（基线把「前一个」错指「看电影」还配编造时间）。池内
+    // 任务类候选 ≥2 且输入命中序数词时剥除未显式指名的更新候选，澄清选项列池内
+    // 任务标题；池内唯一候选不算模糊（指代唯一确定），不剥。
+    const poolTaskTitles = (input.recentCandidates ?? [])
+      .filter((ref) => ref.kind === 'tasks')
+      .map((ref) => (ref.payload as { title?: unknown } | null)?.title)
+      .filter((title): title is string => typeof title === 'string' && title.trim().length > 0);
+    const ordinalHintUpdates = poolTaskTitles.length >= 2
+      && ORDINAL_TARGET_REFERENCE_PATTERN.test(input.text)
+      ? result.parsed.taskUpdates.filter((candidate) => !candidate.selectedTaskId)
+      : [];
+    if (ordinalHintUpdates.length > 0) {
+      result.parsed = {
+        ...result.parsed,
+        taskUpdates: result.parsed.taskUpdates.filter(
+          (candidate) => !ordinalHintUpdates.includes(candidate),
+        ),
+        clarificationQuestions: [
+          ...result.parsed.clarificationQuestions,
+          {
+            id: `clarify-ordinal-target-${createId()}`,
+            question: ORDINAL_TARGET_CLARIFICATION_QUESTION,
+            selectionMode: 'single',
+            options: poolTaskTitles.map((title, index) => ({
+              id: `ordinal-target-${index}`,
+              label: title,
+              contextAppend: title,
+            })),
+          },
+        ],
+      };
+    }
+
+    // 3b) 空泛修改 status 猜测守卫（2026-11-18 修改指令探索轮 FM-M3，MU09）：
+    // 「高数作业那条更新一下」被模型猜成 status=completed（确认制兜底，但应澄清
+    // 而非猜危险字段）。带 status 的更新候选，其子句文本须命中状态线索词面才保留
+    // status；子句未命中回退整句判定（标题不在原文时保守方向宁可误留）。剥除后
+    // 候选无任何修改字段则整体移除并注入澄清（只注入一次）。
+    const statusStrippedUpdates: typeof result.parsed.taskUpdates = [];
+    const fieldlessUpdates: typeof result.parsed.taskUpdates = [];
+    for (const candidate of result.parsed.taskUpdates) {
+      if (candidate.status === undefined || candidate.status === null || candidate.selectedTaskId) {
+        continue;
+      }
+      const ownText = candidate.title?.trim() || candidate.targetHint?.trim() || '';
+      const clauseText = locateCandidateClauseText(input.text, ownText);
+      const cueText = clauseText || input.text;
+      if (STATUS_CHANGE_CUE_PATTERN.test(cueText)) {
+        continue;
+      }
+      statusStrippedUpdates.push(candidate);
+      const stripped = { ...candidate, status: undefined };
+      const hasOtherChange = Boolean(
+        stripped.title?.trim()
+        || stripped.description?.trim()
+        || stripped.planDate
+        || stripped.startTime
+        || stripped.endTime
+        || stripped.estimatedMinutes !== undefined
+        || stripped.color
+        || stripped.scene
+        || stripped.quadrant,
+      );
+      if (!hasOtherChange) {
+        fieldlessUpdates.push(candidate);
+      }
+    }
+    if (statusStrippedUpdates.length > 0) {
+      result.parsed = {
+        ...result.parsed,
+        taskUpdates: result.parsed.taskUpdates
+          .filter((candidate) => !fieldlessUpdates.includes(candidate))
+          .map((candidate) => (statusStrippedUpdates.includes(candidate)
+            ? { ...candidate, status: undefined }
+            : candidate)),
+        clarificationQuestions: fieldlessUpdates.length > 0
+          ? [
+            ...result.parsed.clarificationQuestions,
+            {
+              id: `clarify-empty-update-${createId()}`,
+              question: EMPTY_UPDATE_CLARIFICATION_QUESTION,
+              selectionMode: 'single',
+              options: [],
+            },
+          ]
+          : result.parsed.clarificationQuestions,
+      };
+    }
+
+    // 3c) 序数指代空池守卫（2026-11-18 修改指令探索轮 FM-M6，MU16）：池内任务
+    // 不足 2 个时无从按池澄清，模型此时常产循环选项澄清（「第一个/第二个/第三
+    // 个」——选了等于回到原点）。命中序数 + 修改动作、且存在未指名壳 hint 更新
+    // 候选或循环问句时：剥除壳候选、丢弃循环问句，注入基于快照真实任务列表的
+    // 合成澄清（按计划日期升序、带日期标注、上限 6 个）。快照无可提供任务时
+    // 保持模型原澄清不注入。
+    if (ORDINAL_TARGET_REFERENCE_PATTERN.test(input.text) && poolTaskTitles.length < 2) {
+      const shellHintUpdates = result.parsed.taskUpdates.filter((candidate) =>
+        !candidate.selectedTaskId
+        && (!candidate.targetHint?.trim()
+          || ORDINAL_TARGET_REFERENCE_PATTERN.test(candidate.targetHint.trim())
+          || VAGUE_TARGET_HINT_PATTERN.test(candidate.targetHint.trim())));
+      const shellQuestionIds = new Set(
+        result.parsed.clarificationQuestions
+          .filter((question) => question.options.length > 0
+            && question.options.every((option) => ORDINAL_TARGET_REFERENCE_PATTERN.test(option.label)))
+          .map((question) => question.id),
+      );
+      const shouldInjectSnapshotClarify = shellHintUpdates.length > 0
+        || (shellQuestionIds.size > 0 && ORDINAL_MODIFY_INTENT_PATTERN.test(input.text));
+      if (shouldInjectSnapshotClarify) {
+        const snapshotTaskOptions = (input.snapshot?.tasks ?? [])
+          .filter((task) => !task.deletedAt && task.status !== 'completed')
+          .sort((a, b) => (a.planDate ?? a.startDate ?? '').localeCompare(b.planDate ?? b.startDate ?? ''))
+          .slice(0, ORDINAL_SNAPSHOT_OPTION_LIMIT)
+          .map((task) => {
+            const date = task.planDate ?? task.startDate ?? '';
+            return {
+              id: `ordinal-snapshot-${task.id}`,
+              label: date ? `${task.title}（${date}）` : task.title,
+              contextAppend: task.title,
+            };
+          });
+        if (snapshotTaskOptions.length > 0) {
+          result.parsed = {
+            ...result.parsed,
+            taskUpdates: result.parsed.taskUpdates.filter(
+              (candidate) => !shellHintUpdates.includes(candidate),
+            ),
+            clarificationQuestions: [
+              ...result.parsed.clarificationQuestions.filter(
+                (question) => !shellQuestionIds.has(question.id),
+              ),
+              {
+                id: `clarify-ordinal-snapshot-${createId()}`,
+                question: ORDINAL_SNAPSHOT_CLARIFICATION_QUESTION,
+                selectionMode: 'single',
+                options: snapshotTaskOptions,
+              },
+            ],
+          };
+        }
+      }
+    }
+
+    // 4) 草稿与结构化候选去重复（CV27/CV38 + 大段混杂扩展）：见 strip 函数注释。
+    stripDraftLinesDuplicatingStructuredFacts(result.parsed);
+
+    // 5) 候选日期锚词兜底（VB07）：唯一日期锚词补齐空日期候选（防确认默认今天错日）。
+    result.parsed = fillCandidateDatesFromTextAnchors(result.parsed, input.text, input.activeDate);
+
+    // 6) 专注候选闲耗守卫（CB02 fix1 回归）：「刷手机/瘫着/摸鱼」类闲耗叙述
+    // 不是专注补记；文本含闲耗词且全段无任何专注信号词时剥除专注候选
+    // （宁缺勿错）。有专注信号词（专注/自习/图书馆/番茄钟）的段不受影响。
+    const focusSlackGuardActive = FOCUS_SLACK_SIGNAL_PATTERN.test(input.text)
+      && !FOCUS_EVIDENCE_SIGNAL_PATTERN.test(input.text);
+    if (focusSlackGuardActive && result.parsed.focusCandidates.length > 0) {
+      result.parsed = { ...result.parsed, focusCandidates: [] };
+    }
+  };
+
   const handleCapture = async (
     input: RunAIChatTurnInput,
   ): Promise<RunAIChatTurnResult> => {
-    const result = await parseInput(createParseInput(input), createStructuredStreamOptions(input));
+    const result = await runCaptureParse(input);
 
     if (!result.ok) {
+      // 失败也保留思考（2026-11-15）：结构化失败时用户最需要看到模型想了什么。
+      const failureThinkingBlock = toThinkingBlock(result.reasoning);
       return complete(input, [
+        ...(failureThinkingBlock ? [failureThinkingBlock] : []),
         {
           kind: 'text',
           text: result.message,
         },
       ]);
     }
+
+    applyCaptureGuards(input, result);
 
     // 澄清入口统一：capture 解析澄清与动作提案澄清共用 AIClarificationState
     // 模型，随 result.clarifications 返回（生命周期留存由会话层负责）。
@@ -894,8 +1675,8 @@ export const createAIChatOrchestrator = (
     // 星期矛盾澄清（R43）：「今天周X」与实际不符时必出澄清（拍板口径）；
     // parse 已自行就星期出澄清时去重，避免同题两问。
     const weekdayConflict = extractTodayWeekdayConflict(input.text, input.activeDate);
-    const parseAlreadyClarifiesWeekday = /周|星期|礼拜/u.test(
-      JSON.stringify(result.parsed.clarificationQuestions),
+    const parseAlreadyClarifiesWeekday = result.parsed.clarificationQuestions.some(
+      (question) => questionClarifiesTodayWeekday(question.question),
     );
     const weekdayConflictStates = weekdayConflict && !parseAlreadyClarifiesWeekday
       ? createTodayWeekdayConflictStates(weekdayConflict)
@@ -925,7 +1706,7 @@ export const createAIChatOrchestrator = (
       // 没有可提取内容时按对话兜底：模型自由回复（带会话历史），
       // 失败再降级为提取阶段的澄清文案，避免“0 条候选”的假成功。
       const freeformTurn = await runFreeformChatTurn(input);
-      if (freeformTurn) {
+      if (freeformTurn && freeformTurn.text) {
         const thinkingBlock = toThinkingBlock(freeformTurn.reasoning);
         return complete(input, [
           ...(thinkingBlock ? [thinkingBlock] : []),
@@ -940,7 +1721,11 @@ export const createAIChatOrchestrator = (
         .map((item) => item.trim())
         .filter(Boolean)
         .join('\n');
+      // 兜底失败也带思考（2026-11-15）：优先自由对话失败保留的思考，缺省回退
+      // 解析阶段的思考（解析成功但无候选时该思考此前完全不展示）。
+      const fallbackThinkingBlock = toThinkingBlock(freeformTurn?.reasoning ?? result.reasoning);
       return complete(input, [
+        ...(fallbackThinkingBlock ? [fallbackThinkingBlock] : []),
         {
           kind: 'text',
           text: clarificationText
@@ -982,6 +1767,14 @@ export const createAIChatOrchestrator = (
       tasks: input.snapshot.tasks,
       activeDate: input.activeDate,
     });
+    // 会话级候选池（P4-S4）：先相对偏移、后字段沿用——第二轮只改时间/标题时，
+    // planDate 等空字段从池中同实体候选确定性补齐，不再依赖提示词软约束。
+    // 包3 G8：睡眠/饮水单候选的日期沿用需指代词守卫，透传原始输入。
+    result.parsed = applyPendingCandidateFieldCarryOver(
+      result.parsed,
+      input.recentCandidates ?? [],
+      { userText: input.text },
+    );
     const updateProposals = result.parsed.taskUpdates
       .map((candidate) => buildTaskUpdateProposalFromCandidate({
         candidate,
@@ -990,6 +1783,7 @@ export const createAIChatOrchestrator = (
         messageId: 'assistant-message-pending',
         nowIso: getNowIso(input),
         createId,
+        activeDate: input.activeDate,
       }))
       .filter((proposal): proposal is AIActionProposal => proposal !== null);
 
@@ -998,6 +1792,7 @@ export const createAIChatOrchestrator = (
       failureWarnings: updateFailureWarnings,
       proposals: effectiveUpdateProposals,
     } = await executeAutoProposals(input, updateProposals);
+    await recordProposalsViaSink(effectiveUpdateProposals);
 
     if (effectiveUpdateProposals.length > 0) {
       blocks.push({
@@ -1018,6 +1813,39 @@ export const createAIChatOrchestrator = (
       });
     }
 
+    // 包2 G4（capture 提示层）：新建任务的日期落在过去时给出可见提示。
+    // 补记是合法场景（如「补记上周三交的作业」），因此只提示不阻断确认。
+    const pastDateTaskWarnings = buildPastDateTaskWarnings(result.parsed.tasks, input.activeDate);
+    if (pastDateTaskWarnings.length > 0) {
+      blocks.push({
+        kind: 'warning',
+        warnings: pastDateTaskWarnings,
+      });
+    }
+    const duplicateHabitWarnings = buildDuplicateHabitWarnings(
+      result.parsed.habitCandidates,
+      input.snapshot.habits,
+    );
+    if (duplicateHabitWarnings.length > 0) {
+      blocks.push({
+        kind: 'warning',
+        warnings: duplicateHabitWarnings,
+      });
+    }
+
+    // 同日疑似重复任务警告（2026-11-18 观察项 CV26）：新建候选与既有任务同日
+    // 同名/互含时提示，可能是同一事项（只提示不阻断，确认决策留给用户）。
+    const duplicateTaskWarnings = buildDuplicateTaskWarnings(
+      result.parsed.tasks,
+      input.snapshot.tasks,
+    );
+    if (duplicateTaskWarnings.length > 0) {
+      blocks.push({
+        kind: 'warning',
+        warnings: duplicateTaskWarnings,
+      });
+    }
+
     blocks.push({
       kind: 'candidate-set',
       payload: result.parsed,
@@ -1030,13 +1858,60 @@ export const createAIChatOrchestrator = (
     });
   };
 
+  // mixed-block 并行附加（2026-11-18 大段混杂轮根因 A）：情绪/建议通道回复照旧
+  // 生成，长混杂段（长度阈值 + 记录信号词面）并行跑 capture 解析，把候选卡/
+  // 澄清附加到同一条回复上——单通道「整段接管」不再吞掉段内记录。幂等守卫：
+  // 主通道已带候选卡（coach 候选或 capture 兜底路径）时不再附加，防双卡。
+  // 并行路径只产可编辑候选卡，不做提案升级与自动执行（附加语义 additive）。
+  const attachMixedBlockCapture = async (
+    input: RunAIChatTurnInput,
+    routeResult: RunAIChatTurnResult,
+  ): Promise<RunAIChatTurnResult> => {
+    if (!shouldRunParallelCapture(input.text)) {
+      return routeResult;
+    }
+    if (routeResult.assistantMessage.blocks.some((block) => block.kind === 'candidate-set')) {
+      return routeResult;
+    }
+    const extraction = await runCaptureParse(input);
+    if (!extraction.ok) {
+      return routeResult;
+    }
+    applyCaptureGuards(input, extraction);
+    if (!hasMeaningfulCandidates(extraction.parsed)) {
+      return routeResult;
+    }
+    const extraBlocks: AIChatBlock[] = [];
+    if (extraction.parsed.clarificationQuestions.length > 0) {
+      extraBlocks.push({
+        kind: 'clarification',
+        questions: extraction.parsed.clarificationQuestions,
+      });
+    }
+    extraBlocks.push({
+      kind: 'candidate-set',
+      payload: extraction.parsed,
+    });
+    return {
+      ...routeResult,
+      assistantMessage: {
+        ...routeResult.assistantMessage,
+        blocks: [...routeResult.assistantMessage.blocks, ...extraBlocks],
+      },
+      clarifications: [
+        ...routeResult.clarifications,
+        ...buildParseClarificationStates(extraction.parsed.clarificationQuestions),
+      ],
+    };
+  };
+
   // 纯情绪倾诉（C19）：直走 freeform 共情对话；freeform 不可用时不伪装共情，
   // 回落 capture 的诚实链路（如实提示/澄清），不产任何写库候选。
   const handleEmotionalSupport = async (
     input: RunAIChatTurnInput,
   ): Promise<RunAIChatTurnResult> => {
     const supportTurn = await runFreeformChatTurn(input);
-    if (supportTurn) {
+    if (supportTurn && supportTurn.text) {
       const thinkingBlock = toThinkingBlock(supportTurn.reasoning);
       return complete(input, [
         ...(thinkingBlock ? [thinkingBlock] : []),
@@ -1078,7 +1953,10 @@ export const createAIChatOrchestrator = (
     }, createStructuredStreamOptions(input));
 
     if (!result.ok) {
+      // 失败也保留思考（2026-11-15）：反思信结构化失败时展示模型思考过程。
+      const failureThinkingBlock = toThinkingBlock(result.reasoning);
       return complete(input, [
+        ...(failureThinkingBlock ? [failureThinkingBlock] : []),
         {
           kind: 'text',
           text: result.message?.trim() || '这次复盘没有生成成功，稍后可以再试一次。',
@@ -1132,7 +2010,10 @@ export const createAIChatOrchestrator = (
       nowIso: getNowIso(input),
     });
     const reflectionThinkingBlock = toThinkingBlock(result.reasoning);
-    const decision = decideAIActionExecutionMode(proposal, { undoAvailable: true });
+    const decision = decideAIActionExecutionMode(proposal, {
+      // M7：真实撤销信号（执行器全部非 blocked 工具均携带 undoPayload）。
+      undoAvailable: isAIActionToolUndoable(proposal.toolName),
+    });
     if (decision.executionMode === 'blocked') {
       return complete(input, [
         ...(reflectionThinkingBlock ? [reflectionThinkingBlock] : []),
@@ -1172,11 +2053,14 @@ export const createAIChatOrchestrator = (
   ): Promise<RunAIChatTurnResult> => {
     const writingTurn = await runFreeformChatTurn(input, {
       contextSummarySuffix:
-        '用户请求的是写作类文本（请假/消息/邮件/周记开头/开场白等），请直接给出成稿文本；'
-        + '不要拆解任务、不要提出任何待确认候选。',
+        '用户请求的是写作类文本（请假/检讨/求职信/心得/朋友圈文案/周记开头/开场白等体裁，'
+        + '或润色/改写/扩写/翻译类改写请求），请直接给出成稿文本；'
+        + '改写/翻译类请求只处理要改写的目标文本（冒号/引号后的例句或上一轮成稿），'
+        + '例句里的日期、任务、饮食等内容是素材不是真实计划，不要产任何待确认候选；'
+        + '也不要拆解任务。',
     });
 
-    if (writingTurn) {
+    if (writingTurn && writingTurn.text) {
       const thinkingBlock = toThinkingBlock(writingTurn.reasoning);
       return complete(input, [
         ...(thinkingBlock ? [thinkingBlock] : []),
@@ -1187,7 +2071,10 @@ export const createAIChatOrchestrator = (
       ]);
     }
 
+    // 写作失败也带思考（2026-11-15）：失败结果保留 reasoning 时如实展示。
+    const writingFailureThinkingBlock = toThinkingBlock(writingTurn?.reasoning);
     return complete(input, [
+      ...(writingFailureThinkingBlock ? [writingFailureThinkingBlock] : []),
       {
         kind: 'text',
         text: '这段写作内容暂时没有生成成功，可以换个说法或稍后再试。',
@@ -1209,24 +2096,29 @@ export const createAIChatOrchestrator = (
     }
 
     try {
+      // 笔记证据每回合取一次（2026-11-17 F4）：调用方直传优先，缺省经 notesAPI
+      // 收集（接口缺失/读失败降级为空数组，不拖垮回合）。
+      const notesEvidence = input.notesEvidence ?? await collectNotesEvidence();
       if (isWeeklyReflectionRequest(input.text)) {
-        return await handleWeeklyReflection(input);
+        return withRoute('weekly-reflection', await handleWeeklyReflection(input));
       }
 
-      const externalResult = await handleExternalSearch(input);
-      if (externalResult) {
-        return externalResult;
+      // 强外搜词在场时直通外搜（本地探测被跳过——「搜索最新喝水指南」不能被
+      // 本地饮水分支截走）；泛词（查一下/查找）改到本地查询探测之后再判（M3）。
+      const strongExternalResult = await handleExternalSearch(input, 'strong');
+      if (strongExternalResult) {
+        return withRoute('external-search-strong', strongExternalResult);
       }
 
       const actionResult = await handleActionProposals(input);
       if (actionResult) {
-        return actionResult;
+        return withRoute('action-proposals', actionResult);
       }
 
       // 写作分支（C16）：在动作意图之后、本地查询之前判定，取消/删除类动作仍优先；
       // 只给文本、不产候选，不再落入 capture 拆任务。
       if (isWritingRequest(input.text)) {
-        return await handleWritingRequest(input);
+        return withRoute('writing', await handleWritingRequest(input));
       }
 
       const queryResult = resolveQuery({
@@ -1235,28 +2127,49 @@ export const createAIChatOrchestrator = (
         activeDate: input.activeDate,
       });
       if (queryResult) {
-        return complete(input, [
+        return withRoute('local-query', complete(input, [
           {
             kind: 'text',
             text: queryResult.answer,
           },
-        ]);
+        ]));
+      }
+
+      // 泛外搜词（查一下/查找）在本地查询探测落空后再判（M3）：「查一下明天天气」
+      // 类外搜意图照旧走外搜，「查一下明天有什么课」已被上面的本地查询直答。
+      const weakExternalResult = await handleExternalSearch(input, 'weak');
+      if (weakExternalResult) {
+        return withRoute('external-search-weak', weakExternalResult);
       }
 
       // 情绪倾诉（C19）：在建议/回忆/录入之前承接纯倾诉请求。
+      // 大段混杂（2026-11-18）：长混杂段并行 capture 附加候选卡，共情回复保留。
       if (isEmotionalSupportRequest(input.text)) {
-        return await handleEmotionalSupport(input);
+        return withRoute('emotional-support', await attachMixedBlockCapture(
+          input,
+          await handleEmotionalSupport(input),
+        ));
       }
 
       if (isAdviceQuestion(input.text)) {
-        return await handleAdvice(input);
+        return withRoute('advice', await attachMixedBlockCapture(
+          input,
+          await handleAdvice(input, notesEvidence),
+        ));
       }
 
       if (isRecallQuestion(input.text)) {
-        return handleRecall(input);
+        return withRoute('recall', await handleRecall(input, notesEvidence));
       }
 
-      return await handleCapture(input);
+      // 短追问继承（2.1.41 B）：null 时落 capture 原流程；结果自带路由标注
+      // （直答/诚实回答→followup-inherit，重写交回区间召回→recall）。
+      const followupResult = await handleFollowupInherit(input, notesEvidence);
+      if (followupResult) {
+        return followupResult;
+      }
+
+      return withRoute('capture', await handleCapture(input));
     } catch (error) {
       return createFailureResult(input, createId, error);
     }

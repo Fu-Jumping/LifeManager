@@ -5,6 +5,8 @@ import type {
   AIAssistantParseResult,
   AIFreeformChatInput,
   AIFreeformChatResponse,
+  AIRecallAnswerInput,
+  AIRecallAnswerResponse,
   AIReflectionLetterInput,
   AIReflectionLetterResponse,
 } from '../types/ai';
@@ -52,6 +54,10 @@ export interface AIClientService {
     input: AIFreeformChatInput,
     stream?: AIClientStreamOptions,
   ) => Promise<AIFreeformChatResponse>;
+  runRecallAnswer: (
+    input: AIRecallAnswerInput,
+    stream?: AIClientStreamOptions,
+  ) => Promise<AIRecallAnswerResponse>;
   runReflection: (
     input: AIReflectionLetterInput,
     stream?: AIClientStreamOptions,
@@ -85,6 +91,15 @@ export const createAIClientService = (): AIClientService => ({
 
     return withStreamSubscription(stream, () =>
       electronAPI.aiFreeformChat!(input, stream?.runId));
+  },
+  runRecallAnswer: async (input, stream) => {
+    const electronAPI = getElectronAPIWithAIStream();
+    if (!electronAPI?.aiRecallAnswer) {
+      throw new Error('aiRecallAnswer is unavailable');
+    }
+
+    return withStreamSubscription(stream, () =>
+      electronAPI.aiRecallAnswer!(input, stream?.runId));
   },
   runReflection: async (input, stream) => {
     const electronAPI = getElectronAPIWithAIStream();

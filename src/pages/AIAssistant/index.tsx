@@ -39,7 +39,6 @@ import {
   confirmHabitRecordCandidate,
   confirmProjectProgressCandidate,
   confirmSleepCandidate,
-  confirmTaskCandidate,
   confirmTaskUpdateCandidate,
   confirmWaterCandidate,
   confirmWeeklyReviewDraft,
@@ -63,6 +62,7 @@ import {
   buildAIAssistantContextPack,
   searchAIAssistantContextPack,
 } from '../../services/aiAssistantContextPack';
+import { collectAIAssistantNotesEvidence } from '../../services/aiAssistantNotesEvidence';
 import {
   buildAIAssistantAutoActionPlan,
   executeAIAssistantAutoActionPlan,
@@ -73,7 +73,9 @@ import {
 import { aiClientService } from '../../services/aiClient';
 import {
   runAIChatTurn,
+  WEB_SEARCH_CONSENT_CLARIFICATION_ID,
   WEEKLY_REFLECTION_COMMAND_TEXT,
+  type RunAIChatTurnInput,
 } from '../../services/aiChatOrchestrator';
 import {
   executeAIActionProposal,
@@ -97,8 +99,10 @@ import {
   buildRecentWellnessDigest,
   resolveWellnessActiveDate,
 } from '../../services/wellnessTrends';
+import { formatIsoDateLocal } from '../../utils/dateFormatting';
 import { createEmptyAIAssistantParsePayload } from '../../shared/ai/schemas';
 import { normalizeAIReasoningEffort } from '../../shared/ai/modelRuntimeSettings';
+import { buildPendingCandidateRefs, mergePendingCandidateRefs } from '../../services/aiChat/pendingCandidateCarryOver';
 import { doesAIValidationMatchConfig } from '../../services/aiConnectionValidation';
 import { getAIAssistantEntrySourceUi } from '../../shared/ai/entrySourceUi';
 import { getAIProviderPreset } from '../../shared/ai/providerPresets';
@@ -133,17 +137,18 @@ import type {
   AIAssistantParseResult,
   AIAssistantRecallResult,
   AIAssistantSurfaceMode,
+  AIAssistantTaskCandidate,
   AIActionExecution,
   AIActionProposal,
   AIChatBlock,
   AIChatMessage,
+  AIChatPendingCandidateRef,
   AIChatSession,
   AIClarificationState,
   AIFreeformChatHistoryEntry,
   AIModelReasoningEffort,
   AIModelRuntimeSettings,
   AIMemoryCard,
-  AIToolCallTrace,
   WeeklyReflectionPack,
 } from '../../types/ai';
 import type { AppSettings, Habit, ProgressRecord, ReflectionLetter, Task } from '../../types';
@@ -163,11 +168,6 @@ export interface AIAssistantPageProps {
   entryContext?: AIAssistantEntryContext | null;
 }
 
-interface ClarificationThreadState {
-  baseInput: string;
-  followUps: string[];
-}
-
 interface CandidateUiMeta {
   taskIds: string[];
   taskUpdateIds: string[];
@@ -179,16 +179,11 @@ interface CandidateUiMeta {
   waterIntakeIds: string[];
 }
 
-type ClarificationSelectionState = Record<string, string[]>;
-
 type MemorySectionKey = 'active' | 'pending' | 'archived';
 type MemoryFilterKey = 'all' | MemorySectionKey;
 type WorkingDraftSnapshot = Pick<
   AIAssistantLocalDraftSnapshot,
   | 'input'
-  | 'followUpInput'
-  | 'clarificationThread'
-  | 'clarificationSelections'
   | 'parseResult'
   | 'recallQuery'
   | 'recallResult'
@@ -199,10 +194,14 @@ type WorkingDraftSnapshot = Pick<
   | 'chatInspectorSelection'
 >;
 
-const EMPTY_CLARIFICATION_THREAD: ClarificationThreadState = {
+// 双澄清面收口（2026-11-11 拍板）：解析面板的追问交互已下线，草稿留存合同
+// 保留旧字段形状（兼容已存草稿），页面侧恒写入空值、恢复时忽略。
+const EMPTY_CLARIFICATION_THREAD_DRAFT = {
   baseInput: '',
-  followUps: [],
+  followUps: [] as string[],
 };
+
+const EMPTY_CLARIFICATION_SELECTION_DRAFT: Record<string, string[]> = {};
 
 const EMPTY_CANDIDATE_UI_META: CandidateUiMeta = {
   taskIds: [],
@@ -273,6 +272,7 @@ const EVIDENCE_SOURCE_TYPE_LABELS = {
   focus: '专注',
   semester: '学期',
   countdown: '倒计时',
+  note: '笔记',
   systemSummary: '系统摘要',
   web: '网页来源',
 } satisfies Record<AIAssistantRecallResult['matchedEvidence'][number]['sourceType'], string>;
@@ -299,14 +299,7 @@ const EXECUTION_HISTORY_KIND_RULES: ReadonlyArray<{
 
 const resolveExecutionHistoryKind = (commandName: string): AIAssistantUndoableAutoAction['kind'] =>
   EXECUTION_HISTORY_KIND_RULES.find((rule) => rule.match(commandName))?.kind
-    ?? 'task-status-update';
-
-const isClarificationThreadEmpty = (thread: ClarificationThreadState): boolean =>
-  !thread.baseInput.trim() && thread.followUps.length === 0;
-
-const isClarificationSelectionEmpty = (
-  selections: ClarificationSelectionState,
-): boolean => Object.values(selections).every((selectedOptionIds) => selectedOptionIds.length === 0);
+  ?? 'task-status-update';
 
 const normalizeDraftText = (value?: string | null): string => value?.trim() ?? '';
 
@@ -326,23 +319,6 @@ const resolveEntryDraftBaseline = (
     intent: entryContext.initialIntent ?? 'parse',
     text: normalizedSuggestedInput,
   };
-};
-
-const hasClarificationThreadDraftContent = (
-  thread: ClarificationThreadState,
-  entryContext?: AIAssistantEntryContext | null,
-): boolean => {
-  if (thread.followUps.length > 0) {
-    return true;
-  }
-
-  const normalizedBaseInput = normalizeDraftText(thread.baseInput);
-  if (!normalizedBaseInput) {
-    return false;
-  }
-
-  const baseline = resolveEntryDraftBaseline(entryContext);
-  return !(baseline?.intent === 'parse' && normalizedBaseInput === baseline.text);
 };
 
 const hasMeaningfulWorkingDraftContent = (
@@ -375,9 +351,6 @@ const hasMeaningfulWorkingDraftContent = (
   return (
     hasParseInput
     || hasChatComposerInput
-    || Boolean(normalizeDraftText(draft.followUpInput))
-    || hasClarificationThreadDraftContent(draft.clarificationThread, entryContext)
-    || !isClarificationSelectionEmpty(draft.clarificationSelections)
     || Boolean(draft.parseResult)
     || hasRecallInput
     || Boolean(draft.recallResult)
@@ -402,11 +375,44 @@ const readMeaningfulRecoverableDraft = (
   return null;
 };
 
-const formatDate = (date: Date): string => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+const formatDate = (date: Date): string => formatIsoDateLocal(date);
+
+/**
+ * 2026-11-12 跨日草稿提示（D5）：日记草稿候选没有日期字段，确认恒写入当前生效日期
+ * （无入口日期时该日期跨零点自动翻到今天）。解析日期与生效日期不一致且有日记草稿时
+ * 返回提示文案，避免「昨晚解析的内容写进今天」或「写入冻结的入口查看日」错位。
+ */
+const buildCrossDayDraftNotice = (
+  parsedAt: string | null | undefined,
+  parsedResult: AIAssistantParseResult | null,
+  targetDate: string,
+): string | null => {
+  const draft = parsedResult?.parsed.dailySummaryDraft;
+  if (!draft || !parsedAt || !targetDate) {
+    return null;
+  }
+  const hasDraftContent = Boolean(draft.appendText?.trim())
+    || draft.showInLibrary === true
+    || draft.showInLibrary === false;
+  if (!hasDraftContent) {
+    return null;
+  }
+  const parsedTime = new Date(parsedAt).getTime();
+  if (!Number.isFinite(parsedTime)) {
+    return null;
+  }
+  const parsedDate = formatDate(new Date(parsedTime));
+  if (parsedDate === targetDate) {
+    return null;
+  }
+  const formatChineseDate = (isoDate: string): string => {
+    const [, month, day] = isoDate.split('-');
+    return `${Number(month)} 月 ${Number(day)} 日`;
+  };
+  const targetIsToday = targetDate === formatDate(new Date());
+  return targetIsToday
+    ? `草稿产生于 ${formatChineseDate(parsedDate)}，确认后将写入今天（${formatChineseDate(targetDate)}）的每日总结`
+    : `草稿产生于 ${formatChineseDate(parsedDate)}，确认后将写入 ${formatChineseDate(targetDate)} 的每日总结`;
 };
 
 const addDays = (date: Date, days: number): Date => {
@@ -577,81 +583,6 @@ const filterConfirmedTaskCandidates = (
   };
 };
 
-const buildClarificationParseInput = (
-  baseInput: string,
-  followUps: string[],
-): string => followUps.reduce(
-  (current, followUp) => `${current}\n\n补充信息（回答上一轮追问）：\n${followUp}`,
-  baseInput,
-);
-
-const filterClarificationSelections = (
-  parseResult: AIAssistantParseResult | null,
-  selections: ClarificationSelectionState,
-): ClarificationSelectionState => {
-  if (!parseResult) {
-    return {};
-  }
-
-  const clarificationQuestions = parseResult.parsed.clarificationQuestions ?? [];
-
-  return Object.fromEntries(
-    clarificationQuestions.flatMap((question) => {
-      const validOptionIds = new Set(question.options.map((option) => option.id));
-      const selectedOptionIds = (selections[question.id] ?? [])
-        .map((optionId) => optionId.trim())
-        .filter(Boolean)
-        .filter((optionId, index, array) => array.indexOf(optionId) === index)
-        .filter((optionId) => validOptionIds.has(optionId));
-      const normalizedSelectedOptionIds = question.selectionMode === 'single'
-        ? selectedOptionIds.slice(0, 1)
-        : selectedOptionIds;
-
-      return normalizedSelectedOptionIds.length > 0
-        ? [[question.id, normalizedSelectedOptionIds] as const]
-        : [];
-    }),
-  );
-};
-
-const buildStructuredClarificationFollowUp = (
-  parseResult: NonNullable<AIAssistantParseResult>,
-  clarificationSelections: ClarificationSelectionState,
-  followUpInput: string,
-): string => {
-  const normalizedSelections = filterClarificationSelections(parseResult, clarificationSelections);
-  const clarificationQuestions = parseResult.parsed.clarificationQuestions ?? [];
-  const structuredQuestionBlocks = clarificationQuestions.flatMap((question) => {
-    const selectedOptionIds = normalizedSelections[question.id] ?? [];
-    if (selectedOptionIds.length === 0) {
-      return [];
-    }
-
-    const selectedOptions = question.options.filter((option) => selectedOptionIds.includes(option.id));
-    if (selectedOptions.length === 0) {
-      return [];
-    }
-
-    return [[
-      `\u95ee\u9898\uff1a${question.question}`,
-      `\u5df2\u9009\uff1a${selectedOptions.map((option) => option.label).join('\u3001')}`,
-      ...selectedOptions.map((option) => `\u89e3\u6790\u63d0\u793a\uff1a${option.contextAppend}`),
-    ].join('\n')];
-  });
-  const sections: string[] = [];
-
-  if (structuredQuestionBlocks.length > 0) {
-    sections.push(`\u8865\u5145\u4fe1\u606f\uff08\u7ed3\u6784\u5316\u6f84\u6e05\uff09\uff1a\n${structuredQuestionBlocks.join('\n\n')}`);
-  }
-
-  const trimmedFollowUp = followUpInput.trim();
-  if (trimmedFollowUp) {
-    sections.push(`\u8865\u5145\u4fe1\u606f\uff08\u81ea\u7531\u8865\u5145\uff09\uff1a\n\u8865\u5145\u8bf4\u660e\uff1a${trimmedFollowUp}`);
-  }
-
-  return sections.join('\n\n');
-};
-
 const cloneEntryContext = (
   value?: AIAssistantEntryContext | null,
 ): AIAssistantEntryContext | null => (value ? { ...value } : null);
@@ -768,20 +699,38 @@ const replacePendingProposalMessageId = (
     : proposal
 ));
 
-// 会话级澄清状态合并：按 state.id 去重，已留存（含已 answered）的状态优先，
-// 同 id 的重复澄清不回退生命周期。
+// 会话级澄清状态合并：incoming 为最新一轮产出的澄清（每轮 merge 一次，无同轮
+// 二次投递路径），同 id 复现即「新一轮又问了同一问题」——incoming 覆盖旧状态，
+// 让新一轮 pending 重新可答（固定 id 的星期矛盾/外搜确认与同题哈希 id 均适用）；
+// 覆盖后流内旧消息的静态卡按 question.id 查状态表，回到「请在下方卡片中回答」。
 const mergeChatClarificationStates = (
   current: AIClarificationState[],
   incoming: AIClarificationState[],
 ): AIClarificationState[] => {
   const merged = new Map(current.map((state) => [state.id, state]));
   for (const state of incoming) {
-    if (!merged.has(state.id)) {
-      merged.set(state.id, state);
-    }
+    merged.set(state.id, state);
   }
 
   return [...merged.values()];
+};
+
+// 会话级联网搜索授权：读取已回答的外搜确认澄清（answered + 选项）。
+// 'allow-local-context' → 允许带摘要；'send-query-only' → 只发问题；其余视为未授权。
+const readWebSearchConsent = (
+  states: AIClarificationState[],
+): RunAIChatTurnInput['webSearchConsent'] => {
+  const consent = states.find(
+    (state) => state.id === WEB_SEARCH_CONSENT_CLARIFICATION_ID && state.status === 'answered',
+  );
+  const optionId = consent?.selectedOptionIds?.[0];
+  if (optionId === 'allow-local-context') {
+    return 'allow-local-context';
+  }
+  if (optionId === 'send-query-only') {
+    return 'query-only';
+  }
+  return undefined;
 };
 
 const createChatMessageId = (role: AIChatMessage['role']): string =>
@@ -793,8 +742,9 @@ const createLocalChatTextMessage = (
   text: string,
   status: AIChatMessage['status'] = 'complete',
   errorMessage?: string,
+  id?: string,
 ): AIChatMessage => ({
-  id: createChatMessageId(role),
+  id: id ?? createChatMessageId(role),
   sessionId,
   role,
   createdAt: new Date().toISOString(),
@@ -806,10 +756,13 @@ const createLocalChatTextMessage = (
   ...(errorMessage ? { errorMessage } : {}),
 });
 
+// 本地兜底失败轮次：assistantMessageId 传入时复用流式占位预指定的正式消息 id，
+// 失败消息原地替换占位（不重挂载）；缺省（非流式轮次）仍由页面生成。
 const createFailedChatTurn = (
   sessionId: string,
   userText: string,
   failureText: string,
+  assistantMessageId?: string,
 ) => ({
   userMessage: createLocalChatTextMessage(sessionId, 'user', userText),
   assistantMessage: createLocalChatTextMessage(
@@ -818,6 +771,7 @@ const createFailedChatTurn = (
     failureText,
     'failed',
     failureText,
+    assistantMessageId,
   ),
 });
 
@@ -851,14 +805,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const [sidebarOpen, setSidebarOpen] = useState(() => !readAIChatSidebarCollapsed());
   const [isParsing, setIsParsing] = useState(false);
   const [parseResult, setParseResult] = useState<AIAssistantParseResult | null>(null);
-  const [clarificationThread, setClarificationThread] = useState<ClarificationThreadState>(
-    EMPTY_CLARIFICATION_THREAD,
-  );
-  const [clarificationSelections, setClarificationSelections] = useState<ClarificationSelectionState>(
-    {},
-  );
   const [candidateUiMeta, setCandidateUiMeta] = useState<CandidateUiMeta>(EMPTY_CANDIDATE_UI_META);
-  const [followUpInput, setFollowUpInput] = useState('');
   const [coachInput, setCoachInput] = useState('');
   const [coachResult, setCoachResult] = useState<AIAssistantCoachResponse | null>(null);
   const [coachError, setCoachError] = useState<string | null>(null);
@@ -868,6 +815,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+  // 2026-11-12 跨日草稿提示：日记草稿候选没有日期字段，确认恒写入当前生效日期。
+  // 提示内容由下方生效日期声明后的副作用统一写入（随候选镜像与翻日变化刷新）。
+  const [restoredDraftDateNotice, setRestoredDraftDateNotice] = useState<string | null>(null);
   const [autoActionHistory, setAutoActionHistory] = useState<AIAssistantAutoActionExecutionHistoryItem[]>([]);
   // 侧边栏#3：持久化执行记录（aiActionExecutions 集合），刷新后历史页签仍有数据。
   const [persistedChatExecutions, setPersistedChatExecutions] = useState<AIActionExecution[]>([]);
@@ -901,9 +851,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const [reflectionBusy, setReflectionBusy] = useState(false);
   const parseInFlightRef = useRef(false);
   const coachInFlightRef = useRef(false);
+  // 双澄清面收口：解析重试只剩输入文本（追问线程随交互下线一并移除）。
   const lastParseAttemptRef = useRef<{
     input: string;
-    clarificationThread: ClarificationThreadState;
   } | null>(null);
   const nextUiIdRef = useRef(0);
   const appliedEntryRequestIdRef = useRef<string | null>(null);
@@ -912,6 +862,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   // 澄清状态的同步镜像：回答点击与回合落库在同一条异步链上分两次保存会话，
   // 闭包里的 useState 值会滞后；ref 保证 merge 恒读到最新集合。
   const chatClarificationsRef = useRef<AIClarificationState[]>([]);
+  // 会话级候选池镜像（P4-S5）：回合落库时随会话保存恢复快照；state 由 controller 持有，
+  // effect 同步到 ref 供异步落库链读取。
+  const chatPendingCandidatesRef = useRef<AIChatPendingCandidateRef[]>([]);
 
   const showWriteSuccess = (text: string) => {
     setWriteFeedback(null);
@@ -1064,11 +1017,43 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const sourceUi = getAIAssistantEntrySourceUi(activeEntryContext?.source ?? 'ai-assistant');
   const activeDraftScopeKey = getLocalAIAssistantDraftScopeKey(activeEntryContext);
   const incomingEntryDraftScopeKey = getLocalAIAssistantDraftScopeKey(entryContext);
-  const effectiveActiveDate = resolveWellnessActiveDate(
-    activeEntryContext?.activeDate,
-    formatDate(new Date()),
+  // 包3 G6 跨天翻日：日期锚点改为 state——无入口日期时跟随真实「今天」（定时 +
+  // 窗口可见性双触发），带入口日期保持冻结（入口日期是用户选择的查看日，
+  // 评测锚点合同「以注入 activeDate 为唯一锚点」不变）。
+  const [resolvedActiveDate, setResolvedActiveDate] = useState(
+    () => resolveWellnessActiveDate(activeEntryContext?.activeDate, formatDate(new Date())),
   );
+  useEffect(() => {
+    const entryDate = activeEntryContext?.activeDate;
+    if (entryDate) {
+      setResolvedActiveDate(resolveWellnessActiveDate(entryDate, formatDate(new Date())));
+      return undefined;
+    }
+    const syncToToday = () => {
+      const today = formatDate(new Date());
+      setResolvedActiveDate((current) => (current === today ? current : today));
+    };
+    syncToToday();
+    const intervalId = window.setInterval(syncToToday, 60_000);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncToToday();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [activeEntryContext?.activeDate]);
+  const effectiveActiveDate = resolvedActiveDate;
   const effectiveWeekRange = getWeekRange(createDateFromDateString(effectiveActiveDate));
+  // 2026-11-12 跨日草稿提示（D5）：单一写入点，随候选镜像与生效日期（含跨零点翻日）变化主动提示/清除。
+  useEffect(() => {
+    setRestoredDraftDateNotice(
+      buildCrossDayDraftNotice(parseResult?.parsedAt ?? null, parseResult, effectiveActiveDate),
+    );
+  }, [parseResult, effectiveActiveDate]);
   const projectProgressWriteSource: NonNullable<ProgressRecord['source']> =
     activeEntryContext?.source === 'task-manager' ? 'manager' : 'daily';
   const visibleMemoryCards = memoryCards.filter((card) => !card.deletedAt);
@@ -1092,14 +1077,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const isDrawerSurface = surfaceMode === 'drawer';
   const showWorkbenchPanels = !isDrawerSurface;
   const showLegacyWorkbenchPanels = false;
-  const clarificationQuestions = parseResult?.parsed.clarificationQuestions ?? [];
-  const hasStructuredClarificationQuestions = clarificationQuestions.length > 0;
-  const hasStructuredClarificationSelection = !isClarificationSelectionEmpty(
-    filterClarificationSelections(parseResult, clarificationSelections),
-  );
-  const canSubmitClarification = hasStructuredClarificationQuestions
-    ? hasStructuredClarificationSelection || Boolean(followUpInput.trim())
-    : Boolean(followUpInput.trim());
 
   const updateParseResult = (
     updater: (current: NonNullable<AIAssistantParseResult>) => AIAssistantParseResult,
@@ -1199,19 +1176,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     () => mergeAIModelOptions(chatModelOptionsState.models, activeChatModel),
     [activeChatModel, chatModelOptionsState.models],
   );
-  // 进行时阶段文案随已开启工具轮换（联网 / 本地知识库各占一个阶段）。
-  const chatPendingPhases = useMemo(() => {
-    const phases = ['正在理解你的请求…', '正在检索本地记录…'];
-    if (chatToolState.knowledgeBase) {
-      phases.push('正在检索本地知识库…');
-    }
-    if (chatToolState.webSearch) {
-      phases.push('正在联网检索…');
-    }
-    phases.push('正在整理结果…');
-    return phases;
-  }, [chatToolState.knowledgeBase, chatToolState.webSearch]);
-
   // 澄清状态表（questionId → pending/answered + 答案摘要）：驱动流内澄清卡静态化，
   // dock 是唯一回答入口；answerLabel = 已选选项 label 以「、」连接，否则取自由文本。
   const chatClarificationStatusByQuestionId = useMemo<ChatClarificationStatusByQuestionId>(() => {
@@ -1286,6 +1250,16 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     return nextSession;
   };
 
+  // 阶段 1（根治 H1）：落库失败的重试载荷；notice 条的重试保存入口消费。
+  const chatPersistRetryRef = useRef<{
+    userMessage: AIChatMessage;
+    assistantMessage: AIChatMessage;
+    proposals?: AIActionProposal[];
+    executions?: AIActionExecution[];
+    clarifications?: AIClarificationState[];
+  } | null>(null);
+  const [chatPersistWarning, setChatPersistWarning] = useState(false);
+
   const persistChatTurnResult = async (result: {
     userMessage: AIChatMessage;
     assistantMessage: AIChatMessage;
@@ -1298,46 +1272,125 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     const autoTitle = shouldDeriveConversationTitle(baseSession)
       ? deriveConversationTitle(result.userMessage.text ?? '')
       : undefined;
-    const session = await persistChatSessionPatch({
-      ...(autoTitle ? { title: autoTitle } : {}),
-      runtimeSettings: chatRuntimeSettings,
-      toolState: chatToolState,
-      ...(result.clarifications && result.clarifications.length > 0
-        ? { clarifications: result.clarifications }
-        : {}),
-    });
+    // H1（阶段 1）落库时序合同：executions 最先落盘 → proposals → messages →
+    // session。sessionId 不依赖补丁结果（upsert 以 base 会话 id 为键），前置取定；
+    // 任何后续段失败都不再丢「已发生写入的可撤销性」。全程分段容错：任一段失败
+    // 不中断后续段，失败段汇总冒泡（控制器合同：上屏保留 + 可见警告 + 可重试）。
+    const persistFailures: string[] = [];
+    const describeError = (error: unknown): string =>
+      error instanceof Error && error.message.trim() ? error.message : '未知原因';
+
     const userMessage = {
       ...result.userMessage,
-      sessionId: session.id,
+      sessionId: baseSession.id,
     };
     const assistantMessage = {
       ...result.assistantMessage,
-      sessionId: session.id,
+      sessionId: baseSession.id,
     };
     const proposals = replacePendingProposalMessageId(
       (result.proposals ?? []).map((proposal) => ({
         ...proposal,
-        sessionId: session.id,
+        sessionId: baseSession.id,
       })),
       assistantMessage.id,
     );
     const executions = result.executions ?? [];
 
-    await aiChatRepository.appendMessage(userMessage);
-    await aiChatRepository.appendMessage(assistantMessage);
-    if (proposals.length > 0) {
-      await aiChatRepository.saveProposals(proposals);
-    }
     for (const execution of executions) {
-      await aiChatRepository.saveExecution(execution);
+      try {
+        await aiChatRepository.saveExecution(execution);
+      } catch (error) {
+        persistFailures.push(`执行记录「${execution.resultSummary}」保存失败：${describeError(error)}`);
+      }
+    }
+    if (proposals.length > 0) {
+      try {
+        await aiChatRepository.saveProposals(proposals);
+      } catch (error) {
+        persistFailures.push(`动作提案保存失败：${describeError(error)}`);
+      }
+    }
+    try {
+      await aiChatRepository.appendMessage(userMessage);
+      await aiChatRepository.appendMessage(assistantMessage);
+    } catch (error) {
+      persistFailures.push(`对话消息保存失败：${describeError(error)}`);
+    }
+    try {
+      // P4-S5：候选池恢复快照随回合落库——含本轮新入池候选（controller 的 state
+      // 在本函数返回后才更新，这里从回合结果同源重算，快照与内存态一致）。
+      const turnCandidateRefs = result.assistantMessage.blocks.flatMap(
+        (block) => (block.kind === 'candidate-set'
+          ? buildPendingCandidateRefs(block.payload, new Date().toISOString())
+          : []),
+      );
+      const pendingSnapshot = turnCandidateRefs.length > 0
+        ? mergePendingCandidateRefs(chatPendingCandidatesRef.current, turnCandidateRefs)
+        : chatPendingCandidatesRef.current;
+      await persistChatSessionPatch({
+        ...(autoTitle ? { title: autoTitle } : {}),
+        runtimeSettings: chatRuntimeSettings,
+        toolState: chatToolState,
+        // 包3 G7：会话上次活跃日期随每回合更新——下一回合据此感知隔天。
+        activeDate: effectiveActiveDate,
+        lastPendingCandidates: pendingSnapshot,
+        ...(result.clarifications && result.clarifications.length > 0
+          ? { clarifications: result.clarifications }
+          : {}),
+      });
+    } catch (error) {
+      persistFailures.push(`会话状态保存失败：${describeError(error)}`);
     }
 
+    if (persistFailures.length > 0) {
+      // 失败分型（控制器合同联动）：落库失败不回滚上屏——正式消息保留显示，
+      // 附可见警告块与顶部重试入口；重试载荷留存（各段 upsert 幂等，可重复执行）。
+      chatPersistRetryRef.current = {
+        userMessage,
+        assistantMessage,
+        proposals,
+        executions,
+        ...(result.clarifications && result.clarifications.length > 0
+          ? { clarifications: result.clarifications }
+          : {}),
+      };
+      setChatPersistWarning(true);
+      return {
+        userMessage,
+        assistantMessage: {
+          ...assistantMessage,
+          blocks: [
+            ...assistantMessage.blocks,
+            {
+              kind: 'warning' as const,
+              warnings: ['本轮内容已生成，但保存到本地记录时部分失败（已执行动作的撤销凭据已优先保存）。可点击顶部通知条的「重试保存」。'],
+            },
+          ],
+        },
+        proposals,
+        executions,
+        persistFailures,
+      };
+    }
+
+    chatPersistRetryRef.current = null;
+    setChatPersistWarning(false);
     return {
       userMessage,
       assistantMessage,
       proposals,
       executions,
     };
+  };
+
+  const retryChatPersist = async () => {
+    const bundle = chatPersistRetryRef.current;
+    if (!bundle) {
+      setChatPersistWarning(false);
+      return;
+    }
+    await persistChatTurnResult(bundle);
   };
 
   // 澄清状态只在此处集中写入：同步刷新 ref 镜像，再触发渲染与持久化由调用方负责。
@@ -1348,18 +1401,19 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   // 回答澄清时叠加生命周期：命中会话澄清集合的 pending 状态标记 answered 并随会话留存，
   // 回答语义（选项 label/自由文本作为新消息重发）由 onAnswerClarification 保持不变。
+  // 返回命中的 state（供回答闭环读取 kind/关联提案/原轮输入），未命中返回 null。
   const markChatClarificationAnswered = async (input: {
     questionId: string;
     optionId?: string;
     text?: string;
-  }) => {
+  }): Promise<AIClarificationState | null> => {
     const answeredAt = new Date().toISOString();
-    let changed = false;
+    let matched: AIClarificationState | null = null;
     const nextStates = chatClarificationsRef.current.map((state) => {
       if (state.question.id !== input.questionId || state.status !== 'pending') {
         return state;
       }
-      changed = true;
+      matched = state;
       return {
         ...state,
         status: 'answered' as const,
@@ -1369,41 +1423,54 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       };
     });
 
-    if (!changed) {
-      return;
+    if (!matched) {
+      return null;
     }
 
     applyChatClarifications(nextStates);
     await persistChatSessionPatch({ clarifications: nextStates });
+    return matched;
   };
 
   const handleSendChatMessage = async (text: string, stream?: AIChatTurnStreamHandle) => {
     // 会话切换后所有写入都必须落在当前活跃会话，不能用 scope fallback 会话。
     const activeChatId = chatController.activeSession?.id ?? chatSession.id;
     if (!settings || !secretStatus) {
+      // 配置未就绪的失败轮次同样复用预指定 id：失败消息原地替换流式占位，
+      // 非流式轮次 stream 为空，行为与现状一致。
       return persistChatTurnResult(createFailedChatTurn(
         activeChatId,
         text,
         'AI 助手配置尚未加载完成，请稍候重试。',
+        stream?.assistantMessageId,
       ));
     }
 
     // 流式#7：快照获取与上下文构建并行——先发起 getDB，再在等待期间构建会话历史。
     const snapshotPromise = getDB();
-    // 自由对话兜底用：最近会话文本历史；排除乐观/流式占位消息（当前输入会作为 input 单独发送）。
+    // 自由对话兜底用：最近会话文本历史；排除乐观消息（当前输入会作为 input 单独发送）。
+    // 流式占位不再需要前缀过滤：占位与正式消息共用同一 id 且 status 为 'streaming'，
+    // 已被上方 status 过滤覆盖。乐观前缀过滤保留（乐观用户消息 status 就是 complete）。
+    // 「清空上下文」（H2，2026-10-28 拍板语义）：被排除的历史不再进入模型上下文，
+    // 但消息仍保留显示——过滤只发生在装配点，readMessages 不滤（界面仍渲染）。
     const chatHistory: AIFreeformChatHistoryEntry[] = chatController.messages
       .filter((message) => (
         message.status === 'complete'
+        && message.contextExcluded !== true
         && !message.id.startsWith('ai-chat-optimistic:')
-        && !message.id.startsWith('ai-chat-streaming:')
         && (message.text ?? '').trim().length > 0
       ))
       .slice(-MAX_CHAT_HISTORY_ENTRIES)
       .map((message) => ({
         role: message.role === 'user' ? 'user' as const : 'assistant' as const,
         content: (message.text ?? '').trim(),
+        // 包3 G7 跨天对话：历史带创建日期，提示词据此标注日期支撑隔天指代理解。
+        ...(message.createdAt ? { createdAt: message.createdAt } : {}),
       }));
     const snapshot = await snapshotPromise;
+    // 外搜确认闭环：会话内已回答过确认澄清时注入会话级授权，联网搜索提及
+    // 本地记录不再重复询问（'allow-local-context' 才携带摘要外发）。
+    const webSearchConsent = readWebSearchConsent(chatClarificationsRef.current);
     const result = await runAIChatTurn({
       sessionId: activeChatId,
       text,
@@ -1420,7 +1487,20 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       activeDate: effectiveActiveDate,
       weekRange: effectiveWeekRange,
       ...(stream ? { runId: stream.runId, onDelta: stream.onDelta } : {}),
+      // 占位与正式 assistant 消息共用同一 id（收口原地替换不重挂载）：
+      // 预指定 id 经编排器 createAssistantMessage 消费（complete 与失败结果均透传）。
+      ...(stream?.assistantMessageId ? { assistantMessageId: stream.assistantMessageId } : {}),
       chatHistory,
+      // P4-S3/S4：候选池注入——提示词渲染上一轮未确认候选 + 本地空字段确定性沿用。
+      ...(chatController.pendingCandidates.length > 0
+        ? { recentCandidates: chatController.pendingCandidates }
+        : {}),
+      // 包3 G7 跨天对话：会话上次活跃日期（每回合落库更新到会话实体），
+      // 与当前锚点不同时提示词渲染「会话隔了几天」块。
+      ...((activeChatSession ?? chatSession).activeDate
+        ? { sessionLastActiveDate: (activeChatSession ?? chatSession).activeDate }
+        : {}),
+      ...(webSearchConsent ? { webSearchConsent } : {}),
       ...(reflectionConsent
         ? {
           reflectionOptions: {
@@ -1466,6 +1546,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         error: null,
       }, settings));
       setCandidateUiMeta(createCandidateUiMeta(candidateBlock.payload));
+    } else {
+      // 右栏候选以最新一轮为唯一数据源：本轮无候选时强制清空，
+      // 避免上一轮编辑值残留后被批量确认重复写库。
+      setParseResult(null);
+      setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
     }
 
     setInput('');
@@ -1482,6 +1567,89 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       ...(nextClarifications.length > 0 ? { clarifications: nextClarifications } : {}),
     });
   };
+
+  // 阶段 1（T6）：提案确认执行体——状态守卫 → 幂等查重（先于一切校验）→ 执行落库。
+  // 在途互斥由 onConfirmProposal 的 inFlight 守卫承担（并发双击防线）。
+  const confirmChatProposal = async (proposalId: string) => {
+    const proposal = chatController.proposals.find((item) => item.id === proposalId);
+    if (
+      !proposal
+      || proposal.status === 'executed'
+      || proposal.status === 'rejected'
+      || proposal.executionMode === 'blocked'
+      || proposal.riskLevel === 'blocked'
+    ) {
+      return;
+    }
+
+    // 幂等键：同一提案已存在执行记录时直接返回——重复确认（执行后状态更新失败 /
+    // 刷新复活）不得二次写库。内存态先查（常态路径零开销），未命中再查库
+    // （覆盖刷新/切会话后内存丢失的窗口）。
+    const existingExecution = chatController.executions.find(
+      (execution) => execution.proposalId === proposalId,
+    ) ?? (await aiChatRepository.readAllExecutions()).find(
+      (execution) => execution.proposalId === proposalId,
+    );
+    if (existingExecution) {
+      chatController.hydrate({
+        proposals: chatController.proposals.map((item) => (
+          item.id === proposalId ? { ...item, status: 'executed' as const } : item)),
+        ...(chatController.executions.some((execution) => execution.id === existingExecution.id)
+          ? {}
+          : { executions: [...chatController.executions, existingExecution] }),
+      });
+      setWriteFeedback({
+        type: 'success',
+        text: '该操作此前已执行，未重复写入。',
+      });
+      return;
+    }
+
+    try {
+      const result = await executeAIActionProposal({
+        proposal,
+        activeDate: effectiveActiveDate,
+        weekRange: effectiveWeekRange,
+        executor: 'user-confirmed',
+        nowIso: new Date().toISOString(),
+      });
+      await aiChatRepository.saveProposals([result.proposal]);
+      await aiChatRepository.saveExecution(result.execution);
+      if (isReflectionProposalId(proposalId)) {
+        const letterId = parseReflectionLetterId(proposalId);
+        if (letterId) {
+          await applyReflectionProposalConfirmed({ letterId, execution: result.execution });
+          await refreshReflectionLetters();
+        }
+      }
+      chatController.hydrate({
+        proposals: chatController.proposals.map((item) => (
+          item.id === proposalId ? result.proposal : item)),
+        executions: [...chatController.executions, result.execution],
+      });
+      setWriteFeedback({
+        type: 'success',
+        text: result.execution.resultSummary,
+      });
+    } catch (error) {
+      const failureText = error instanceof Error ? error.message : '动作执行失败';
+      await aiChatRepository.updateProposalStatus(proposalId, {
+        status: 'failed',
+        failureMessage: failureText,
+      });
+      chatController.hydrate({
+        proposals: chatController.proposals.map((item) => (
+          item.id === proposalId
+            ? { ...item, status: 'failed', failureMessage: failureText }
+            : item)),
+      });
+      setWriteFeedback({ type: 'error', text: failureText });
+    }
+  };
+
+  // 阶段 1（T6）：同一提案的确认执行在途互斥——状态守卫与执行记录查重都是
+  // 「事后」防线，挡不住在途窗口内的第二次点击（并发双击会双重写库）。
+  const inFlightConfirmProposalIdsRef = useRef<Set<string>>(new Set());
 
   const chatController = useAIChatController({
     initialSession: chatSession,
@@ -1515,56 +1683,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       setWriteFeedback(null);
     },
     onConfirmProposal: async (proposalId) => {
-      const proposal = chatController.proposals.find((item) => item.id === proposalId);
-      if (
-        !proposal
-        || proposal.status === 'executed'
-        || proposal.status === 'rejected'
-        || proposal.executionMode === 'blocked'
-        || proposal.riskLevel === 'blocked'
-      ) {
+      // 在途互斥（并发双击防线）：同一提案确认在途时后续点击直接返回。
+      if (inFlightConfirmProposalIdsRef.current.has(proposalId)) {
         return;
       }
-
+      inFlightConfirmProposalIdsRef.current.add(proposalId);
       try {
-        const result = await executeAIActionProposal({
-          proposal,
-          activeDate: effectiveActiveDate,
-          weekRange: effectiveWeekRange,
-          executor: 'user-confirmed',
-          nowIso: new Date().toISOString(),
-        });
-        await aiChatRepository.saveProposals([result.proposal]);
-        await aiChatRepository.saveExecution(result.execution);
-        if (isReflectionProposalId(proposalId)) {
-          const letterId = parseReflectionLetterId(proposalId);
-          if (letterId) {
-            await applyReflectionProposalConfirmed({ letterId, execution: result.execution });
-            await refreshReflectionLetters();
-          }
-        }
-        chatController.hydrate({
-          proposals: chatController.proposals.map((item) => (
-            item.id === proposalId ? result.proposal : item)),
-          executions: [...chatController.executions, result.execution],
-        });
-        setWriteFeedback({
-          type: 'success',
-          text: result.execution.resultSummary,
-        });
-      } catch (error) {
-        const failureText = error instanceof Error ? error.message : '动作执行失败';
-        await aiChatRepository.updateProposalStatus(proposalId, {
-          status: 'failed',
-          failureMessage: failureText,
-        });
-        chatController.hydrate({
-          proposals: chatController.proposals.map((item) => (
-            item.id === proposalId
-              ? { ...item, status: 'failed', failureMessage: failureText }
-              : item)),
-        });
-        setWriteFeedback({ type: 'error', text: failureText });
+        await confirmChatProposal(proposalId);
+      } finally {
+        inFlightConfirmProposalIdsRef.current.delete(proposalId);
       }
     },
     onRejectProposal: async (proposalId) => {
@@ -1623,25 +1750,80 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     },
     onAnswerClarification: async (input) => {
       // 状态生命周期：命中会话澄清集合的 pending 状态标记 answered 并随会话留存。
-      await markChatClarificationAnswered(input);
+      const answeredState = await markChatClarificationAnswered(input);
+
+      // 外搜确认闭环（选项回答）：授权已随 answered 留存，自动重发原查询——
+      // 重发的轮次由 readWebSearchConsent 注入会话级授权，编排器直接执行搜索。
+      if (
+        answeredState?.id === WEB_SEARCH_CONSENT_CLARIFICATION_ID
+        && input.optionId
+        && answeredState.originTurnText?.trim()
+      ) {
+        await chatController.sendMessage(answeredState.originTurnText.trim());
+        return;
+      }
+
+      // risk-confirm 闭环：「取消操作」直接拒绝关联提案（不发消息）；「解释风险」
+      // 带上提案标题与摘要发送，让模型有据可解释（该分支提案无流内动作卡）。
+      if (answeredState?.kind === 'risk-confirm' && input.optionId) {
+        if (input.optionId === 'reject') {
+          for (const proposalId of answeredState.relatedProposalIds) {
+            await chatController.rejectProposal(proposalId);
+          }
+          setWriteFeedback({ type: 'success', text: '已取消该操作' });
+          return;
+        }
+        if (input.optionId === 'explain') {
+          const relatedProposals = chatController.proposals.filter((proposal) =>
+            answeredState.relatedProposalIds.includes(proposal.id));
+          const explainText = relatedProposals.length > 0
+            ? `请解释这个操作的风险：${relatedProposals
+              .map((proposal) => `「${proposal.title}」（${proposal.summary}）`)
+              .join('；')}`
+            : '请解释刚才那个操作的风险。';
+          await chatController.sendMessage(explainText);
+          return;
+        }
+      }
+
       // 对话式澄清：选项/补充作为新的对话消息发送，走既有 runAIChatTurn 重新解析。
       if (input.text && input.text.trim()) {
         await chatController.sendMessage(input.text.trim());
         return;
       }
       if (input.optionId) {
-        const clarificationBlocks = [...chatController.messages]
-          .reverse()
-          .flatMap((message) => message.blocks)
-          .filter((block): block is Extract<AIChatBlock, { kind: 'clarification' }> => block.kind === 'clarification');
-        const optionLabel = clarificationBlocks
-          .flatMap((block) => block.questions)
-          .flatMap((question) => question.options)
+        // 选项 label 优先取自澄清 state 自身的 options（消息可能已被清空，
+        // 且跨消息同 optionId 时翻消息流可能找错）。
+        const optionLabel = answeredState?.question.options
           .find((option) => option.id === input.optionId)?.label;
         await chatController.sendMessage(optionLabel ?? input.optionId);
       }
     },
   });
+
+  // P4-S5：候选池 state → ref 镜像（回合落库链读取）。
+  useEffect(() => {
+    chatPendingCandidatesRef.current = chatController.pendingCandidates;
+  }, [chatController.pendingCandidates]);
+
+  // P4-S5：确认成功后从池中移除同实体候选（任务建/任务改共用）。
+  const removePoolCandidatesByEntity = (kind: 'tasks' | 'taskUpdates', entityTitle: string) => {
+    const name = entityTitle.trim().replace(/\s+/g, ' ').toLowerCase();
+    if (!name) {
+      return;
+    }
+    chatController.removePendingCandidates((ref) => {
+      if (ref.kind !== kind) {
+        return false;
+      }
+      const payload = ref.payload as Record<string, unknown> | null;
+      const target = kind === 'tasks'
+        ? payload?.title
+        : (payload?.targetHint ?? payload?.targetTitle ?? payload?.taskTitle ?? payload?.title);
+      return typeof target === 'string'
+        && target.trim().replace(/\s+/g, ' ').toLowerCase() === name;
+    });
+  };
 
   // 发起一次复盘对话：已确认过外发范围则直接发送，否则打开一次性确认弹层。
   const startWeeklyReflectionConversation = React.useCallback(async () => {
@@ -1804,6 +1986,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         messages,
         proposals,
         executions,
+        composerText: '',
         inspectorSelection: null,
       });
       setParseResult(null);
@@ -1833,6 +2016,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       messages: [],
       proposals: [],
       executions: [],
+      composerText: '',
       inspectorSelection: null,
     });
     setParseResult(null);
@@ -1923,10 +2107,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     void chatController.sendMessage(text);
   }, [chatController.sendMessage]);
 
-  /** 右栏页签切换（侧边栏#6）：openInspector 合并语义保留既有定位字段。 */
+  /** 右栏页签切换：清空旧定位字段，避免残留上一轮提案 / 依据 / 候选快照。 */
   const handleInspectorTabSelect = useCallback((tab: AIInspectorSelection['tab']) => {
-    chatController.openInspector({ tab });
-  }, [chatController.openInspector]);
+    chatController.selectTab(tab);
+  }, [chatController.selectTab]);
 
   /**
    * 候选组批量确认（侧边栏#4）：通知型入口——读右栏当前编辑值
@@ -1950,6 +2134,109 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     setPendingActionKey(null);
   }, []);
 
+  /**
+   * 阶段 2（H5）：候选确认后同步消息流 candidate-set 块——内存态 hydrate 与
+   * 持久化补丁（patchMessage）同笔完成；此前只同步内存，恢复路径把库中原始
+   * 消息块整块 hydrate 回内存，已确认候选「复活」且指纹不重建，再点即重复建。
+   */
+  const syncCandidateSetBlocksAfterConfirm = useCallback(async () => {
+    // 指纹比对两侧须同一形态：确认侧候选来自 parseResult（经 applyTaskCandidateDefaults
+    // 填充 scene/quadrant/status 等默认值），块内是原始载荷——先做同款默认值填充
+    // 再取指纹，否则默认值推断使指纹错位、补丁永远不生效（H5 实测踩坑）。
+    const isConfirmed = (candidate: AIAssistantTaskCandidate) =>
+      confirmedTaskFingerprintsRef.current.has(
+        createTaskCandidateFingerprint(applyTaskCandidateDefaults(candidate, settings)),
+      );
+    const changedMessages: Array<{ id: string; blocks: AIChatBlock[] }> = [];
+    const nextMessages = chatController.messages.map((message) => {
+      let changed = false;
+      const blocks = message.blocks.map((block) => {
+        if (block.kind !== 'candidate-set' || !block.payload.tasks.some(isConfirmed)) {
+          return block;
+        }
+        changed = true;
+        return {
+          ...block,
+          payload: {
+            ...block.payload,
+            tasks: block.payload.tasks.filter((candidate) => !isConfirmed(candidate)),
+          },
+        };
+      });
+      if (!changed) {
+        return message;
+      }
+      changedMessages.push({ id: message.id, blocks });
+      return { ...message, blocks };
+    });
+    if (changedMessages.length === 0) {
+      return;
+    }
+    chatController.hydrate({ messages: nextMessages });
+    await Promise.all(changedMessages.map((changed) => (
+      aiChatRepository.patchMessage(changed.id, { blocks: changed.blocks })
+    )));
+  }, [chatController.hydrate, chatController.messages, settings]);
+
+  /**
+   * 阶段 2（H5 审计化）：任务候选确认改走「候选 → 合成提案 → 风险裁决（执行前
+   * 复验）→ 执行 → 执行记录」完整链路——与动作提案确认同一条写库规则；提案与
+   * 执行记录持久化后，候选确认同样有审计凭据、可撤销。幂等仍由候选指纹承担。
+   */
+  const buildTaskCandidateAuditProposal = (
+    candidate: AIAssistantTaskCandidate,
+  ): AIActionProposal => ({
+    id: `candidate-task:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
+    sessionId: chatController.activeSession?.id ?? chatSession.id,
+    messageId: 'assistant-message-pending',
+    toolName: 'task.create',
+    title: '新建任务（候选确认）',
+    summary: `确认候选「${candidate.title}」并写入任务管理`,
+    arguments: {
+      title: candidate.title,
+      ...(candidate.description?.trim() ? { description: candidate.description } : {}),
+      ...(candidate.planDate?.trim() ? { planDate: candidate.planDate } : {}),
+      ...(typeof candidate.estimatedMinutes === 'number'
+        ? { estimatedTime: candidate.estimatedMinutes }
+        : {}),
+      ...(candidate.startTime?.trim() ? { startTime: candidate.startTime } : {}),
+      ...(candidate.endTime?.trim() ? { endTime: candidate.endTime } : {}),
+      ...(candidate.quadrant ? { quadrant: candidate.quadrant } : {}),
+      ...(candidate.scene ? { scene: candidate.scene } : {}),
+      ...(candidate.color?.trim() ? { color: candidate.color } : {}),
+      ...(candidate.status ? { status: candidate.status } : {}),
+      isDailyPlan: candidate.isDailyPlan === true,
+      // 2026-11-10 G3 立项①：周期候选经本地词法换算后随提案透传（task.create 合同已支持）。
+      ...(candidate.recurring
+        ? {
+          dateMode: 'recurring' as const,
+          recurringRule: {
+            frequency: candidate.recurring.frequency,
+            interval: candidate.recurring.interval,
+            ...(candidate.recurring.byDay?.length ? { byDay: candidate.recurring.byDay } : {}),
+          },
+        }
+        : {}),
+      ...(candidate.recurringPhrase ? { recurringPhrase: candidate.recurringPhrase } : {}),
+      // 2026-11-11 R2：有限区间候选（「11月12日到15日」「连续四天」）随提案透传，
+      // 执行层据此落 dateMode:'range' + 起止日期，避免多天任务退化成单日。
+      ...(candidate.dateRange
+        ? {
+          dateMode: 'range' as const,
+          startDate: candidate.dateRange.startDate,
+          endDate: candidate.dateRange.endDate,
+        }
+        : {}),
+      ...(candidate.dateRangePhrase ? { dateRangePhrase: candidate.dateRangePhrase } : {}),
+    },
+    riskLevel: 'low',
+    executionMode: 'confirm',
+    confidence: 0.9,
+    targetRefs: [],
+    createdAt: new Date().toISOString(),
+    status: 'pending',
+  });
+
   const handleConfirmAllCandidates = useCallback(async () => {
     const payloadTasks = parseResult?.parsed.tasks ?? [];
     if (!parseResult || payloadTasks.length === 0) {
@@ -1959,19 +2246,46 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
     let confirmedCount = 0;
+    const auditProposals: AIActionProposal[] = [];
+    const auditExecutions: AIActionExecution[] = [];
     try {
       for (const candidate of payloadTasks) {
         if (!candidate.title.trim()) {
           continue;
         }
-        const result = await confirmTaskCandidate(candidate, {
-          defaultPlanDate: effectiveActiveDate,
+        const proposal = buildTaskCandidateAuditProposal(candidate);
+        const result = await executeAIActionProposal({
+          proposal,
+          activeDate: effectiveActiveDate,
+          weekRange: effectiveWeekRange,
+          executor: 'user-confirmed',
+          nowIso: new Date().toISOString(),
         });
         confirmedTaskFingerprintsRef.current.add(createTaskCandidateFingerprint(candidate));
-        applyAvailableTasks(result.tasks);
+        // P4-S5：确认成功后从池中移除同实体任务候选。
+        removePoolCandidatesByEntity('tasks', candidate.title);
+        auditProposals.push(result.proposal);
+        auditExecutions.push(result.execution);
         confirmedCount += 1;
       }
       if (confirmedCount > 0) {
+        // 审计凭据持久化（提案 + 执行记录）：失败不回滚已发生的写入，
+        // 以可见反馈暴露（与回合落库失败分型同语义）。
+        try {
+          await aiChatRepository.saveProposals(auditProposals);
+          for (const execution of auditExecutions) {
+            await aiChatRepository.saveExecution(execution);
+          }
+          chatController.hydrate({
+            executions: [...chatController.executions, ...auditExecutions],
+          });
+        } catch (auditError) {
+          setWriteFeedback({
+            type: 'error',
+            text: `任务已写入，但审计记录保存失败：${auditError instanceof Error && auditError.message.trim() ? auditError.message : '未知原因'}`,
+          });
+        }
+        applyAvailableTasks(await taskRepository.readAll());
         updateParsedPayload((current) => ({
           ...current,
           tasks: current.tasks.filter(
@@ -1985,27 +2299,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             (taskId) => !confirmedTaskFingerprintsRef.current.has(taskId),
           ),
         }));
-        // 同步消息流内的 candidate-set 块 payload（移除已确认候选），避免卡片残留。
-        chatController.hydrate({
-          messages: chatController.messages.map((message) => ({
-            ...message,
-            blocks: message.blocks.map((block) => (
-              block.kind === 'candidate-set'
-                ? {
-                  ...block,
-                  payload: {
-                    ...block.payload,
-                    tasks: block.payload.tasks.filter(
-                      (candidate) => !confirmedTaskFingerprintsRef.current.has(
-                        createTaskCandidateFingerprint(candidate),
-                      ),
-                    ),
-                  },
-                }
-                : block
-            )),
-          })),
-        });
+        // 同步消息流内的 candidate-set 块 payload（移除已确认候选，含持久化补丁——
+        // H5：恢复路径不再复活已确认候选）。
+        await syncCandidateSetBlocksAfterConfirm();
         showWriteSuccess(`${confirmedCount} 条任务候选已写入任务管理`);
       }
     } catch (error) {
@@ -2020,13 +2316,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
   }, [
     beginConfirmAction,
+    chatController.executions,
     chatController.hydrate,
     chatController.messages,
-    confirmTaskCandidate,
     effectiveActiveDate,
+    effectiveWeekRange,
     finishConfirmAction,
     parseResult,
     showWriteSuccess,
+    syncCandidateSetBlocksAfterConfirm,
     updateParsedPayload,
   ]);
 
@@ -2087,9 +2385,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   const createWorkingDraftSnapshot = (): WorkingDraftSnapshot => ({
     input,
-    followUpInput,
-    clarificationThread,
-    clarificationSelections: filterClarificationSelections(parseResult, clarificationSelections),
     parseResult,
     recallQuery,
     recallResult,
@@ -2100,8 +2395,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     chatInspectorSelection: chatController.inspectorSelection,
   });
 
+  // 草稿留存合同保留旧澄清字段形状（兼容已存草稿）；交互下线后恒写空值。
   const createLocalDraftSnapshot = (): AIAssistantLocalDraftSnapshot => ({
     savedAt: new Date().toISOString(),
+    followUpInput: '',
+    clarificationThread: EMPTY_CLARIFICATION_THREAD_DRAFT,
+    clarificationSelections: EMPTY_CLARIFICATION_SELECTION_DRAFT,
     ...createWorkingDraftSnapshot(),
   });
 
@@ -2125,9 +2424,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     chatController.composerText,
     chatController.inspectorOpen,
     chatController.inspectorSelection,
-    clarificationSelections,
-    clarificationThread,
-    followUpInput,
     input,
     parseResult,
     recallQuery,
@@ -2139,9 +2435,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     if (!entryContext) {
       if (hasMeaningfulWorkingDraftContent({
         input,
-        followUpInput,
-        clarificationThread,
-        clarificationSelections,
         parseResult,
         recallQuery,
         recallResult,
@@ -2165,9 +2458,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
     if (hasMeaningfulWorkingDraftContent({
       input,
-      followUpInput,
-      clarificationThread,
-      clarificationSelections,
       parseResult,
       recallQuery,
       recallResult,
@@ -2189,9 +2479,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     setCoachInput('');
     setParseResult(null);
     setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
-    setClarificationThread(EMPTY_CLARIFICATION_THREAD);
-    setClarificationSelections({});
-    setFollowUpInput('');
     setRecallResult(null);
     setRecallError(null);
     setCoachResult(null);
@@ -2200,13 +2487,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
     if (entryContext.initialIntent === 'recall') {
       setRecallQuery(nextSuggestedInput);
-      chatController.setComposerText(nextSuggestedInput);
+      chatController.setComposerText('');
       return;
     }
 
     if (entryContext.initialIntent === 'coach') {
       setCoachInput(nextSuggestedInput);
-      chatController.setComposerText(nextSuggestedInput);
+      chatController.setComposerText('');
       return;
     }
 
@@ -2216,15 +2503,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
 
-    setInput(nextSuggestedInput);
-    chatController.setComposerText(nextSuggestedInput);
+    setInput('');
+    chatController.setComposerText('');
   }, [
-    clarificationThread,
-    clarificationSelections,
     coachInput,
     coachResult,
     entryContext,
-    followUpInput,
     incomingEntryDraftScopeKey,
     input,
     startWeeklyReflectionConversation,
@@ -2266,48 +2550,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
   };
 
-  const handleRestoreDraft = () => {
-    if (!recoverableDraft || interactionBusy) {
-      return;
-    }
-
-    confirmedTaskFingerprintsRef.current.clear();
-    const normalizedParseResult = recoverableDraft.parseResult
-      ? normalizeParseResult(recoverableDraft.parseResult, settings)
-      : null;
-    const restoredChatComposerText = recoverableDraft.chatComposerText?.trim()
-      ? recoverableDraft.chatComposerText
-      : recoverableDraft.input;
-
-    draftScopeKeyRef.current = activeDraftScopeKey;
-    setInput(recoverableDraft.input);
-    chatController.hydrate({
-      composerText: restoredChatComposerText,
-      inspectorOpen: recoverableDraft.chatInspectorOpen,
-      inspectorSelection: recoverableDraft.chatInspectorSelection ?? null,
-    });
-    setParseResult(normalizedParseResult);
-    setClarificationThread(recoverableDraft.clarificationThread);
-    setClarificationSelections(
-      filterClarificationSelections(
-        normalizedParseResult,
-        recoverableDraft.clarificationSelections,
-      ),
-    );
-    setFollowUpInput(recoverableDraft.followUpInput);
-    setRecallQuery(recoverableDraft.recallQuery ?? '');
-    setRecallResult(recoverableDraft.recallResult ?? null);
-    setRecallError(null);
-    setCoachInput(recoverableDraft.coachInput ?? '');
-    setCoachResult(recoverableDraft.coachResult ?? null);
-    setCoachError(null);
-    setCandidateUiMeta(
-      normalizedParseResult
-        ? createCandidateUiMeta(normalizedParseResult.parsed)
-        : EMPTY_CANDIDATE_UI_META,
-    );
-    setWriteFeedback(null);
-  };
+  // 2026-11-12：旧解析面板下线后 handleRestoreDraft 已无调用方，随本轮体检删除。
+  // 对话草稿的自动恢复仍由挂载时的 chatDraftRestore 副作用承担；右栏候选镜像
+  // 以最新一轮为唯一数据源，跨会话不恢复，跨日风险由 parseResult 副作用的提示承担。
 
   const handleClearParseWorkspace = () => {
     if (interactionBusy) {
@@ -2326,9 +2571,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     chatController.setComposerText('');
     setParseResult(null);
     setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
-    setClarificationThread(EMPTY_CLARIFICATION_THREAD);
-    setClarificationSelections({});
-    setFollowUpInput('');
     setWriteFeedback(null);
   };
 
@@ -2338,13 +2580,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
 
-    await runParse(lastParseAttempt.input, lastParseAttempt.clarificationThread);
+    await runParse(lastParseAttempt.input);
   };
 
-  const runParse = async (
-    submittedInput: string,
-    nextClarificationThread: ClarificationThreadState,
-  ) => {
+  const runParse = async (submittedInput: string) => {
     if (parseInFlightRef.current || pendingActionKey !== null) {
       return;
     }
@@ -2363,13 +2602,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     const now = new Date();
     lastParseAttemptRef.current = {
       input: submittedInput,
-      clarificationThread: nextClarificationThread,
     };
 
     parseInFlightRef.current = true;
     setIsParsing(true);
     setWriteFeedback(null);
-    setClarificationThread(nextClarificationThread);
     try {
       const recentWellnessDigest = sourcePage === 'diet-record' || sourcePage === 'health-record'
         ? buildRecentWellnessDigest(await getDB(), effectiveActiveDate, formatDate(now))
@@ -2447,9 +2684,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           ...filteredResult,
           parsed: nextParsedPayload,
         });
-        setClarificationSelections({});
         setCandidateUiMeta(createCandidateUiMeta(nextParsedPayload));
-        setFollowUpInput('');
         if (autoActionExecution?.updatedTasks) {
           applyAvailableTasks(autoActionExecution.updatedTasks);
         }
@@ -2492,7 +2727,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             message,
           },
         });
-        setClarificationSelections({});
         setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
       });
     } finally {
@@ -2501,77 +2735,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     }
   };
 
-  const handleParse = async () => {
-    const trimmedInput = input.trim();
-    confirmedTaskFingerprintsRef.current.clear();
-    await runParse(trimmedInput, {
-      baseInput: trimmedInput,
-      followUps: [],
-    });
-  };
-
-  const handleClarificationParse = async () => {
-    const currentParseResult = parseResult;
-    if (!clarificationThread.baseInput || !currentParseResult) {
-      return;
-    }
-
-    const nextFollowUp = hasStructuredClarificationQuestions
-      ? buildStructuredClarificationFollowUp(
-        currentParseResult,
-        clarificationSelections,
-        followUpInput,
-      )
-      : followUpInput.trim();
-    if (!nextFollowUp.trim()) {
-      return;
-    }
-
-    const nextFollowUps = [...clarificationThread.followUps, nextFollowUp];
-
-    await runParse(
-      buildClarificationParseInput(clarificationThread.baseInput, nextFollowUps),
-      {
-        baseInput: clarificationThread.baseInput,
-        followUps: nextFollowUps,
-      },
-    );
-  };
-
-  const handleClarificationSelectionChange = (
-    questionId: string,
-    selectedOptionIds: string[],
-  ) => {
-    const question = clarificationQuestions.find((item) => item.id === questionId);
-    if (!question) {
-      return;
-    }
-
-    const validOptionIds = new Set(question.options.map((option) => option.id));
-    const normalizedSelectedOptionIds = selectedOptionIds
-      .map((optionId) => optionId.trim())
-      .filter(Boolean)
-      .filter((optionId, index, array) => array.indexOf(optionId) === index)
-      .filter((optionId) => validOptionIds.has(optionId));
-    const nextSelectedOptionIds = question.selectionMode === 'single'
-      ? normalizedSelectedOptionIds.slice(0, 1)
-      : normalizedSelectedOptionIds;
-
-    setClarificationSelections((current) => {
-      const next = { ...current };
-      if (nextSelectedOptionIds.length === 0) {
-        delete next[questionId];
-      } else {
-        next[questionId] = nextSelectedOptionIds;
-      }
-
-      return filterClarificationSelections(parseResult, next);
-    });
-  };
-
   const handleConfirmTask = async (index: number) => {
     const candidate = parseResult?.parsed.tasks[index];
     if (!candidate || !candidate.title.trim()) {
+      return;
+    }
+
+    // H5 幂等指纹守卫：同一候选已确认过（指纹在集）不再二次写库。
+    if (confirmedTaskFingerprintsRef.current.has(createTaskCandidateFingerprint(candidate))) {
+      setWriteFeedback({
+        type: 'success',
+        text: '该任务候选此前已确认写入，未重复建任务。',
+      });
       return;
     }
 
@@ -2579,11 +2754,32 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
     try {
-      const result = await confirmTaskCandidate(candidate, {
-        defaultPlanDate: effectiveActiveDate,
+      // H5 审计化：走合成提案 → 执行器（内含执行前复验）→ 执行记录链路。
+      const proposal = buildTaskCandidateAuditProposal(candidate);
+      const result = await executeAIActionProposal({
+        proposal,
+        activeDate: effectiveActiveDate,
+        weekRange: effectiveWeekRange,
+        executor: 'user-confirmed',
+        nowIso: new Date().toISOString(),
       });
       confirmedTaskFingerprintsRef.current.add(createTaskCandidateFingerprint(candidate));
-      applyAvailableTasks(result.tasks);
+      // P4-S5：确认成功后从池中移除同实体任务候选。
+      removePoolCandidatesByEntity('tasks', candidate.title);
+      chatController.hydrate({
+        executions: [...chatController.executions, result.execution],
+      });
+      // 审计凭据持久化：失败不回滚已发生的写入，以可见反馈暴露。
+      try {
+        await aiChatRepository.saveProposals([result.proposal]);
+        await aiChatRepository.saveExecution(result.execution);
+      } catch (auditError) {
+        setWriteFeedback({
+          type: 'error',
+          text: `任务已写入，但审计记录保存失败：${auditError instanceof Error && auditError.message.trim() ? auditError.message : '未知原因'}`,
+        });
+      }
+      applyAvailableTasks(await taskRepository.readAll());
       updateParsedPayload((current) => ({
         ...current,
         tasks: current.tasks.filter((_, taskIndex) => taskIndex !== index),
@@ -2591,6 +2787,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...current,
         taskIds: current.taskIds.filter((_, taskIndex) => taskIndex !== index),
       }));
+      // 同步消息流 candidate-set 块（含持久化补丁，防恢复复活）。
+      await syncCandidateSetBlocksAfterConfirm();
       showWriteSuccess('任务候选已写入任务管理');
     } catch (error) {
       setWriteFeedback({
@@ -2619,6 +2817,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       const result = await confirmTaskUpdateCandidate(candidate, {
         taskId,
       });
+      // P4-S5：确认成功后移除池中同实体候选（任务改候选项与同名任务候选都已被消费）。
+      removePoolCandidatesByEntity(
+        'taskUpdates',
+        candidate.targetHint ?? candidate.title ?? '',
+      );
+      removePoolCandidatesByEntity('tasks', candidate.targetHint ?? '');
       applyAvailableTasks(result.tasks);
       updateParsedPayload((current) => ({
         ...current,
@@ -2707,7 +2911,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       await appendDailySummaryDraft({
         date: effectiveActiveDate,
         appendText,
-        showInLibrary: draft.showInLibrary,
+        // 2026-11-12 可见性一致性：showInLibrary 只控制空日记的可见性标记；
+        // 有内容草稿始终展示在日记库，传 undefined 沿用目标日记现状。
+        showInLibrary: appendText ? undefined : draft.showInLibrary,
       });
       updateParsedPayload((current) => ({
         ...current,
@@ -3260,11 +3466,14 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
     try {
       const snapshot = await getDB();
+      // 笔记证据（2026-11-17 F4）：回看检索可见笔记材料；读取失败降级为空。
+      const notesEvidence = await collectAIAssistantNotesEvidence();
       const result = searchAIAssistantContextPack(
         buildAIAssistantContextPack(snapshot, {
           source: activeEntryContext?.source ?? 'ai-assistant',
           activeDate: effectiveActiveDate,
           memories: memoryCards,
+          notes: notesEvidence,
         }),
         normalizedQuery,
       );
@@ -3324,10 +3533,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
     try {
       const snapshot = await getDB();
+      // 笔记证据（2026-11-17 F4）：建议通道上下文可见笔记材料；读取失败降级为空。
+      const coachNotesEvidence = await collectAIAssistantNotesEvidence();
       const contextPack = buildAIAssistantContextPack(snapshot, {
         source: activeEntryContext?.source ?? 'ai-assistant',
         activeDate: effectiveActiveDate,
         memories: memoryCards,
+        notes: coachNotesEvidence,
       });
       const result = await aiClientService.runCoach({
         providerPreset: providerPresetId,
@@ -3807,13 +4019,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     parsing={isParsing}
     wellnessWriteEnabled={allowWellnessWrites}
     pendingActionKey={pendingActionKey}
-    clarificationSelections={clarificationSelections}
-    followUpValue={followUpInput}
-    followUpSubmitDisabled={!canSubmitClarification}
-    onFollowUpChange={setFollowUpInput}
-    onFollowUpSubmit={handleClarificationParse}
     onRetryParse={handleRetryParse}
-    onClarificationSelectionChange={handleClarificationSelectionChange}
     onConfirmTask={handleConfirmTask}
     onTaskChange={handleTaskChange}
     onDismissTask={handleDismissTask}
@@ -3965,88 +4171,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     return next;
   }, [chatController.messages]);
 
-  // 工具页签内容：从消息流收集真实工具调用 trace；工具 chip 点击时按
-  // toolCallId 只显示该次调用，未指定时列出全部（空列表回退面板空提示）。
-  const formatToolCallTime = (iso: string): string => {
-    const date = new Date(iso);
-    return Number.isNaN(date.getTime())
-      ? iso
-      : date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
-  };
-  const toolCallTracesRef = useRef<AIToolCallTrace[] | null>(null);
-  const toolCallTraces = useMemo(() => {
-    const next = chatController.messages.flatMap((message) =>
-      message.blocks.flatMap((block) => (block.kind === 'tool-call' ? block.toolCalls : [])));
-    const previous = toolCallTracesRef.current;
-    if (
-      previous
-      && previous.length === next.length
-      && previous.every((toolCall, index) => toolCall === next[index])
-    ) {
-      return previous;
-    }
-    toolCallTracesRef.current = next;
-    return next;
-  }, [chatController.messages]);
-  const selectedToolCallId = chatController.inspectorSelection?.toolCallId;
-  const visibleToolCalls = useMemo(() => (selectedToolCallId
-    ? toolCallTraces.filter((toolCall) => toolCall.id === selectedToolCallId)
-    : toolCallTraces), [selectedToolCallId, toolCallTraces]);
-
-  // 侧边栏#6：工具状态中文映射 + 失败详情可见（AIToolCallTrace.errorMessage）。
-  const TOOL_CALL_STATUS_LABELS: Record<typeof toolCallTraces[number]['status'], string> = {
-    pending: '处理中',
-    running: '进行中',
-    succeeded: '成功',
-    failed: '失败',
-    blocked: '已阻止',
-  };
-  const TOOL_CALL_STATUS_COLORS: Record<typeof toolCallTraces[number]['status'], string> = {
-    pending: 'blue',
-    running: 'processing',
-    succeeded: 'green',
-    failed: 'red',
-    blocked: 'default',
-  };
-  const toolsInspectorContent = useMemo(() => (visibleToolCalls.length > 0 ? (
-    <Card
-      title={selectedToolCallId ? '工具调用详情' : '工具调用记录'}
-      extra={<Tag color="green">{visibleToolCalls.length} 次</Tag>}
-    >
-      <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-        {visibleToolCalls.map((toolCall) => (
-          <div key={toolCall.id} data-testid={`ai-inspector-tool-call-${toolCall.id}`}>
-            <Paragraph style={{ marginBottom: 4 }}>
-              <Text strong>{toolCall.toolName}</Text>
-              <Tag style={{ marginLeft: 8 }} color={TOOL_CALL_STATUS_COLORS[toolCall.status]}>
-                {TOOL_CALL_STATUS_LABELS[toolCall.status]}
-              </Tag>
-              {toolCall.externalDataUsed ? <Tag>使用了外部数据</Tag> : null}
-            </Paragraph>
-            {toolCall.argumentSummary ? (
-              <Paragraph type="secondary" style={{ marginBottom: 2 }}>
-                输入：{toolCall.argumentSummary}
-              </Paragraph>
-            ) : null}
-            {toolCall.resultSummary ? (
-              <Paragraph type="secondary" style={{ marginBottom: 2 }}>
-                结果：{toolCall.resultSummary}
-              </Paragraph>
-            ) : null}
-            {toolCall.errorMessage ? (
-              <Paragraph type="danger" style={{ marginBottom: 2 }} data-testid="ai-inspector-tool-error">
-                失败详情：{toolCall.errorMessage}
-              </Paragraph>
-            ) : null}
-            <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-              时间：{formatToolCallTime(toolCall.startedAt)}
-              {toolCall.finishedAt ? ` → ${formatToolCallTime(toolCall.finishedAt)}` : ''}
-            </Paragraph>
-          </div>
-        ))}
-      </Space>
-    </Card>
-  ) : undefined), [selectedToolCallId, visibleToolCalls]);
+  // 最新一轮候选消息 id：右栏据此区分「历史只读快照」与「最新一轮可编辑候选」。
+  const latestCandidateBlockId = candidateSnapshots.length > 0
+    ? candidateSnapshots[candidateSnapshots.length - 1].blockId
+    : null;
 
   const evidenceInspectorContent = (
     <>
@@ -4459,6 +4587,43 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           </div>
         ) : null}
 
+        {restoredDraftDateNotice ? (
+          <div
+            className="aiwb-notice aiwb-notice--info"
+            role="status"
+            data-testid="ai-restored-draft-date-notice"
+          >
+            <span className="aiwb-notice__text">
+              <span className="aiwb-notice__title">{restoredDraftDateNotice}</span>
+            </span>
+          </div>
+        ) : null}
+
+        {chatPersistWarning ? (
+          <div
+            className="aiwb-notice aiwb-notice--error"
+            role="alert"
+            data-testid="ai-chat-persist-warning"
+          >
+            <span className="aiwb-notice__text">
+              <span className="aiwb-notice__title">对话记录保存失败</span>
+              <span className="aiwb-notice__desc">
+                本轮内容已生成并展示，已执行动作的撤销凭据已优先保存；其余记录可重试写入。
+              </span>
+            </span>
+            <button
+              type="button"
+              className="aiwb-btn aiwb-btn--undo"
+              data-testid="ai-chat-persist-retry"
+              onClick={() => {
+                void retryChatPersist();
+              }}
+            >
+              重试保存
+            </button>
+          </div>
+        ) : null}
+
         {latestUndoableAction ? (
           <div className="aiwb-notice aiwb-notice--success">
             <span className="aiwb-notice__text">
@@ -4584,8 +4749,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             executions={chatController.executions}
             reflectionLetters={reflectionLetters}
             runtimeMode={chatRuntimeSettings.mode}
-            busy={chatController.chatBusy}
-            pendingPhases={chatPendingPhases}
             onConfirmAllCandidates={handleConfirmAllCandidates}
             onIgnoreAllCandidates={handleIgnoreAllCandidates}
             onInspect={chatController.openInspector}
@@ -4603,13 +4766,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             open={chatController.inspectorOpen}
             selection={chatController.inspectorSelection}
             candidateSnapshots={candidateSnapshots}
+            latestCandidateBlockId={latestCandidateBlockId}
             proposals={chatController.proposals}
             executions={chatController.executions}
             reflectionLetters={reflectionLetters}
             citations={inspectorCitations}
             candidatesContent={candidateInspectorContent}
             evidenceContent={evidenceInspectorContent}
-            toolsContent={toolsInspectorContent}
             historyContent={historyInspectorContent}
             onTabSelect={handleInspectorTabSelect}
             onCloseInspector={chatController.closeInspector}
@@ -4632,9 +4795,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             quickPhrases={CHAT_COMPOSER_QUICK_PHRASES}
             busy={chatController.chatBusy}
             focusSignal={composerFocusSignal}
-            placeholder={activeEntryContext
-              ? `请结合当前${sourceLabel ?? '页面'}上下文，帮我记录、回看或调整今天和明天的安排：`
-              : '继续追问，或输入指令（如：把周五的任务移到上午）...'}
+            placeholder="继续追问，或输入指令（如：把周五的任务移到上午）..."
             onChange={handleChatComposerChange}
             onSend={handleSendComposerMessage}
             onModelChange={handleChatModelChange}

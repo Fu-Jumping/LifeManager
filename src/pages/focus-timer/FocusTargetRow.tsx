@@ -1,5 +1,5 @@
 import React from 'react';
-import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../assets/figma-greenhouse/figmaAssetManifest';
+import { Check, Play } from 'lucide-react';
 import type { Habit } from '../../types';
 
 export interface FocusTargetRowProps {
@@ -15,9 +15,6 @@ export interface FocusTargetRowProps {
   onStartFocus: () => void;
   onOpenDetail?: () => void;
 }
-
-const focusAssets = figmaGreenhouseAssets.focus;
-const focusGroups = figmaGreenhouseAssetGroups.focus;
 
 export const FocusTargetRow: React.FC<FocusTargetRowProps> = ({
   title,
@@ -51,7 +48,7 @@ export const FocusTargetRow: React.FC<FocusTargetRowProps> = ({
             className="focus-target-row__action"
             onClick={onComplete}
           >
-            <img src={focusAssets[focusGroups.targetActions.complete]} alt="" />
+            <Check aria-hidden="true" />
           </button>
         )}
         {kind === 'habit' && habitType === 'boolean' && (
@@ -61,7 +58,7 @@ export const FocusTargetRow: React.FC<FocusTargetRowProps> = ({
             className="focus-target-row__action"
             onClick={onComplete}
           >
-            <img src={focusAssets[focusGroups.targetActions.complete]} alt="" />
+            <Check aria-hidden="true" />
           </button>
         )}
         {kind === 'habit' && habitType === 'count' && (
@@ -80,7 +77,7 @@ export const FocusTargetRow: React.FC<FocusTargetRowProps> = ({
           className="focus-target-row__action"
           onClick={onStartFocus}
         >
-          <img src={focusAssets[focusGroups.targetActions.startFocus]} alt="" />
+          <Play aria-hidden="true" />
         </button>
         {kind === 'task' && (
           <button

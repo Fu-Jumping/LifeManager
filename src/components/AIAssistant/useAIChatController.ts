@@ -4,21 +4,27 @@ import { useCallback, useEffect, useRef, useState } from 'react';import type {
   AIActionProposal,
   AIChatBlock,
   AIChatMessage,
+  AIChatPendingCandidateRef,
   AIChatSession,
+  AIAssistantParsePayload,
   AIModelRuntimeSettings,
 } from '../../types/ai';
 import type { AIChatStreamEvent } from '../../types/aiStream';
+import {
+  buildPendingCandidateRefs,
+  mergePendingCandidateRefs,
+} from '../../services/aiChat/pendingCandidateCarryOver';
 
-export type AIInspectorTab = 'candidates' | 'actions' | 'evidence' | 'tools' | 'history';
+export type AIInspectorTab = 'candidates' | 'actions' | 'evidence' | 'history';
 
 export interface AIInspectorSelection {
   tab: AIInspectorTab;
+  /** 候选快照定位键：承载消息 id（历史字段名沿用，避免破坏草稿 / 持久化合同）。 */
   blockId?: string;
   candidatePath?: string;
   proposalId?: string;
   executionId?: string;
   citationId?: string;
-  toolCallId?: string;
 }
 
 export interface AIClarificationAnswerInput {
@@ -41,9 +47,15 @@ export const aiAssistantRenderCounters = {
   composerBar: 0,
 };
 
-/** 流式轮次句柄：控制器生成 runId，页面把 runId/onDelta 传给编排器。 */
+/** 流式思考增量软上限：异常服务商无限吐思考时防撑爆渲染层；
+ * 终态以编排器 8000 字符截断收口（toThinkingBlock），此处只保实时展示不失控。 */
+const THINKING_STREAM_CAP = 20000;
+
+/** 流式轮次句柄：控制器生成 runId 与预指定的正式 assistant 消息 id，页面透传给编排器。 */
 export interface AIChatTurnStreamHandle {
   runId: string;
+  /** 正式 assistant 消息 id：流式占位消息与编排器正式结果共用，收口时原地替换不重挂载。 */
+  assistantMessageId: string;
   onDelta: (event: AIChatStreamEvent) => void;
 }
 
@@ -88,6 +100,11 @@ export interface UseAIChatControllerResult {
   messages: AIChatMessage[];
   proposals: AIActionProposal[];
   executions: AIActionExecution[];
+  /** 会话级候选池内存态（S2）：每轮 capture 候选入池，确认/清上下文/切会话增删。 */
+  pendingCandidates: AIChatPendingCandidateRef[];
+  removePendingCandidates: (
+    predicate: (ref: AIChatPendingCandidateRef) => boolean,
+  ) => void;
   runtimeSettings: AIModelRuntimeSettings;
   toolState: AIAssistantDefaultToolState;
   composerText: string;
@@ -101,7 +118,10 @@ export interface UseAIChatControllerResult {
   sendMessage: (overrideText?: string) => Promise<void>;
   clearMessages: () => Promise<void>;
   clearContext: () => Promise<void>;
+  /** 打开具体项：合并语义，保留当前定位字段。 */
   openInspector: (selection: AIInspectorSelection) => void;
+  /** 只切换页签：清空全部定位字段，避免旧提案 / 依据 / 候选轮次残留。 */
+  selectTab: (tab: AIInspectorTab) => void;
   closeInspector: () => void;
   confirmProposal: (proposalId: string) => Promise<void>;
   rejectProposal: (proposalId: string) => Promise<void>;
@@ -129,6 +149,12 @@ export const useAIChatController = (
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [inspectorSelection, setInspectorSelection] =
     useState<AIInspectorSelection | null>(null);
+  // 会话级候选池内存态（S2）：source of truth 在 controller；会话实体上的
+  // lastPendingCandidates 只是恢复快照。切换会话/新会话重置为该会话快照，
+  // 清空上下文整池清空（与上下文水位同语义：被排除候选不再沿用）。
+  const [pendingCandidates, setPendingCandidates] = useState<AIChatPendingCandidateRef[]>(
+    options.initialSession?.lastPendingCandidates ?? [],
+  );
 
   // 挂载态（流式#5）：flush 定时器回调与轮次收口在卸载后不再触发 setState。
   const mountedRef = useRef(true);
@@ -149,6 +175,8 @@ export const useAIChatController = (
   const hydrate = useCallback((input: AIChatHydrationInput) => {
     if ('session' in input) {
       setActiveSession(input.session ?? null);
+      // S2：会话切换/恢复时候选池重置为目标会话快照（旧数据缺省空池）。
+      setPendingCandidates(input.session?.lastPendingCandidates ?? []);
     }
     if (input.messages) {
       setMessages(input.messages);
@@ -171,10 +199,15 @@ export const useAIChatController = (
   }, []);
 
   const openInspector = useCallback((selection: AIInspectorSelection) => {
-    // 侧边栏#6：页签切换改合并语义——新 selection 未显式给出的定位字段
-    // （citationId/toolCallId/blockId/proposalId 等）从当前 selection 保留，
-    // 显式传 undefined 可清除；来回切换页签不再丢失已有定位。
+    // 打开具体项时才用合并语义：新 selection 未显式给出的定位字段
+    // （citationId/blockId/proposalId 等）从当前 selection 保留。
     setInspectorSelection((current) => ({ ...current, ...selection }));
+    setInspectorOpen(true);
+  }, []);
+
+  /** 页签切换与「打开具体项」解耦：只写 tab，清空定位字段。 */
+  const selectTab = useCallback((tab: AIInspectorTab) => {
+    setInspectorSelection({ tab });
     setInspectorOpen(true);
   }, []);
 
@@ -210,13 +243,15 @@ export const useAIChatController = (
 
     // 流式路径（真流式，非打字机模拟）：占位 assistant 消息即时进流（status:'streaming'
     // 激活既有第三态渲染分支），onDelta 以 ~100ms 批量节流增量拼接该消息 blocks；
-    // 完成后用编排器正式结果替换占位消息，失败回滚占位 + 乐观用户消息。
+    // 完成后用编排器正式结果原地替换占位消息，失败回滚占位 + 乐观用户消息。
+    // 占位消息与正式 assistant 消息共用同一 id（assistantMessageId 预指定）：
+    // 收口时 React 按 key 调和保留组件实例，「工作过程」时间线的展开/收起状态不丢。
     const streamingEnabled = optionsRef.current.streamingEnabled === true;
-    const streamingMessageId = `ai-chat-streaming:${turnId}`;
+    const assistantMessageId = `ai-chat:${turnId}`;
     const pendingStreamRef = {
       text: '',
       thinking: '',
-      hasContent: false,
+      statusText: '',
       dirty: false,
     };
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -236,11 +271,12 @@ export const useAIChatController = (
         { kind: 'text' as const, text: nextText },
       ];
       setMessages((current) => current.map((message) => (
-        message.id === streamingMessageId
+        message.id === assistantMessageId
           ? {
             ...message,
             text: nextText,
             blocks: nextBlocks,
+            streamStatus: pendingStreamRef.statusText || undefined,
           }
           : message
       )));
@@ -250,12 +286,22 @@ export const useAIChatController = (
     const handleStreamEvent = (event: AIChatStreamEvent) => {
       if (event.kind === 'text-delta') {
         pendingStreamRef.text += event.payload;
-        pendingStreamRef.hasContent = true;
       } else if (event.kind === 'reasoning-delta') {
-        pendingStreamRef.thinking += event.payload;
-        pendingStreamRef.hasContent = true;
+        // 思考累积软上限：达到上限后停止追加（slice 收口），防异常服务商撑爆渲染层。
+        pendingStreamRef.thinking = (pendingStreamRef.thinking + event.payload)
+          .slice(0, THINKING_STREAM_CAP);
+      } else if (event.kind === 'status') {
+        // 过程状态文案：随节流 flush 写入占位消息 streamStatus（空正文气泡旁弱化展示）。
+        pendingStreamRef.statusText = event.payload;
+      } else if (event.kind === 'reset') {
+        // 主进程重试前清空渲染端累积（保留 statusText），立即 flush 让气泡回到空态。
+        pendingStreamRef.text = '';
+        pendingStreamRef.thinking = '';
+        pendingStreamRef.dirty = true;
+        flushStreamingMessage();
+        return;
       } else {
-        // status/done/error 事件不拼正文；done/error 的收口由 invoke 结果决定。
+        // done/error 事件不拼正文；收口由 invoke 结果决定（返回值或抛错）。
         return;
       }
       pendingStreamRef.dirty = true;
@@ -274,6 +320,7 @@ export const useAIChatController = (
     const streamHandle: AIChatTurnStreamHandle | undefined = streamingEnabled
       ? {
         runId: `ai-run:${turnId}`,
+        assistantMessageId,
         onDelta: handleStreamEvent,
       }
       : undefined;
@@ -284,7 +331,7 @@ export const useAIChatController = (
         flushTimer = null;
       }
       setMessages((current) => current.filter((message) => (
-        message.id !== optimisticId && message.id !== streamingMessageId
+        message.id !== optimisticId && message.id !== assistantMessageId
       )));
     };
 
@@ -292,12 +339,13 @@ export const useAIChatController = (
       setMessages((current) => [
         ...current,
         {
-          id: streamingMessageId,
+          id: assistantMessageId,
           sessionId: activeSession?.id ?? 'session-pending',
           role: 'assistant',
           createdAt: new Date().toISOString(),
           text: '',
           status: 'streaming',
+          streamStatus: undefined,
           blocks: [{ kind: 'text', text: '' }],
         },
       ]);
@@ -306,21 +354,48 @@ export const useAIChatController = (
 
     try {
       const result = await optionsRef.current.onSendMessage?.(text, streamHandle);
-      removeTransientMessages();
+      // 收口前清掉未决 flush 定时器：占位消息即将原地替换为正式消息（同一 id），
+      // 迟到的 flush 只会空映射，不参与渲染。
+      if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
       if (result) {
-        setMessages((current) => [
-          ...current,
-          result.userMessage,
-          result.assistantMessage,
-        ]);
+        // 单次 setMessages 完成收口：同一回调里过滤乐观用户消息与流式占位消息，
+        // 再 push 编排器正式结果。占位与正式 assistant 消息共用同一 id，React 在
+        // 同一轮渲染里按 key 调和 → 组件实例保留、只更新 props，不重挂载，
+        // 「工作过程」时间线的展开/收起状态因此跨收口保留（本修复的机制本质）。
+        setMessages((current) => {
+          const settled = current.filter((message) => (
+            message.id !== optimisticId && message.id !== assistantMessageId
+          ));
+          return [...settled, result.userMessage, result.assistantMessage];
+        });
         if (result.proposals) {
           setProposals((current) => [...current, ...result.proposals!]);
         }
         if (result.executions) {
           setExecutions((current) => [...current, ...result.executions!]);
         }
+        // S2：本轮 capture 产出的候选入池（同类型同摘要去重、保留最近 10 条）；
+        // 无候选的轮次不动池。
+        const candidatePayloads = result.assistantMessage.blocks.flatMap(
+          (block) => (block.kind === 'candidate-set' ? [block.payload as AIAssistantParsePayload] : []),
+        );
+        const incomingRefs = candidatePayloads.flatMap(
+          (payload) => buildPendingCandidateRefs(payload, new Date().toISOString()),
+        );
+        if (incomingRefs.length > 0) {
+          setPendingCandidates((current) => mergePendingCandidateRefs(current, incomingRefs));
+        }
+      } else {
+        // 无正式结果的轮次（页面自行管理上屏）：只清理临时消息。
+        removeTransientMessages();
       }
     } catch (error) {
+      // 抛错回滚乐观消息与占位消息（页面对抛错路径只做回滚与输入还原，不追加
+      // 失败消息；配置未就绪等「结果式失败」走上方 result 分支，失败消息复用
+      // 同一 assistantMessageId 原地替换占位）。
       removeTransientMessages();
       if (typeof overrideText !== 'string') {
         setComposerText(text);
@@ -344,7 +419,16 @@ export const useAIChatController = (
       ...message,
       contextExcluded: true,
     })));
+    // S2：清空上下文同时清空候选池——被排除候选不再进入模型上下文与沿用。
+    setPendingCandidates([]);
   }, []);
+
+  const removePendingCandidates = useCallback(
+    (predicate: (ref: AIChatPendingCandidateRef) => boolean) => {
+      setPendingCandidates((current) => current.filter((ref) => !predicate(ref)));
+    },
+    [],
+  );
 
   const confirmProposal = useCallback(async (proposalId: string) => {
     await optionsRef.current.onConfirmProposal?.(proposalId);
@@ -367,6 +451,8 @@ export const useAIChatController = (
     messages,
     proposals,
     executions,
+    pendingCandidates,
+    removePendingCandidates,
     runtimeSettings: options.runtimeSettings,
     toolState: options.toolState,
     composerText,
@@ -380,6 +466,7 @@ export const useAIChatController = (
     clearMessages,
     clearContext,
     openInspector,
+    selectTab,
     closeInspector,
     confirmProposal,
     rejectProposal,

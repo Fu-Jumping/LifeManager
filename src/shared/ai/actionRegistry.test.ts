@@ -42,6 +42,16 @@ const EXECUTOR_ARGUMENT_SURFACE: Record<string, ReadonlySet<string>> = {
     'scene',
     'dateMode',
     'recurringRule',
+    // 2026-11-10 G3 立项①：候选确认的周期原短语（executor task.create 消费透传）。
+    'recurringPhrase',
+    // H5 审计化：候选卡确认的合成提案透传字段（executor task.create 消费）。
+    'isDailyPlan',
+    'color',
+    'status',
+    // 2026-11-11 R2：有限区间任务（executor task.create 消费 → 候选 dateRange）。
+    'startDate',
+    'endDate',
+    'dateRangePhrase',
   ]),
   'task.softDelete': new Set(['taskId']),
   'sleep.upsert': new Set([
@@ -119,7 +129,8 @@ describe('AI_ACTION_REGISTRY', () => {
       expect(definition.toolName).toBe(toolName);
       expect(definition.label.length).toBeGreaterThan(0);
       expect(VALID_RISK_LEVELS).toContain(definition.riskDefault);
-      expect(typeof definition.requiresUndoForAuto).toBe('boolean');
+      expect(definition.undo).toEqual({ available: expect.any(Boolean) });
+      expect(['none', 'array-replace']).toContain(definition.overwriteShape);
       expect(definition.argumentSchema).toEqual(
         expect.objectContaining({
           type: 'object',
@@ -171,7 +182,7 @@ describe('AI_ACTION_REGISTRY', () => {
     );
     expect(createProperties.dateMode).toMatchObject({
       type: 'string',
-      enum: ['single', 'recurring'],
+      enum: ['single', 'recurring', 'range'],
     });
     expect(createProperties.recurringRule).toMatchObject({ type: 'object' });
 
@@ -186,6 +197,65 @@ describe('AI_ACTION_REGISTRY', () => {
       enum: ['single', 'recurring'],
     });
     expect(updateChanges.recurringRule).toMatchObject({ type: 'object' });
+  });
+
+  // 2026-11-11 R2：有限区间任务（dateMode:'range'）在 task.create 层就要求
+  // 「起止成对 + ISO 日期 + 不倒置」，否则落库会退化成单日任务。
+  it('validates finite date ranges on task.create before they reach the command layer', () => {
+    const validator = AI_ACTION_REGISTRY['task.create'].validateArguments;
+    expect(validator).toBeDefined();
+    if (!validator) {
+      return;
+    }
+
+    const context = { targetRefs: [] };
+    expect(validator({
+      title: '去杭州出差',
+      dateMode: 'range',
+      startDate: '2026-11-12',
+      endDate: '2026-11-15',
+    }, context)).toBe(true);
+
+    // 缺端点：range 语义不完整，必须拒绝。
+    expect(validator({ title: '去杭州出差', dateMode: 'range' }, context)).toBe(false);
+    expect(validator({
+      title: '去杭州出差',
+      dateMode: 'range',
+      startDate: '2026-11-12',
+    }, context)).toBe(false);
+
+    // 非 ISO 起止（模型自算的中文日期）必须拒绝。
+    expect(validator({
+      title: '去杭州出差',
+      dateMode: 'range',
+      startDate: '11月12日',
+      endDate: '11月15日',
+    }, context)).toBe(false);
+
+    // 端点倒置必须拒绝。
+    expect(validator({
+      title: '去杭州出差',
+      dateMode: 'range',
+      startDate: '2026-11-15',
+      endDate: '2026-11-12',
+    }, context)).toBe(false);
+
+    // 周期与区间互斥：周期模式不得混入区间字段。
+    expect(validator({
+      title: '跑步',
+      dateMode: 'recurring',
+      recurringRule: { frequency: 'daily', interval: 1 },
+      startDate: '2026-11-12',
+      endDate: '2026-11-15',
+    }, context)).toBe(false);
+
+    // 单日任务与周期任务的既有路径不受影响。
+    expect(validator({ title: '写周报' }, context)).toBe(true);
+    expect(validator({
+      title: '跑步',
+      dateMode: 'recurring',
+      recurringRule: { frequency: 'daily', interval: 1 },
+    }, context)).toBe(true);
   });
 
   it('exposes the extended sleep and diet write surfaces', () => {
@@ -212,7 +282,7 @@ describe('AI_ACTION_REGISTRY', () => {
     const definition = AI_ACTION_REGISTRY['countdown.softDelete'];
     expect(definition).toMatchObject({
       riskDefault: 'high',
-      requiresUndoForAuto: true,
+      undo: { available: true }, overwriteShape: 'none',
     });
     expect(Object.keys(getSchemaProperties(definition.argumentSchema))).toEqual(['countdownId']);
   });
@@ -221,7 +291,7 @@ describe('AI_ACTION_REGISTRY', () => {
     const definition = AI_ACTION_REGISTRY['course.setException'];
     expect(definition).toMatchObject({
       riskDefault: 'medium',
-      requiresUndoForAuto: true,
+      undo: { available: true }, overwriteShape: 'none',
     });
     const properties = getSchemaProperties(definition.argumentSchema);
     expect((properties.action as { enum?: string[] }).enum).toEqual(['cancel', 'modify', 'note']);

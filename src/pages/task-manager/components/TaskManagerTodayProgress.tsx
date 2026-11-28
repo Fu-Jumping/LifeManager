@@ -2,15 +2,12 @@ import React, { useMemo } from 'react';
 import dayjs from 'dayjs';
 import type { Task } from '../../../types';
 import { getProjectStatus, isProjectTask } from '../../../services/projectRules';
-import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../../assets/figma-greenhouse/figmaAssetManifest';
+import { homeV1Assets } from '../../../assets/home-v1/homeV1AssetManifest';
 
 type TaskManagerTodayProgressProps = {
   tasks: Task[];
   logicalDate: string;
 };
-
-const taskManagerAssets = figmaGreenhouseAssets.taskManager;
-const taskManagerGroups = figmaGreenhouseAssetGroups.taskManager;
 
 const isTaskOnDate = (task: Task, logicalDate: string) => {
   if (task.deletedAt) return false;
@@ -55,8 +52,10 @@ const TaskManagerTodayProgress: React.FC<TaskManagerTodayProgressProps> = ({
     <aside
       className="task-manager-today-progress"
       data-testid="task-manager-today-progress"
+      data-material="paper"
       aria-label={`今日任务进度 ${completed}/${total}`}
     >
+      <img src={homeV1Assets.metricTasks} alt="" aria-hidden="true" draggable={false} />
       <div className="task-manager-today-progress__copy">
         <span>今日任务进度</span>
         <div className="task-manager-today-progress__bar" aria-hidden="true">
@@ -67,13 +66,6 @@ const TaskManagerTodayProgress: React.FC<TaskManagerTodayProgressProps> = ({
         <strong>{completed}</strong>
         <span>/{total}</span>
       </div>
-      <img
-        src={taskManagerAssets[taskManagerGroups.toolbar.progressPlant]}
-        data-asset-name={taskManagerGroups.toolbar.progressPlant}
-        alt=""
-        aria-hidden="true"
-        draggable={false}
-      />
     </aside>
   );
 };

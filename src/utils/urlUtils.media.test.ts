@@ -30,8 +30,8 @@ describe('local media url helpers', () => {
   });
 
   it('keeps bundled app asset urls out of the local media bridge', () => {
-    expect(resolveLocalMediaDisplayUrl('/src/assets/figma-greenhouse/focus/focustimerbackground.png')).toBe(
-      '/src/assets/figma-greenhouse/focus/focustimerbackground.png',
+    expect(resolveLocalMediaDisplayUrl('/src/assets/focus/focustimerbackground.png')).toBe(
+      '/src/assets/focus/focustimerbackground.png',
     );
     expect(toLifeManagerThumbnailUrl('/assets/focustimerbackground-BGcMHM_E.png', 128)).toBe(
       '/assets/focustimerbackground-BGcMHM_E.png',

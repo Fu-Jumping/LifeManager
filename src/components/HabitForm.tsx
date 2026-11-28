@@ -1,8 +1,9 @@
 import React, { useEffect } from 'react';
 import { Button, Form, Input, InputNumber, Select } from 'antd';
 import type { Habit } from '../types';
-import GreenhouseSegmentedControl from './GreenhouseSegmentedControl';
-import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
+import PaperSegmentedControl from './PaperSegmentedControl';
+
+import { PaperModal, paperFloatingPanelClassNames } from './paper';
 
 interface HabitFormProps {
     visible: boolean;
@@ -15,7 +16,7 @@ const { Option } = Select;
 
 const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initialValues }) => {
     const [form] = Form.useForm();
-    const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+    const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
 
     useEffect(() => {
         if (visible) {
@@ -77,7 +78,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
     ];
 
     return (
-        <GreenhouseModal
+        <PaperModal
             title={initialValues ? "编辑习惯" : "新建习惯"}
             open={visible}
             onClose={onCancel}
@@ -214,7 +215,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                 </div>
 
                 <Form.Item name="timeOfDay" label="建议时段">
-                    <GreenhouseSegmentedControl
+                    <PaperSegmentedControl
                         options={[
                             { value: 'any', label: '任意' },
                             { value: 'morning', label: '上午' },
@@ -227,7 +228,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                     />
                 </Form.Item>
             </Form>
-        </GreenhouseModal>
+        </PaperModal>
     );
 };
 

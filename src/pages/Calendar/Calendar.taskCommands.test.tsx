@@ -21,6 +21,7 @@ vi.mock('./components/WeekView', () => ({
       <button data-testid="calendar-check-task" onClick={() => props.onTaskCheck('task-1', true)} />
       <button data-testid="calendar-resize-task" onClick={() => props.onTaskResize('task-1', '09:00', '10:00')} />
       <button data-testid="calendar-drop-task" onClick={() => props.onTaskDrop('task-1', '2026-03-16', '08:00')} />
+      <button data-testid="calendar-drop-task-all-day" onClick={() => props.onTaskDrop('task-1', '2026-03-16')} />
       <button data-testid="calendar-move-task" onClick={() => props.onTaskMove('task-1', '2026-03-17', '10:00', '11:00')} />
       <button
         data-testid="calendar-resize-occurrence"
@@ -211,6 +212,29 @@ describe('CalendarPage task command wiring', () => {
         dateMode: 'single',
       }),
     );
+  });
+
+  it('clears timed fields when a task is dropped onto an all-day date', async () => {
+    render(
+      <AntdApp>
+        <CalendarPage />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTestId('calendar-drop-task-all-day'));
+
+    await waitFor(() => {
+      expect(saveTaskMock).toHaveBeenCalledTimes(1);
+    });
+
+    expect(saveTaskMock).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'task-1',
+      startDate: '2026-03-16',
+      planDate: '2026-03-16',
+      startTime: undefined,
+      endTime: undefined,
+      dateMode: 'single',
+    }));
   });
 
   it('routes recurring occurrence resize and move through saveTask using occurrence ids', async () => {

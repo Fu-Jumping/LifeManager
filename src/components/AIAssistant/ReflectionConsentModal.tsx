@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button, Typography } from 'antd';
-import { GreenhouseModal } from '../greenhouse-modal';
+import { PaperModal } from '../paper';
 import { COVERAGE_ROWS } from '../reflection-letter/coverageRows';
 import type { WeeklyReflectionPack } from '../../types/ai';
 
@@ -34,7 +34,7 @@ export const ReflectionConsentModal: React.FC<ReflectionConsentModalProps> = ({
   }, [open]);
 
   return (
-    <GreenhouseModal
+    <PaperModal
       title="发起本周复盘前确认"
       open={open}
       onClose={onCancel}
@@ -88,6 +88,6 @@ export const ReflectionConsentModal: React.FC<ReflectionConsentModalProps> = ({
           </Button>
         </div>
       </div>
-    </GreenhouseModal>
+    </PaperModal>
   );
 };

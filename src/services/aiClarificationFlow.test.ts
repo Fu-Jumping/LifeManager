@@ -58,24 +58,8 @@ describe('aiClarificationFlow', () => {
     });
   });
 
-  it('creates field-missing clarification for sleep candidates without a date', () => {
-    const payload = createEmptyAIAssistantParsePayload();
-    payload.sleepCandidate = {
-      bedtime: '01:00',
-      wakeTime: '08:00',
-    };
-
-    const [state] = buildAIClarificationStates({ payload });
-
-    expect(state).toMatchObject({
-      kind: 'field-missing',
-      relatedCandidatePaths: ['sleepCandidate.date'],
-      question: {
-        selectionMode: 'single',
-      },
-      allowFreeform: true,
-    });
-  });
+  // 2026-11-12（D11f）：payload 分支（sleep-date-missing / intent-confirm）已删除——
+  // 生产唯一调用点只传 proposals，capture 澄清由 buildParseClarificationStates 承担。
 
   it('creates risk-confirm clarification for risky bulk or blocked actions', () => {
     const [state] = buildAIClarificationStates({
@@ -98,33 +82,6 @@ describe('aiClarificationFlow', () => {
         options: [
           expect.objectContaining({ id: 'reject' }),
           expect.objectContaining({ id: 'explain' }),
-        ],
-      },
-    });
-  });
-
-  it('creates intent-confirm clarification when capture and task creation conflict', () => {
-    const payload = createEmptyAIAssistantParsePayload();
-    payload.tasks = [
-      {
-        title: '复习英语',
-        isDailyPlan: true,
-      },
-    ];
-    payload.dailySummaryDraft = {
-      appendText: '复习英语',
-    };
-
-    const [state] = buildAIClarificationStates({ payload });
-
-    expect(state).toMatchObject({
-      kind: 'intent-confirm',
-      relatedCandidatePaths: ['tasks', 'dailySummaryDraft'],
-      question: {
-        selectionMode: 'single',
-        options: [
-          expect.objectContaining({ id: 'create-task' }),
-          expect.objectContaining({ id: 'append-record' }),
         ],
       },
     });

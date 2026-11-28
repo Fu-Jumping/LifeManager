@@ -125,12 +125,12 @@ describe('Statistics Figma scene sections', () => {
     );
 
     expect(screen.getByTestId('statistics-loading-shell')).toHaveAttribute('aria-busy', 'true');
-    expect(screen.getByTestId('statistics-loading-shell')).toHaveAttribute('data-background-source', 'app-shared-greenhouse');
-    expect(screen.getByTestId('statistics-loading-shell')).toHaveAttribute('data-background-asset', 'daily-summary-garden/garden-ground.png');
+    expect(screen.getByTestId('statistics-loading-shell')).toHaveAttribute('data-surface', 'paper');
+    expect(screen.getByTestId('statistics-loading-shell')).not.toHaveAttribute('data-background-source');
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
   });
 
-  it('renders the Figma greenhouse shell without importing the old section components', async () => {
+  it('renders the paper workbench shell without importing the old section components', async () => {
     vi.doMock('./components/Focus/FocusStatistics', () => {
       throw new Error('旧 FocusStatistics 不应参与新统计场景首屏');
     });
@@ -153,9 +153,9 @@ describe('Statistics Figma scene sections', () => {
     );
 
     const scene = await screen.findByTestId('statistics-figma-scene');
-    expect(scene).toHaveAttribute('data-background-source', 'app-shared-greenhouse');
-    expect(scene).toHaveAttribute('data-background-asset', 'daily-summary-garden/garden-ground.png');
-    expect(scene.getAttribute('style') || '').not.toContain('mq4ojjn5-s4j7p12');
+    expect(scene).toHaveAttribute('data-surface', 'paper');
+    expect(scene).not.toHaveAttribute('data-background-source');
+    expect(scene).toHaveClass('paper-page--workbench');
     expect(document.querySelector('.statistics-figma-scene__lower-bg')).not.toBeInTheDocument();
     expect(screen.getByTestId('statistics-horizontal-stage')).toBeInTheDocument();
     expect(screen.getByTestId('statistics-topbar')).toBeInTheDocument();
@@ -164,7 +164,7 @@ describe('Statistics Figma scene sections', () => {
     expect(document.body.innerHTML).not.toContain('.figma');
   });
 
-  it('switches categories through the Figma category pills and keeps page dots category-local', async () => {
+  it('switches categories through the paper category buttons and keeps page dots category-local', async () => {
     const { default: Statistics } = await import('./index');
 
     render(

@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { Badge, Button, Dropdown } from 'antd';
-import { figmaGreenhouseAssetGroups, figmaGreenhouseAssets } from '../../../assets/figma-greenhouse/figmaAssetManifest';
+import { Badge, Button } from 'antd';
+import { DeleteOutlined, DownOutlined, FilterOutlined, PlusOutlined, RightOutlined } from '@ant-design/icons';
+import { PaperPopover } from '../../../components/paper';
 import type { TaskManagerViewKey } from '../taskManagerViewMeta';
 import TaskManagerViewSwitch from './TaskManagerViewSwitch';
 import TaskManagerFilterPanel from './TaskManagerFilterPanel';
 import type { ProjectKind, ProjectStatus, TaskQuadrant, TaskScene, TaskStatus } from '../../../types';
 import type { TaskManagerObjectFilter } from '../../taskManagerFilters';
-import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 
 type TaskManagerToolbarProps = {
   activeView: TaskManagerViewKey;
@@ -33,9 +33,6 @@ type TaskManagerToolbarProps = {
   onAddTask: () => void;
   todayProgress: React.ReactNode;
 };
-
-const taskManagerAssets = figmaGreenhouseAssets.taskManager;
-const taskManagerGroups = figmaGreenhouseAssetGroups.taskManager;
 
 const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
   activeView,
@@ -65,7 +62,7 @@ const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
   const [filterOpen, setFilterOpen] = useState(false);
 
   return (
-    <div className="task-manager-toolbar" data-testid="task-manager-toolbar">
+    <div className="task-manager-toolbar" data-testid="task-manager-toolbar" data-material="paper">
       <div className="task-manager-toolbar__views">
         <TaskManagerViewSwitch activeView={activeView} onChange={onViewChange} />
       </div>
@@ -73,35 +70,33 @@ const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
         {todayProgress}
       </div>
       <div className="task-manager-toolbar__actions">
-        <Dropdown
+        <PaperPopover
           open={filterOpen}
           onOpenChange={setFilterOpen}
-          classNames={{ root: greenhouseModalFloatingPanelClassNames.dropdown }}
-          popupRender={() => (
-            <TaskManagerFilterPanel
-              activeView={activeView}
-              enabledFilterCount={enabledFilterCount}
-              hasProjectTasks={hasProjectTasks}
-              showCompleted={showCompleted}
-              onShowCompletedChange={onShowCompletedChange}
-              kanbanGroupBy={kanbanGroupBy}
-              onKanbanGroupByChange={onKanbanGroupByChange}
-              sceneFilter={sceneFilter}
-              onSceneFilterChange={onSceneFilterChange}
-              quadrantFilter={quadrantFilter}
-              onQuadrantFilterChange={onQuadrantFilterChange}
-              regularStatusFilter={regularStatusFilter}
-              onRegularStatusFilterChange={onRegularStatusFilterChange}
-              objectTypeFilter={objectTypeFilter}
-              onObjectTypeFilterChange={onObjectTypeFilterChange}
-              projectKindFilter={projectKindFilter}
-              onProjectKindFilterChange={onProjectKindFilterChange}
-              projectStatusFilter={projectStatusFilter}
-              onProjectStatusFilterChange={onProjectStatusFilterChange}
-            />
-          )}
-          trigger={['click']}
+          content={<TaskManagerFilterPanel
+            activeView={activeView}
+            enabledFilterCount={enabledFilterCount}
+            hasProjectTasks={hasProjectTasks}
+            showCompleted={showCompleted}
+            onShowCompletedChange={onShowCompletedChange}
+            kanbanGroupBy={kanbanGroupBy}
+            onKanbanGroupByChange={onKanbanGroupByChange}
+            sceneFilter={sceneFilter}
+            onSceneFilterChange={onSceneFilterChange}
+            quadrantFilter={quadrantFilter}
+            onQuadrantFilterChange={onQuadrantFilterChange}
+            regularStatusFilter={regularStatusFilter}
+            onRegularStatusFilterChange={onRegularStatusFilterChange}
+            objectTypeFilter={objectTypeFilter}
+            onObjectTypeFilterChange={onObjectTypeFilterChange}
+            projectKindFilter={projectKindFilter}
+            onProjectKindFilterChange={onProjectKindFilterChange}
+            projectStatusFilter={projectStatusFilter}
+            onProjectStatusFilterChange={onProjectStatusFilterChange}
+          />}
+          trigger="click"
           placement="bottomRight"
+          overlayClassName="task-manager-paper-popover"
         >
           <Button
             className={`task-manager-toolbar__icon-button task-manager-toolbar__filter-button${filterOpen ? ' task-manager-toolbar__filter-button--open' : ''}`}
@@ -109,21 +104,12 @@ const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
             aria-expanded={filterOpen}
             title="筛选"
           >
+            <FilterOutlined />
             <span className="task-manager-toolbar__filter-label">
               {enabledFilterCount > 0 ? '筛选' : '全部'}
             </span>
-            <span className="task-manager-toolbar__filter-divider" aria-hidden="true" />
-            <span
-              className="task-manager-toolbar__filter-arrow"
-              data-direction={filterOpen ? 'down' : 'right'}
-              aria-hidden="true"
-            >
-              <img
-                src={taskManagerAssets[taskManagerGroups.toolbar.filterIcon]}
-                data-asset-name={taskManagerGroups.toolbar.filterIcon}
-                alt=""
-                draggable={false}
-              />
+            <span className="task-manager-toolbar__filter-arrow" data-direction={filterOpen ? 'down' : 'right'} aria-hidden="true">
+              {filterOpen ? <DownOutlined /> : <RightOutlined />}
             </span>
             <Badge
               count={enabledFilterCount}
@@ -131,33 +117,21 @@ const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
               className={enabledFilterCount > 0 ? 'task-manager-filter-badge--active' : 'task-manager-filter-badge--idle'}
             />
           </Button>
-        </Dropdown>
+        </PaperPopover>
         <Button
           className="task-manager-toolbar__icon-button"
           aria-label="回收站"
           title="回收站"
           onClick={onOpenRecycleBin}
         >
-          <img
-            src={taskManagerAssets[taskManagerGroups.taskActions.delete]}
-            data-asset-name={taskManagerGroups.taskActions.delete}
-            alt=""
-            aria-hidden="true"
-            draggable={false}
-          />
+          <DeleteOutlined />
         </Button>
         <Button
           type="primary"
           onClick={onAddTask}
           className="task-manager-toolbar__create"
         >
-          <img
-            src={taskManagerAssets[taskManagerGroups.toolbar.newTaskIcon]}
-            data-asset-name={taskManagerGroups.toolbar.newTaskIcon}
-            alt=""
-            aria-hidden="true"
-            draggable={false}
-          />
+          <PlusOutlined aria-hidden="true" />
           新建任务
         </Button>
       </div>

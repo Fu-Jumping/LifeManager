@@ -8,6 +8,7 @@ import {
   InputNumber,
   Popconfirm,
   Progress,
+  Segmented,
   Space,
   Tag,
   Typography,
@@ -27,12 +28,8 @@ import {
 } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import MarkdownEditor from './MarkdownEditor';
-import GreenhouseSegmentedControl from './GreenhouseSegmentedControl';
-import {
-  GreenhouseModal,
-  greenhouseModalFloatingPanelClassNames,
-  type GreenhouseModalAction,
-} from './greenhouse-modal';
+import { PaperModal } from './paper/Paper';
+import type { PaperModalAction } from './paper';
 
 const { Text, Title } = Typography;
 const TEXT = {
@@ -280,7 +277,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
 
   if (!currentTask || !config) return null;
 
-  const headerActions: GreenhouseModalAction[] = readonly
+  const headerActions: PaperModalAction[] = readonly
     ? []
     : [
         {
@@ -301,7 +298,6 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                   setIsStatusMenuOpen(nextOpen);
                 }
               }}
-              classNames={{ root: greenhouseModalFloatingPanelClassNames.dropdown }}
             >
               {button}
             </Dropdown>
@@ -328,7 +324,6 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
               okText={TEXT.deleteProject}
               cancelText={TEXT.cancel}
               okButtonProps={{ danger: true, loading: isActing }}
-              classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
             >
               {button}
             </Popconfirm>
@@ -337,7 +332,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
       ];
 
   return (
-    <GreenhouseModal
+    <PaperModal
       open={open}
       title={currentTask.title}
       subtitle={readonly ? '只读查看' : undefined}
@@ -442,7 +437,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
             )}
           </div>
 
-          <GreenhouseModal
+          <PaperModal
             title={TEXT.supplement}
             open={isSupplementOpen}
             onClose={() => setIsSupplementOpen(false)}
@@ -471,16 +466,16 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
             destroyOnHidden
           >
             <div className="progress-task-supplement-greenhouse">
-              <GreenhouseSegmentedControl
+              <Segmented
                 options={[
                   { value: 'absolute', label: TEXT.editAbsolute },
                   { value: 'delta', label: TEXT.editDelta },
                 ]}
                 value={supplementMode}
-                onChange={setSupplementMode}
-                ariaLabel="补录方式"
+                onChange={(value) => setSupplementMode(value as 'absolute' | 'delta')}
+                aria-label="补录方式"
                 className="progress-task-supplement-greenhouse__modes"
-                testId="progress-task-supplement-mode-switch"
+                data-testid="progress-task-supplement-mode-switch"
               />
               <div className="progress-task-supplement-greenhouse__row">
                 <div className="progress-task-supplement-greenhouse__label">
@@ -490,7 +485,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                 <div className="progress-task-supplement-greenhouse__unit">{unit}</div>
               </div>
             </div>
-          </GreenhouseModal>
+          </PaperModal>
 
           <Divider style={{ margin: '16px 0' }} />
 
@@ -502,7 +497,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
           </div>
         </div>
       </div>
-    </GreenhouseModal>
+    </PaperModal>
   );
 };
 

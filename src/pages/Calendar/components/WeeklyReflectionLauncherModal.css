@@ -1,4 +1,4 @@
-/* 周复盘中心弹层（GreenhouseModal 内）——沿用全局变量与信笺既有类，不引入通用卡片拼装。 */
+/* 周复盘中心纸面弹层，复用信笺内容类与全局颜色变量。 */
 
 .calendar-reflection-launcher {
     display: flex;

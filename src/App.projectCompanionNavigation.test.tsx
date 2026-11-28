@@ -72,6 +72,8 @@ describe('App project companion navigation', () => {
     fireEvent.click(screen.getByTestId('sidebar-nav-12'));
 
     expect(await screen.findByTestId('project-companion-page', {}, { timeout: 5000 })).toBeInTheDocument();
-    expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--shared-greenhouse');
+    expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--scenic');
+    expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
+    expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
   });
 });

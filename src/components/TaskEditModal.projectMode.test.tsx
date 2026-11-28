@@ -83,17 +83,25 @@ describe('TaskEditModal project mode', () => {
     expect(screen.getByRole('button', { name: 'task-edit-submit' })).toBeInTheDocument();
   });
 
-  it('使用温室弹窗两列布局，并固定底部操作区', () => {
+  it('使用纸面兼容弹窗两列布局，并固定底部操作区', () => {
     render(<TaskEditModal visible onCancel={vi.fn()} onSuccess={vi.fn()} />);
 
-    expect(document.querySelector('.greenhouse-modal--form')).toBeInTheDocument();
-    expect(document.querySelector('.greenhouse-modal--fixed-footer')).toBeInTheDocument();
+    expect(screen.getByTestId('task-edit-greenhouse-modal').closest('.ant-modal')).toHaveClass('paper-modal');
+    expect(document.querySelector('.paper-modal--fixed-footer')).toBeInTheDocument();
     expect(document.querySelector('.task-edit-greenhouse-form__grid')).toBeInTheDocument();
     expect(document.querySelector('.task-edit-greenhouse-form__main')).toHaveAttribute('aria-label', '任务内容');
     expect(document.querySelector('.task-edit-greenhouse-form__side')).toHaveAttribute('aria-label', '任务属性');
-    expect(document.querySelector('.greenhouse-modal__footer')).toContainElement(
+    expect(document.querySelector('.paper-modal__footer')).toContainElement(
       screen.getByRole('button', { name: 'task-edit-submit' }),
     );
+
+    const timeModeSwitch = screen.getByTestId('task-edit-time-mode-switch');
+    expect(timeModeSwitch).toHaveClass('ant-segmented');
+    expect(timeModeSwitch).not.toHaveClass('paper-segmented-control');
+    expect(timeModeSwitch).toHaveAttribute('aria-label', '时间安排');
+    expect(screen.getByRole('radio', { name: '全天任务' })).toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: '指定时间' }));
+    expect(screen.getByRole('radio', { name: '指定时间' })).toBeChecked();
   });
 
   it('创建持续型项目时不会写入结束日期，并按自动规则初始化状态', async () => {

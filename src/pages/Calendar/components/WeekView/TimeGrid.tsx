@@ -90,13 +90,10 @@ const TimeGrid: React.FC<TimeGridProps> = ({
                     const currentDay = date.add(dayIndex, 'day');
                     const isToday = currentDay.isSame(today, 'day');
                     
-                    const slots = [];
-                    for (let h = startHour; h <= endHour; h++) {
-                        slots.push({ hour: h, min: 0 });
-                        if (h < endHour || (h === endHour && 30 < 60)) { 
-                             slots.push({ hour: h, min: 30 });
-                        }
-                    }
+                    const slots = Array.from({ length: (endHour - startHour + 1) * 2 }, (_, index) => ({
+                        hour: startHour + Math.floor(index / 2),
+                        min: index % 2 === 0 ? 0 : 30,
+                    }));
 
                     return (
                         <div
@@ -106,7 +103,7 @@ const TimeGrid: React.FC<TimeGridProps> = ({
                                 flex: 1, 
                                 borderRight: dayIndex === 6 ? 'none' : '1px solid var(--week-view-grid-line-strong)',
                                 position: 'relative',
-                                background: isToday ? 'var(--color-item-hover)' : 'transparent',
+                                background: isToday ? 'var(--lm-paper-accent-soft, #eef3ed)' : 'transparent',
                                 zIndex: 1,
                                 boxSizing: 'border-box',
                             }}
@@ -125,7 +122,7 @@ const TimeGrid: React.FC<TimeGridProps> = ({
                                                     height: HOUR_HEIGHT / 2, // 30px
                                                     width: '100%',
                                                     background: snapshot.isDraggingOver 
-                                                        ? 'var(--color-item-hover)' 
+                                                        ? 'var(--lm-paper-accent-soft, #eef3ed)'
                                                         : 'transparent',
                                                     transition: 'background 0.2s',
                                                 }}
@@ -154,7 +151,7 @@ const TimeGrid: React.FC<TimeGridProps> = ({
                 </Droppable>
             </div>
             
-            <CurrentTimeIndicator startHour={startHour} endHour={endHour} />
+            <CurrentTimeIndicator date={date} startHour={startHour} endHour={endHour} />
         </div>
     );
 };

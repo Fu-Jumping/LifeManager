@@ -62,7 +62,7 @@ vi.mock('../../DietRecord/components/DietTimeline', () => ({
 }));
 
 describe('DietHealthSection layout', () => {
-  it('keeps timeline, quick entry, water, and favorites in the diet greenhouse columns', () => {
+  it('keeps timeline, quick entry, water, and favorites in the diet paper columns', () => {
     render(
       <App>
         <DietHealthSection selectedDate={dayjs('2026-05-10')} />
@@ -74,6 +74,10 @@ describe('DietHealthSection layout', () => {
     const sideColumn = screen.getByTestId('health-diet-side-column');
 
     expect(screen.getByTestId('health-diet-layout')).toBeInTheDocument();
+    expect(timelineColumn).toHaveClass('health-record-paper-panel');
+    expect(entryColumn).toHaveClass('health-record-paper-panel');
+    expect(timelineColumn.querySelectorAll('img')).toHaveLength(0);
+    expect(entryColumn.querySelectorAll('img')).toHaveLength(0);
     expect(timelineColumn).toContainElement(screen.getByTestId('diet-timeline'));
     expect(entryColumn).toContainElement(screen.getByTestId('diet-quick-entry-card'));
     expect(sideColumn).toContainElement(screen.getByTestId('water-tracker'));
@@ -91,7 +95,7 @@ describe('DietHealthSection layout', () => {
     );
     expect(screen.getByRole('radiogroup', { name: '饮食记录显示范围' })).toHaveAttribute(
       'data-visual-style',
-      'statistics-greenhouse',
+      'paper',
     );
     expect(document.querySelector('.health-diet-timeline-all')).toBeNull();
   });

@@ -52,10 +52,39 @@ describe('ProgressTaskItem', () => {
     await waitFor(() => {
       expect(screen.getByRole('tab', { name: '修改累计' })).toBeInTheDocument();
     });
-    expect(document.querySelector('.greenhouse-modal-floating-panel')).toBeInTheDocument();
+    expect(document.querySelector('.paper-floating-panel')).toBeInTheDocument();
     expect(document.querySelector('.progress-task-inline-editor-greenhouse')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '修改累计' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '添加增量' })).toBeInTheDocument();
+  });
+
+  it('任务管理纸面模式使用 PaperPopover 补录小面板', async () => {
+    const task: any = {
+      id: 'p-paper',
+      title: 'Paper Progress',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 60,
+      dateMode: 'progress',
+      startDate: dayjs().format('YYYY-MM-DD'),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      progressConfig: { type: 'time', total: 120, unit: '分钟' },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
+    };
+
+    render(<ProgressTaskItem task={task} appearance="paper" onUpdate={vi.fn()} onStartFocus={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'project-supplement-trigger' }));
+
+    await waitFor(() => {
+      expect(document.querySelector('.paper-floating')).toBeInTheDocument();
+      expect(document.querySelector('.progress-task-inline-editor-paper')).toBeInTheDocument();
+      expect(document.querySelector('.paper-floating-panel')).not.toBeInTheDocument();
+      expect(document.querySelector('.paper-segmented-control')).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole('radio', { name: '修改累计' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: '添加增量' })).toBeInTheDocument();
   });
 
   it('计数型项目编辑小面板使用温室样式', async () => {
@@ -78,7 +107,7 @@ describe('ProgressTaskItem', () => {
     fireEvent.click(screen.getByLabelText('edit'));
 
     await waitFor(() => {
-      expect(document.querySelector('.greenhouse-modal-floating-panel')).toBeInTheDocument();
+      expect(document.querySelector('.paper-floating-panel')).toBeInTheDocument();
     });
     expect(document.querySelector('.progress-task-inline-editor-greenhouse')).toBeInTheDocument();
   });

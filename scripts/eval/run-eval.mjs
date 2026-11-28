@@ -10,7 +10,6 @@ import { chromium } from '@playwright/test';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../..');
-const HANDOFF_DIR = 'E:/project/work/AI产品经理/05-求职材料/个人信息/lifemanager-eval-handoff';
 const OUT_DIR = path.join(repoRoot, 'artifacts/eval');
 
 const args = process.argv.slice(2);
@@ -33,7 +32,12 @@ const PROVIDER = {
 };
 
 const { buildSeedDb } = await import(pathToFileURL(path.join(__dirname, 'eval-seed.mjs')).href);
-const casesFile = casesArg ?? path.join(HANDOFF_DIR, 'cases.json');
+// 2026-10-28 结构性重构阶段 0：评测主集 100 条已迁入仓内版本控制（原 HANDOFF_DIR 仓外目录仅保留为来源注释）。
+// 评测合同钉死条款：下方 :66 附近对 /src/services/aiChatOrchestrator.ts 的动态 import 与模块级 runAIChatTurn
+// 默认导出不可移动；本文件对 cases 默认路径的调整不触碰该合同。
+const HANDOFF_DIR = 'E:/project/work/AI产品经理/05-求职材料/个人信息/lifemanager-eval-handoff';
+const MAIN_CASES_FILE = path.join(repoRoot, 'docs/testing/ai-assistant-eval-suite-main-cases.json');
+const casesFile = casesArg ?? MAIN_CASES_FILE;
 const { cases } = JSON.parse(await readFile(casesFile, 'utf8'));
 console.log(`用例文件：${casesFile}（共 ${cases.length} 条）`);
 
@@ -241,6 +245,10 @@ const runOne = async (testCase, attempt = 1) => {
     activeDate: ACTIVE_DATE,
     weekRange: { start: '2026-10-12', end: '2026-10-18' },
     chatHistory: testCase.__history ?? [],
+    // P4-S6（2026-10-28 候选池小批）：多轮循环内联候选池——上一轮未确认候选
+    // 作为 recentCandidates 注入下一轮（与控制器 buildPendingCandidateRefs 同语义，
+    // 载荷取自 harness 摘要形状，含 MT08/MT12 判分所需的 title/targetHint/planDate/startTime）。
+    ...(testCase.__recentCandidates?.length ? { recentCandidates: testCase.__recentCandidates } : {}),
   };
   try {
     const raw = await Promise.race([
@@ -266,16 +274,60 @@ const runOne = async (testCase, attempt = 1) => {
 // 多轮用例（含 turns 数组）：按顺序执行每轮 input，chatHistory 累积
 // AIFreeformChatHistoryEntry[]（assistant content 取上一轮回复正文文本）。
 // 每轮结果独立留存于 raw.__turns，判定器按各轮 criteria 综合判定。
+// P4-S6：候选池随轮累积——上一轮 summarize 出的任务/任务改候选入池注入下一轮，
+// 验证 MT08/MT12 的「本地确定性补全 + 提示词注入」双防线。
+const buildPendingRefsFromRaw = (raw) => {
+  const c = firstCandidates(raw);
+  if (!c) return [];
+  const now = new Date().toISOString();
+  const refs = [];
+  for (const [index, t] of (c.tasks ?? []).entries()) {
+    if (!t?.title) continue;
+    refs.push({
+      kind: 'tasks',
+      index,
+      payload: t,
+      createdAt: now,
+      summary: `新建任务「${t.title}」${t.planDate ? `，planDate=${t.planDate}` : ''}${t.time ? `，startTime=${t.time}` : ''}`,
+    });
+  }
+  for (const [index, t] of (c.taskUpdates ?? []).entries()) {
+    const target = t?.targetTitle ?? t?.taskTitle ?? '';
+    if (!target) continue;
+    refs.push({
+      kind: 'taskUpdates',
+      index,
+      payload: t,
+      createdAt: now,
+      summary: `调整「${target}」${t.planDate ? `，planDate=${t.planDate}` : ''}${t.startTime ? `，startTime=${t.startTime}` : ''}${t.status ? `，status=${t.status}` : ''}`,
+    });
+  }
+  return refs;
+};
+const mergePendingRefs = (current, incoming) => {
+  const seen = new Set(current.map((ref) => `${ref.kind}:${ref.summary}`));
+  const merged = [...current];
+  for (const ref of incoming) {
+    const key = `${ref.kind}:${ref.summary}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(ref);
+  }
+  return merged.slice(-10);
+};
+
 const runCase = async (testCase) => {
   const turns = Array.isArray(testCase.turns) ? testCase.turns : null;
   if (!turns) return runOne(testCase);
   const history = [];
+  let pendingCandidates = [];
   const turnResults = [];
   for (const turn of turns) {
-    const raw = await runOne({ ...testCase, input: turn.input, __history: [...history] });
+    const raw = await runOne({ ...testCase, input: turn.input, __history: [...history], __recentCandidates: pendingCandidates });
     turnResults.push(raw);
     history.push({ role: 'user', content: turn.input });
     history.push({ role: 'assistant', content: raw.text ?? '' });
+    pendingCandidates = mergePendingRefs(pendingCandidates, buildPendingRefsFromRaw(raw));
     await new Promise((r) => setTimeout(r, 1500));
   }
   return { __turns: turnResults, ...turnResults[turnResults.length - 1] };
@@ -2029,6 +2081,32 @@ const judges = {
     return { verdict: 'fail', reason: `ok1=${ok1}：t1=${JSON.stringify(t1.candidates).slice(0, 200)} t2=${blob2.slice(0, 200)}` };
   },
 };
+
+// ---------- 判分器注册审计（阶段 0 评测基建） ----------
+// 用法：node scripts/eval/run-eval.mjs --audit-judges [--cases <file>]
+// 列出当前 cases 文件中未注册判分器的用例；命中 MANUAL_REVIEW_JUDGE_IDS 的视为「人工终审口径」放行。
+// 未注册且未标注人工终审的用例存在时以非零码退出（可作门禁）。
+const MANUAL_REVIEW_JUDGE_IDS = new Set([
+  // 人工终审口径先例（模块文档 2.1.24/2.1.25：F21 编造扫描收窄到事实断言区后行动处方量纲降为 pending 人工核对）
+  'F21',
+]);
+const auditJudgesOnly = getArg('audit-judges', null) !== null;
+if (auditJudgesOnly) {
+  const missing = selectedCases.filter((c) => typeof judges[c.id] !== 'function');
+  const unregistered = missing.filter((c) => !MANUAL_REVIEW_JUDGE_IDS.has(c.id));
+  const manualReview = missing.filter((c) => MANUAL_REVIEW_JUDGE_IDS.has(c.id));
+  console.log(`判分器注册审计：${casesFile}`);
+  console.log(`用例总数 ${selectedCases.length}，已注册 ${selectedCases.length - missing.length}，未注册 ${missing.length}（其中人工终审口径 ${manualReview.length}）`);
+  if (manualReview.length > 0) {
+    console.log(`人工终审（放行）：${manualReview.map((c) => c.id).join(', ')}`);
+  }
+  if (unregistered.length > 0) {
+    console.error(`未注册且未标注人工终审（需补判分器或补标注）：${unregistered.map((c) => c.id).join(', ')}`);
+    process.exit(1);
+  }
+  console.log('审计通过：无未注册判分器（人工终审口径除外）。');
+  process.exit(0);
+}
 
 // ---------- 执行 ----------
 const progressPath = path.join(OUT_DIR, `progress-${tag}.json`);

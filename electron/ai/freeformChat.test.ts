@@ -160,11 +160,66 @@ describe('AI freeform chat', () => {
       {
         apiKey: 'sk-test',
         registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+        runId: 'run-freeform-stream',
       },
     );
 
     expect(result.ok).toBe(true);
     expect(result.replyText).toBe('你好，我在。');
+  });
+
+  it('forces non-streaming when enableStreaming is set but no runId subscriber exists', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      // 流式为增量上屏服务：无 runId 无订阅者，请求体不得再带 stream 标记。
+      expect(body.stream).toBeUndefined();
+      return createChatCompletionResponse('你好呀，我在。');
+    });
+
+    const result = await freeformChatWithAI(
+      createBaseInput({ enableStreaming: true }),
+      {
+        apiKey: 'sk-test',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+      },
+    );
+
+    expect(result).toMatchObject({
+      ok: true,
+      replyText: '你好呀，我在。',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps streaming on when a runId subscriber exists', async () => {
+    const sseBody = [
+      'data: {"choices":[{"delta":{"content":"你好，我在。"}}]}',
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\n');
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body.stream).toBe(true);
+      return new Response(sseBody, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    });
+
+    const result = await freeformChatWithAI(
+      createBaseInput({ enableStreaming: true }),
+      {
+        apiKey: 'sk-test',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+        runId: 'run-freeform-stream-flag',
+      },
+    );
+
+    expect(result).toMatchObject({
+      ok: true,
+      replyText: '你好，我在。',
+    });
   });
 
   it('runs through the responses surface for responses-primary presets', async () => {
@@ -309,6 +364,33 @@ describe('AI freeform chat reasoning capture', () => {
     expect(result).toMatchObject({
       ok: true,
       replyText: '你好呀，我在。',
+      reasoning: '用户在打招呼',
+    });
+  });
+
+  it('carries accumulated reasoning into the failure result when parsing fails', async () => {
+    // 只有思考增量、没有正文增量：provider 解析抛错时把已累积思考挂到错误对象上，
+    // freeform 的 catch 路径透传进失败结果。
+    const sseBody = [
+      'data: {"choices":[{"delta":{"reasoning_content":"用户在打招呼"}}]}',
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\n');
+    const fetchMock = vi.fn(async () =>
+      new Response(sseBody, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      }));
+
+    const result = await freeformChatWithAI(createBaseInput(), {
+      apiKey: 'sk-test',
+      registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: 'invalid-json' },
       reasoning: '用户在打招呼',
     });
   });

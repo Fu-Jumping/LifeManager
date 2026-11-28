@@ -15,8 +15,8 @@ import {
   TAG_LABELS,
 } from '../../../constants/diet';
 import { filePathToLifeManagerFileUrl } from '../../../utils/urlUtils';
-import GreenhouseSegmentedControl from '../../../components/GreenhouseSegmentedControl';
-import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
+import PaperSegmentedControl from '../../../components/PaperSegmentedControl';
+import { PaperModal } from '../../../components/paper';
 import { GeneratedIcon } from '../../../components/generated-icons/GeneratedIcon';
 import { IconLabel } from '../../../components/generated-icons/IconLabel';
 import type { GeneratedIconName } from '../../../assets/generated-icons/generatedIconManifest';
@@ -173,13 +173,14 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
     }
   };
 
-  const timePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
-  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+  const timePickerClassNames = { popup: { root: 'paper-floating' } };
+  const selectClassNames = { popup: { root: 'paper-floating' } };
 
   return (
     <>
     <Form form={form} component={false} />
-    <GreenhouseModal
+    <PaperModal
+      className="diet-entry-paper-modal"
       title={initialValues ? "编辑饮食记录" : "记一笔饮食"}
       open={visible}
       subtitle={defaultDate ?? dayjs().format('YYYY-MM-DD')}
@@ -189,7 +190,7 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
       width={500}
       fixedFooter
       closeLabel="关闭饮食记录"
-      dataTestId="diet-entry-greenhouse-modal"
+      dataTestId="diet-entry-paper-modal"
       footer={[
         <Button key="cancel" onClick={onClose} disabled={loading}>
           取消
@@ -199,9 +200,9 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
         </Button>,
       ]}
     >
-      <Form form={form} layout="vertical" className="greenhouse-modal-form-stack diet-entry-greenhouse-form" onFinish={handleSubmit}>
-        <section className="greenhouse-modal-section-card">
-        <div className="greenhouse-modal-form-row">
+      <Form form={form} layout="vertical" className="paper-modal-form-stack diet-entry-paper-form" onFinish={handleSubmit}>
+        <section className="paper-modal-section-card">
+        <div className="paper-modal-form-row">
           <Form.Item name="time" label="时间" rules={[{ required: true }]} style={{ flex: 1 }}>
             <TimePicker format="HH:mm" style={{ width: '100%' }} classNames={timePickerClassNames} />
           </Form.Item>
@@ -217,7 +218,7 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
         </div>
         </section>
 
-        <section className="greenhouse-modal-section-card">
+        <section className="paper-modal-section-card">
         <Form.Item label="吃了什么" required style={{ marginBottom: 0 }}>
           <div style={{ display: 'flex', gap: 12 }}>
             <div 
@@ -299,7 +300,7 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
         </Form.Item>
         </section>
 
-        <section className="greenhouse-modal-section-card">
+        <section className="paper-modal-section-card">
         <Form.Item label="照片" style={{ marginBottom: 0 }}>
           {imagePath ? (
             <div style={{ position: 'relative', width: '100%', height: 200, borderRadius: 8, overflow: 'hidden', border: `1px solid ${token.colorBorder}` }}>
@@ -357,8 +358,8 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
         </Form.Item>
         </section>
 
-        <section className="greenhouse-modal-section-card">
-          <div className="greenhouse-modal-form-row">
+        <section className="paper-modal-section-card">
+          <div className="paper-modal-form-row">
             <Form.Item name="tags" label="标签">
               <Select mode="tags" placeholder="选择或输入标签" options={TAG_OPTIONS} classNames={selectClassNames} />
             </Form.Item>
@@ -369,9 +370,9 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
           </div>
         </section>
 
-        <section className="greenhouse-modal-section-card">
+        <section className="paper-modal-section-card">
         <Form.Item name="feeling" label="吃完感觉如何" style={{ marginBottom: 0 }}>
-          <GreenhouseSegmentedControl
+          <PaperSegmentedControl
             options={FEELING_OPTIONS.map((opt) => ({
               value: opt.value,
               label: (
@@ -399,7 +400,7 @@ const DietEntryModal: React.FC<DietEntryModalProps> = ({ visible, onClose, defau
           />
         </Suspense>
       ) : null}
-    </GreenhouseModal>
+    </PaperModal>
     </>
   );
 };

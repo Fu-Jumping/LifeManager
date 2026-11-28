@@ -1,12 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Badge, Calendar, Select } from 'antd';
+import { Badge, Calendar, Segmented, Select } from 'antd';
 import dayjs from 'dayjs';
 import type { Dayjs } from 'dayjs';
 import type { AppSettings, Task } from '../../../types';
 import { TASK_STATUSES } from '../../../utils/constants';
 import { formatTime } from '../../../utils/dateFormatting';
-import GreenhouseSegmentedControl from '../../../components/GreenhouseSegmentedControl';
-import { greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import TaskManagerDateTaskPopup from './TaskManagerDateTaskPopup';
 import TaskManagerEmptyState from './TaskManagerEmptyState';
@@ -15,6 +13,7 @@ type TaskManagerCalendarViewProps = {
   tasks: Task[];
   settings?: AppSettings | null;
   onView: (task: Task) => void;
+  onAddTask?: () => void;
 };
 
 type PopupState = {
@@ -45,11 +44,12 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
   tasks,
   settings,
   onView,
+  onAddTask,
 }) => {
   const calendarScrollbar = useTransientScrollbar();
   const [popup, setPopup] = useState<PopupState | null>(null);
   const [visibleLimit, setVisibleLimit] = useState(() => (window.innerHeight < 900 ? 2 : 3));
-  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+  const selectClassNames = { popup: { root: 'paper-floating task-manager-paper-select-popup' } };
 
   useEffect(() => {
     const updateLimit = () => setVisibleLimit(window.innerHeight < 900 ? 2 : 3);
@@ -168,16 +168,16 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
                     ))}
                   </Select>
                 </div>
-                <GreenhouseSegmentedControl
+                <Segmented
                   options={[
                     { value: 'month', label: '月' },
                     { value: 'year', label: '年' },
                   ]}
                   value={type}
                   onChange={(value) => onTypeChange(value as 'month' | 'year')}
-                  ariaLabel="日历视图切换"
+                  aria-label="日历视图切换"
                   className="task-manager-calendar__view-switch"
-                  testId="task-manager-calendar-view-switch"
+                  data-testid="task-manager-calendar-view-switch"
                 />
               </div>
             );
@@ -188,6 +188,7 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
             view="calendar"
             density="compact"
             className="task-manager-calendar__empty-overlay"
+            onAddTask={onAddTask}
           />
         ) : null}
       </div>

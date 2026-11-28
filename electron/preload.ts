@@ -15,6 +15,8 @@ import type {
   AIAssistantParseResult,
   AIFreeformChatInput,
   AIFreeformChatResponse,
+  AIRecallAnswerInput,
+  AIRecallAnswerResponse,
   AIReflectionLetterInput,
   AIReflectionLetterResponse,
 } from '../src/types/ai';
@@ -101,6 +103,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     runId?: string,
   ): Promise<AIFreeformChatResponse> =>
     ipcRenderer.invoke('ai:freeform-chat', input, runId),
+  aiRecallAnswer: (
+    input: AIRecallAnswerInput,
+    runId?: string,
+  ): Promise<AIRecallAnswerResponse> =>
+    ipcRenderer.invoke('ai:recall-answer', input, runId),
   aiGenerateReflectionLetter: (
     input: AIReflectionLetterInput,
     runId?: string,

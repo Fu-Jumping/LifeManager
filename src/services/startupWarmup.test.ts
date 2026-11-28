@@ -12,15 +12,6 @@ describe('startupWarmup', () => {
   it('runs prewarmDB once and registers data readiness', async () => {
     const prewarmDB = vi.fn(async () => ({ settings: {} }));
     vi.doMock('./db', () => ({ prewarmDB }));
-    vi.doMock('../startup/criticalAssets', () => ({
-      CRITICAL_STARTUP_ASSETS: [
-        { url: '/high.png', priority: 'high' },
-        { url: '/background.png', priority: 'background' },
-      ],
-    }));
-    vi.doMock('../startup/startupPreload', () => ({
-      preloadImage: vi.fn(() => () => undefined),
-    }));
 
     const readiness = await import('../startup/startupReadiness');
     readiness.resetStartupReadinessForTests();
@@ -39,15 +30,6 @@ describe('startupWarmup', () => {
       throw new Error('prewarm failed');
     });
     vi.doMock('./db', () => ({ prewarmDB }));
-    vi.doMock('../startup/criticalAssets', () => ({
-      CRITICAL_STARTUP_ASSETS: [
-        { url: '/high.png', priority: 'high' },
-        { url: '/background.png', priority: 'background' },
-      ],
-    }));
-    vi.doMock('../startup/startupPreload', () => ({
-      preloadImage: vi.fn(() => () => undefined),
-    }));
 
     const readiness = await import('../startup/startupReadiness');
     readiness.resetStartupReadinessForTests();

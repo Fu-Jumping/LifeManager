@@ -31,6 +31,11 @@ export interface AIChatRepository {
     proposalId: string,
     patch: Pick<AIActionProposal, 'status'> & Partial<Pick<AIActionProposal, 'failureMessage'>>,
   ): Promise<AIActionProposal[]>;
+  /** 定向补丁单条消息（H5：确认候选后同步 candidate-set 块，防恢复复活）。 */
+  patchMessage(
+    messageId: string,
+    patch: Partial<Omit<AIChatMessage, 'id' | 'sessionId'>>,
+  ): Promise<AIChatMessage[]>;
 }
 
 const ensureArray = <T>(value: T[] | undefined | null): T[] =>
@@ -296,7 +301,10 @@ export const createAIChatRepository = (
     },
     appendMessage: async (message) => {
       const messages = await readAllMessages();
-      const nextMessages = retainLatestMessagesPerSession([...messages, message]);
+      // 幂等追加（阶段 1 落库重试的前提）：同 id 消息先移除再追加，重试保存
+      // 不会产生重复消息；正常路径（新 id）行为不变。
+      const deduped = messages.filter((item) => item.id !== message.id);
+      const nextMessages = retainLatestMessagesPerSession([...deduped, message]);
       await appRepo.writeCollection('aiChatMessages', nextMessages);
       return nextMessages;
     },
@@ -327,6 +335,18 @@ export const createAIChatRepository = (
       ));
       await appRepo.writeCollection('aiActionProposals', nextProposals);
       return nextProposals;
+    },
+    patchMessage: async (messageId, patch) => {
+      // 阶段 2（H5）：定向补丁单条消息（如确认候选后同步 candidate-set 块），
+      // 避免恢复路径把原始消息块整块 hydrate 回内存造成「已确认候选复活」。
+      const messages = await readAllMessages();
+      const nextMessages = messages.map((message) => (
+        message.id === messageId
+          ? { ...message, ...patch }
+          : message
+      ));
+      await appRepo.writeCollection('aiChatMessages', nextMessages);
+      return nextMessages;
     },
   };
 };

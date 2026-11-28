@@ -1,0 +1,451 @@
+/*
+ * 用户选项纸面皮肤（阶段 3C）
+ * 旧 user-options-greenhouse__* 类名保留以兼容既有行为测试；
+ * 本文件是设置弹窗视觉的唯一新增来源，阶段 5 再随共享 index.css 一起清理旧规则。
+ */
+
+/* 弹体：把旧 greenhouse 变量改写成中性纸面 token，并覆盖全局弹体底色。 */
+.paper-modal-root .paper-modal__body.settings-paper.user-options-greenhouse {
+  --user-options-text: var(--lm-paper-text);
+  --user-options-muted: var(--lm-paper-text-secondary);
+  --user-options-glass-card: var(--lm-paper-surface);
+  --user-options-glass-card-strong: var(--lm-paper-surface-subtle);
+  --user-options-glass-border: var(--lm-paper-line);
+
+  display: flex;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  color: var(--lm-paper-text);
+  background: var(--lm-paper-bg) !important;
+  font-family: var(--lm-paper-font);
+  line-height: var(--lm-paper-line-height);
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.paper-modal-root .paper-modal__body.settings-paper.user-options-greenhouse.user-options-greenhouse {
+  max-height: none;
+}
+
+/* 左侧分区导航：平面文字列表，选中态只显示强调色。 */
+.settings-paper.user-options-greenhouse .user-options-tabs {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__form,
+.settings-paper.user-options-greenhouse .user-options-greenhouse__layout {
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__section-nav {
+  position: sticky;
+  top: 0;
+  display: grid;
+  align-content: start;
+  flex: 0 0 188px;
+  max-height: 100%;
+  gap: 4px;
+  padding: 16px 12px 16px 16px;
+  border-right: 1px solid var(--lm-paper-line);
+  background: var(--lm-paper-bg);
+  overflow: visible;
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__section-nav-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--lm-paper-radius-sm);
+  color: var(--lm-paper-text-secondary);
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    color var(--lm-paper-motion-fast) var(--lm-paper-ease),
+    background-color var(--lm-paper-motion-fast) var(--lm-paper-ease);
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__section-nav-item > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__section-nav-item:hover {
+  color: var(--lm-paper-text);
+  background: var(--lm-paper-fill);
+  border-color: transparent;
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__section-nav-item:active {
+  transform: none;
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__section-nav-item:focus-visible {
+  outline: 2px solid var(--lm-paper-accent);
+  outline-offset: 2px;
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__section-nav-item.is-active {
+  border-color: transparent;
+  color: var(--lm-paper-accent);
+  background: var(--lm-paper-accent-soft);
+  box-shadow: none;
+  font-weight: 600;
+}
+
+/* 内容滚动区与分区。 */
+.settings-paper.user-options-greenhouse .user-options-greenhouse__page-scroll {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  max-height: 100%;
+  padding: 16px 20px 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scroll-behavior: smooth;
+  scrollbar-gutter: auto;
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__sections {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 24px;
+  padding-bottom: 8px;
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__section {
+  min-width: 0;
+  scroll-margin-top: 12px;
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__card-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__form-grid--two {
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+/* 白卡与各类内容容器：12px 圆角、无阴影、无玻璃纹理。 */
+.settings-paper.user-options-greenhouse .user-options-greenhouse__section-card,
+.settings-paper.user-options-greenhouse .user-options-greenhouse__setting-card,
+.settings-paper.user-options-greenhouse .user-options-greenhouse__daily-column,
+.settings-paper.user-options-greenhouse .user-options-greenhouse__daily-card,
+.settings-paper.user-options-greenhouse .user-options-greenhouse__about-quote {
+  overflow: hidden;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: var(--lm-paper-radius-md);
+  background: var(--lm-paper-surface);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__section-card {
+  padding: 16px 18px 18px;
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__section-card .ant-form-item:last-child {
+  margin-bottom: 0;
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__section-card .ant-divider {
+  margin-inline: 0;
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__section-card .ant-typography {
+  margin-top: 0;
+}
+
+.settings-paper.user-options-greenhouse .ant-form {
+  width: 100%;
+}
+
+.settings-paper.user-options-greenhouse .ant-typography,
+.settings-paper.user-options-greenhouse .ant-form-item-label > label,
+.settings-paper.user-options-greenhouse .ant-form-item-extra,
+.settings-paper.user-options-greenhouse .ant-form-item .ant-typography {
+  color: var(--lm-paper-text);
+}
+
+.settings-paper.user-options-greenhouse .ant-form-item-extra,
+.settings-paper.user-options-greenhouse .ant-typography-secondary,
+.settings-paper.user-options-greenhouse .ant-typography.ant-typography-secondary {
+  color: var(--lm-paper-text-secondary) !important;
+}
+
+.settings-paper.user-options-greenhouse .ant-divider {
+  border-color: var(--lm-paper-line) !important;
+}
+
+/* 个人资料、头像徽标。 */
+.settings-paper.user-options-greenhouse .user-options-greenhouse__profile-block {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+  margin-bottom: 0;
+  padding: 0;
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__avatar-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 4px;
+  border: 1px solid var(--lm-paper-line-strong);
+  border-radius: 50%;
+  background: var(--lm-paper-surface);
+  box-shadow: none;
+}
+
+/* AI 连接状态：中性浅底，颜色只表达状态。 */
+.settings-paper.user-options-greenhouse .user-options-greenhouse__inline-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: var(--lm-paper-radius-sm);
+  background: var(--lm-paper-fill);
+  box-shadow: none;
+}
+
+/* 每日总结拖拽板：浅暖灰托盘 + 白卡。 */
+.settings-paper.user-options-greenhouse .user-options-greenhouse__daily-column {
+  min-height: 0;
+  padding: 16px;
+  background: var(--lm-paper-surface-subtle);
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__daily-column[data-dragging-over='true'] {
+  border-color: var(--lm-paper-accent);
+  background: var(--lm-paper-accent-soft);
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__daily-card {
+  border: 1px solid var(--lm-paper-line);
+  border-radius: var(--lm-paper-radius-md);
+  transition:
+    border-color var(--lm-paper-motion-fast) var(--lm-paper-ease),
+    background-color var(--lm-paper-motion-fast) var(--lm-paper-ease);
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__daily-card:hover {
+  border-color: var(--lm-paper-line-strong);
+  background: var(--lm-paper-surface-hover);
+  box-shadow: none;
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__empty-state {
+  border: 1px dashed var(--lm-paper-line-strong);
+  border-radius: var(--lm-paper-radius-md);
+  background: transparent;
+}
+
+/* 危险区域：浅暖红底 + 危险色文字，不再使用绿色渐变。 */
+.settings-paper.user-options-greenhouse .user-options-greenhouse__setting-card--danger {
+  border-color: var(--lm-paper-danger);
+  background: var(--lm-paper-danger-soft);
+}
+
+/* 设置区内的操作按钮：统一 6px 纸面圆角，危险操作用浅暖红底。 */
+.settings-paper.user-options-greenhouse .ant-btn {
+  color: var(--lm-paper-text) !important;
+  border-color: var(--lm-paper-line-strong) !important;
+  border-radius: var(--lm-paper-radius-sm) !important;
+  background: var(--lm-paper-surface) !important;
+  box-shadow: none !important;
+}
+
+.settings-paper.user-options-greenhouse .ant-btn-dangerous {
+  color: var(--lm-paper-danger) !important;
+  border-color: var(--lm-paper-danger) !important;
+  background: var(--lm-paper-danger-soft) !important;
+}
+
+/* 表单控件：中性底 + 主题强调色；覆盖旧规则里的固定绿色 !important。 */
+.settings-paper.user-options-greenhouse .ant-switch {
+  background: var(--lm-paper-line-strong) !important;
+}
+
+.settings-paper.user-options-greenhouse .ant-switch.ant-switch-checked {
+  background: var(--lm-paper-accent) !important;
+}
+
+.settings-paper.user-options-greenhouse .ant-radio-button-wrapper {
+  border-color: var(--lm-paper-line-strong) !important;
+  color: var(--lm-paper-text-secondary) !important;
+  background: var(--lm-paper-surface) !important;
+}
+
+.settings-paper.user-options-greenhouse .ant-radio-button-wrapper-checked {
+  border-color: var(--lm-paper-accent) !important;
+  color: var(--lm-paper-text-inverse) !important;
+  background: var(--lm-paper-accent) !important;
+}
+
+.settings-paper.user-options-greenhouse .user-options-greenhouse__focus-duration {
+  width: 100%;
+  max-width: 360px;
+}
+
+.settings-paper.user-options-greenhouse .ant-slider-track {
+  background: var(--lm-paper-accent) !important;
+}
+
+.settings-paper.user-options-greenhouse .ant-slider-handle::after {
+  box-shadow: 0 0 0 2px var(--lm-paper-accent) !important;
+}
+
+/* 浮在弹窗上方的小面板：下拉、日期、自动补全、提示、确认。 */
+html .settings-paper-floating.ant-select-dropdown,
+html .settings-paper-floating.ant-picker-dropdown .ant-picker-panel-container,
+html .settings-paper-floating.ant-dropdown,
+html .settings-paper-floating.ant-dropdown .ant-dropdown-menu,
+html .settings-paper-floating.ant-popover .ant-popover-container,
+html .settings-paper-floating.ant-popconfirm .ant-popover-container {
+  color: var(--lm-paper-text) !important;
+  overflow: hidden;
+  border: 1px solid var(--lm-paper-line) !important;
+  border-radius: var(--lm-paper-radius-md) !important;
+  background: var(--lm-paper-surface) !important;
+  box-shadow: var(--lm-paper-shadow-float) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html .settings-paper-floating.ant-tooltip .ant-tooltip-container,
+html .settings-paper-floating.ant-tooltip .ant-tooltip-inner {
+  color: var(--lm-paper-text) !important;
+  border-radius: var(--lm-paper-radius-sm) !important;
+  background: var(--lm-paper-surface) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.settings-paper-floating .ant-select-item-option-active,
+.settings-paper-floating .ant-select-item-option-selected {
+  background: var(--lm-paper-accent-soft) !important;
+}
+
+/* 设置内的 Antd 确认气泡：新版 Ant Design 使用 .ant-modal-container 承载纸面。 */
+.settings-paper-confirm-root .ant-modal-container {
+  color: var(--lm-paper-text) !important;
+  border: 1px solid var(--lm-paper-line) !important;
+  border-radius: var(--lm-paper-radius-lg) !important;
+  background: var(--lm-paper-surface) !important;
+  box-shadow: var(--lm-paper-shadow-float) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.settings-paper-confirm-root .ant-modal-header,
+.settings-paper-confirm-root .ant-modal-body {
+  color: var(--lm-paper-text) !important;
+  border-color: var(--lm-paper-line) !important;
+  background: var(--lm-paper-surface) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.settings-paper-confirm-root .ant-modal-confirm-title,
+.settings-paper-confirm-root .ant-modal-confirm-content {
+  color: var(--lm-paper-text);
+}
+
+.settings-paper-confirm-root .ant-modal-confirm-btns .ant-btn {
+  color: var(--lm-paper-text) !important;
+  border-color: var(--lm-paper-line-strong) !important;
+  border-radius: var(--lm-paper-radius-sm) !important;
+  background: var(--lm-paper-surface) !important;
+  box-shadow: none !important;
+}
+
+.settings-paper-confirm-root .ant-modal-confirm-btns .ant-btn-dangerous {
+  color: var(--lm-paper-danger) !important;
+  border-color: var(--lm-paper-danger) !important;
+  background: var(--lm-paper-danger-soft) !important;
+}
+
+.settings-paper-confirm .ant-input {
+  border-color: var(--lm-paper-line-strong) !important;
+  border-radius: var(--lm-paper-radius-sm) !important;
+  background: var(--lm-paper-surface) !important;
+  box-shadow: none !important;
+}
+
+.settings-paper-confirm .ant-input:focus {
+  border-color: var(--lm-paper-accent) !important;
+  box-shadow: 0 0 0 2px var(--lm-paper-accent-soft) !important;
+}
+
+@media (max-width: 760px) {
+  .settings-paper.user-options-greenhouse {
+    padding: 0;
+  }
+
+  .settings-paper.user-options-greenhouse .user-options-greenhouse__layout {
+    display: block;
+    overflow: hidden;
+  }
+
+  .settings-paper.user-options-greenhouse .user-options-greenhouse__section-nav {
+    position: relative;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    flex: none;
+    padding: 12px 12px 8px;
+    border-right: 0;
+    border-bottom: 1px solid var(--lm-paper-line);
+  }
+
+  .settings-paper.user-options-greenhouse .user-options-greenhouse__page-scroll {
+    height: calc(100% - 132px);
+    padding: 12px 12px 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-paper.user-options-greenhouse .user-options-greenhouse__page-scroll {
+    scroll-behavior: auto;
+  }
+
+  .settings-paper.user-options-greenhouse .user-options-greenhouse__section-nav-item,
+  .settings-paper.user-options-greenhouse .user-options-greenhouse__daily-card {
+    transition: none;
+  }
+}

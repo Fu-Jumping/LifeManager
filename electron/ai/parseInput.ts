@@ -16,6 +16,7 @@ import {
   applyAIAssistantCandidateDateResolution,
   applyAIAssistantTaskPlanDateResolution,
 } from '../../src/shared/ai/taskDateResolution';
+import { applyCapturePhraseFallback, stripSpuriousEmptyJournalDraft } from '../../src/shared/ai/capturePhraseLexicon';
 import type {
   AIAssistantParsePayload,
   AIAssistantParseError,
@@ -318,6 +319,10 @@ const formatDailySummaryAppendTextAsMarkdown = (
       content: trimSectionContent(section.content),
     }))
     .filter((section) => section.title && section.content);
+  // D11g（2026-11-12 行为锁定）：用户原文含显式分段时，preferredSections 会整体
+  // 替换模型的 appendText——这是「本地词表优于模型自觉」的既有取舍：模型对同一段
+  // 输入的无结构改写不比原文分段更可信；代价是模型基于上下文补充的句子会被丢弃，
+  // 属已知并接受的取舍（此前零注释零测试，现补齐防止误判为缺陷）。
   const matchedSections = preferredSections.length > 0
     ? preferredSections
     : resolveDailySummarySectionsFromText(normalized);
@@ -424,13 +429,23 @@ const backfillExplicitSectionPayload = (
   }
 
   const preferredSections = buildDailySummarySectionsFromExplicitMap(explicitSections);
-  const dailySummaryDraft = payload.dailySummaryDraft ?? buildAppendDraft(
+  const sectionDraft = buildAppendDraft(
     [explicitSections.study, explicitSections.todayLife]
       .map((section) => trimStructuredBlock(section))
       .filter(Boolean)
       .join('\n\n'),
     { preferredSections },
   );
+  // D8（2026-11-12）：空草稿守卫保留的「空文本 + 显式 showInLibrary」visibility-only
+  // 草稿不得挡住分段回填——appendText 为空时视同缺席，把原文分段内容并入草稿并
+  // 保留显式可见性标记；否则「学习情况：…（记到日记）」类输入的分段内容会被丢弃。
+  const existingDraft = payload.dailySummaryDraft;
+  const existingDraftIsEmptyShell = Boolean(existingDraft) && !existingDraft?.appendText?.trim();
+  const dailySummaryDraft = sectionDraft
+    ? (existingDraftIsEmptyShell
+      ? { ...sectionDraft, showInLibrary: existingDraft?.showInLibrary }
+      : (existingDraft ?? sectionDraft))
+    : existingDraft;
 
   return {
     ...payload,
@@ -471,6 +486,59 @@ const applyDeterministicTaskDateResolution = (
     }),
     getEffectiveTodayDate(context),
   );
+
+// 2026-11-10 G3 立项①②收敛兜底：周期短语/数量/中文数字金额即使有提示词条目，
+// 模型填写收敛率仍不稳定（真实链路三轮回归实证 E13/E14/E17/E18 未收敛）。
+// 按「本地词表优于模型自觉」同款哲学，从原文确定性提取并就近标题锚定挂载到
+// 缺失字段；模型已填的字段一律不覆盖。
+const applyDeterministicCapturePhraseFallback = (
+  payload: AIAssistantParsePayload,
+  userText: string | undefined,
+  context: AIAssistantParseInput['context'],
+): AIAssistantParsePayload => {
+  const normalizedUserText = userText?.trim();
+  if (!normalizedUserText) {
+    return payload;
+  }
+  if (!payload.tasks.some((task) => !task.recurring || !task.dateRange)
+    && !payload.dietCandidates.some((diet) => !diet.quantityText)
+    && !payload.dietCandidates.some((diet) => diet.cost === undefined)) {
+    return payload;
+  }
+
+  const fallback = applyCapturePhraseFallback(
+    payload.tasks,
+    payload.dietCandidates,
+    normalizedUserText,
+    // 区间短语需要「今天」当锚点才能换算起止日期（周期 / 数量 / 金额不需要）。
+    { anchorDate: getEffectiveTodayDate(context) },
+  );
+  if (fallback.tasks === payload.tasks && fallback.dietCandidates === payload.dietCandidates) {
+    return payload;
+  }
+
+  return {
+    ...payload,
+    tasks: [...fallback.tasks],
+    dietCandidates: [...fallback.dietCandidates],
+  };
+};
+
+// 空日记草稿噪音守卫（2.1.34 观察处理③）：任务/健康类输入偶发附带空
+// dailySummaryDraft（showInLibrary:false 形态，落在 2.1.11 visibility-only 语义
+// 上，规范化层不能一刀切置空）。确定性窄判定——空文本 + 显式 false 且输入无
+// 日记/可见性意图词才置空；语义拥有者在 capturePhraseLexicon
+// （stripSpuriousEmptyJournalDraft），此处只做接线与空文本早退。
+const applyDeterministicEmptyJournalDraftGuard = (
+  payload: AIAssistantParsePayload,
+  userText?: string,
+): AIAssistantParsePayload => {
+  const normalizedUserText = userText?.trim();
+  if (!normalizedUserText) {
+    return payload;
+  }
+  return stripSpuriousEmptyJournalDraft(payload, normalizedUserText);
+};
 
 const buildNormalizationWarnings = (
   issues: AIAssistantParseNormalizationIssue[],
@@ -530,6 +598,8 @@ const buildFailureResult = (
   latencyMs: number,
   error: AIAssistantParseError,
   overrides: Partial<AIAssistantParseResult> = {},
+  /** provider 层挂在错误对象上的已累积思考（结构解析失败时保留），缺省不透传。 */
+  reasoning?: string,
 ): AIAssistantParseResult => {
   const preset = getAIProviderPreset(input.providerPreset);
 
@@ -544,6 +614,7 @@ const buildFailureResult = (
     parsedAt,
     latencyMs,
     message: overrides.message ?? '解析失败',
+    ...(reasoning?.trim() ? { reasoning: reasoning.trim() } : {}),
     warnings: overrides.warnings ?? [],
     parsed: overrides.parsed ?? createEmptyAIAssistantParsePayload(),
     error,
@@ -596,11 +667,22 @@ const isStructureParseError = (error: unknown): boolean => (
   error instanceof ProviderValidationHttpError && error.statusCode === 200
 );
 
+/** 读取 provider 层挂在错误对象上的已累积思考（见 structuredOutput 的 attachReasoningToError），无则空串。 */
+const readErrorReasoning = (error: unknown): string => {
+  if (typeof error !== 'object' || error === null) {
+    return '';
+  }
+  const reasoning = (error as { reasoning?: unknown }).reasoning;
+  return typeof reasoning === 'string' ? reasoning.trim() : '';
+};
+
 const normalizeThrownError = (
   error: unknown,
   input: AIAssistantParseInput,
   parsedAt: string,
   latencyMs: number,
+  /** 结构解析失败时从错误对象读到的已累积思考，透传进失败结果（缺省不透传）。 */
+  reasoning?: string,
 ): AIAssistantParseResult => {
   if (error instanceof ProviderValidationHttpError) {
     const code = mapStatusCodeToErrorCode(error.statusCode, error.message);
@@ -617,6 +699,7 @@ const normalizeThrownError = (
       {
         surface: error.surface,
       },
+      reasoning,
     );
   }
 
@@ -625,7 +708,7 @@ const normalizeThrownError = (
       code: 'timeout',
       retryable: true,
       message: '解析超时',
-    });
+    }, {}, reasoning);
   }
 
   if (
@@ -636,7 +719,7 @@ const normalizeThrownError = (
       code: 'timeout',
       retryable: true,
       message: '解析超时',
-    });
+    }, {}, reasoning);
   }
 
   if (error instanceof Error && error.message === 'invalid-json') {
@@ -644,7 +727,7 @@ const normalizeThrownError = (
       code: 'invalid-json',
       retryable: false,
       message: 'AI 返回的结构化结果无法解析',
-    });
+    }, {}, reasoning);
   }
 
   if (error instanceof Error && error.message === 'invalid-schema') {
@@ -652,7 +735,7 @@ const normalizeThrownError = (
       code: 'invalid-schema',
       retryable: false,
       message: 'AI 返回了不符合项目结构的结果',
-    });
+    }, {}, reasoning);
   }
 
   return buildFailureResult(input, parsedAt, latencyMs, {
@@ -662,7 +745,7 @@ const normalizeThrownError = (
       error instanceof Error && error.message.trim()
         ? error.message
         : '解析请求失败',
-  });
+  }, {}, reasoning);
 };
 
 export const parseAIInput = async (
@@ -679,7 +762,8 @@ export const parseAIInput = async (
   const apiKey = normalizeOptionalString(deps.apiKey);
   const normalizedBaseUrl = normalizeBaseUrl(input.baseUrl);
   const normalizedModel = normalizeOptionalString(input.model);
-  const enableStreaming = normalizeBoolean(input.enableStreaming);
+  // 流式是为增量上屏服务的：没有 runId 就没有订阅者，强制走整段路径省掉 SSE 分帧开销。
+  const enableStreaming = normalizeBoolean(input.enableStreaming) && Boolean(deps.runId);
   const normalizedInput = normalizeOptionalString(input.input);
   const preset = getAIProviderPreset(input.providerPreset);
 
@@ -718,7 +802,8 @@ export const parseAIInput = async (
     timeoutMs,
     reasoningEffort: input.reasoningEffort,
     systemPrompt: buildAIAssistantSystemPrompt(),
-    userPrompt: buildAIAssistantUserPrompt(normalizedInput, input.context, input.chatHistory),
+    // P4-S3：上一轮未确认候选随载荷透传（IPC 对象零改动），渲染「未确认候选」块。
+    userPrompt: buildAIAssistantUserPrompt(normalizedInput, input.context, input.chatHistory, input.recentCandidates),
     schemaName: AI_ASSISTANT_PARSE_SCHEMA_NAME,
     schema: AI_ASSISTANT_PARSE_JSON_SCHEMA as unknown as Record<string, unknown>,
   };
@@ -739,6 +824,14 @@ export const parseAIInput = async (
     }
   };
 
+  // 重试换新请求前先发 reset 清空渲染端已累积的正文/思考，避免新旧尝试的增量重复串接。
+  const notifyRetryAttempt = (message: string) => {
+    if (deps.runId) {
+      sendAIStreamDelta(deps.runId, { kind: 'reset', payload: '' });
+      notifyParseStatus(message);
+    }
+  };
+
   const requestParse = (userPrompt: string, withStreaming: boolean) => {
     const parseRequest: ProviderParseRequestWithStream = {
       ...parseRequestBase,
@@ -756,22 +849,22 @@ export const parseAIInput = async (
       providerResult = await requestParse(parseRequestBase.userPrompt, enableStreaming);
     } catch (firstError) {
       if (enableStreaming && isInvalidJsonError(firstError)) {
-        // capture 阶段反馈（流式#8）：重试链路每次尝试发 status 事件，缓解长等待无反馈。
-        notifyParseStatus('流式解析失败，正在改用整段重试…');
+        // capture 阶段反馈（流式#8）：重试链路每次尝试前发 reset + status，缓解长等待无反馈。
+        notifyRetryAttempt('流式解析失败，正在改用整段重试…');
         try {
           providerResult = await requestParse(parseRequestBase.userPrompt, false);
         } catch (secondError) {
           if (!isStructureParseError(secondError)) {
             throw secondError;
           }
-          notifyParseStatus('第 2 次结构纠偏重试中…');
+          notifyRetryAttempt('第 2 次结构纠偏重试中…');
           providerResult = await requestParse(
             `${parseRequestBase.userPrompt}\n\n${PARSE_STRUCTURE_RETRY_NOTE}`,
             false,
           );
         }
       } else if (isStructureParseError(firstError)) {
-        notifyParseStatus('第 2 次结构纠偏重试中…');
+        notifyRetryAttempt('第 2 次结构纠偏重试中…');
         providerResult = await requestParse(
           `${parseRequestBase.userPrompt}\n\n${PARSE_STRUCTURE_RETRY_NOTE}`,
           false,
@@ -794,7 +887,14 @@ export const parseAIInput = async (
     const normalizedPayload = applyDailySummaryMarkdownFormatting(
       backfillExplicitSectionPayload(
         applyDeterministicTaskDateResolution(
-          normalizationReport.payload,
+          applyDeterministicCapturePhraseFallback(
+            applyDeterministicEmptyJournalDraftGuard(
+              normalizationReport.payload,
+              normalizedInput,
+            ),
+            normalizedInput,
+            input.context,
+          ),
           input.context,
           normalizedInput,
         ),
@@ -850,6 +950,8 @@ export const parseAIInput = async (
       },
       parsedAt,
       Date.now() - startedAt,
+      // 结构解析失败时保留 provider 已累积的思考（挂在错误对象上），供渲染端透出。
+      readErrorReasoning(error) || undefined,
     );
   }
 };

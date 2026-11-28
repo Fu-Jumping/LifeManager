@@ -13,6 +13,7 @@ const readWorkspaceText = (filePath: string): string => {
 };
 
 const healthRecordSceneCss = readWorkspaceText('src/pages/HealthRecord/HealthRecordScene.css');
+const healthRecordSceneSource = readWorkspaceText('src/pages/HealthRecord/components/HealthRecordScene.tsx');
 
 if (!(globalThis as { ResizeObserver?: unknown }).ResizeObserver) {
   (globalThis as {
@@ -59,64 +60,39 @@ const renderScene = (
 };
 
 describe('HealthRecordScene', () => {
-  it('renders the sleep shared greenhouse background contract and health surface assets', () => {
+  it('renders the paper workbench contract without greenhouse surface assets', () => {
     const { container } = renderScene();
 
     const scene = screen.getByTestId('health-record-figma-scene');
     expect(scene).toHaveClass('health-record-figma-scene--sleep');
     expect(scene).toHaveAttribute('data-active-section', 'sleep');
-    expect(scene).toHaveAttribute('data-background-source', 'app-shared-greenhouse');
-    expect(scene).toHaveAttribute('data-background-asset', 'daily-summary-garden/garden-ground.png');
-    expect(scene).toHaveAttribute('data-health-surface-asset', 'ms1yl0nr-ptpmzuj.png');
-    expect(scene).toHaveAttribute('data-generated-ui-assets', 'health-material-pilot');
-    expect((scene as HTMLElement).style.getPropertyValue('--generated-health-glass-texture')).toContain(
-      'texture-health-glass-condensation-soft',
-    );
-    expect((scene as HTMLElement).style.getPropertyValue('--generated-health-paper-texture')).toContain(
-      'texture-health-paper-fiber-warm',
-    );
-    expect(screen.getByTestId('health-record-hero-plant')).toHaveAttribute(
-      'data-asset-name',
-      'ms1yl0o3-tywttd3.png',
-    );
+    expect(scene).toHaveAttribute('data-background-source', 'paper');
+    expect(scene).toHaveAttribute('data-surface', 'paper-workbench');
+    expect(scene).toHaveAttribute('data-layout', 'workbench');
+    expect(scene).not.toHaveAttribute('data-background-asset');
+    expect(scene).not.toHaveAttribute('data-health-surface-asset');
+    expect(scene).not.toHaveAttribute('data-generated-ui-assets');
+    expect(screen.queryByTestId('health-record-hero-plant')).not.toBeInTheDocument();
     expect(screen.getByTestId('health-record-stage')).toContainElement(
       screen.getByTestId('health-scene-child'),
     );
     expect(screen.getByTestId('health-record-stage').closest('.health-record-figma-scene__workspace')).toHaveAttribute(
       'data-workspace-surface',
-      'transparent-layout',
+      'paper',
     );
     expect(screen.queryByTestId('health-record-ai-chat-entry')).not.toBeInTheDocument();
-    expect(screen.getByTestId('health-record-section-switch-thumb')).toBeInTheDocument();
-    expect(screen.getByRole('tablist', { name: '健康记录子界面' })).toHaveAttribute(
-      'data-active-section',
-      'sleep',
-    );
-    expect(screen.getByRole('tablist', { name: '健康记录子界面' })).toHaveAttribute(
-      'data-visual-style',
-      'statistics-greenhouse',
-    );
-    expect(healthRecordSceneCss).toContain('--generated-health-glass-texture-size');
-    expect(healthRecordSceneCss).toContain('--generated-health-paper-texture-size');
-    expect(healthRecordSceneCss).toContain('--health-record-glass-texture-opacity: 0.08');
-    expect(healthRecordSceneCss).toContain('--health-record-paper-texture-opacity: 0.06');
-    expect(healthRecordSceneCss).toContain('.health-record-glass-panel::before');
-    expect(healthRecordSceneCss).toContain('.health-sleep-main-card--empty::before');
-    expect(healthRecordSceneCss).toContain('.health-diet-side-column .water-tracker-card.ant-card::before');
-    expect(healthRecordSceneCss).toContain(
-      'background-size: var(--generated-health-glass-texture-size)',
-    );
-    expect(healthRecordSceneCss).toContain(
-      'background-size: var(--generated-health-paper-texture-size)',
-    );
-    const glassPanelBlock = healthRecordSceneCss.match(
-      /\.health-record-glass-panel\s*\{([\s\S]*?)\n\}/u,
-    )?.[1] ?? '';
-    expect(glassPanelBlock).not.toContain('var(--generated-health-glass-texture, none),');
+
+    expect(healthRecordSceneCss).toContain('background: var(--lm-paper-bg)');
+    expect(healthRecordSceneCss).toContain('width: min(calc(100% - 32px), 1500px)');
+    expect(healthRecordSceneCss).toContain('.health-record-paper-panel');
+    expect(healthRecordSceneCss).toContain('--lm-paper-surface');
+    expect(healthRecordSceneCss).not.toContain('figma-greenhouse');
+    expect(healthRecordSceneCss).not.toContain('generated-health');
+    expect(healthRecordSceneCss).not.toContain('backdrop-filter: blur');
     expect(container.innerHTML).not.toContain('.figma');
   });
 
-  it('renders the diet local surface asset and routes scene controls', () => {
+  it('renders paper section tabs and routes scene controls', () => {
     const onSectionChange = vi.fn();
     const onTodayClick = vi.fn();
 
@@ -129,22 +105,13 @@ describe('HealthRecordScene', () => {
 
     const scene = screen.getByTestId('health-record-figma-scene');
     expect(scene).toHaveClass('health-record-figma-scene--diet');
-    expect(scene).toHaveAttribute('data-background-source', 'app-shared-greenhouse');
-    expect(scene).toHaveAttribute('data-background-asset', 'daily-summary-garden/garden-ground.png');
-    expect(scene).toHaveAttribute('data-health-surface-asset', 'ms1ylwks-ra8lxwo.png');
-    expect(screen.getByTestId('health-record-hero-plant')).toHaveAttribute(
-      'data-asset-name',
-      'ms1ylwl2-f3o1s2c.png',
-    );
-    expect(screen.queryByTestId('health-record-ai-chat-entry')).not.toBeInTheDocument();
-    expect(screen.getByTestId('health-record-section-switch-thumb')).toBeInTheDocument();
     expect(screen.getByRole('tablist', { name: '健康记录子界面' })).toHaveAttribute(
-      'data-active-section',
-      'diet',
+      'data-testid',
+      'health-record-section-switch',
     );
-    expect(screen.getByRole('tablist', { name: '健康记录子界面' })).toHaveAttribute(
-      'data-visual-style',
-      'statistics-greenhouse',
+    expect(screen.getByRole('tab', { name: '饮食/饮水' })).toHaveAttribute(
+      'aria-selected',
+      'true',
     );
 
     fireEvent.click(screen.getByRole('tab', { name: '睡眠' }));
@@ -152,5 +119,15 @@ describe('HealthRecordScene', () => {
 
     expect(onSectionChange).toHaveBeenCalledWith('sleep');
     expect(onTodayClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks the health date picker with the paper floating class', () => {
+    const { container } = renderScene();
+    const datePicker = container.querySelector('.health-record-date-picker');
+    expect(datePicker).not.toBeNull();
+    expect(healthRecordSceneSource).toContain('paper-floating');
+    expect(healthRecordSceneSource).not.toContain('figmaGreenhouse');
+    expect(healthRecordSceneSource).not.toContain('GeneratedEmptyState');
+    expect(healthRecordSceneCss).toContain('.health-record-date-picker.ant-picker');
   });
 });

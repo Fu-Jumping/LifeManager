@@ -8,7 +8,7 @@ import {
   AI_CHAT_SCENARIO_MATRIX,
   createAIChatScenarioSnapshot,
 } from '../shared/ai/chatScenarioFixtures';
-import { createAIChatOrchestrator } from './aiChatOrchestrator';
+import { createAIChatOrchestrator, WEB_SEARCH_CONSENT_CLARIFICATION_ID } from './aiChatOrchestrator';
 import type {
   AIAssistantCoachResponse,
   AIAssistantEntryContext,
@@ -198,6 +198,10 @@ const createHarness = (overrides: {
   omitRunAIWebSearch?: boolean;
   runReflection?: ReturnType<typeof vi.fn>;
   buildReflectionPack?: ReturnType<typeof vi.fn>;
+  turnSink?: import('./aiChat/turnSink').AITurnSink;
+  recallAnswer?: ReturnType<typeof vi.fn>;
+  /** 回看检索命中的证据（缺省空 → 模板路径；F3 模型组织路径需注入）。 */
+  recallMatchedEvidence?: Array<Record<string, unknown>>;
 } = {}) => {
   const snapshot = overrides.snapshot ?? createAIChatScenarioSnapshot();
   const parseInput = overrides.parseInput ?? vi.fn(async () => createParseResult());
@@ -244,7 +248,12 @@ const createHarness = (overrides: {
         excerpt: '统计页导出卡住',
       },
     ],
-    matchedEvidence: [],
+    matchedEvidence: overrides.recallMatchedEvidence ?? [],
+  }));
+  const recallAnswer = overrides.recallAnswer ?? vi.fn(async () => ({
+    ok: true,
+    replyText: '回看作答文本',
+    reasoning: undefined,
   }));
   const executeAIActionProposal = overrides.executeAIActionProposal
     ?? vi.fn(async ({ proposal }: { proposal: AIActionProposal }) => ({
@@ -273,6 +282,7 @@ const createHarness = (overrides: {
     parseInput,
     coach,
     freeformChat,
+    recallAnswer,
     buildContextPack,
     searchContextPack,
     buildActionProposals: overrides.buildActionProposals,
@@ -280,6 +290,8 @@ const createHarness = (overrides: {
     runReflection,
     buildReflectionPack,
     ...(overrides.omitRunAIWebSearch ? {} : { runAIWebSearch }),
+    ...(overrides.turnSink ? { turnSink: overrides.turnSink } : {}),
+    recallAnswer,
     createId: (() => {
       let index = 0;
       return () => {
@@ -295,6 +307,7 @@ const createHarness = (overrides: {
     parseInput,
     coach,
     freeformChat,
+    recallAnswer,
     buildContextPack,
     searchContextPack,
     executeAIActionProposal,
@@ -329,6 +342,29 @@ const runTurn = (
   activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
   weekRange: WEEK_RANGE,
   nowIso: AI_CHAT_FIXTURE_NOW,
+});
+
+const runTurnWithHistory = (
+  harness: ReturnType<typeof createHarness>,
+  text: string,
+  chatHistory: Array<{ role: 'user' | 'assistant'; content: string }>,
+) => harness.orchestrator.runAIChatTurn({
+  sessionId: 'session-1',
+  text,
+  entry: ENTRY,
+  snapshot: harness.snapshot,
+  provider: {
+    providerPreset: 'openai',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-test',
+    enableStreaming: false,
+  },
+  runtimeSettings: RUNTIME_SETTINGS,
+  toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+  activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+  weekRange: WEEK_RANGE,
+  nowIso: AI_CHAT_FIXTURE_NOW,
+  chatHistory,
 });
 
 const blockKinds = (result: Awaited<ReturnType<typeof runTurn>>) =>
@@ -981,6 +1017,24 @@ describe('aiChatOrchestrator', () => {
     expect(result.assistantMessage.text).not.toContain('整理成候选项');
   });
 
+  it('keeps a visibility-only empty draft as a candidate card without escalating to freeform', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          dailySummaryDraft: { appendText: '', showInLibrary: false },
+        },
+      })),
+      freeformChat: vi.fn(),
+    });
+
+    const result = await runTurn(harness, '把今天那条日记隐藏');
+
+    expect(harness.freeformChat).not.toHaveBeenCalled();
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'candidate-set')).toBe(true);
+  });
+
   it('still shows the candidate card when only a real draft appendText is present', async () => {
     const harness = createHarness({
       parseInput: vi.fn(async () => ({
@@ -1129,6 +1183,22 @@ describe('aiChatOrchestrator', () => {
     expect(harness.parseInput).not.toHaveBeenCalled();
     expect(harness.searchContextPack).toHaveBeenCalled();
     expect(blockKinds(result)).toEqual(['text', 'citations']);
+  });
+
+  // 2026-11-11 R7：记录密度问句必须走确定性 local-query 直答，不能再落 freeform
+  // （此前 freeform 系统提示词声明「看不到本地记录」，答不出真实日期）。
+  it('answers record-density questions from local aggregation instead of freeform', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createEmptyParseResult()),
+    });
+
+    const result = await runTurn(harness, '我最近一次记录比较多的日期是什么');
+
+    expect(harness.parseInput).not.toHaveBeenCalled();
+    expect(harness.freeformChat).not.toHaveBeenCalled();
+    expect(harness.searchContextPack).not.toHaveBeenCalled();
+    expect(result.routeId).toBe('local-query');
+    expect(result.assistantMessage.text).toMatch(/记录最多|没有找到任何本地记录/u);
   });
 
   it('admits web search is not configured when the search service is absent', async () => {
@@ -1350,6 +1420,40 @@ describe('aiChatOrchestrator P2 收口遗留治理: recall date range wiring', (
     expect(harness.searchContextPack).toHaveBeenCalledTimes(1);
     const call = harness.searchContextPack.mock.calls[0];
     expect(call[2]).toBeUndefined();
+  });
+
+  it('passes the resolved month range into the context pack search（2026-11-17 FM8）', async () => {
+    const harness = createHarness();
+
+    await runTurn(harness, '上个月我干了什么');
+
+    expect(harness.searchContextPack).toHaveBeenCalledTimes(1);
+    const call = harness.searchContextPack.mock.calls[0];
+    expect(call[2]).toEqual({
+      dateRange: {
+        label: '上月',
+        start: '2026-04-01',
+        end: '2026-04-30',
+      },
+    });
+  });
+
+  it('passes the resolved past single-day range into the context pack search（FM1 单日）', async () => {
+    const harness = createHarness();
+
+    // 「发生了什么」类问法已被当日回顾直答先接走（确定性更优）；此处用直答
+    // 覆盖不到的「有什么事」形态验证回看链路的单日区间透传。
+    await runTurn(harness, '3月12日那天有什么事');
+
+    expect(harness.searchContextPack).toHaveBeenCalledTimes(1);
+    const call = harness.searchContextPack.mock.calls[0];
+    expect(call[2]).toEqual({
+      dateRange: {
+        label: '当日',
+        start: '2026-03-12',
+        end: '2026-03-12',
+      },
+    });
   });
 });
 
@@ -1691,6 +1795,32 @@ describe('v3 批次2：多轮上下文与 coach 证据注入', () => {
     expect(writingCall).toBeUndefined();
   });
 
+  // 2026-11-11 R7：开放式记录类问法落到 freeform 时，上下文必须带按日聚合摘要，
+  // 让对话层能引用真实日期与条数；非记录意图不注入（控制 token）。
+  it('injects a local record-density digest into freeform context for record questions', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createEmptyParseResult()),
+    });
+
+    await runTurnWith(harness, '我这段时间记录得多不多，帮我看看');
+
+    expect(harness.freeformChat).toHaveBeenCalled();
+    const call = harness.freeformChat.mock.calls[0][0];
+    expect(call.context.contextSummary).toContain('本地记录摘要（应用实时统计，可直接引用）');
+  });
+
+  it('does not inject the record-density digest for unrelated chat', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createEmptyParseResult()),
+    });
+
+    await runTurnWith(harness, '陪我随便聊聊今天的心情');
+
+    const recordCall = harness.freeformChat.mock.calls
+      .find((call) => String(call[0]?.context?.contextSummary ?? '').includes('本地记录摘要'));
+    expect(recordCall).toBeUndefined();
+  });
+
   it('C20：handleAdvice 向 coach 传今日饮水确定性数据', async () => {
     const base = createAIChatScenarioSnapshot();
     const harness = createHarness({
@@ -1903,5 +2033,1511 @@ describe('v4 多轮专项:写作词表扩展与建议路由', () => {
 
     expect(harness.coach).toHaveBeenCalledTimes(1);
     expect(harness.parseInput).not.toHaveBeenCalled();
+  });
+});
+
+describe('高危速修 2026-10-28：复盘宾语守卫（H3）', () => {
+  it.each([
+    '帮我复盘一下这道数学题',
+    '复盘一下这局棋',
+    '别复盘周数据了，复盘一下这局棋哪里输了',
+    '复盘一下这场比赛',
+    '复盘一下这段代码哪里有 bug',
+  ])('「%s」是对具体对象的复盘请求，不进周复盘链路（落 capture）', async (text) => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createParseResult()),
+    });
+
+    const result = await runTurn(harness, text);
+
+    expect(harness.runReflection).not.toHaveBeenCalled();
+    expect(harness.parseInput).toHaveBeenCalledTimes(1);
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'reflection-letter'))
+      .toBe(false);
+  });
+
+  it.each([
+    '复盘一下我这周',
+    '帮我复盘一下这周的学习',
+    '复盘周数据',
+  ])('「%s」是周复盘请求，仍进周复盘链路', async (text) => {
+    const harness = createHarness();
+
+    await runTurn(harness, text);
+
+    expect(harness.runReflection).toHaveBeenCalledTimes(1);
+    expect(harness.parseInput).not.toHaveBeenCalled();
+  });
+
+  it('「反思信/骂醒」语义足够强，不受宾语守卫影响', async () => {
+    const harness = createHarness();
+
+    await runTurn(harness, '这周状态很差，写封信骂醒我');
+
+    expect(harness.runReflection).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('高危速修 2026-10-28：外搜词收窄与本地查询直答（M3）', () => {
+  it('「帮我查一下明天有什么课」问的是本地课表，由本地查询直答而非被外搜截胡', async () => {
+    const harness = createHarness();
+
+    const result = await runTurn(harness, '帮我查一下明天有什么课');
+
+    expect(harness.runAIWebSearch).not.toHaveBeenCalled();
+    expect(result.assistantMessage.text).not.toContain('联网搜索');
+    expect(result.assistantMessage.text).toContain('课');
+  });
+
+  it('「查一下这周喝了多少水」问的是本地饮水记录，由本地查询直答', async () => {
+    const harness = createHarness();
+
+    const result = await runTurn(harness, '查一下这周喝了多少水');
+
+    expect(harness.runAIWebSearch).not.toHaveBeenCalled();
+    expect(result.assistantMessage.text).not.toContain('联网搜索');
+  });
+
+  it('泛词外搜意图在本地探测落空后仍走外搜（联网未开启时如实提示，与 W07 口径一致）', async () => {
+    const harness = createHarness();
+
+    const result = await runTurn(harness, '查一下明天天气，我明天要出门');
+
+    expect(result.assistantMessage.text).toContain('联网搜索');
+    expect(harness.parseInput).not.toHaveBeenCalled();
+  });
+
+  it('强外搜词在场时跳过本地探测：「搜索最新喝水指南」不被本地饮水分支反向截走', async () => {
+    const harness = createHarness();
+
+    const result = await runTurn(harness, '搜索最新喝水指南');
+
+    expect(result.assistantMessage.text).toContain('联网搜索');
+    expect(harness.parseInput).not.toHaveBeenCalled();
+  });
+});
+
+describe('阶段 1（2026-10-28）：turnSink 回合事务收口（H1）', () => {
+  const buildAutoProposal = (): AIActionProposal => ({
+    id: 'proposal-turnsink-1',
+    sessionId: 'session-1',
+    messageId: 'assistant-message-pending',
+    toolName: 'task.markStatus',
+    title: '标记任务完成',
+    summary: '低风险自动执行',
+    arguments: { taskId: 'task-export-1', status: 'completed' },
+    riskLevel: 'low',
+    executionMode: 'auto',
+    confidence: 0.95,
+    targetRefs: [],
+    createdAt: AI_CHAT_FIXTURE_NOW,
+    status: 'pending',
+  });
+
+  it('自动执行的每条执行产生即经 turnSink 落库（执行记录最先落盘）', async () => {
+    const recordExecution = vi.fn(async () => undefined);
+    const recordProposal = vi.fn(async () => undefined);
+    const harness = createHarness({
+      buildActionProposals: vi.fn(() => [buildAutoProposal()]),
+      turnSink: {
+        recordExecution,
+        recordProposal,
+        getFailures: () => [],
+        retry: vi.fn(async () => []),
+      },
+    });
+
+    const result = await runTurn(harness, '把统计页导出标记为完成');
+
+    expect(result.executions).toHaveLength(1);
+    expect(recordExecution).toHaveBeenCalledTimes(1);
+    expect(recordExecution).toHaveBeenCalledWith(
+      expect.objectContaining({ proposalId: 'proposal-turnsink-1' }),
+    );
+    expect(recordProposal).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'proposal-turnsink-1' }),
+    );
+  });
+
+  it('turnSink 落库失败不掀翻整轮（失败由 sink 记账，回合结果照常返回）', async () => {
+    const harness = createHarness({
+      buildActionProposals: vi.fn(() => [buildAutoProposal()]),
+      turnSink: {
+        recordExecution: vi.fn(async () => {
+          throw new Error('db unavailable');
+        }),
+        recordProposal: vi.fn(async () => {
+          throw new Error('db unavailable');
+        }),
+        getFailures: () => [],
+        retry: vi.fn(async () => []),
+      },
+    });
+
+    const result = await runTurn(harness, '把统计页导出标记为完成');
+
+    expect(result.executions).toHaveLength(1);
+    expect(result.assistantMessage.status).not.toBe('failed');
+  });
+
+  it('不注入 turnSink 时行为与现状完全一致（评测路径合同）', async () => {
+    const harness = createHarness({
+      buildActionProposals: vi.fn(() => [buildAutoProposal()]),
+    });
+
+    const result = await runTurn(harness, '把统计页导出标记为完成');
+
+    expect(result.executions).toHaveLength(1);
+    expect(result.proposals).toHaveLength(1);
+  });
+});
+
+// P4（会话级候选池）：S3 注入透传 + S4 本地确定性补全。
+describe('阶段2 P4：候选池注入与空字段沿用', () => {
+  const poolRef = {
+    kind: 'tasks' as const,
+    index: 0,
+    payload: { title: '组会', planDate: '2026-05-26', startTime: '09:00', isDailyPlan: false },
+    summary: '新建任务「组会」，planDate=2026-05-26，startTime=09:00',
+    createdAt: AI_CHAT_FIXTURE_NOW,
+  };
+
+  it('capture 把 recentCandidates 透传给 parseInput（S3）', async () => {
+    const harness = createHarness();
+
+    await harness.orchestrator.runAIChatTurn({
+      sessionId: 'session-1',
+      text: '改到十点半',
+      entry: ENTRY,
+      snapshot: harness.snapshot,
+      provider: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-test',
+        enableStreaming: false,
+      },
+      runtimeSettings: RUNTIME_SETTINGS,
+      toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      recentCandidates: [poolRef],
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    expect(harness.parseInput).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recentCandidates: [poolRef],
+      }),
+      undefined,
+    );
+  });
+
+  it('MT08 形状：taskUpdates 只改时间时空 planDate 从池沿用（S4，先偏移后沿用）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => {
+        const base = createParseResult();
+        base.parsed.taskUpdates = [
+          { targetHint: '组会', startTime: '10:30' },
+        ];
+        base.parsed.tasks = [];
+        return base;
+      }),
+    });
+
+    const result = await harness.orchestrator.runAIChatTurn({
+      sessionId: 'session-1',
+      text: '组会改到十点半',
+      entry: ENTRY,
+      snapshot: harness.snapshot,
+      provider: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-test',
+        enableStreaming: false,
+      },
+      runtimeSettings: RUNTIME_SETTINGS,
+      toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      recentCandidates: [poolRef],
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    const candidateBlock = result.assistantMessage.blocks.find(
+      (block) => block.kind === 'candidate-set',
+    );
+    expect(candidateBlock?.kind === 'candidate-set' && candidateBlock.payload.taskUpdates?.[0])
+      .toMatchObject({
+        targetHint: '组会',
+        startTime: '10:30',
+        planDate: '2026-05-26',
+      });
+  });
+
+  it('池为空时候选字段零改动（S4 守护）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => {
+        const base = createParseResult();
+        base.parsed.taskUpdates = [
+          { targetHint: '组会', startTime: '10:30' },
+        ];
+        base.parsed.tasks = [];
+        return base;
+      }),
+    });
+
+    const result = await harness.orchestrator.runAIChatTurn({
+      sessionId: 'session-1',
+      text: '组会改到十点半',
+      entry: ENTRY,
+      snapshot: harness.snapshot,
+      provider: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-test',
+        enableStreaming: false,
+      },
+      runtimeSettings: RUNTIME_SETTINGS,
+      toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      nowIso: AI_CHAT_FIXTURE_NOW,
+    });
+
+    const candidateBlock = result.assistantMessage.blocks.find(
+      (block) => block.kind === 'candidate-set',
+    );
+    expect(candidateBlock?.kind === 'candidate-set' && candidateBlock.payload.taskUpdates?.[0])
+      .toMatchObject({ targetHint: '组会', startTime: '10:30' });
+    expect(
+      candidateBlock?.kind === 'candidate-set' && candidateBlock.payload.taskUpdates?.[0].planDate,
+    ).toBeUndefined();
+  });
+});
+
+// 阶段 3 R3：回合路由归属标注（additive）。
+describe('阶段3 R3：runAIChatTurn 返回 routeId', () => {
+  it.each([
+    ['生成本周反思信', 'weekly-reflection'],
+    ['搜索最新喝水指南', 'external-search-strong'],
+    ['那明天我该专注多久合适？', 'advice'],
+    ['上上周我干了啥', 'recall'],
+    ['最近压力好大', 'emotional-support'],
+  ])('「%s」命中路由 %s 并随结果返回', async (text, expectedRouteId) => {
+    const harness = createHarness();
+    const result = await runTurn(harness, text);
+    expect(result.routeId).toBe(expectedRouteId);
+  });
+
+  it('不命中任何专用分支时归属 capture 兜底', async () => {
+    const harness = createHarness();
+    const result = await runTurn(harness, '帮我记录一个任务，明天上午十点开会');
+    expect(result.routeId).toBe('capture');
+  });
+});
+
+describe('包2 G4：capture 新建任务过去日期提示', () => {
+  // 2026-11-10 S6 去重守卫（展示层）：habitCandidates 与现有习惯同名时出可见警告，
+  // 确认层（confirmHabitCandidate）不会重复创建；无同名时不警告。
+  it('habitCandidates 与现有习惯同名时追加重复警告块（S6）', async () => {
+    const baseSnapshot = createAIChatScenarioSnapshot();
+    const harness = createHarness({
+      snapshot: {
+        ...baseSnapshot,
+        habits: [
+          {
+            id: 'h3', title: '背单词', type: 'count', goal: 50, unit: '个',
+            frequency: { type: 'daily' }, timeOfDay: 'any', icon: 'Book', color: '#3b82f6',
+            archived: false, createdAt: '2026-09-01T00:00:00.000Z', updatedAt: '2026-09-01T00:00:00.000Z', deletedAt: null,
+          },
+        ],
+      },
+      parseInput: vi.fn(async () => ({
+        ...createParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          habitCandidates: [
+            { title: '背单词', type: 'count', goal: 20, unit: '个', frequency: { type: 'weekly', days: [1, 2, 3, 4, 5] }, timeOfDay: 'morning' },
+          ],
+        },
+      })),
+    });
+
+    const result = await runTurn(harness, '工作日每天早上背二十个单词');
+
+    const warningBlock = result.assistantMessage.blocks.find((block) => block.kind === 'warning');
+    expect(warningBlock).toBeDefined();
+    if (warningBlock?.kind === 'warning') {
+      expect(warningBlock.warnings[0]).toContain('已存在同名习惯');
+      expect(warningBlock.warnings[0]).toContain('背单词');
+    }
+    expect(blockKinds(result)).toContain('candidate-set');
+  });
+
+  it('habitCandidates 无同名习惯时不追加重复警告块（S6 负向）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          habitCandidates: [
+            { title: '冥想', type: 'time', goal: 10, unit: '分钟', frequency: { type: 'daily' }, timeOfDay: 'evening' },
+          ],
+        },
+      })),
+    });
+
+    const result = await runTurn(harness, '想养成每天冥想十分钟的习惯');
+
+    const warningBlock = result.assistantMessage.blocks.find((block) => block.kind === 'warning');
+    if (warningBlock?.kind === 'warning') {
+      expect(warningBlock.warnings.join('; ')).not.toContain('已存在同名习惯');
+    }
+    expect(blockKinds(result)).toContain('candidate-set');
+  });
+
+  it('候选日期在过去时追加警告块，不阻断候选卡', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          tasks: [{ title: '补记的周报', planDate: '2026-05-20', isDailyPlan: false }],
+        },
+      })),
+    });
+
+    const result = await runTurn(harness, '补记一下上周的周报');
+
+    const warningBlock = result.assistantMessage.blocks.find((block) => block.kind === 'warning');
+    expect(warningBlock).toBeDefined();
+    if (warningBlock?.kind === 'warning') {
+      expect(warningBlock.warnings[0]).toContain('日期在过去');
+      expect(warningBlock.warnings[0]).toContain('2026-05-20');
+    }
+    expect(blockKinds(result)).toContain('candidate-set');
+  });
+
+  it('候选日期在当天或未来时不追加警告块', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          tasks: [{ title: '正常任务', planDate: AI_CHAT_FIXTURE_TOMORROW, isDailyPlan: true }],
+        },
+      })),
+    });
+
+    const result = await runTurn(harness, '明天记得写周报');
+
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'warning')).toBe(false);
+  });
+});
+
+describe('包3 G7：会话上次活跃日期透传', () => {
+  const runTurnWithSessionDate = async (
+    harness: ReturnType<typeof createHarness>,
+    sessionLastActiveDate?: string,
+  ) => harness.orchestrator.runAIChatTurn({
+    sessionId: 'session-1',
+    text: '记一下今天喝水 300ml',
+    entry: ENTRY,
+    snapshot: harness.snapshot,
+    provider: {
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-test',
+      enableStreaming: false,
+    },
+    runtimeSettings: RUNTIME_SETTINGS,
+    toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+    activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+    weekRange: WEEK_RANGE,
+    nowIso: AI_CHAT_FIXTURE_NOW,
+    ...(sessionLastActiveDate ? { sessionLastActiveDate } : {}),
+  });
+
+  it('提供时写入 parse 上下文；缺省时上下文不带该字段', async () => {
+    const harnessWithDate = createHarness({
+      parseInput: vi.fn(async () => createParseResult()),
+    });
+    await runTurnWithSessionDate(harnessWithDate, '2026-05-22');
+    const callArg = harnessWithDate.parseInput.mock.calls[0][0];
+    expect(callArg.context.sessionLastActiveDate).toBe('2026-05-22');
+
+    const harnessWithout = createHarness({
+      parseInput: vi.fn(async () => createParseResult()),
+    });
+    await runTurnWithSessionDate(harnessWithout);
+    const callArgWithout = harnessWithout.parseInput.mock.calls[0][0];
+    expect(callArgWithout.context.sessionLastActiveDate).toBeUndefined();
+  });
+});
+
+// 澄清链路体检修复（2026-11-11）：外搜确认闭环、星期矛盾去重收窄、风险澄清话术。
+describe('澄清链路体检：外搜确认闭环与星期矛盾去重收窄', () => {
+  const WEB_TOOL_STATE = {
+    localRecords: true,
+    webSearch: true,
+    knowledgeBase: false,
+    mcp: false,
+  };
+
+  const runTurnWithExtras = async (
+    harness: ReturnType<typeof createHarness>,
+    text: string,
+    extra: Partial<Parameters<ReturnType<typeof createAIChatOrchestrator>['runAIChatTurn']>[0]> = {},
+    toolState = WEB_TOOL_STATE,
+  ) => harness.orchestrator.runAIChatTurn({
+    sessionId: 'session-1',
+    text,
+    entry: ENTRY,
+    snapshot: harness.snapshot,
+    provider: {
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-test',
+      enableStreaming: false,
+    },
+    runtimeSettings: RUNTIME_SETTINGS,
+    toolState,
+    activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+    weekRange: WEEK_RANGE,
+    nowIso: AI_CHAT_FIXTURE_NOW,
+    ...extra,
+  });
+
+  it('外搜确认澄清携带发起轮次的原始输入（originTurnText）', async () => {
+    const harness = createHarness();
+    const text = '结合我最近的记录，查一下最新的睡眠建议。';
+
+    const result = await runTurnWithExtras(harness, text);
+
+    const consent = result.clarifications.find(
+      (state) => state.id === WEB_SEARCH_CONSENT_CLARIFICATION_ID,
+    );
+    expect(consent).toBeDefined();
+    expect(consent?.originTurnText).toBe(text);
+    expect(harness.runAIWebSearch).not.toHaveBeenCalled();
+  });
+
+  it('已授权 query-only 时跳过确认澄清直接搜索，且不携带本地摘要', async () => {
+    const harness = createHarness();
+
+    const result = await runTurnWithExtras(
+      harness,
+      '结合我最近的记录，查一下最新的睡眠建议。',
+      { webSearchConsent: 'query-only' },
+    );
+
+    expect(harness.runAIWebSearch).toHaveBeenCalledTimes(1);
+    expect(harness.runAIWebSearch.mock.calls[0][0]).toMatchObject({ sendLocalContext: false });
+    expect(result.clarifications).toHaveLength(0);
+    expect(blockKinds(result)).toContain('tool-call');
+  });
+
+  it('已授权 allow-local-context 时搜索携带本地摘要', async () => {
+    const harness = createHarness();
+
+    await runTurnWithExtras(
+      harness,
+      '结合我最近的记录，查一下最新的睡眠建议。',
+      { webSearchConsent: 'allow-local-context' },
+    );
+
+    expect(harness.runAIWebSearch).toHaveBeenCalledTimes(1);
+    expect(harness.runAIWebSearch.mock.calls[0][0]).toMatchObject({ sendLocalContext: true });
+  });
+
+  it('含「周」字的无关澄清问题不再吞掉星期矛盾澄清', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createParseResult(),
+        parsed: {
+          ...createParseResult().parsed,
+          clarificationQuestions: [
+            {
+              id: 'q-repeat',
+              question: '这周要重复几次？',
+              selectionMode: 'single',
+              options: [],
+            },
+          ],
+        },
+      })),
+    });
+
+    // 夹具锚点 2026-05-24 为周日：声称「今天周一」构成矛盾。
+    const result = await runTurnWithExtras(
+      harness,
+      '今天周一，我去了趟医院',
+      {},
+      { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+    );
+
+    // parse 澄清 + 注入的矛盾澄清同轮共存（旧口径 JSON 全量含「周」即吞掉后者）。
+    expect(result.clarifications).toHaveLength(2);
+    expect(result.clarifications.some(
+      (state) => state.id === 'clarification-today-weekday-conflict',
+    )).toBe(true);
+  });
+
+  it('parse 已就今天星期出澄清时矛盾澄清仍去重', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createParseResult(),
+        parsed: {
+          ...createParseResult().parsed,
+          clarificationQuestions: [
+            {
+              id: 'q-weekday',
+              question: '你说的是今天周一还是周日？',
+              selectionMode: 'single',
+              options: [],
+            },
+          ],
+        },
+      })),
+    });
+
+    const result = await runTurnWithExtras(
+      harness,
+      '今天周一，我去了趟医院',
+      {},
+      { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+    );
+
+    expect(result.clarifications).toHaveLength(1);
+    expect(result.clarifications[0]?.question.id).toBe('q-weekday');
+  });
+
+  it('risk-confirm 澄清分支话术不再说「多个可能目标」', async () => {
+    const riskyProposal: AIActionProposal = {
+      id: 'proposal-risky',
+      sessionId: 'session-1',
+      messageId: 'message-1',
+      toolName: 'task.delete',
+      title: '删除旧任务',
+      summary: '高风险：删除不可自动执行',
+      arguments: {},
+      riskLevel: 'high',
+      executionMode: 'confirm',
+      confidence: 0.9,
+      targetRefs: [],
+      createdAt: AI_CHAT_FIXTURE_NOW,
+      status: 'pending',
+    };
+    const harness = createHarness({
+      buildActionProposals: vi.fn(() => [riskyProposal]),
+    });
+
+    const result = await runTurnWithExtras(
+      harness,
+      '把任务改一下',
+      {},
+      { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+    );
+
+    expect(result.assistantMessage.blocks[0]).toMatchObject({
+      kind: 'text',
+      text: '其中有些操作风险较高，我不会直接执行，先确认一下你想怎么处理。',
+    });
+    expect(result.clarifications[0]?.kind).toBe('risk-confirm');
+    expect(result.clarifications[0]?.relatedProposalIds).toEqual(['proposal-risky']);
+  });
+});
+
+// 2026-11-17 历史材料读取轮（F3）：回看模型组织三路径。
+describe('aiChatOrchestrator F3：recall 模型组织与模板保底', () => {
+  const matched = [{
+    id: 'journal-1',
+    sourceType: 'journal',
+    sourceId: 'journal-1',
+    title: '2026-05-10 日记',
+    summary: '去了长城',
+    date: '2026-05-10',
+    excerpt: '国庆假期第一天，和朋友去了长城。',
+  }];
+
+  it('命中证据时走回看作答通道：正文为模型文本、引用仍确定性生成', async () => {
+    const recallAnswer = vi.fn(async () => ({
+      ok: true,
+      replyText: '上周你去了长城 [1]。',
+      reasoning: '思考内容',
+    }));
+    const harness = createHarness({ recallAnswer, recallMatchedEvidence: matched });
+    const result = await runTurn(harness, '上周我干了什么');
+
+    expect(result.routeId).toBe('recall');
+    expect(recallAnswer).toHaveBeenCalledTimes(1);
+    const evidenceArg = recallAnswer.mock.calls[0][0].evidence;
+    expect(evidenceArg[0]).toMatchObject({ label: '2026-05-10 日记', sourceType: 'journal' });
+    // 测试锚点（2026-05-18 周一）下「上周」解析为自然周区间，区间标签随载荷传入。
+    expect(recallAnswer.mock.calls[0][0].rangeLabel).toBe('上周（2026-05-11 至 2026-05-17）');
+    expect(result.assistantMessage.blocks.some(
+      (block) => block.kind === 'thinking',
+    )).toBe(true);
+    const textBlock = result.assistantMessage.blocks.find((block) => block.kind === 'text');
+    expect(textBlock && textBlock.kind === 'text' ? textBlock.text : '').toBe('上周你去了长城 [1]。');
+    expect(result.assistantMessage.blocks.some(
+      (block) => block.kind === 'citations',
+    )).toBe(true);
+  });
+
+  it('回看作答失败时退回模板回答（保底不空转）', async () => {
+    const recallAnswer = vi.fn(async () => ({
+      ok: false,
+      replyText: '',
+      error: { code: 'timeout', retryable: true, message: '超时' },
+    }));
+    const harness = createHarness({ recallAnswer, recallMatchedEvidence: matched });
+    const result = await runTurn(harness, '上周我干了什么');
+
+    expect(result.routeId).toBe('recall');
+    const textBlock = result.assistantMessage.blocks.find((block) => block.kind === 'text');
+    expect(textBlock && textBlock.kind === 'text' ? textBlock.text : '').toBe('上周拖延最多的是统计页导出。');
+    expect(result.assistantMessage.blocks.some(
+      (block) => block.kind === 'citations',
+    )).toBe(true);
+  });
+
+  it('回看作答抛错时同样退回模板回答', async () => {
+    const recallAnswer = vi.fn(async () => { throw new Error('network down'); });
+    const harness = createHarness({ recallAnswer, recallMatchedEvidence: matched });
+    const result = await runTurn(harness, '上周我干了什么');
+
+    const textBlock = result.assistantMessage.blocks.find((block) => block.kind === 'text');
+    expect(textBlock && textBlock.kind === 'text' ? textBlock.text : '').toBe('上周拖延最多的是统计页导出。');
+  });
+
+  it('零命中时不调回看作答通道（诚实模板）', async () => {
+    const recallAnswer = vi.fn(async () => ({ ok: true, replyText: '不该被调用' }));
+    const harness = createHarness({ recallAnswer });
+    const result = await runTurn(harness, '上周我干了什么');
+
+    expect(recallAnswer).not.toHaveBeenCalled();
+    const textBlock = result.assistantMessage.blocks.find((block) => block.kind === 'text');
+    // 空命中走模板保底（mock 的固定答案文本）。
+    expect(textBlock && textBlock.kind === 'text' ? textBlock.text : '').toBe('上周拖延最多的是统计页导出。');
+  });
+
+  it('带区间锚点词时区间标签随载荷传入回看作答', async () => {
+    const recallAnswer = vi.fn(async () => ({ ok: true, replyText: '文本' }));
+    const harness = createHarness({ recallAnswer, recallMatchedEvidence: matched });
+    await runTurn(harness, '上上周我干了啥');
+
+    expect(recallAnswer.mock.calls[0][0].rangeLabel).toBe('上上周（2026-05-04 至 2026-05-10）');
+  });
+});
+
+// 2026-11-17 2.1.41 修复 B：短追问继承直答（RM63 治本）。
+describe('aiChatOrchestrator 2.1.41 B：followup-inherit 短追问继承', () => {
+  const COURSE_ANSWER = '周一（2026-05-18）共 1 门课：\n1. 高等数学 08:00-09:35 · 张老师';
+
+  const courseSnapshot = () => {
+    const snapshot = createAIChatScenarioSnapshot();
+    snapshot.courses = [
+      {
+        id: 'course-1',
+        name: '高等数学',
+        teacher: '张老师',
+        color: '#3b82f6',
+        schedule: [
+          {
+            id: 'schedule-1',
+            dayOfWeek: 1,
+            startTime: '08:00',
+            endTime: '09:35',
+            weekType: 'all' as const,
+            startWeek: 1,
+            endWeek: 16,
+          },
+        ],
+        semesterId: '',
+        createdAt: '2026-05-18T08:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    return snapshot;
+  };
+
+  it('课表直答后「明天呢」继承课程主题直答明天课表（RM63 治本）', async () => {
+    const harness = createHarness({ snapshot: courseSnapshot() });
+    const result = await runTurnWithHistory(harness, '明天呢', [
+      { role: 'user', content: '今天有什么课' },
+      { role: 'assistant', content: COURSE_ANSWER },
+    ]);
+
+    expect(result.routeId).toBe('followup-inherit');
+    const textBlock = result.assistantMessage.blocks.find((block) => block.kind === 'text');
+    // 锚点 2026-05-24 为周日，「明天」= 05-25 周一：直答应报周一的真实课表
+    // （恰好周一有高数课），不得像基线那样编造出不存在的课。
+    const answer = textBlock && textBlock.kind === 'text' ? textBlock.text : '';
+    expect(answer).toContain('2026-05-25');
+    expect(answer).toContain('高等数学');
+    expect(answer).not.toContain('大学物理');
+    expect(harness.parseInput).not.toHaveBeenCalled();
+    expect(harness.freeformChat).not.toHaveBeenCalled();
+  });
+
+  it('花销直答后「那上周呢」继承花销主题走周口径直答', async () => {
+    const harness = createHarness();
+    const result = await runTurnWithHistory(harness, '那上周呢', [
+      { role: 'user', content: '上个月花了多少钱' },
+      { role: 'assistant', content: '本月（2026-05-01 至 2026-05-31）没有饮食花费记录。' },
+    ]);
+
+    expect(result.routeId).toBe('followup-inherit');
+    const textBlock = result.assistantMessage.blocks.find((block) => block.kind === 'text');
+    expect(textBlock && textBlock.kind === 'text' ? textBlock.text : '').toContain('2026-05-11');
+  });
+
+  it('睡眠直答后「明天呢」未来×当日型主题确定性诚实回答不进模型', async () => {
+    const harness = createHarness();
+    const result = await runTurnWithHistory(harness, '明天呢', [
+      { role: 'user', content: '昨天睡得怎么样' },
+      { role: 'assistant', content: '2026-05-23 睡眠：23:10 入睡，06:50 起床，共 7 小时 40 分钟' },
+    ]);
+
+    expect(result.routeId).toBe('followup-inherit');
+    const textBlock = result.assistantMessage.blocks.find((block) => block.kind === 'text');
+    expect(textBlock && textBlock.kind === 'text' ? textBlock.text : '').toBe('明天还没有睡眠记录。');
+    expect(harness.freeformChat).not.toHaveBeenCalled();
+  });
+
+  it('回看组织回答后「那上上周呢」继承区间回看走 recall 路由（RM61 补强）', async () => {
+    const harness = createHarness({
+      recallAnswer: vi.fn(async () => ({
+        ok: true,
+        replyText: '上周（2026-10-05 至 2026-10-11）你完成了英语听力打卡五次，数据库作业推进过半 [1]。',
+      })),
+      recallMatchedEvidence: [{
+        id: 'journal-1',
+        sourceType: 'journal',
+        sourceId: 'journal-1',
+        title: '2026-05-10 日记',
+        summary: '记录',
+        date: '2026-05-10',
+        excerpt: '记录内容',
+      }],
+    });
+    const result = await runTurnWithHistory(harness, '那上上周呢', [
+      { role: 'user', content: '上周我做了什么' },
+      { role: 'assistant', content: '上周（2026-10-05 至 2026-10-11）你完成了英语听力打卡五次，数据库作业推进过半 [1]。' },
+    ]);
+
+    expect(result.routeId).toBe('recall');
+    expect(harness.freeformChat).not.toHaveBeenCalled();
+  });
+
+  it('守护：非短追问/无历史/主题不识别放行原流程', async () => {
+    const harness = createHarness();
+    const noHistory = await runTurnWithHistory(harness, '明天呢', []);
+    expect(noHistory.routeId).not.toBe('followup-inherit');
+
+    const unrecognized = await runTurnWithHistory(harness, '明天呢', [
+      { role: 'user', content: '随便聊聊' },
+      { role: 'assistant', content: '好呀，想聊点什么？' },
+    ]);
+    expect(unrecognized.routeId).not.toBe('followup-inherit');
+
+    const notFollowup = await runTurn(harness, '明天我该专注多久合适？');
+    expect(notFollowup.routeId).not.toBe('followup-inherit');
+  });
+});
+
+// 2026-11-17 口语化探索轮（CV13）：泛指 targetHint 守卫。
+describe('aiChatOrchestrator 口语化探索轮：泛指 targetHint 守卫（CV13）', () => {
+  const createVagueUpdateResult = (
+    taskUpdates: Array<{ targetHint: string; status?: string; planDate?: string }>,
+  ) => ({
+    ...createEmptyParseResult(),
+    parsed: {
+      ...createEmptyAIAssistantParsePayload(),
+      taskUpdates: taskUpdates as never,
+    },
+  });
+
+  it('纯泛指候选剥除并转澄清，不出候选卡不落兜底对话', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createVagueUpdateResult([
+        { targetHint: '上次说的那个任务', status: 'completed' },
+      ])),
+      freeformChat: vi.fn(),
+      buildActionProposals: vi.fn(() => []),
+    });
+
+    const result = await runTurn(harness, '上次说的那个任务弄完了');
+
+    expect(harness.freeformChat).not.toHaveBeenCalled();
+    expect(blockKinds(result)).not.toContain('candidate-set');
+    expect(blockKinds(result)).toContain('clarification');
+    expect(result.clarifications).toHaveLength(1);
+    expect(result.clarifications[0]?.kind).toBe('field-missing');
+    expect(result.clarifications[0]?.question.question).toContain('哪个任务');
+  });
+
+  it('混合候选：泛指剥除、具体目标保留并在候选卡附澄清', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createVagueUpdateResult([
+        { targetHint: '那个', status: 'completed' },
+        { targetHint: '高数作业', status: 'completed' },
+      ])),
+      freeformChat: vi.fn(),
+      buildActionProposals: vi.fn(() => []),
+    });
+
+    const result = await runTurn(harness, '把那个弄完了，高数作业也弄完了');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    expect(candidateBlock).toBeTruthy();
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.taskUpdates.map((candidate) => candidate.targetHint)).toEqual(['高数作业']);
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'clarification')).toBe(true);
+  });
+
+  it('含内容词的 targetHint 不误伤（「数据库的东西」保留为候选）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createVagueUpdateResult([
+        { targetHint: '数据库的东西', planDate: '2026-10-16' },
+      ])),
+      freeformChat: vi.fn(),
+      buildActionProposals: vi.fn(() => []),
+    });
+
+    const result = await runTurn(harness, '把那个数据库的东西推迟一天');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    expect(candidateBlock).toBeTruthy();
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'clarification')).toBe(false);
+  });
+});
+
+// 2026-11-18 观察项跟进（CV26）：新建任务与既有任务同日疑似重复的可见警告。
+describe('aiChatOrchestrator 观察项跟进：同日疑似重复任务警告（CV26）', () => {
+  const baseSnapshot = createAIChatScenarioSnapshot();
+  const snapshotWithBanHui = () => ({
+    ...baseSnapshot,
+    tasks: [
+      {
+        id: 'task-banhui',
+        title: '班会',
+        status: 'todo' as const,
+        planDate: '2026-05-24',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-05-24T08:00:00.000Z',
+        updatedAt: '2026-05-24T08:00:00.000Z',
+      },
+    ],
+  });
+  const createNewTaskResult = (planDate: string) => ({
+    ...createEmptyParseResult(),
+    parsed: {
+      ...createEmptyAIAssistantParsePayload(),
+      tasks: [
+        { title: '开班会', planDate, startTime: '15:00', isDailyPlan: false },
+      ] as never,
+    },
+  });
+
+  it('CV26：同日互含（开班会⊃班会）时出疑似重复警告', async () => {
+    const harness = createHarness({
+      snapshot: snapshotWithBanHui(),
+      parseInput: vi.fn(async () => createNewTaskResult('2026-05-24')),
+      buildActionProposals: vi.fn(() => []),
+    });
+
+    const result = await runTurn(harness, '诶对了，今天下午三点要开班会');
+
+    const warningBlock = result.assistantMessage.blocks.find((block) => block.kind === 'warning');
+    expect(warningBlock).toBeTruthy();
+    expect(JSON.stringify(warningBlock)).toContain('可能是同一事项');
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'candidate-set')).toBe(true);
+  });
+
+  it('日期不同不误伤（无警告）', async () => {
+    const harness = createHarness({
+      snapshot: snapshotWithBanHui(),
+      parseInput: vi.fn(async () => createNewTaskResult('2026-05-26')),
+      buildActionProposals: vi.fn(() => []),
+    });
+
+    const result = await runTurn(harness, '后天下午三点要开班会');
+
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'warning')).toBe(false);
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'candidate-set')).toBe(true);
+  });
+});
+
+// 2026-11-18 观察项跟进（CV27/CV38）：已产结构化候选时草稿逐行去重复（硬防线，
+// 提示词条目被模型绕过时的确定性兜底）。
+describe('aiChatOrchestrator 观察项跟进：草稿与结构化候选去重复（CV27/CV38）', () => {
+  const createDietDraftResult = (draftText: string, dietNames: string[]) => ({
+    ...createEmptyParseResult(),
+    parsed: {
+      ...createEmptyAIAssistantParsePayload(),
+      dietCandidates: dietNames.map((name) => ({
+        date: null, time: null, mealType: 'lunch', name, tags: [], quantityText: null, cost: null,
+      })) as never,
+      dailySummaryDraft: { appendText: draftText },
+    },
+  });
+
+  it('CV27：草稿行含饮食候选名时剔除该行，空稿不再出候选卡', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createDietDraftResult(
+        '## 今日记录\n- 中午吃了食堂，觉得挺好吃的。',
+        ['食堂'],
+      )),
+      buildActionProposals: vi.fn(() => []),
+    });
+
+    const result = await runTurn(harness, '那个啥，今天中午吃了食堂，还挺好吃的');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    expect(candidateBlock).toBeTruthy();
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.dailySummaryDraft?.appendText?.trim() ?? '').toBe('');
+  });
+
+  it('草稿行不含候选名时保留（感受不丢失）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => createDietDraftResult(
+        '## 今日记录\n- 觉得今天节奏还行，没那么焦虑。',
+        ['食堂'],
+      )),
+      buildActionProposals: vi.fn(() => []),
+    });
+
+    const result = await runTurn(harness, '今天中午吃了食堂，觉得节奏还行');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.dailySummaryDraft?.appendText).toContain('没那么焦虑');
+  });
+
+  it('无结构化候选时草稿原样保留', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          dietCandidates: [],
+          dailySummaryDraft: { appendText: '## 今日记录\n- 中午吃了食堂。' },
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+
+    const result = await runTurn(harness, '记一下今天中午吃了食堂');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.dailySummaryDraft?.appendText).toContain('中午吃了食堂');
+  });
+});
+
+// ── 大段混杂并行 capture 与 capture 层守卫（2026-11-18 探索轮修复，计划
+// docs/plans/2026-11-18-ai-assistant-colloquial-vague-block-explore-fix-plan.md）────
+describe('aiChatOrchestrator 大段混杂并行 capture 与守卫', () => {
+  const MIXED_ADVICE_TEXT = '早上八点吃了包子喝了豆浆，上午一直在摸鱼啥也没干成，你说我这拖延症咋整啊，下午还得写实验报告';
+  const MIXED_EMOTION_TEXT = '今天真的心态崩了学不进去，中午就随便吃了碗面花了十二块，下午瘫着刷了俩小时手机';
+
+  it('建议通道长混杂段：回复保留且并行 capture 附加候选卡', async () => {
+    const harness = createHarness();
+    const result = await runTurn(harness, MIXED_ADVICE_TEXT);
+
+    expect(result.routeId).toBe('advice');
+    const kinds = blockKinds(result);
+    expect(kinds).toContain('candidate-set');
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.dietCandidates.length).toBeGreaterThan(0);
+    // 建议正文与摘要仍在（并行 capture 不顶掉主通道回复）。
+    expect(kinds).toContain('analysis-summary');
+  });
+
+  it('情绪通道长混杂段：共情回复保留且并行 capture 附加候选卡', async () => {
+    const harness = createHarness();
+    const result = await runTurn(harness, MIXED_EMOTION_TEXT);
+
+    expect(result.routeId).toBe('emotional-support');
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.dietCandidates.length).toBeGreaterThan(0);
+    // 共情正文仍在。
+    expect(result.assistantMessage.blocks.some((block) => block.kind === 'text' && block.text.length > 0)).toBe(true);
+  });
+
+  it('短建议问句不触发并行 capture（零附加）', async () => {
+    const harness = createHarness();
+    const result = await runTurn(harness, '最近总是熬夜，咋整？');
+
+    expect(result.routeId).toBe('advice');
+    expect(blockKinds(result)).not.toContain('candidate-set');
+  });
+
+  it('长纯倾诉无记录信号不触发并行 capture', async () => {
+    const harness = createHarness();
+    const result = await runTurn(harness, '今天真的心态崩了学不进去，感觉自己像个废物，什么都做不好，真的特别的烦');
+
+    expect(result.routeId).toBe('emotional-support');
+    expect(blockKinds(result)).not.toContain('candidate-set');
+    expect(harness.parseInput).not.toHaveBeenCalled();
+  });
+
+  it('泛指新建任务候选被剥除并转澄清，内容词任务保留', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          tasks: [
+            { title: '把上次说的那个东西弄完', planDate: AI_CHAT_FIXTURE_ACTIVE_DATE, dateMode: 'single' as const },
+            { title: '弄答辩的东西', planDate: AI_CHAT_FIXTURE_ACTIVE_DATE, dateMode: 'single' as const },
+          ],
+          waterCandidate: { date: AI_CHAT_FIXTURE_ACTIVE_DATE, amount: 400 },
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '下午把上次说的那个东西弄完，然后喝了一杯水');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.tasks.map((task) => task.title)).toEqual(['弄答辩的东西']);
+    expect(candidateBlock.payload.waterCandidate?.amount).toBe(400);
+    // 泛指项转澄清。
+    const clarifyText = result.assistantMessage.blocks
+      .filter((block) => block.kind === 'clarification')
+      .flatMap((block) => (block.kind === 'clarification' ? block.questions : []))
+      .map((question) => question.question)
+      .join(' ');
+    expect(clarifyText).toContain('新建');
+  });
+
+  it('序数指代 + 候选池多任务：更新候选剥除并澄清列池标题', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          taskUpdates: [
+            { targetHint: '看电影', planDate: AI_CHAT_FIXTURE_ACTIVE_DATE },
+          ],
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const now = new Date().toISOString();
+    const result = await harness.orchestrator.runAIChatTurn({
+      sessionId: 'session-1',
+      text: '把前一个挪到今天吧',
+      entry: ENTRY,
+      snapshot: harness.snapshot,
+      provider: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-test',
+        enableStreaming: false,
+      },
+      runtimeSettings: RUNTIME_SETTINGS,
+      toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      nowIso: AI_CHAT_FIXTURE_NOW,
+      recentCandidates: [
+        {
+          kind: 'tasks',
+          index: 0,
+          payload: { title: '交高数作业', planDate: AI_CHAT_FIXTURE_TOMORROW },
+          summary: '新建任务「交高数作业」，planDate=2026-05-25',
+          createdAt: now,
+        },
+        {
+          kind: 'tasks',
+          index: 1,
+          payload: { title: '数据库作业', planDate: AI_CHAT_FIXTURE_TOMORROW },
+          summary: '新建任务「数据库作业」，planDate=2026-05-25',
+          createdAt: now,
+        },
+      ],
+    });
+
+    // 更新候选剥除后段内无其余候选 → 按既有出口走纯澄清分支（不出候选卡）。
+    expect(blockKinds(result)).not.toContain('candidate-set');
+    const options = result.assistantMessage.blocks
+      .filter((block) => block.kind === 'clarification')
+      .flatMap((block) => (block.kind === 'clarification' ? block.questions : []))
+      .flatMap((question) => question.options)
+      .map((option) => option.label);
+    expect(options).toContain('交高数作业');
+    expect(options).toContain('数据库作业');
+  });
+
+  it('序数指代 + 候选池唯一任务：更新候选保留', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          taskUpdates: [
+            { targetHint: '交高数作业', planDate: AI_CHAT_FIXTURE_ACTIVE_DATE },
+          ],
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const now = new Date().toISOString();
+    const result = await harness.orchestrator.runAIChatTurn({
+      sessionId: 'session-1',
+      text: '把前一个挪到今天吧',
+      entry: ENTRY,
+      snapshot: harness.snapshot,
+      provider: {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-test',
+        enableStreaming: false,
+      },
+      runtimeSettings: RUNTIME_SETTINGS,
+      toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+      activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+      weekRange: WEEK_RANGE,
+      nowIso: AI_CHAT_FIXTURE_NOW,
+      recentCandidates: [
+        {
+          kind: 'tasks',
+          index: 0,
+          payload: { title: '交高数作业', planDate: AI_CHAT_FIXTURE_TOMORROW },
+          summary: '新建任务「交高数作业」，planDate=2026-05-25',
+          createdAt: now,
+        },
+      ],
+    });
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.taskUpdates).toHaveLength(1);
+  });
+
+  it('文本唯一日期锚词兜底空日期候选（昨晚）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          sleepCandidate: { bedtime: '23:30', wakeTime: '07:00', note: '十二点前就睡了' },
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '记一下昨晚睡得还行，十二点前就睡了，早上七点自然醒的');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.sleepCandidate?.date).toBe('2026-05-23');
+  });
+
+  it('同分句类型化锚词兜底：「昨晚吃了火锅」饮食补昨天（v3 分句类型语义）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          dietCandidates: [{ date: '', mealType: 'dinner', name: '火锅' }],
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '明早要跑步来着，昨晚还吃了火锅');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.dietCandidates[0]?.date).toBe('2026-05-23');
+  });
+
+  it('问句分句里的日期锚词不参与兜底（CB05 回归：明儿查询不污染今日饮食）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          dietCandidates: [{ date: '', mealType: 'dinner', name: '黄焖鸡' }],
+          focusCandidates: [{ date: '', minutes: 120 }],
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '下午在图书馆专注了俩小时把高数作业干完了，晚饭吃的黄焖鸡十八块，对了明儿有啥安排啊？');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.dietCandidates[0]?.date).toBe('');
+    expect(candidateBlock.payload.focusCandidates[0]?.date).toBe('');
+  });
+
+  it('未来日期锚词不兜底当日型候选（CB06 回归：明天汇报不污染今晚烧烤）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          dietCandidates: [{ date: '', mealType: 'dinner', name: '烧烤' }],
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '晚上吃了烧烤花了四十来块，然后出去跑了三公里，明天下午还得跟导师汇报来着');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.dietCandidates[0]?.date).toBe('');
+  });
+
+  it('闲耗叙述不保留专注候选（CB02 守卫：刷手机≠专注）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          dietCandidates: [{ date: AI_CHAT_FIXTURE_ACTIVE_DATE, mealType: 'lunch', name: '面' }],
+          focusCandidates: [{ date: AI_CHAT_FIXTURE_ACTIVE_DATE, minutes: 120 }],
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, MIXED_EMOTION_TEXT);
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.focusCandidates).toHaveLength(0);
+    expect(candidateBlock.payload.dietCandidates).toHaveLength(1);
+  });
+
+  it('日期锚兜底分句类型化：昨晚锚只补睡眠候选不污染当日饮食（CB07 回归）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          dietCandidates: [{ date: '', mealType: 'lunch', name: '炒饭' }],
+          sleepCandidate: { bedtime: '23:30', wakeTime: '07:00', note: '昨晚没睡好' },
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '焦虑得昨晚都没睡好，你说我咋办啊，中午也就扒拉了口炒饭');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.dietCandidates[0]?.date).toBe('');
+    expect(candidateBlock.payload.sleepCandidate?.date).toBe('2026-05-23');
+  });
+
+  it('草稿剥离扩展：习惯打卡行被剥、感受行保留', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          habitRecordCandidates: [
+            { habitTargetHint: '背单词', date: AI_CHAT_FIXTURE_ACTIVE_DATE, value: 50 },
+          ],
+          dailySummaryDraft: { appendText: '## 今日生活\n- 背了五十个单词\n- 今天心情不错' },
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '背了五十个单词，感觉还不错');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    const draft = candidateBlock.payload.dailySummaryDraft?.appendText ?? '';
+    expect(draft).not.toContain('背了五十个单词');
+    expect(draft).toContain('今天心情不错');
+  });
+
+  it('草稿剥离扩展：餐次改述行被剥（候选名不在行内也剥）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          dietCandidates: [{ date: AI_CHAT_FIXTURE_ACTIVE_DATE, mealType: 'lunch', name: '面条' }],
+          dailySummaryDraft: { appendText: '## 今日记录\n- 中午吃了碗面\n- 有点累' },
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '中午吃了碗面，有点累');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    const draft = candidateBlock.payload.dailySummaryDraft?.appendText ?? '';
+    expect(draft).not.toContain('中午吃了碗面');
+    expect(draft).toContain('有点累');
+  });
+
+  it('草稿剥离扩展：专注行与完成态任务行被剥', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => ({
+        ...createEmptyParseResult(),
+        parsed: {
+          ...createEmptyAIAssistantParsePayload(),
+          focusCandidates: [{ date: AI_CHAT_FIXTURE_ACTIVE_DATE, minutes: 120 }],
+          taskUpdates: [{ targetHint: '高数作业', status: 'completed' }],
+          dailySummaryDraft: {
+            appendText: '## 今日记录\n- 下午在图书馆专注了俩小时，完成了高数作业\n- 累',
+          },
+        },
+      })),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '下午专注了俩小时把高数作业干完了，累');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    const draft = candidateBlock.payload.dailySummaryDraft?.appendText ?? '';
+    expect(draft).not.toContain('图书馆专注');
+    expect(draft).toContain('累');
+  });
+});
+
+// ── 修改已有内容指令不清守卫（2026-11-18 修改指令探索轮修复 FM-M3/FM-M6）────
+describe('aiChatOrchestrator 修改指令探索轮守卫：空泛 status 猜测与序数空池澄清', () => {
+  const buildUpdateResult = (
+    taskUpdates: Array<Record<string, unknown>>,
+    clarificationQuestions: Array<Record<string, unknown>> = [],
+  ) => ({
+    ...createEmptyParseResult(),
+    parsed: {
+      ...createEmptyAIAssistantParsePayload(),
+      taskUpdates,
+      clarificationQuestions,
+    },
+  });
+  const collectClarifyQuestions = (result: Awaited<ReturnType<typeof runTurn>>) => result
+    .assistantMessage.blocks
+    .filter((block) => block.kind === 'clarification')
+    .flatMap((block) => (block.kind === 'clarification' ? block.questions : []));
+
+  it('FM-M3（MU09）：空泛「更新一下」产出的 status=completed 候选被剥除并转澄清', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => buildUpdateResult([
+        { targetHint: '高数作业', status: 'completed' },
+      ])),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '高数作业那条更新一下');
+
+    // 剥除后无其余候选 → 纯澄清分支（不出候选卡）。
+    expect(blockKinds(result)).not.toContain('candidate-set');
+    const questions = collectClarifyQuestions(result);
+    expect(questions.some((question) => question.question.includes('更新'))).toBe(true);
+  });
+
+  it('FM-M3：状态线索词面命中时 status 保留（「其实昨天就交了」）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => buildUpdateResult([
+        { targetHint: '高数作业', status: 'completed' },
+      ])),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '高数作业其实昨天就交了');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.taskUpdates).toHaveLength(1);
+    expect(candidateBlock.payload.taskUpdates[0]?.status).toBe('completed');
+  });
+
+  it('FM-M3：无 status 的更新候选零影响（「更新一下高数作业」）', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => buildUpdateResult([
+        { targetHint: '高数作业', planDate: AI_CHAT_FIXTURE_TOMORROW },
+      ])),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '更新一下高数作业');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.taskUpdates).toHaveLength(1);
+    expect(candidateBlock.payload.taskUpdates[0]?.planDate).toBe(AI_CHAT_FIXTURE_TOMORROW);
+  });
+
+  it('FM-M6（MU16）：序数 + 空池 + 模型循环选项澄清 → 替换为快照真实任务选项', async () => {
+    const base = createAIChatScenarioSnapshot();
+    const harness = createHarness({
+      snapshot: {
+        ...base,
+        tasks: [
+          { id: 't-a', title: '晨间阅读', status: 'completed' as const, planDate: '2026-05-20', dateMode: 'single' as const, startDate: '2026-05-20', isDailyPlan: false, timeSpent: 0, createdAt: AI_CHAT_FIXTURE_NOW, updatedAt: AI_CHAT_FIXTURE_NOW, deletedAt: null },
+          { id: 't-b', title: '写日报', status: 'todo' as const, planDate: '2026-05-24', dateMode: 'single' as const, startDate: '2026-05-24', isDailyPlan: false, timeSpent: 0, createdAt: AI_CHAT_FIXTURE_NOW, updatedAt: AI_CHAT_FIXTURE_NOW, deletedAt: null },
+          { id: 't-c', title: '高数作业', status: 'todo' as const, planDate: '2026-05-26', dateMode: 'single' as const, startDate: '2026-05-26', isDailyPlan: false, timeSpent: 0, createdAt: AI_CHAT_FIXTURE_NOW, updatedAt: AI_CHAT_FIXTURE_NOW, deletedAt: null },
+          { id: 't-d', title: '买礼物', status: 'todo' as const, planDate: '2026-05-25', dateMode: 'single' as const, startDate: '2026-05-25', isDailyPlan: false, timeSpent: 0, createdAt: AI_CHAT_FIXTURE_NOW, updatedAt: AI_CHAT_FIXTURE_NOW, deletedAt: null },
+        ],
+      },
+      parseInput: vi.fn(async () => buildUpdateResult([], [
+        {
+          id: 'q-shell',
+          question: '请问您指的是哪个任务？',
+          selectionMode: 'single',
+          options: [
+            { id: 'o1', label: '第一个任务' },
+            { id: 'o2', label: '第二个任务' },
+            { id: 'o3', label: '第三个任务' },
+          ],
+        },
+      ])),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '把第二个任务提前一天');
+
+    const questions = collectClarifyQuestions(result);
+    // 循环选项问句被丢弃，注入快照真实选项（已完成任务不入列、按日期升序）。
+    expect(questions).toHaveLength(1);
+    const labels = questions[0]?.options.map((option) => option.label) ?? [];
+    expect(labels).toEqual(['写日报（2026-05-24）', '买礼物（2026-05-25）', '高数作业（2026-05-26）']);
+    expect(questions[0]?.question).toContain('哪个任务');
+  });
+
+  it('FM-M6：纯序数查询（无修改动词）不注入，模型问句保留', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => buildUpdateResult([], [
+        {
+          id: 'q-shell',
+          question: '你指的是哪个任务？',
+          selectionMode: 'single',
+          options: [
+            { id: 'o1', label: '第一个任务' },
+            { id: 'o2', label: '第二个任务' },
+          ],
+        },
+      ])),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '第二个任务是什么来着');
+
+    const questions = collectClarifyQuestions(result);
+    expect(questions).toHaveLength(1);
+    expect(questions[0]?.options.map((option) => option.label)).toEqual(['第一个任务', '第二个任务']);
+  });
+
+  it('FM-M6：具名更新候选不被空池序数守卫剥除', async () => {
+    const harness = createHarness({
+      parseInput: vi.fn(async () => buildUpdateResult([
+        { targetHint: '高数作业', description: '补充说明' },
+      ])),
+      buildActionProposals: vi.fn(() => []),
+    });
+    const result = await runTurn(harness, '把第一个改一下，高数作业补个备注');
+
+    const candidateBlock = result.assistantMessage.blocks.find((block) => block.kind === 'candidate-set');
+    if (candidateBlock?.kind !== 'candidate-set') throw new Error('missing candidate block');
+    expect(candidateBlock.payload.taskUpdates.map((task) => task.targetHint)).toEqual(['高数作业']);
   });
 });

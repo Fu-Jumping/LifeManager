@@ -10,7 +10,11 @@ export interface ActionProposalCardsProps {
   onConfirm: (proposalId: string) => void;
   onReject: (proposalId: string) => void;
   onUndo: (executionId: string) => void;
-  onInspect: (proposalId: string) => void;
+  /**
+   * 「在右侧展开该提案」入口。只在提案卡位于消息流内时提供；
+   * 右栏动作页签自己就是展示位，不传则标题渲染为纯文本，避免假链接。
+   */
+  onInspect?: (proposalId: string) => void;
 }
 
 const getModeTag = (proposal: AIActionProposal): string => {
@@ -69,7 +73,7 @@ export const ActionProposalCards = ({
           data-selected={selected || undefined}
         >
           <div className="aiwb-card__main">
-            <span className="aiwb-card__icon" style={selected ? { background: '#e7f2e2' } : undefined}>
+            <span className="aiwb-card__icon" style={selected ? { background: 'var(--lm-paper-accent-soft)' } : undefined}>
               {hasPreview ? (
                 <MoonIcon size={16} strokeWidth={2.1} />
               ) : (
@@ -78,13 +82,17 @@ export const ActionProposalCards = ({
             </span>
             <div className="aiwb-card__spacer">
               <p className="aiwb-card__title">
-                <button
-                  type="button"
-                  className="aiwb-card__title aiwb-card__title--link"
-                  onClick={() => onInspect(proposal.id)}
-                >
-                  {proposal.title}
-                </button>
+                {onInspect ? (
+                  <button
+                    type="button"
+                    className="aiwb-card__title aiwb-card__title--link"
+                    onClick={() => onInspect(proposal.id)}
+                  >
+                    {proposal.title}
+                  </button>
+                ) : (
+                  <span>{proposal.title}</span>
+                )}
                 {selected ? (
                   <span className="aiwb-card__badge">已在右侧展开</span>
                 ) : null}
@@ -131,7 +139,7 @@ export const ActionProposalCards = ({
                   </button>
                 </>
               ) : null}
-              {hasPreview ? (
+              {hasPreview && onInspect ? (
                 <button
                   type="button"
                   className="aiwb-icon-btn"

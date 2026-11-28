@@ -8,6 +8,7 @@ export type AIChatStreamEventKind =
   | 'text-delta'
   | 'reasoning-delta'
   | 'status'
+  | 'reset'
   | 'done'
   | 'error';
 
@@ -46,12 +47,14 @@ type AIInvokeOf = {
   aiParseInput: Parameters<NonNullable<ElectronAPIBase['aiParseInput']>>[0];
   aiCoach: Parameters<NonNullable<ElectronAPIBase['aiCoach']>>[0];
   aiFreeformChat: Parameters<NonNullable<ElectronAPIBase['aiFreeformChat']>>[0];
+  aiRecallAnswer: Parameters<NonNullable<ElectronAPIBase['aiRecallAnswer']>>[0];
   aiGenerateReflectionLetter: Parameters<NonNullable<ElectronAPIBase['aiGenerateReflectionLetter']>>[0];
 };
 type AIInvokeResultOf = {
   aiParseInput: ReturnType<NonNullable<ElectronAPIBase['aiParseInput']>>;
   aiCoach: ReturnType<NonNullable<ElectronAPIBase['aiCoach']>>;
   aiFreeformChat: ReturnType<NonNullable<ElectronAPIBase['aiFreeformChat']>>;
+  aiRecallAnswer: ReturnType<NonNullable<ElectronAPIBase['aiRecallAnswer']>>;
   aiGenerateReflectionLetter: ReturnType<NonNullable<ElectronAPIBase['aiGenerateReflectionLetter']>>;
 };
 
@@ -60,6 +63,7 @@ export interface ElectronAPIWithAIStream
   aiParseInput?: (input: AIInvokeOf['aiParseInput'], runId?: string) => AIInvokeResultOf['aiParseInput'];
   aiCoach?: (input: AIInvokeOf['aiCoach'], runId?: string) => AIInvokeResultOf['aiCoach'];
   aiFreeformChat?: (input: AIInvokeOf['aiFreeformChat'], runId?: string) => AIInvokeResultOf['aiFreeformChat'];
+  aiRecallAnswer?: (input: AIInvokeOf['aiRecallAnswer'], runId?: string) => AIInvokeResultOf['aiRecallAnswer'];
   aiGenerateReflectionLetter?: (
     input: AIInvokeOf['aiGenerateReflectionLetter'],
     runId?: string,

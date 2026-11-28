@@ -2,6 +2,18 @@ import React from 'react';
 import { CheckCircleOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import {
+  BookOpen,
+  CalendarDays,
+  ChartPie,
+  Clock,
+  ListChecks,
+  ListTodo,
+  Moon,
+  Timer,
+  TrendingUp,
+  Utensils,
+} from 'lucide-react';
+import {
   CartesianGrid,
   Cell,
   Line,
@@ -26,10 +38,6 @@ import type { ThemeMode } from '../context/ThemeContext';
 import { QUALITY_OPTIONS, SLEEP_TAGS } from './Sleep/constants';
 import { findActiveHabitRecord, isActiveFocusLog, isActiveHabit } from '../utils/syncFilters';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
-import {
-  figmaGreenhouseAssetGroups,
-  figmaGreenhouseAssets,
-} from '../assets/figma-greenhouse/figmaAssetManifest';
 import './DailySummaryExport.css';
 
 interface DailySummaryExportProps {
@@ -56,9 +64,24 @@ interface DailySummaryExportProps {
 
 export type DailySummaryExportPropsForTest = DailySummaryExportProps;
 
-const CHART_COLORS = ['#0EA5E9', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#6366F1', '#84CC16', '#F97316'];
-const exportAssetGroups = figmaGreenhouseAssetGroups.dailySummaryExport;
-const exportAssets = figmaGreenhouseAssets.dailySummaryExport;
+// 纸面图表色板：首位为纸面强调色（--lm-paper-accent），其余为低饱和的纸面中性辅助色。
+const CHART_COLORS = ['#2A8851', '#8C6D4F', '#4E7A9E', '#B54736', '#6F5FA8', '#3F8FA3', '#B98A2E', '#5D6B58'];
+
+// 导出小节的线性图标（lucide-react），保持原温室图标各自的语义。
+const EXPORT_SECTION_ICONS = {
+  sleep: Moon,
+  diet: Utensils,
+  focusDistribution: ChartPie,
+  timeline: Clock,
+  focusRecords: Timer,
+  habits: ListChecks,
+  journal: BookOpen,
+  tasks: ListTodo,
+  tomorrow: CalendarDays,
+  projectProgress: TrendingUp,
+} as const;
+
+export type DailySummaryExportIconName = keyof typeof EXPORT_SECTION_ICONS;
 
 const mealTypeLabel: Record<string, string> = {
   breakfast: '早',
@@ -95,14 +118,17 @@ const ExportEmpty: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div className="daily-summary-export-empty">{children}</div>
 );
 
-const ExportSectionIcon: React.FC<{ fileName: keyof typeof exportAssets; label: string }> = ({ fileName, label }) => (
-  <img
-    className="daily-summary-export-card__asset-icon"
-    data-asset-name={fileName}
-    src={exportAssets[fileName]}
-    alt={label}
-  />
-);
+const ExportSectionIcon: React.FC<{ name: DailySummaryExportIconName; label: string }> = ({ name, label }) => {
+  const Icon = EXPORT_SECTION_ICONS[name];
+  return (
+    <Icon
+      className="daily-summary-export-card__line-icon"
+      data-icon-name={name}
+      role="img"
+      aria-label={label}
+    />
+  );
+};
 
 type ExportSectionDescriptor = {
   id: string;
@@ -342,14 +368,14 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   });
 
   const statItems = [
-    { label: '专注时长', value: stats.focus, accent: 'plant' },
-    { label: '任务完成', value: stats.completion, accent: 'pot' },
+    { label: '专注时长', value: stats.focus },
+    { label: '任务完成', value: stats.completion },
     { label: '每日待办', value: stats.tomorrow },
     { label: '记录字数', value: stats.words },
   ];
 
   const renderSleep = () => (
-    <ExportSection sectionId="sleep" title="昨夜睡眠" icon={<ExportSectionIcon fileName={exportAssetGroups.sectionIcons.sleep} label="睡眠" />}>
+    <ExportSection sectionId="sleep" title="昨夜睡眠" icon={<ExportSectionIcon name="sleep" label="睡眠" />}>
       {sleep ? (
         <div className="daily-summary-export-sleep">
           <div>
@@ -367,7 +393,6 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
               </div>
             ) : null}
           </div>
-          <img src={exportAssets[exportAssetGroups.rowDecor.sleep]} alt="" />
         </div>
       ) : (
         <ExportEmpty>未记录</ExportEmpty>
@@ -376,7 +401,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   );
 
   const renderFocusDistribution = () => (
-    <ExportSection sectionId="focus-distribution" title="专注分布" icon={<ExportSectionIcon fileName={exportAssetGroups.sectionIcons.focusDistribution} label="专注分布" />}>
+    <ExportSection sectionId="focus-distribution" title="专注分布" icon={<ExportSectionIcon name="focusDistribution" label="专注分布" />}>
       {pieData.length ? (
         <div className="daily-summary-export-pie">
           <ResponsiveContainer width="100%" height={300}>
@@ -405,17 +430,17 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   );
 
   const renderTimeline = () => (
-    <ExportSection sectionId="timeline" title="时段分布" icon={<ExportSectionIcon fileName={exportAssetGroups.sectionIcons.timeDistribution} label="时段分布" />}>
+    <ExportSection sectionId="timeline" title="时段分布" icon={<ExportSectionIcon name="timeline" label="时段分布" />}>
       <div className="daily-summary-export-line">
         <ResponsiveContainer width="100%" height={250}>
           <LineChart data={timelineData} margin={{ top: 14, right: 18, left: -4, bottom: 8 }}>
-            <CartesianGrid strokeDasharray="5 7" vertical={false} stroke="rgba(123, 137, 103, 0.38)" />
-            <ReferenceLine y={45} stroke="rgba(123, 137, 103, 0.52)" strokeDasharray="5 7" strokeWidth={2} />
+            <CartesianGrid strokeDasharray="5 7" vertical={false} stroke="rgba(27, 28, 26, 0.10)" />
+            <ReferenceLine y={45} stroke="rgba(27, 28, 26, 0.20)" strokeDasharray="5 7" strokeWidth={2} />
             <XAxis
               dataKey="hour"
               interval={3}
               tickFormatter={(value) => `${value}`}
-              tick={{ fontSize: 22, fill: '#8fa083' }}
+              tick={{ fontSize: 22, fill: 'rgba(27, 28, 26, 0.70)' }}
               axisLine={false}
               tickLine={false}
             />
@@ -423,7 +448,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
               width={52}
               domain={[0, 60]}
               ticks={[0, 15, 30, 45, 60]}
-              tick={{ fontSize: 22, fill: '#8fa083' }}
+              tick={{ fontSize: 22, fill: 'rgba(27, 28, 26, 0.70)' }}
               axisLine={false}
               tickLine={false}
             />
@@ -431,7 +456,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
             <Line
               type="monotone"
               dataKey="value"
-              stroke="#3f9c5b"
+              stroke="#2A8851"
               strokeWidth={4}
               dot={false}
               activeDot={{ r: 6 }}
@@ -444,7 +469,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   );
 
   const renderFocusRecords = () => (
-    <ExportSection sectionId="focus-records" title="专注记录" icon={<ExportSectionIcon fileName={exportAssetGroups.sectionIcons.focusRecord} label="专注记录" />}>
+    <ExportSection sectionId="focus-records" title="专注记录" icon={<ExportSectionIcon name="focusRecords" label="专注记录" />}>
       <div className="daily-summary-export-focus-records">
         {activeFocusLogs.length ? (
           <div
@@ -472,7 +497,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   );
 
   const renderHabits = () => (
-    <ExportSection sectionId="habits" title="习惯打卡" icon={<ExportSectionIcon fileName={exportAssetGroups.sectionIcons.habits} label="习惯打卡" />}>
+    <ExportSection sectionId="habits" title="习惯打卡" icon={<ExportSectionIcon name="habits" label="习惯打卡" />}>
       {dueHabits.length ? (
         <div className="daily-summary-export-list">
           {dueHabits.map((habit) => {
@@ -495,7 +520,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   );
 
   const renderDiet = () => (
-    <ExportSection sectionId="diet" title="今日饮食" icon={<ExportSectionIcon fileName={exportAssetGroups.sectionIcons.diet} label="今日饮食" />}>
+    <ExportSection sectionId="diet" title="今日饮食" icon={<ExportSectionIcon name="diet" label="今日饮食" />}>
       <div className="daily-summary-export-water">
         <span>饮水摄入</span>
         <strong>{waterRecord ? `${waterRecord.amount}/${waterRecord.goal} ml` : '未记录'}</strong>
@@ -517,7 +542,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   );
 
   const renderJournal = () => (
-    <ExportSection sectionId="journal" title="今日记录" icon={<ExportSectionIcon fileName={exportAssetGroups.sectionIcons.journal} label="今日记录" />}>
+    <ExportSection sectionId="journal" title="今日记录" icon={<ExportSectionIcon name="journal" label="今日记录" />}>
       {journal ? (
         <div className="daily-summary-export-journal">
           <MarkdownExportContent markdown={journal} />
@@ -529,7 +554,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   );
 
   const renderTasks = () => (
-    <ExportSection sectionId="tasks" title="待办清单" icon={<ExportSectionIcon fileName={exportAssetGroups.sectionIcons.tasks} label="待办清单" />} compact>
+    <ExportSection sectionId="tasks" title="待办清单" icon={<ExportSectionIcon name="tasks" label="待办清单" />} compact>
       {completedTasks.length ? (
         <div className="daily-summary-export-list">
           {completedTasks.map((task) => (
@@ -546,7 +571,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   );
 
   const renderTomorrow = () => (
-    <ExportSection sectionId="tomorrow" title="明日计划" icon={<ExportSectionIcon fileName={exportAssetGroups.sectionIcons.tomorrow} label="明日计划" />} compact>
+    <ExportSection sectionId="tomorrow" title="明日计划" icon={<ExportSectionIcon name="tomorrow" label="明日计划" />} compact>
       {tomorrowTasks.length ? (
         <div className="daily-summary-export-list">
           {tomorrowTasks.map((task) => (
@@ -563,7 +588,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   );
 
   const renderProjectProgress = () => (
-    <ExportSection sectionId="project-progress" title="项目进度" icon={<ExportSectionIcon fileName={exportAssetGroups.sectionIcons.projectProgress} label="项目进度" />}>
+    <ExportSection sectionId="project-progress" title="项目进度" icon={<ExportSectionIcon name="projectProgress" label="项目进度" />}>
       {progressTasks.length ? (
         <div className="daily-summary-export-projects">
           {progressTasks.map((task) => {
@@ -656,45 +681,6 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
       className="daily-summary-export"
       style={{ width: 1600 }}
     >
-      <div className="daily-summary-export__bg" aria-hidden="true">
-        <img
-          data-testid="daily-summary-export-main-background"
-          data-background-role="original-vertical-export-background"
-          data-background-mode="cover-fixed-canvas-width"
-          className="daily-summary-export__bg-main"
-          src={exportAssets[exportAssetGroups.mainContentBackground]}
-          alt=""
-        />
-        <img
-          data-testid="daily-summary-export-top-material"
-          data-material-role="export-top-foliage-material"
-          className="daily-summary-export__top-material"
-          src={exportAssets[exportAssetGroups.headerBackground]}
-          alt=""
-        />
-        <img
-          data-testid="daily-summary-export-bottom-material"
-          data-material-role="export-bottom-botanical-material"
-          className="daily-summary-export__bottom-material"
-          src={exportAssets[exportAssetGroups.sectionBackground]}
-          alt=""
-        />
-      </div>
-      <div className="daily-summary-export__side-decor" aria-hidden="true">
-        <img
-          data-testid="daily-summary-export-side-decor"
-          data-decor-anchor="left-top"
-          src={exportAssets[exportAssetGroups.sideDecor.leftVine]}
-          alt=""
-        />
-        <img
-          data-testid="daily-summary-export-side-decor"
-          data-decor-anchor="right-mid"
-          src={exportAssets[exportAssetGroups.sideDecor.rightVine]}
-          alt=""
-        />
-      </div>
-
       <div className="daily-summary-export__content">
         <div className="daily-summary-export__hero">
           <div className="daily-summary-export__heading">
@@ -712,13 +698,10 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
         </div>
 
         <div className="daily-summary-export__stats">
-          {statItems.map((item, index) => (
+          {statItems.map((item) => (
             <div className="daily-summary-export-stat" key={item.label}>
               <span>{item.label}</span>
               <strong>{item.value}</strong>
-              {item.accent ? (
-                <img src={exportAssets[exportAssetGroups.statDecor[index % exportAssetGroups.statDecor.length]]} alt="" />
-              ) : null}
             </div>
           ))}
         </div>
@@ -764,10 +747,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
         ) : null}
 
         <footer className="daily-summary-export__footer">
-          <span className="daily-summary-export__brand">
-            <img src={exportAssets[exportAssetGroups.footer.logo]} alt="LifeManager" />
-            LifeManager
-          </span>
+          <span className="daily-summary-export__brand">LifeManager</span>
           <span className="daily-summary-export__export-time">导出时间 {exportTimeText}</span>
         </footer>
 

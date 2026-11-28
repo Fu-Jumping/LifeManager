@@ -16,6 +16,7 @@ export function useTaskManagerData({
   const [progressRecords, setProgressRecords] = useState<ProgressRecord[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const isSaving = useRef(false);
   const isModalVisibleRef = useRef(isTaskEditModalVisible);
 
@@ -24,6 +25,8 @@ export function useTaskManagerData({
   }, [isTaskEditModalVisible]);
 
   const fetchTasks = useCallback(async () => {
+    setLoading(true);
+    setLoadError(false);
     try {
       const dbData = await getDB();
       if (dbData?.tasks) {
@@ -34,8 +37,10 @@ export function useTaskManagerData({
       if (dbData?.settings) {
         setSettings(dbData.settings);
       }
+      setLoadError(false);
     } catch (error) {
       console.error('Failed to fetch tasks:', error);
+      setLoadError(true);
       onLoadError();
     } finally {
       setLoading(false);
@@ -81,6 +86,7 @@ export function useTaskManagerData({
     progressRecords,
     settings,
     loading,
+    loadError,
     fetchTasks,
   };
 }

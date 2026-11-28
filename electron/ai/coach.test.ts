@@ -1,7 +1,11 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { sendAIStreamDelta } from './streamBridge';
 import { createProviderRegistry } from './providerRegistry';
 import { coachWithAI } from './coach';
+
+// 流事件出口替换为可观测的 mock（渲染端订阅不在本文件测试范围）。
+vi.mock('./streamBridge', () => ({ sendAIStreamDelta: vi.fn() }));
 
 const createJsonResponse = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
@@ -279,6 +283,151 @@ describe('AI academic coach reasoning capture', () => {
     expect(result).toMatchObject({
       ok: true,
       reasoning: '先判断学业优先级',
+    });
+  });
+});
+
+// 重试换新请求前先发 reset 清空渲染端已累积的正文/思考，再发本次尝试的状态文案。
+describe('AI academic coach stream retry events', () => {
+  beforeEach(() => {
+    vi.mocked(sendAIStreamDelta).mockClear();
+  });
+
+  it('emits reset + status before each structure retry when a runId exists', async () => {
+    const fetchMock = vi.fn(async () => {
+      if (fetchMock.mock.calls.length === 1) {
+        // 第一次输出纯文本 → 结构纠偏重试一。
+        return createJsonResponse(200, {
+          id: 'resp_coach_text',
+          output_text: '先补高数，每天安排 90 分钟。',
+        });
+      }
+      if (fetchMock.mock.calls.length === 2) {
+        // 第二次输出折叠形状（归一化为空）→ 结构纠偏重试二。
+        return createJsonResponse(200, {
+          id: 'resp_coach_folded',
+          output_text: JSON.stringify({ letter: '折叠成未知字段的陪跑输出' }),
+        });
+      }
+      return createJsonResponse(200, {
+        id: 'resp_coach_retry',
+        output_text: JSON.stringify({
+          summary: '先补高数，再处理英语阅读。',
+          suggestions: [],
+          clarifications: [],
+          taskCandidates: [],
+          taskUpdates: [],
+          memoryDrafts: [],
+        }),
+      });
+    });
+
+    const result = await coachWithAI(
+      createCoachInput(),
+      {
+        apiKey: 'sk-openai',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+        runId: 'run-coach-retry',
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const events = vi.mocked(sendAIStreamDelta).mock.calls.filter(
+      ([runId]) => runId === 'run-coach-retry',
+    );
+    // 两次纠偏重试各发一对 reset+status；成功收尾的 done 事件为既有行为。
+    expect(events.map(([, input]) => input.kind)).toEqual([
+      'reset',
+      'status',
+      'reset',
+      'status',
+      'done',
+    ]);
+    expect(events.map(([, input]) => input.payload)).toEqual([
+      '',
+      '结构纠偏重试中…',
+      '',
+      '结构纠偏重试中…',
+      '',
+    ]);
+  });
+});
+
+describe('AI academic coach failure reasoning', () => {
+  it('carries providerResult reasoning into the invalid-schema empty failure', async () => {
+    const fetchMock = vi.fn(async () => {
+      if (fetchMock.mock.calls.length === 1) {
+        return createJsonResponse(200, {
+          id: 'resp_coach_reasoning_folded',
+          output: [
+            {
+              type: 'reasoning',
+              summary: [{ type: 'summary_text', text: '先判断学业优先级' }],
+            },
+            {
+              type: 'message',
+              content: [{
+                type: 'output_text',
+                text: JSON.stringify({ letter: '折叠成未知字段的陪跑输出' }),
+              }],
+            },
+          ],
+        });
+      }
+      return createJsonResponse(200, {
+        id: 'resp_coach_folded_retry',
+        output_text: JSON.stringify({ letter: '折叠成未知字段的陪跑输出' }),
+      });
+    });
+
+    const result = await coachWithAI(
+      createCoachInput(),
+      {
+        apiKey: 'sk-openai',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+      },
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: 'invalid-schema' },
+      reasoning: '先判断学业优先级',
+    });
+  });
+
+  it('carries error-attached reasoning into the catch failure result', async () => {
+    const sseBody = [
+      'event: response.reasoning_summary_text.delta',
+      'data: {"delta":"解析前思考"}',
+      '',
+      'event: response.output_text.delta',
+      'data: {"delta":"模型没给 JSON"}',
+      '',
+      'event: response.completed',
+      'data: {"type":"response.completed","response":{}}',
+      '',
+    ].join('\n');
+    const fetchMock = vi.fn(async () =>
+      new Response(sseBody, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      }));
+
+    const result = await coachWithAI(
+      createCoachInput(),
+      {
+        apiKey: 'sk-openai',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+      },
+    );
+
+    // 结构纠偏重试同样失败后，provider 挂在错误对象上的思考透传进失败结果。
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: 'invalid-json' },
+      reasoning: '解析前思考',
     });
   });
 });

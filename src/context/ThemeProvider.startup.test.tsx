@@ -36,7 +36,7 @@ describe('ThemeProvider startup theme bootstrap', () => {
       getStartupThemeSnapshot: vi.fn(() => ({
         userTheme: 'sky',
         theme: 'sky',
-        backgroundColor: '#F0FDF4',
+        backgroundColor: '#FBF9F6',
         colorScheme: 'light',
       })),
     };
@@ -63,8 +63,8 @@ describe('ThemeProvider startup theme bootstrap', () => {
     });
 
     expect(document.body).toHaveAttribute('data-theme', 'sky');
-    expect(document.documentElement.style.backgroundColor).toBe('rgb(240, 253, 244)');
-    expect(document.body.style.backgroundColor).toBe('rgb(240, 253, 244)');
+    expect(document.documentElement.style.backgroundColor).toBe('rgb(251, 249, 246)');
+    expect(document.body.style.backgroundColor).toBe('rgb(251, 249, 246)');
     expect(document.documentElement.style.colorScheme).toBe('light');
     expect(document.body.style.colorScheme).toBe('light');
     expect(view.getByTestId('theme-probe')).toHaveTextContent('sky');

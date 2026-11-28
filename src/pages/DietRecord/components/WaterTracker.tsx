@@ -16,10 +16,6 @@ import {
 import { DeleteOutlined, SettingOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import {
-  figmaGreenhouseAssetGroups,
-  figmaGreenhouseAssets,
-} from '../../../assets/figma-greenhouse/figmaAssetManifest';
-import {
   addWaterIntake,
   setWaterGoal,
   softDeleteWaterIntake,
@@ -29,15 +25,31 @@ import { updateUserSettings } from '../../../commands/settings';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import type { DailyWater } from '../../../types';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
-import { GeneratedUiAsset } from '../../../components/generated-ui-assets/GeneratedUiAsset';
-import { GreenhouseModal } from '../../../components/greenhouse-modal';
+import { PaperModal } from '../../../components/paper';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 
 const { Text } = Typography;
-const healthAssets = figmaGreenhouseAssets.health;
-const dietAssets = figmaGreenhouseAssetGroups.health.diet;
 
-const getHealthAssetUrl = (assetName: keyof typeof healthAssets): string => healthAssets[assetName];
+const CupIcon: React.FC = () => (
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M5 8h11v6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4V8Z" />
+    <path d="M16 9h1.5a2.5 2.5 0 0 1 0 5H16" />
+    <path d="M7 5.5 8 3M11 5.5 12 3" />
+  </svg>
+);
+
+const BottleIcon: React.FC = () => (
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M10 3h4v3l1.4 2.2A4 4 0 0 1 16 10.5V19a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2v-8.5a4 4 0 0 1 .6-2.3L10 6V3Z" />
+    <path d="M9 13h6" />
+  </svg>
+);
+
+const DropletIcon: React.FC = () => (
+  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 3.5c3 3.6 5.5 6.6 5.5 9.5a5.5 5.5 0 0 1-11 0c0-2.9 2.5-5.9 5.5-9.5Z" />
+  </svg>
+);
 
 interface WaterTrackerProps {
   date: string;
@@ -221,44 +233,24 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
     );
   const shouldShowEmptyWaterProp = !isHydrated || activeIntakes.length === 0;
 
-  const bgStyle = {
-    background:
-      'var(--generated-health-paper-texture, none), linear-gradient(180deg, rgba(255,255,255,0.56), rgba(255,255,255,0.18)), rgba(253, 252, 247, 0.72)',
-    backgroundRepeat: 'repeat, no-repeat, no-repeat',
-    backgroundSize: 'var(--generated-health-paper-texture-size), 100% 100%, 100% 100%',
-    backgroundPosition: '52% 30%, center, center',
-    borderRadius: 16,
-    boxShadow: '0 16px 30px rgba(65, 95, 52, 0.12), inset 0 1px 0 rgba(255,255,255,0.86)',
-    border: '1px solid rgba(217, 223, 200, 0.92)',
-    backdropFilter: 'blur(4px) saturate(138%)',
-  } as const;
-
   return (
     <>
       <Card
         variant="borderless"
-        className={`water-tracker-card${isOverGoal ? ' water-tracker-card--over-goal' : ''}`}
+        className={`water-tracker-card health-diet-water-card${isOverGoal ? ' water-tracker-card--over-goal' : ''}`}
         data-water-hydrated={isHydrated ? 'true' : 'false'}
         data-water-percent-raw={rawPercent}
-        style={bgStyle}
-        styles={{ body: { padding: '16px 24px' } }}
+        styles={{ body: { padding: '16px 18px' } }}
       >
         <div className="water-tracker-card__content">
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+          <div className="water-tracker-card__header">
             <div className="water-tracker-card__ring" data-over-goal={isOverGoal ? 'true' : 'false'}>
               <Progress
                 type="circle"
                 percent={visualPercent}
-                size={72}
-                strokeColor="#4c8fef"
-                railColor="rgba(228, 231, 216, 0.9)"
+                size={64}
+                strokeColor="var(--lm-paper-accent)"
+                railColor="var(--lm-paper-line)"
                 format={() => (
                   <span
                     style={{
@@ -272,9 +264,9 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                 )}
               />
             </div>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Text strong style={{ fontSize: 16, color: token.colorText }}>
+            <div className="water-tracker-card__summary">
+              <div className="water-tracker-card__title-row">
+                <Text strong className="water-tracker-card__title">
                   饮水追踪
                 </Text>
                 <Tooltip title="设置每日目标">
@@ -282,66 +274,50 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                     data-testid="water-goal-settings"
                     type="text"
                     size="small"
-                    icon={<SettingOutlined />}
+                    icon={<SettingOutlined aria-hidden="true" />}
                     onClick={() => {
                       setTargetGoal(waterRecord.goal || 2000);
                       setIsGoalModalVisible(true);
                     }}
-                    style={{ color: token.colorTextSecondary }}
+                    className="water-tracker-card__goal-button"
                   />
                 </Tooltip>
               </div>
-              <div style={{ fontSize: 13, color: token.colorTextSecondary }}>
+              <div className="water-tracker-card__amount">
                 {waterRecord.amount || 0} / {waterRecord.goal || 2000} ml
               </div>
             </div>
           </div>
 
-          <Space>
+          <div className="water-tracker-card__quick-actions">
             <Tooltip title="喝了一杯水 (200ml)">
               <Button
                 aria-label="add-water-200"
                 type="primary"
-                shape="circle"
                 className="water-tracker-card__quick-button water-tracker-card__quick-button--cup"
-                icon={(
-                  <img
-                    src={getHealthAssetUrl(dietAssets.water.cupIcon)}
-                    alt=""
-                    data-asset-name={dietAssets.water.cupIcon}
-                    style={{ width: 18, height: 18 }}
-                  />
-                )}
+                icon={<CupIcon />}
                 onClick={() => void addWater(200)}
-              />
+              >
+                200 ml
+              </Button>
             </Tooltip>
             <Tooltip title="喝了一瓶水 (500ml)">
               <Button
                 aria-label="add-water-500"
-                type="primary"
-                shape="circle"
                 className="water-tracker-card__quick-button water-tracker-card__quick-button--bottle"
-                icon={(
-                  <img
-                    src={getHealthAssetUrl(dietAssets.water.bottleIcon)}
-                    alt=""
-                    data-asset-name={dietAssets.water.bottleIcon}
-                    style={{ width: 18, height: 18 }}
-                  />
-                )}
+                icon={<BottleIcon />}
                 onClick={() => void addWater(500)}
-              />
+              >
+                500 ml
+              </Button>
             </Tooltip>
-          </Space>
-        </div>
+          </div>
 
           <div className="water-tracker-card__records">
             {shouldShowEmptyWaterProp ? (
-              <GeneratedUiAsset
-                name="prop-health-water-empty-bottle"
-                decorative
-                className="water-tracker-card__empty-prop"
-              />
+              <div className="water-tracker-card__empty-prop" aria-hidden="true">
+                <DropletIcon />
+              </div>
             ) : null}
             <div
               style={{
@@ -393,15 +369,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                   {activeIntakes.map((intake) => (
                     <div
                       key={intake.intakeId}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 12,
-                        padding: '8px 10px',
-                        borderRadius: 12,
-                        background: 'rgba(241, 249, 224, 0.58)',
-                      }}
+                      className="water-tracker-card__intake-item"
                     >
                       <Space size={10}>
                         <Text
@@ -445,7 +413,8 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         </div>
       </Card>
 
-      <GreenhouseModal
+      <PaperModal
+        className="water-goal-paper-modal"
         title="设置每日饮水目标"
         open={isGoalModalVisible}
         subtitle={`${date} · 当前目标 ${waterRecord.goal || 2000} ml`}
@@ -455,7 +424,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         width={560}
         fixedFooter
         closeLabel="关闭饮水目标设置"
-        dataTestId="water-goal-greenhouse-modal"
+        dataTestId="water-goal-paper-modal"
         footer={[
           <Button key="cancel" onClick={() => setIsGoalModalVisible(false)}>
             取消
@@ -505,7 +474,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
           </div>
           </section>
         </div>
-      </GreenhouseModal>
+      </PaperModal>
     </>
   );
 };

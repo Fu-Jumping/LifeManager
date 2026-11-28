@@ -158,14 +158,8 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
               </div>
 
               <Card
-                hoverable
                 size="small"
-                style={{
-                  borderRadius: 16,
-                  border: `1px solid ${token.colorBorderSecondary}`,
-                  background: token.colorBgContainer,
-                  overflow: 'hidden',
-                }}
+                className="health-diet-timeline-card"
                 styles={{ body: { padding: 0, display: 'flex', flexDirection: 'column' } }}
               >
                 {record.image ? (
@@ -189,27 +183,13 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
                     <Text
                       strong
-                      style={{
-                        fontSize: 20,
-                        lineHeight: 1.2,
-                        flex: 1,
-                        minWidth: 0,
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
+                      className="health-diet-timeline-card__name"
                     >
                       {record.name}
                     </Text>
                     <Text
                       type="secondary"
-                      style={{
-                        fontSize: 14,
-                        background: token.colorBgLayout,
-                        padding: '2px 8px',
-                        borderRadius: 999,
-                        flexShrink: 0,
-                      }}
+                      className="health-diet-timeline-card__time"
                     >
                       {record.time}
                     </Text>
@@ -276,9 +256,9 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
                     </Space>
                     <Space size={12}>
                       {record.cost !== undefined && record.cost !== null && (
-                        <Space size={4} style={{ color: '#f59e0b' }}>
+                        <Space size={4} className="health-diet-timeline-card__cost">
                           <PayCircleOutlined />
-                          <Text style={{ color: '#f59e0b', fontWeight: 500 }}>{record.cost}</Text>
+                          <Text>{record.cost}</Text>
                         </Space>
                       )}
                       <Text type="secondary" style={{ fontSize: 14, lineHeight: 1.2 }}>

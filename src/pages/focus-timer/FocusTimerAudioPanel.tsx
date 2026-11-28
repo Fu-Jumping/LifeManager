@@ -1,8 +1,8 @@
 import React from 'react';
 import { Button, Popconfirm, Slider, Space, Switch, Tooltip } from 'antd';
 import { DeleteOutlined, FolderOpenOutlined, RetweetOutlined, SoundOutlined, SwapOutlined, UploadOutlined } from '@ant-design/icons';
-import GreenhouseSegmentedControl from '../../components/GreenhouseSegmentedControl';
-import { greenhouseModalFloatingPanelClassNames } from '../../components/greenhouse-modal';
+import { PaperTabs, paperFloatingPanelClassNames } from '../../components/paper';
+
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 
 type NoiseItem = {
@@ -52,7 +52,7 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
       width: 320,
       color: 'var(--color-text-main)',
       background: 'var(--color-bg-container)',
-      borderRadius: 20,
+      borderRadius: 12,
     }}
   >
     <div style={{ marginBottom: 16 }}>
@@ -74,12 +74,12 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
 
     <div style={{ marginBottom: 12 }}>
       <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>播放模式</div>
-      <GreenhouseSegmentedControl
-        options={[
+      <PaperTabs
+        items={[
           {
             value: 'sequence',
             label: (
-              <Tooltip title="顺序播放" classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}>
+              <Tooltip title="顺序播放" classNames={{ root: paperFloatingPanelClassNames.tooltip }}>
                 <Space><SwapOutlined /> 顺序</Space>
               </Tooltip>
             ),
@@ -87,7 +87,7 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
           {
             value: 'random',
             label: (
-              <Tooltip title="随机播放" classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}>
+              <Tooltip title="随机播放" classNames={{ root: paperFloatingPanelClassNames.tooltip }}>
                 <Space><RetweetOutlined /> 随机</Space>
               </Tooltip>
             ),
@@ -95,7 +95,7 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
           {
             value: 'single',
             label: (
-              <Tooltip title="单曲循环" classNames={{ root: greenhouseModalFloatingPanelClassNames.tooltip }}>
+              <Tooltip title="单曲循环" classNames={{ root: paperFloatingPanelClassNames.tooltip }}>
                 <Space>
                   <span role="img" aria-label="单曲循环" className="anticon anticon-repeat-one">
                     <svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" aria-hidden="true">
@@ -108,7 +108,7 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
             ),
           },
         ]}
-        value={audioMode}
+        activeKey={audioMode}
         onChange={(value) => onAudioModeChange(value as 'sequence' | 'random' | 'single')}
         ariaLabel="播放模式"
         className="focus-settings-panel__segmented focus-audio-panel__mode"
@@ -183,7 +183,7 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
                   onRemoveNoise(item.id);
                 }}
                 onCancel={(event) => event?.stopPropagation()}
-                classNames={{ root: greenhouseModalFloatingPanelClassNames.popconfirm }}
+                classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
               >
                 <Button type="text" size="small" icon={<DeleteOutlined />} onClick={(event) => event.stopPropagation()} />
               </Popconfirm>

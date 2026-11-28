@@ -41,6 +41,9 @@ describe('DietEntryModal command wiring', () => {
       </App>,
     );
 
+    const modalShell = await screen.findByTestId('diet-entry-paper-modal');
+    expect(modalShell.closest('.ant-modal')).toHaveClass('diet-entry-paper-modal');
+
     const nameInput = document.body.querySelector('.ant-input');
     if (!nameInput) {
       throw new Error('Name input not found');

@@ -49,9 +49,9 @@
 .aiwb-dock__badge {
   display: inline-flex;
   align-items: center;
-  border: 1px solid #d9ebd4;
+  border: 1px solid var(--awb-border);
   border-radius: var(--awb-radius-pill);
-  background: #eef6ec;
+  background: var(--awb-surface-soft);
   padding: 1px 10px;
   color: var(--awb-primary-deep);
   font-size: 12px;
@@ -97,7 +97,7 @@
   border-radius: var(--awb-radius-pill);
   background: var(--awb-surface);
   padding: 4px 13px;
-  color: #557152;
+  color: var(--awb-text-muted);
   font-family: inherit;
   font-size: 13px;
   line-height: 18px;
@@ -106,8 +106,8 @@
 }
 
 .aiwb-dock__chip:hover {
-  border-color: #c9dfc2;
-  background: #f7fbf5;
+  border-color: var(--awb-border);
+  background: var(--awb-surface-soft);
 }
 
 .aiwb-dock__chip:focus-visible {
@@ -116,8 +116,8 @@
 }
 
 .aiwb-dock__chip[data-selected="true"] {
-  border-color: #5b974580;
-  background: #eef6ec;
+  border-color: var(--awb-border-strong);
+  background: var(--awb-surface-soft);
   color: var(--awb-primary-strong);
   font-weight: 600;
 }
@@ -142,19 +142,19 @@
 }
 
 .aiwb-dock__input::placeholder {
-  color: #6b7280;
+  color: var(--awb-text-muted);
 }
 
 .aiwb-dock__input:focus {
   outline: none;
-  border-color: #9dc08d;
+  border-color: var(--awb-border-strong);
 }
 
 .aiwb-dock__submit {
   flex-shrink: 0;
-  border: 1px solid #5b974580;
+  border: 1px solid var(--awb-border-strong);
   border-radius: var(--awb-radius-panel);
-  background: #f7faf5;
+  background: var(--awb-surface-soft);
   padding: 7px 14px;
   color: var(--awb-primary-deep);
   font-family: inherit;
@@ -164,7 +164,7 @@
 }
 
 .aiwb-dock__submit:hover:not(:disabled) {
-  background: #eef6ec;
+  background: var(--awb-surface-soft);
 }
 
 .aiwb-dock__submit:focus-visible {

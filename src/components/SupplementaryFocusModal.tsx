@@ -7,7 +7,8 @@ import { getDB } from '../services/db';
 import type { FocusLog, Habit, Task } from '../types';
 import { buildFocusLogDraftFromForm, findFocusLogConflicts, isFocusLogDraftInFuture } from '../utils/focusLogForm';
 import { isActiveHabit } from '../utils/syncFilters';
-import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
+
+import { PaperModal, paperFloatingPanelClassNames } from './paper';
 
 interface SupplementaryFocusModalProps {
   visible: boolean;
@@ -136,13 +137,13 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
     }
   };
 
-  const datePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
-  const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
+  const datePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
+  const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
 
   return (
     <>
       <Form form={manualForm} component={false} />
-      <GreenhouseModal
+      <PaperModal
         title="手动添加记录"
         open={visible}
         subtitle="补录专注时段、关联任务或习惯"
@@ -270,7 +271,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
             </Form.Item>
           </section>
         </Form>
-      </GreenhouseModal>
+      </PaperModal>
     </>
   );
 };

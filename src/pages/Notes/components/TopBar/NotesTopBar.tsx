@@ -11,11 +11,7 @@ import {
   Search,
   Share,
 } from 'lucide-react';
-import {
-  figmaGreenhouseAssetGroups,
-  figmaGreenhouseAssets,
-} from '../../../../assets/figma-greenhouse/figmaAssetManifest';
-import { greenhouseModalFloatingPanelClassNames } from '../../../../components/greenhouse-modal';
+import { paperFloatingPanelClassNames } from '../../../../components/paper';
 
 type Props = {
   canBack: boolean;
@@ -69,7 +65,6 @@ const NotesTopBar: React.FC<Props> = ({
   const shareMenu: MenuProps | undefined = shareMenuItems
     ? { items: shareMenuItems, onClick: onShareMenuClick }
     : undefined;
-  const topbarAssets = figmaGreenhouseAssetGroups.notes.topbar;
 
   return (
     <div className="notes-topbar notes-figma-topbar">
@@ -118,14 +113,6 @@ const NotesTopBar: React.FC<Props> = ({
         />
       </div>
 
-      <img
-        aria-hidden="true"
-        alt=""
-        data-testid="notes-figma-topbar-plant"
-        className="notes-figma-topbar__plant"
-        src={figmaGreenhouseAssets.notes[topbarAssets.centerPlant]}
-      />
-
       <div className="notes-topbar-right notes-figma-topbar__actions">
         {extraActions}
 
@@ -154,7 +141,7 @@ const NotesTopBar: React.FC<Props> = ({
             <Dropdown
               menu={shareMenu}
               trigger={['click']}
-              classNames={{ root: greenhouseModalFloatingPanelClassNames.dropdown }}
+              classNames={{ root: paperFloatingPanelClassNames.dropdown }}
             >
               <Tooltip title="分享">
                 <Button
@@ -184,7 +171,7 @@ const NotesTopBar: React.FC<Props> = ({
             <Dropdown
               menu={moreMenu}
               trigger={['click']}
-              classNames={{ root: greenhouseModalFloatingPanelClassNames.dropdown }}
+              classNames={{ root: paperFloatingPanelClassNames.dropdown }}
             >
               <Tooltip title="更多">
                 <Button

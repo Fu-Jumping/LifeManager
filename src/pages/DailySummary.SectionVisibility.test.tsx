@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -134,18 +134,18 @@ describe('DailySummary section visibility', () => {
       </AntdApp>,
     );
 
-    expect(await screen.findByText('今日专注')).toBeInTheDocument();
-    expect(await screen.findByText('昨夜睡眠')).toBeInTheDocument();
-    expect(await screen.findByText('今日饮食')).toBeInTheDocument();
+    // 纸面首页按六张白卡承载分区：启用分区渲染卡片，禁用分区整卡隐藏。
+    expect(await screen.findByTestId('home-focus-card')).toBeInTheDocument();
+    expect(screen.getByTestId('home-sleep-card')).toBeInTheDocument();
+    expect(screen.getByTestId('home-diet-card')).toBeInTheDocument();
     expect(screen.queryByTestId('daily-summary-sleep-chip')).not.toBeInTheDocument();
-    const focusEmptyState = await screen.findByTestId('daily-summary-focus-empty-state');
-    expect(focusEmptyState).toBeInTheDocument();
-    expect(focusEmptyState).toHaveTextContent('暂无专注记录，开始学习吧！');
-    expect(await screen.findByText('项目进度')).toBeInTheDocument();
-    expect(await screen.findByText('习惯打卡')).toBeInTheDocument();
-    expect(await screen.findByText('今日暂无计时习惯')).toBeInTheDocument();
 
-    expect(screen.queryByText('今日记录')).not.toBeInTheDocument();
+    // 专注无记录时卡片内显示空状态文案（纸面等价断言）。
+    expect(screen.getByTestId('home-focus-card')).toHaveTextContent('今天还没有专注记录');
+    expect(screen.getByTestId('home-habits-card')).toBeInTheDocument();
+    expect(screen.getByTestId('home-habits-card')).toHaveTextContent('今天没有到期的习惯');
+
+    expect(screen.queryByTestId('home-journal-card')).not.toBeInTheDocument();
     expect(screen.queryByText('明日计划')).not.toBeInTheDocument();
     expect(screen.queryByTestId('daily-summary-journal-header')).not.toBeInTheDocument();
     expect(screen.queryByTestId('daily-summary-tomorrow-header')).not.toBeInTheDocument();
@@ -219,19 +219,10 @@ describe('DailySummary section visibility', () => {
       </AntdApp>,
     );
 
-    const gardenRoot = await screen.findByTestId('daily-summary-garden');
-    const stageBoard = within(gardenRoot).getByTestId('daily-summary-stage-board');
-
-    expect(screen.queryByText('昨夜睡眠')).not.toBeInTheDocument();
-    expect(screen.queryByText('今日饮食')).not.toBeInTheDocument();
-    expect(screen.getByText('今日专注')).toBeInTheDocument();
-    expect(screen.getByText('今日记录')).toBeInTheDocument();
-    expect(stageBoard).toHaveAttribute('data-stage-column-count', '4');
-    expect(within(stageBoard).getAllByTestId('daily-summary-stage-card').map((node) => node.getAttribute('data-slot-key'))).toEqual([
-      'focus',
-      'journal',
-      'goals',
-      'tomorrow',
-    ]);
+    // 纸面等价断言：关闭的分区整卡隐藏，开启的分区保留（温室舞台列结构已拆除）。
+    expect(await screen.findByTestId('home-focus-card')).toBeInTheDocument();
+    expect(screen.queryByTestId('home-sleep-card')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('home-diet-card')).not.toBeInTheDocument();
+    expect(screen.getByTestId('home-journal-card')).toBeInTheDocument();
   });
 });

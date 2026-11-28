@@ -123,7 +123,6 @@ const renderFocusTimer = () => render(
 );
 
 const PANEL_TIMEOUT_MS = 15000;
-const PLANT_BG_ID = 'default-focus-plant-background';
 const HOURGLASS_BG_ID = 'default-focus-hourglass-background';
 const LEGACY_DEFAULT_BG_ID = 'default-focus-background';
 
@@ -211,42 +210,36 @@ describe('FocusTimer local media compatibility', () => {
     });
   });
 
-  it('uses the greenhouse plant background as the first default and keeps the hourglass as the second preset', async () => {
+  it('defaults to paper while keeping bundled background presets available for selection', async () => {
     const { container } = renderFocusTimer();
 
     act(() => {
       openBackgroundPanel();
     });
 
-    const greenhouseThumbnail = await screen.findByRole('img', { name: '植物温室' }, { timeout: PANEL_TIMEOUT_MS });
-    const hourglassThumbnail = await screen.findByRole('img', { name: '沙漏背景' }, { timeout: PANEL_TIMEOUT_MS });
-    expect(
-      greenhouseThumbnail.compareDocumentPosition(hourglassThumbnail) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(greenhouseThumbnail).toHaveAttribute('src', expect.stringContaining('focustimerbackground.png'));
-    expect(hourglassThumbnail).toHaveAttribute('src', expect.stringContaining('Defaultpicture.jpg'));
+    const hourglassThumbnail = await screen.findByRole('img', { name: '纸面光影' }, { timeout: PANEL_TIMEOUT_MS });
+    expect(hourglassThumbnail).toHaveAttribute('src', expect.stringContaining('focus-paper-background.png'));
+    expect(screen.queryByRole('img', { name: '植物温室' })).not.toBeInTheDocument();
 
     await waitFor(() => {
       const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
-      expect(focusMainCard?.style.backgroundImage).toContain('focustimerbackground.png');
-      const backgroundLayers = Array.from(container.querySelectorAll('[style]')).filter((element) =>
-        (element as HTMLElement).style.backgroundImage.includes('focustimerbackground.png'),
-      );
-      expect(backgroundLayers.length).toBeGreaterThan(0);
+      expect(focusMainCard?.style.backgroundImage).toBe('');
+      expect(focusMainCard).toHaveAttribute('data-focus-background-asset', 'none');
     });
 
     const cachedFocusSettings = JSON.parse(localStorage.getItem('focusSettings') ?? '{}') as Record<string, unknown>;
-    expect(cachedFocusSettings.lastBgId).toBe(PLANT_BG_ID);
+    expect(cachedFocusSettings.lastBgId).toBeNull();
+    expect(cachedFocusSettings.backgroundCleared).toBe(true);
   });
 
-  it('clear background resets to the plant preset without removing either bundled preset', async () => {
+  it('clearing background returns to paper without removing either bundled preset', async () => {
     const { container } = renderFocusTimer();
 
     act(() => {
       openBackgroundPanel();
     });
 
-    const hourglassThumbnail = await screen.findByRole('img', { name: '沙漏背景' }, { timeout: PANEL_TIMEOUT_MS });
+    const hourglassThumbnail = await screen.findByRole('img', { name: '纸面光影' }, { timeout: PANEL_TIMEOUT_MS });
 
     act(() => {
       fireEvent.click(hourglassThumbnail);
@@ -254,24 +247,25 @@ describe('FocusTimer local media compatibility', () => {
 
     await waitFor(() => {
       const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
-      expect(focusMainCard?.style.backgroundImage).toContain('Defaultpicture.jpg');
+      expect(focusMainCard?.style.backgroundImage).toContain('focus-paper-background.png');
     });
 
     fireEvent.click(await screen.findByRole('button', { name: '清除背景' }, { timeout: PANEL_TIMEOUT_MS }));
 
     await waitFor(() => {
       const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
-      expect(focusMainCard?.style.backgroundImage).toContain('focustimerbackground.png');
-      expect(screen.getByRole('img', { name: '植物温室' })).toBeInTheDocument();
-      expect(screen.getByRole('img', { name: '沙漏背景' })).toBeInTheDocument();
+      expect(focusMainCard?.style.backgroundImage).toBe('');
+      expect(focusMainCard).toHaveAttribute('data-focus-background-asset', 'none');
+      expect(screen.queryByRole('img', { name: '植物温室' })).not.toBeInTheDocument();
+      expect(screen.getByRole('img', { name: '纸面光影' })).toBeInTheDocument();
     });
 
     const cachedFocusSettings = JSON.parse(localStorage.getItem('focusSettings') ?? '{}') as Record<string, unknown>;
-    expect(cachedFocusSettings.lastBgId).toBe(PLANT_BG_ID);
-    expect(cachedFocusSettings.backgroundCleared).toBe(false);
+    expect(cachedFocusSettings.lastBgId).toBeNull();
+    expect(cachedFocusSettings.backgroundCleared).toBe(true);
   });
 
-  it('migrates a cleared or empty background cache to the greenhouse plant default', async () => {
+  it('migrates a cleared or empty background cache to the paper default', async () => {
     localStorage.setItem(
       'focusSettings',
       JSON.stringify({
@@ -288,23 +282,23 @@ describe('FocusTimer local media compatibility', () => {
 
     await waitFor(() => {
       const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
-      expect(focusMainCard?.style.backgroundImage).toContain('focustimerbackground.png');
-      expect(focusMainCard).toHaveAttribute('data-focus-background-asset', 'focustimerbackground.png');
+      expect(focusMainCard?.style.backgroundImage).toBe('');
+      expect(focusMainCard).toHaveAttribute('data-focus-background-asset', 'none');
     });
 
     fireEvent.click(screen.getByTitle('进入全屏'));
 
     await waitFor(() => {
       const fullscreenScene = screen.getByTestId('focus-fullscreen-scene') as HTMLElement;
-      expect(fullscreenScene.style.backgroundImage).toContain('focustimerbackground.png');
+      expect(fullscreenScene.style.backgroundImage).toBe('');
     });
 
     const cachedFocusSettings = JSON.parse(localStorage.getItem('focusSettings') ?? '{}') as Record<string, unknown>;
-    expect(cachedFocusSettings.lastBgId).toBe(PLANT_BG_ID);
-    expect(cachedFocusSettings.backgroundCleared).toBe(false);
+    expect(cachedFocusSettings.lastBgId).toBeNull();
+    expect(cachedFocusSettings.backgroundCleared).toBe(true);
   });
 
-  it('migrates the legacy bundled default selection to the greenhouse plant default', async () => {
+  it('migrates the legacy bundled default selection to the paper default', async () => {
     localStorage.setItem(
       'focusSettings',
       JSON.stringify({
@@ -318,41 +312,57 @@ describe('FocusTimer local media compatibility', () => {
       openBackgroundPanel();
     });
 
-    await screen.findByRole('img', { name: '植物温室' }, { timeout: PANEL_TIMEOUT_MS });
+    await screen.findByRole('img', { name: '纸面光影' }, { timeout: PANEL_TIMEOUT_MS });
 
     await waitFor(() => {
       const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
-      expect(focusMainCard?.style.backgroundImage).toContain('focustimerbackground.png');
+      expect(focusMainCard?.style.backgroundImage).toBe('');
+      expect(focusMainCard).toHaveAttribute('data-focus-background-asset', 'none');
     });
 
     const cachedFocusSettings = JSON.parse(localStorage.getItem('focusSettings') ?? '{}') as Record<string, unknown>;
-    expect(cachedFocusSettings.lastBgId).toBe(PLANT_BG_ID);
+    expect(cachedFocusSettings.lastBgId).toBeNull();
   });
 
-  it('uses the same selected atmosphere background when switching from ordinary mode to fullscreen', async () => {
+  it('uses the same actively selected custom background in ordinary mode and fullscreen', async () => {
+    localStorage.setItem(
+      'customBackgrounds',
+      JSON.stringify([
+        { id: 'qa-custom-bg', name: '自定义背景', path: 'file:///D:/Focus/bg.png', isCustom: true },
+      ]),
+    );
+
     const { container } = renderFocusTimer();
+
+    act(() => {
+      openBackgroundPanel();
+    });
+    const customThumbnail = await screen.findByRole('img', { name: '自定义背景' }, { timeout: PANEL_TIMEOUT_MS });
+    act(() => {
+      fireEvent.click(customThumbnail);
+    });
 
     await waitFor(() => {
       const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
-      expect(focusMainCard?.style.backgroundImage).toContain('focustimerbackground.png');
+      expect(focusMainCard?.style.backgroundImage).toContain('bg.png');
     });
 
     fireEvent.click(await screen.findByTitle('进入全屏'));
 
     await waitFor(() => {
       const fullscreenScene = screen.getByTestId('focus-fullscreen-scene') as HTMLElement;
-      expect(fullscreenScene.style.backgroundImage).toContain('focustimerbackground.png');
+      expect(fullscreenScene.style.backgroundImage).toContain('bg.png');
     });
   });
 
-  it('applies the hourglass preset to both ordinary and fullscreen atmosphere windows when selected', async () => {
+  it('applies the bundled paper preset to both ordinary and fullscreen atmosphere windows when selected', async () => {
     const { container } = renderFocusTimer();
 
     act(() => {
       openBackgroundPanel();
     });
 
-    const hourglassThumbnail = await screen.findByRole('img', { name: '沙漏背景' }, { timeout: PANEL_TIMEOUT_MS });
+    const hourglassThumbnail = await screen.findByRole('img', { name: '纸面光影' }, { timeout: PANEL_TIMEOUT_MS });
 
     act(() => {
       fireEvent.click(hourglassThumbnail);
@@ -360,22 +370,22 @@ describe('FocusTimer local media compatibility', () => {
 
     await waitFor(() => {
       const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
-      expect(focusMainCard?.style.backgroundImage).toContain('Defaultpicture.jpg');
-      expect(focusMainCard).toHaveAttribute('data-focus-background-asset', 'Defaultpicture.jpg');
+      expect(focusMainCard?.style.backgroundImage).toContain('focus-paper-background.png');
+      expect(focusMainCard).toHaveAttribute('data-focus-background-asset', 'focus-paper-background.png');
     });
 
     fireEvent.click(screen.getByTitle('进入全屏'));
 
     await waitFor(() => {
       const fullscreenScene = screen.getByTestId('focus-fullscreen-scene') as HTMLElement;
-      expect(fullscreenScene.style.backgroundImage).toContain('Defaultpicture.jpg');
+      expect(fullscreenScene.style.backgroundImage).toContain('focus-paper-background.png');
     });
 
     const cachedFocusSettings = JSON.parse(localStorage.getItem('focusSettings') ?? '{}') as Record<string, unknown>;
     expect(cachedFocusSettings.lastBgId).toBe(HOURGLASS_BG_ID);
   });
 
-  it('migrates legacy null background selection to the greenhouse plant default when the old cache has no explicit cleared flag', async () => {
+  it('migrates legacy null background selection to the paper default when the old cache has no explicit cleared flag', async () => {
     localStorage.setItem(
       'focusSettings',
       JSON.stringify({
@@ -389,18 +399,17 @@ describe('FocusTimer local media compatibility', () => {
       openBackgroundPanel();
     });
 
-    const thumbnail = await screen.findByRole('img', { name: '植物温室' }, { timeout: PANEL_TIMEOUT_MS });
-    expect(thumbnail).toHaveAttribute('src', expect.stringContaining('focustimerbackground.png'));
+    const thumbnail = await screen.findByRole('img', { name: '纸面光影' }, { timeout: PANEL_TIMEOUT_MS });
+    expect(thumbnail).toHaveAttribute('src', expect.stringContaining('focus-paper-background.png'));
 
     await waitFor(() => {
-      const backgroundLayers = Array.from(container.querySelectorAll('[style]')).filter((element) =>
-        (element as HTMLElement).style.backgroundImage.includes('focustimerbackground.png'),
-      );
-      expect(backgroundLayers.length).toBeGreaterThan(0);
+      const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
+      expect(focusMainCard?.style.backgroundImage).toBe('');
+      expect(focusMainCard).toHaveAttribute('data-focus-background-asset', 'none');
     });
 
     const cachedFocusSettings = JSON.parse(localStorage.getItem('focusSettings') ?? '{}') as Record<string, unknown>;
-    expect(cachedFocusSettings.lastBgId).toBe(PLANT_BG_ID);
+    expect(cachedFocusSettings.lastBgId).toBeNull();
   });
 
   it('imports a new background, shows its thumbnail, and applies the canonical full background url when selected', async () => {

@@ -4,7 +4,9 @@ import { Button, DatePicker, Form, Input, InputNumber, message } from 'antd';
 import dayjs from 'dayjs';
 import { saveSemesterConfig } from '../../../commands/calendar';
 import type { Semester } from '../../../types';
-import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from '../../../components/greenhouse-modal';
+import { PaperModal } from '../../../components/paper';
+
+const CALENDAR_PAPER_FLOATING_PANEL_CLASS = 'paper-floating calendar-paper-floating-panel';
 
 interface SemesterConfigModalProps {
   visible: boolean;
@@ -69,12 +71,13 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
     }
   };
 
-  const datePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
+  const datePickerClassNames = { popup: { root: CALENDAR_PAPER_FLOATING_PANEL_CLASS } };
 
   return (
     <>
       <Form form={form} component={false} />
-      <GreenhouseModal
+      <PaperModal
+        className="calendar-paper-modal"
         title="学期配置"
         open={visible}
         subtitle="设置当前周历学期范围"
@@ -111,7 +114,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
           </Form.Item>
           </section>
         </Form>
-      </GreenhouseModal>
+      </PaperModal>
     </>
   );
 };

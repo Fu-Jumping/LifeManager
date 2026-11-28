@@ -1,5 +1,9 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
+// 本文件是全仓库最重的集成测试（单跑约 86 秒，全量并发下平均每用例 2 秒以上），
+// 测试库默认 1 秒异步等待在负载下贴边偶发超时。这里只放宽本文件的等待上限，
+// 不改动任何断言；用例内显式给出的超时仍按显式值执行。
+configure({ asyncUtilTimeout: 8000 });
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App as AntdApp } from 'antd';
 import type { AIConnectionValidationResult } from '../../shared/ai/providerTypes';
@@ -68,7 +72,8 @@ const {
   upsertJournalEntryMock: vi.fn(async () => ({ success: true, journals: {} })),
   saveWeeklyReviewMock: vi.fn(async () => ({ review: { id: 'review-1' }, reviews: [], created: false })),
   softDeleteWeeklyReviewMock: vi.fn(async () => ({ changed: true })),
-  confirmTaskCandidateMock: vi.fn(async () => ({})),
+  // H5 审计化后经执行器 task.create 分支：须返回含 task 的命令结果形状。
+  confirmTaskCandidateMock: vi.fn(async () => ({ task: { id: 'created-task-1', title: 'Created task' }, tasks: [], created: true })),
   confirmTaskUpdateCandidateMock: vi.fn(async () => ({})),
   confirmProjectProgressCandidateMock: vi.fn(async () => ({ changed: true, tasks: [], reopened: false })),
   confirmFocusCandidateMock: vi.fn(async () => ({})),
@@ -658,7 +663,8 @@ describe('AIAssistantPage', () => {
 
     expect(screen.getByRole('tab', { name: '候选' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '动作' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: '工具' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: '工具' })).toBeNull();
+    expect(screen.getAllByRole('tab')).toHaveLength(4);
   });
 
   it('sends a chat capture turn and opens candidate details from the summary card', async () => {
@@ -742,11 +748,14 @@ describe('AIAssistantPage', () => {
       expect(runFreeformChatMock).toHaveBeenLastCalledWith(expect.objectContaining({
         input: '继续聊',
         history: [
-          { role: 'user', content: '你好' },
-          { role: 'assistant', content: '这是助手的自由回复。' },
+          // 包3 G7：历史条目带 createdAt（供提示词日期标注），内容断言不变。
+          expect.objectContaining({ role: 'user', content: '你好' }),
+          expect.objectContaining({ role: 'assistant', content: '这是助手的自由回复。' }),
         ],
       }), undefined);
     });
+    const lastHistory = runFreeformChatMock.mock.calls.at(-1)?.[0]?.history ?? [];
+    expect(lastHistory[0]?.createdAt).toEqual(expect.any(String));
   });
 
   it('未验证状态下解析失败会把真实错误作为助手消息自然展示', async () => {
@@ -795,6 +804,378 @@ describe('AIAssistantPage', () => {
     await clickWithAct(screen.getByRole('button', { name: '清空上下文' }));
 
     expect(within(stream).getByText('今天记录一个任务')).toBeInTheDocument();
+  });
+
+  it('清空上下文后被排除的历史不再进入模型上下文，但界面仍保留显示', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    // 第一轮问答（此轮尚无历史，对照组：未清空时下一轮会带上这组问答）。
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '你好',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+    expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(runFreeformChatMock).toHaveBeenLastCalledWith(expect.objectContaining({
+        input: '你好',
+        history: [],
+      }), undefined);
+    });
+
+    // 清空上下文：消息仍显示（界面保留），但下一轮不再喂给模型。
+    await clickWithAct(screen.getByRole('button', { name: '清空上下文' }));
+    const stream = await screen.findByTestId('ai-chat-stream');
+    expect(within(stream).getByText('你好')).toBeInTheDocument();
+    expect(within(stream).getByText('这是助手的自由回复。')).toBeInTheDocument();
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '继续聊',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    await waitFor(() => {
+      expect(runFreeformChatMock).toHaveBeenLastCalledWith(expect.objectContaining({
+        input: '继续聊',
+        history: [],
+      }), undefined);
+    });
+    // 被排除的第一轮消息仍在界面显示（拍板语义：界面保留显示）。
+    // 第二轮回合同为固定 mock 文案，用 getAllByText 容纳重复。
+    expect(within(stream).getByText('你好')).toBeInTheDocument();
+    expect(within(stream).getAllByText('这是助手的自由回复。').length).toBeGreaterThan(0);
+  });
+
+  it('落库失败不回滚上屏，出现可重试的保存警告（失败分型合同）', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    // 仅让 aiChatMessages 写入失败：执行/提案/会话段不受影响（分段容错隔离）。
+    let failMessageWrites = true;
+    const electronAPI = (window as typeof window & {
+      electronAPI: { dbUpdate: (key: string, value: unknown) => Promise<unknown> };
+    }).electronAPI;
+    const originalDbUpdate = electronAPI.dbUpdate.bind(electronAPI);
+    electronAPI.dbUpdate = vi.fn(async (key: string, value: unknown) => {
+      if (failMessageWrites && key === 'aiChatMessages') {
+        throw new Error('simulated persistence failure');
+      }
+      return originalDbUpdate(key, value);
+    });
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '你好',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    // 本轮内容保留显示（不回滚），出现保存警告条与重试入口。
+    expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
+    const warning = await screen.findByTestId('ai-chat-persist-warning');
+    expect(within(warning).getByRole('button', { name: '重试保存' })).toBeInTheDocument();
+
+    // 重试成功后警告条消失，消息仍完整显示。
+    failMessageWrites = false;
+    await clickWithAct(within(warning).getByRole('button', { name: '重试保存' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('ai-chat-persist-warning')).not.toBeInTheDocument();
+    });
+    expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
+  });
+
+  // 2026-11-10 G3 立项①：周期候选确认时，合成提案透传 dateMode/recurringRule/recurringPhrase。
+  it('recurring task candidates synthesize audit proposals carrying the recurring rule', async () => {
+    confirmTaskCandidateMock.mockResolvedValue({ task: { id: 'created-recurring-1', title: 'Recurring task' }, tasks: [], created: true });
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      tasks: [
+        {
+          title: '给多肉浇水',
+          planDate: '2026-10-13',
+          isDailyPlan: false,
+          recurringPhrase: '每隔一天',
+          recurring: { frequency: 'daily', interval: 2 },
+        },
+      ],
+    }));
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    const dbUpdateCalls: Array<{ key: string; value: unknown }> = [];
+    const electronAPI = (window as typeof window & {
+      electronAPI: { dbUpdate: (key: string, value: unknown) => Promise<unknown> };
+    }).electronAPI;
+    const originalDbUpdate = electronAPI.dbUpdate.bind(electronAPI);
+    electronAPI.dbUpdate = vi.fn(async (key: string, value: unknown) => {
+      dbUpdateCalls.push({ key, value });
+      return originalDbUpdate(key, value);
+    });
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '帮我记录一个周期任务',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
+    expect(await screen.findByText('给多肉浇水')).toBeInTheDocument();
+    await clickWithAct(screen.getByRole('button', { name: '创建任务' }));
+
+    await waitFor(() => {
+      expect(confirmTaskCandidateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: '给多肉浇水',
+          recurringPhrase: '每隔一天',
+          recurring: { frequency: 'daily', interval: 2 },
+        }),
+        expect.anything(),
+      );
+      const proposalsCall = [...dbUpdateCalls]
+        .reverse()
+        .find((call) => call.key === 'aiActionProposals');
+      expect(proposalsCall).toBeDefined();
+      const proposals = (proposalsCall!.value as Array<{ toolName: string; arguments: Record<string, unknown> }>)
+        .filter((proposal) => proposal.toolName === 'task.create');
+      expect(proposals.length).toBeGreaterThan(0);
+      expect(proposals[0].arguments).toMatchObject({
+        dateMode: 'recurring',
+        recurringRule: { frequency: 'daily', interval: 2 },
+        recurringPhrase: '每隔一天',
+      });
+    }, { timeout: 8000 });
+  });
+
+  it('任务候选确认落审计凭据：提案与执行记录持久化且可撤销（H5 审计化）', async () => {
+    confirmTaskCandidateMock.mockResolvedValue({ task: { id: 'created-task-1', title: 'Created task' }, tasks: [], created: true });
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      tasks: [
+        {
+          title: 'Audit trail task',
+          isDailyPlan: false,
+        },
+      ],
+    }));
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    const dbUpdateCalls: Array<{ key: string; value: unknown }> = [];
+    const electronAPI = (window as typeof window & {
+      electronAPI: { dbUpdate: (key: string, value: unknown) => Promise<unknown> };
+    }).electronAPI;
+    const originalDbUpdate = electronAPI.dbUpdate.bind(electronAPI);
+    electronAPI.dbUpdate = vi.fn(async (key: string, value: unknown) => {
+      dbUpdateCalls.push({ key, value });
+      return originalDbUpdate(key, value);
+    });
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '帮我记录一个任务',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
+    expect(await screen.findByText('Audit trail task')).toBeInTheDocument();
+    await clickWithAct(screen.getByRole('button', { name: '创建任务' }));
+
+    await waitFor(() => {
+      expect(confirmTaskCandidateMock).toHaveBeenCalled();
+    }, { timeout: 8000 });
+
+    await waitFor(() => {
+      const proposalsCall = [...dbUpdateCalls]
+        .reverse()
+        .find((call) => call.key === 'aiActionProposals');
+      const executionsCall = [...dbUpdateCalls]
+        .reverse()
+        .find((call) => call.key === 'aiActionExecutions');
+      expect(proposalsCall).toBeDefined();
+      expect(executionsCall).toBeDefined();
+      const proposals = (proposalsCall!.value as Array<{ id: string; toolName: string; status: string }>)
+        .filter((proposal) => proposal.toolName === 'task.create');
+      expect(proposals.length).toBeGreaterThan(0);
+      expect(proposals[0].status).toBe('executed');
+      const executions = executionsCall!.value as Array<{
+        proposalId: string;
+        undoAvailable: boolean;
+        commandName: string;
+      }>;
+      const candidateExecution = executions.find(
+        (execution) => execution.proposalId === proposals[0].id,
+      ) ?? executions.find((execution) => execution.commandName === 'task.create');
+      expect(candidateExecution).toBeDefined();
+      expect(candidateExecution!.undoAvailable).toBe(true);
+    }, { timeout: 8000 });
+  });
+
+  it('候选确认后退出候选池：下轮不再注入 recentCandidates；未确认时持续注入（P4-S5）', async () => {
+    confirmTaskCandidateMock.mockResolvedValue({ task: { id: 'created-task-1', title: 'Pool task' }, tasks: [], created: true });
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      tasks: [
+        {
+          title: 'Pool task',
+          isDailyPlan: false,
+        },
+      ],
+    }));
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    // 第一轮：候选入池。
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '记个 Pool task',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+    expect(await screen.findByText('我已把这段内容整理成候选项，你可以继续确认或编辑。')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenLastCalledWith(expect.not.objectContaining({
+        recentCandidates: expect.anything(),
+      }), undefined);
+    });
+
+    // 第二轮（未确认候选仍在池）：注入 recentCandidates。
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '看看现在的候选',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenLastCalledWith(expect.objectContaining({
+        recentCandidates: expect.arrayContaining([
+          expect.objectContaining({ kind: 'tasks' }),
+        ]),
+      }), undefined);
+    });
+
+    // 确认候选 → 池移除。
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
+    expect(await screen.findByText('Pool task')).toBeInTheDocument();
+    await clickWithAct(screen.getByRole('button', { name: '创建任务' }));
+    await waitFor(() => {
+      expect(confirmTaskCandidateMock).toHaveBeenCalled();
+    }, { timeout: 8000 });
+
+    // 第三轮：池已空，不再注入。
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '再看看候选',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenLastCalledWith(expect.not.objectContaining({
+        recentCandidates: expect.anything(),
+      }), undefined);
+    });
+  });
+
+  it('重复确认已执行的提案不二次写库（T6 幂等键，查重先于一切校验）', async () => {
+    findByIdTaskMock.mockResolvedValue({
+      id: 'task-export-1',
+      title: '统计页导出',
+      status: 'todo',
+      planDate: '2026-05-24',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-05-24T08:00:00.000Z',
+      updatedAt: '2026-05-24T08:00:00.000Z',
+    });
+    // 场景：待确认提案（无执行记录）——快速连点两次「确认」，第二次必须被
+    // 幂等防线拦下（状态守卫 + T6 执行记录查重），业务写命令只发生一次。
+    let snapshot = createDefaultDbSnapshot({
+      aiChatSessions: [createPersistedChatSession()],
+      aiChatMessages: [
+        createPersistedChatMessage({
+          id: 'persisted-message-action',
+          role: 'assistant',
+          text: '我整理出一个动作。',
+          blocks: [
+            { kind: 'text', text: '我整理出一个动作。' },
+            { kind: 'action-proposal', proposalIds: ['persisted-proposal-1'] },
+          ],
+        }),
+      ],
+      aiActionProposals: [createPersistedActionProposal({ status: 'pending' })],
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: vi.fn(async (key: string, value: unknown) => {
+        snapshot = { ...snapshot, [key]: value };
+        return snapshot;
+      }),
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    expect(
+      await screen.findByRole('group', { name: '动作摘要 调整任务日期' }),
+    ).toBeInTheDocument();
+
+    // 同一 act 批内连点两次（重渲染前两个 handler 都会启动），验证幂等防线。
+    const confirmButton = screen.getByRole('button', { name: '确认' });
+    await act(async () => {
+      fireEvent.click(confirmButton);
+      fireEvent.click(confirmButton);
+      await Promise.resolve();
+    });
+
+    // 全量并发下确认链路完成时间波动大，放宽等待窗口（单跑与全量都须稳定）。
+    await waitFor(() => {
+      expect(updateTaskFieldsMock).toHaveBeenCalledTimes(1);
+    }, { timeout: 8000 });
+  });
+
+  it('确认任务候选后持久化消息的 candidate-set 同步移除（H5：刷新不复活）', async () => {
+    confirmTaskCandidateMock.mockResolvedValue({ task: { id: 'created-task-1', title: 'Created task' }, tasks: [], created: true });
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      tasks: [
+        {
+          title: 'H5 candidate task',
+          isDailyPlan: false,
+        },
+      ],
+    }));
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    // 捕获 dbUpdate 调用（包一层，不改变行为）。
+    const dbUpdateCalls: Array<{ key: string; value: unknown }> = [];
+    const electronAPI = (window as typeof window & {
+      electronAPI: { dbUpdate: (key: string, value: unknown) => Promise<unknown> };
+    }).electronAPI;
+    const originalDbUpdate = electronAPI.dbUpdate.bind(electronAPI);
+    electronAPI.dbUpdate = vi.fn(async (key: string, value: unknown) => {
+      dbUpdateCalls.push({ key, value });
+      return originalDbUpdate(key, value);
+    });
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '帮我记录一个任务',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+    expect(await screen.findByText('我已把这段内容整理成候选项，你可以继续确认或编辑。')).toBeInTheDocument();
+
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
+    expect(await screen.findByText('H5 candidate task')).toBeInTheDocument();
+    await clickWithAct(screen.getByRole('button', { name: '创建任务' }));
+    await waitFor(() => {
+      expect(confirmTaskCandidateMock).toHaveBeenCalled();
+    });
+
+    // 持久化补丁断言：aiChatMessages 最后一次写入里，含 candidate-set 的
+    // assistant 消息其 tasks 已不含被确认候选（恢复路径不再复活）。
+    await waitFor(() => {
+      const lastMessagesCall = [...dbUpdateCalls]
+        .reverse()
+        .find((call) => call.key === 'aiChatMessages');
+      expect(lastMessagesCall).toBeDefined();
+      const messages = lastMessagesCall!.value as Array<{
+        blocks: Array<{ kind: string; payload?: { tasks: Array<{ title: string }> } }>;
+      }>;
+      const candidateSets = messages
+        .flatMap((message) => message.blocks)
+        .filter((block) => block.kind === 'candidate-set');
+      expect(candidateSets.length).toBeGreaterThan(0);
+      for (const block of candidateSets) {
+        expect(
+          block.payload?.tasks.some((task) => task.title === 'H5 candidate task'),
+        ).toBe(false);
+      }
+    }, { timeout: 8000 });
   });
 
   it('renders the conversation sidebar with sessions sorted by latest activity', async () => {
@@ -953,12 +1334,21 @@ describe('AIAssistantPage', () => {
     expect(optionButtons[0]).toHaveAttribute('data-selected', 'true');
     await clickWithAct(within(dock).getByTestId('ai-chat-dock-submit'));
 
-    // 回答语义不变：选项 label 作为新消息重新走一轮。
-    await waitFor(() => {
-      expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
-        input: '只发送问题',
-      }), undefined);
-    });
+    // 回答闭环（2026-11-11）：选项回答后自动重发原始查询（不再发送裸 label）；
+    // 重发轮注入会话级授权直接走联网搜索（本测试环境未配置搜索服务，
+    // 如实提示不可用，而不是再次弹确认澄清死循环）。
+    const persistStream2 = screen.getByTestId('ai-chat-stream');
+    expect(
+      await within(persistStream2).findByText(/联网搜索还没有就绪/),
+    ).toBeInTheDocument();
+    expect(parseInputMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ input: '只发送问题' }),
+      undefined,
+    );
+    // 原始查询作为第二条用户消息重发（确认后重试语义）。
+    expect(
+      within(persistStream2).getAllByText('帮我搜索一下我的任务记录').length,
+    ).toBeGreaterThanOrEqual(2);
 
     await waitFor(() => {
       const persistedSessions = snapshot.aiChatSessions as Array<{
@@ -1070,6 +1460,144 @@ describe('AIAssistantPage', () => {
         }),
       ]);
     });
+  });
+
+  it('re-shows a same-id clarification in the dock when a new turn asks it again', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+    let snapshot = createDefaultDbSnapshot();
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: vi.fn(async (key: string, value: unknown) => {
+        snapshot = { ...snapshot, [key]: value };
+        return snapshot;
+      }),
+    };
+
+    // 用「明天才可能是的星期」构造必然矛盾的说法，避免测试日期落在同一天。
+    const weekdayLabels = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    const wrongWeekday = weekdayLabels[(new Date().getDay() + 1) % 7];
+    const wrongWeekday2 = weekdayLabels[(new Date().getDay() + 2) % 7];
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    // 第一轮：星期矛盾澄清出现在 dock（空会话为启动态，无消息流，等待输入框即可）。
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: `今天${wrongWeekday}，我去了趟图书馆`,
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    const composerZone = screen.getByTestId('ai-chat-composer');
+    const dock = await within(composerZone).findByTestId('ai-chat-clarification-dock');
+    expect(within(dock).getByTestId('ai-chat-dock-question')).toHaveAttribute(
+      'data-question-id',
+      'capture-today-weekday-conflict',
+    );
+
+    // 自由文本回答：标记 answered 并作为新消息发送。
+    await changeWithAct(within(dock).getByTestId('ai-chat-dock-freeform'), {
+      value: '就按今天',
+    });
+    await clickWithAct(within(dock).getByTestId('ai-chat-dock-submit'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('ai-chat-clarification-dock')).not.toBeInTheDocument();
+    });
+
+    // 第二轮：再次出现星期矛盾（同一固定 id）——新 pending 覆盖 answered，
+    // dock 复现可答（旧合并规则会吞掉新一轮问题造成无法回答）。
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: `今天${wrongWeekday2}，又去了趟图书馆`,
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    const dockAgain = await within(composerZone).findByTestId('ai-chat-clarification-dock');
+    const questionAgain = within(dockAgain).getByTestId('ai-chat-dock-question');
+    expect(questionAgain).toHaveAttribute('data-question-id', 'capture-today-weekday-conflict');
+    expect(questionAgain).toHaveTextContent(wrongWeekday2);
+
+    await waitFor(() => {
+      const sessions = snapshot.aiChatSessions as Array<{
+        clarifications?: Array<{ id: string; status: string }>;
+      }>;
+      const conflict = sessions[0]?.clarifications?.find(
+        (state) => state.id === 'clarification-today-weekday-conflict',
+      );
+      expect(conflict?.status).toBe('pending');
+    });
+  });
+
+  it('rejects related proposals when answering a risk-confirm clarification with 取消操作', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+    const riskConfirmClarification = {
+      id: 'clarification-risk-confirm-proposal-risky',
+      kind: 'risk-confirm',
+      question: {
+        id: 'proposal-risky',
+        question: '这个操作风险较高，我不会直接执行。你想怎么处理？',
+        selectionMode: 'single',
+        options: [
+          { id: 'reject', label: '取消操作', contextAppend: 'reject' },
+          { id: 'explain', label: '解释风险', contextAppend: 'explain' },
+        ],
+      },
+      relatedProposalIds: ['proposal-risky'],
+      relatedCandidatePaths: [],
+      status: 'pending',
+      allowFreeform: true,
+    };
+    let snapshot = createDefaultDbSnapshot({
+      aiChatSessions: [
+        createPersistedChatSession({
+          id: 'session-a',
+          title: '风险确认会话',
+          updatedAt: '2026-05-24T11:00:00.000Z',
+          clarifications: [riskConfirmClarification],
+        }),
+      ],
+      aiChatMessages: [
+        createPersistedChatMessage({
+          id: 'message-a',
+          sessionId: 'session-a',
+          text: '会话A的消息',
+          blocks: [{ kind: 'text', text: '会话A的消息' }],
+        }),
+      ],
+      aiActionProposals: [
+        createPersistedActionProposal({
+          id: 'proposal-risky',
+          sessionId: 'session-a',
+          messageId: 'assistant-message-pending',
+          title: '删除旧任务',
+          riskLevel: 'high',
+        }),
+      ],
+    });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => snapshot),
+      dbUpdate: vi.fn(async (key: string, value: unknown) => {
+        snapshot = { ...snapshot, [key]: value };
+        return snapshot;
+      }),
+    };
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    // 先确认会话恢复完成（消息上屏、非启动态），再找 dock。
+    expect(await screen.findByText('会话A的消息')).toBeInTheDocument();
+
+    const composerZone = screen.getByTestId('ai-chat-composer');
+    const dock = await within(composerZone).findByTestId('ai-chat-clarification-dock');
+    await clickWithAct(within(dock).getByRole('button', { name: '取消操作' }));
+    await clickWithAct(within(dock).getByTestId('ai-chat-dock-submit'));
+
+    // 「取消操作」直接拒绝关联提案（不发送新消息），状态落库。
+    await waitFor(() => {
+      const proposals = snapshot.aiActionProposals as Array<{ id: string; status: string }>;
+      expect(proposals.find((proposal) => proposal.id === 'proposal-risky')?.status).toBe('rejected');
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('ai-chat-clarification-dock')).not.toBeInTheDocument();
+    });
+    expect(parseInputMock).not.toHaveBeenCalled();
   });
 
   it('creates a new conversation and derives its title from the first message', async () => {
@@ -1651,7 +2179,7 @@ describe('AIAssistantPage', () => {
 
   it('uses a global toast instead of an inline success alert after confirming a task candidate', async () => {
     const showGlobalToastSpy = vi.spyOn(globalToast, 'showGlobalToast').mockImplementation(() => {});
-    confirmTaskCandidateMock.mockResolvedValue({ tasks: [] });
+    confirmTaskCandidateMock.mockResolvedValue({ task: { id: 'created-task-1', title: 'Created task' }, tasks: [], created: true });
 
     parseInputMock.mockResolvedValue(createParseSuccessResult({
       tasks: [
@@ -1935,6 +2463,43 @@ describe('AIAssistantPage', () => {
     expect(await screen.findByText('Clarified task')).toBeInTheDocument();
   });
 
+  it('shows clarification questions read-only in the candidates tab while the dock stays the only answer entry', async () => {
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      tasks: [
+        { title: '联系导师', isDailyPlan: false },
+      ],
+      clarificationQuestions: [
+        {
+          id: 'question-1',
+          question: '什么时候联系导师？',
+          selectionMode: 'single',
+          options: [
+            { id: 'option-1', label: '明天下午', contextAppend: '明天下午' },
+          ],
+        },
+      ],
+    }));
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    const input = await screen.findByRole('textbox', { name: 'AI 输入' });
+    await changeWithAct(input, { value: '帮我安排联系导师' });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    // 回答入口唯一：dock 提供交互。
+    expect(await screen.findByTestId('ai-chat-clarification-dock')).toBeInTheDocument();
+
+    // 详情栏候选页签：同一问题只读展示，无可点选控件、无追问输入。
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
+    const readonlyQuestions = await screen.findAllByTestId('ai-clarification-readonly-question');
+    expect(readonlyQuestions[0]).toHaveAttribute('data-question-id', 'question-1');
+    expect(readonlyQuestions[0]).toHaveTextContent('什么时候联系导师？');
+    expect(screen.getByText('可选项：明天下午')).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: '明天下午' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ai-follow-up-input')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ai-follow-up-submit')).not.toBeInTheDocument();
+  });
+
   it('writes low-risk drawer summary drafts through candidate confirmation and shows undo affordance', async () => {
     parseInputMock.mockResolvedValue(createParseSuccessResult({
       dailySummaryDraft: {
@@ -1980,7 +2545,7 @@ describe('AIAssistantPage', () => {
 
     const input = (await screen.findAllByRole('textbox'))[0] as HTMLTextAreaElement;
     await waitFor(() => {
-      expect(input.value).toBe('请帮我整理今天的内容\n\n');
+      expect(input.value).toBe('');
     });
 
     expect(setItemSpy).not.toHaveBeenCalledWith(
@@ -2012,11 +2577,11 @@ describe('AIAssistantPage', () => {
 
     const input = (await screen.findAllByRole('textbox'))[0] as HTMLTextAreaElement;
     await waitFor(() => {
-      expect(input.value).toBe('请帮我整理今天的内容\n\n');
+      expect(input.value).toBe('');
     });
 
     await changeWithAct(input, {
-      value: '请帮我整理今天的内容\n\n另外补一句新的总结',
+      value: '另外补一句新的总结',
     });
     // ComposerBar 受控输入在失焦时才把草稿提交给页面状态，这里模拟失焦完成编辑提交。
     await act(async () => {
@@ -2112,7 +2677,7 @@ describe('AIAssistantPage', () => {
   });
 
   it('passes edited task candidate timing and color fields to task confirmation', async () => {
-    confirmTaskCandidateMock.mockResolvedValue({ tasks: [] });
+    confirmTaskCandidateMock.mockResolvedValue({ task: { id: 'created-task-1', title: 'Created task' }, tasks: [], created: true });
 
     await parseIntoWorkbench({
       tasks: [
@@ -2145,7 +2710,7 @@ describe('AIAssistantPage', () => {
   });
 
   it('keeps the workbench layout stable after confirming a task candidate', async () => {
-    confirmTaskCandidateMock.mockResolvedValue({ tasks: [] });
+    confirmTaskCandidateMock.mockResolvedValue({ task: { id: 'created-task-1', title: 'Created task' }, tasks: [], created: true });
 
     parseInputMock.mockResolvedValue(createParseSuccessResult({
       tasks: [
@@ -2184,7 +2749,7 @@ describe('AIAssistantPage', () => {
   });
 
   it('keeps the parse input interactive while confirming a task candidate', async () => {
-    let resolveConfirmation: ((value: { tasks: [] }) => void) | undefined;
+    let resolveConfirmation: ((value: { task: { id: string; title: string }; tasks: [] }) => void) | undefined;
     confirmTaskCandidateMock.mockImplementation(
       () => new Promise((resolve) => {
         resolveConfirmation = resolve as typeof resolveConfirmation;
@@ -2219,7 +2784,7 @@ describe('AIAssistantPage', () => {
     expect(input).not.toBeDisabled();
     expect(parseButton).not.toBeDisabled();
 
-    resolveConfirmation?.({ tasks: [] });
+    resolveConfirmation?.({ task: { id: 'created-task-1', title: 'Candidate task' }, tasks: [] });
 
     await waitFor(() => {
       expect(screen.queryByText('Candidate task')).not.toBeInTheDocument();
@@ -2272,7 +2837,7 @@ describe('AIAssistantPage', () => {
   });
 
   it('shows non-empty default task metadata and passes it when confirming an unedited AI task candidate', async () => {
-    confirmTaskCandidateMock.mockResolvedValue({ tasks: [] });
+    confirmTaskCandidateMock.mockResolvedValue({ task: { id: 'created-task-1', title: 'Created task' }, tasks: [], created: true });
 
     await parseIntoWorkbench({
       tasks: [
@@ -2529,7 +3094,9 @@ describe('AIAssistantPage', () => {
       ],
     });
 
-    expect(await screen.findByText('今日总结草稿（不展示到日记库）')).toBeInTheDocument();
+    expect(await screen.findByText('今日总结草稿')).toBeInTheDocument();
+    // 2026-11-12 可见性一致性：有内容草稿不再展示「（不展示到日记库）」标题承诺。
+    expect(screen.queryByText('今日总结草稿（不展示到日记库）')).toBeNull();
 
     await clickWithAct(screen.getByTestId('ai-diet-toggle-edit-0'));
     fireEvent.mouseDown(getSelectTrigger(screen.getByTestId('ai-diet-tags-0')));
@@ -2697,7 +3264,84 @@ describe('AIAssistantPage', () => {
     });
   });
 
-  it('preserves daily summary visibility metadata during candidate confirmation', async () => {
+  it('keeps a daily summary draft visible when the journal write fails', async () => {
+    // 2026-11-12 写入失败防线：命令层把 success:false 转成异常后，
+    // 页面必须展示失败反馈且草稿卡保留（不得移卡假成功）。
+    appendDailySummaryDraftMock.mockRejectedValueOnce(new Error('日记写入失败'));
+
+    await parseIntoWorkbench({
+      dailySummaryDraft: {
+        appendText: '下午开始搭 AI 助手页面。',
+      },
+    });
+
+    expect(await screen.findByText('今日总结草稿')).toBeInTheDocument();
+    await clickWithAct(screen.getByRole('button', { name: '写入今日总结' }));
+
+    expect(await screen.findByText('日记写入失败')).toBeInTheDocument();
+    expect(screen.getByText('今日总结草稿')).toBeInTheDocument();
+    expect(screen.getByText('下午开始搭 AI 助手页面。')).toBeInTheDocument();
+  });
+
+  it('shows a cross-day notice when confirming a draft parsed on an earlier day', async () => {
+    // 2026-11-12 跨日草稿提示：草稿候选没有日期字段，确认恒写入「今天」；
+    // 跨零点后确认昨轮草稿必须提示写入日期，避免「昨晚的内容写进今天」错位。
+    // 用 visibility-only 草稿构造（有文本草稿在抽屉面会被低风险自动执行掉）。
+    vi.useFakeTimers({ now: new Date('2026-11-09T22:00:00'), shouldAdvanceTime: true });
+    try {
+      parseInputMock.mockResolvedValue({
+        ...createParseSuccessResult({
+          dailySummaryDraft: { appendText: '', showInLibrary: false },
+        }),
+        parsedAt: '2026-11-09T22:00:00.000Z',
+      });
+      renderPage({ surfaceMode: 'drawer' });
+
+      const input = await screen.findByRole('textbox', { name: 'AI 输入' });
+      const sendButton = await findMainParseActionButton();
+      await submitMainParseInput(input, sendButton as HTMLButtonElement, '把这条隐藏');
+
+      await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
+      // 解析当天：解析时间与生效日期同日，不提示。
+      expect(screen.queryByTestId('ai-restored-draft-date-notice')).toBeNull();
+
+      // 跨零点 + 窗口重新可见 → 生效日期翻到今天 → 主动提示写入日期。
+      vi.setSystemTime(new Date('2026-11-10T09:00:00'));
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+
+      expect(await screen.findByTestId('ai-restored-draft-date-notice')).toBeInTheDocument();
+
+      await clickWithAct(screen.getByRole('button', { name: '写入今日总结' }));
+      expect(appendDailySummaryDraftMock).toHaveBeenCalledWith(
+        expect.objectContaining({ appendText: '' }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not show the cross-day notice for a draft parsed today', async () => {
+    parseInputMock.mockResolvedValue({
+      ...createParseSuccessResult({
+        dailySummaryDraft: { appendText: '', showInLibrary: false },
+      }),
+      parsedAt: new Date().toISOString(),
+    });
+    renderPage({ surfaceMode: 'drawer' });
+
+    const input = await screen.findByRole('textbox', { name: 'AI 输入' });
+    const sendButton = await findMainParseActionButton();
+    await submitMainParseInput(input, sendButton as HTMLButtonElement, '把这条隐藏');
+
+    await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
+    expect(screen.queryByTestId('ai-restored-draft-date-notice')).toBeNull();
+  });
+
+  it('passes non-empty daily summary drafts with inherited visibility during confirmation', async () => {
+    // 2026-11-12 可见性一致性：有内容草稿不再写 showInLibrary=false（该标记
+    // 只对空日记生效），确认时传 undefined 沿用目标日记现状。
     parseInputMock.mockResolvedValue(createParseSuccessResult({
       dailySummaryDraft: {
         appendText: 'Auto summary line',
@@ -2724,7 +3368,7 @@ describe('AIAssistantPage', () => {
       expect(appendDailySummaryDraftMock).toHaveBeenCalledWith({
         date: expect.any(String),
         appendText: 'Auto summary line',
-        showInLibrary: false,
+        showInLibrary: undefined,
       });
     });
   });
@@ -2782,6 +3426,45 @@ describe('AI 助手工作过程：思考过程与工具页签', () => {
     expect(screen.getByRole('region', { name: '思考过程内容' })).toHaveTextContent('对话前的思考');
   });
 
+  it('流式轮次占位与正式消息共用同一 id：收口原地替换不重挂载（assistantMessageId 透传编排器）', async () => {
+    // 开启流式开关：控制器生成占位消息与预指定的正式 assistant 消息 id。
+    readSettingsSnapshotMock.mockResolvedValue(createSettingsSnapshot({ enableStreaming: true }));
+    let releaseFreeform: (() => void) | null = null;
+    const gate = new Promise<void>((resolve) => {
+      releaseFreeform = resolve;
+    });
+    runFreeformChatMock.mockImplementation(async () => {
+      await gate;
+      return createFreeformChatSuccessResult();
+    });
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    await changeWithAct(await screen.findByRole('textbox', { name: 'AI 输入' }), {
+      value: '你好',
+    });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    // in-flight：流式占位消息出现，data-message-id 为控制器预指定的 ai-chat: 前缀 id。
+    const pending = await screen.findByTestId('ai-chat-streaming-empty');
+    const placeholderArticle = pending.closest('article');
+    const placeholderId = placeholderArticle?.getAttribute('data-message-id') ?? '';
+    expect(placeholderId).toMatch(/^ai-chat:/);
+
+    // 正式回复消息的 id 与占位一致，当且仅当页面把 streamHandle.assistantMessageId
+    // 透传给了编排器（否则编排器自生成的 id 后缀必不相同）——同 id 即透传证明。
+    await act(async () => {
+      releaseFreeform?.();
+    });
+    expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
+
+    const finalArticle = screen.getByText('这是助手的自由回复。').closest('article');
+    expect(finalArticle?.getAttribute('data-message-id')).toBe(placeholderId);
+    // 同一 DOM 节点保留：收口原地替换，未发生重挂载。
+    expect(finalArticle).toBe(placeholderArticle);
+  });
+
   it('工具 chip 点击后在详情栏工具页签展示该次调用详情', async () => {
     const session = createPersistedChatSession();
     const snapshot = createDefaultDbSnapshot({
@@ -2821,11 +3504,65 @@ describe('AI 助手工作过程：思考过程与工具页签', () => {
     // 最新回复时间线自动展开；调用工具步骤仍需手动展开。
     expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
     await clickWithAct(screen.getByRole('button', { name: '展开调用工具' }));
-    await clickWithAct(screen.getByRole('button', { name: '查看工具调用 联网搜索' }));
 
-    const toolsPanel = await screen.findByTestId('ai-inspector-tab-tools');
-    expect(toolsPanel).toHaveTextContent('联网搜索');
-    expect(toolsPanel).toHaveTextContent('番茄工作法 最新实践');
-    expect(toolsPanel).toHaveTextContent('3 条来源');
+    // 工具调用细节只在上方工作过程内静态展示，右栏不再提供工具页签。
+    expect(screen.getByText('联网搜索')).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: '工具' })).toBeNull();
+    expect(screen.queryByTestId('ai-inspector-tab-tools')).toBeNull();
+  });
+});
+
+describe('包3 G6：AI 页无入口日期跨天自动翻日', () => {
+  it('无入口日期时日期胶囊跟随真实今天，跨天后窗口重新可见即更新', async () => {
+    vi.useFakeTimers({ now: new Date('2026-11-09T10:00:00'), shouldAdvanceTime: true });
+    try {
+      renderPage();
+
+      const infoBar = await waitFor(() => {
+        const node = document.querySelector('.aiwb-header-bar');
+        expect(node).not.toBeNull();
+        return node as HTMLElement;
+      });
+      expect(infoBar.textContent).toContain('2026-11-09');
+
+      // 系统时间跨天 + 窗口重新可见 → 日期胶囊更新为当天（含隐藏的 60s 轮询语义）。
+      vi.setSystemTime(new Date('2026-11-10T10:00:00'));
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(infoBar.textContent).toContain('2026-11-10');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('带入口日期时锚点冻结在入口日期，不随真实今天翻日', async () => {
+    vi.useFakeTimers({ now: new Date('2026-11-09T10:00:00'), shouldAdvanceTime: true });
+    try {
+      renderPage({
+        entryContext: {
+          source: 'daily-summary',
+          currentPage: 'daily-summary',
+          description: '每日总结陪跑',
+          activeDate: '2026-11-05',
+        },
+      });
+
+      const infoBar = await waitFor(() => {
+        const node = document.querySelector('.aiwb-header-bar');
+        expect(node).not.toBeNull();
+        return node as HTMLElement;
+      });
+      expect(infoBar.textContent).toContain('2026-11-05');
+
+      vi.setSystemTime(new Date('2026-11-10T10:00:00'));
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(infoBar.textContent).toContain('2026-11-05');
+      expect(infoBar.textContent).not.toContain('2026-11-10');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

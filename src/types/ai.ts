@@ -5,6 +5,8 @@ import type {
   AIProviderReadiness,
   AIValidationSurface,
 } from '../shared/ai/providerTypes';
+import type { AIAssistantDateRange } from '../shared/ai/dateRangePhraseLexicon';
+import type { AIAssistantRecurringRule } from '../shared/ai/recurringPhraseLexicon';
 import type {
   DietFeeling,
   FoodSource,
@@ -31,6 +33,14 @@ export interface AIAssistantTaskCandidate {
   quadrant?: TaskQuadrant;
   status?: TaskStatus;
   isDailyPlan: boolean;
+  /** 模型原样透传的周期短语（「每隔一天」「每两周」「工作日」），本地词法换算，禁止模型自算。 */
+  recurringPhrase?: string;
+  /** 本地 parseRecurringPhrase 换算结果；phrase 解析失败时为空。 */
+  recurring?: AIAssistantRecurringRule;
+  /** 模型原样透传的有限区间短语（「11月12日到15日」「连续四天」），本地词法换算，禁止模型自算。 */
+  dateRangePhrase?: string;
+  /** 本地 parseDateRangePhrase 换算结果；phrase 解析失败时为空。与 recurring 互斥。 */
+  dateRange?: AIAssistantDateRange;
 }
 
 export interface AIAssistantTaskUpdateCandidate {
@@ -114,6 +124,8 @@ export interface AIAssistantDietCandidate {
   time?: string;
   mealType?: 'breakfast' | 'lunch' | 'dinner' | 'snack';
   name: string;
+  /** 数量文本（「两碗」「一大杯」），候选层字段；确认写入时折入 DietRecord.name。 */
+  quantityText?: string;
   icons?: string[];
   tags?: FoodSource[];
   feeling?: DietFeeling;
@@ -193,6 +205,11 @@ export interface AIClarificationState {
   relatedCandidatePaths: string[];
   status: AIClarificationStatus;
   allowFreeform: boolean;
+  /**
+   * 澄清发起时所在轮次的用户原始输入（可选，additive）。
+   * 外搜确认澄清用它支撑「回答后自动重发原查询」的闭环；旧会话数据无此字段。
+   */
+  originTurnText?: string;
   selectedOptionIds?: string[];
   freeformAnswer?: string;
   answeredAt?: string;
@@ -224,8 +241,24 @@ export type AIMemoryEvidenceSourceType =
   | 'focus'
   | 'semester'
   | 'countdown'
+  | 'note'
   | 'systemSummary'
   | 'web';
+
+/**
+ * 笔记证据入参（2026-11-17 历史材料读取轮）：由调用方经 notesAPI 异步取回后
+ * 传入证据包构建（构建函数保持纯函数）；笔记无可靠业务日期，date 刻意可选。
+ */
+export interface AIAssistantNoteEvidenceInput {
+  /** 笔记相对路径（如「学习/考研复习计划.md」）。 */
+  path: string;
+  /** 展示标题（文件名去扩展名）。 */
+  title: string;
+  /** 正文摘录（服务层已截断，建议 ≤200 字）。 */
+  excerpt: string;
+  /** 文件修改时间（ISO，可选；仅展示用，不参与日期区间过滤）。 */
+  modifiedTime?: string;
+}
 
 export interface AIMemoryEvidenceRef {
   sourceType: AIMemoryEvidenceSourceType;
@@ -434,12 +467,46 @@ export interface AIAssistantParseContext {
   weekStartDate?: string;
   weekEndDate?: string;
   activeDate?: string;
+  /**
+   * 会话上次活跃日期（包3 G7 跨天对话）：与 currentDate 不同时提示词渲染
+   * 「会话隔了几天」块——相对日期词以当前锚点为准，前文对象沿用绝对日期。
+   */
+  sessionLastActiveDate?: string;
   dailyWaterGoal?: number;
   currentPage?: string;
   sourceLabel?: string;
   sourceIntent?: string;
   contextSummary?: string;
   recentWellnessDigest?: string;
+}
+
+/**
+ * 会话级候选池条目（2026-10-25 立项计划 S1）：上一轮未确认候选的引用——
+ * 原始载荷供本地确定性补全（S4 空字段沿用），summary 供提示词渲染（S3）。
+ * 会话实体上的 lastPendingCandidates 只是恢复快照，内存态池为准。
+ */
+export type AIChatPendingCandidateKind =
+  | 'tasks'
+  | 'taskUpdates'
+  | 'dietCandidates'
+  | 'sleepCandidate'
+  | 'waterCandidate'
+  | 'habitCandidates'
+  | 'habitRecordCandidates'
+  | 'focusCandidates'
+  | 'projectProgressCandidates'
+  | 'weeklyReviewDraft'
+  | 'memoryDrafts';
+
+export interface AIChatPendingCandidateRef {
+  kind: AIChatPendingCandidateKind;
+  /** 候选在本轮载荷内的序号（同轮定位）。 */
+  index: number;
+  /** 原始候选载荷（JSON 兼容，确定性补全消费）。 */
+  payload: unknown;
+  /** 渲染用紧凑摘要（≤200 字）。 */
+  summary: string;
+  createdAt: string;
 }
 
 export interface AIAssistantParseInput {
@@ -452,6 +519,8 @@ export interface AIAssistantParseInput {
   context: AIAssistantParseContext;
   /** 多轮指代消解（MT02）：近期会话历史，仅用于提示词理解上下文。 */
   chatHistory?: AIFreeformChatHistoryEntry[];
+  /** 会话级候选池（S3）：上一轮未确认候选注入提示词，支撑跨轮字段沿用。 */
+  recentCandidates?: AIChatPendingCandidateRef[];
 }
 
 export interface AIAssistantCoachContext {
@@ -582,6 +651,11 @@ export interface AIFreeformChatContext {
 export interface AIFreeformChatHistoryEntry {
   role: 'user' | 'assistant';
   content: string;
+  /**
+   * 消息创建时间（包3 G7，可选）：parse 链路提示词据此为近期对话标注日期，
+   * 支撑跨天指代理解；freeform 通道 normalizeHistory 忽略该字段（向后兼容）。
+   */
+  createdAt?: string;
 }
 
 export interface AIFreeformChatInput {
@@ -633,6 +707,77 @@ export type AIFreeformChatResponse =
   | AIFreeformChatSuccessResult
   | AIFreeformChatFailureResult;
 export type AIAssistantCoachResultResponse = AIAssistantCoachResponse;
+
+// ── 回看作答通道（2026-11-17 历史材料读取轮 F3）────────────────────────────
+// 本地回看命中证据后由模型组织成自然回答；系统提示词钉死「只准引用给定证据」，
+// 引用清单仍由渲染层确定性检索生成（防编造依据链不变）。
+
+export interface AIRecallAnswerEvidenceItem {
+  /** 证据来源类型（task/journal/note/...，展示与对账用）。 */
+  sourceType: string;
+  /** 证据标题（引用清单同款 label）。 */
+  label: string;
+  /** 业务日期（YYYY-MM-DD，可选）。 */
+  date?: string;
+  /** 摘录（截断由调用方完成）。 */
+  excerpt?: string;
+  /** 证据摘要行（与摘录二选一或并存）。 */
+  summary?: string;
+}
+
+export interface AIRecallAnswerInput {
+  providerPreset: AIProviderPreset;
+  baseUrl?: string;
+  model?: string;
+  enableStreaming?: boolean;
+  reasoningEffort?: AIModelReasoningEffort;
+  /** 用户回看问题原文。 */
+  input: string;
+  /** 命中证据清单（确定性检索产出；为空时渲染层不调本通道）。 */
+  evidence: AIRecallAnswerEvidenceItem[];
+  /** 区间口径标签（如「上周（2026-10-05 至 2026-10-11）」）；全库检索时缺省。 */
+  rangeLabel?: string;
+  /** 最近会话历史（追问继承用，最多 12 条由主进程裁剪）。 */
+  history: AIFreeformChatHistoryEntry[];
+}
+
+export type AIRecallAnswerErrorCode = AIAssistantParseErrorCode;
+
+export interface AIRecallAnswerError {
+  code: AIRecallAnswerErrorCode;
+  statusCode?: number;
+  retryable: boolean;
+  message: string;
+}
+
+export interface AIRecallAnswerResultBase {
+  providerPreset: AIProviderPreset;
+  providerKind: AIProviderKind;
+  normalizedBaseUrl: string;
+  normalizedModel: string;
+  surface: AIValidationSurface;
+  readiness: AIProviderReadiness;
+  repliedAt: string;
+  latencyMs: number;
+  message: string;
+  /** 推理模型返回的思考文本（provider 捕获，缺省表示本轮没有思考内容）。 */
+  reasoning?: string;
+  replyText: string;
+}
+
+export interface AIRecallAnswerSuccessResult extends AIRecallAnswerResultBase {
+  ok: true;
+  error: null;
+}
+
+export interface AIRecallAnswerFailureResult extends AIRecallAnswerResultBase {
+  ok: false;
+  error: AIRecallAnswerError;
+}
+
+export type AIRecallAnswerResponse =
+  | AIRecallAnswerSuccessResult
+  | AIRecallAnswerFailureResult;
 
 export interface AIReflectionCoverage {
   task: number;
@@ -788,6 +933,8 @@ export interface AIChatSession {
   toolState?: AIAssistantDefaultToolState;
   /** 会话级澄清状态留存：capture/动作澄清的 pending→answered 生命周期随会话持久化。 */
   clarifications?: AIClarificationState[];
+  /** 会话级候选池恢复快照（S1）：内存态池为准，旧数据缺省视为空、零迁移。 */
+  lastPendingCandidates?: AIChatPendingCandidateRef[];
   contextClearedAt?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -840,6 +987,11 @@ export interface AIChatMessage {
   errorMessage?: string;
   contextExcluded?: boolean;
   clearedAt?: string | null;
+  /**
+   * 流式占位消息的最近过程状态文案（如「正在改用整段重试…」）。
+   * 仅流式占位消息携带，正式消息不带（additive 合同，2026-11-15）。
+   */
+  streamStatus?: string;
 }
 
 export interface AIActionPreview {

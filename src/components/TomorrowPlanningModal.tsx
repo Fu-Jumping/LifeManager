@@ -12,7 +12,8 @@ import TaskDatePicker from './TaskDatePicker';
 
 import { useTheme } from '../context/ThemeContext';
 import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
-import { GreenhouseModal, greenhouseModalFloatingPanelClassNames } from './greenhouse-modal';
+
+import { PaperModal, paperFloatingPanelClassNames } from './paper';
 import { IconLabel } from './generated-icons/IconLabel';
 
 const { Option } = Select;
@@ -168,13 +169,13 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
         { color: '#13c2c2', name: '碧海青' },
         { color: '#fa8c16', name: '落日橙' },
     ];
-    const selectClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.select } };
-    const datePickerClassNames = { popup: { root: greenhouseModalFloatingPanelClassNames.datePicker } };
+    const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
+    const datePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
 
   return (
     <>
         <Form form={addTaskForm} component={false} />
-        <GreenhouseModal
+        <PaperModal
         title={`明日计划 (${tomorrow})`}
         open={visible}
         subtitle="整理明天任务池与计划"
@@ -337,9 +338,9 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
             </div>
         </DragDropContext>
         </div>
-        </GreenhouseModal>
+        </PaperModal>
 
-        <GreenhouseModal
+        <PaperModal
             title="添加新任务"
             open={isAddTaskModalVisible}
             subtitle={tomorrow}
@@ -442,7 +443,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                 </Form.Item>
                 </section>
             </Form>
-        </GreenhouseModal>
+        </PaperModal>
     </>
   );
 };

@@ -425,9 +425,6 @@ const FocusFloatingWindowApp: React.FC = () => {
       style={floatingWindowStyle}
       aria-label="专注悬浮窗"
     >
-      <div className="focus-floating-window__decor focus-floating-window__decor--leaf" />
-      <div className="focus-floating-window__decor focus-floating-window__decor--dew" />
-
       {completionNoticeVisible ? (
         <div className="focus-floating-window__notice" role="status" aria-live="polite">
           本次专注已完成

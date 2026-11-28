@@ -1,7 +1,7 @@
 import React from 'react';
+import PaperSegmentedControl from '../PaperSegmentedControl';
 import { Form, InputNumber, Slider, Switch, Typography } from 'antd';
 import type { FormInstance } from 'antd';
-import GreenhouseSegmentedControl from '../GreenhouseSegmentedControl';
 
 const { Title, Text } = Typography;
 
@@ -16,7 +16,7 @@ const FocusDurationSegmented: React.FC<{
   value?: number;
   onChange?: (value: number) => void;
 }> = ({ value, onChange }) => (
-  <GreenhouseSegmentedControl
+  <PaperSegmentedControl
     options={FOCUS_DURATION_OPTIONS}
     value={value != null ? String(value) : '25'}
     onChange={(next) => onChange?.(Number(next))}

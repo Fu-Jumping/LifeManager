@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
 import { App as AntdApp } from 'antd';
@@ -68,10 +68,13 @@ describe('DailySummary dayStartHour 默认视图', () => {
       </AntdApp>,
     );
 
-    const yesterdayButton = await screen.findByTestId('daily-summary-view-yesterday');
+    // 三态日期控件已迁入 Hero 日期弹层：先打开弹层再读取互斥选中态。
+    fireEvent.click(await screen.findByTestId('home-summary-date-button'));
+
+    const yesterdayButton = await screen.findByTestId('home-summary-view-yesterday');
     expect(yesterdayButton).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByTestId('daily-summary-view-today')).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByTestId('daily-summary-view-past')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('home-summary-view-today')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('home-summary-view-past')).toHaveAttribute('aria-pressed', 'false');
 
     expect(updateDB).not.toHaveBeenCalled();
   });

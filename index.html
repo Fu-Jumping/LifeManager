@@ -9,7 +9,7 @@
       html, body {
         margin: 0;
         min-height: 100%;
-        background: #F0FDF4;
+        background: #FBF9F6;
         color-scheme: light;
       }
 
@@ -24,8 +24,8 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        background: #F0FDF4;
-        color: #225438;
+        background: #FBF9F6;
+        color: #1B1C1A;
         transition: opacity 250ms ease;
       }
 
@@ -45,11 +45,11 @@
         width: 64px;
         height: 64px;
         border-radius: 16px;
-        box-shadow: 0 12px 26px rgba(35, 89, 56, 0.18);
+        box-shadow: 0 12px 26px rgba(43, 37, 30, 0.12);
       }
 
       .lm-boot-splash__title {
-        font-family: Nunito, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+        font-family: 'OPPO Sans 4.0', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
         font-size: 20px;
         font-weight: 700;
         letter-spacing: 1px;
@@ -65,7 +65,7 @@
         width: 8px;
         height: 8px;
         border-radius: 999px;
-        background: #10B981;
+        background: #2A8851;
         animation: lm-boot-splash-dot 1.2s ease-in-out infinite;
       }
 
@@ -125,6 +125,7 @@
           if (
             !snapshot
             || snapshot.showSplashScreen === false
+            || sessionStorage.getItem('splashShown') === 'true'
             || isStandaloneRendererEntry
           ) {
             document.documentElement.setAttribute('data-lm-boot-hidden', 'true');

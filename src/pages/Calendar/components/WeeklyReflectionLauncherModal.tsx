@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Select, Space, Switch, Tag, Typography } from 'antd';
 import { CheckOutlined, EditOutlined, HistoryOutlined, RobotOutlined, UndoOutlined } from '@ant-design/icons';
-import { GreenhouseModal } from '../../../components/greenhouse-modal';
+import { PaperModal } from '../../../components/paper';
 import ReflectionLetterView from '../../../components/reflection-letter/ReflectionLetterView';
 import {
     REFLECTION_SCHEDULE_WEEKDAY_OPTIONS,
@@ -231,7 +231,8 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     };
 
     return (
-        <GreenhouseModal
+        <PaperModal
+            className="calendar-paper-modal"
             title="周复盘"
             subtitle={`${reflectionWindow.weekStart} 至 ${reflectionWindow.weekEnd} · 最近 7 天`}
             open={visible}
@@ -240,6 +241,27 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
             size="wide"
             closeLabel="关闭"
             dataTestId="weekly-reflection-launcher-modal"
+            fixedFooter
+            footer={
+                <Space wrap>
+                    <Button
+                        type="primary"
+                        icon={<RobotOutlined />}
+                        disabled={!onOpenAIAssistant}
+                        onClick={handleLaunch}
+                        data-testid="weekly-reflection-launch-conversation"
+                    >
+                        {currentWindowLetter ? '重新发起本周 AI 复盘' : '发起本周 AI 复盘对话'}
+                    </Button>
+                    <Button
+                        icon={<HistoryOutlined />}
+                        onClick={onOpenHandwrittenReview}
+                        data-testid="weekly-reflection-open-handwritten"
+                    >
+                        打开手写周回顾
+                    </Button>
+                </Space>
+            }
         >
             <div className="calendar-reflection-launcher" data-testid="weekly-reflection-launcher">
                 <section className="calendar-reflection-launcher__launch">
@@ -247,24 +269,6 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                         AI 会基于你最近 7 天（{reflectionWindow.weekStart} 至 {reflectionWindow.weekEnd}）的
                         任务、专注、睡眠、饮食与习惯记录，在对话里写一封带证据的复盘，并和你确认一个小行动。
                     </Typography.Paragraph>
-                    <Space wrap>
-                        <Button
-                            type="primary"
-                            icon={<RobotOutlined />}
-                            disabled={!onOpenAIAssistant}
-                            onClick={handleLaunch}
-                            data-testid="weekly-reflection-launch-conversation"
-                        >
-                            {currentWindowLetter ? '重新发起本周 AI 复盘' : '发起本周 AI 复盘对话'}
-                        </Button>
-                        <Button
-                            icon={<HistoryOutlined />}
-                            onClick={onOpenHandwrittenReview}
-                            data-testid="weekly-reflection-open-handwritten"
-                        >
-                            打开手写周回顾
-                        </Button>
-                    </Space>
                     {currentWindowLetter && (
                         <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
                             本窗口已有一份复盘（{currentWindowLetter.generatedAt.slice(0, 10)} 生成），
@@ -375,7 +379,8 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                 </Typography.Text>
             </div>
 
-            <GreenhouseModal
+            <PaperModal
+                className="calendar-paper-modal"
                 title="确认本份复盘的行动"
                 open={actionModalOpen}
                 onClose={() => setActionModalOpen(false)}
@@ -384,6 +389,27 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                 closeLabel="取消"
                 stackLevel={2}
                 dataTestId="weekly-reflection-launcher-action-modal"
+                fixedFooter
+                footer={
+                    <div className="weekly-reflection-preview-actions">
+                        <Button
+                            danger
+                            onClick={() => void handleRejectAction()}
+                            disabled={actionBusy}
+                            data-testid="weekly-reflection-launcher-reject-action"
+                        >
+                            这周先不做
+                        </Button>
+                        <Button
+                            type="primary"
+                            loading={actionBusy}
+                            onClick={() => void handleConfirmAction()}
+                            data-testid="weekly-reflection-launcher-confirm-action"
+                        >
+                            写入任务
+                        </Button>
+                    </div>
+                }
             >
                 <div className="weekly-reflection-action-form">
                     <Typography.Paragraph>
@@ -407,27 +433,9 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                             data-testid="weekly-reflection-launcher-action-error-in-modal"
                         />
                     )}
-                    <div className="weekly-reflection-preview-actions">
-                        <Button
-                            danger
-                            onClick={() => void handleRejectAction()}
-                            disabled={actionBusy}
-                            data-testid="weekly-reflection-launcher-reject-action"
-                        >
-                            这周先不做
-                        </Button>
-                        <Button
-                            type="primary"
-                            loading={actionBusy}
-                            onClick={() => void handleConfirmAction()}
-                            data-testid="weekly-reflection-launcher-confirm-action"
-                        >
-                            写入任务
-                        </Button>
-                    </div>
                 </div>
-            </GreenhouseModal>
-        </GreenhouseModal>
+            </PaperModal>
+        </PaperModal>
     );
 };
 
