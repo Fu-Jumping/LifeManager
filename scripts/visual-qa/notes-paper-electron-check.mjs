@@ -39,6 +39,7 @@ const inspect = () => page.evaluate(() => {
   return {
     paperScene: root?.getAttribute('data-paper-scene') ?? null,
     backgroundSource: root?.getAttribute('data-background-source') ?? null,
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
     sharedGreenhouseBackground: document.querySelectorAll('[data-testid="lm-shared-greenhouse-background"]').length,
     sceneBackground: root ? getComputedStyle(root).backgroundColor : null,
     viewportScenic: viewport?.classList.contains('lm-page-viewport--scenic') ?? false,

@@ -147,6 +147,7 @@ describe('DailySummaryExport', () => {
     expect(screen.queryByTestId('daily-summary-export-side-decor')).not.toBeInTheDocument();
     expect(screen.queryByTestId('daily-summary-export-poster-background')).not.toBeInTheDocument();
     expect(screen.queryByTestId('daily-summary-export-bottom-background-region')).not.toBeInTheDocument();
+    // 负向守卫：确认已删除的温室素材路径不再出现。
     expect(exportHtml).not.toContain('figma-greenhouse');
     expect(exportHtml).not.toContain('daily-summary-garden');
     expect(exportHtml).not.toContain('ExportedImageBackground');
@@ -208,6 +209,7 @@ describe('DailySummaryExport', () => {
     expect(css).not.toMatch(/url\(/);
     expect(css).not.toMatch(/\.png/);
     expect(css).not.toMatch(/\.svg/);
+    // 负向守卫：确认已删除的温室素材路径不再出现。
     expect(css).not.toMatch(/figma-greenhouse/);
     expect(css).not.toMatch(/daily-summary-garden/);
     expect(css).not.toMatch(/\.daily-summary-export__bg/);

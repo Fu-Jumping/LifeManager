@@ -65,8 +65,8 @@ describe('ProgressTaskInfoModal', () => {
       </App>,
     );
 
-    expect(screen.getByTestId('progress-task-greenhouse-modal')).toBeInTheDocument();
-    expect(screen.getByTestId('progress-task-greenhouse-modal').closest('.ant-modal')).toHaveClass('paper-modal');
+    expect(screen.getByTestId('progress-task-paper-modal')).toBeInTheDocument();
+    expect(screen.getByTestId('progress-task-paper-modal').closest('.ant-modal')).toHaveClass('paper-modal');
     expect(screen.getByRole('button', { name: '切换项目状态' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '编辑项目' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '删除项目' })).toBeInTheDocument();
@@ -166,8 +166,8 @@ describe('ProgressTaskInfoModal', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'project-detail-supplement-trigger' }));
 
-    expect(await screen.findByTestId('progress-task-supplement-greenhouse-modal')).toBeInTheDocument();
-    expect(screen.getByTestId('progress-task-greenhouse-modal')).toBeInTheDocument();
+    expect(await screen.findByTestId('progress-task-supplement-paper-modal')).toBeInTheDocument();
+    expect(screen.getByTestId('progress-task-paper-modal')).toBeInTheDocument();
     expect(document.querySelector('.paper-modal--stack-top')).toHaveClass('paper-modal');
 
     const supplementModeSwitch = screen.getByTestId('progress-task-supplement-mode-switch');
@@ -181,8 +181,8 @@ describe('ProgressTaskInfoModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'progress-task-supplement-cancel' }));
 
     await waitFor(() => {
-      expect(screen.getByTestId('progress-task-supplement-greenhouse-modal')).toHaveClass('paper-modal__shell--closing');
+      expect(screen.getByTestId('progress-task-supplement-paper-modal')).toHaveClass('paper-modal__shell--closing');
     });
-    expect(screen.getByTestId('progress-task-greenhouse-modal')).toBeInTheDocument();
+    expect(screen.getByTestId('progress-task-paper-modal')).toBeInTheDocument();
   });
 });

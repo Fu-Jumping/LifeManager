@@ -108,8 +108,8 @@ describe('TaskDatePicker project input', () => {
 
     const dialog = await openConfigDialog();
 
-    expect(screen.getByTestId('task-date-config-greenhouse-modal')).toBeInTheDocument();
-    expect(screen.getByTestId('task-date-config-greenhouse-modal').closest('.ant-modal')).toHaveClass('paper-modal');
+    expect(screen.getByTestId('task-date-config-paper-modal')).toBeInTheDocument();
+    expect(screen.getByTestId('task-date-config-paper-modal').closest('.ant-modal')).toHaveClass('paper-modal');
     expect(within(dialog).getByText('日期与项目设置')).toBeInTheDocument();
     expect(within(dialog).getByRole('radio', { name: '单日' })).toBeInTheDocument();
     expect(within(dialog).getByRole('radio', { name: '范围' })).toBeInTheDocument();

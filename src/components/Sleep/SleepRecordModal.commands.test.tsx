@@ -71,11 +71,11 @@ describe('SleepRecordModal command wiring', () => {
     );
 
     await screen.findByText('8h 0m');
-    const modalShell = screen.getByTestId('sleep-record-greenhouse-modal');
+    const modalShell = screen.getByTestId('sleep-record-paper-modal');
     expect(modalShell).toHaveClass('paper-modal__shell');
-    expect(modalShell.closest('.sleep-record-greenhouse-modal')).toBeInTheDocument();
-    expect(document.querySelector('.sleep-record-greenhouse-form')).toBeInTheDocument();
-    expect(document.querySelector('.sleep-record-greenhouse-form__duration')).toHaveTextContent('8h 0m');
+    expect(modalShell.closest('.sleep-record-paper-modal')).toBeInTheDocument();
+    expect(document.querySelector('.sleep-record-paper-form')).toBeInTheDocument();
+    expect(document.querySelector('.sleep-record-paper-form__duration')).toHaveTextContent('8h 0m');
     expect(screen.getByTestId('sleep-record-modal-scroll')).toHaveClass('transient-scrollbars');
     const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
     await waitForSystemValues();

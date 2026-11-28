@@ -244,7 +244,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
       width={720}
       fixedFooter
       footer={(
-        <div className="task-date-config-greenhouse__footer-actions">
+        <div className="task-date-config-paper__footer-actions">
           <Button aria-label="task-date-config-cancel" onClick={onCancel}>
             取消
           </Button>
@@ -253,14 +253,14 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
           </Button>
         </div>
       )}
-      dataTestId="task-date-config-greenhouse-modal"
+      dataTestId="task-date-config-paper-modal"
       closeLabel="关闭日期与项目设置"
       destroyOnHidden
     >
       <Form
         form={form}
         layout="vertical"
-        className="task-date-config-greenhouse"
+        className="task-date-config-paper"
         onValuesChange={(changedValues, allValues) => {
           if (changedValues.projectStatus !== undefined || changedValues.projectStatusLocked !== undefined) {
             return;
@@ -289,7 +289,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
           }
         }}
       >
-        <Form.Item name="dateMode" label="类型" rules={[{ required: true }]} className="task-date-config-greenhouse__mode">
+        <Form.Item name="dateMode" label="类型" rules={[{ required: true }]} className="task-date-config-paper__mode">
           <Segmented
             options={[
               { value: 'single', label: '单日' },
@@ -298,7 +298,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
               { value: 'progress', label: '项目' },
             ]}
             aria-label="日期类型"
-            className="task-date-config-greenhouse__mode-switch"
+            className="task-date-config-paper__mode-switch"
             data-testid="task-date-config-mode-switch"
           />
         </Form.Item>
@@ -309,7 +309,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
 
             if (mode === 'single') {
               return (
-                <div className="task-date-config-greenhouse__section">
+                <div className="task-date-config-paper__section">
                   <Form.Item name="singleDate" label="日期" rules={[{ required: true, message: '请选择日期' }]}>
                     <DatePicker style={{ width: '100%' }} />
                   </Form.Item>
@@ -319,7 +319,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
 
             if (mode === 'range') {
               return (
-                <div className="task-date-config-greenhouse__section task-date-config-greenhouse__grid">
+                <div className="task-date-config-paper__section task-date-config-paper__grid">
                   <Form.Item name="rangeStart" label="开始" rules={[{ required: true, message: '请选择开始日期' }]}>
                     <DatePicker style={{ width: '100%' }} />
                   </Form.Item>
@@ -341,8 +341,8 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
                 (getFieldValue('recurringFrequency') as FormValues['recurringFrequency']) || 'daily';
 
               return (
-                <div className="task-date-config-greenhouse__section">
-                  <div className="task-date-config-greenhouse__field-row task-date-config-greenhouse__field-row--interval">
+                <div className="task-date-config-paper__section">
+                  <div className="task-date-config-paper__field-row task-date-config-paper__field-row--interval">
                     <Form.Item name="recurringInterval" label="每隔" rules={[{ required: true }]}>
                       <InputNumber min={1} style={{ width: '100%' }} />
                     </Form.Item>
@@ -385,12 +385,12 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
             const progressType = (getFieldValue('progressType') as FormValues['progressType']) || 'count';
 
             return (
-              <div className="task-date-config-greenhouse__section">
+              <div className="task-date-config-paper__section">
                 <Form.Item name="projectStatusLocked" hidden>
                   <Input />
                 </Form.Item>
 
-                <div className="task-date-config-greenhouse__grid task-date-config-greenhouse__grid--project">
+                <div className="task-date-config-paper__grid task-date-config-paper__grid--project">
                   <div>
                     <Form.Item name="projectKind" label="项目类型" rules={[{ required: true }]}>
                       <Radio.Group
@@ -429,12 +429,12 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
                           { value: 'time', label: '时长' },
                         ]}
                         aria-label="进度类型"
-                        className="task-date-config-greenhouse__progress-type-switch"
+                        className="task-date-config-paper__progress-type-switch"
                         data-testid="task-date-config-progress-type-switch"
                       />
                     </Form.Item>
 
-                    <div className="task-date-config-greenhouse__field-row">
+                    <div className="task-date-config-paper__field-row">
                       <Form.Item name="progressTotal" label="总目标" rules={[{ required: true }]}>
                         <InputNumber min={1} style={{ width: '100%' }} />
                       </Form.Item>
@@ -461,7 +461,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
                   </Form.Item>
                 )}
 
-                <div className="task-date-config-greenhouse__grid">
+                <div className="task-date-config-paper__grid">
                   <Form.Item name="progressStart" label="开始" rules={[{ required: true }]}>
                     <DatePicker style={{ width: '100%' }} />
                   </Form.Item>

@@ -25,7 +25,7 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
   return (
     <div style={tabContentStyle}>
       <div
-        className="user-options-greenhouse__section-card"
+        className="user-options-paper__section-card"
         style={{
           display: 'flex',
           flexDirection: 'column',
@@ -55,7 +55,7 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
         </Text>
 
         <div
-          className="user-options-greenhouse__about-quote"
+          className="user-options-paper__about-quote"
           style={{
             padding: '24px',
             width: '100%',

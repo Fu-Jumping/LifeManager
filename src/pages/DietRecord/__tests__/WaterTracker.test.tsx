@@ -611,6 +611,7 @@ describe('WaterTracker', () => {
     expect(waterTrackerSource).toContain('health-diet-water-card');
     expect(waterTrackerSource).toContain('PaperModal');
     expect(waterTrackerSource).not.toContain('generated-health');
+    // 负向守卫：确认已删除的温室素材引用不再出现。
     expect(waterTrackerSource).not.toContain('figmaGreenhouse');
     expect(waterTrackerSource).not.toContain('backdropFilter');
     expect(waterTrackerSource).not.toContain('GeneratedUiAsset');

@@ -18,7 +18,7 @@ import { FocusContentPicker } from './FocusContentPicker';
 import { FocusGoalCard } from './FocusGoalCard';
 import { FocusGrowthPanel } from './FocusGrowthPanel';
 import { FocusFullscreenScene } from './FocusFullscreenScene';
-import { FocusTimerGardenScene } from './FocusTimerGardenScene';
+import { FocusTimerPaperScene } from './FocusTimerPaperScene';
 import { FocusMainCard } from './FocusMainCard';
 import type { FocusTimeDisplayState } from './focusDisplaySettings';
 
@@ -325,7 +325,7 @@ describe('FocusTimer paper scene right card', () => {
 
   it('renders the paper scene root without any shared greenhouse background or decor', () => {
     render(
-      <FocusTimerGardenScene
+      <FocusTimerPaperScene
         controller={createController({ selection: { type: 'task', taskId: 'task-1', label: '写计划' }, canStart: true })}
         media={createMedia()}
         timeDisplay={createTimeDisplay()}
@@ -342,7 +342,7 @@ describe('FocusTimer paper scene right card', () => {
       />,
     );
 
-    const scene = screen.getByTestId('focus-greenhouse-scene');
+    const scene = screen.getByTestId('focus-paper-scene');
     expect(scene).toHaveAttribute('data-surface', 'paper');
     expect(scene).toHaveAttribute('data-background-source', 'none');
     expect(scene).not.toHaveAttribute('data-background-asset');
@@ -356,13 +356,13 @@ describe('FocusTimer paper scene right card', () => {
   it('keeps the paper workbench grid inside the 1180px visual QA viewport', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
-    const focusGardenCss = readFileSync(
-      'src/pages/focus-timer/FocusTimerGardenScene.css',
+    const focusPaperCss = readFileSync(
+      'src/pages/focus-timer/FocusTimerPaperScene.css',
       'utf8',
     );
-    const sceneBlock = focusGardenCss.match(/\.focus-greenhouse-scene\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const sceneContentBlock = focusGardenCss.match(
-      /\.focus-greenhouse-scene__content\s*\{[\s\S]*?\n\}/,
+    const sceneBlock = focusPaperCss.match(/\.focus-paper-scene\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const sceneContentBlock = focusPaperCss.match(
+      /\.focus-paper-scene__content\s*\{[\s\S]*?\n\}/,
     )?.[0] ?? '';
 
     expect(sceneBlock).toContain('background: var(--lm-paper-bg, #FBF9F6)');
@@ -373,27 +373,28 @@ describe('FocusTimer paper scene right card', () => {
     expect(sceneBlock).toContain('--focus-paper-max-width: 1500px');
     expect(sceneContentBlock).toContain('width: min(calc(100% - (var(--focus-paper-gutter) * 2)), var(--focus-paper-max-width))');
     expect(sceneContentBlock).not.toContain('minmax(700px, 1fr)');
-    expect(focusGardenCss).toContain('grid-template-columns: minmax(0, 1fr) minmax(240px, 280px)');
+    expect(focusPaperCss).toContain('grid-template-columns: minmax(0, 1fr) minmax(240px, 280px)');
   });
 
   it('keeps every focus surface flat paper without glass, condensation, or greenhouse textures', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
-    const focusGardenCss = readFileSync(
-      'src/pages/focus-timer/FocusTimerGardenScene.css',
+    const focusPaperCss = readFileSync(
+      'src/pages/focus-timer/FocusTimerPaperScene.css',
       'utf8',
     );
 
-    expect(focusGardenCss).not.toContain('backdrop-filter');
-    expect(focusGardenCss).not.toContain('condensation');
-    expect(focusGardenCss).not.toContain('--greenhouse-');
-    expect(focusGardenCss).not.toContain('text-shadow');
-    expect(focusGardenCss).not.toContain('figma');
-    expect(focusGardenCss).toContain('background: var(--focus-paper-surface)');
+    expect(focusPaperCss).not.toContain('backdrop-filter');
+    expect(focusPaperCss).not.toContain('condensation');
+    // 负向守卫：确认已删除的温室 CSS 变量不再出现。
+    expect(focusPaperCss).not.toContain('--greenhouse-');
+    expect(focusPaperCss).not.toContain('text-shadow');
+    expect(focusPaperCss).not.toContain('figma');
+    expect(focusPaperCss).toContain('background: var(--focus-paper-surface)');
 
-    const mainCardBlock = focusGardenCss.match(/^\.focus-main-card \{[\s\S]*?\n\}/m)?.[0] ?? '';
-    const goalShellBlock = focusGardenCss.match(/^\.focus-goal-card__shell \{[\s\S]*?\n\}/m)?.[0] ?? '';
-    const sidePanelBlock = focusGardenCss.match(/^\.focus-main-card__side-panel \{[\s\S]*?\n\}/m)?.[0] ?? '';
+    const mainCardBlock = focusPaperCss.match(/^\.focus-main-card \{[\s\S]*?\n\}/m)?.[0] ?? '';
+    const goalShellBlock = focusPaperCss.match(/^\.focus-goal-card__shell \{[\s\S]*?\n\}/m)?.[0] ?? '';
+    const sidePanelBlock = focusPaperCss.match(/^\.focus-main-card__side-panel \{[\s\S]*?\n\}/m)?.[0] ?? '';
 
     expect(mainCardBlock).toContain('border-radius: var(--focus-paper-radius)');
     expect(goalShellBlock).toContain('border-radius: var(--focus-paper-radius)');
@@ -403,7 +404,7 @@ describe('FocusTimer paper scene right card', () => {
 
   it('renders no greenhouse decor images inside the focus scene', () => {
     render(
-      <FocusTimerGardenScene
+      <FocusTimerPaperScene
         controller={createController({ selection: { type: 'task', taskId: 'task-1', label: '写计划' }, canStart: true })}
         media={createMedia()}
         timeDisplay={createTimeDisplay()}
@@ -420,8 +421,8 @@ describe('FocusTimer paper scene right card', () => {
       />,
     );
 
-    const scene = screen.getByTestId('focus-greenhouse-scene');
-    expect(scene.querySelector('.focus-greenhouse-scene__decor')).toBeNull();
+    const scene = screen.getByTestId('focus-paper-scene');
+    expect(scene.querySelector('.focus-paper-scene__decor')).toBeNull();
     expect(scene.querySelector('.focus-goal-card__decor')).toBeNull();
     expect(scene.querySelectorAll('img')).toHaveLength(0);
   });
@@ -429,8 +430,8 @@ describe('FocusTimer paper scene right card', () => {
   it('uses flat paper feedback for ordinary Focus controls', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
-    const focusGardenCss = readFileSync(
-      'src/pages/focus-timer/FocusTimerGardenScene.css',
+    const focusPaperCss = readFileSync(
+      'src/pages/focus-timer/FocusTimerPaperScene.css',
       'utf8',
     );
     const focusControlsCss = readFileSync(
@@ -438,9 +439,9 @@ describe('FocusTimer paper scene right card', () => {
       'utf8',
     );
 
-    expect(focusGardenCss).not.toContain('::after');
-    expect(focusGardenCss).toContain('.focus-main-card__tool-button[aria-pressed=\'true\']');
-    expect(focusGardenCss).toContain('.focus-mode-pill__option.is-active');
+    expect(focusPaperCss).not.toContain('::after');
+    expect(focusPaperCss).toContain('.focus-main-card__tool-button[aria-pressed=\'true\']');
+    expect(focusPaperCss).toContain('.focus-mode-pill__option.is-active');
     expect(focusControlsCss).toContain('.focus-control-buttons__button::after');
     expect(focusControlsCss).toContain('.focus-control-buttons__button:not(:disabled):active::after');
     expect(focusControlsCss).not.toContain('backdrop-filter');
@@ -506,19 +507,19 @@ describe('FocusTimer paper scene right card', () => {
   it('keeps the right side card on stable responsive layout and scroll boundaries', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
-    const focusGardenCss = readFileSync(
-      'src/pages/focus-timer/FocusTimerGardenScene.css',
+    const focusPaperCss = readFileSync(
+      'src/pages/focus-timer/FocusTimerPaperScene.css',
       'utf8',
     );
-    const sidePanelBlock = focusGardenCss.match(/\.focus-main-card__side-panel\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const pickerBlock = focusGardenCss.match(/\.focus-content-picker\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const pickerListBlock = focusGardenCss.match(/\.focus-content-picker__list\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const growthPanelBlock = focusGardenCss.match(/\.focus-growth-panel\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const previewBlock = focusGardenCss.match(/\.focus-growth-panel__preview\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const previewCopyBlock = focusGardenCss.match(/\.focus-growth-panel__preview-copy\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const achievementsBlock = focusGardenCss.match(/\.focus-growth-panel__achievements\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const achievementListBlock = focusGardenCss.match(/\.focus-growth-panel__achievement-list\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const quoteBlock = focusGardenCss.match(/\.focus-growth-panel__quote\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const sidePanelBlock = focusPaperCss.match(/\.focus-main-card__side-panel\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const pickerBlock = focusPaperCss.match(/\.focus-content-picker\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const pickerListBlock = focusPaperCss.match(/\.focus-content-picker__list\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const growthPanelBlock = focusPaperCss.match(/\.focus-growth-panel\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const previewBlock = focusPaperCss.match(/\.focus-growth-panel__preview\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const previewCopyBlock = focusPaperCss.match(/\.focus-growth-panel__preview-copy\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const achievementsBlock = focusPaperCss.match(/\.focus-growth-panel__achievements\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const achievementListBlock = focusPaperCss.match(/\.focus-growth-panel__achievement-list\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const quoteBlock = focusPaperCss.match(/\.focus-growth-panel__quote\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
 
     expect(sidePanelBlock).toContain('min-height: 0');
     expect(sidePanelBlock).toContain('height: calc(100% - 16px)');
@@ -544,14 +545,14 @@ describe('FocusTimer paper scene right card', () => {
   it('keeps the right side card compact enough for low-height desktop windows', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
-    const focusGardenCss = readFileSync(
-      'src/pages/focus-timer/FocusTimerGardenScene.css',
+    const focusPaperCss = readFileSync(
+      'src/pages/focus-timer/FocusTimerPaperScene.css',
       'utf8',
     );
-    const mediumCompactBlock = focusGardenCss.match(
+    const mediumCompactBlock = focusPaperCss.match(
       /@media \(max-height: 940px\) \{[\s\S]*?\n\}/,
     )?.[0] ?? '';
-    const compactBlock = focusGardenCss.match(
+    const compactBlock = focusPaperCss.match(
       /@media \(max-height: 820px\) \{[\s\S]*?\n\}/,
     )?.[0] ?? '';
 
@@ -709,11 +710,11 @@ describe('FocusTimer paper scene right card', () => {
 
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
-    const focusGardenCss = readFileSync(
-      'src/pages/focus-timer/FocusTimerGardenScene.css',
+    const focusPaperCss = readFileSync(
+      'src/pages/focus-timer/FocusTimerPaperScene.css',
       'utf8',
     );
-    const durationInputBlock = focusGardenCss.match(
+    const durationInputBlock = focusPaperCss.match(
       /\.focus-main-card__duration-input\s*\{[^}]*\}/,
     )?.[0] ?? '';
 
@@ -727,17 +728,17 @@ describe('FocusTimer paper scene right card', () => {
   it('uses near-black paper headline and tabular clock text without shadows', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
-    const focusGardenCss = readFileSync(
-      'src/pages/focus-timer/FocusTimerGardenScene.css',
+    const focusPaperCss = readFileSync(
+      'src/pages/focus-timer/FocusTimerPaperScene.css',
       'utf8',
     );
     const focusMainCardSource = readFileSync(
       'src/pages/focus-timer/FocusMainCard.tsx',
       'utf8',
     );
-    const titleBlock = focusGardenCss.match(/\.focus-main-card__timer-copy h2\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const subtitleBlock = focusGardenCss.match(/\.focus-main-card__timer-copy p\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const timeBlock = focusGardenCss.match(/\.focus-main-card__time\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const titleBlock = focusPaperCss.match(/\.focus-main-card__timer-copy h2\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const subtitleBlock = focusPaperCss.match(/\.focus-main-card__timer-copy p\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    const timeBlock = focusPaperCss.match(/\.focus-main-card__time\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
 
     expect(titleBlock).toContain('color: var(--focus-paper-text)');
     expect(subtitleBlock).toContain('color: var(--focus-paper-text-tertiary)');

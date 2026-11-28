@@ -138,6 +138,7 @@ const inspect = (page) => page.evaluate(() => {
     todayCount: document.querySelectorAll('[data-testid="calendar-paper-date-badge"][aria-current="date"]').length,
     imageCount: scene?.querySelectorAll('img').length ?? 0,
     oldClassCount: scene?.querySelectorAll('[class*="calendar-figma-"]').length ?? 0,
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
     sharedBackgroundCount: document.querySelectorAll('[data-testid="lm-shared-greenhouse-background"]').length,
     scenicViewport: document.querySelector('[data-testid="lm-page-viewport"]')?.classList.contains('lm-page-viewport--scenic') ?? false,
     transitionPageKey: document.querySelector('[data-testid="lm-page-transition-layer"]')?.getAttribute('data-page-key'),

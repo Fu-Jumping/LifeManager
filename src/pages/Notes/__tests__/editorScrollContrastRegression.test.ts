@@ -35,11 +35,13 @@ describe('Notes editor theme and overflow regressions', () => {
     expect(notesCss).toMatch(
       /\.notes-mdxeditor\s+\[class\*='rootContentEditableWrapper'\]\s*\{[\s\S]*min-height:\s*0\s*;[\s\S]*overflow-y:\s*auto\s*;/,
     );
+    // 冻结快照证据断言：notes.css.snapshot.txt 中保留的历史温室类名，非生产 CSS。
     expect(notesCss).toMatch(
       /\.notes-greenhouse \.notes-editor-surface\s*\{[\s\S]*--notes-editor-decor-right-safe:/,
     );
   });
 
+  // 以下 greenhouse 字样是对冻结快照 notes.css.snapshot.txt 的历史证据断言，非生产 CSS。
   it('keeps greenhouse editor decorations behind the interactive editor pane', () => {
     expect(notesCss).toMatch(
       /\.notes-greenhouse \.notes-editor > \.notes-figma-editor__right-plant,[\s\S]*\.notes-greenhouse \.notes-editor > \.notes-figma-editor__terrarium\s*\{[\s\S]*z-index:\s*1\s*;/,

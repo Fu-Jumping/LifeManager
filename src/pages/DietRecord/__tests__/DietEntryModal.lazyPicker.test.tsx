@@ -70,7 +70,7 @@ describe('DietEntryModal lazy picker loading', () => {
     await waitFor(() => {
       expect(
         screen.queryByTestId('diet-icon-picker')
-          ?? screen.queryByTestId('diet-icon-picker-greenhouse-modal'),
+          ?? screen.queryByTestId('diet-icon-picker-paper-modal'),
       ).toBeInTheDocument();
     }, {
       timeout: LAZY_PICKER_TIMEOUT_MS,

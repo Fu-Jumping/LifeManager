@@ -39,7 +39,7 @@ describe('UserOptionsModal 纸面迁移合同', () => {
     expect(source).toContain('<PaperModal');
     expect(source).not.toMatch(/<GreenhouseModal\b/);
     expect(source).toContain("import './settings/settings-paper.css'");
-    expect(source).toContain('bodyClassName="user-options-greenhouse settings-paper"');
+    expect(source).toContain('bodyClassName="user-options-paper settings-paper"');
     expect(source).toContain('<PaperButton');
     expect(source).toContain('settings-paper-floating');
     expect(source).toContain('settings-paper-confirm-root');
@@ -63,7 +63,7 @@ describe('UserOptionsModal 纸面迁移合同', () => {
       </AntdApp>,
     );
 
-    const shell = await screen.findByTestId('user-options-greenhouse-shell');
+    const shell = await screen.findByTestId('user-options-paper-shell');
     expect(shell).toHaveClass('paper-modal__shell');
     expect(screen.getByTestId('user-options-continuous-scroll')).toBeInTheDocument();
 

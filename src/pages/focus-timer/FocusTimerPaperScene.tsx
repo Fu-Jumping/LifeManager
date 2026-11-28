@@ -11,9 +11,9 @@ import { FocusGoalCard } from './FocusGoalCard';
 import { FocusGrowthPanel } from './FocusGrowthPanel';
 import { FocusMainCard } from './FocusMainCard';
 import type { FocusTimeDisplayState } from './focusDisplaySettings';
-import './FocusTimerGardenScene.css';
+import './FocusTimerPaperScene.css';
 
-export interface FocusTimerGardenSceneProps {
+export interface FocusTimerPaperSceneProps {
   controller: UseFocusTimerControllerResult;
   media: UseFocusTimerMediaResult;
   timeDisplay: FocusTimeDisplayState;
@@ -30,7 +30,7 @@ export interface FocusTimerGardenSceneProps {
   onStartUnavailable?: () => void;
 }
 
-export const FocusTimerGardenScene: React.FC<FocusTimerGardenSceneProps> = ({
+export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
   controller,
   media,
   timeDisplay,
@@ -47,12 +47,12 @@ export const FocusTimerGardenScene: React.FC<FocusTimerGardenSceneProps> = ({
   onStartUnavailable,
 }) => (
   <div
-    data-testid="focus-greenhouse-scene"
+    data-testid="focus-paper-scene"
     data-surface="paper"
     data-background-source="none"
-    className="focus-greenhouse-scene"
+    className="focus-paper-scene"
   >
-    <div className="focus-greenhouse-scene__content">
+    <div className="focus-paper-scene__content">
       <FocusGoalCard
         tasks={targets.state.tasks}
         habits={targets.state.habits}

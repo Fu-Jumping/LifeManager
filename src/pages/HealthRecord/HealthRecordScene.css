@@ -1225,10 +1225,10 @@
 /* ---------------- Paper modal interiors ---------------- */
 
 .diet-entry-paper-modal .paper-modal-section-card,
-.diet-entry-paper-modal .greenhouse-modal-section-card,
+.diet-entry-paper-modal .paper-section-card,
 .diet-icon-picker-paper-modal .paper-modal-section-card,
-.diet-icon-picker-paper-modal .greenhouse-modal-section-card,
-.water-goal-paper-modal .greenhouse-modal-section-card {
+.diet-icon-picker-paper-modal .paper-section-card,
+.water-goal-paper-modal .paper-section-card {
   padding: 12px;
   border: 1px solid var(--lm-paper-line);
   border-radius: 10px;
@@ -1237,29 +1237,29 @@
 }
 
 .diet-entry-paper-modal .paper-modal-form-stack,
-.diet-entry-paper-modal .greenhouse-modal-form-stack,
+.diet-entry-paper-modal .paper-form-stack,
 .diet-icon-picker-paper-modal .paper-modal-form-stack,
-.diet-icon-picker-paper-modal .greenhouse-modal-form-stack,
-.water-goal-paper-modal .greenhouse-modal-form-stack {
+.diet-icon-picker-paper-modal .paper-form-stack,
+.water-goal-paper-modal .paper-form-stack {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
 .diet-entry-paper-modal .paper-modal-form-row,
-.diet-entry-paper-modal .greenhouse-modal-form-row {
+.diet-entry-paper-modal .paper-form-row {
   display: flex;
   gap: 12px;
 }
 
 /* ---------------- Shared sleep modal on the health page ---------------- */
 
-body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .greenhouse-modal-section-card,
-body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__night-time,
-body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__quality,
-body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__tag-group,
-body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__nap-card,
-body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__memo {
+body:has(.health-record-figma-scene) .sleep-record-paper-modal .paper-section-card,
+body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__night-time,
+body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__quality,
+body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__tag-group,
+body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__nap-card,
+body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__memo {
   border-color: var(--lm-paper-line) !important;
   border-radius: 10px;
   background: var(--lm-paper-surface-subtle) !important;
@@ -1268,7 +1268,7 @@ body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-recor
   -webkit-backdrop-filter: none !important;
 }
 
-body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__duration {
+body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__duration {
   border-color: var(--lm-paper-line);
   border-radius: 8px;
   color: var(--lm-paper-text-secondary);
@@ -1276,11 +1276,11 @@ body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-recor
   box-shadow: none;
 }
 
-body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__duration .ant-typography-strong {
+body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__duration .ant-typography-strong {
   color: var(--lm-paper-accent);
 }
 
-body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__quality-option {
+body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__quality-option {
   border-color: var(--lm-paper-line);
   border-radius: 8px;
   color: var(--lm-paper-text-secondary);
@@ -1288,16 +1288,16 @@ body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-recor
   box-shadow: none;
 }
 
-body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__quality-option:hover,
-body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__quality-option.is-selected {
+body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__quality-option:hover,
+body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__quality-option.is-selected {
   border-color: color-mix(in srgb, var(--lm-paper-accent) 34%, transparent);
   color: var(--lm-paper-text);
   background: var(--lm-paper-accent-soft);
   box-shadow: none;
 }
 
-body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form .ant-form-item-label > label,
-body:has(.health-record-figma-scene) .sleep-record-greenhouse-modal .sleep-record-greenhouse-form__tag-label {
+body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form .ant-form-item-label > label,
+body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__tag-label {
   color: var(--lm-paper-text-secondary);
 }
 

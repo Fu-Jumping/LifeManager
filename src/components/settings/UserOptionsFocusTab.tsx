@@ -21,7 +21,7 @@ const FocusDurationSegmented: React.FC<{
     value={value != null ? String(value) : '25'}
     onChange={(next) => onChange?.(Number(next))}
     ariaLabel="默认专注时长"
-    className="user-options-greenhouse__focus-duration"
+    className="user-options-paper__focus-duration"
     testId="user-options-focus-duration-switch"
   />
 );
@@ -41,8 +41,8 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
   return (
     <>
       <Title level={4} style={sectionTitleStyle}>专注设置</Title>
-      <div className="user-options-greenhouse__card-stack">
-        <section className="user-options-greenhouse__section-card">
+      <div className="user-options-paper__card-stack">
+        <section className="user-options-paper__section-card">
           <Title level={5} style={{ marginTop: 0 }}>专注记录</Title>
           <Form.Item name="defaultFocusDuration" label="默认专注时长（分钟）">
             <FocusDurationSegmented />
@@ -53,7 +53,7 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
           </Form.Item>
         </section>
 
-        <section className="user-options-greenhouse__section-card">
+        <section className="user-options-paper__section-card">
           <Title level={5} style={{ marginTop: 0 }}>番茄钟循环</Title>
           <Form.Item
             name="pomodoroEnabled"
@@ -84,7 +84,7 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
           <Text type="secondary" style={{ fontSize: 12 }}>运行中修改在下次开始时生效</Text>
         </section>
 
-        <section className="user-options-greenhouse__section-card">
+        <section className="user-options-paper__section-card">
           <Title level={5} style={{ marginTop: 0 }}>声音反馈</Title>
           <Form.Item name="soundVolume" label="提示音音量">
             <Slider min={0} max={100} />

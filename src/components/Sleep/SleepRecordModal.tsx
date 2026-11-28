@@ -292,14 +292,14 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
         width={760}
         fixedFooter
         closeLabel="关闭睡眠记录"
-        dataTestId="sleep-record-greenhouse-modal"
-        className="sleep-record-greenhouse-modal"
+        dataTestId="sleep-record-paper-modal"
+        className="sleep-record-paper-modal"
         footer={[
           existingRecord ? (
             <Button
               key="delete"
               danger
-              className="sleep-record-greenhouse-form__delete"
+              className="sleep-record-paper-form__delete"
               onClick={() => void handleDelete()}
               loading={loading}
             >
@@ -322,17 +322,17 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
       >
         <div
           data-testid="sleep-record-modal-scroll"
-          className={`sleep-record-greenhouse-scroll ${modalBodyScrollbar.scrollbarClassName}`}
+          className={`sleep-record-paper-scroll ${modalBodyScrollbar.scrollbarClassName}`}
           onScroll={modalBodyScrollbar.handleScroll}
         >
           <Form<SleepFormValues>
             form={form}
             layout="vertical"
-            className="sleep-record-greenhouse-form"
+            className="sleep-record-paper-form"
             onValuesChange={handleValuesChange}
           >
-            <Form.Item label="夜间睡眠时间" required className="sleep-record-greenhouse-form__night-time" style={{ marginBottom: 0 }}>
-              <Space align="baseline" className="sleep-record-greenhouse-form__time-row">
+            <Form.Item label="夜间睡眠时间" required className="sleep-record-paper-form__night-time" style={{ marginBottom: 0 }}>
+              <Space align="baseline" className="sleep-record-paper-form__time-row">
                 <Form.Item name="bedTime" rules={[{ required: true, message: '请选择入睡时间' }]}>
                   <TimePicker
                     format="HH:mm"
@@ -353,17 +353,17 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
               </Space>
             </Form.Item>
 
-            <div className="sleep-record-greenhouse-form__duration">
+            <div className="sleep-record-paper-form__duration">
               <Text type="secondary">睡眠时长: </Text>
               <Text strong>{duration}</Text>
             </div>
 
-            <Form.Item label="睡眠质量" name="quality" rules={[{ required: true }]} className="sleep-record-greenhouse-form__quality">
-              <div className="sleep-record-greenhouse-form__quality-grid">
+            <Form.Item label="睡眠质量" name="quality" rules={[{ required: true }]} className="sleep-record-paper-form__quality">
+              <div className="sleep-record-paper-form__quality-grid">
                 {QUALITY_OPTIONS.map((option) => (
                   <div
                     key={option.value}
-                    className={`sleep-record-greenhouse-form__quality-option${quality === option.value ? ' is-selected' : ''}`}
+                    className={`sleep-record-paper-form__quality-option${quality === option.value ? ' is-selected' : ''}`}
                     onClick={() => {
                       setQuality(option.value);
                       form.setFieldsValue({ quality: option.value });
@@ -376,7 +376,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
               </div>
             </Form.Item>
 
-            <div className="sleep-record-greenhouse-form__metric-grid">
+            <div className="sleep-record-paper-form__metric-grid">
               <Form.Item label="入睡耗时(分钟)" name="sleepLatencyMinutes">
                 <InputNumber min={0} max={360} precision={0} style={{ width: '100%' }} placeholder="选填" />
               </Form.Item>
@@ -397,11 +397,11 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
             </div>
 
             <Form.Item label="影响因素">
-              <div className="sleep-record-greenhouse-form__tag-group sleep-record-greenhouse-form__tag-group--negative">
-                <div className="sleep-record-greenhouse-form__tag-label">
+              <div className="sleep-record-paper-form__tag-group sleep-record-paper-form__tag-group--negative">
+                <div className="sleep-record-paper-form__tag-label">
                   消极因素 (睡前/日间)
                 </div>
-                <div className="sleep-record-greenhouse-form__tag-list">
+                <div className="sleep-record-paper-form__tag-list">
                   {SLEEP_TAGS.filter((item) => item.type === 'negative').map((tag) => (
                     <Tag.CheckableTag
                       key={tag.value}
@@ -420,11 +420,11 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                 </div>
               </div>
 
-              <div className="sleep-record-greenhouse-form__tag-group sleep-record-greenhouse-form__tag-group--positive">
-                <div className="sleep-record-greenhouse-form__tag-label">
+              <div className="sleep-record-paper-form__tag-group sleep-record-paper-form__tag-group--positive">
+                <div className="sleep-record-paper-form__tag-label">
                   积极因素 (助眠/习惯)
                 </div>
-                <div className="sleep-record-greenhouse-form__tag-list">
+                <div className="sleep-record-paper-form__tag-list">
                   {SLEEP_TAGS.filter((item) => item.type === 'positive').map((tag) => (
                     <Tag.CheckableTag
                       key={tag.value}
@@ -447,13 +447,13 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
             <Divider style={{ margin: '8px 0 16px' }}>午睡补记（可选）</Divider>
             <Form.List name="naps">
               {(fields, { add, remove }) => (
-                <Space orientation="vertical" size={12} className="sleep-record-greenhouse-form__nap-list">
+                <Space orientation="vertical" size={12} className="sleep-record-paper-form__nap-list">
                   {fields.map((field, index) => (
                     <div
                       key={field.key}
-                      className="sleep-record-greenhouse-form__nap-card"
+                      className="sleep-record-paper-form__nap-card"
                     >
-                      <div className="sleep-record-greenhouse-form__nap-grid">
+                      <div className="sleep-record-paper-form__nap-grid">
                         <Form.Item
                           name={[field.name, 'startTime']}
                           label={index === 0 ? '开始' : undefined}
@@ -499,7 +499,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                   ))}
                   <Button
                     type="dashed"
-                    className="sleep-record-greenhouse-form__add-nap"
+                    className="sleep-record-paper-form__add-nap"
                     onClick={() => {
                       add({ id: uuidv4() });
                     }}
@@ -510,7 +510,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
               )}
             </Form.List>
 
-            <Form.Item label="备注" name="memo" className="sleep-record-greenhouse-form__memo">
+            <Form.Item label="备注" name="memo" className="sleep-record-paper-form__memo">
               <TextArea rows={2} placeholder="例如：梦醒次数多，早起偏困。" maxLength={200} />
             </Form.Item>
           </Form>

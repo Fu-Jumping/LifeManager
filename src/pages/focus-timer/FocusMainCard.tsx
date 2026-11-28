@@ -7,7 +7,7 @@ import { FocusControlButtons } from './FocusControlButtons';
 import { FocusModePill } from './FocusModePill';
 import { FocusTimerProgressRing } from './FocusTimerProgressRing';
 import type { FocusTimeDisplayState } from './focusDisplaySettings';
-import './FocusTimerGardenScene.css';
+import './FocusTimerPaperScene.css';
 
 export interface FocusMainCardProps {
   controller: UseFocusTimerControllerResult;

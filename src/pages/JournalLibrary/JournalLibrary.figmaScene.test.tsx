@@ -65,6 +65,7 @@ describe('JournalLibrary paper workbench scene', () => {
     const scene = await screen.findByTestId('notes-figma-scene');
     expect(scene).toHaveClass('notes-paper-scene');
     expect(scene).toHaveClass('journal-paper-scene');
+    // 负向守卫：确认已删除的温室素材/装饰类名不再出现。
     expect(scene).not.toHaveClass('greenhouse-workspace');
     expect(scene).toHaveAttribute('data-paper-scene', 'journals');
     expect(scene).not.toHaveAttribute('data-background-source');
@@ -95,6 +96,7 @@ describe('JournalLibrary paper workbench scene', () => {
 
     for (const image of Array.from(container.querySelectorAll('img'))) {
       expect(image.getAttribute('src') || '').not.toContain('.figma/');
+      // 负向守卫：确认已删除的温室素材路径不再出现。
       expect(image.getAttribute('src') || '').not.toContain('figma-greenhouse');
     }
   });

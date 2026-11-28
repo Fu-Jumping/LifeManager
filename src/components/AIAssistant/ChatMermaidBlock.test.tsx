@@ -24,7 +24,7 @@ describe('ChatMermaidBlock', () => {
     mermaidRender.mockResolvedValue({ svg: MOCK_SVG, bindFunctions: undefined });
   });
 
-  it('initializes mermaid once with the strict greenhouse config and renders svg', async () => {
+  it('initializes mermaid once with the strict config and renders svg', async () => {
     const { container, getByText } = render(<ChatMermaidBlock source={'graph TD\nA-->B'} />);
 
     // 同步先出现加载占位，渲染完成后注入 svg。

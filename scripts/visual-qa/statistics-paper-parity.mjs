@@ -104,6 +104,7 @@ const inspectPage = (page) => page.evaluate(({ testIds, scrollIds }) => {
   const pager = document.querySelector(testIds.pager);
   const cards = [...document.querySelectorAll('.statistics-metric-card, .statistics-chart-card, .statistics-detail-card')];
   const decorativeImages = [...document.querySelectorAll(`${testIds.scene} img`)].map((image) => image.getAttribute('src'));
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
   const greenhouseDecorations = [...document.querySelectorAll(
     '.greenhouse-modal__texture, .greenhouse-modal__mist-layer, .greenhouse-modal__specular-layer, '
     + '.greenhouse-modal__condensation-layer, .greenhouse-modal__vine, .greenhouse-modal__ripple, '

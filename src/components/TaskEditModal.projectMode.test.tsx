@@ -75,7 +75,7 @@ describe('TaskEditModal project mode', () => {
   it('编辑弹窗显示正常中文文案', () => {
     render(<TaskEditModal visible onCancel={vi.fn()} onSuccess={vi.fn()} />);
 
-    expect(screen.getByTestId('task-edit-greenhouse-modal')).toBeInTheDocument();
+    expect(screen.getByTestId('task-edit-paper-modal')).toBeInTheDocument();
     expect(screen.getByText('新建任务')).toBeInTheDocument();
     expect(screen.getByText('任务名称')).toBeInTheDocument();
     expect(screen.getByText('任务状态')).toBeInTheDocument();
@@ -86,11 +86,11 @@ describe('TaskEditModal project mode', () => {
   it('使用纸面兼容弹窗两列布局，并固定底部操作区', () => {
     render(<TaskEditModal visible onCancel={vi.fn()} onSuccess={vi.fn()} />);
 
-    expect(screen.getByTestId('task-edit-greenhouse-modal').closest('.ant-modal')).toHaveClass('paper-modal');
+    expect(screen.getByTestId('task-edit-paper-modal').closest('.ant-modal')).toHaveClass('paper-modal');
     expect(document.querySelector('.paper-modal--fixed-footer')).toBeInTheDocument();
-    expect(document.querySelector('.task-edit-greenhouse-form__grid')).toBeInTheDocument();
-    expect(document.querySelector('.task-edit-greenhouse-form__main')).toHaveAttribute('aria-label', '任务内容');
-    expect(document.querySelector('.task-edit-greenhouse-form__side')).toHaveAttribute('aria-label', '任务属性');
+    expect(document.querySelector('.task-edit-paper-form__grid')).toBeInTheDocument();
+    expect(document.querySelector('.task-edit-paper-form__main')).toHaveAttribute('aria-label', '任务内容');
+    expect(document.querySelector('.task-edit-paper-form__side')).toHaveAttribute('aria-label', '任务属性');
     expect(document.querySelector('.paper-modal__footer')).toContainElement(
       screen.getByRole('button', { name: 'task-edit-submit' }),
     );

@@ -14,6 +14,7 @@ const report = {
   consoleErrors: [],
   pageErrors: [],
   failedHttpResponses: [],
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
   greenhouseRequests: [],
   screenshots: [],
 };
@@ -70,7 +71,7 @@ try {
   await page.getByTestId('home-summary-page').waitFor({ state: 'visible', timeout: 60_000 });
 
   await openSettingsEntry(page);
-  const shell = page.getByTestId('user-options-greenhouse-shell');
+  const shell = page.getByTestId('user-options-paper-shell');
   await shell.waitFor({ state: 'visible', timeout: 30_000 });
   await page.getByRole('tab', { name: /基础设置/ }).waitFor({ state: 'visible', timeout: 30_000 });
   await page.waitForTimeout(350);
@@ -101,9 +102,9 @@ try {
     }).map((element) => element.className);
     const scroll = document.querySelector('[data-testid="user-options-continuous-scroll"]');
     return {
-      shell: describe('[data-testid="user-options-greenhouse-shell"]'),
+      shell: describe('[data-testid="user-options-paper-shell"]'),
       body: describe('.paper-modal__body.settings-paper'),
-      card: describe('.user-options-greenhouse__section-card'),
+      card: describe('.user-options-paper__section-card'),
       footer: describe('.paper-modal__footer'),
       visibleDecorations,
       scrollHeight: scroll?.scrollHeight ?? 0,
@@ -147,7 +148,7 @@ try {
     await page.waitForTimeout(200);
     check(`隔离 Electron: ${tab.label} 分区可见`, await page.locator(`[data-user-options-section="${tab.key}"]`).isVisible());
   }
-  const dangerButton = await page.locator('.user-options-greenhouse__setting-card--danger .ant-btn').evaluate((element) => {
+  const dangerButton = await page.locator('.user-options-paper__setting-card--danger .ant-btn').evaluate((element) => {
     const style = getComputedStyle(element);
     return { borderRadius: style.borderRadius, backgroundColor: style.backgroundColor, color: style.color };
   });

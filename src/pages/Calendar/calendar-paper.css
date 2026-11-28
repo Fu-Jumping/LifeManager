@@ -88,7 +88,6 @@
 }
 
 .calendar-paper-toolbar .ant-btn,
-.calendar-paper-toolbar .greenhouse-action.ant-btn,
 .calendar-paper-toolbar .calendar-paper-action.ant-btn {
   min-height: 32px;
   border-color: var(--lm-paper-line, #e8e2da);
@@ -99,7 +98,6 @@
   font-weight: 500;
 }
 
-.calendar-paper-toolbar .greenhouse-action.ant-btn:not(.calendar-paper-action--primary),
 .calendar-paper-toolbar .calendar-paper-toolbar__nav .ant-btn,
 .calendar-paper-toolbar .calendar-paper-settings-button.ant-btn {
   height: 32px;
@@ -115,8 +113,6 @@
   padding-inline: 0 !important;
 }
 
-.calendar-paper-toolbar .greenhouse-action.ant-btn:not(.calendar-paper-action--primary):hover,
-.calendar-paper-toolbar .greenhouse-action.ant-btn:not(.calendar-paper-action--primary):focus-visible,
 .calendar-paper-toolbar .calendar-paper-toolbar__nav .ant-btn:hover,
 .calendar-paper-toolbar .calendar-paper-toolbar__nav .ant-btn:focus-visible {
   border-color: var(--lm-paper-accent, #4f6f52) !important;
@@ -349,20 +345,11 @@
   box-shadow: none;
 }
 
-.calendar-paper-modal .greenhouse-modal-form-stack,
-.calendar-paper-modal .greenhouse-modal-section-card {
+.calendar-paper-modal .paper-form-stack,
+.calendar-paper-modal .paper-section-card {
   background: transparent;
   border: 0;
   box-shadow: none;
-}
-
-.calendar-paper-modal .greenhouse-modal__texture,
-.calendar-paper-modal .greenhouse-modal__mist-layer,
-.calendar-paper-modal .greenhouse-modal__specular-layer,
-.calendar-paper-modal .greenhouse-modal__condensation-layer,
-.calendar-paper-modal .greenhouse-modal__ripple-surface,
-.calendar-paper-modal .greenhouse-modal__vine {
-  display: none;
 }
 
 .calendar-paper-review-modal .ant-modal-container,

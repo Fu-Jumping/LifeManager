@@ -90,6 +90,7 @@ describe('ProjectCompanion paper migration contract', () => {
     expect(await screen.findByTestId('countdown-timer-figma-scene')).toHaveAttribute('data-material', 'paper');
     expect(container.querySelector('[data-figma-asset-name]')).toBeNull();
     expect(container.querySelector('[data-background-asset]')).toBeNull();
+    // 负向守卫：确认已删除的温室素材路径不再出现。
     expect(container.querySelector('img[src*="figma-greenhouse"]')).toBeNull();
 
     for (const testId of PROJECT_COMPANION_NON_SCROLL_SHELL_TEST_IDS) {
@@ -118,6 +119,7 @@ describe('ProjectCompanion paper migration contract', () => {
     expect(companion).toContain('variant="workbench"');
     expect(progress).toContain('appearance="paper"');
     expect(progress).not.toContain('GeneratedEmptyState');
+    // 负向守卫：确认已删除的温室分段控件与生成态素材引用不再出现。
     for (const source of [companion, progress, habit, countdown]) {
       expect(source).not.toContain('figmaGreenhouseAssets');
       expect(source).not.toContain('GeneratedEmptyState');
@@ -135,6 +137,7 @@ describe('ProjectCompanion paper migration contract', () => {
     ]) {
       const css = read(path);
       expect(css).not.toContain('backdrop-filter');
+      // 负向守卫：确认三个场景样式表中已删除的温室装饰不再出现。
       expect(css).not.toContain('greenhouse');
       expect(css).not.toContain('linear-gradient');
       expect(css).not.toContain('radial-gradient');

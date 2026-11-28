@@ -61,7 +61,7 @@ const DietIconPicker: React.FC<DietIconPickerProps> = ({ visible, onClose, value
 
   const renderIconGrid = (icons: typeof DIET_ICON_CATEGORIES[0]['icons']) => (
     <div
-      className={`greenhouse-modal-icon-grid ${iconGridScrollbar.scrollbarClassName}`}
+      className={`paper-icon-grid ${iconGridScrollbar.scrollbarClassName}`}
       onScroll={iconGridScrollbar.handleScroll}
     >
       {icons.map(icon => {
@@ -75,7 +75,7 @@ const DietIconPicker: React.FC<DietIconPickerProps> = ({ visible, onClose, value
           <div
             key={icon.id}
             onClick={() => handleToggle(icon.id)}
-            className={`greenhouse-modal-icon-tile diet-icon-item${isSelected ? ' is-selected' : ''}`}
+            className={`paper-icon-tile diet-icon-item${isSelected ? ' is-selected' : ''}`}
             style={{
               borderColor: isSelected ? token.colorPrimary : undefined,
             }}
@@ -157,7 +157,7 @@ const DietIconPicker: React.FC<DietIconPickerProps> = ({ visible, onClose, value
       {searchTerm ? (
         filteredCategories.length > 0 ? (
           <div
-            className={`greenhouse-modal-scroll-panel ${iconGridScrollbar.scrollbarClassName}`}
+            className={`paper-scroll-panel ${iconGridScrollbar.scrollbarClassName}`}
             onScroll={iconGridScrollbar.handleScroll}
           >
             {filteredCategories.map(category => (

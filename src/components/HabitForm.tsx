@@ -86,14 +86,14 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
             kind="form"
             fixedFooter
             footer={
-                <div className="greenhouse-modal-compact-actions">
+                <div className="paper-compact-actions">
                     <Button onClick={onCancel}>取消</Button>
                     <Button type="primary" onClick={() => void handleOk()}>保存</Button>
                 </div>
             }
         >
-            <Form form={form} layout="vertical" className="greenhouse-modal-form-stack">
-                <div className="greenhouse-modal-form-row">
+            <Form form={form} layout="vertical" className="paper-form-stack">
+                <div className="paper-form-row">
                     <div>
                         <Form.Item name="title" label="习惯名称" rules={[{ required: true, message: '请输入名称' }]}>
                             <Input placeholder="例如：早起、阅读、喝水" />
@@ -115,7 +115,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                     </div>
                 </div>
 
-                <div className="greenhouse-modal-form-row">
+                <div className="paper-form-row">
                     <div>
                         <Form.Item name="type" label="打卡类型">
                             <Select classNames={selectClassNames} onChange={(value) => {
@@ -153,9 +153,9 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                     </div>
                 </div>
 
-                <div className="greenhouse-modal-section-card">
+                <div className="paper-section-card">
                     <Form.Item label="频率设置" style={{ marginBottom: 0 }}>
-                        <div className="greenhouse-modal-form-row">
+                        <div className="paper-form-row">
                             <div>
                             <Form.Item name="frequencyType">
                                 <Select classNames={selectClassNames}>

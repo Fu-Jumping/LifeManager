@@ -62,8 +62,8 @@ describe('TaskInfoModal', () => {
       />
     );
 
-    expect(screen.getByTestId('task-info-greenhouse-modal')).toBeInTheDocument();
-    expect(screen.getByTestId('task-info-greenhouse-modal').closest('.ant-modal')).toHaveClass('paper-modal');
+    expect(screen.getByTestId('task-info-paper-modal')).toBeInTheDocument();
+    expect(screen.getByTestId('task-info-paper-modal').closest('.ant-modal')).toHaveClass('paper-modal');
     expect(screen.getByRole('button', { name: '编辑任务' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '推迟到明天' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '删除任务' })).toBeInTheDocument();

@@ -153,6 +153,7 @@ describe('StatisticsScene paper contracts', () => {
 
     expect(statisticsCss).not.toContain('condensation');
     expect(statisticsCss).not.toContain('backdrop-filter');
+    // 负向守卫：确认已删除的温室素材路径与变量不再出现。
     expect(statisticsCss).not.toContain('figma-greenhouse');
     expect(statisticsCss).not.toContain('--greenhouse-');
     expect(statisticsCss).not.toContain('--statistics-glass-');
@@ -162,6 +163,7 @@ describe('StatisticsScene paper contracts', () => {
     expect(statisticsSource).not.toContain('figmaGreenhouseAssets');
     expect(statisticsSource).not.toContain('figmaGreenhouseAssetGroups');
     expect(statisticsSource).not.toContain('GreenhouseSegmentedControl');
+    // 负向守卫：确认已删除的温室浮动面板引用不再出现。
     expect(statisticsSource).not.toContain('greenhouseModalFloatingPanelClassNames');
     expect(statisticsSource).not.toContain('data-background-source');
     expect(statisticsSource).toContain("getPropertyValue('--lm-paper-accent')");

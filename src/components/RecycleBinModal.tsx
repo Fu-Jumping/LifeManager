@@ -143,9 +143,9 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
         width={760}
         fixedFooter
         closeLabel="关闭回收站"
-        dataTestId="recycle-bin-greenhouse-modal"
+        dataTestId="recycle-bin-paper-modal"
         footer={(
-          <div className="recycle-bin-greenhouse__footer">
+          <div className="recycle-bin-paper__footer">
             {deletedTasks.length > 0 ? (
               <Popconfirm
                 title="确定清空回收站吗？此操作不可恢复。"
@@ -162,7 +162,7 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                   icon={<ClearOutlined />}
                   data-testid="recycle-bin-clear-all"
                   loading={loading}
-                  className="recycle-bin-greenhouse__clear"
+                  className="recycle-bin-paper__clear"
                 >
                   清空回收站
                 </Button>
@@ -172,35 +172,35 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
           </div>
         )}
       >
-        <div className="recycle-bin-greenhouse">
-          <div className="recycle-bin-greenhouse__summary">
+        <div className="recycle-bin-paper">
+          <div className="recycle-bin-paper__summary">
             <Text type="secondary">{taskCountText}</Text>
           </div>
 
           {deletedTasks.length === 0 ? (
-            <div className="recycle-bin-greenhouse__empty">
+            <div className="recycle-bin-paper__empty">
               <Empty
                 description="回收站为空"
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
               />
             </div>
           ) : (
-            <div className="recycle-bin-greenhouse__cards">
+            <div className="recycle-bin-paper__cards">
               {deletedTasks.map((item) => (
-                <article key={item.id} className="recycle-bin-greenhouse__card">
-                  <div className="recycle-bin-greenhouse__card-main">
-                    <div className="recycle-bin-greenhouse__card-title" title={item.title}>
+                <article key={item.id} className="recycle-bin-paper__card">
+                  <div className="recycle-bin-paper__card-main">
+                    <div className="recycle-bin-paper__card-title" title={item.title}>
                       {item.title}
                     </div>
-                    <div className="recycle-bin-greenhouse__deleted-time">
+                    <div className="recycle-bin-paper__deleted-time">
                       删除时间：{dayjs(item.deletedAt).format('YYYY-MM-DD HH:mm:ss')}
                     </div>
-                    <Tag className="recycle-bin-greenhouse__relative-time">
+                    <Tag className="recycle-bin-paper__relative-time">
                       {dayjs(item.deletedAt).fromNow()}
                     </Tag>
                   </div>
 
-                  <div className="recycle-bin-greenhouse__card-actions">
+                  <div className="recycle-bin-paper__card-actions">
                     <Tooltip title="查看任务详情">
                       <Button
                         type="text"

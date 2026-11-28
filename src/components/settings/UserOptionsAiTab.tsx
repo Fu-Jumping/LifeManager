@@ -335,8 +335,8 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
     <>
       <Title level={4} style={sectionTitleStyle}>AI 助手</Title>
 
-      <div className="user-options-greenhouse__card-stack">
-        <section className="user-options-greenhouse__section-card">
+      <div className="user-options-paper__card-stack">
+        <section className="user-options-paper__section-card">
           <Title level={5} style={{ marginTop: 0 }}>接入信息</Title>
           <Form.Item
             name="aiProviderPreset"
@@ -352,7 +352,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
             />
           </Form.Item>
 
-          <div className="user-options-greenhouse__form-grid user-options-greenhouse__form-grid--two">
+          <div className="user-options-paper__form-grid user-options-paper__form-grid--two">
             <Form.Item
               name="aiBaseUrl"
               label="Base URL"
@@ -400,11 +400,11 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
           </Form.Item>
         </section>
 
-        <section className="user-options-greenhouse__section-card">
+        <section className="user-options-paper__section-card">
           <Title level={5} style={{ marginTop: 0 }}>连接与权限</Title>
           <div
             data-testid="ai-settings-switch-row"
-            className="user-options-greenhouse__form-grid user-options-greenhouse__form-grid--two"
+            className="user-options-paper__form-grid user-options-paper__form-grid--two"
           >
             <Form.Item
               name="aiEnableStreaming"
@@ -450,7 +450,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
             <Text type={secretStatusLine.type}>{secretStatusLine.text}</Text>
             <div
               data-testid="ai-validation-status"
-              className="user-options-greenhouse__inline-status"
+              className="user-options-paper__inline-status"
             >
               <span
                 aria-label={validationStatusMeta.label}

@@ -331,7 +331,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
 
   return (
     <div
-      className="notes-root notes-greenhouse notes-figma-scene journal-greenhouse notes-paper-scene journal-paper-scene"
+      className="notes-root notes-figma-scene notes-paper-scene journal-paper-scene"
       data-testid="notes-figma-scene"
       data-paper-scene="journals"
       style={{ height: '100%', overflow: 'hidden' }}
@@ -443,7 +443,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         size="compact"
         fixedFooter
         footer={
-          <div className="greenhouse-modal-compact-actions">
+          <div className="paper-compact-actions">
             <Button key="cancel" onClick={() => setIsMissingTodayModalOpen(false)}>
               取消
             </Button>
@@ -462,7 +462,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         }
         destroyOnHidden
       >
-        <div className="greenhouse-modal-section-card">
+        <div className="paper-section-card">
           你可以直接创建今日日记，或者先跳到每日总结补写记录。
         </div>
       </PaperModal>

@@ -85,9 +85,9 @@ html .ant-select-dropdown * {
 .paper-modal-root .paper-modal__header::after,
 .paper-modal-root .paper-modal__body::after,
 .paper-modal-root .paper-modal__footer::after,
-.paper-modal-root .task-edit-greenhouse-form__section::before,
-.paper-modal-root .task-date-config-greenhouse__section::before,
-.paper-modal-root .task-edit-greenhouse-form__section:focus-within::after {
+.paper-modal-root .task-edit-paper-form__section::before,
+.paper-modal-root .task-date-config-paper__section::before,
+.paper-modal-root .task-edit-paper-form__section:focus-within::after {
   content: none !important;
 }
 
@@ -112,8 +112,8 @@ html .ant-select-dropdown * {
 .paper-modal-root .paper-modal__subtitle,
 .paper-modal-compat.ant-modal .ant-modal-title,
 .paper-modal-drawer .ant-drawer-title,
-.paper-modal-root .task-edit-greenhouse-form .ant-form-item-label > label,
-.paper-modal-root .task-date-config-greenhouse .ant-form-item-label > label {
+.paper-modal-root .task-edit-paper-form .ant-form-item-label > label,
+.paper-modal-root .task-date-config-paper .ant-form-item-label > label {
   color: var(--lm-paper-text) !important;
 }
 
@@ -130,7 +130,7 @@ html .ant-select-dropdown * {
 .paper-modal-compat.ant-modal .ant-modal-close,
 .paper-modal-compat.ant-modal .ant-modal-footer .ant-btn-default,
 .paper-modal-drawer .ant-btn-default,
-.paper-modal-root .paper-modal__shell .ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-greenhouse-form__delete),
+.paper-modal-root .paper-modal__shell .ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete),
 .paper-modal-root .paper-modal__shell .ant-radio-button-wrapper {
   color: var(--lm-paper-text) !important;
   border-color: var(--lm-paper-line-strong) !important;
@@ -147,8 +147,8 @@ html .ant-select-dropdown * {
 .paper-modal-compat.ant-modal .ant-modal-close:focus-visible,
 .paper-modal-compat.ant-modal .ant-modal-footer .ant-btn-default:hover,
 .paper-modal-drawer .ant-btn-default:hover,
-.paper-modal-root .paper-modal__shell .ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-greenhouse-form__delete):hover,
-.paper-modal-root .paper-modal__shell .ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-greenhouse-form__delete):focus-visible,
+.paper-modal-root .paper-modal__shell .ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):hover,
+.paper-modal-root .paper-modal__shell .ant-btn:not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):focus-visible,
 .paper-modal-root .paper-modal__shell .ant-radio-button-wrapper:hover {
   color: var(--lm-paper-accent) !important;
   border-color: var(--lm-paper-accent) !important;
@@ -171,7 +171,7 @@ html .ant-select-dropdown * {
 
 .paper-modal-root .paper-modal__header-action--danger.ant-btn,
 .paper-modal-root .paper-modal__footer .ant-btn-dangerous,
-.paper-modal-root .paper-modal__footer .task-edit-greenhouse-form__delete.ant-btn {
+.paper-modal-root .paper-modal__footer .task-edit-paper-form__delete.ant-btn {
   color: var(--lm-paper-danger) !important;
   border-color: var(--lm-paper-danger) !important;
   background: var(--lm-paper-danger-soft) !important;
@@ -188,7 +188,7 @@ html .ant-select-dropdown * {
 .paper-modal-root .paper-modal__shell .ant-select:not(.ant-select-customize-input),
 .paper-modal-root .paper-modal__shell .ant-select-selector,
 .paper-modal-root .paper-modal__shell .markdown-editor-container,
-.paper-modal-root .progress-task-inline-editor-greenhouse .ant-input-number {
+.paper-modal-root .progress-task-inline-editor-paper .ant-input-number {
   border-color: var(--lm-paper-line-strong) !important;
   border-radius: var(--lm-paper-radius-sm);
   background: var(--lm-paper-surface) !important;
@@ -228,8 +228,8 @@ html .ant-select-dropdown * {
   background: var(--lm-paper-surface);
 }
 
-.paper-modal-root .task-edit-greenhouse-form__section,
-.paper-modal-root .task-date-config-greenhouse__section {
+.paper-modal-root .task-edit-paper-form__section,
+.paper-modal-root .task-date-config-paper__section {
   border-color: var(--lm-paper-line) !important;
   border-radius: var(--lm-paper-radius-md);
   background: var(--lm-paper-surface-subtle) !important;
@@ -238,8 +238,8 @@ html .ant-select-dropdown * {
   -webkit-backdrop-filter: none !important;
 }
 
-.paper-modal-root .task-edit-greenhouse-form__section:focus-within,
-.paper-modal-root .task-date-config-greenhouse__section:focus-within {
+.paper-modal-root .task-edit-paper-form__section:focus-within,
+.paper-modal-root .task-date-config-paper__section:focus-within {
   border-color: var(--lm-paper-line-strong) !important;
   box-shadow: none !important;
 }
@@ -258,14 +258,14 @@ html .ant-select-dropdown * {
   color: var(--lm-paper-text-inverse) !important;
 }
 
-.paper-modal-root .greenhouse-modal-icon-tile,
-.paper-modal-root .greenhouse-modal-icon-tile.is-selected {
+.paper-modal-root .paper-icon-tile,
+.paper-modal-root .paper-icon-tile.is-selected {
   border-color: var(--lm-paper-line) !important;
   background: var(--lm-paper-surface) !important;
   box-shadow: none !important;
 }
 
-.paper-modal-root .greenhouse-modal-icon-tile.is-selected {
+.paper-modal-root .paper-icon-tile.is-selected {
   border-color: var(--lm-paper-accent) !important;
 }
 

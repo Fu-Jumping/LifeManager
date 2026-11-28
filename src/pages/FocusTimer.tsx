@@ -9,7 +9,7 @@ import { normalizePomodoroSettings } from '../shared/pomodoroSettings';
 import type { FocusSelection, FocusSettingsPanelKey } from './focus-timer/types';
 import { getDefaultFocusBackgroundId } from './focus-timer/focusBackgroundAssets';
 import { FocusFullscreenScene } from './focus-timer/FocusFullscreenScene';
-import { FocusTimerGardenScene } from './focus-timer/FocusTimerGardenScene';
+import { FocusTimerPaperScene } from './focus-timer/FocusTimerPaperScene';
 import { buildFocusTimeDisplay } from './focus-timer/focusDisplaySettings';
 import { useFocusDisplaySettings } from './focus-timer/useFocusDisplaySettings';
 import { useFocusFloatingDisplaySettings } from './focus-timer/useFocusFloatingDisplaySettings';
@@ -458,7 +458,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           onStartUnavailable={showMissingSelectionWarning}
         />
       ) : (
-        <FocusTimerGardenScene
+        <FocusTimerPaperScene
           controller={controller}
           media={media}
           timeDisplay={timeDisplay}

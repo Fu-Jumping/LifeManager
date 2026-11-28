@@ -385,15 +385,15 @@ try {
             toolbar: '[data-testid="task-manager-toolbar"]',
             viewSwitch: '[data-testid="task-manager-view-switch-surface"]',
             tableView: '[data-testid="task-manager-table-view"]',
-            modal: '[data-testid="task-edit-greenhouse-modal"]',
-            modalBody: '[data-testid="task-edit-greenhouse-modal"] .paper-modal__body',
-            modalFooter: '[data-testid="task-edit-greenhouse-modal"] .paper-modal__footer',
+            modal: '[data-testid="task-edit-paper-modal"]',
+            modalBody: '[data-testid="task-edit-paper-modal"] .paper-modal__body',
+            modalFooter: '[data-testid="task-edit-paper-modal"] .paper-modal__footer',
           },
           prepare: async () => {
             await taskManager.page.getByTestId('task-manager-view-table').click();
             await waitForStableBox(taskManager.page, '[data-testid="task-manager-table-view"]');
             await taskManager.page.getByRole('button', { name: '新建任务' }).click();
-            await waitForStableBox(taskManager.page, '[data-testid="task-edit-greenhouse-modal"]');
+            await waitForStableBox(taskManager.page, '[data-testid="task-edit-paper-modal"]');
           },
         });
         attachDiagnostics(captures[modalEntryIndex], taskManager.diagnostics);
@@ -411,8 +411,8 @@ try {
       page: calendar.page,
       pageKey: 'calendar',
       view: 'week',
-      filename: 'calendar-greenhouse-1220x800.png',
-      title: '温室周历',
+      filename: 'calendar-paper-1220x800.png',
+      title: '纸面周历',
       keySelectors: {
         shell: '[data-testid="lm-app-shell"]',
         scene: '[data-testid="calendar-paper-scene"]',
@@ -438,16 +438,16 @@ try {
         toolbar: '.calendar-paper-toolbar',
         weekView: '[data-testid="week-view-shell"]',
         selectedCourse: '.week-view-course-block',
-        modal: '[data-testid="course-detail-greenhouse-modal"]',
-        modalBody: '[data-testid="course-detail-greenhouse-modal"] .paper-modal__body',
-        courseTaskSection: '[data-testid="course-detail-greenhouse-modal"] .course-detail-greenhouse section:last-child',
+        modal: '[data-testid="course-detail-paper-modal"]',
+        modalBody: '[data-testid="course-detail-paper-modal"] .paper-modal__body',
+        courseTaskSection: '[data-testid="course-detail-paper-modal"] .course-detail-paper section:last-child',
       },
       prepare: async () => {
         await calendar.page.locator('.week-view-course-block')
           .filter({ hasText: '形式化方法' })
           .first()
           .click();
-        await waitForStableBox(calendar.page, '[data-testid="course-detail-greenhouse-modal"]');
+        await waitForStableBox(calendar.page, '[data-testid="course-detail-paper-modal"]');
       },
     });
     attachDiagnostics(captures[courseEntryIndex], calendar.diagnostics);

@@ -307,7 +307,7 @@
 }
 
 .paper-modal__footer .ant-btn-dangerous,
-.paper-modal__footer .task-edit-greenhouse-form__delete.ant-btn {
+.paper-modal__footer .task-edit-paper-form__delete.ant-btn {
   overflow: hidden;
   border-color: var(--paper-modal-danger);
   color: var(--paper-modal-danger);
@@ -316,21 +316,21 @@
 
 .paper-modal__footer .ant-btn-dangerous:hover,
 .paper-modal__footer .ant-btn-dangerous:focus-visible,
-.paper-modal__footer .task-edit-greenhouse-form__delete.ant-btn:hover,
-.paper-modal__footer .task-edit-greenhouse-form__delete.ant-btn:focus-visible {
+.paper-modal__footer .task-edit-paper-form__delete.ant-btn:hover,
+.paper-modal__footer .task-edit-paper-form__delete.ant-btn:focus-visible {
   border-color: var(--paper-modal-danger);
   color: var(--paper-modal-danger);
   background: var(--paper-modal-danger-soft);
   box-shadow: none;
 }
 
-.paper-modal__footer .task-edit-greenhouse-form__delete + .ant-btn,
-.paper-modal__footer .sleep-record-greenhouse-form__delete + .ant-btn {
+.paper-modal__footer .task-edit-paper-form__delete + .ant-btn,
+.paper-modal__footer .sleep-record-paper-form__delete + .ant-btn {
   margin-left: auto;
 }
 
-.paper-modal--readonly .task-info-greenhouse__progress,
-.paper-modal--readonly .progress-task-greenhouse__progress {
+.paper-modal--readonly .task-info-paper__progress,
+.paper-modal--readonly .progress-task-paper__progress {
   margin-top: 18px;
 }
 
@@ -515,7 +515,7 @@
   color: var(--paper-modal-text-secondary);
 }
 
-.paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-greenhouse-form__delete),
+.paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete),
 .paper-modal__shell .ant-radio-button-wrapper {
   color: var(--paper-modal-text);
   border-color: var(--paper-modal-line-strong);
@@ -524,8 +524,8 @@
   box-shadow: none !important;
 }
 
-.paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-greenhouse-form__delete):hover,
-.paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-greenhouse-form__delete):focus-visible,
+.paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):hover,
+.paper-modal__shell .ant-btn:not(.paper-modal__header-action):not(.ant-btn-primary):not(.ant-btn-dangerous):not(.task-edit-paper-form__delete):focus-visible,
 .paper-modal__shell .ant-radio-button-wrapper:hover {
   color: var(--paper-modal-accent);
   border-color: var(--paper-modal-accent);

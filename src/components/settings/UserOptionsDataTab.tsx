@@ -47,8 +47,8 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
       <Title level={4} style={{ color: 'var(--color-text-main)', marginTop: 0, marginBottom: 16 }}>
         数据设置
       </Title>
-      <div className="user-options-greenhouse__card-stack">
-        <section className="user-options-greenhouse__section-card">
+      <div className="user-options-paper__card-stack">
+        <section className="user-options-paper__section-card">
           <Title level={5} style={{ marginTop: 0 }}>导出目录</Title>
           <Form.Item label="默认导出目录" style={{ marginBottom: 0 }}>
             <Space.Compact style={{ width: '100%' }}>
@@ -68,7 +68,7 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
           </Form.Item>
         </section>
 
-        <section className="user-options-greenhouse__section-card">
+        <section className="user-options-paper__section-card">
           <Title level={5} style={{ marginTop: 0 }}>备份</Title>
           <div style={settingsCardStyle}>
             <div style={settingsCardRowStyle}>
@@ -99,7 +99,7 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
           </div>
         </section>
 
-        <section className="user-options-greenhouse__section-card user-options-greenhouse__setting-card--danger">
+        <section className="user-options-paper__section-card user-options-paper__setting-card--danger">
           <Title
             level={5}
             style={{

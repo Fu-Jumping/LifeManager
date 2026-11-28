@@ -10,7 +10,7 @@ import path from 'node:path';
  * 可用环境变量：LM_FOCUS_BG_CDP_PORT（默认 9347）、LM_FOCUS_BG_OUT_DIR
  *   （默认 artifacts/visual-qa/greenhouse-removal）。
  */
-const outDir = path.resolve(process.env.LM_FOCUS_BG_OUT_DIR ?? 'artifacts/visual-qa/greenhouse-removal');
+const outDir = path.resolve(process.env.LM_FOCUS_BG_OUT_DIR ?? 'artifacts/visual-qa/greenhouse-removal'); // 历史输出目录名，保留避免破坏既有证据归档
 const cdpPort = process.env.LM_FOCUS_BG_CDP_PORT ?? '9347';
 const report = {
   startedAt: new Date().toISOString(),
@@ -52,6 +52,7 @@ try {
 
   const thumbSrc = await paperThumb.getAttribute('src');
   check('预设名为纸面光影且缩略图指向 focus-paper-background.png', Boolean(thumbSrc?.includes('focus-paper-background.png')), { thumbSrc });
+  // 负向守卫：确认已删除的「沙漏背景 / 植物温室」旧预设不再出现。
   check('无旧沙漏背景/植物温室预设残留', await page.getByRole('img', { name: '沙漏背景' }).count() === 0
     && await page.getByRole('img', { name: '植物温室' }).count() === 0, {
     hourglass: await page.getByRole('img', { name: '沙漏背景' }).count(),

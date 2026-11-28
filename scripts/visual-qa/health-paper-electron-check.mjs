@@ -44,6 +44,7 @@ page.on('response', (response) => {
 });
 page.on('request', (request) => {
   const url = request.url();
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
   if (/figma-greenhouse[\\/]health/i.test(url) || /generated-ui-assets.*(prop-health|texture-health)/i.test(url)) {
     report.healthAssetRequests.push({ url, resourceType: request.resourceType() });
   }
@@ -134,7 +135,7 @@ check(
 await page.getByRole('tab', { name: '睡眠' }).click();
 await page.waitForTimeout(400);
 await page.locator('.health-sleep-main-card__edit-button').click();
-await page.waitForSelector('[data-testid="sleep-record-greenhouse-modal"]', { timeout: 20_000 });
+await page.waitForSelector('[data-testid="sleep-record-paper-modal"]', { timeout: 20_000 });
 await page.waitForTimeout(500);
 await capture(page, 'electron-health-sleep-modal');
 await page.keyboard.press('Escape');

@@ -1,8 +1,8 @@
 /*
  * src/styles/shell.css — App 外壳（侧栏 / 标题栏 / 内容面板）与周视图基础布局。
- * 来源：原 src/styles/greenhouse.css 中仍被生产代码使用的外壳与周视图规则；
- * 温室场景专用规则（.greenhouse-workspace / .calendar-greenhouse__* / .calendar-figma-*）
- * 已随温室系统拆除删除。文件内的 --lm-shell-sample-* 取色注释记录了历史取色来源。
+ * 2026-11-28 收口：原温室场景专用规则已随温室系统拆除删除；
+ * 文件内 --lm-shell-tone-* / --lm-shell-canvas-* 为中性纸面取色 token，
+ * 颜色值与 color-mix 比例沿用收口前的数值，仅命名中性化。
  */
 
 :root {
@@ -10,20 +10,20 @@
   --lm-material-blur: 6px;
   --lm-material-saturate: 145%;
   --lm-shell-titlebar-height: 48px;
-  /* 240px average samples from daily-summary-garden/garden-ground.png at 1920x1080 cover mapping. */
-  --lm-shell-sample-title-left: #e9e9e1;
-  --lm-shell-sample-title-mid: #e3e4d9;
-  --lm-shell-sample-side-top: #eeede8;
-  --lm-shell-sample-side-upper: #cbcbb6;
-  --lm-shell-sample-side-mid: #c5c1a6;
-  --lm-shell-sample-side-low: #a8ad8e;
-  --lm-shell-sample-side-bottom: #a9b86a;
-  --lm-shell-sample-content-top-left: #e9e9e1;
-  --lm-shell-grass-top: color-mix(in srgb, var(--lm-shell-sample-side-bottom) 36%, var(--lm-shell-sample-title-left));
-  --lm-shell-grass-upper: color-mix(in srgb, var(--lm-shell-sample-side-bottom) 46%, var(--lm-shell-sample-title-left));
-  --lm-shell-grass-mid: color-mix(in srgb, var(--lm-shell-sample-side-bottom) 62%, var(--lm-shell-sample-side-top));
-  --lm-shell-grass-low: color-mix(in srgb, var(--lm-shell-sample-side-bottom) 74%, var(--lm-shell-sample-side-low));
-  --lm-shell-grass-bottom: color-mix(in srgb, var(--lm-shell-sample-side-bottom) 88%, var(--lm-shell-sample-title-left));
+  /* 外壳中性纸面取色：标题栏 / 侧栏 / 内容区的基准色值。 */
+  --lm-shell-tone-title-left: #e9e9e1;
+  --lm-shell-tone-title-mid: #e3e4d9;
+  --lm-shell-tone-side-top: #eeede8;
+  --lm-shell-tone-side-upper: #cbcbb6;
+  --lm-shell-tone-side-mid: #c5c1a6;
+  --lm-shell-tone-side-low: #a8ad8e;
+  --lm-shell-tone-side-bottom: #a9b86a;
+  --lm-shell-tone-content-top-left: #e9e9e1;
+  --lm-shell-canvas-top: color-mix(in srgb, var(--lm-shell-tone-side-bottom) 36%, var(--lm-shell-tone-title-left));
+  --lm-shell-canvas-upper: color-mix(in srgb, var(--lm-shell-tone-side-bottom) 46%, var(--lm-shell-tone-title-left));
+  --lm-shell-canvas-mid: color-mix(in srgb, var(--lm-shell-tone-side-bottom) 62%, var(--lm-shell-tone-side-top));
+  --lm-shell-canvas-low: color-mix(in srgb, var(--lm-shell-tone-side-bottom) 74%, var(--lm-shell-tone-side-low));
+  --lm-shell-canvas-bottom: color-mix(in srgb, var(--lm-shell-tone-side-bottom) 88%, var(--lm-shell-tone-title-left));
   --lm-shell-chrome-text: #245733;
   --lm-shell-chrome-muted: rgba(44, 83, 39, 0.76);
   --lm-shell-chrome-subtle: rgba(62, 92, 48, 0.58);
@@ -50,42 +50,42 @@
   --lm-shell-chrome-material:
     radial-gradient(
       circle at var(--lm-sidebar-width, 260px) var(--lm-shell-titlebar-height),
-      color-mix(in srgb, var(--lm-shell-grass-top) 76%, var(--lm-shell-sample-title-left)) 0 18px,
-      color-mix(in srgb, var(--lm-shell-grass-top) 28%, transparent) 34px,
+      color-mix(in srgb, var(--lm-shell-canvas-top) 76%, var(--lm-shell-tone-title-left)) 0 18px,
+      color-mix(in srgb, var(--lm-shell-canvas-top) 28%, transparent) 34px,
       transparent 52px
     ),
     radial-gradient(circle at 16% 4%, rgba(255, 255, 246, 0.12), transparent 32%),
     radial-gradient(
       circle at 82% 0%,
-      color-mix(in srgb, var(--lm-shell-grass-top) 38%, rgba(255, 255, 238, 0.24)),
+      color-mix(in srgb, var(--lm-shell-canvas-top) 38%, rgba(255, 255, 238, 0.24)),
       transparent 42%
     ),
     linear-gradient(
       180deg,
-      color-mix(in srgb, var(--lm-shell-grass-top) 38%, transparent) 0%,
-      color-mix(in srgb, var(--lm-shell-grass-upper) 42%, transparent) 34%,
-      color-mix(in srgb, var(--lm-shell-grass-low) 50%, transparent) 64%,
-      color-mix(in srgb, var(--lm-shell-sample-side-bottom) 78%, transparent) 100%
+      color-mix(in srgb, var(--lm-shell-canvas-top) 38%, transparent) 0%,
+      color-mix(in srgb, var(--lm-shell-canvas-upper) 42%, transparent) 34%,
+      color-mix(in srgb, var(--lm-shell-canvas-low) 50%, transparent) 64%,
+      color-mix(in srgb, var(--lm-shell-tone-side-bottom) 78%, transparent) 100%
     ) 0 0 / var(--lm-sidebar-width, 260px) 100% no-repeat,
     linear-gradient(
       90deg,
-      var(--lm-shell-grass-top) 0%,
-      color-mix(in srgb, var(--lm-shell-sample-title-mid) 48%, var(--lm-shell-grass-upper)) 100%
+      var(--lm-shell-canvas-top) 0%,
+      color-mix(in srgb, var(--lm-shell-tone-title-mid) 48%, var(--lm-shell-canvas-upper)) 100%
     ) var(--lm-sidebar-width, 260px) 0 / calc(100% - var(--lm-sidebar-width, 260px)) var(--lm-shell-titlebar-height) no-repeat,
     linear-gradient(
       180deg,
-      var(--lm-shell-grass-top) 0%,
-      var(--lm-shell-grass-upper) 28%,
-      var(--lm-shell-grass-mid) 56%,
-      var(--lm-shell-grass-low) 82%,
-      var(--lm-shell-grass-bottom) 100%
+      var(--lm-shell-canvas-top) 0%,
+      var(--lm-shell-canvas-upper) 28%,
+      var(--lm-shell-canvas-mid) 56%,
+      var(--lm-shell-canvas-low) 82%,
+      var(--lm-shell-canvas-bottom) 100%
     ) 0 0 / var(--lm-sidebar-width, 260px) 100% no-repeat,
     linear-gradient(
       135deg,
-      color-mix(in srgb, var(--lm-shell-sample-content-top-left) 34%, var(--lm-shell-sample-side-bottom)),
-      color-mix(in srgb, var(--lm-shell-sample-side-upper) 24%, var(--lm-shell-grass-bottom))
+      color-mix(in srgb, var(--lm-shell-tone-content-top-left) 34%, var(--lm-shell-tone-side-bottom)),
+      color-mix(in srgb, var(--lm-shell-tone-side-upper) 24%, var(--lm-shell-canvas-bottom))
   );
-  background: color-mix(in srgb, var(--lm-shell-grass-upper) 82%, var(--lm-shell-sample-title-left));
+  background: color-mix(in srgb, var(--lm-shell-canvas-upper) 82%, var(--lm-shell-tone-title-left));
   isolation: isolate;
   transition: --lm-sidebar-width var(--lm-shell-sidebar-transition);
 }
@@ -266,7 +266,7 @@
   height: 36px;
   box-shadow:
     0 0 0 2px rgba(255, 255, 244, 0.72),
-    0 8px 18px color-mix(in srgb, var(--lm-shell-sample-side-bottom) 34%, transparent);
+    0 8px 18px color-mix(in srgb, var(--lm-shell-tone-side-bottom) 34%, transparent);
 }
 
 .lm-sidebar-user-copy {
@@ -354,9 +354,9 @@
   width: 100%;
   height: 52px;
   border: 0;
-  border-top: 1px solid color-mix(in srgb, var(--lm-shell-sample-side-bottom) 18%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--lm-shell-tone-side-bottom) 18%, transparent);
   background: transparent;
-  color: color-mix(in srgb, var(--lm-shell-chrome-text) 78%, var(--lm-shell-sample-side-bottom));
+  color: color-mix(in srgb, var(--lm-shell-chrome-text) 78%, var(--lm-shell-tone-side-bottom));
   cursor: pointer;
   flex-shrink: 0;
   overflow: hidden;
@@ -367,7 +367,7 @@
 }
 
 .lm-sidebar-collapse-button:hover {
-  background-color: color-mix(in srgb, var(--lm-shell-sample-side-bottom) 10%, transparent);
+  background-color: color-mix(in srgb, var(--lm-shell-tone-side-bottom) 10%, transparent);
 }
 
 .lm-sidebar-collapse-button__chevron {
@@ -395,8 +395,8 @@
 }
 
 .lm-sidebar-collapse-button:hover .lm-sidebar-collapse-button__chevron {
-  background: color-mix(in srgb, var(--lm-shell-sample-side-bottom) 12%, rgba(255, 255, 244, 0.22));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lm-shell-sample-side-bottom) 20%, rgba(255, 255, 255, 0.16));
+  background: color-mix(in srgb, var(--lm-shell-tone-side-bottom) 12%, rgba(255, 255, 244, 0.22));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lm-shell-tone-side-bottom) 20%, rgba(255, 255, 255, 0.16));
   transform: translateX(-1px);
 }
 

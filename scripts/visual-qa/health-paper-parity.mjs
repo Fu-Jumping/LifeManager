@@ -148,6 +148,7 @@ const collectPageMetrics = async (page, section) => page.evaluate((activeSection
       heroHeight: hero?.getBoundingClientRect().height ?? null,
     },
     dom: {
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
       sharedBackgroundCount: document.querySelectorAll('[data-testid="lm-shared-greenhouse-background"]').length,
       sceneImages: Array.from(root?.querySelectorAll('img') ?? []).map((image) => image.getAttribute('src') ?? ''),
       generatedAssetNodes: root?.querySelectorAll('[data-generated-ui-asset-name]').length ?? 0,
@@ -253,7 +254,7 @@ const evaluateModal = async (page, selector) => page.evaluate((target) => {
     return getComputedStyle(node).display;
   };
   const sectionCard = document.querySelector(
-    `${target} .paper-modal-section-card, ${target} .greenhouse-modal-section-card, ${target} .sleep-record-greenhouse-form__night-time, ${target} .sleep-record-greenhouse-form__quality`,
+    `${target} .paper-modal-section-card, ${target} .paper-section-card, ${target} .sleep-record-paper-form__night-time, ${target} .sleep-record-paper-form__quality`,
   );
   const sectionStyle = sectionCard ? getComputedStyle(sectionCard) : null;
   return {
@@ -388,9 +389,9 @@ for (const viewport of viewports) {
     await page.waitForTimeout(250);
 
     await page.getByRole('button', { name: /编辑睡眠/ }).click();
-    await page.waitForSelector('[data-testid="sleep-record-greenhouse-modal"]', { timeout: 20_000 });
+    await page.waitForSelector('[data-testid="sleep-record-paper-modal"]', { timeout: 20_000 });
     await page.waitForTimeout(500);
-    const sleepModal = await evaluateModal(page, '[data-testid="sleep-record-greenhouse-modal"]');
+    const sleepModal = await evaluateModal(page, '[data-testid="sleep-record-paper-modal"]');
     // 温室拆除后贴图/雾层/藤蔓装饰节点已整体移除；「无装饰」当前合同是节点缺席（null）。
     recordCheck(
       'sleep record modal: paper shell and section cards',

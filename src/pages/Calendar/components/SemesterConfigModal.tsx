@@ -87,7 +87,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
         width={560}
         fixedFooter
         closeLabel="关闭学期配置"
-        dataTestId="semester-config-greenhouse-modal"
+        dataTestId="semester-config-paper-modal"
         footer={[
           <Button key="cancel" onClick={onCancel} disabled={loading}>
             取消
@@ -97,8 +97,8 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
           </Button>,
         ]}
       >
-        <Form form={form} layout="vertical" className="greenhouse-modal-form-stack semester-config-greenhouse-form">
-          <section className="greenhouse-modal-section-card">
+        <Form form={form} layout="vertical" className="paper-form-stack semester-config-paper-form">
+          <section className="paper-section-card">
           <Form.Item name="name" label="学期名称" rules={[{ required: true }]}>
             <Input placeholder="例如：2025-2026 第一学期" />
           </Form.Item>

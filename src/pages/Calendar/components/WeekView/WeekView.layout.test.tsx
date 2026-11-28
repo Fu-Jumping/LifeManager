@@ -331,6 +331,7 @@ describe('WeekView paper layout', () => {
     expect(backdropFilters.every((value) => value === 'none')).toBe(true);
     expect(css).not.toMatch(/background(?:-image)?:[^;]*url\(/i);
     expect(css).not.toContain('calendar-figma-');
+    // 负向守卫：确认已删除的温室素材路径不再出现。
     expect(css).not.toContain('figma-greenhouse/calendar');
   });
 });

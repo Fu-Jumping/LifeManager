@@ -345,7 +345,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const coreSpirit = useCoreSpirit();
     const [avatarUrl, setAvatarUrl] = useState<string | undefined>(undefined);
     const contentScrollbar = useTransientScrollbar();
-    const pageScrollClassName = `${contentScrollbar.scrollbarClassName} user-options-greenhouse__page-scroll`;
+    const pageScrollClassName = `${contentScrollbar.scrollbarClassName} user-options-paper__page-scroll`;
     const pageScrollRef = useRef<HTMLDivElement | null>(null);
     const sectionRefs = useRef<Partial<Record<UserOptionsSectionKey, HTMLElement | null>>>({});
     const programmaticScrollTimeoutRef = useRef<number | null>(null);
@@ -1667,10 +1667,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             children: (
                 <>
                     <Title level={4} style={sectionTitleStyle}>基础设置</Title>
-                    <div className="user-options-greenhouse__card-stack">
-                        <section className="user-options-greenhouse__section-card">
+                    <div className="user-options-paper__card-stack">
+                        <section className="user-options-paper__section-card">
                                 <Title level={5} style={{ marginTop: 0 }}>昵称与签名</Title>
-                                <div className="user-options-greenhouse__profile-block">
+                                <div className="user-options-paper__profile-block">
                                     <Upload
                                         name="avatar"
                                         showUploadList={false}
@@ -1683,7 +1683,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                                 src={avatarUrl || DEFAULT_AVATAR}
                                                 style={{ backgroundColor: 'var(--color-primary)' }}
                                             />
-                                            <div className="user-options-greenhouse__avatar-badge">
+                                            <div className="user-options-paper__avatar-badge">
                                                 <SettingOutlined style={{ fontSize: 12, color: 'var(--color-text-secondary)' }} />
                                             </div>
                                         </div>
@@ -1699,7 +1699,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                 </div>
                         </section>
 
-                        <section className="user-options-greenhouse__section-card">
+                        <section className="user-options-paper__section-card">
                                 <Title level={5} style={{ marginTop: 0 }}>称呼</Title>
                                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
                                     <Form.Item name="companionTone" label="风格">
@@ -1737,7 +1737,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                 </Form.Item>
                         </section>
 
-                        <section className="user-options-greenhouse__section-card">
+                        <section className="user-options-paper__section-card">
                                 <Title level={5} style={{ marginTop: 0 }}>界面</Title>
                                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
                                     <Form.Item name="closeAction" label="关闭窗口时">
@@ -1785,10 +1785,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             children: (
                 <>
                     <Title level={4} style={sectionTitleStyle}>时间设置</Title>
-                    <div className="user-options-greenhouse__card-stack">
-                        <section className="user-options-greenhouse__section-card">
+                    <div className="user-options-paper__card-stack">
+                        <section className="user-options-paper__section-card">
                                 <Title level={5} style={{ marginTop: 0 }}>周历显示范围</Title>
-                                <div className="user-options-greenhouse__form-grid user-options-greenhouse__form-grid--two">
+                                <div className="user-options-paper__form-grid user-options-paper__form-grid--two">
                                     <Form.Item name="startHour" label="开始时间">
                                         <Select classNames={selectClassNames}>
                                             {Array.from({ length: 12 }, (_, i) => (
@@ -1806,9 +1806,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                 </div>
                         </section>
 
-                        <section className="user-options-greenhouse__section-card">
+                        <section className="user-options-paper__section-card">
                                 <Title level={5} style={{ marginTop: 0 }}>日期与时间格式</Title>
-                                <div className="user-options-greenhouse__form-grid">
+                                <div className="user-options-paper__form-grid">
                                     <Form.Item name="startOfWeek" label="周起始">
                                         <Select classNames={selectClassNames}>
                                             <Option value={1}>周一</Option>
@@ -1846,9 +1846,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                 </div>
                         </section>
 
-                        <section className="user-options-greenhouse__section-card">
+                        <section className="user-options-paper__section-card">
                                 <Title level={5} style={{ marginTop: 0 }}>提醒</Title>
-                                <div className="user-options-greenhouse__form-grid">
+                                <div className="user-options-paper__form-grid">
                                     <Form.Item name="notifyDailySummary" label="每日总结提醒" valuePropName="checked">
                                         <Switch checkedChildren="开启" unCheckedChildren="关闭" />
                                     </Form.Item>
@@ -2049,8 +2049,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             size="wide"
             width="min(960px, calc(100vw - 48px))"
             fixedFooter
-            bodyClassName="user-options-greenhouse settings-paper"
-            dataTestId="user-options-greenhouse-shell"
+            bodyClassName="user-options-paper settings-paper"
+            dataTestId="user-options-paper-shell"
             maskClosable={false}
             footer={[
                 <PaperButton key="close" onClick={handleRequestClose}>
@@ -2067,10 +2067,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 </PaperButton>,
             ]}
         >
-            <Form form={form} layout="vertical" className="user-options-greenhouse__form" component={false}>
-                <div className="user-options-tabs user-options-greenhouse__layout">
+            <Form form={form} layout="vertical" className="user-options-paper__form" component={false}>
+                <div className="user-options-tabs user-options-paper__layout">
                     <nav
-                        className="user-options-greenhouse__section-nav"
+                        className="user-options-paper__section-nav"
                         role="tablist"
                         aria-label="用户选项分区"
                     >
@@ -2082,7 +2082,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                 role="tab"
                                 aria-selected={activeTab === section.key}
                                 aria-controls={`user-options-section-${section.key}`}
-                                className={`user-options-greenhouse__section-nav-item${
+                                className={`user-options-paper__section-nav-item${
                                     activeTab === section.key ? ' is-active' : ''
                                 }`}
                                 onClick={() => scrollToOptionsSection(section.key)}
@@ -2098,7 +2098,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                         onScroll={handleUserOptionsScroll}
                         data-testid="user-options-continuous-scroll"
                     >
-                        <div className="user-options-greenhouse__sections">
+                        <div className="user-options-paper__sections">
                             {sections.map((section) => (
                                 <section
                                     key={section.key}
@@ -2109,7 +2109,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                     role="tabpanel"
                                     aria-labelledby={`user-options-tab-${section.key}`}
                                     data-user-options-section={section.key}
-                                    className="user-options-greenhouse__section"
+                                    className="user-options-paper__section"
                                 >
                                     {section.children}
                                 </section>

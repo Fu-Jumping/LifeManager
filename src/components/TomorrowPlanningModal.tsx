@@ -188,7 +188,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
         width={showTaskPool ? 900 : 500}
         fixedFooter
         closeLabel="关闭明日计划"
-        dataTestId="tomorrow-planning-greenhouse-modal"
+        dataTestId="tomorrow-planning-paper-modal"
         >
         <div style={{ height: '60vh', overflow: 'hidden' }}>
         <DragDropContext onDragEnd={handleDragEnd}>
@@ -352,7 +352,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
             size="standard"
             fixedFooter
             closeLabel="关闭添加新任务"
-            dataTestId="tomorrow-add-task-greenhouse-modal"
+            dataTestId="tomorrow-add-task-paper-modal"
             stackLevel={2}
             footer={[
                 <Button
@@ -369,9 +369,9 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                 </Button>,
             ]}
         >
-            <Form form={addTaskForm} layout="vertical" className="greenhouse-modal-form-stack tomorrow-add-task-greenhouse-form" initialValues={{ status: 'todo', color: getDefaultTaskColorForTheme(currentTheme) }}>
-                <section className="greenhouse-modal-section-card">
-                <div className="greenhouse-modal-form-row">
+            <Form form={addTaskForm} layout="vertical" className="paper-form-stack tomorrow-add-task-paper-form" initialValues={{ status: 'todo', color: getDefaultTaskColorForTheme(currentTheme) }}>
+                <section className="paper-section-card">
+                <div className="paper-form-row">
                     <Form.Item name="title" label="任务名称" rules={[{ required: true, message: '请输入任务名称' }]} style={{ flex: 1 }}>
                         <Input placeholder="请输入任务名称" />
                     </Form.Item>
@@ -389,7 +389,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
                     </Form.Item>
                 </div>
                 </section>
-                <section className="greenhouse-modal-section-card">
+                <section className="paper-section-card">
                 <Form.Item name="status" label="任务状态" rules={[{ required: true, message: '请选择任务状态' }]}>
                     <Select classNames={selectClassNames}>
                         {Object.entries(TASK_STATUSES).map(([key, { label, iconName }]) => (

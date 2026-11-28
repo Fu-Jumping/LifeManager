@@ -2,9 +2,9 @@
 
 适用范围：当你已经知道想改什么，只需要最快找到入口文件
 
-最后更新时间：2026-11-27
+最后更新时间：2026-11-28
 
-> **温室拆除标注（2026-11-27）**：温室系统已整体拆除，纸面是唯一视觉基线。主弹窗用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换用 `PaperSegmentedControl`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`，全屏页集合是 `FULL_BLEED_PAGE_KEYS`。`src/styles/greenhouse.css`、`src/components/greenhouse-modal/`、`src/assets/figma-greenhouse/`、`src/assets/daily-summary-garden/`、`src/assets/generated-ui-assets/` 与旧温室 QA 脚本均已删除；下文残留的「温室 / greenhouse」字样为历史收口点叙述或仍沿用的旧类名 / 测试 id，不代表温室视觉还在。
+> **温室拆除标注（2026-11-27）**：温室系统已整体拆除，纸面是唯一视觉基线。主弹窗用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换用 `PaperSegmentedControl`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`，全屏页集合是 `FULL_BLEED_PAGE_KEYS`。`src/styles/greenhouse.css`、`src/components/greenhouse-modal/`、`src/assets/figma-greenhouse/`、`src/assets/daily-summary-garden/`、`src/assets/generated-ui-assets/` 与旧温室 QA 脚本均已删除；下文残留的「温室 / greenhouse」字样为历史收口点叙述或已删除素材的历史说明；旧 `*-greenhouse-*` 类名/测试 id 已于 2026-11-28 收口为 paper 命名，不代表温室视觉还在。
 
 ## 1. 我想改导航或页面入口
 
@@ -111,19 +111,19 @@
 搜索：
 
 - `PaperModal`
-- `task-edit-greenhouse-form`
-- `task-info-greenhouse`
-- `progress-task-greenhouse`
-- `task-date-config-greenhouse`
-- `progress-task-inline-editor-greenhouse`
-- `progress-task-supplement-greenhouse`
-- `recycle-bin-greenhouse`
+- `task-edit-paper-form`
+- `task-info-paper`
+- `progress-task-paper`
+- `task-date-config-paper`
+- `progress-task-inline-editor-paper`
+- `progress-task-supplement-paper`
+- `recycle-bin-paper`
 - `paper-floating-panel`
 - `lmVisualRecycleEmpty`
 
 注意：
 
-- 任务新建 / 编辑、普通任务详情、进度任务详情和回收站四类大弹窗统一使用 `PaperModal`（原 `GreenhouseModal` 已于 2026-11-27 拆除，`*-greenhouse-*` 仅为沿用的表单类名 / 测试 id）。
+- 任务新建 / 编辑、普通任务详情、进度任务详情和回收站四类大弹窗统一使用 `PaperModal`（原 `GreenhouseModal` 已于 2026-11-27 拆除；旧 `*-greenhouse-*` 类名/测试 id 已于 2026-11-28 统一收口为 `*-paper-*` 命名）。
 
 ## 4.0.2 我想改全局弹窗 / 小浮层纸面皮肤
 
@@ -141,8 +141,8 @@
 
 搜索：
 
-- `paper-modal-form-stack` 或沿用旧名 `greenhouse-modal-form-stack`
-- `greenhouse-modal-section-card`
+- `paper-form-stack`（2026-11-28 收口；旧 greenhouse-modal-form-stack 已改名）
+- `paper-section-card`（2026-11-28 收口改名）
 - `paper-modal-compat`
 - `paper-modal-drawer`
 - `paperFloatingPanelClassNames`
@@ -267,7 +267,7 @@
 - `src/pages/focus-timer/useFocusTimerMedia.ts`
 - `src/pages/focus-timer/useFocusTargets.ts`
 - `src/pages/focus-timer/useFocusRecords.ts`
-- `src/pages/focus-timer/FocusTimerGardenScene.tsx`
+- `src/pages/focus-timer/FocusTimerPaperScene.tsx`
 - `src/pages/focus-timer/FocusFullscreenScene.tsx`
 - `src/pages/focus-timer/FocusMainCard.tsx`
 - `src/pages/focus-timer/FocusGoalCard.tsx`
@@ -292,7 +292,7 @@
 - `focus-session:snapshot`
 - `focusFloating`
 - `focus-floating-window`
-- `focus-greenhouse-scene`
+- `focus-paper-scene`
 - `focus-main-card`
 - `focus-control-buttons`
 - `focus-fullscreen-scene`
@@ -410,7 +410,7 @@
 - `src/pages/Notes/index.tsx`
 - `src/pages/JournalLibrary/index.tsx`
 - `src/pages/JournalLibrary/JournalLibraryWorkspace.tsx`
-- `src/pages/Notes/notes.css`（`.notes-greenhouse` 双栏工作台覆盖；名称为沿用旧名，实际已是纸面视觉）
+- `src/pages/Notes/notes.css`（`.notes-paper-scene` 双栏工作台覆盖；2026-11-28 收口改名）
 - `src/services/notes.ts`
 - `src/services/journalLibrary.ts`
 - `electron/notes.ts`

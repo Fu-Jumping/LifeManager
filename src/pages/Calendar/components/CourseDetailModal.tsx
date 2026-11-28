@@ -166,11 +166,11 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
       size="compact"
       width={400}
       closeLabel="关闭课程详情"
-      dataTestId="course-detail-greenhouse-modal"
+      dataTestId="course-detail-paper-modal"
     >
-      <div className="greenhouse-modal-form-stack course-detail-greenhouse">
+      <div className="paper-form-stack course-detail-paper">
       <section
-        className="greenhouse-modal-section-card"
+        className="paper-section-card"
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -194,7 +194,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
         />
       </section>
 
-      <section className="greenhouse-modal-section-card">
+      <section className="paper-section-card">
       <Space orientation="vertical" style={{ width: '100%' }} size={16}>
         <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
           <Space>

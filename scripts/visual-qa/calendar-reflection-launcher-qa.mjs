@@ -11,6 +11,7 @@ const baseUrl = baseUrlIndex >= 0 && args[baseUrlIndex + 1]
   ? args[baseUrlIndex + 1].replace(/\/$/, '')
   : 'http://127.0.0.1:5173';
 
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
 const outputDir = path.resolve('artifacts/visual-qa/figma-greenhouse');
 const viewports = [
   { width: 1920, height: 1080 },

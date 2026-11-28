@@ -38,6 +38,7 @@ describe('HabitTracker paper scene', () => {
   it('uses paper surfaces and keeps the desktop five-column habit layout', () => {
     expect(habitSceneCss).not.toContain('backdrop-filter');
     expect(habitSceneCss).not.toContain('--habit-glass');
+    // 负向守卫：确认已删除的温室装饰不再出现。
     expect(habitSceneCss).not.toContain('greenhouse');
     expect(habitSceneCss).not.toContain('linear-gradient');
     expect(habitSceneCss).toContain('background: var(--lm-paper-surface)');

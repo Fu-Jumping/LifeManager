@@ -35,6 +35,7 @@ const page = await browser.newPage({ deviceScaleFactor: 1 });
 const forbiddenRequests = [];
 page.on('request', (request) => {
   const url = request.url();
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
   if (/figma-greenhouse[\\/]task-manager|greenhouse-modal[\\/].*(?:png|webp|jpg)/i.test(url)) {
     forbiddenRequests.push(url);
   }

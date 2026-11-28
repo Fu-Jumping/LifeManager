@@ -284,6 +284,7 @@ try {
     }
   });
   page.on('request', (request) => {
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
     if (/figma-greenhouse[\\/]task-manager/i.test(request.url())) {
       report.forbiddenRequests.push(request.url());
     }
@@ -358,7 +359,7 @@ try {
 
   await page.setViewportSize({ width: 1220, height: 800 });
   await page.getByTestId('task-manager-top-band').getByRole('button', { name: '新建任务', exact: true }).click();
-  const createModal = page.getByTestId('task-edit-greenhouse-modal');
+  const createModal = page.getByTestId('task-edit-paper-modal');
   await createModal.waitFor({ state: 'visible', timeout: 30_000 });
   await createModal.getByPlaceholder('请输入任务名称').fill(marker);
   await createModal.getByRole('button', { name: 'task-edit-submit', exact: true }).click();

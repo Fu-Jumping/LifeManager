@@ -2,7 +2,7 @@
 
 适用范围：运行自动化测试、选择定向测试入口、完成前验证
 
-最后更新时间：2026-11-27
+最后更新时间：2026-11-28
 
 ## 0. 阶段 5 温室拆除后的验证入口（2026-11-27）
 
@@ -278,7 +278,7 @@ npx vite --host 127.0.0.1 --port 5180 --strictPort
 node scripts/visual-qa/health-paper-parity.mjs --base-url http://127.0.0.1:5180
 ```
 
-脚本输出到 `artifacts/visual-qa/health-paper/`。metadata 需要记录健康场景根、active section、纸面背景与白卡无玻璃、无温室图片请求、hero、主舞台、三栏盒子、业务滚动白名单和异常外层滚动。健康页 key `8` 是 scenic 页面，整页与局部均为纸面视觉；睡眠记录等弹窗使用 `PaperModal`（测试 id 沿用 `sleep-record-greenhouse-modal` 旧名）。
+脚本输出到 `artifacts/visual-qa/health-paper/`。metadata 需要记录健康场景根、active section、纸面背景与白卡无玻璃、无温室图片请求、hero、主舞台、三栏盒子、业务滚动白名单和异常外层滚动。健康页 key `8` 是 scenic 页面，整页与局部均为纸面视觉；睡眠记录等弹窗使用 `PaperModal`（测试 id 为 `sleep-record-paper-modal`）。
 
 ### 3.5 FocusTimer / 专注悬浮窗
 
@@ -304,7 +304,7 @@ node scripts/visual-qa/health-paper-parity.mjs --base-url http://127.0.0.1:5180
 - `src/pages/focus-timer/useFocusFloatingDisplaySettings.test.tsx`
 - `src/pages/focus-timer/useFocusSessionBridge.test.tsx`
 - `src/pages/focus-timer/useFocusTimerController.test.tsx`
-- `src/pages/focus-timer/FocusTimerGardenScene.test.tsx`
+- `src/pages/focus-timer/FocusTimerPaperScene.test.tsx`
 - `src/focus-floating/FocusFloatingWindowApp.test.tsx`
 - `src/pages/FocusTimer.pauseResume.test.tsx`
 - `src/pages/FocusTimer.notificationSync.test.tsx`
@@ -316,7 +316,7 @@ node scripts/visual-qa/health-paper-parity.mjs --base-url http://127.0.0.1:5180
 ```powershell
 npx vitest run src/shared/settings.test.ts src/pages/focus-timer/focusDisplaySettings.test.ts src/pages/focus-timer/useFocusDisplaySettings.test.tsx src/pages/focus-timer/useFocusFloatingDisplaySettings.test.tsx --reporter=verbose
 npx vitest run src/focus-floating/FocusFloatingWindowApp.test.tsx src/main.lazy.test.tsx --reporter=verbose
-npx vitest run src/pages/focus-timer/useFocusSessionBridge.test.tsx src/pages/focus-timer/useFocusTimerController.test.tsx src/pages/focus-timer/FocusTimerGardenScene.test.tsx --reporter=verbose
+npx vitest run src/pages/focus-timer/useFocusSessionBridge.test.tsx src/pages/focus-timer/useFocusTimerController.test.tsx src/pages/focus-timer/FocusTimerPaperScene.test.tsx --reporter=verbose
 npx vitest run src/pages/FocusTimer.pauseResume.test.tsx src/pages/FocusTimer.notificationSync.test.tsx src/pages/FocusTimer.crossMidnight.test.tsx --reporter=verbose
 npx vitest run --config vitest.electron.config.ts electron/db.handlers.test.ts electron/focusSessionRuntime.test.ts electron/focusSessionCommandAdapter.test.ts electron/focusFloatingWindow.test.ts electron/notifications.test.ts electron/main.test.ts --reporter=verbose
 ```

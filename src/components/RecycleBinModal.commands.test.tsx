@@ -95,9 +95,9 @@ describe('RecycleBinModal command wiring', () => {
   it('接入纸面兼容外壳，并用卡片展示任务标题、删除时间和查看详情入口', async () => {
     renderRecycleBinModal();
 
-    expect(await screen.findByTestId('recycle-bin-greenhouse-modal')).toBeInTheDocument();
-    expect(screen.getByTestId('recycle-bin-greenhouse-modal').closest('.ant-modal')).toHaveClass('paper-modal');
-    expect(document.querySelector('.recycle-bin-greenhouse__card')).toBeInTheDocument();
+    expect(await screen.findByTestId('recycle-bin-paper-modal')).toBeInTheDocument();
+    expect(screen.getByTestId('recycle-bin-paper-modal').closest('.ant-modal')).toHaveClass('paper-modal');
+    expect(document.querySelector('.recycle-bin-paper__card')).toBeInTheDocument();
     expect(screen.getByText('Deleted task')).toBeInTheDocument();
     expect(screen.getAllByText(/删除时间：2026-03-23/).length).toBeGreaterThan(0);
     expect(screen.getAllByRole('button', { name: '查看任务详情' }).length).toBeGreaterThan(0);
@@ -121,6 +121,7 @@ describe('RecycleBinModal command wiring', () => {
 
     fireEvent.click(await screen.findByTestId('recycle-bin-delete-deleted-task'));
     expect(await screen.findByText('确定彻底删除吗？')).toBeInTheDocument();
+    // 负向守卫：确认已删除的温室浮动面板类名不再出现。
     expect(document.querySelector('.greenhouse-modal-floating-panel')).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: '确认彻底删除' }));
 
@@ -145,7 +146,7 @@ describe('RecycleBinModal command wiring', () => {
 
     fireEvent.click(await screen.findByTestId('recycle-bin-preview-deleted-task'));
 
-    const detailModal = await screen.findByTestId('task-info-greenhouse-modal');
+    const detailModal = await screen.findByTestId('task-info-paper-modal');
     expect(detailModal).toBeInTheDocument();
     expect(detailModal.closest('.ant-modal')).toHaveClass('paper-modal');
     expect(screen.getByText('只读查看')).toBeInTheDocument();
@@ -163,7 +164,7 @@ describe('RecycleBinModal command wiring', () => {
 
     fireEvent.click(await screen.findByTestId('recycle-bin-preview-deleted-task'));
 
-    expect(await screen.findByTestId('task-info-greenhouse-modal')).toBeInTheDocument();
+    expect(await screen.findByTestId('task-info-paper-modal')).toBeInTheDocument();
     expect(document.querySelector('.paper-modal--stack-top')).toBeInTheDocument();
   });
 });

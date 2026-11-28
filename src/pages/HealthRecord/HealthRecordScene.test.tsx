@@ -86,6 +86,7 @@ describe('HealthRecordScene', () => {
     expect(healthRecordSceneCss).toContain('width: min(calc(100% - 32px), 1500px)');
     expect(healthRecordSceneCss).toContain('.health-record-paper-panel');
     expect(healthRecordSceneCss).toContain('--lm-paper-surface');
+    // 负向守卫：确认已删除的温室素材路径不再出现。
     expect(healthRecordSceneCss).not.toContain('figma-greenhouse');
     expect(healthRecordSceneCss).not.toContain('generated-health');
     expect(healthRecordSceneCss).not.toContain('backdrop-filter: blur');

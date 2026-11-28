@@ -46,6 +46,7 @@ try {
   mainPage.on('pageerror', (error) => report.pageErrors.push(error.message));
   mainPage.on('requestfailed', (request) => report.failedHttpResponses.push(`${request.url()}: ${request.failure()?.errorText ?? 'unknown'}`));
   mainPage.on('request', (request) => {
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
     if (/figma-greenhouse[\\/]project-companion/i.test(request.url()) && !request.url().includes('?import&url')) {
       report.forbiddenRequests.push(request.url());
     }

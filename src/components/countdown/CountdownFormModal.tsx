@@ -113,19 +113,19 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
       size="compact"
       fixedFooter
       footer={(
-        <div className="greenhouse-modal-compact-actions">
+        <div className="paper-compact-actions">
           <Button onClick={onClose}>取消</Button>
           <Button type="primary" onClick={() => void handleSave()}>保存</Button>
         </div>
       )}
       destroyOnHidden
     >
-      <Form form={form} layout="vertical" className="greenhouse-modal-form-stack">
+      <Form form={form} layout="vertical" className="paper-form-stack">
         <Form.Item name="title" label="标题" rules={[{ required: true, message: '请输入标题' }]}>
           <Input placeholder="例如：期末考试、纪念日" maxLength={20} />
         </Form.Item>
 
-        <Form.Item label="目标时间" required className="greenhouse-modal-section-card">
+        <Form.Item label="目标时间" required className="paper-section-card">
           <div style={{ display: 'flex', gap: 12, marginBottom: 12 }}>
             <Form.Item name="date" noStyle rules={[{ required: true, message: '请选择日期' }]}>
               <DatePicker classNames={datePickerClassNames} style={{ flex: 1 }} />

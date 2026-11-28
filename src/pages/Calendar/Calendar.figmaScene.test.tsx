@@ -41,6 +41,7 @@ describe('CalendarPage paper workbench', () => {
     const toolbar = screen.getByTestId('calendar-paper-toolbar');
 
     expect(scene).toHaveClass('calendar-paper-scene');
+    // 负向守卫：确认已删除的温室共享背景属性不再出现。
     expect(scene).not.toHaveAttribute('data-shared-greenhouse-background');
     expect(page).toHaveClass('paper-page', 'paper-page--workbench', 'calendar-paper-page');
     expect(toolbar).toHaveAttribute('role', 'toolbar');
@@ -78,6 +79,7 @@ describe('CalendarPage paper workbench', () => {
 
     expect(scene.querySelector('img')).toBeNull();
     expect(scene.querySelector('[class*="calendar-figma-"]')).toBeNull();
+    // 负向守卫：确认已删除的温室素材路径不再出现。
     expect(scene.querySelector('[src*="figma-greenhouse/calendar"]')).toBeNull();
     expect(toolbar.querySelector('svg')).not.toBeNull();
   });

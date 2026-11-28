@@ -98,7 +98,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
           data-testid={`daily-summary-dropzone-${droppableId}`}
           ref={provided.innerRef}
           {...provided.droppableProps}
-          className="user-options-greenhouse__daily-column"
+          className="user-options-paper__daily-column"
           style={dailySummaryColumnStyle}
           data-dragging-over={snapshot.isDraggingOver ? 'true' : 'false'}
         >
@@ -116,7 +116,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
                     {...dragProvided.dragHandleProps}
                     data-testid={`daily-summary-section-card-${item.key}`}
                     aria-label={`每日总结板块 ${item.label}`}
-                    className="user-options-greenhouse__daily-card"
+                    className="user-options-paper__daily-card"
                     style={{
                       ...dailySummaryCardStyle,
                       ...(dragSnapshot.isDragging ? { transform: 'translateY(-2px)' } : {}),
@@ -141,7 +141,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
               </Draggable>
             ))}
             {items.length === 0 ? (
-              <div className="user-options-greenhouse__empty-state" style={dailySummaryEmptyStateStyle}>
+              <div className="user-options-paper__empty-state" style={dailySummaryEmptyStateStyle}>
                 <Text type="secondary">
                   {droppableId === 'visible' ? '暂无显示中的板块' : '暂无隐藏中的板块'}
                 </Text>
@@ -162,7 +162,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
   ) => (
     <div
       data-testid={`daily-summary-dropzone-${droppableId}`}
-      className="user-options-greenhouse__daily-column"
+      className="user-options-paper__daily-column"
       style={dailySummaryColumnStyle}
       data-dragging-over="false"
     >
@@ -176,7 +176,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
             key={item.key}
             data-testid={`daily-summary-section-card-${item.key}`}
             aria-label={`每日总结板块 ${item.label}`}
-            className="user-options-greenhouse__daily-card"
+            className="user-options-paper__daily-card"
             style={dailySummaryCardStyle}
           >
             <span
@@ -195,7 +195,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
           </div>
         ))}
         {items.length === 0 ? (
-          <div className="user-options-greenhouse__empty-state" style={dailySummaryEmptyStateStyle}>
+          <div className="user-options-paper__empty-state" style={dailySummaryEmptyStateStyle}>
             <Text type="secondary">
               {droppableId === 'visible' ? '暂无显示中的板块' : '暂无隐藏中的板块'}
             </Text>
@@ -209,10 +209,10 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
     <>
       <Title level={4} style={sectionTitleStyle}>显示设置</Title>
 
-      <div className="user-options-greenhouse__card-stack">
-        <section className="user-options-greenhouse__section-card">
+      <div className="user-options-paper__card-stack">
+        <section className="user-options-paper__section-card">
           <Title level={5} style={{ marginTop: 0 }}>界面显示</Title>
-          <div className="user-options-greenhouse__form-grid user-options-greenhouse__form-grid--two">
+          <div className="user-options-paper__form-grid user-options-paper__form-grid--two">
             <Form.Item name="theme" label="强调色">
               <Select classNames={{ popup: { root: `${paperFloatingPanelClassNames.select} settings-paper-floating` } }}>
                 <Option value="emerald">翠叶</Option>
@@ -228,7 +228,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
           </div>
         </section>
 
-        <section className="user-options-greenhouse__section-card">
+        <section className="user-options-paper__section-card">
           <Title level={5} style={{ marginTop: 0 }}>每日总结</Title>
           <Form.Item shouldUpdate noStyle>
             {({ getFieldsValue }) => {

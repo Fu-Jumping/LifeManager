@@ -118,7 +118,7 @@ const createFixture = async (viewport, options = {}) => {
   await page.clock.install({ time: new Date('2026-06-20T09:00:00+08:00') });
   await page.goto(`${baseUrl}/?lmVisualPage=paper`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
   await page.getByTestId('sidebar-nav-3').click();
-  await page.getByTestId('focus-greenhouse-scene').waitFor({ state: 'visible', timeout: 30_000 });
+  await page.getByTestId('focus-paper-scene').waitFor({ state: 'visible', timeout: 30_000 });
   await page.waitForTimeout(260);
   return { context, page, diagnostics };
 };
@@ -153,8 +153,8 @@ const inspectFocus = (page) => page.evaluate(() => {
       visibility: computed.visibility,
     };
   };
-  const scene = document.querySelector('[data-testid="focus-greenhouse-scene"]');
-  const content = document.querySelector('.focus-greenhouse-scene__content');
+  const scene = document.querySelector('[data-testid="focus-paper-scene"]');
+  const content = document.querySelector('.focus-paper-scene__content');
   const mainCard = document.querySelector('[data-testid="focus-main-card"]');
   const time = document.querySelector('.focus-main-card__time');
   const root = document.documentElement;
@@ -180,13 +180,14 @@ const inspectFocus = (page) => page.evaluate(() => {
     },
     viewportOverflow: viewport ? getComputedStyle(viewport).overflowY : '',
     panel: style(document.querySelector('[data-testid="focus-settings-popover"]')),
-    modal: style(document.querySelector('[data-testid="supplementary-focus-greenhouse-modal"]'))
-      || style(document.querySelector('[data-testid="focus-record-detail-greenhouse-modal"]')),
+    modal: style(document.querySelector('[data-testid="supplementary-focus-paper-modal"]'))
+      || style(document.querySelector('[data-testid="focus-record-detail-paper-modal"]')),
     fullscreen: style(document.querySelector('[data-testid="focus-fullscreen-scene"]')),
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
     sharedGreenhouseCount: document.querySelectorAll('[data-testid="lm-shared-greenhouse-background"]').length,
-    backdropFilterCount: Array.from(document.querySelectorAll('[data-testid="focus-greenhouse-scene"] *'))
+    backdropFilterCount: Array.from(document.querySelectorAll('[data-testid="focus-paper-scene"] *'))
       .filter((element) => getComputedStyle(element).backdropFilter !== 'none').length,
-    imgCount: document.querySelectorAll('[data-testid="focus-greenhouse-scene"] img').length,
+    imgCount: document.querySelectorAll('[data-testid="focus-paper-scene"] img').length,
     chineseFontCheck: {
       noto: document.fonts.check('15px "PingFang SC"', '专注时刻'),
       yahei: document.fonts.check('15px "Microsoft YaHei"', '专注时刻'),
@@ -271,24 +272,24 @@ try {
     await fixture.page.keyboard.press('Escape');
 
     await fixture.page.getByRole('button', { name: '补录今日专注记录' }).click();
-    await fixture.page.getByTestId('supplementary-focus-greenhouse-modal').waitFor({ state: 'visible' });
+    await fixture.page.getByTestId('supplementary-focus-paper-modal').waitFor({ state: 'visible' });
     const manual = await capture(fixture, `focus-manual-modal-${size}.png`, `补录弹窗 ${size}`, `补录弹窗 ${size}`);
     recordCheck(`补录弹窗 ${size}: 纸面弹窗`, manual.modal && manual.modal.backgroundColor === 'rgb(255, 255, 255)'
       && manual.modal.backdropFilter === 'none'
       && (manual.modal.borderRadius === '16px' || manual.modal.borderRadius === '12px'), manual.modal);
     const saveButtonCount = await fixture.page.locator(
-      '[data-testid="supplementary-focus-greenhouse-modal"] .paper-modal__footer button',
+      '[data-testid="supplementary-focus-paper-modal"] .paper-modal__footer button',
     ).count();
     recordCheck(`补录弹窗 ${size}: 固定底部按钮保留`, saveButtonCount > 0, saveButtonCount);
     await fixture.page.keyboard.press('Escape');
-    await fixture.page.getByTestId('supplementary-focus-greenhouse-modal').waitFor({ state: 'hidden' });
+    await fixture.page.getByTestId('supplementary-focus-paper-modal').waitFor({ state: 'hidden' });
 
     await fixture.page.getByTestId('focus-recent-record').first().click();
-    await fixture.page.getByTestId('focus-record-detail-greenhouse-modal').waitFor({ state: 'visible' });
+    await fixture.page.getByTestId('focus-record-detail-paper-modal').waitFor({ state: 'visible' });
     const detail = await capture(fixture, `focus-record-detail-modal-${size}.png`, `记录详情弹窗 ${size}`, `记录详情 ${size}`);
     recordCheck(`记录详情弹窗 ${size}: 纸面弹窗`, detail.modal && detail.modal.backdropFilter === 'none', detail.modal);
     await fixture.page.keyboard.press('Escape');
-    await fixture.page.getByTestId('focus-record-detail-greenhouse-modal').waitFor({ state: 'hidden' });
+    await fixture.page.getByTestId('focus-record-detail-paper-modal').waitFor({ state: 'hidden' });
 
     await fixture.page.getByTitle('进入全屏').click();
     await fixture.page.getByTestId('focus-fullscreen-scene').waitFor({ state: 'visible' });

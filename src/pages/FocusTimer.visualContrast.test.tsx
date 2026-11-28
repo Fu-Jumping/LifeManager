@@ -145,7 +145,7 @@ describe('FocusTimer visual contrast and display copy', () => {
       </AntdApp>,
     );
 
-    expect(await screen.findByTestId('focus-greenhouse-scene')).toBeInTheDocument();
+    expect(await screen.findByTestId('focus-paper-scene')).toBeInTheDocument();
 
     const title = screen.getByText('专注时刻');
     expect(title).toBeInTheDocument();
@@ -253,7 +253,7 @@ describe('FocusTimer visual contrast and display copy', () => {
     fireEvent.click(await screen.findByTitle('进入全屏'));
 
     expect(await screen.findByTestId('focus-fullscreen-scene')).toBeInTheDocument();
-    expect(screen.queryByTestId('focus-greenhouse-scene')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('focus-paper-scene')).not.toBeInTheDocument();
     expect(screen.queryByTestId('focus-goal-card')).not.toBeInTheDocument();
     expect(screen.queryByText('成长预览')).not.toBeInTheDocument();
     expect(screen.queryByText(dayjs().format('YYYY-MM-DD'))).not.toBeInTheDocument();
@@ -326,7 +326,7 @@ describe('FocusTimer visual contrast and display copy', () => {
     });
 
     expect(setWindowFullscreen).toHaveBeenLastCalledWith(false);
-    expect(screen.getByTestId('focus-greenhouse-scene')).toBeInTheDocument();
+    expect(screen.getByTestId('focus-paper-scene')).toBeInTheDocument();
   });
 
   it('defines enter and exit animations for the fullscreen scene transition', async () => {
@@ -346,8 +346,8 @@ describe('FocusTimer visual contrast and display copy', () => {
   it('defines paper legibility, single-shell popovers, and unclipped background thumbnails', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
-    const focusGardenCss = readFileSync(
-      'src/pages/focus-timer/FocusTimerGardenScene.css',
+    const focusPaperCss = readFileSync(
+      'src/pages/focus-timer/FocusTimerPaperScene.css',
       'utf8',
     );
     const focusControlsCss = readFileSync(
@@ -359,20 +359,21 @@ describe('FocusTimer visual contrast and display copy', () => {
       'utf8',
     );
 
-    expect(focusGardenCss).toContain('@keyframes focus-paper-enter');
-    expect(focusGardenCss).toContain('@keyframes focusSettingsPanelIn');
-    expect(focusGardenCss).toContain('@keyframes focusSettingsPanelOut');
-    expect(focusGardenCss).toContain(".focus-timer-panel[data-state='closing']");
-    expect(focusGardenCss).toContain('.focus-main-card__mode-area');
-    expect(focusGardenCss).toContain('font-variant-numeric: tabular-nums');
-    expect(focusGardenCss).toContain('overflow: visible');
-    expect(focusGardenCss).not.toContain('text-shadow');
-    expect(focusGardenCss).not.toContain('backdrop-filter');
-    expect(focusGardenCss).not.toContain('var(--greenhouse-');
-    const titleBlock = focusGardenCss.match(
+    expect(focusPaperCss).toContain('@keyframes focus-paper-enter');
+    expect(focusPaperCss).toContain('@keyframes focusSettingsPanelIn');
+    expect(focusPaperCss).toContain('@keyframes focusSettingsPanelOut');
+    expect(focusPaperCss).toContain(".focus-timer-panel[data-state='closing']");
+    expect(focusPaperCss).toContain('.focus-main-card__mode-area');
+    expect(focusPaperCss).toContain('font-variant-numeric: tabular-nums');
+    expect(focusPaperCss).toContain('overflow: visible');
+    expect(focusPaperCss).not.toContain('text-shadow');
+    expect(focusPaperCss).not.toContain('backdrop-filter');
+    // 负向守卫：确认已删除的温室 CSS 变量不再出现。
+    expect(focusPaperCss).not.toContain('var(--greenhouse-');
+    const titleBlock = focusPaperCss.match(
       /\.focus-main-card__timer-copy h2\s*\{[^}]*\}/,
     )?.[0] ?? '';
-    const subtitleBlock = focusGardenCss.match(
+    const subtitleBlock = focusPaperCss.match(
       /\.focus-main-card__timer-copy p\s*\{[^}]*\}/,
     )?.[0] ?? '';
     expect(titleBlock).toContain('color: var(--focus-paper-text)');

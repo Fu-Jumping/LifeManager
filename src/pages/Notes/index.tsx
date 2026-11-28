@@ -734,7 +734,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
   return (
     <div
-      className="notes-root notes-greenhouse notes-figma-scene notes-paper-scene"
+      className="notes-root notes-figma-scene notes-paper-scene"
       data-testid="notes-figma-scene"
       data-paper-scene="notes"
       style={{ height: '100%', overflow: 'hidden' }}
@@ -995,7 +995,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         width={520}
         fixedFooter
         closeLabel="关闭重命名"
-        dataTestId="notes-rename-greenhouse-modal"
+        dataTestId="notes-rename-paper-modal"
         footer={[
           <Button key="cancel" onClick={() => setIsRenameModalOpen(false)}>
             取消
@@ -1006,8 +1006,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         ]}
         destroyOnHidden
       >
-        <Form form={form} layout="vertical" className="greenhouse-modal-form-stack notes-rename-greenhouse-form">
-          <section className="greenhouse-modal-section-card">
+        <Form form={form} layout="vertical" className="paper-form-stack notes-rename-paper-form">
+          <section className="paper-section-card">
           <Form.Item
             name="name"
             label="名称"
@@ -1028,7 +1028,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         width={520}
         fixedFooter
         closeLabel={createType === 'file' ? '关闭新建笔记' : '关闭新建文件夹'}
-        dataTestId="notes-create-greenhouse-modal"
+        dataTestId="notes-create-paper-modal"
         footer={[
           <Button key="cancel" onClick={() => setIsCreateModalOpen(false)}>
             取消
@@ -1039,8 +1039,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         ]}
         destroyOnHidden
       >
-        <Form form={createForm} layout="vertical" className="greenhouse-modal-form-stack notes-create-greenhouse-form">
-          <section className="greenhouse-modal-section-card">
+        <Form form={createForm} layout="vertical" className="paper-form-stack notes-create-paper-form">
+          <section className="paper-section-card">
           <Form.Item
             name="name"
             label="名称"

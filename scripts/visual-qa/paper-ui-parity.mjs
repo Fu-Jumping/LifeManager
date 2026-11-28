@@ -115,6 +115,7 @@ const inspectPage = (page) => page.evaluate((layoutSelectors) => {
   const bodyStyle = getComputedStyle(document.body);
   const token = (name) => rootStyle.getPropertyValue(name).trim();
   const decorations = [...document.querySelectorAll(
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
     '.greenhouse-modal__texture, .greenhouse-modal__mist-layer, .greenhouse-modal__specular-layer, '
     + '.greenhouse-modal__condensation-layer, .greenhouse-modal__vine, .greenhouse-modal__ripple',
   )].filter(visible).map((element) => element.className);
@@ -331,7 +332,7 @@ try {
       filename: 'task-manager-new-task-modal-1220x800.png', title: '任务管理纸面新建任务弹窗',
       prepare: async (page) => {
         await page.getByRole('button', { name: '新建任务' }).click();
-        await waitForStableBox(page, '[data-testid="task-edit-greenhouse-modal"]');
+        await waitForStableBox(page, '[data-testid="task-edit-paper-modal"]');
       }, surfaceSelector: '.paper-modal__shell', radius: '16px', surfaceKey: 'modal',
     },
     {
@@ -347,7 +348,7 @@ try {
       filename: 'calendar-course-detail-1220x800.png', title: '日历纸面课程详情弹窗',
       prepare: async (page) => {
         await page.locator('.week-view-course-block').filter({ hasText: '形式化方法' }).first().click();
-        await waitForStableBox(page, '[data-testid="course-detail-greenhouse-modal"]');
+        await waitForStableBox(page, '[data-testid="course-detail-paper-modal"]');
       }, surfaceSelector: '.paper-modal__shell', radius: '16px', surfaceKey: 'modal',
     },
     {

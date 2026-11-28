@@ -177,6 +177,7 @@ describe('TaskManagerScene paper workbench contract', () => {
     expect(scene).toHaveClass('paper-page', 'paper-page--workbench', 'task-manager-paper-page');
     expect(container.querySelectorAll('main')).toHaveLength(1);
     expect(scene).not.toHaveAttribute('data-background-asset');
+    // 负向守卫：确认已删除的温室素材路径不再出现。
     expect(container.querySelector('img[src*="figma-greenhouse/task-manager"]')).not.toBeInTheDocument();
     expect(container.querySelector('.task-manager-figma-scene__shade')).not.toBeInTheDocument();
     expect(container.querySelector('.task-manager-figma-scene__decor')).not.toBeInTheDocument();
@@ -204,6 +205,7 @@ describe('TaskManagerScene paper workbench contract', () => {
     expect(sceneCss).toContain('animation: task-manager-paper-enter var(--lm-paper-motion-base)');
     expect(rootBlock + stageBlock + workspaceBlock + panelBlock).not.toContain('backdrop-filter');
     expect(rootBlock + stageBlock + workspaceBlock + panelBlock).not.toContain('condensation');
+    // 负向守卫：确认已删除的温室玻璃外壳类名不再出现。
     expect(rootBlock + stageBlock + workspaceBlock + panelBlock).not.toContain('greenhouse-glass');
   });
 
@@ -247,6 +249,7 @@ describe('TaskManagerScene paper workbench contract', () => {
   });
 
   it('keeps the legacy task card on paper surfaces without greenhouse floating panels', () => {
+    // 负向守卫：确认已删除的温室浮动面板引用不再出现。
     expect(taskCardSource).not.toContain('greenhouseModalFloatingPanelClassNames');
     expect(taskCardSource).not.toContain('GREENHOUSE_STATUS_LABELS');
     expect(taskCardSource).toContain("classNames={{ root: 'task-manager-paper-popconfirm' }}");

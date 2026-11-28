@@ -326,24 +326,23 @@ describe('App full-bleed page layout', () => {
     expect(titlebar).toHaveClass('lm-shell-titlebar');
   });
 
-  it('derives ambient shell chrome colors from the shell sample tokens', () => {
-    expect(shellCss).toContain('240px average samples from daily-summary-garden/garden-ground.png');
-    expect(shellCss).toContain('--lm-shell-sample-title-left: #e9e9e1;');
-    expect(shellCss).toContain('--lm-shell-sample-title-mid: #e3e4d9;');
-    expect(shellCss).toContain('--lm-shell-sample-side-top: #eeede8;');
-    expect(shellCss).toContain('--lm-shell-sample-side-upper: #cbcbb6;');
-    expect(shellCss).toContain('--lm-shell-sample-side-mid: #c5c1a6;');
-    expect(shellCss).toContain('--lm-shell-sample-side-low: #a8ad8e;');
-    expect(shellCss).toContain('--lm-shell-sample-side-bottom: #a9b86a;');
-    expect(shellCss).toContain('--lm-shell-sample-content-top-left: #e9e9e1;');
-    expect(shellCss).toContain('--lm-shell-grass-upper: color-mix(in srgb, var(--lm-shell-sample-side-bottom) 46%, var(--lm-shell-sample-title-left));');
-    expect(shellCss).toContain('color-mix(in srgb, var(--lm-shell-sample-side-bottom) 78%, transparent)');
-    expect(shellCss).toContain('var(--lm-shell-grass-top) 0%');
+  it('derives ambient shell chrome colors from the shell tone tokens', () => {
+    expect(shellCss).toContain('--lm-shell-tone-title-left: #e9e9e1;');
+    expect(shellCss).toContain('--lm-shell-tone-title-mid: #e3e4d9;');
+    expect(shellCss).toContain('--lm-shell-tone-side-top: #eeede8;');
+    expect(shellCss).toContain('--lm-shell-tone-side-upper: #cbcbb6;');
+    expect(shellCss).toContain('--lm-shell-tone-side-mid: #c5c1a6;');
+    expect(shellCss).toContain('--lm-shell-tone-side-low: #a8ad8e;');
+    expect(shellCss).toContain('--lm-shell-tone-side-bottom: #a9b86a;');
+    expect(shellCss).toContain('--lm-shell-tone-content-top-left: #e9e9e1;');
+    expect(shellCss).toContain('--lm-shell-canvas-upper: color-mix(in srgb, var(--lm-shell-tone-side-bottom) 46%, var(--lm-shell-tone-title-left));');
+    expect(shellCss).toContain('color-mix(in srgb, var(--lm-shell-tone-side-bottom) 78%, transparent)');
+    expect(shellCss).toContain('var(--lm-shell-canvas-top) 0%');
     expect(shellCss).toContain('circle at var(--lm-sidebar-width, 260px) var(--lm-shell-titlebar-height)');
-    expect(shellCss).toContain('color-mix(in srgb, var(--lm-shell-grass-top) 76%, var(--lm-shell-sample-title-left))');
+    expect(shellCss).toContain('color-mix(in srgb, var(--lm-shell-canvas-top) 76%, var(--lm-shell-tone-title-left))');
     expect(shellCss).toContain(') var(--lm-sidebar-width, 260px) 0 / calc(100% - var(--lm-sidebar-width, 260px)) var(--lm-shell-titlebar-height) no-repeat');
     expect(shellCss).toContain(') 0 0 / var(--lm-sidebar-width, 260px) 100% no-repeat');
-    expect(shellCss).toContain('background: color-mix(in srgb, var(--lm-shell-grass-upper) 82%, var(--lm-shell-sample-title-left))');
+    expect(shellCss).toContain('background: color-mix(in srgb, var(--lm-shell-canvas-upper) 82%, var(--lm-shell-tone-title-left))');
 
     const shellBlock = getCssBlock(
       shellCss,
@@ -374,6 +373,7 @@ describe('App full-bleed page layout', () => {
     expect(headerBlock).toContain('background: transparent !important');
     expect(headerBlock).toContain('box-shadow: none');
 
+    // 负向守卫：确认已删除的温室共享背景 CSS 不再出现。
     expect(appCss).not.toContain('shared-greenhouse');
     expect(shellCss).not.toContain('shared-greenhouse');
   });
@@ -418,7 +418,7 @@ describe('App full-bleed page layout', () => {
     expect(collapseButtonBlock).toContain('position: relative');
     expect(collapseButtonBlock).toContain('height: 52px');
     expect(collapseButtonBlock).toContain('background: transparent');
-    expect(collapseButtonBlock).toContain('border-top: 1px solid color-mix(in srgb, var(--lm-shell-sample-side-bottom) 18%, transparent)');
+    expect(collapseButtonBlock).toContain('border-top: 1px solid color-mix(in srgb, var(--lm-shell-tone-side-bottom) 18%, transparent)');
 
     const chevronBlock = getCssBlock(
       shellCss,
@@ -572,6 +572,7 @@ describe('App full-bleed page layout', () => {
     await screen.findByTestId('daily-summary-page');
     await expectScenicShell();
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--scenic');
+    // 负向守卫：确认已删除的温室共享背景元素不再出现。
     expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
     expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '1');
 
@@ -727,6 +728,7 @@ describe('App full-bleed page layout', () => {
     expect(defaultEnterKeyframes).not.toContain('translate3d(18px, 14px, 0)');
     expect(defaultEnterKeyframes).not.toContain('scale(');
 
+    // 负向守卫：确认已删除的温室共享背景 CSS 不再出现。
     expect(appCss).not.toContain('lm-shared-greenhouse-background');
     expect(appCss).not.toContain('lm-page-viewport--shared-greenhouse');
     expect(appCss).not.toContain('lm-page-transition-layer--shared-greenhouse');

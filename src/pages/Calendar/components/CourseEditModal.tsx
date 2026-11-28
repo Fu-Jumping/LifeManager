@@ -220,7 +220,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
         width={700}
         fixedFooter
         closeLabel="关闭课程编辑"
-        dataTestId="course-edit-greenhouse-modal"
+        dataTestId="course-edit-paper-modal"
         footer={[
           course ? (
             <Popconfirm
@@ -232,7 +232,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
               okButtonProps={{ danger: true }}
               classNames={{ root: CALENDAR_PAPER_FLOATING_PANEL_CLASS }}
             >
-              <Button danger icon={<DeleteOutlined />} className="task-edit-greenhouse-form__delete">
+              <Button danger icon={<DeleteOutlined />} className="task-edit-paper-form__delete">
                 删除
               </Button>
             </Popconfirm>
@@ -245,9 +245,9 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
           </Button>,
         ]}
       >
-        <Form form={form} layout="vertical" className="greenhouse-modal-form-stack course-edit-greenhouse-form">
-          <section className="greenhouse-modal-section-card">
-          <div className="greenhouse-modal-form-row">
+        <Form form={form} layout="vertical" className="paper-form-stack course-edit-paper-form">
+          <section className="paper-section-card">
+          <div className="paper-form-row">
             <Form.Item
               name="name"
               label="课程名称"
@@ -278,13 +278,13 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
           </div>
           </section>
 
-          <section className="greenhouse-modal-section-card">
+          <section className="paper-section-card">
             <Form.Item name="defaultLocation" label="默认地点" style={{ marginBottom: 0 }}>
               <Input placeholder="例如：A101" />
             </Form.Item>
           </section>
 
-          <section className="greenhouse-modal-section-card">
+          <section className="paper-section-card">
           <Form.List name="schedule">
             {(fields, { add, remove }) => (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>

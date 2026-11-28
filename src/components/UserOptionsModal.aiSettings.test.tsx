@@ -553,7 +553,7 @@ describe('UserOptionsModal AI settings', () => {
     const dialog = screen.getByRole('dialog', { name: '用户选项' });
     const modal = dialog.closest('.ant-modal') ?? document.querySelector('.ant-modal');
     const body = modal?.querySelector('.ant-modal-body') ?? document.querySelector('.ant-modal-body');
-    const shell = screen.getByTestId('user-options-greenhouse-shell');
+    const shell = screen.getByTestId('user-options-paper-shell');
 
     expect(modal).not.toBeNull();
     expect(body).not.toBeNull();
@@ -1498,11 +1498,11 @@ describe('UserOptionsModal AI settings', () => {
       </AntdApp>,
     );
 
-    const shell = await screen.findByTestId('user-options-greenhouse-shell');
-    const sectionNav = shell.querySelector('.user-options-greenhouse__section-nav');
-    const scrollArea = shell.querySelector('.user-options-greenhouse__page-scroll');
+    const shell = await screen.findByTestId('user-options-paper-shell');
+    const sectionNav = shell.querySelector('.user-options-paper__section-nav');
+    const scrollArea = shell.querySelector('.user-options-paper__page-scroll');
     const profileSection = shell.querySelector('[data-user-options-section="profile"]');
-    const cards = Array.from(profileSection?.querySelectorAll('.user-options-greenhouse__section-card') ?? []);
+    const cards = Array.from(profileSection?.querySelectorAll('.user-options-paper__section-card') ?? []);
 
     expect(shell.querySelector('.user-options-tabs')).toBeInTheDocument();
     expect(sectionNav).toBeInTheDocument();
@@ -1527,7 +1527,7 @@ describe('UserOptionsModal AI settings', () => {
       </AntdApp>,
     );
 
-    const shell = await screen.findByTestId('user-options-greenhouse-shell');
+    const shell = await screen.findByTestId('user-options-paper-shell');
     const aiTab = within(shell).getByRole('tab', { name: /AI 助手/ });
     const scrollArea = screen.getByTestId('user-options-continuous-scroll');
 
@@ -1541,11 +1541,11 @@ describe('UserOptionsModal AI settings', () => {
   it('groups AI connection fields and validation controls into two greenhouse cards', async () => {
     await renderAiSettingsModal();
 
-    const shell = screen.getByTestId('user-options-greenhouse-shell');
+    const shell = screen.getByTestId('user-options-paper-shell');
     const aiSection = shell.querySelector('[data-user-options-section="ai"]');
-    const cards = Array.from(aiSection?.querySelectorAll('.user-options-greenhouse__section-card') ?? []);
-    const connectionCard = screen.getByText('接入信息').closest('.user-options-greenhouse__section-card');
-    const validationCard = screen.getByText('连接与权限').closest('.user-options-greenhouse__section-card');
+    const cards = Array.from(aiSection?.querySelectorAll('.user-options-paper__section-card') ?? []);
+    const connectionCard = screen.getByText('接入信息').closest('.user-options-paper__section-card');
+    const validationCard = screen.getByText('连接与权限').closest('.user-options-paper__section-card');
 
     expect(cards).toHaveLength(2);
     expect(connectionCard).toContainElement(screen.getByLabelText('AI Base URL'));

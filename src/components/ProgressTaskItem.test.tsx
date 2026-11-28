@@ -50,12 +50,12 @@ describe('ProgressTaskItem', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'project-supplement-trigger' }));
     await waitFor(() => {
-      expect(screen.getByRole('tab', { name: '修改累计' })).toBeInTheDocument();
+      expect(screen.getByRole('radio', { name: '修改累计' })).toBeInTheDocument();
     });
-    expect(document.querySelector('.paper-floating-panel')).toBeInTheDocument();
-    expect(document.querySelector('.progress-task-inline-editor-greenhouse')).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: '修改累计' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: '添加增量' })).toBeInTheDocument();
+    expect(document.querySelector('.paper-floating')).toBeInTheDocument();
+    expect(document.querySelector('.progress-task-inline-editor-paper')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: '修改累计' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: '添加增量' })).toBeInTheDocument();
   });
 
   it('任务管理纸面模式使用 PaperPopover 补录小面板', async () => {
@@ -87,7 +87,7 @@ describe('ProgressTaskItem', () => {
     expect(screen.getByRole('radio', { name: '添加增量' })).toBeInTheDocument();
   });
 
-  it('计数型项目编辑小面板使用温室样式', async () => {
+  it('计数型项目编辑小面板使用纸面样式', async () => {
     const task: any = {
       id: 'pc-inline',
       title: 'Count Inline Project',
@@ -107,9 +107,9 @@ describe('ProgressTaskItem', () => {
     fireEvent.click(screen.getByLabelText('edit'));
 
     await waitFor(() => {
-      expect(document.querySelector('.paper-floating-panel')).toBeInTheDocument();
+      expect(document.querySelector('.paper-floating')).toBeInTheDocument();
     });
-    expect(document.querySelector('.progress-task-inline-editor-greenhouse')).toBeInTheDocument();
+    expect(document.querySelector('.progress-task-inline-editor-paper')).toBeInTheDocument();
   });
 
   it('未完成项目卡片仍显示进度百分比', () => {

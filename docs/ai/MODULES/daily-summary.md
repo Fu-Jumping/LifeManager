@@ -2,7 +2,7 @@
 
 适用范围：修改每日总结、日记联动、明日计划、今日视图逻辑、日期切换与导出联动
 
-最后更新时间：2026-11-27
+最后更新时间：2026-11-28
 
 > **温室拆除标注（2026-11-27）**：温室系统已整体拆除。`DailySummary` 的旧 garden 舞台分支（`layout='garden'`）与 `DailySummaryGardenScene`、`src/assets/daily-summary-garden/` 素材均已删除；App 挂载 `<DailySummary />` 不再传 layout，页面只保留纸面首页路径，首页 UI 由 `src/pages/home/*`（`HomeDailySummaryPage` 等）承载。下文第 3 节「数字花园舞台结构」为已拆除的历史结构，仅作历史记录；Hero 温室窗景、天气装饰、花盆等描述不再对应任何现存代码。
 
@@ -29,7 +29,6 @@
 
 - 数据容器：仍在 `src/pages/DailySummary.tsx`
 - 场景皮肤层：`src/pages/daily-summary/DailySummaryGardenScene.tsx`
-- 布局补位规则：`src/pages/daily-summary/gardenLayout.ts`
 - 视觉基线：固定拟真浅色材质，不再维护局部深色 tone 映射
 
 关键约束：
@@ -224,7 +223,6 @@ DailySummary 页面固定使用拟真浅色材质，不参与全局强调色背�
 - `src/pages/DailySummary.tsx`
 - `src/pages/daily-summary/DailySummaryGardenScene.tsx`
 - `src/pages/daily-summary/DailySummaryGardenScene.css`
-- `src/pages/daily-summary/gardenLayout.ts`
 
 ### 4.4 改 AI 上下文入口与来源状态恢复
 
@@ -253,11 +251,9 @@ DailySummary 页面固定使用拟真浅色材质，不参与全局强调色背�
 
 - `src/pages/DailySummary.PastButton.test.tsx`
 - `src/pages/DailySummary.JournalLibrary.test.tsx`
-- `src/pages/DailySummary.GardenLayout.test.tsx`
 - `src/pages/DailySummary.TomorrowPlanSync.test.tsx`
 - `src/pages/DailySummary.SupplementaryButton.test.tsx`
 - `src/pages/DailySummary.DayStartDefaultView.test.tsx`
-- `src/pages/daily-summary/gardenLayout.test.ts`
 
 ## 6. 搜索关键词
 

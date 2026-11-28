@@ -149,7 +149,7 @@ describe('App notification navigation', () => {
 
     // 纸面专注页不再走共享温室过渡，改为立即切换；懒加载完成后确认真实专注场景挂载。
     await waitFor(() => {
-      expect(screen.getByTestId('focus-greenhouse-scene')).toBeVisible();
+      expect(screen.getByTestId('focus-paper-scene')).toBeVisible();
     }, { timeout: 8000 });
   });
 });

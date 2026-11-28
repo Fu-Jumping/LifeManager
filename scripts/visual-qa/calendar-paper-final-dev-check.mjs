@@ -53,6 +53,7 @@ try {
   page.on('pageerror', (error) => report.pageErrors.push(error.message));
   page.on('requestfailed', (request) => report.failedRequests.push({ url: request.url(), error: request.failure()?.errorText }));
   page.on('request', (request) => {
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
     if (/figma-greenhouse[\\/]calendar|calendar-figma-(scene|toolbar)/i.test(request.url())) {
       report.forbiddenRequests.push(request.url());
     }

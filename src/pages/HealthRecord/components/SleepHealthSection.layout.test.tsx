@@ -199,6 +199,7 @@ describe('SleepHealthSection layout', () => {
   });
 
   it('renders paper history rows with linear icons instead of greenhouse images', async () => {
+    // 负向守卫：历史行不再渲染已删除的温室图片素材，只保留线性图标（img 数量为 0）。
     getDBMock.mockResolvedValue({
       sleepRecords: threeRecords(),
     });

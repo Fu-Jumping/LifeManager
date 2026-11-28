@@ -37,6 +37,7 @@ try {
     if (response.status() >= 400) report.failedHttpResponses.push(`${response.status()} ${response.url()}`);
   });
   page.on('request', (request) => {
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
     if (/figma-greenhouse[\\/]focus/i.test(request.url())
       && !/[?&](import|url)(?:=|&|$)/i.test(request.url())) {
       report.forbiddenRequests.push(request.url());
@@ -44,7 +45,7 @@ try {
   });
 
   await page.getByTestId('sidebar-nav-3').click();
-  await page.getByTestId('focus-greenhouse-scene').waitFor({ state: 'visible', timeout: 60_000 });
+  await page.getByTestId('focus-paper-scene').waitFor({ state: 'visible', timeout: 60_000 });
   await page.waitForTimeout(400);
 
   const evidence = await page.evaluate(() => {
@@ -64,12 +65,12 @@ try {
     };
     const time = document.querySelector('.focus-main-card__time');
     return {
-      scene: style('[data-testid="focus-greenhouse-scene"]'),
+      scene: style('[data-testid="focus-paper-scene"]'),
       mainCard: style('[data-testid="focus-main-card"]'),
       time: style('.focus-main-card__time'),
       timeOverflow: time ? { clientWidth: time.clientWidth, scrollWidth: time.scrollWidth } : null,
       sharedGreenhouseCount: document.querySelectorAll('[data-testid="lm-shared-greenhouse-background"]').length,
-      greenhouseImgCount: document.querySelectorAll('[data-testid="focus-greenhouse-scene"] img').length,
+      greenhouseImgCount: document.querySelectorAll('[data-testid="focus-paper-scene"] img').length,
       transitionLayerClass: document.querySelector('[data-testid="lm-page-transition-layer"]')?.className ?? '',
       viewportClass: document.querySelector('[data-testid="lm-page-viewport"]')?.className ?? '',
     };

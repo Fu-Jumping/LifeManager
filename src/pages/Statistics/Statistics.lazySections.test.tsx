@@ -110,7 +110,7 @@ describe('Statistics Figma scene sections', () => {
     vi.useRealTimers();
   });
 
-  it('shows a passive shared greenhouse workspace shell while the initial database load is pending', async () => {
+  it('shows a passive paper workspace shell while the initial database load is pending', async () => {
     (window as typeof window & { electronAPI?: unknown }).electronAPI = {
       dbRead: vi.fn(() => new Promise(() => undefined)),
       dbUpdate: vi.fn(),

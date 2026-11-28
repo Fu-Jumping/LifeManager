@@ -9,7 +9,7 @@ import type {
 } from './types';
 import { FocusRecentRecords } from './FocusRecentRecords';
 import { FocusTargetRow } from './FocusTargetRow';
-import './FocusTimerGardenScene.css';
+import './FocusTimerPaperScene.css';
 
 export interface FocusGoalCardProps {
   tasks: FocusTaskView[];

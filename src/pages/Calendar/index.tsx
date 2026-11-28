@@ -656,9 +656,9 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             width={600}
             fixedFooter
             closeLabel="关闭课程列表"
-            dataTestId="course-list-greenhouse-modal"
+            dataTestId="course-list-paper-modal"
         >
-            <div className="greenhouse-modal-form-stack">
+            <div className="paper-form-stack">
             <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'flex-end' }}>
                  <Button 
                     type="primary" 
@@ -675,7 +675,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
                     添加新课程
                 </Button>
             </div>
-            <section className="greenhouse-modal-section-card">
+            <section className="paper-section-card">
             <List
                 dataSource={data.courses}
                 renderItem={item => (

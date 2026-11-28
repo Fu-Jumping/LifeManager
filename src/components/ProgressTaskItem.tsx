@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Button, InputNumber, Popover, Progress, Segmented, Space, Tag, Typography, message } from 'antd';
+import { Button, InputNumber, Progress, Segmented, Space, Tag, Typography, message } from 'antd';
 import { ClockCircleOutlined, EditOutlined, MinusOutlined, PlayCircleFilled, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import type { ProgressRecord, Task } from '../types';
@@ -11,8 +11,6 @@ import {
   getProjectStatus,
 } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
-import PaperSegmentedControl from './PaperSegmentedControl';
-import { paperFloatingPanelClassNames } from './paper';
 import { PaperPopover } from './paper/Paper';
 import './ProgressTaskItem.css';
 
@@ -33,7 +31,7 @@ interface ProgressTaskItemProps {
   onStartFocus: (task: Task) => void;
   progressSource?: NonNullable<ProgressRecord['source']>;
   compact?: boolean;
-  appearance?: 'greenhouse' | 'paper';
+  appearance?: 'paper';
 }
 
 const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
@@ -42,15 +40,11 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
   onStartFocus,
   progressSource = 'daily',
   compact = false,
-  appearance = 'greenhouse',
 }) => {
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [editValue, setEditValue] = useState<number>(0);
   const [editMode, setEditMode] = useState<'absolute' | 'delta'>('absolute');
-  const InlinePopover = appearance === 'paper' ? PaperPopover : Popover;
-  const editorClassName = appearance === 'paper'
-    ? 'progress-task-inline-editor-paper'
-    : 'progress-task-inline-editor-greenhouse';
+  const editorClassName = 'progress-task-inline-editor-paper';
 
   const config = task.progressConfig;
   const today = dayjs().format('YYYY-MM-DD');
@@ -161,30 +155,18 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
             <Button size="small" icon={<PlayCircleFilled style={{ color: 'var(--color-primary)' }} />} onClick={() => onStartFocus(task)} disabled={isCompleted}>
               {TEXT.start}
             </Button>
-            <InlinePopover
-              classNames={appearance === 'paper' ? undefined : { root: paperFloatingPanelClassNames.tooltip }}
+            <PaperPopover
               content={
                 <div className={`${editorClassName} ${editorClassName}--time`}>
-                  {appearance === 'paper' ? (
-                    <div className="progress-task-inline-editor-paper__modes" data-testid="progress-task-inline-edit-mode-switch">
-                      <Segmented
-                        block
-                        options={modeOptions}
-                        value={editMode}
-                        onChange={setEditMode}
-                        aria-label="补录方式"
-                      />
-                    </div>
-                  ) : (
-                    <PaperSegmentedControl
+                  <div className="progress-task-inline-editor-paper__modes" data-testid="progress-task-inline-edit-mode-switch">
+                    <Segmented
+                      block
                       options={modeOptions}
                       value={editMode}
                       onChange={setEditMode}
-                      ariaLabel="补录方式"
-                      className="progress-task-inline-editor-greenhouse__modes"
-                      testId="progress-task-inline-edit-mode-switch"
+                      aria-label="补录方式"
                     />
-                  )}
+                  </div>
                   <div className={`${editorClassName}__row`}>
                     <InputNumber value={editValue} onChange={(value) => setEditValue(value || 0)} style={{ width: '100%' }} />
                   </div>
@@ -211,13 +193,12 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
               <Button size="small" icon={<ClockCircleOutlined />} aria-label="project-supplement-trigger" onClick={openEditor}>
                 {TEXT.supplement}
               </Button>
-            </InlinePopover>
+            </PaperPopover>
           </Space>
         ) : (
           <Space.Compact className="progress-task-item__count-actions" size="small">
             <Button aria-label={`减少${task.title}进度`} icon={<MinusOutlined />} onClick={() => void handleUpdateProgress({ mode: 'delta', value: -1 })} disabled={currentBase <= 0} />
-            <InlinePopover
-              classNames={appearance === 'paper' ? undefined : { root: paperFloatingPanelClassNames.tooltip }}
+            <PaperPopover
               content={
                 <div className={`${editorClassName} ${editorClassName}--count`}>
                   <div className={`${editorClassName}__row`}>
@@ -244,7 +225,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
               }}
             >
               <Button aria-label={`修改${task.title}进度`} icon={<EditOutlined />} />
-            </InlinePopover>
+            </PaperPopover>
             <Button aria-label={`增加${task.title}进度`} icon={<PlusOutlined />} onClick={() => void handleUpdateProgress({ mode: 'delta', value: 1 })} />
           </Space.Compact>
         )}

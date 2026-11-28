@@ -140,6 +140,7 @@ const inspectPage = (page) => page.evaluate((whitelist) => {
     theme: document.documentElement.getAttribute('data-theme'),
     page: { ...style(root), box: box(root), scrollHeight: root?.scrollHeight ?? 0, clientHeight: root?.clientHeight ?? 0 },
     viewportClass: viewport?.className ?? '',
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
     sharedGreenhouseBackground: Boolean(document.querySelector('[data-testid="lm-shared-greenhouse-background"]')),
     header: style(header),
     docScrollWidth: document.documentElement.scrollWidth,

@@ -153,7 +153,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
         width={800}
         fixedFooter
         closeLabel="关闭手动补录"
-        dataTestId="supplementary-focus-greenhouse-modal"
+        dataTestId="supplementary-focus-paper-modal"
         footer={[
           <Button key="cancel" onClick={onCancel} disabled={confirmLoading}>
             取消
@@ -166,12 +166,12 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
         <Form
           form={manualForm}
           layout="vertical"
-          className="greenhouse-modal-form-stack supplementary-focus-greenhouse-form"
+          className="paper-form-stack supplementary-focus-paper-form"
           initialValues={{ date: dayjs(), duration: 30, tag: '自主学习' }}
           onValuesChange={onValuesChange}
         >
-          <section className="greenhouse-modal-section-card">
-          <div className="greenhouse-modal-form-row">
+          <section className="paper-section-card">
+          <div className="paper-form-row">
             <Form.Item name="date" label="日期" rules={[{ required: true }]}>
               <DatePicker
                 disabledDate={(current) => current && current > dayjs().endOf('day')}
@@ -215,8 +215,8 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
           </div>
           </section>
 
-          <section className="greenhouse-modal-section-card">
-          <div className="greenhouse-modal-form-grid">
+          <section className="paper-section-card">
+          <div className="paper-form-grid">
             <Form.Item
               name="duration"
               label="时长(分钟)"
@@ -259,13 +259,13 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
           </div>
           </section>
 
-          <section className="greenhouse-modal-section-card">
+          <section className="paper-section-card">
             <Form.Item name="isConcurrent" valuePropName="checked" style={{ marginBottom: 0 }}>
               <Checkbox>允许时间重叠</Checkbox>
             </Form.Item>
           </section>
 
-          <section className="greenhouse-modal-section-card">
+          <section className="paper-section-card">
             <Form.Item label="记录内容/笔记 (Markdown)" style={{ marginBottom: 0 }}>
               <MarkdownEditor value={manualContent} onChange={(val) => setManualContent(val || '')} height={300} />
             </Form.Item>

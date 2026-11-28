@@ -169,7 +169,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
         width={800}
         fixedFooter
         closeLabel="关闭专注记录详情"
-        dataTestId="focus-record-detail-greenhouse-modal"
+        dataTestId="focus-record-detail-paper-modal"
         footer={[
           <Popconfirm
             key="delete"
@@ -180,7 +180,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
             okButtonProps={{ danger: true }}
             classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
           >
-            <Button danger icon={<DeleteOutlined />} className="task-edit-greenhouse-form__delete">
+            <Button danger icon={<DeleteOutlined />} className="task-edit-paper-form__delete">
               删除
             </Button>
           </Popconfirm>,
@@ -192,9 +192,9 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
           </Button>,
         ]}
       >
-        <Form form={form} layout="vertical" className="greenhouse-modal-form-stack focus-record-detail-greenhouse-form" onValuesChange={onValuesChange}>
-          <section className="greenhouse-modal-section-card">
-          <div className="greenhouse-modal-form-row">
+        <Form form={form} layout="vertical" className="paper-form-stack focus-record-detail-paper-form" onValuesChange={onValuesChange}>
+          <section className="paper-section-card">
+          <div className="paper-form-row">
             <Form.Item name="date" label="日期" rules={[{ required: true }]}>
               <DatePicker
                 disabledDate={(current) => current && current > dayjs().endOf('day')}
@@ -238,8 +238,8 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
           </div>
           </section>
 
-          <section className="greenhouse-modal-section-card">
-          <div className="greenhouse-modal-form-grid">
+          <section className="paper-section-card">
+          <div className="paper-form-grid">
             <Form.Item
               name="duration"
               label="时长(分钟)"
@@ -278,7 +278,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
           </div>
           </section>
 
-          <section className="greenhouse-modal-section-card">
+          <section className="paper-section-card">
             <Form.Item name="tag" label="标签" rules={[{ required: true }]}>
               <Input />
             </Form.Item>
@@ -288,7 +288,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
             </Form.Item>
           </section>
 
-          <section className="greenhouse-modal-section-card">
+          <section className="paper-section-card">
             <Form.Item label="内容/笔记" style={{ marginBottom: 0 }}>
               <MarkdownEditor value={content} onChange={(val) => setContent(val || '')} height={300} />
             </Form.Item>

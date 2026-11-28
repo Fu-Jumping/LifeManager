@@ -224,7 +224,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
         width={880}
         fixedFooter
         closeLabel="关闭任务编辑"
-        dataTestId="task-edit-greenhouse-modal"
+        dataTestId="task-edit-paper-modal"
         footer={[
           task && (
             <Popconfirm
@@ -236,7 +236,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               cancelText="取消"
               okButtonProps={{ danger: true }}
             >
-              <Button danger icon={<DeleteOutlined />} className="task-edit-greenhouse-form__delete">
+              <Button danger icon={<DeleteOutlined />} className="task-edit-paper-form__delete">
                 删除
               </Button>
             </Popconfirm>
@@ -249,9 +249,9 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
           </Button>,
         ].filter(Boolean)}
       >
-        <Form form={form} layout="vertical" className="task-edit-greenhouse-form">
-          <div className="task-edit-greenhouse-form__grid">
-            <section className="task-edit-greenhouse-form__section task-edit-greenhouse-form__main" aria-label="任务内容">
+        <Form form={form} layout="vertical" className="task-edit-paper-form">
+          <div className="task-edit-paper-form__grid">
+            <section className="task-edit-paper-form__section task-edit-paper-form__main" aria-label="任务内容">
               <Form.Item
                 name="title"
                 label="任务名称"
@@ -260,7 +260,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                 <Input placeholder="请输入任务名称" />
               </Form.Item>
 
-              <Form.Item label="任务描述" className="task-edit-greenhouse-form__description">
+              <Form.Item label="任务描述" className="task-edit-paper-form__description">
                 <MarkdownEditor
                   value={description}
                   onChange={(value) => setDescription(value || '')}
@@ -270,8 +270,8 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               </Form.Item>
             </section>
 
-            <section className="task-edit-greenhouse-form__section task-edit-greenhouse-form__side" aria-label="任务属性">
-              <div className="task-edit-greenhouse-form__compact-row">
+            <section className="task-edit-paper-form__section task-edit-paper-form__side" aria-label="任务属性">
+              <div className="task-edit-paper-form__compact-row">
                 <Form.Item name="status" label="任务状态">
                   <Select>
                     {Object.entries(TASK_STATUSES).map(([key, { label, iconName }]) => (
@@ -296,7 +296,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                 </Form.Item>
               </div>
 
-              <div className="task-edit-greenhouse-form__compact-row">
+              <div className="task-edit-paper-form__compact-row">
                 <Form.Item name="scene" label="场景">
                   <Select allowClear>
                     {Object.entries(TASK_SCENES).map(([key, { label, iconName, color }]) => (
@@ -312,8 +312,8 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                   <Select popupMatchSelectWidth={false}>
                     {PRESET_COLORS.map(({ color, name }) => (
                       <Option key={color} value={color}>
-                        <div className="task-edit-greenhouse-form__color-option">
-                          <div className="task-edit-greenhouse-form__color-swatch" style={{ background: color }} />
+                        <div className="task-edit-paper-form__color-option">
+                          <div className="task-edit-paper-form__color-swatch" style={{ background: color }} />
                           <span>{name}</span>
                         </div>
                       </Option>
@@ -322,11 +322,11 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                 </Form.Item>
               </div>
 
-              <Form.Item name="dateConfig" label="日期设置" className="task-edit-greenhouse-form__date">
+              <Form.Item name="dateConfig" label="日期设置" className="task-edit-paper-form__date">
                 <TaskDatePicker />
               </Form.Item>
 
-              <Form.Item label="时间安排" className="task-edit-greenhouse-form__time">
+              <Form.Item label="时间安排" className="task-edit-paper-form__time">
                 <Segmented
                   options={[
                     { value: 'all_day', label: '全天任务' },
@@ -335,7 +335,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                   value={timeMode}
                   onChange={(value) => setTimeMode(value as 'all_day' | 'time')}
                   aria-label="时间安排"
-                  className="task-edit-greenhouse-form__time-mode"
+                  className="task-edit-paper-form__time-mode"
                   data-testid="task-edit-time-mode-switch"
                 />
 

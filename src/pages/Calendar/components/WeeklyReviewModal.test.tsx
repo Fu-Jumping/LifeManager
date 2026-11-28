@@ -109,6 +109,7 @@ describe('WeeklyReviewModal packaged editor regression', () => {
     expect(css).toContain('.calendar-paper-review-layout');
     expect(css).toMatch(/\.calendar-paper-review-layout\s*\{[^}]*min-height:\s*0;/s);
     expect(css).toMatch(/\.calendar-paper-review-layout\s*\{[^}]*overflow:\s*hidden;/s);
+    // 负向守卫：确认已删除的温室装饰选择器不再出现。
     expect(dialog.querySelector('.greenhouse-modal__texture')).toBeNull();
     window.removeEventListener('error', onWindowError);
   });

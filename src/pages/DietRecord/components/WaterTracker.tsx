@@ -434,8 +434,8 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
           </Button>,
         ]}
       >
-        <div className="greenhouse-modal-form-stack">
-          <section className="greenhouse-modal-section-card">
+        <div className="paper-form-stack">
+          <section className="paper-section-card">
           <Row gutter={16} align="middle">
             <Col span={16}>
               <Slider
@@ -468,7 +468,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
             </Col>
           </Row>
           </section>
-          <section className="greenhouse-modal-section-card">
+          <section className="paper-section-card">
           <div style={{ color: token.colorTextSecondary, fontSize: 13 }}>
             <p>建议成年人的每日饮水量在 2000ml 到 2500ml 之间。</p>
           </div>

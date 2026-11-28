@@ -226,6 +226,7 @@ const inspectCalendar = (page) => page.evaluate(() => {
     weekdayCount: document.querySelectorAll('[data-testid="calendar-paper-weekday-header"]').length,
     todayCount: document.querySelectorAll('[data-testid="calendar-paper-date-badge"][aria-current="date"]').length,
     allDayTaskCount: document.querySelectorAll('.week-view-all-day-task').length,
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
     sharedBackgroundCount: document.querySelectorAll('[data-testid="lm-shared-greenhouse-background"]').length,
     scenicViewport: document.querySelector('[data-testid="lm-page-viewport"]')?.classList.contains('lm-page-viewport--scenic') ?? false,
     transition: {
@@ -591,10 +592,10 @@ const runInteractionChecks = async (fixture) => {
   await page.goto(`${baseUrl}/?lmVisualPage=calendar&lmVisualCalendarInteraction=1`, { waitUntil: 'domcontentloaded' });
   await page.getByTestId('calendar-paper-scene').waitFor({ state: 'visible' });
   await page.locator('.week-view-course-block').filter({ hasText: '形式化方法' }).first().click();
-  await page.getByTestId('course-detail-greenhouse-modal').waitFor({ state: 'visible' });
-  recordCheck('真实课程点击打开详情', await page.getByTestId('course-detail-greenhouse-modal').isVisible(), true);
+  await page.getByTestId('course-detail-paper-modal').waitFor({ state: 'visible' });
+  recordCheck('真实课程点击打开详情', await page.getByTestId('course-detail-paper-modal').isVisible(), true);
   await capture(fixture, 'calendar-interaction-evidence-1220x800.png', '日历真实交互证据', {
-    modalSelector: '[data-testid="course-detail-greenhouse-modal"]', skipBaseAssertions: true,
+    modalSelector: '[data-testid="course-detail-paper-modal"]', skipBaseAssertions: true,
   });
 };
 
@@ -643,33 +644,33 @@ try {
 
   const modalCases = [
     {
-      stem: 'calendar-course-detail', title: '课程详情', selector: '[data-testid="course-detail-greenhouse-modal"]',
+      stem: 'calendar-course-detail', title: '课程详情', selector: '[data-testid="course-detail-paper-modal"]',
       prepare: async (page) => {
         await page.locator('.week-view-course-block').filter({ hasText: '形式化方法' }).first().click();
-        await waitForStableBox(page, '[data-testid="course-detail-greenhouse-modal"]');
+        await waitForStableBox(page, '[data-testid="course-detail-paper-modal"]');
       },
     },
     {
-      stem: 'calendar-course-list', title: '课程管理', selector: '[data-testid="course-list-greenhouse-modal"]', requireFixedFooter: true,
+      stem: 'calendar-course-list', title: '课程管理', selector: '[data-testid="course-list-paper-modal"]', requireFixedFooter: true,
       prepare: async (page) => {
         await page.getByRole('button', { name: '课程管理' }).click();
-        await waitForStableBox(page, '[data-testid="course-list-greenhouse-modal"]');
+        await waitForStableBox(page, '[data-testid="course-list-paper-modal"]');
       },
     },
     {
-      stem: 'calendar-course-edit', title: '课程编辑', selector: '[data-testid="course-edit-greenhouse-modal"]', requireFixedFooter: true,
+      stem: 'calendar-course-edit', title: '课程编辑', selector: '[data-testid="course-edit-paper-modal"]', requireFixedFooter: true,
       prepare: async (page) => {
         await page.getByRole('button', { name: '课程管理' }).click();
-        await waitForStableBox(page, '[data-testid="course-list-greenhouse-modal"]');
-        await page.getByTestId('course-list-greenhouse-modal').getByRole('button', { name: '编辑' }).first().click();
-        await waitForStableBox(page, '[data-testid="course-edit-greenhouse-modal"]');
+        await waitForStableBox(page, '[data-testid="course-list-paper-modal"]');
+        await page.getByTestId('course-list-paper-modal').getByRole('button', { name: '编辑' }).first().click();
+        await waitForStableBox(page, '[data-testid="course-edit-paper-modal"]');
       },
     },
     {
-      stem: 'calendar-semester-config', title: '学期配置', selector: '[data-testid="semester-config-greenhouse-modal"]', requireFixedFooter: true,
+      stem: 'calendar-semester-config', title: '学期配置', selector: '[data-testid="semester-config-paper-modal"]', requireFixedFooter: true,
       prepare: async (page) => {
         await page.getByRole('button', { name: '学期设置' }).click();
-        await waitForStableBox(page, '[data-testid="semester-config-greenhouse-modal"]');
+        await waitForStableBox(page, '[data-testid="semester-config-paper-modal"]');
       },
     },
     {
@@ -707,25 +708,25 @@ try {
       },
     },
     {
-      stem: 'calendar-task-edit', title: '任务编辑', selector: '[data-testid="task-edit-greenhouse-modal"]', requireFixedFooter: true,
+      stem: 'calendar-task-edit', title: '任务编辑', selector: '[data-testid="task-edit-paper-modal"]', requireFixedFooter: true,
       prepare: async (page) => {
         await page.getByRole('button', { name: '新建任务' }).click();
-        await waitForStableBox(page, '[data-testid="task-edit-greenhouse-modal"]');
+        await waitForStableBox(page, '[data-testid="task-edit-paper-modal"]');
       },
     },
     {
-      stem: 'calendar-task-detail', title: '任务详情', selector: '[data-testid="task-info-greenhouse-modal"]',
+      stem: 'calendar-task-detail', title: '任务详情', selector: '[data-testid="task-info-paper-modal"]',
       prepare: async (page) => {
         await page.locator('.week-view-task-block').filter({ hasText: '英语阅读' }).getByText('英语阅读', { exact: true }).click();
-        await waitForStableBox(page, '[data-testid="task-info-greenhouse-modal"]');
+        await waitForStableBox(page, '[data-testid="task-info-paper-modal"]');
       },
     },
     {
-      stem: 'calendar-progress-detail', title: '进度详情', selector: '[data-testid="progress-task-greenhouse-modal"]', progressTask: true,
+      stem: 'calendar-progress-detail', title: '进度详情', selector: '[data-testid="progress-task-paper-modal"]', progressTask: true,
       prepare: async (page) => {
         // 窄视口下全天任务被吸顶的日期表头覆盖，使用直接派发点击避免命中测试误判。
         await page.locator('.week-view-all-day-task').filter({ hasText: '论文阅读进度' }).dispatchEvent('click');
-        await waitForStableBox(page, '[data-testid="progress-task-greenhouse-modal"]');
+        await waitForStableBox(page, '[data-testid="progress-task-paper-modal"]');
       },
     },
   ];

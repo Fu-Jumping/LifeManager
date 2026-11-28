@@ -73,6 +73,7 @@ describe('App project companion navigation', () => {
 
     expect(await screen.findByTestId('project-companion-page', {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByTestId('lm-page-viewport')).toHaveClass('lm-page-viewport--scenic');
+    // 负向守卫：确认已删除的温室共享背景类名与元素不再出现。
     expect(screen.getByTestId('lm-page-viewport')).not.toHaveClass('lm-page-viewport--shared-greenhouse');
     expect(screen.queryByTestId('lm-shared-greenhouse-background')).not.toBeInTheDocument();
   });

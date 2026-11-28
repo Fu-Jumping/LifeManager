@@ -1,5 +1,5 @@
 /* 专注时钟纸面工作台：暖白铺满、白卡、12px 圆角、无玻璃/水汽/植物 */
-.focus-greenhouse-scene {
+.focus-paper-scene {
   --focus-paper-gutter: 16px;
   --focus-paper-max-width: 1500px;
   --focus-paper-surface: var(--lm-paper-surface, #FFFFFF);
@@ -59,7 +59,7 @@
   overflow: hidden;
 }
 
-.focus-greenhouse-scene__content {
+.focus-paper-scene__content {
   position: absolute;
   inset: 0;
   display: grid;
@@ -73,8 +73,8 @@
   align-items: stretch;
 }
 
-.focus-greenhouse-scene__content .focus-goal-card,
-.focus-greenhouse-scene__content .focus-main-card {
+.focus-paper-scene__content .focus-goal-card,
+.focus-paper-scene__content .focus-main-card {
   min-width: 0;
   min-height: 0;
   height: 100%;
@@ -1216,7 +1216,7 @@
 }
 
 @media (max-width: 1300px) {
-  .focus-greenhouse-scene__content {
+  .focus-paper-scene__content {
     grid-template-columns: clamp(300px, 28vw, 360px) minmax(0, 1fr);
     gap: 12px;
   }
@@ -1262,7 +1262,7 @@
 }
 
 @media (max-width: 1180px) {
-  .focus-greenhouse-scene__content {
+  .focus-paper-scene__content {
     grid-template-columns: minmax(280px, 30vw) minmax(0, 1fr);
     padding: 12px 0;
   }
@@ -1375,7 +1375,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .focus-greenhouse-scene,
+  .focus-paper-scene,
   .focus-main-card,
   .focus-main-card__tool-button,
   .focus-main-card__mode-pill,

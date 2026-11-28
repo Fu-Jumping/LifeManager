@@ -141,7 +141,7 @@ describe('番茄钟循环阶段在普通主卡与全屏沉浸窗的展示', () =
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
     const gardenCss = readFileSync(
-      'src/pages/focus-timer/FocusTimerGardenScene.css',
+      'src/pages/focus-timer/FocusTimerPaperScene.css',
       'utf8',
     ) as string;
     const floatingCss = readFileSync(

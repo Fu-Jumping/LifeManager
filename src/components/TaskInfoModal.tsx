@@ -354,13 +354,13 @@ const TaskInfoModal: React.FC<Props> = ({
       closeLabel="关闭详情"
       readonly={readonly}
       stackLevel={stackLevel}
-      dataTestId="task-info-greenhouse-modal"
+      dataTestId="task-info-paper-modal"
       destroyOnHidden
     >
       {currentTask && (
-        <div className="task-info-greenhouse">
-          <div className="task-info-greenhouse__summary">
-            <div className="task-info-greenhouse__summary-row">
+        <div className="task-info-paper">
+          <div className="task-info-paper__summary">
+            <div className="task-info-paper__summary-row">
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <div
@@ -409,7 +409,7 @@ const TaskInfoModal: React.FC<Props> = ({
             </div>
           </div>
 
-          <div className="task-info-greenhouse__content">
+          <div className="task-info-paper__content">
             <Descriptions
               column={2}
               size="small"
@@ -435,7 +435,7 @@ const TaskInfoModal: React.FC<Props> = ({
             </Descriptions>
 
             {isProgressTask && progressConfig && (
-              <div className="task-info-greenhouse__progress">
+              <div className="task-info-paper__progress">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
                   <Text strong>{TEXT.currentProgress}</Text>
                   <Text type="secondary">
@@ -484,7 +484,7 @@ const TaskInfoModal: React.FC<Props> = ({
               stackLevel={2}
               fixedFooter
               footer={
-                <div className="greenhouse-modal-compact-actions">
+                <div className="paper-compact-actions">
                   <Button onClick={() => setIsSupplementOpen(false)}>{TEXT.cancel}</Button>
                   <Button type="primary" loading={isActing} onClick={() => void handleSubmitSupplement()}>
                     {TEXT.confirm}
@@ -493,7 +493,7 @@ const TaskInfoModal: React.FC<Props> = ({
               }
               destroyOnHidden
             >
-              <div className="greenhouse-modal-section-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="paper-section-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <Segmented
                   options={[
                     { value: 'absolute', label: TEXT.editAbsolute },
@@ -522,8 +522,8 @@ const TaskInfoModal: React.FC<Props> = ({
             <Divider style={{ margin: '16px 0' }} />
 
             <div>
-              <Text className="task-info-greenhouse__section-label">{TEXT.taskDescription}</Text>
-              <div className="task-info-greenhouse__description">
+              <Text className="task-info-paper__section-label">{TEXT.taskDescription}</Text>
+              <div className="task-info-paper__description">
                 <MarkdownEditor
                   value={currentTask.description || ''}
                   onChange={() => undefined}

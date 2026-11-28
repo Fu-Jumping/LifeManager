@@ -139,9 +139,9 @@ LifeManager 是一个面向个人成长与生活管理的桌面应用，核心�
 ### 3.8 Figma 高拟真场景页硬约束
 
 - 当用户提供 `.figma/*`、Figma 截图，或明确要求 `1:1`、`完全还原`、`不砍素材`、`不要省略贴图素材` 时，必须先按 `docs/ai/GUARDRAILS.md` 执行 Figma 高拟真 Gate：资产清单、运行时资产迁移、full-bleed 容器边界、截图对比。
-- 禁止把高拟真设计降级为通用 shell、AntD Card、半透明卡片、渐变背景或纯 CSS 近似。设计稿里的花盆、藤蔓、木牌、台历、玻璃瓶、水壶、篱笆等贴图默认全部保留；任何省略都必须先得到用户确认。
-- 温室拟真场景页的背景处理一律向当前合格的 `DailySummaryGardenScene` 看齐：内容区必须 full-bleed 铺满主窗口可视区域，不得继承普通内容页的外边距、白边、padding 或二次包裹卡片。
-- 导出长图类 Figma 页面必须宽度固定、高度随内容自然拉伸。禁止固定高度截断；背景必须支持超长内容，不得出现整张背景重复、明显拼接线、重复水壶/藤蔓/footer，或拉长后突然空白。
+- 禁止把高拟真设计降级为通用 shell、AntD Card、半透明卡片、渐变背景或纯 CSS 近似。设计稿里的装饰贴图（按当前设计稿实际包含的元素，如花盆、藤蔓、木牌、台历、玻璃瓶、水壶、篱笆等）默认全部保留；任何省略都必须先得到用户确认。
+- Figma 高拟真场景页的背景处理一律向当前合格的 `DailySummaryGardenScene` 看齐：内容区必须 full-bleed 铺满主窗口可视区域，不得继承普通内容页的外边距、白边、padding 或二次包裹卡片。
+- 导出长图类 Figma 页面必须宽度固定、高度随内容自然拉伸。禁止固定高度截断；背景必须支持超长内容，不得出现整张背景重复、明显拼接线、重复贴图/footer，或拉长后突然空白。
 
 ## 4. 任务分流
 
@@ -158,8 +158,8 @@ LifeManager 是一个面向个人成长与生活管理的桌面应用，核心�
 
 先读：
 
-- `docs/pm/README.md`
-- 如已有阶段文档，优先读当前阶段核心稿（当前为 `docs/pm/phase-1-competitor-analysis.md`、`docs/pm/phase-1-scorecard.md`）
+- `docs/pm/README.md`（调研资料索引）
+- 当前调研资料 `docs/pm/2026-10-10-personal-ai-user-research.md`
 - 需要映射当前产品能力时，再补读 `docs/product/*` 与 `docs/ai/FEATURE_MAP.md`
 
 调研执行要求：
@@ -179,18 +179,15 @@ LifeManager 是一个面向个人成长与生活管理的桌面应用，核心�
 
 如果任务是在续接当前桌面端同步主线、更新同步文档或判断当前阶段进度，再额外先读：
 
-- `docs/plans/2026-03-25-beta-v1-sync-stage-handoff.md`
-- `docs/architecture/sync-expanded-boundary-beta-v1.md`
-- `docs/architecture/sync-expanded-contract-beta-v1.md`
-- `docs/architecture/sync-expanded-checklist-beta-v1.md`
-- `docs/architecture/may-sync-kickoff-checklist.md`
+- `docs/ai/ARCHITECTURE.md`（同步流 / 同步边界）
+- `docs/ai/LOCATIONS.md`、`docs/ai/FEATURE_MAP.md`
+- `src/services/syncManager.ts`、`syncRepository.ts`、`syncHttpTransport.ts`
+- `apps/server/src/modules/auth|devices|sync/*`
+- `apps/server/test/*.sync-spec.ts`
+- `src/types/sync.ts`
 
-如果还需要回看这条主线最初为什么这么设计、任务当时如何拆解，再补读：
-
-- `docs/plans/2026-04-16-expanded-desktop-sync-beta-v1-design.md`
-- `docs/plans/2026-04-16-expanded-desktop-sync-beta-v1-implementation-plan.md`
-- `docs/architecture/sync-boundary-beta-v1.md`
-- `docs/architecture/sync-contract-v1.md`
+> 说明：历史 Beta v1 同步计划文档未随仓库保留，不要引用不存在的
+> docs/plans/2026-03-25-beta-v1-sync-stage-handoff.md 或 docs/architecture/sync-*beta-v1.md 等路径。
 
 ### 4.4 Bug 修复 / 异常行为
 

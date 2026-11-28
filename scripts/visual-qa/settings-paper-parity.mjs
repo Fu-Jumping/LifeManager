@@ -119,6 +119,7 @@ const createFixturePage = async (viewport) => {
     };
   });
   const page = await context.newPage();
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
   const diagnostics = { pageErrors: [], consoleErrors: [], requestFailures: [], greenhouseRequests: [] };
   page.on('pageerror', (error) => diagnostics.pageErrors.push(error.message));
   page.on('console', (message) => {
@@ -186,11 +187,11 @@ const inspectModal = (page) => page.evaluate(() => {
   return {
     theme: root.getAttribute('data-theme'),
     tokens,
-    shell: describe('[data-testid="user-options-greenhouse-shell"]'),
+    shell: describe('[data-testid="user-options-paper-shell"]'),
     body: describe('.paper-modal__body.settings-paper'),
-    card: describe('.user-options-greenhouse__section-card'),
-    dangerButton: describe('.user-options-greenhouse__setting-card--danger .ant-btn'),
-    navItem: describe('.user-options-greenhouse__section-nav-item.is-active'),
+    card: describe('.user-options-paper__section-card'),
+    dangerButton: describe('.user-options-paper__setting-card--danger .ant-btn'),
+    navItem: describe('.user-options-paper__section-nav-item.is-active'),
     primaryButton: describe('.paper-modal__footer .ant-btn-primary'),
     footer: describe('.paper-modal__footer'),
     documentOverflow: root.scrollWidth > root.clientWidth + 1,
@@ -254,7 +255,7 @@ const capture = async (page, filename, title, scope, inspect = true) => {
 
 const openSettings = async (page) => {
   await page.getByRole('button', { name: '打开设置' }).click();
-  await waitForStableBox(page, '[data-testid="user-options-greenhouse-shell"]');
+  await waitForStableBox(page, '[data-testid="user-options-paper-shell"]');
   await page.getByRole('tab', { name: /基础设置/ }).waitFor({ state: 'visible', timeout: 30_000 });
 };
 
@@ -357,7 +358,7 @@ try {
         await fixture.page.keyboard.press('Escape');
         await fixture.page.locator('.settings-paper-floating.ant-select-dropdown').waitFor({ state: 'hidden', timeout: 10_000 });
         await fixture.page.getByRole('button', { name: '关闭弹窗' }).click();
-        await fixture.page.getByTestId('user-options-greenhouse-shell').waitFor({ state: 'hidden', timeout: 10_000 });
+        await fixture.page.getByTestId('user-options-paper-shell').waitFor({ state: 'hidden', timeout: 10_000 });
 
         for (const theme of themes) {
           await openSettings(fixture.page);
@@ -371,7 +372,7 @@ try {
             theme.key,
             { timeout: 20_000 },
           );
-          await fixture.page.getByTestId('user-options-greenhouse-shell').waitFor({ state: 'hidden', timeout: 10_000 });
+          await fixture.page.getByTestId('user-options-paper-shell').waitFor({ state: 'hidden', timeout: 10_000 });
           const persisted = await fixture.page.evaluate(
             () => JSON.parse(localStorage.getItem('lmSettingsPaperVisualSettings') ?? '{}')?.general?.theme,
           );
@@ -388,8 +389,8 @@ try {
             && inspection.tokens.surface === '#FFFFFF'
             && inspection.tokens.text === '#1B1C1A', inspection.tokens);
           await capture(fixture.page, `settings-theme-${theme.key}-1220x800.png`, `设置主题 ${theme.label}`, `主题 ${theme.key}`);
-          await fixture.page.getByTestId('user-options-greenhouse-shell').getByRole('button', { name: '关闭弹窗' }).click();
-          await fixture.page.getByTestId('user-options-greenhouse-shell').waitFor({ state: 'hidden', timeout: 10_000 });
+          await fixture.page.getByTestId('user-options-paper-shell').getByRole('button', { name: '关闭弹窗' }).click();
+          await fixture.page.getByTestId('user-options-paper-shell').waitFor({ state: 'hidden', timeout: 10_000 });
         }
       }
 

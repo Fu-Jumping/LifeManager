@@ -366,6 +366,7 @@ const inspectPage = (page) => page.evaluate(() => {
     })));
   const contrast = titleStyle ? measureContrast(titleElement) : null;
   const hiddenGreenhouseLayers = [...document.querySelectorAll(
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
     '.greenhouse-modal__texture, .greenhouse-modal__mist-layer, .greenhouse-modal__specular-layer, '
     + '.greenhouse-modal__condensation-layer, .greenhouse-modal__vine, .greenhouse-modal__ripple',
   )];
@@ -984,10 +985,10 @@ const runInteractionChecks = async () => {
       && dateEvidence.itemCount === hiddenCount + 2
       && dateEvidence.scrollHeight > dateEvidence.clientHeight, { moreLabel, hiddenCount, ...dateEvidence });
     await dateDialog.locator('.task-manager-date-popup__item').filter({ hasNotText: '推进阶段型项目任务' }).first().click();
-    await waitForStableBox(fixture.page, '[data-testid="task-info-greenhouse-modal"]');
+    await waitForStableBox(fixture.page, '[data-testid="task-info-paper-modal"]');
     recordCheck('日历交互: 更多任务打开详情', true, dateEvidence);
     await fixture.page.keyboard.press('Escape');
-    await fixture.page.getByTestId('task-info-greenhouse-modal').waitFor({ state: 'hidden' });
+    await fixture.page.getByTestId('task-info-paper-modal').waitFor({ state: 'hidden' });
 
     await switchView(fixture.page, views[4]);
     const ganttScroll = fixture.page.getByTestId('task-manager-gantt-scroll-container');
@@ -1132,7 +1133,7 @@ try {
           homeTaskIconSource: inspection.homeTaskIconSource,
         });
       await empty.getByRole('button', { name: '新建任务', exact: true }).click();
-      await waitForStableBox(fixture.page, '[data-testid="task-edit-greenhouse-modal"]');
+      await waitForStableBox(fixture.page, '[data-testid="task-edit-paper-modal"]');
       recordCheck(`${view.label}空态: 新建入口可点击`, true, 'task edit modal opened');
     } catch (error) {
       anomalies.push({ type: 'interaction', name: `${view.label}空态新建`, message: String(error) });
@@ -1260,9 +1261,9 @@ try {
         await page.getByTestId('task-manager-top-band')
           .getByRole('button', { name: '新建任务', exact: true })
           .click();
-        await waitForStableBox(page, '[data-testid="task-edit-greenhouse-modal"]');
+        await waitForStableBox(page, '[data-testid="task-edit-paper-modal"]');
       },
-      selector: '[data-testid="task-edit-greenhouse-modal"]', surface: 'modal', radius: '16px', modal: true, fixedFooter: true,
+      selector: '[data-testid="task-edit-paper-modal"]', surface: 'modal', radius: '16px', modal: true, fixedFooter: true,
     },
     {
       key: 'filter', title: '筛选浮层',
@@ -1295,17 +1296,17 @@ try {
           .filter({ hasNotText: '推进阶段型项目任务' })
           .first()
           .click();
-        await waitForStableBox(page, '[data-testid="task-info-greenhouse-modal"]');
+        await waitForStableBox(page, '[data-testid="task-info-paper-modal"]');
       },
-      selector: '[data-testid="task-info-greenhouse-modal"]', surface: 'modal', radius: '16px', modal: true,
+      selector: '[data-testid="task-info-paper-modal"]', surface: 'modal', radius: '16px', modal: true,
     },
     {
       key: 'edit', title: '编辑任务弹窗',
       prepare: async (page) => {
         await page.getByRole('button', { name: '编辑', exact: true }).first().click();
-        await waitForStableBox(page, '[data-testid="task-edit-greenhouse-modal"]');
+        await waitForStableBox(page, '[data-testid="task-edit-paper-modal"]');
       },
-      selector: '[data-testid="task-edit-greenhouse-modal"]', surface: 'modal', radius: '16px', modal: true, fixedFooter: true,
+      selector: '[data-testid="task-edit-paper-modal"]', surface: 'modal', radius: '16px', modal: true, fixedFooter: true,
     },
     {
       key: 'progress-detail', title: '进度任务详情',
@@ -1314,17 +1315,17 @@ try {
           .filter({ hasText: '推进阶段型项目任务' })
           .first()
           .click();
-        await waitForStableBox(page, '[data-testid="progress-task-greenhouse-modal"]');
+        await waitForStableBox(page, '[data-testid="progress-task-paper-modal"]');
       },
-      selector: '[data-testid="progress-task-greenhouse-modal"]', surface: 'modal', radius: '16px', modal: true,
+      selector: '[data-testid="progress-task-paper-modal"]', surface: 'modal', radius: '16px', modal: true,
     },
     {
       key: 'recycle-bin', title: '回收站弹窗',
       prepare: async (page) => {
         await page.getByRole('button', { name: '回收站', exact: true }).click();
-        await waitForStableBox(page, '[data-testid="recycle-bin-greenhouse-modal"]');
+        await waitForStableBox(page, '[data-testid="recycle-bin-paper-modal"]');
       },
-      selector: '[data-testid="recycle-bin-greenhouse-modal"]', surface: 'modal', radius: '16px', modal: true, fixedFooter: true,
+      selector: '[data-testid="recycle-bin-paper-modal"]', surface: 'modal', radius: '16px', modal: true, fixedFooter: true,
     },
     {
       key: 'date-config', title: '日期配置弹窗',
@@ -1332,13 +1333,13 @@ try {
         await page.getByTestId('task-manager-top-band')
           .getByRole('button', { name: '新建任务', exact: true })
           .click();
-        await waitForStableBox(page, '[data-testid="task-edit-greenhouse-modal"]');
-        await page.locator('.task-edit-greenhouse-form__date button')
+        await waitForStableBox(page, '[data-testid="task-edit-paper-modal"]');
+        await page.locator('.task-edit-paper-form__date button')
           .filter({ has: page.locator('.anticon-calendar') })
           .click();
-        await waitForStableBox(page, '[data-testid="task-date-config-greenhouse-modal"]');
+        await waitForStableBox(page, '[data-testid="task-date-config-paper-modal"]');
       },
-      selector: '[data-testid="task-date-config-greenhouse-modal"]', surface: 'modal', radius: '16px', modal: true, fixedFooter: true,
+      selector: '[data-testid="task-date-config-paper-modal"]', surface: 'modal', radius: '16px', modal: true, fixedFooter: true,
     },
   ];
   for (const overlayCase of overlayCases) {
@@ -1438,9 +1439,9 @@ try {
         }
       }
       if (overlayCase.key === 'create' || overlayCase.key === 'edit') {
-        const modal = fixture.page.getByTestId('task-edit-greenhouse-modal');
+        const modal = fixture.page.getByTestId('task-edit-paper-modal');
         const input = modal.getByPlaceholder('请输入任务名称');
-        const dangerStyle = overlayCase.key === 'edit' ? await modal.locator('.task-edit-greenhouse-form__delete').evaluate((button) => {
+        const dangerStyle = overlayCase.key === 'edit' ? await modal.locator('.task-edit-paper-form__delete').evaluate((button) => {
           const computed = getComputedStyle(button);
           return { color: computed.color, fontFamily: computed.fontFamily };
         }) : null;
@@ -1483,13 +1484,13 @@ try {
           && new Set(mutations?.updatedIds).size === 1 && Boolean(mutations?.lastTask?.deletedAt), mutations);
       }
       if (overlayCase.key === 'detail') {
-        await fixture.page.getByTestId('task-info-greenhouse-modal')
+        await fixture.page.getByTestId('task-info-paper-modal')
           .getByRole('button', { name: '编辑任务', exact: true }).click();
-        await waitForStableBox(fixture.page, '[data-testid="task-edit-greenhouse-modal"]');
+        await waitForStableBox(fixture.page, '[data-testid="task-edit-paper-modal"]');
         recordCheck('任务详情: 编辑入口保留', true, 'edit modal opened from detail');
       }
       if (overlayCase.key === 'recycle-bin') {
-        const modal = fixture.page.getByTestId('recycle-bin-greenhouse-modal');
+        const modal = fixture.page.getByTestId('recycle-bin-paper-modal');
         await modal.getByTestId('recycle-bin-delete-paper-deleted-task').click();
         const confirmation = fixture.page.locator('.ant-popconfirm:visible')
           .filter({ hasText: '确定彻底删除吗？' });
@@ -1503,18 +1504,18 @@ try {
         recordCheck('回收站弹窗: 永久删除回调保留', mutations?.delete === 1, mutations);
       }
       if (overlayCase.key === 'date-config') {
-        const nested = fixture.page.getByTestId('task-date-config-greenhouse-modal');
-        const parent = fixture.page.getByTestId('task-edit-greenhouse-modal');
+        const nested = fixture.page.getByTestId('task-date-config-paper-modal');
+        const parent = fixture.page.getByTestId('task-edit-paper-modal');
         recordCheck('日期配置弹窗: 嵌套层级保留', await nested.isVisible() && await parent.isVisible(), {
           nestedVisible: await nested.isVisible(),
           parentVisible: await parent.isVisible(),
         });
-        const picker = nested.locator('.task-date-config-greenhouse .ant-picker input').first();
+        const picker = nested.locator('.task-date-config-paper .ant-picker input').first();
         await picker.fill('2026-06-22');
         await picker.press('Enter');
         await nested.getByRole('button', { name: 'task-date-config-save', exact: true }).click();
         await nested.waitFor({ state: 'hidden', timeout: 30_000 });
-        const summary = await parent.locator('.task-edit-greenhouse-form__date').textContent();
+        const summary = await parent.locator('.task-edit-paper-form__date').textContent();
         recordCheck('日期配置弹窗: 保存回填保留', summary?.includes('06-22'), summary);
       }
     } catch (error) {

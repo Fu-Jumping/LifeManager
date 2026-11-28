@@ -344,13 +344,13 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
       closeLabel="关闭详情"
       readonly={readonly}
       stackLevel={stackLevel}
-      dataTestId="progress-task-greenhouse-modal"
+      dataTestId="progress-task-paper-modal"
       destroyOnHidden
     >
-      <div className="progress-task-greenhouse">
-        <div className="progress-task-greenhouse__summary">
-          <div className="progress-task-greenhouse__summary-row">
-            <div className="progress-task-greenhouse__title-group">
+      <div className="progress-task-paper">
+        <div className="progress-task-paper__summary">
+          <div className="progress-task-paper__summary-row">
+            <div className="progress-task-paper__title-group">
               <Title level={4} style={{ margin: 0, color: 'var(--color-text-main)', wordBreak: 'break-word' }}>
                 {currentTask.title}
               </Title>
@@ -363,7 +363,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
           </div>
         </div>
 
-        <div className="progress-task-greenhouse__content">
+        <div className="progress-task-paper__content">
           <Descriptions column={2} size="small">
             <Descriptions.Item
               label={<span className="project-detail-status-label">{TEXT.projectStatus}</span>}
@@ -402,7 +402,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
             </Descriptions.Item>
           </Descriptions>
 
-          <div className="progress-task-greenhouse__progress">
+          <div className="progress-task-paper__progress">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
               <Text strong>{TEXT.currentProgress}</Text>
               <Text type="secondary">
@@ -412,7 +412,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
             <Progress percent={percent} strokeColor={projectStatus === 'completed' ? '#52c41a' : 'var(--color-primary)'} />
 
             {!readonly && (
-              <div className="progress-task-greenhouse__progress-actions">
+              <div className="progress-task-paper__progress-actions">
                 {isTime ? (
                   <Button icon={<ClockCircleOutlined />} onClick={handleOpenSupplement} aria-label="project-detail-supplement-trigger">
                     {TEXT.supplement}
@@ -446,7 +446,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
             width={520}
             fixedFooter
             footer={(
-              <div className="progress-task-supplement-greenhouse__footer-actions">
+              <div className="progress-task-supplement-paper__footer-actions">
                 <Button aria-label="progress-task-supplement-cancel" onClick={() => setIsSupplementOpen(false)}>
                   {TEXT.cancel}
                 </Button>
@@ -460,12 +460,12 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                 </Button>
               </div>
             )}
-            dataTestId="progress-task-supplement-greenhouse-modal"
+            dataTestId="progress-task-supplement-paper-modal"
             closeLabel="关闭补录"
             stackLevel={2}
             destroyOnHidden
           >
-            <div className="progress-task-supplement-greenhouse">
+            <div className="progress-task-supplement-paper">
               <Segmented
                 options={[
                   { value: 'absolute', label: TEXT.editAbsolute },
@@ -474,15 +474,15 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                 value={supplementMode}
                 onChange={(value) => setSupplementMode(value as 'absolute' | 'delta')}
                 aria-label="补录方式"
-                className="progress-task-supplement-greenhouse__modes"
+                className="progress-task-supplement-paper__modes"
                 data-testid="progress-task-supplement-mode-switch"
               />
-              <div className="progress-task-supplement-greenhouse__row">
-                <div className="progress-task-supplement-greenhouse__label">
+              <div className="progress-task-supplement-paper__row">
+                <div className="progress-task-supplement-paper__label">
                   {supplementMode === 'absolute' ? TEXT.newTotal : TEXT.increment}
                 </div>
                 <InputNumber value={supplementValue} onChange={(value) => setSupplementValue(value || 0)} style={{ flex: 1 }} />
-                <div className="progress-task-supplement-greenhouse__unit">{unit}</div>
+                <div className="progress-task-supplement-paper__unit">{unit}</div>
               </div>
             </div>
           </PaperModal>
@@ -491,7 +491,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
 
           <div>
             <Text style={{ color: 'var(--color-text-tertiary)' }}>{TEXT.projectDescription}</Text>
-            <div className="progress-task-greenhouse__description">
+            <div className="progress-task-paper__description">
               <MarkdownEditor value={currentTask.description || ''} onChange={() => undefined} preview="preview" height={260} hideToolbar readOnly />
             </div>
           </div>

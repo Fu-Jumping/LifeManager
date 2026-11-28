@@ -2,9 +2,9 @@
 
 适用范围：按功能定位页面、服务、主进程文件和测试
 
-最后更新时间：2026-11-27
+最后更新时间：2026-11-28
 
-> **温室拆除标注（2026-11-27）**：温室系统（`GreenhouseModal` / `GreenhouseSegmentedControl` / 共享温室背景 / `src/components/greenhouse-modal/` / `src/styles/greenhouse.css` / `src/assets/figma-greenhouse/` / `src/assets/daily-summary-garden/` / 旧温室 QA 脚本）已整体拆除，纸面（暖白底 `#FBF9F6`、白卡、近黑文字、暖灰线、12px 圆角）是唯一视觉基线；主弹窗统一用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换用 `PaperSegmentedControl`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`。下文残留的「温室」字样分两类：带日期的历史收口点保留原叙述；`*-greenhouse-*` 形式的类名与测试 id（如 `task-edit-greenhouse-modal`）是仍被生产代码和测试沿用的旧命名，不代表温室视觉还在。已拆除的组件、素材与脚本路径不得再引用。
+> **温室拆除标注（2026-11-27）**：温室系统（`GreenhouseModal` / `GreenhouseSegmentedControl` / 共享温室背景 / `src/components/greenhouse-modal/` / `src/styles/greenhouse.css` / `src/assets/figma-greenhouse/` / `src/assets/daily-summary-garden/` / 旧温室 QA 脚本）已整体拆除，纸面（暖白底 `#FBF9F6`、白卡、近黑文字、暖灰线、12px 圆角）是唯一视觉基线；主弹窗统一用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换用 `PaperSegmentedControl`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`。下文残留的「温室」字样分两类：带日期的历史收口点保留原叙述；旧 `*-greenhouse-*` 类名与测试 id 已于 2026-11-28 收口为 paper 命名（如 `task-edit-paper-modal`），不代表温室视觉还在。已拆除的组件、素材与脚本路径不得再引用。
 
 建议先读：`LOCATIONS.md`
 
@@ -137,7 +137,7 @@
   - `PaperModal`
   - `paper-floating-panel`
   - `paperModalCompatClassNames`
-  - `recycle-bin-greenhouse`
+  - `recycle-bin-paper`
 
 ### 项目陪跑纸面入口（2026-11-27 温室拆除后）
 
@@ -200,7 +200,7 @@
   - `src/pages/focus-timer/useFocusRecords.ts`
 - Scene / UI components：
   - `src/focus-floating/FocusFloatingWindowApp.tsx`
-  - `src/pages/focus-timer/FocusTimerGardenScene.tsx`
+  - `src/pages/focus-timer/FocusTimerPaperScene.tsx`
   - `src/pages/focus-timer/FocusFullscreenScene.tsx`
   - `src/pages/focus-timer/FocusMainCard.tsx`
   - `src/pages/focus-timer/FocusGoalCard.tsx`
@@ -244,7 +244,7 @@
   - `src/pages/focus-timer/useFocusSessionBridge.test.tsx`
   - `src/pages/focus-timer/useFocusTargets.test.tsx`
   - `src/pages/focus-timer/useFocusRecords.test.tsx`
-  - `src/pages/focus-timer/FocusTimerGardenScene.test.tsx`
+  - `src/pages/focus-timer/FocusTimerPaperScene.test.tsx`
   - `src/focus-floating/FocusFloatingWindowApp.test.tsx`
   - `src/pages/FocusTimer.visualContrast.test.tsx`
   - `src/pages/FocusTimer.settingsButtons.test.tsx`
@@ -261,7 +261,7 @@
   - `focus-floating-window`
   - `focusFloating`
   - `focus-session:snapshot`
-  - `focus-greenhouse-scene`
+  - `focus-paper-scene`
   - `focus-fullscreen-scene`
   - `focus-control-buttons`
   - `FocusControlButtons`

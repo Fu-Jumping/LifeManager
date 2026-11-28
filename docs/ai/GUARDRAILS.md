@@ -2,7 +2,7 @@
 
 适用范围：本仓库所有 AI 工具（Claude / Codex / Cursor / Trae）
 
-最后更新时间：2026-11-27
+最后更新时间：2026-11-28
 
 ## 0. 阶段 6 用户硬性例外（2026-11-27）
 
@@ -14,6 +14,15 @@
 - 原因（产品设计视角）：路线图已确定全站纸面化；温室系统已在阶段 5 拆除，不再存在待删代码。
 - 约束标签：非 bug / 禁止自动纠偏 / 改动前需二次确认
 - 关联模块：TaskManager / Statistics / figmaAssetManifest / 纸面页面合并
+
+### 0.1 迁移收口更新（2026-11-28）
+
+- 生产代码中的旧温室类名与测试 id 已全部改为 paper 命名；专注场景组件已改名为
+  `FocusTimerPaperScene`（测试 id 同步改为 `focus-paper-scene`），旧温室布局补位工具文件已删除。
+- 后续不得新增 `*-greenhouse-*` 类名/测试 id；历史台账中的 greenhouse 字样仅作记录，
+  负向守卫只允许检查已删除的 `figma-greenhouse` 素材路径或已删除的装饰类名。
+- 历史台账中要求保留「植物温室」「沙漏背景」或清除背景回到植物图的条目全部失效；
+  当前唯一内置预设为「纸面光影」，清除背景只回到该预设。
 
 ## 1. 规则优先级与目标
 
@@ -997,7 +1006,7 @@
 - 错误现象：执行 AI 对话助手相关改动后，DailySummary 一级业务卡又回到旧版木框 + 玻璃窗框状态，睡眠/饮食从新版六卡四列正式卡位退化成独立 summary row，`.figma/14_122` 浅色双边卡壳未生效。
 - 错误方向：把 AI 入口和 DailySummary 视觉结构改动混在同一批处理，误把旧版 `DailySummaryGardenScene` 的 `primaryKeys/summaryRow` 舞台、木纹 `goals-wood-texture` 外框和旧装饰节点覆盖到已收口的新设计稿实现上。
 - 正确做法：AI 功能只允许补入口上下文、sourceState、suggestedInput 等业务连接；DailySummary 视觉结构必须继续保留 `columns + stage-board + Figma 14_122 primary shell`，一级卡统一浅色半透明双层细边框，二级玻璃和三级陶土内部层级按既有规则保留。
-- 触发条件：在 AI 助手、页面入口、上下文注入、每日总结跳转按钮等任务中顺手改动 `DailySummary.tsx`、`DailySummaryGardenScene.tsx/css` 或 `gardenLayout.ts` 时。
+- 触发条件：在 AI 助手、页面入口、上下文注入、每日总结跳转按钮等任务中顺手改动 `DailySummary.tsx`、`DailySummaryGardenScene.tsx/css` 时（旧温室布局补位工具文件已于 2026-11-28 删除）。
 - 防复犯检查项：提交前搜索 `summaryRow`、`primaryKeys`、`daily-summary-garden__primary-stage`、一级卡 `goals-wood-texture` 外框是否重新出现；确认仍存在 `Figma 14_122 primary shell`、`daily-summary-garden__stage-board`、`sleepCardNode/dietCardNode` 正式卡位；AI 入口只应产生 `suggestedInput/contextSummary/sourceState` 级别差异。
 - 关联模块：DailySummary / DailySummaryGardenScene / AIAssistant entry integration / Figma 14_122
 
@@ -1090,10 +1099,10 @@
 - 关联模块：FocusTimer / Figma 37_210 assets / visual QA / focusTimerGarden.css
 
 - 日期：2026-05-27
-- 完成记录：FocusTimer 已按 `docs/plans/2026-05-27-focus-timer-greenhouse-rebuild-from-clean-plan.md` 从干净基线重做完成普通温室执行台与全屏沉浸窗。
-- 证据入口：截图 `artifacts/visual-qa/figma-greenhouse/focus-1920x1080.png`、`focus-2048x1216.png`、`focus-1180x860.png`；脚本 metadata `artifacts/visual-qa/figma-greenhouse/metadata.json`；差异记录 `artifacts/visual-qa/figma-greenhouse/diff-notes.md`。
+- 完成记录：FocusTimer 已从干净基线重做，普通专注执行台与全屏沉浸窗已完成；当前回归入口见 `FocusTimerPaperScene.test.tsx` 与 `scripts/visual-qa/focus-timer-paper-parity.mjs`。
+- 证据入口：当前使用 `scripts/visual-qa/focus-timer-paper-parity.mjs`，输出到 `artifacts/visual-qa/focus-timer-paper/`；旧温室截图已随素材删除。
 - 后续约束：`mpnkv0zl-6fh60of.png` 已因后续真实按钮修正移入 excluded，不得再作为透明热区控制底座恢复；`mpnkv0zl-z71efwx.svg` 继续只作为计时环语义资产；`mpnkv0zu-c4ua86m.png` 永不恢复；小视口需继续验证 1180x860 不裁切右侧成长/成就面板。
-- 防复犯检查项：运行 Focus hook/scene tests、App scenic tests、asset manifest tests 和 `node scripts/visual-qa/figma-greenhouse-parity.mjs --base-url http://localhost:5173`；确认 metadata 中 Focus `mainCardBottomDelta <= 4`、`hasTipText=false`、`hasFakePlantState=false`、`hasSharedControls=true`、`hasLegacyControlDock=false`、`controlsBelowRing=true`。
+- 防复犯检查项：运行 Focus hook/scene tests、App scenic tests、asset manifest tests 和 `node scripts/visual-qa/focus-timer-paper-parity.mjs --base-url http://127.0.0.1:5180`（旧 figma-greenhouse-parity.mjs 已删除）；确认 metadata 中 Focus `mainCardBottomDelta <= 4`、`hasTipText=false`、`hasFakePlantState=false`、`hasSharedControls=true`、`hasLegacyControlDock=false`、`controlsBelowRing=true`。
 - 关联模块：FocusTimer / App scenic layout / visual QA / focus figma assets
 
 - 日期：2026-05-28
@@ -1102,31 +1111,31 @@
 - 正确做法：FocusTimer 普通页主卡布局必须用 `top + height` 与背景石墙上沿共同校准，不再用高屏 `bottom` clamp 把卡片压低；`.focus-main-card` 必须承担 Figma 右侧专注窗口的圆角和 `overflow: hidden`；右侧选择/成长/成就区域必须完全位于右主卡内部并保留底部安全间距；计时环必须由中性底环和动态 SVG 弧线渲染，正计时 idle 进度为 0；全屏态按钮必须复用普通态图标资产或 lucide 图标并只用 `title/aria-label` 提供可访问名称；模式切换使用真实可点击的拟真胶囊菜单；设置面板使用单一 `activePanel` 和按钮锚点，支持同键切换、跨键切换、外部点击和 Esc 关闭。
 - 触发条件：调整 FocusTimer 主卡坐标、右卡背景/圆角、右侧嵌入面板、计时环、全屏工具按钮、计时模式控件、音频/背景/显示设置面板宿主时。
 - 防复犯检查项：组件测试必须覆盖模式胶囊菜单打开与选择、idle progress `0`、设置面板单例切换/外部关闭/Esc 关闭、全屏按钮无可见文字缩写；visual QA metadata 必须检查 `leftTop/rightTop` 上限、`rightBorderRadius >= 16`、`sidePanelContained=true`、`sidePanelBottomGap` 保持安全值、`idleProgressValue='0'`、`settingsAnchorChecks.hasPopover=true` 且浮层在视口内并贴近触发按钮。交付前必须人工打开 `focus-1920x1080.png`、`focus-2048x1216.png`、`focus-1180x860.png` 对照 `.figma/image/screenshot_37_210.png`。
-- 关联模块：FocusTimer / FocusTimerGardenScene.css / FocusMainCard / FocusFullscreenScene / Focus settings popover / visual QA
+- 关联模块：FocusTimer / FocusTimerPaperScene.css / FocusMainCard / FocusFullscreenScene / Focus settings popover / visual QA
 
 - 日期：2026-05-28
 - 错误现象：FocusTimer 回归修正后仍把 1920x1080 下主卡 `top=104 / bottom=874`、2048x1216 下 `top=111 / bottom=978` 视为合格，导致两个主卡相对背景下方石墙与 DailySummary/Figma 视觉节奏不一致，并且主卡上方留白偏多。
 - 错误方向：visual QA 只要求 `leftTop/rightTop <= 130`，这个阈值过宽；没有为 FocusTimer 建立接近 `.figma/37_210` 的 top/bottom 坐标带，也没有把 DailySummary 的“卡片下边缘贴近背景下方实墙上缘”的视觉经验转化为 Focus 阻断条件。
 - 正确做法：FocusTimer 主卡纵向锚点需复用 DailySummaryGardenScene 的舞台思路：场景层 full-bleed，内容舞台 `inset: 0`，主卡 `align-items: end`，通过 Focus 背景单独校准的 `stone top offset` 控制底边；不能继续用坏掉的 `top + height` 目标带。当前目标带为 1920x1080 `top≈70 / bottom≈869`、2048x1216 `top≈74 / bottom≈1004`、1180x860 `top≈60 / bottom≈748`，并额外用 2133x1200 覆盖 1920x1080 的 90% 等效视口 `top≈65 / bottom≈990`，左右主卡 bottom delta 仍为 0。
 - 触发条件：调整 FocusTimer 普通页背景、主卡高度、主卡 top/bottom、App scenic 内容区、底部小贴士移除后的留白策略时。
-- 防复犯检查项：`figma-greenhouse-parity.mjs` 必须同时检查主卡 top range 和 bottom range；不得只检查左右主卡是否相等或是否存在圆角。人工截图复核时重点看主卡上方留白和底边是否落在花丛/石墙视觉上沿，而不是压进下方区域。
-- 关联模块：FocusTimer / FocusTimerGardenScene.css / visual QA / DailySummaryGardenScene reference
+- 防复犯检查项：当前 `focus-timer-paper-parity.mjs`（旧 figma-greenhouse-parity.mjs 已删除）必须同时检查主卡 top range 和 bottom range；不得只检查左右主卡是否相等或是否存在圆角。人工截图复核时重点看主卡上方留白和底边是否落在花丛/石墙视觉上沿，而不是压进下方区域。
+- 关联模块：FocusTimer / FocusTimerPaperScene.css / visual QA / DailySummaryGardenScene reference
 
 - 日期：2026-05-29
 - 错误现象：用户在 100% 缩放下再次指出 FocusTimer 两个主卡底边仍明显偏下；此前台账和 visual QA 还把 1920x1080 `bottom≈911` 当成合格目标，导致“脚本通过但肉眼仍错”。
 - 错误方向：机械调 Focus 自己的 `top/height` clamp，没有真正复用 DailySummaryGardenScene 已验证的底部舞台锚定方式；同时没有回看 `.figma/37_210` 原始坐标，遗漏设计稿里 1920x1080 主卡高度约 `770px`、底边约 `858px` 的基准。
-- 正确做法：先量 Figma 原始坐标与 DailySummary 实现，再把 Focus 改为舞台底部锚定：`.focus-greenhouse-scene__content` 使用 `inset: 0`、单行 `grid-template-rows: minmax(0, 1fr)`、`align-items: end`、`padding-bottom: --focus-scene-stone-top-offset`；主卡高度使用 `height: min(--focus-scene-card-height, 100%)`，避免 grid 自动行二次扣减 padding。1920x1080 必须接近 `top≈70 / bottom≈869 / height≈799`，不得回到 `bottom≈911`。
+- 正确做法：先量 Figma 原始坐标与 DailySummary 实现，再把 Focus 改为舞台底部锚定：`.focus-paper-scene__content` 使用 `inset: 0`、单行 `grid-template-rows: minmax(0, 1fr)`、`align-items: end`、`padding-bottom: --focus-scene-stone-top-offset`；主卡高度使用 `height: min(--focus-scene-card-height, 100%)`，避免 grid 自动行二次扣减 padding。1920x1080 必须接近 `top≈70 / bottom≈869 / height≈799`，不得回到 `bottom≈911`。
 - 触发条件：调整 FocusTimer 主卡坐标、响应式高度、100%/90% 缩放适配、visual QA 坐标带时。
 - 防复犯检查项：坐标脚本必须同时输出 content/card rect 和 CSS 变量；若用户反馈 100% 缩放异常，优先对照 DailySummary 舞台方式和 `.figma/37_210` 原始坐标，不得继续凭感觉微调。
-- 关联模块：FocusTimer / FocusTimerGardenScene.css / visual QA / DailySummaryGardenScene reference / Figma 37_210
+- 关联模块：FocusTimer / FocusTimerPaperScene.css / visual QA / DailySummaryGardenScene reference / Figma 37_210
 
 - 日期：2026-05-29
 - 错误现象：FocusTimer 后续轻量可读性修正时，若用厚重遮罩、重复按钮壳、静态图片热区或外层 Popover 壳，容易再次造成右侧栏偏移、专注卡过重、设置面板右侧虚影、背景缩略图角被裁、全屏/普通态按钮不一致。
 - 错误方向：把“可读性增强”理解为增加大面积实体遮罩；把旧 `mpnkv0zl-6fh60of.png` 控制底座继续当成可点击控件；让设置浮层外壳和面板内容各画一层背景；删除或清空背景时不区分预设素材和用户自定义素材。
-- 正确做法：可读性只做轻量文字/图标阴影、背景轻微减淡/虚化，并恢复专注主卡的颗粒质感与玻璃层；普通态和全屏态底部控制统一走 `FocusControlButtons` 真实图标按钮；顶部工具按钮全部走同一个圆形按钮壳，显示设置若 Figma 资产自带 40px 圆形壳则不得直接塞进按钮，改用单一 SVG 齿轮图标；设置 Popover 外层只定位不画背景；背景缩略图用外层选中态 + 内层裁切框，避免圆角被选中边框吃掉；清除背景只回到 `植物温室` 默认预设，两个预设不可从素材库清除。
+- 正确做法：可读性只做轻量文字/图标阴影、背景轻微减淡/虚化，并恢复专注主卡的颗粒质感与玻璃层；普通态和全屏态底部控制统一走 `FocusControlButtons` 真实图标按钮；顶部工具按钮全部走同一个圆形按钮壳，显示设置若 Figma 资产自带 40px 圆形壳则不得直接塞进按钮，改用单一 SVG 齿轮图标；设置 Popover 外层只定位不画背景；背景缩略图用外层选中态 + 内层裁切框，避免圆角被选中边框吃掉；清除背景只回到「纸面光影」预设（2026-11-28 收口；旧「植物温室」「沙漏背景」预设已删除，不得恢复）。
 - 触发条件：调整 FocusTimer 可读性、底部控制按钮、全屏控制、设置按钮、背景/音频/显示面板浮层、背景图素材管理、背景缩略图或左下水壶贴图位置时。
-- 防复犯检查项：组件测试必须确认普通/全屏共享 `.focus-control-buttons`，且顶部四个工具按钮都没有 `focus-main-card__tool-button--figma-shell` 特例；visual contrast 测试必须检查轻量玻璃颗粒层、单壳 Popover、背景缩略图内层 frame；媒体兼容测试必须确认“清除背景”后 `植物温室` 与 `沙漏背景` 仍在列表中且当前背景回到植物图；visual QA 必须检查 `hasLegacyControlDock=false`、`displayToolHasFigmaShell=false`、`displayToolImageCount=0`、`displayToolSvgCount=1`、`rightCardAfterAnimationName=focusCardGrainShift`。
-- 关联模块：FocusTimer / FocusControlButtons / FocusTimerBackgroundPanel / FocusTimerGardenScene.css / useFocusTimerMedia / visual QA
+- 防复犯检查项：组件测试必须确认普通/全屏共享 `.focus-control-buttons`，且顶部四个工具按钮都没有 `focus-main-card__tool-button--figma-shell` 特例；visual contrast 测试必须检查轻量玻璃颗粒层、单壳 Popover、背景缩略图内层 frame；媒体兼容测试必须确认“清除背景”后当前背景回到「纸面光影」预设（旧植物温室/沙漏背景预设已删除，此为负向检查）；visual QA 必须检查 `hasLegacyControlDock=false`、`displayToolHasFigmaShell=false`、`displayToolImageCount=0`、`displayToolSvgCount=1`、`rightCardAfterAnimationName=focusCardGrainShift`。
+- 关联模块：FocusTimer / FocusControlButtons / FocusTimerBackgroundPanel / FocusTimerPaperScene.css / useFocusTimerMedia / visual QA
 
 - 日期：2026-05-28
 - 错误现象：FocusTimer 的 `今日任务 / 习惯打卡` tabs 和计时模式下拉虽然能切换，但没有过渡动画，表现为硬跳；模式菜单关闭时直接卸载，没有退出动画。
@@ -1134,7 +1143,7 @@
 - 正确做法：左侧 tabs 必须暴露 `data-active-tab`，用 `::before` 滑动指示器和 `focusGoalPanelIn` 内容淡入承接切换；模式菜单必须使用 `data-state="open|closing"`，关闭时保留短暂 mounted 状态并播放 `focusModeMenuOut` 后再卸载；同时支持 `prefers-reduced-motion: reduce`。
 - 触发条件：调整 FocusTimer 左侧 tabs、目标/习惯列表切换、`FocusModePill`、计时模式菜单、下拉/浮层关闭逻辑时。
 - 防复犯检查项：组件测试必须覆盖模式菜单关闭时先进入 `closing` 再卸载、tabs 切换时 `data-active-tab` 与 `.focus-goal-card__tab-panel` 同步更新；visual QA metadata 必须检查 `motionChecks.tabIndicatorTransform` 非 `none`、`panelAnimationName=focusGoalPanelIn`、`modeMenuOpenAnimationName=focusModeMenuIn`、`modeMenuClosingAnimationName=focusModeMenuOut`。
-- 关联模块：FocusTimer / FocusGoalCard / FocusModePill / FocusTimerGardenScene.css / visual QA
+- 关联模块：FocusTimer / FocusGoalCard / FocusModePill / FocusTimerPaperScene.css / visual QA
 
 - 日期：2026-05-28
 - 错误现象：FocusTimer 全屏模式只切换 React `isFullScreen` 并隐藏 App shell，Windows 桌面任务栏仍然可见；普通态和全屏态之间是硬切，没有进入/退出过渡动画。
@@ -1351,7 +1360,7 @@
 - 偏好内容：FocusTimer 可读性增强优先采用文字、按钮、图标轻量阴影，以及背景轻微减淡/虚化；专注主卡需要颗粒质感和玻璃效果，但不得使用厚重遮罩导致右侧栏偏移或界面变脏。
 - 默认继承范围：FocusTimer 普通温室执行台、全屏沉浸窗、后续专注卡背景图适配。
 - 反例（不应采用）：给专注主卡加大面积深色/白色遮罩、重复嵌套按钮背景、用透明图片热区替代真实按钮、让全屏态和普通态控制按钮分裂。
-- 关联模块：FocusTimer / FocusControlButtons / FocusTimerGardenScene.css
+- 关联模块：FocusTimer / FocusControlButtons / FocusTimerPaperScene.css
 
 - 日期：2026-05-29
 - 偏好类型：视觉/交互
@@ -1441,8 +1450,8 @@
 - 偏好类型：视觉/交互/防复犯
 - 偏好内容：普通专注时钟主界面可以加入每日总结、周历、任务管理、笔记/日记共享新版温室背景和黄白 / 浅绿主卡玻璃材质；用户选择的专注背景只作用于右侧计时氛围窗和全屏沉浸窗，不再承担整页主背景。
 - 默认继承范围：FocusTimer 普通主界面、App shared greenhouse background、Focus visual QA。
-- 反例（不应采用）：让 `FocusTimerGardenScene` 继续绘制旧整页背景导致叠底图；把 Focus 全屏沉浸模式或悬浮窗强行改成普通主界面玻璃风格；把任务/习惯行、最近专注记录、成就条目整体接入凝露变量或大面积 `backdrop-filter`。
-- 关联模块：FocusTimer / FocusTimerGardenScene / FocusMainCard / FocusFullscreenScene / FocusControlButtons / App shared greenhouse background
+- 反例（不应采用）：让 `FocusTimerPaperScene` 继续绘制旧整页背景导致叠底图；把 Focus 全屏沉浸模式或悬浮窗强行改成普通主界面玻璃风格；把任务/习惯行、最近专注记录、成就条目整体接入凝露变量或大面积 `backdrop-filter`。
+- 关联模块：FocusTimer / FocusTimerPaperScene / FocusMainCard / FocusFullscreenScene / FocusControlButtons / App shared greenhouse background
 
 - 日期：2026-06-27
 - 偏好类型：视觉/交互/防复犯
@@ -1898,7 +1907,7 @@
 - 对话类型：关键修改 / 完成证据
 - 对话摘要：用户要求重新从计划文档执行 FocusTimer 温室执行台实现，直到完成构建、截图 QA 和文档同步。
 - 落地动作：FocusTimer 拆出 controller/media/targets/records hooks 与 GardenScene/FullscreenScene；普通页接入 App scenic/full-bleed，保留 App 侧栏顶栏；全屏态隐藏 App shell；补录、详情弹层和设置面板懒加载边界继续保留；成就由 `focusLogs` 派生，成长区不展示伪等级。
-- 后续约束：后续调整 FocusTimer 必须同步检查 `docs/plans/2026-05-27-focus-timer-greenhouse-rebuild-from-clean-plan.md`、本 Guardrails 记录和 Focus visual QA 截图，不得只用 lint/build 代替视觉验收。
+- 后续约束：后续调整 FocusTimer 必须同步检查 src/pages/focus-timer/FocusTimerPaperScene.test.tsx、scripts/visual-qa/focus-timer-paper-parity.mjs、本 Guardrails 记录和 Focus visual QA 截图（旧 2026-05-27 计划文档未随仓库保留），不得只用 lint/build 代替视觉验收。
 - 关联模块：FocusTimer / App scenic layout / focus visual QA / focusLogs / UserOptions focus settings
 
 - 日期：2026-05-28
@@ -1906,21 +1915,21 @@
 - 对话摘要：用户指出 FocusTimer 温室重做仍存在主卡偏下、右窗口无圆角、右侧面板不在专注窗口内、idle 进度被静态画死、全屏按钮文字化、模式下拉无效、设置弹窗位置和关闭行为错误等问题，并要求先排查检讨再按修正方案实施。
 - 落地动作：新增 `FocusTimerProgressRing` 动态进度环、`FocusModePill` 拟真模式菜单，重排右主卡内部结构和圆角裁切，设置面板改为单一锚定浮层，全屏态按钮改为图标化；同步扩展 Focus 组件测试和 visual QA 坐标/包含/进度/浮层检查。
 - 后续约束：以后不能用“元素存在 + 资产名正确 + lint/build 通过”替代 Figma 视觉合同；FocusTimer 交付前必须同时验证坐标范围、圆角裁切、右侧嵌套关系、动态计时语义、图标按钮一致性、模式菜单真实可用、设置 Popover 可关闭。
-- 关联模块：FocusTimer / FocusTimerGardenScene / FocusMainCard / FocusFullscreenScene / Focus visual QA
+- 关联模块：FocusTimer / FocusTimerPaperScene / FocusMainCard / FocusFullscreenScene / Focus visual QA
 
 - 日期：2026-05-28
 - 对话类型：关键错误 / 关键纠偏
 - 对话摘要：用户继续指出 FocusTimer 两个主卡相对背景下方位置与 DailySummary 不一致，整体大幅偏下，且两个主卡上方留白边距过多。
-- 落地动作：该轮曾先收紧 Focus visual QA 并微调 `.focus-greenhouse-scene__content` 的 `top/height`，但后续证明 1920x1080 `bottom≈911` 仍偏下；2026-05-29 已改为 DailySummary 式底部舞台锚定。
+- 落地动作：该轮曾先收紧 Focus visual QA 并微调 `.focus-paper-scene__content` 的 `top/height`，但后续证明 1920x1080 `bottom≈911` 仍偏下；2026-05-29 已改为 DailySummary 式底部舞台锚定。
 - 后续约束：FocusTimer 后续验收不能只看 `mainCardBottomDelta=0`，必须同时看主卡整体是否贴近 Figma/DailySummary 的背景石墙节奏，上方留白过多或 100% 缩放底边回到 `bottom≈911` 都算失败。
-- 关联模块：FocusTimer / FocusTimerGardenScene.css / visual QA / DailySummary reference
+- 关联模块：FocusTimer / FocusTimerPaperScene.css / visual QA / DailySummary reference
 
 - 日期：2026-05-29
 - 对话类型：关键错误 / 关键纠偏
 - 对话摘要：用户明确指出 100% 缩放下主卡下边缘依然非常往下，并强调 DailySummary 已有正确实现，应复用其方式而不是继续单独微调 Focus 坐标。
-- 落地动作：对照 `.figma/37_210/index.module.scss` 和 `DailySummaryGardenScene.css`，确认 Focus Figma 1920x1080 主卡约 `height=770 / bottom=858`；将 `.focus-greenhouse-scene__content` 改为 `inset: 0` 舞台、单行 grid、`align-items: end`、`padding-bottom: --focus-scene-stone-top-offset`，并把 visual QA 坐标带改为 1920x1080 `top≈70 / bottom≈869`、2048x1216 `top≈74 / bottom≈1004`、1180x860 `top≈60 / bottom≈748`。
+- 落地动作：对照 `.figma/37_210/index.module.scss` 和 `DailySummaryGardenScene.css`，确认 Focus Figma 1920x1080 主卡约 `height=770 / bottom=858`；将 `.focus-paper-scene__content` 改为 `inset: 0` 舞台、单行 grid、`align-items: end`、`padding-bottom: --focus-scene-stone-top-offset`，并把 visual QA 坐标带改为 1920x1080 `top≈70 / bottom≈869`、2048x1216 `top≈74 / bottom≈1004`、1180x860 `top≈60 / bottom≈748`。
 - 后续约束：以后遇到 FocusTimer 石墙贴边反馈，先量 Figma 原坐标、DailySummary 参考页和当前截图 metadata，再改 CSS；禁止把过宽 visual QA 当成完成证据。
-- 关联模块：FocusTimer / FocusTimerGardenScene.css / visual QA / DailySummary reference / Figma 37_210
+- 关联模块：FocusTimer / FocusTimerPaperScene.css / visual QA / DailySummary reference / Figma 37_210
 
 - 日期：2026-05-28
 - 对话类型：关键错误 / 关键纠偏
@@ -1955,7 +1964,7 @@
 - 对话摘要：用户要求 FocusTimer 右侧边栏可折叠隐藏。
 - 落地动作：`FocusMainCard` 增加本地折叠状态、右缘图标按钮、`data-side-panel-state` 与 `aria-hidden/aria-expanded`；折叠时隐藏 `选择专注内容 / 成长预览 / 专注成就` 侧栏，计时区保留并扩展可用空间；组件测试和 Focus visual QA 增加默认展开、点击折叠、再次恢复的检查。
 - 后续约束：右侧栏默认保持展开；折叠只影响主卡内部视觉布局，不清空当前专注选择、不改变计时状态、不新增持久化字段。后续改动不得把该区域恢复成不可折叠固定栏，也不得用可见文字按钮替代图标折叠控件。
-- 关联模块：FocusTimer / FocusMainCard / FocusTimerGardenScene.css / visual QA
+- 关联模块：FocusTimer / FocusMainCard / FocusTimerPaperScene.css / visual QA
 
 - 日期：2026-05-28
 - 对话类型：关键修改 / 关键约束
@@ -1981,7 +1990,7 @@
 - 日期：2026-05-29
 - 对话类型：关键修改 / 关键偏好 / 关键纠偏
 - 对话摘要：用户选择 FocusTimer 可读性采用“文字、按钮、图标加阴影 + 背景稍微减淡或虚化”的轻量方式，并要求专注主卡恢复颗粒质感和玻璃效果；底部三个按钮改回 UI 重构前的真实按钮样式但贴合淡黄和绿色，普通态与全屏态统一；显示设置按钮只能一层；设置弹窗右侧虚影、背景缩略图裁角、预设背景被清除、水壶位置、主卡石墙对齐都需要修正。
-- 落地动作：新增 `FocusControlButtons` 共享组件替代旧透明图片热区；`mpnkv0zl-6fh60of.png` 移入 Focus excluded 并删除运行时文件；`FocusTimerGardenScene.css` 增加轻量玻璃/颗粒层、文字阴影、单壳设置浮层、背景缩略图内层 frame 和新主卡坐标；`useFocusTimerMedia.removeBackground` 对预设背景做保护；补充 renderer、media compatibility、visual contrast 和 asset manifest 测试。
+- 落地动作：新增 `FocusControlButtons` 共享组件替代旧透明图片热区；`mpnkv0zl-6fh60of.png` 移入 Focus excluded 并删除运行时文件；`FocusTimerPaperScene.css` 增加轻量玻璃/颗粒层、文字阴影、单壳设置浮层、背景缩略图内层 frame 和新主卡坐标；`useFocusTimerMedia.removeBackground` 对预设背景做保护；补充 renderer、media compatibility、visual contrast 和 asset manifest 测试。
 - 后续约束：后续 FocusTimer 可读性不得使用厚重遮罩；普通态和全屏态控制按钮必须继续共享；清除背景只能回到 `植物温室` 默认，不得持久化为空白，也不得从素材库删除 `植物温室 / 沙漏背景` 两个预设；设置浮层外层只定位不画背景；主卡位置修改必须同步更新 visual QA 坐标带。
 - 关联模块：FocusTimer / FocusControlButtons / FocusTimerBackgroundPanel / useFocusTimerMedia / Focus visual QA
 
@@ -1997,28 +2006,28 @@
 - 对话摘要：用户再次指出 FocusTimer 普通态 `专注时刻 / 保持专注，成就更好的自己` 两行文字肉眼看不出阴影，全屏态 `尚未选择专注内容` 文字下方仍有被裁成矩形边界的阴影残留。
 - 落地动作：将普通态主标题/副标题阴影改为更明确的深色文字阴影；修正全屏内容名阴影继承链，让 `.focus-fullscreen-scene__selection` 显式 `text-shadow: none`，只保留外层 `drop-shadow`，并增加不可见 padding 作为阴影安全区；同步更新 visual contrast 回归测试。
 - 后续约束：后续修 FocusTimer 文字可读性时，不能只检查 CSS 是否存在 `text-shadow`，还要确认实际参数在浅背景上可见；带省略裁切的文字外层若需要阴影，必须阻断父级 `text-shadow` 继承，否则内层 `overflow: hidden` 会继续裁出矩形残影。
-- 关联模块：FocusTimer / FocusTimerGardenScene.css / FocusFullscreenScene.css / visual contrast tests
+- 关联模块：FocusTimer / FocusTimerPaperScene.css / FocusFullscreenScene.css / visual contrast tests
 
 - 日期：2026-05-29
 - 对话类型：关键错误 / 关键纠偏
 - 对话摘要：用户指出 FocusTimer 左卡区域除左下前景大水壶外，还有一个水壶素材没有放到正确位置，导致视觉上像左侧多出一个错位水壶。
 - 落地动作：确认 `mpnkv0zu-zl78zq4.png` 是设计稿 `frame12` 中的下方右侧小绿水壶，而 `mpnkv0zu-nark7vl.png` 是左下前景大水壶；将小绿水壶从旧的 `right: -4px / bottom: -22px / width: 132px` 粗略贴边改为 Figma 下方右侧坐标规则，并补充 FocusGoalCard 回归测试。
 - 后续约束：后续调整 FocusTimer 左卡装饰时，必须区分藤条、水壶、前景大植物三类素材；`mpnkv0zu-zl78zq4.png` 不应被当作左侧悬浮装饰，也不能用百分比或负 bottom 粗略锚定导致缩放/高度变化后漂移。
-- 关联模块：FocusTimer / FocusGoalCard / FocusTimerGardenScene.css / visual QA
+- 关联模块：FocusTimer / FocusGoalCard / FocusTimerPaperScene.css / visual QA
 
 - 日期：2026-05-29
 - 对话类型：用户偏好 / 关键纠偏
 - 对话摘要：用户进一步明确：左侧多出来的那个小绿水壶不应继续放在左卡区域，而应移动到整个界面的右下角。
-- 落地动作：将 `mpnkv0zu-zl78zq4.png` 从 `FocusGoalCard` 内部移出，改为 `figmaGreenhouseAssetGroups.focus.sceneDecor.lowerRightWateringCan`，由 `FocusTimerGardenScene` 作为场景级右下角装饰渲染；删除旧的 `.focus-goal-card__decor--bottom` 定位，并补充右下角场景装饰回归测试。
+- 落地动作：将 `mpnkv0zu-zl78zq4.png` 从 `FocusGoalCard` 内部移出，改为 `figmaGreenhouseAssetGroups.focus.sceneDecor.lowerRightWateringCan`，由 `FocusTimerPaperScene` 作为场景级右下角装饰渲染；删除旧的 `.focus-goal-card__decor--bottom` 定位，并补充右下角场景装饰回归测试。
 - 后续约束：`mpnkv0zu-zl78zq4.png` 后续应被视为 FocusTimer 场景级右下角水壶，不再作为左卡内部装饰；调整左卡藤蔓或左下前景大水壶时，不得顺手把该素材迁回左侧卡片或用旧的 `bottomVine` 语义命名。
-- 关联模块：FocusTimer / FocusTimerGardenScene / FocusGoalCard / figmaAssetManifest
+- 关联模块：FocusTimer / FocusTimerPaperScene / FocusGoalCard / figmaAssetManifest
 
 - 日期：2026-05-29
 - 对话类型：关键错误 / 关键纠偏
 - 对话摘要：用户指出 FocusTimer 背景音在开头几秒反复循环，背景图定时随机的“自定义”下拉选择会让设置弹窗立刻消失，同时要求普通态主标题、副标题、计时数字改成白字黑影，并将右下角水壶再向右下移动。
 - 落地动作：`useFocusTimerMedia` 改用已加载音频源引用追踪当前 src，避免父组件 rerender 或浏览器归一化 `audio.src` 导致重复赋值重播；设置浮层点击外部逻辑新增 AntD portal 下拉层白名单；普通态专注标题/副标题/计时数字改为白色文字与黑色阴影；右下角小水壶改为更贴近右下角的 clamp 定位；补充音频、浮层、视觉样式回归测试。
 - 后续约束：背景音播放状态不得通过反复设置 `audio.src` 维持，比较时不能只信任浏览器返回的归一化 `audio.src`；FocusTimer 设置浮层内的 Select / InputNumber 等 AntD portal 交互不得触发外部点击关闭；普通态计时主视觉若用户要求白字黑影，不能再用 JSX inline 绿色覆盖 CSS。
-- 关联模块：FocusTimer / useFocusTimerMedia / FocusTimer settings popover / FocusTimerGardenScene
+- 关联模块：FocusTimer / useFocusTimerMedia / FocusTimer settings popover / FocusTimerPaperScene
 
 - 日期：2026-05-29
 - 对话类型：关键修改 / 关键偏好

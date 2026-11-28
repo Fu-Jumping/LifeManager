@@ -1006,7 +1006,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         width={800}
         fixedFooter
         closeLabel="关闭今日记录模板设置"
-        dataTestId="daily-summary-template-greenhouse-modal"
+        dataTestId="daily-summary-template-paper-modal"
         footer={[
           <Button key="cancel" onClick={() => setIsTemplateModalVisible(false)}>
             取消
@@ -1016,12 +1016,12 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           </Button>,
         ]}
       >
-        <div className="greenhouse-modal-form-stack">
-        <section className="greenhouse-modal-section-card">
+        <div className="paper-form-stack">
+        <section className="paper-section-card">
             <Text type="secondary">在此设置今日记录的默认模板。新的一天开始时，今日记录将自动填充此内容。</Text>
         </section>
-        <section className="greenhouse-modal-section-card">
-        <div className="greenhouse-modal-field-preview" style={{ overflow: 'hidden' }}>
+        <section className="paper-section-card">
+        <div className="paper-field-preview" style={{ overflow: 'hidden' }}>
             <Suspense
               fallback={(
                 <div

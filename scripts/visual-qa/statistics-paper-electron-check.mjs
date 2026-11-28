@@ -73,6 +73,7 @@ const inspect = (page) => page.evaluate(() => {
     sceneHasBackgroundSource: Boolean(scene?.getAttribute('data-background-source')),
     viewportClasses: viewport?.className ?? '',
     viewportOverflowY: viewport ? getComputedStyle(viewport).overflowY : null,
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
     sharedGreenhouseCount: document.querySelectorAll('[data-testid="lm-shared-greenhouse-background"]').length,
     pageKey: layer?.getAttribute('data-page-key') ?? null,
     transitionPhase: layer?.getAttribute('data-transition-phase') ?? null,

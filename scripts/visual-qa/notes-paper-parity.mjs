@@ -133,6 +133,7 @@ const createFixturePage = async (pageKey, viewport) => {
   });
   page.on('request', (request) => {
     // 共享 manifest 仍以 ?import&url 形式返回 URL 字符串，不是页面实际加载的图片。
+    // 负向守卫：以下 greenhouse 选择器/路径用于确认已删除的温室素材与装饰不再出现。
     if (request.resourceType() === 'image' && /figma-greenhouse[\\/]notes/i.test(request.url())) {
       forbiddenRequests.push(request.url());
     }
