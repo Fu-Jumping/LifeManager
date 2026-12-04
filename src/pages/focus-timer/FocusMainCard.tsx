@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronLeft, ChevronRight, Image as ImageIcon, Maximize2, Music2, PictureInPicture2, Settings } from 'lucide-react';
+import { FigmaIcon } from '../../components/design-system';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import { getFocusBackgroundAssetName } from './focusBackgroundAssets';
 import type { FocusSettingsPanelKey, UseFocusTimerControllerResult, UseFocusTimerMediaResult } from './types';
@@ -85,7 +85,7 @@ export const FocusMainCard: React.FC<FocusMainCardProps> = ({
           title="背景音设置"
           onClick={(event) => onOpenAudioPanel(event.currentTarget)}
         >
-          <Music2 aria-hidden="true" />
+          <FigmaIcon name="music" size={18} aria-hidden={true} />
         </button>
         <button
           type="button"
@@ -96,7 +96,7 @@ export const FocusMainCard: React.FC<FocusMainCardProps> = ({
           title="背景图设置"
           onClick={(event) => onOpenBackgroundPanel(event.currentTarget)}
         >
-          <ImageIcon aria-hidden="true" />
+          <FigmaIcon name="image" size={18} aria-hidden={true} />
         </button>
         <button
           type="button"
@@ -107,7 +107,7 @@ export const FocusMainCard: React.FC<FocusMainCardProps> = ({
           title="显示设置"
           onClick={(event) => onOpenDisplayPanel(event.currentTarget)}
         >
-          <Settings aria-hidden="true" size={18} />
+          <FigmaIcon name="settings" aria-hidden={true} size={18} />
         </button>
         <button
           type="button"
@@ -116,7 +116,7 @@ export const FocusMainCard: React.FC<FocusMainCardProps> = ({
           aria-label="打开悬浮窗"
           onClick={handleFloatingToggle}
         >
-          <PictureInPicture2 aria-hidden="true" size={18} />
+          <FigmaIcon name="pip" aria-hidden={true} size={18} />
         </button>
         <button
           type="button"
@@ -125,7 +125,7 @@ export const FocusMainCard: React.FC<FocusMainCardProps> = ({
           aria-label="进入全屏"
           onClick={onFullscreen}
         >
-          <Maximize2 aria-hidden="true" size={18} />
+          <FigmaIcon name="expand" aria-hidden={true} size={18} />
         </button>
       </div>
 
@@ -218,8 +218,8 @@ export const FocusMainCard: React.FC<FocusMainCardProps> = ({
         onClick={() => setIsSidePanelCollapsed((collapsed) => !collapsed)}
       >
         {isSidePanelCollapsed
-          ? <ChevronLeft aria-hidden="true" size={18} />
-          : <ChevronRight aria-hidden="true" size={18} />}
+          ? <FigmaIcon name="chevron-left" aria-hidden={true} size={18} />
+          : <FigmaIcon name="chevron-right" aria-hidden={true} size={18} />}
       </button>
 
       <aside

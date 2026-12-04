@@ -1,16 +1,7 @@
 import React from 'react';
 import { Button, Dropdown, Input, Tooltip } from 'antd';
 import type { InputRef, MenuProps } from 'antd';
-import {
-  ChevronLeft,
-  ChevronRight,
-  FilePlus2,
-  FileUp,
-  MoreHorizontal,
-  RefreshCw,
-  Search,
-  Share,
-} from 'lucide-react';
+import { FigmaIcon } from '../../../../components/design-system';
 import { paperFloatingPanelClassNames } from '../../../../components/paper';
 
 type Props = {
@@ -76,7 +67,7 @@ const NotesTopBar: React.FC<Props> = ({
             aria-label="后退"
             disabled={!canBack}
             onClick={onBack}
-            icon={<ChevronLeft size={16} strokeWidth={1.6} />}
+            icon={<FigmaIcon name="chevron-left" size={16} />}
           />
         </Tooltip>
         <Tooltip title="前进">
@@ -86,7 +77,7 @@ const NotesTopBar: React.FC<Props> = ({
             aria-label="前进"
             disabled={!canForward}
             onClick={onForward}
-            icon={<ChevronRight size={16} strokeWidth={1.6} />}
+            icon={<FigmaIcon name="chevron-right" size={16} />}
           />
         </Tooltip>
         <Tooltip title="刷新">
@@ -95,7 +86,7 @@ const NotesTopBar: React.FC<Props> = ({
             type="text"
             aria-label="刷新"
             onClick={onRefresh}
-            icon={<RefreshCw size={16} strokeWidth={1.6} />}
+            icon={<FigmaIcon name="refresh" size={16} />}
           />
         </Tooltip>
       </div>
@@ -108,7 +99,7 @@ const NotesTopBar: React.FC<Props> = ({
           placeholder="搜索标题或正文"
           aria-label="搜索笔记"
           allowClear
-          prefix={<Search size={14} strokeWidth={1.6} />}
+          prefix={<FigmaIcon name="search" size={14} />}
           className="notes-topbar-search notes-figma-topbar__search"
         />
       </div>
@@ -119,7 +110,7 @@ const NotesTopBar: React.FC<Props> = ({
         {showCreateAction ? (
           <Button
             className="notes-topbar-action notes-topbar-action--primary"
-            icon={<FilePlus2 size={16} strokeWidth={1.7} />}
+            icon={<FigmaIcon name="file-plus" size={16} />}
             onClick={onCreateNote}
           >
             新建笔记
@@ -129,7 +120,7 @@ const NotesTopBar: React.FC<Props> = ({
         {showImportAction ? (
           <Button
             className="notes-topbar-action"
-            icon={<FileUp size={16} strokeWidth={1.7} />}
+            icon={<FigmaIcon name="file-up" size={16} />}
             onClick={onImportMarkdown}
           >
             导入 Markdown
@@ -149,7 +140,7 @@ const NotesTopBar: React.FC<Props> = ({
                   type="text"
                   aria-label="分享"
                   disabled={shareDisabled}
-                  icon={<Share size={16} strokeWidth={1.6} />}
+                  icon={<FigmaIcon name="share" size={16} />}
                 />
               </Tooltip>
             </Dropdown>
@@ -160,7 +151,7 @@ const NotesTopBar: React.FC<Props> = ({
                 type="text"
                 aria-label="分享"
                 disabled={shareDisabled}
-                icon={<Share size={16} strokeWidth={1.6} />}
+                icon={<FigmaIcon name="share" size={16} />}
               />
             </Tooltip>
           )
@@ -178,7 +169,7 @@ const NotesTopBar: React.FC<Props> = ({
                   className="notes-topbar-btn"
                   type="text"
                   aria-label="更多"
-                  icon={<MoreHorizontal size={16} strokeWidth={1.6} />}
+                  icon={<FigmaIcon name="more" size={16} />}
                 />
               </Tooltip>
             </Dropdown>
@@ -188,7 +179,7 @@ const NotesTopBar: React.FC<Props> = ({
                 className="notes-topbar-btn"
                 type="text"
                 aria-label="更多"
-                icon={<MoreHorizontal size={16} strokeWidth={1.6} />}
+                icon={<FigmaIcon name="more" size={16} />}
               />
             </Tooltip>
           )

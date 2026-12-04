@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pause, Play, SkipForward, Square } from 'lucide-react';
+import { FigmaIcon } from '../../components/design-system';
 import './FocusControlButtons.css';
 
 export interface FocusControlButtonsProps {
@@ -42,7 +42,7 @@ export const FocusControlButtons: React.FC<FocusControlButtonsProps> = ({
         data-focus-control="next"
         onClick={onNextTrack}
       >
-        <SkipForward aria-hidden="true" size={23} />
+        <FigmaIcon name="skip-forward" aria-hidden={true} size={23} />
       </button>
       <button
         type="button"
@@ -59,7 +59,7 @@ export const FocusControlButtons: React.FC<FocusControlButtonsProps> = ({
           onPrimary();
         }}
       >
-        {hasStarted && isActive ? <Pause aria-hidden="true" size={28} /> : <Play aria-hidden="true" size={28} />}
+        {hasStarted && isActive ? <FigmaIcon name="pause" aria-hidden={true} size={28} /> : <FigmaIcon name="play" aria-hidden={true} size={28} />}
       </button>
       <button
         type="button"
@@ -70,7 +70,7 @@ export const FocusControlButtons: React.FC<FocusControlButtonsProps> = ({
         disabled={!hasStarted}
         onClick={onStop}
       >
-        <Square aria-hidden="true" size={22} />
+        <FigmaIcon name="stop" aria-hidden={true} size={22} />
       </button>
     </div>
   );

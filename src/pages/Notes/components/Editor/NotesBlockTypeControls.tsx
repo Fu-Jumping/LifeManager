@@ -8,30 +8,20 @@ import {
 } from '@mdxeditor/editor';
 import { Dropdown, Tooltip } from 'antd';
 import type { MenuProps } from 'antd';
-import {
-  Heading,
-  Heading1,
-  Heading2,
-  Heading3,
-  Heading4,
-  Heading5,
-  Heading6,
-  Pilcrow,
-  Quote,
-} from 'lucide-react';
+import { FigmaIcon, type FigmaIconName } from '../../../../components/design-system';
 import { paperFloatingPanelClassNames } from '../../../../components/paper';
 
 const HEADING_LEVELS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const;
 const notesToolbarTooltipClassNames = { root: paperFloatingPanelClassNames.tooltip };
 
-const HEADING_ICON_MAP = {
-  h1: Heading1,
-  h2: Heading2,
-  h3: Heading3,
-  h4: Heading4,
-  h5: Heading5,
-  h6: Heading6,
-} as const;
+const HEADING_ICON_MAP: Record<(typeof HEADING_LEVELS)[number], FigmaIconName> = {
+  h1: 'heading-1',
+  h2: 'heading-2',
+  h3: 'heading-3',
+  h4: 'heading-4',
+  h5: 'heading-5',
+  h6: 'heading-6',
+};
 
 const getHeadingLevel = (blockType: BlockType | '') => {
   const match = /^h([1-6])$/.exec(blockType);
@@ -51,10 +41,10 @@ export const NotesBlockTypeControls: React.FC = () => {
   const headingMenu = useMemo<MenuProps>(
     () => ({
       items: HEADING_LEVELS.map((level) => {
-        const Icon = HEADING_ICON_MAP[level];
+        const iconName = HEADING_ICON_MAP[level];
         return {
           key: level,
-          icon: <Icon size={16} strokeWidth={1.6} />,
+          icon: <FigmaIcon name={iconName} size={16} />,
           label: t('toolbar.blockTypes.heading', 'Heading {{level}}', {
             level: level.slice(1),
           }),
@@ -75,7 +65,7 @@ export const NotesBlockTypeControls: React.FC = () => {
       })
     : t('toolbar.blockTypeSelect.headingLevel', 'Heading level');
 
-  const HeadingIcon = headingLevel ? HEADING_ICON_MAP[`h${headingLevel}` as keyof typeof HEADING_ICON_MAP] : Heading;
+  const headingIconName: FigmaIconName = headingLevel ? HEADING_ICON_MAP[`h${headingLevel}` as keyof typeof HEADING_ICON_MAP] : 'heading';
 
   return (
     <div className="notes-toolbar-blocktype-group" aria-label={t('toolbar.blockTypeSelect.placeholder', 'Block type')}>
@@ -88,7 +78,7 @@ export const NotesBlockTypeControls: React.FC = () => {
           aria-label={paragraphLabel}
           onClick={() => setBlockType('paragraph')}
         >
-          <Pilcrow size={16} strokeWidth={1.6} />
+          <FigmaIcon name="pilcrow" size={16} />
         </button>
       </Tooltip>
 
@@ -101,7 +91,7 @@ export const NotesBlockTypeControls: React.FC = () => {
           aria-label={quoteLabel}
           onClick={() => setBlockType('quote')}
         >
-          <Quote size={16} strokeWidth={1.6} />
+          <FigmaIcon name="quote" size={16} />
         </button>
       </Tooltip>
 
@@ -122,7 +112,7 @@ export const NotesBlockTypeControls: React.FC = () => {
               aria-haspopup="menu"
             >
               <span className="notes-heading-trigger-icon" aria-hidden="true">
-                <HeadingIcon size={16} strokeWidth={1.6} />
+                <FigmaIcon name={headingIconName} size={16} />
               </span>
             </button>
           </Tooltip>

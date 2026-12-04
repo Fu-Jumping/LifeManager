@@ -1,5 +1,5 @@
 import React from 'react';
-import { ClipboardList, Plus, Sprout } from 'lucide-react';
+import { FigmaIcon } from '../../components/design-system';
 import type { FocusLog } from '../../types';
 import type {
   FocusHabitView,
@@ -40,7 +40,7 @@ export const FocusGoalCard: React.FC<FocusGoalCardProps> = ({
     <section className="focus-goal-card" data-testid="focus-goal-card" aria-label="今日目标">
       <div className="focus-goal-card__shell">
         <header className="focus-goal-card__header">
-          <ClipboardList aria-hidden="true" />
+          <FigmaIcon name="clipboard" size={16} aria-hidden={true} />
           <h2>今日目标</h2>
         </header>
 
@@ -57,7 +57,7 @@ export const FocusGoalCard: React.FC<FocusGoalCardProps> = ({
             className={`focus-goal-card__tab${isTasksTab ? ' is-active' : ''}`}
             onClick={() => onTabChange('tasks')}
           >
-            {isTasksTab ? <ClipboardList aria-hidden="true" /> : null}
+            {isTasksTab ? <FigmaIcon name="clipboard" size={15} aria-hidden={true} /> : null}
             今日任务
           </button>
           <button
@@ -67,7 +67,7 @@ export const FocusGoalCard: React.FC<FocusGoalCardProps> = ({
             className={`focus-goal-card__tab${!isTasksTab ? ' is-active' : ''}`}
             onClick={() => onTabChange('habits')}
           >
-            {!isTasksTab ? <Sprout aria-hidden="true" /> : null}
+            {!isTasksTab ? <FigmaIcon name="sprout" size={15} aria-hidden={true} /> : null}
             习惯打卡
           </button>
         </div>
@@ -115,7 +115,7 @@ export const FocusGoalCard: React.FC<FocusGoalCardProps> = ({
 
         {allowManualEntry && (
           <button type="button" className="focus-goal-card__manual" onClick={onManualEntry}>
-            <Plus aria-hidden="true" />
+            <FigmaIcon name="plus" size={15} aria-hidden={true} />
             补录今日专注记录
           </button>
         )}

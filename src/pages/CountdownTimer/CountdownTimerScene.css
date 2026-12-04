@@ -42,17 +42,19 @@
 
 .countdown-timer-scene__new-button.ant-btn {
   flex-shrink: 0;
-  border-color: var(--lm-paper-accent);
-  background: var(--lm-paper-accent);
-  color: var(--lm-paper-text-inverse) !important;
-  box-shadow: none;
+  min-height: var(--lm-ds-size-md, 32px);
+  border-color: var(--lm-ds-theme-base, var(--lm-paper-accent));
+  border-radius: var(--lm-ds-radius-md, 8px);
+  background: var(--lm-ds-theme-base, var(--lm-paper-accent));
+  color: var(--lm-ds-theme-on-base, var(--lm-paper-text-inverse)) !important;
+  box-shadow: var(--lm-ds-shadow-comp-sm, none);
 }
 
 .countdown-timer-scene__new-button.ant-btn:hover,
 .countdown-timer-scene__new-button.ant-btn:focus-visible {
-  border-color: var(--lm-paper-accent-hover);
-  background: var(--lm-paper-accent-hover);
-  color: var(--lm-paper-text-inverse) !important;
+  border-color: var(--lm-ds-theme-base-hover, var(--lm-paper-accent-hover));
+  background: var(--lm-ds-theme-base-hover, var(--lm-paper-accent-hover));
+  color: var(--lm-ds-theme-on-base, var(--lm-paper-text-inverse)) !important;
 }
 
 .countdown-timer-scene__layout {

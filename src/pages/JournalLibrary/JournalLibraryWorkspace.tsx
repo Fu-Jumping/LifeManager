@@ -1,7 +1,7 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import { Button, Space, message } from 'antd';
 import type { MenuProps } from 'antd';
-import { FileSearch, FileText, FolderOpen, LoaderCircle } from 'lucide-react';
+import { FigmaIcon } from '../../components/design-system';
 import type { FileNode, NoteSearchResult } from '../../global';
 import CustomLoading from '../../components/CustomLoading';
 import { PaperModal } from '../../components/paper';
@@ -155,13 +155,13 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     {
       key: 'copy-markdown',
       label: '复制 Markdown 内容',
-      icon: <FileText size={14} strokeWidth={1.6} />,
+      icon: <FigmaIcon name="file-text" size={14} />,
       disabled: !activeFile,
     },
     {
       key: 'open-in-explorer',
       label: '在资源管理器中打开',
-      icon: <FolderOpen size={14} strokeWidth={1.6} />,
+      icon: <FigmaIcon name="folder-open" size={14} />,
       disabled: !activeFile,
     },
   ];
@@ -227,7 +227,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     if (trimmedSearchQuery.length < 2) {
       return (
         <div className="notes-search-state">
-          <FileSearch size={22} strokeWidth={1.6} />
+          <FigmaIcon name="file-search" size={22} />
           <div className="notes-search-state-title">至少输入 2 个字符</div>
           <div className="notes-search-state-copy">可按日期、标题或正文片段搜索日记。</div>
         </div>
@@ -237,7 +237,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     if (searchState === 'loading') {
       return (
         <div className="notes-search-state">
-          <LoaderCircle size={22} strokeWidth={1.6} className="notes-spin" />
+          <FigmaIcon name="loader" size={22} spin className="notes-spin" />
           <div className="notes-search-state-title">正在搜索日记</div>
           <div className="notes-search-state-copy">优先匹配日期标题，其次匹配正文内容。</div>
         </div>
@@ -247,7 +247,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     if (searchState === 'error') {
       return (
         <div className="notes-search-state">
-          <FileSearch size={22} strokeWidth={1.6} />
+          <FigmaIcon name="file-search" size={22} />
           <div className="notes-search-state-title">搜索失败</div>
           <div className="notes-search-state-copy">请稍后重试，或检查日记目录是否可用。</div>
         </div>
@@ -257,7 +257,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     if (searchResults.length === 0) {
       return (
         <div className="notes-search-state">
-          <FileSearch size={22} strokeWidth={1.6} />
+          <FigmaIcon name="file-search" size={22} />
           <div className="notes-search-state-title">没有找到匹配的日记</div>
           <div className="notes-search-state-copy">试试输入完整日期，或正文中的关键词。</div>
         </div>
@@ -305,7 +305,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     if (fileTree.length === 0) {
       return (
         <div className="notes-search-state">
-          <FileText size={28} strokeWidth={1.6} />
+          <FigmaIcon name="file-text" size={28} />
           <div className="notes-search-state-title">还没有可查看的日记</div>
           <div className="notes-search-state-copy">先在每日总结里写下今日记录，日记库会自动生成文档。</div>
         </div>
@@ -418,7 +418,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
           ) : (
             <div className="notes-empty">
               <div className="notes-empty-card">
-                <FileText size={56} strokeWidth={1.2} />
+                <FigmaIcon name="file-text" size={56} />
                 <div className="notes-empty-title">选择一篇日记开始查看</div>
                 <div className="notes-empty-copy">
                   {rootPath ? `当前根目录 · ${rootPath}` : '当前还没有可用的日记目录'}

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Play } from 'lucide-react';
+import { FigmaIcon } from '../../components/design-system';
 import type { Habit } from '../../types';
 
 export interface FocusTargetRowProps {
@@ -48,7 +48,7 @@ export const FocusTargetRow: React.FC<FocusTargetRowProps> = ({
             className="focus-target-row__action"
             onClick={onComplete}
           >
-            <Check aria-hidden="true" />
+            <FigmaIcon name="check" size={14} aria-hidden={true} />
           </button>
         )}
         {kind === 'habit' && habitType === 'boolean' && (
@@ -58,7 +58,7 @@ export const FocusTargetRow: React.FC<FocusTargetRowProps> = ({
             className="focus-target-row__action"
             onClick={onComplete}
           >
-            <Check aria-hidden="true" />
+            <FigmaIcon name="check" size={14} aria-hidden={true} />
           </button>
         )}
         {kind === 'habit' && habitType === 'count' && (
@@ -77,7 +77,7 @@ export const FocusTargetRow: React.FC<FocusTargetRowProps> = ({
           className="focus-target-row__action"
           onClick={onStartFocus}
         >
-          <Play aria-hidden="true" />
+          <FigmaIcon name="play" size={14} aria-hidden={true} />
         </button>
         {kind === 'task' && (
           <button

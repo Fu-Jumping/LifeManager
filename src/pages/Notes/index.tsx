@@ -4,19 +4,7 @@ import { useCallback } from 'react';
 import { Button, Dropdown, Form, Input, Modal, Tooltip, message } from 'antd';
 import type { InputRef, MenuProps } from 'antd';
 import { createPortal } from 'react-dom';
-import {
-  Copy,
-  FilePlus2,
-  FileSearch,
-  FileText,
-  FileUp,
-  FolderOpen,
-  LoaderCircle,
-  MoreHorizontal,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Search,
-} from 'lucide-react';
+import { FigmaIcon } from '../../components/design-system';
 import type { FileNode, NoteSearchResult } from '../../global';
 import { getNotesAPI } from '../../services/notes';
 import CustomLoading from '../../components/CustomLoading';
@@ -415,19 +403,19 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     {
       key: 'copy-path',
       label: '复制文件路径',
-      icon: <Copy size={14} strokeWidth={1.6} />,
+      icon: <FigmaIcon name="copy" size={14} />,
       disabled: !activeFile,
     },
     {
       key: 'open-in-explorer',
       label: '在资源管理器中打开',
-      icon: <FolderOpen size={14} strokeWidth={1.6} />,
+      icon: <FigmaIcon name="folder-open" size={14} />,
       disabled: !activeFile,
     },
     {
       key: 'copy-markdown',
       label: '复制 Markdown 内容',
-      icon: <FileText size={14} strokeWidth={1.6} />,
+      icon: <FigmaIcon name="file-text" size={14} />,
       disabled: !activeFile,
     },
   ];
@@ -670,7 +658,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     if (trimmedSearchQuery.length < 2) {
       return (
         <div className="notes-search-state">
-          <FileSearch size={22} strokeWidth={1.6} />
+          <FigmaIcon name="file-search" size={22} />
           <div className="notes-search-state-title">至少输入 2 个字符</div>
           <div className="notes-search-state-copy">搜索标题、路径或正文内容。</div>
         </div>
@@ -680,7 +668,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     if (searchState === 'loading') {
       return (
         <div className="notes-search-state">
-          <LoaderCircle size={22} strokeWidth={1.6} className="notes-spin" />
+          <FigmaIcon name="loader" size={22} spin className="notes-spin" />
           <div className="notes-search-state-title">正在搜索笔记</div>
           <div className="notes-search-state-copy">按标题优先、正文其次返回结果。</div>
         </div>
@@ -690,7 +678,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     if (searchState === 'error') {
       return (
         <div className="notes-search-state">
-          <FileSearch size={22} strokeWidth={1.6} />
+          <FigmaIcon name="file-search" size={22} />
           <div className="notes-search-state-title">搜索失败</div>
           <div className="notes-search-state-copy">请稍后重试或检查笔记目录。</div>
         </div>
@@ -700,7 +688,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     if (searchResults.length === 0) {
       return (
         <div className="notes-search-state">
-          <FileSearch size={22} strokeWidth={1.6} />
+          <FigmaIcon name="file-search" size={22} />
           <div className="notes-search-state-title">没有找到匹配的笔记</div>
           <div className="notes-search-state-copy">试试搜索标题、路径或正文内容</div>
         </div>
@@ -780,7 +768,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                   className="notes-rail-btn"
                   type="text"
                   aria-label="展开侧栏"
-                  icon={<PanelLeftOpen size={18} strokeWidth={1.7} />}
+                  icon={<FigmaIcon name="sidebar-open" size={18} />}
                   onClick={() => setSidebarCollapsed(false)}
                 />
               </Tooltip>
@@ -789,7 +777,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                   className="notes-rail-btn"
                   type="text"
                   aria-label="展开搜索"
-                  icon={<Search size={18} strokeWidth={1.7} />}
+                  icon={<FigmaIcon name="search" size={18} />}
                   onClick={handleExpandSearch}
                 />
               </Tooltip>
@@ -812,7 +800,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                         aria-label="工作区详情"
                         aria-haspopup="dialog"
                         aria-expanded={isWorkspacePanelOpen}
-                        icon={<MoreHorizontal size={18} strokeWidth={1.7} />}
+                        icon={<FigmaIcon name="more" size={18} />}
                         onClick={() => setIsWorkspacePanelOpen((open) => !open)}
                       />
                     </div>
@@ -820,7 +808,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                       className="notes-sidebar-toggle"
                       type="text"
                       aria-label="收起侧栏"
-                      icon={<PanelLeftClose size={18} strokeWidth={1.7} />}
+                      icon={<FigmaIcon name="sidebar-close" size={18} />}
                       onClick={() => setSidebarCollapsed(true)}
                     />
                   </div>
@@ -927,7 +915,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           ) : (
             <div className="notes-empty" onDrop={handleImportDrop} onDragOver={handleImportDragOver}>
               <div className="notes-empty-card">
-                <FileText size={56} strokeWidth={1.2} />
+                <FigmaIcon name="file-text" size={56} />
                 <div className="notes-empty-title">选择或创建一篇笔记</div>
                 <div className="notes-empty-copy">
                   {rootPath ? `当前根目录 · ${rootPath}` : '当前根目录未设置'}
@@ -935,13 +923,13 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                 <div className="notes-empty-actions">
                   <Button
                     type="primary"
-                    icon={<FilePlus2 size={16} strokeWidth={1.7} />}
+                    icon={<FigmaIcon name="file-plus" size={16} />}
                     onClick={() => openCreateModal('file')}
                   >
                     新建笔记
                   </Button>
                   <Button
-                    icon={<FileUp size={16} strokeWidth={1.7} />}
+                    icon={<FigmaIcon name="file-up" size={16} />}
                     onClick={handleImportClick}
                   >
                     导入 Markdown

@@ -20,9 +20,12 @@ export {
   PaperButton,
   PaperCard,
   PaperInput,
+  PaperListRow,
   PaperPage,
   PaperPopover,
+  PaperSection,
   PaperTabs,
   PaperTag,
   PaperToolbar,
 } from './Paper';
+export * from '../design-system';

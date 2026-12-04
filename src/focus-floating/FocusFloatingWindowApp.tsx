@@ -1,6 +1,6 @@
 import React from 'react';
 import dayjs from 'dayjs';
-import { ExternalLink, Pause, Play, X } from 'lucide-react';
+import { FigmaIcon } from '../components/design-system';
 import { useFocusSessionBridge } from '../pages/focus-timer/useFocusSessionBridge';
 import {
   buildFocusTimeDisplay,
@@ -45,7 +45,7 @@ const getPrimaryButtonMeta = (
   if (status === 'running') {
     return {
       title: '暂停计时',
-      icon: <Pause aria-hidden="true" size={16} />,
+      icon: <FigmaIcon name="pause" aria-hidden={true} size={16} />,
       disabled: false,
     };
   }
@@ -53,14 +53,14 @@ const getPrimaryButtonMeta = (
   if (status === 'paused') {
     return {
       title: '继续专注',
-      icon: <Play aria-hidden="true" size={16} />,
+      icon: <FigmaIcon name="play" aria-hidden={true} size={16} />,
       disabled: false,
     };
   }
 
   return {
     title: '暂无可控制的专注会话',
-    icon: <Play aria-hidden="true" size={16} />,
+    icon: <FigmaIcon name="play" aria-hidden={true} size={16} />,
     disabled: true,
   };
 };
@@ -438,7 +438,7 @@ const FocusFloatingWindowApp: React.FC = () => {
         aria-label="隐藏悬浮窗"
         onClick={() => void window.electronAPI?.focusFloatingHide?.()}
       >
-        <X aria-hidden="true" size={15} />
+        <FigmaIcon name="close" aria-hidden={true} size={15} />
       </button>
 
       <section className="focus-floating-window__ring" aria-label="专注进度">
@@ -513,7 +513,7 @@ const FocusFloatingWindowApp: React.FC = () => {
             aria-label="返回专注时钟"
             onClick={() => void window.electronAPI?.focusFloatingRevealMain?.()}
           >
-            <ExternalLink aria-hidden="true" size={16} />
+            <FigmaIcon name="external-link" aria-hidden={true} size={16} />
           </button>
         </div>
       </div>

@@ -1,6 +1,6 @@
 import React from 'react';
 import dayjs from 'dayjs';
-import { Timer } from 'lucide-react';
+import { FigmaIcon } from '../../components/design-system';
 import type { FocusLog } from '../../types';
 import type { FocusRecentRecordView } from './types';
 
@@ -30,7 +30,7 @@ export const FocusRecentRecords: React.FC<FocusRecentRecordsProps> = ({
           title={`${record.label} · ${record.duration} 分钟`}
           onClick={() => onOpenRecord(record.log)}
         >
-          <Timer aria-hidden="true" />
+          <FigmaIcon name="timer" size={14} aria-hidden={true} />
           <span>{formatRecordDate(record.date)}</span>
           <strong>{record.label}</strong>
         </button>

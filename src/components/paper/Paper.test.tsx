@@ -147,4 +147,20 @@ describe('Paper components', () => {
     expect(await screen.findByText('选择日期')).toBeInTheDocument();
     expect(document.querySelector('.ant-popover')).toHaveClass('paper-floating');
   });
+
+  it('renders decarded PaperSection and PaperListRow primitives with semantic structure', async () => {
+    const { PaperListRow, PaperSection } = await import('./Paper');
+    const { container } = render(
+      <PaperSection title="今日规划" extra={<span>共 2 项</span>}>
+        <PaperListRow extra={<button type="button">完成</button>}>
+          <span>晨间阅读</span>
+        </PaperListRow>
+      </PaperSection>,
+    );
+
+    expect(container.querySelector('.paper-section')).toBeInTheDocument();
+    expect(screen.getByText('今日规划')).toBeInTheDocument();
+    expect(container.querySelector('.paper-list-row')).toBeInTheDocument();
+    expect(screen.getByText('晨间阅读')).toBeInTheDocument();
+  });
 });

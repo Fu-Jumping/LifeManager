@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Lock, Sparkles } from 'lucide-react';
+import { FigmaIcon } from '../../components/design-system';
 import type { FocusAchievementView, FocusSelection } from './types';
 
 export interface FocusGrowthPanelProps {
@@ -22,7 +22,7 @@ export const FocusGrowthPanel: React.FC<FocusGrowthPanelProps> = ({
           <div className="focus-growth-panel__eyebrow">当前内容</div>
           <div className="focus-growth-panel__selection">{selectionLabel}</div>
         </div>
-        <Sparkles className="focus-growth-panel__plant" aria-hidden="true" />
+        <FigmaIcon name="sparkle" className="focus-growth-panel__plant" size={24} aria-hidden={true} />
       </div>
 
       <div className="focus-growth-panel__block">
@@ -38,7 +38,7 @@ export const FocusGrowthPanel: React.FC<FocusGrowthPanelProps> = ({
               key={achievement.key}
               className={`focus-growth-panel__achievement${achievement.unlocked ? ' is-unlocked' : ''}`}
             >
-              {achievement.unlocked ? <Check aria-hidden="true" /> : <Lock aria-hidden="true" />}
+              {achievement.unlocked ? <FigmaIcon name="check" size={16} aria-hidden={true} /> : <FigmaIcon name="lock" size={16} aria-hidden={true} />}
               <div>
                 <strong>{achievement.title}</strong>
                 <span>{achievement.progressText}</span>

@@ -57,7 +57,7 @@ const SidebarMenuDnd: React.FC<SidebarMenuDndProps> = ({
                         {...dragProvided.draggableProps}
                         {...dragProvided.dragHandleProps}
                         onClick={() => onNavigate(item.key)}
-                        className={`sidebar-item ${sidebarStateClass} ${currentKey === item.key ? 'active' : ''} ${snapshot.isDragging ? 'dragging' : ''}`}
+                        className={`sidebar-item ${sidebarStateClass}${item.key === '11' ? ' sidebar-item--ai' : ''} ${currentKey === item.key ? 'active' : ''} ${snapshot.isDragging ? 'dragging' : ''}`}
                         data-testid={`sidebar-nav-${item.key}`}
                         style={itemStyle}
                       >

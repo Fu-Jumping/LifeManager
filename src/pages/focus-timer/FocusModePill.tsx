@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronDown } from 'lucide-react';
+import { FigmaIcon } from '../../components/design-system';
 import type { FocusTimerMode } from './types';
 
 export interface FocusModePillProps {
@@ -101,7 +101,7 @@ export const FocusModePill: React.FC<FocusModePillProps> = ({
         }}
       >
         <span>{getModeLabel(mode)}</span>
-        <ChevronDown className="focus-mode-pill__arrow" aria-hidden="true" size={16} strokeWidth={2.4} />
+        <FigmaIcon name="chevron-down" className="focus-mode-pill__arrow" aria-hidden={true} size={16} />
       </button>
 
       {menuRendered ? (

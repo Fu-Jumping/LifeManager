@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button } from 'antd';
-import { Eye, EyeOff } from 'lucide-react';
+import { FigmaIcon } from '../../../../components/design-system';
 import {
   getDisplayModeLabel,
   type NotesEditorDisplayMode,
@@ -40,7 +40,7 @@ const NotesEditorStatusbar: React.FC<NotesEditorStatusbarProps> = ({
         type="text"
         size="small"
         onClick={onTogglePreviewMode}
-        icon={isPreviewMode ? <EyeOff size={14} strokeWidth={1.6} /> : <Eye size={14} strokeWidth={1.6} />}
+        icon={isPreviewMode ? <FigmaIcon name="eye-off" size={14} /> : <FigmaIcon name="eye" size={14} />}
       >
         {isPreviewMode ? '编辑模式' : '实时预览'}
       </Button>

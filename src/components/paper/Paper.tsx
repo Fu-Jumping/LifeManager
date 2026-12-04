@@ -16,6 +16,52 @@ export const PaperPage: React.FC<PaperPageProps> = ({
   <main {...props} className={`paper-page paper-page--${variant} ${className}`.trim()}>{children}</main>
 );
 
+type PaperSectionProps = React.HTMLAttributes<HTMLElement> & {
+  title?: React.ReactNode;
+  extra?: React.ReactNode;
+};
+
+export const PaperSection: React.FC<PaperSectionProps> = ({
+  title,
+  extra,
+  className = '',
+  children,
+  ...props
+}) => {
+  const titleId = useId();
+  return (
+    <section
+      {...props}
+      className={`paper-section ${className}`.trim()}
+      aria-labelledby={title ? titleId : props['aria-labelledby']}
+    >
+      {title || extra ? (
+        <header className="paper-section__header">
+          {title ? <h2 id={titleId} className="paper-section__title">{title}</h2> : <span />}
+          {extra ? <div className="paper-section__extra">{extra}</div> : null}
+        </header>
+      ) : null}
+      <div className="paper-section__body">{children}</div>
+    </section>
+  );
+};
+
+type PaperListRowProps = React.HTMLAttributes<HTMLDivElement> & {
+  extra?: React.ReactNode;
+};
+
+export const PaperListRow: React.FC<PaperListRowProps> = ({
+  extra,
+  className = '',
+  children,
+  ...props
+}) => (
+  <div {...props} className={`paper-list-row ${className}`.trim()}>
+    <div className="paper-list-row__main">{children}</div>
+    {extra ? <div className="paper-list-row__extra">{extra}</div> : null}
+  </div>
+);
+
 type PaperCardProps = React.HTMLAttributes<HTMLElement> & {
   title?: React.ReactNode;
   extra?: React.ReactNode;

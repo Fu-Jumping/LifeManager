@@ -16,9 +16,9 @@
     display: flex;
     flex-direction: column;
     padding: 12px 16px;
-    border: 1px solid var(--color-border-subtle, rgba(0, 0, 0, 0.08));
-    border-radius: 10px;
-    background: var(--color-bg-subtle, rgba(0, 0, 0, 0.02));
+    border: 1px solid var(--lm-ds-border-separator, rgba(0, 0, 0, 0.08));
+    border-radius: var(--lm-ds-radius-lg, 10px);
+    background: var(--lm-ds-fill-1, rgba(0, 0, 0, 0.02));
 }
 
 .calendar-reflection-launcher__history {
@@ -41,8 +41,8 @@
     flex-direction: column;
     gap: 8px;
     padding: 8px 12px;
-    border: 1px solid var(--color-border-subtle, rgba(0, 0, 0, 0.08));
-    border-radius: 10px;
+    border: 1px solid var(--lm-ds-border-separator, rgba(0, 0, 0, 0.08));
+    border-radius: var(--lm-ds-radius-lg, 10px);
 }
 
 .calendar-reflection-launcher__letter-detail {

@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Dropdown, Tree, message } from 'antd';
 import type { MenuProps, TreeProps } from 'antd';
 import type { DataNode } from 'antd/es/tree';
-import { ChevronDown, ChevronRight, File as FileIcon, FileText, Folder, MoreHorizontal } from 'lucide-react';
+import { FigmaIcon } from '../../../../components/design-system';
 import type { FileNode } from '../../../../global';
 import { getNotesAPI } from '../../../../services/notes';
 import { paperFloatingPanelClassNames } from '../../../../components/paper';
@@ -127,20 +127,20 @@ const FileTree: React.FC<FileTreeProps> = ({
             {
               key: 'new-file-here',
               label: '在此文件夹中新建笔记',
-              icon: <FileText size={14} strokeWidth={1.6} />,
+              icon: <FigmaIcon name="file-text" size={14} />,
             },
             {
               key: 'new-folder-here',
               label: '在此文件夹中新建文件夹',
-              icon: <Folder size={14} strokeWidth={1.6} />,
+              icon: <FigmaIcon name="folder" size={14} />,
             },
             { type: 'divider' as const },
           ]
         : []),
-      { key: 'rename', label: '重命名', icon: <FileIcon size={14} strokeWidth={1.6} /> },
-      { key: 'reveal', label: '在资源管理器打开', icon: <Folder size={14} strokeWidth={1.6} /> },
+      { key: 'rename', label: '重命名', icon: <FigmaIcon name="file" size={14} /> },
+      { key: 'reveal', label: '在资源管理器打开', icon: <FigmaIcon name="folder" size={14} /> },
       { type: 'divider' as const },
-      { key: 'delete', label: '删除', danger: true, icon: <MoreHorizontal size={14} strokeWidth={1.6} /> },
+      { key: 'delete', label: '删除', danger: true, icon: <FigmaIcon name="more" size={14} /> },
     ],
     onClick: ({ key }) => handleMenuClick(key, path),
   });
@@ -190,9 +190,9 @@ const FileTree: React.FC<FileTreeProps> = ({
             <span className="notes-tree-switcher-icon">
               <span className="notes-tree-switcher-glyph">
                 {expanded ? (
-                  <ChevronDown size={12} strokeWidth={1.6} color="var(--color-text-tertiary)" />
+                  <FigmaIcon name="chevron-down" size={12} style={{ color: 'var(--color-text-tertiary)' }} />
                 ) : (
-                  <ChevronRight size={12} strokeWidth={1.6} color="var(--color-text-tertiary)" />
+                  <FigmaIcon name="chevron-right" size={12} style={{ color: 'var(--color-text-tertiary)' }} />
                 )}
               </span>
             </span>
@@ -207,9 +207,9 @@ const FileTree: React.FC<FileTreeProps> = ({
               <div className="notes-tree-node-row">
                 <span className="notes-tree-node-icon" aria-hidden="true">
                   {isDirectory ? (
-                    <Folder size={16} strokeWidth={1.6} color="currentColor" />
+                    <FigmaIcon name="folder" size={16} />
                   ) : (
-                    <FileText size={16} strokeWidth={1.6} color="currentColor" />
+                    <FigmaIcon name="file-text" size={16} />
                   )}
                 </span>
                 <span className="notes-tree-node-label">{node.title as React.ReactNode}</span>
@@ -250,9 +250,9 @@ const FileTree: React.FC<FileTreeProps> = ({
               >
                 <span className="notes-tree-node-icon" aria-hidden="true">
                   {isDirectory ? (
-                    <Folder size={16} strokeWidth={1.6} color="currentColor" />
+                    <FigmaIcon name="folder" size={16} />
                   ) : (
-                    <FileText size={16} strokeWidth={1.6} color="currentColor" />
+                    <FigmaIcon name="file-text" size={16} />
                   )}
                 </span>
                 <span className="notes-tree-node-label">{node.title as React.ReactNode}</span>
@@ -270,7 +270,7 @@ const FileTree: React.FC<FileTreeProps> = ({
                       onClick={(event) => event.stopPropagation()}
                       onKeyDown={(event) => event.stopPropagation()}
                     >
-                      <MoreHorizontal size={16} strokeWidth={1.6} color="currentColor" />
+                      <FigmaIcon name="more" size={16} />
                     </button>
                   </Dropdown>
                 </span>

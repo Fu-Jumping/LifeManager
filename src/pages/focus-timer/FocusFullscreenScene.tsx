@@ -1,5 +1,5 @@
 import React from 'react';
-import { Image as ImageIcon, Minimize2, Music2, PanelLeftClose, PanelLeftOpen, Settings } from 'lucide-react';
+import { FigmaIcon } from '../../components/design-system';
 import { getFocusBackgroundAssetName } from './focusBackgroundAssets';
 import type { FocusSettingsPanelKey, UseFocusTimerControllerResult, UseFocusTimerMediaResult } from './types';
 import { FocusControlButtons } from './FocusControlButtons';
@@ -114,8 +114,8 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
           }}
         >
           {isSettingsDrawerOpen && !isSettingsDrawerClosing
-            ? <PanelLeftClose aria-hidden="true" size={20} />
-            : <PanelLeftOpen aria-hidden="true" size={20} />}
+            ? <FigmaIcon name="sidebar-close" aria-hidden={true} size={20} />
+            : <FigmaIcon name="sidebar-open" aria-hidden={true} size={20} />}
         </button>
 
         {isSettingsDrawerVisible ? (
@@ -137,7 +137,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
               aria-pressed={activeSettingsPanel === 'audio'}
               onClick={(event) => onOpenAudioPanel(event.currentTarget)}
             >
-              <Music2 aria-hidden="true" />
+              <FigmaIcon name="music" size={20} aria-hidden={true} />
             </button>
             <button
               type="button"
@@ -149,7 +149,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
               aria-pressed={activeSettingsPanel === 'background'}
               onClick={(event) => onOpenBackgroundPanel(event.currentTarget)}
             >
-              <ImageIcon aria-hidden="true" />
+              <FigmaIcon name="image" size={20} aria-hidden={true} />
             </button>
             <button
               type="button"
@@ -161,7 +161,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
               aria-pressed={activeSettingsPanel === 'display'}
               onClick={(event) => onOpenDisplayPanel(event.currentTarget)}
             >
-              <Settings aria-hidden="true" size={20} />
+              <FigmaIcon name="settings" aria-hidden={true} size={20} />
             </button>
           </div>
         ) : null}
@@ -174,7 +174,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
         aria-label="退出全屏"
         onClick={onExitFullscreen}
       >
-        <Minimize2 aria-hidden="true" size={22} />
+        <FigmaIcon name="minimize" aria-hidden={true} size={22} />
       </button>
 
       <div className="focus-fullscreen-scene__center">

@@ -63,13 +63,13 @@
 .calendar-paper-toolbar__week-tag.ant-tag {
   margin: 0;
   padding: 2px 8px;
-  border: 0;
-  border-radius: 5px;
-  background: var(--lm-paper-accent-soft, #eef3ed);
-  color: var(--lm-paper-accent, #4f6f52);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 20px;
+  border: 1px solid var(--lm-ds-theme-border, #9fdab3);
+  border-radius: var(--lm-ds-radius-sm, 6px);
+  background: var(--lm-ds-theme-bg, var(--lm-paper-accent-soft, #eef3ed));
+  color: var(--lm-ds-theme-on-bg, var(--lm-paper-accent, #2a8851));
+  font-size: var(--lm-ds-font-caption, 12px);
+  font-weight: var(--lm-ds-weight-medium, 520);
+  line-height: 18px;
 }
 
 .calendar-paper-toolbar__semester {
@@ -89,24 +89,24 @@
 
 .calendar-paper-toolbar .ant-btn,
 .calendar-paper-toolbar .calendar-paper-action.ant-btn {
-  min-height: 32px;
-  border-color: var(--lm-paper-line, #e8e2da);
-  border-radius: 7px;
-  background: var(--lm-paper-surface, #fff);
-  color: var(--lm-paper-text, #1b1c1a);
-  box-shadow: none;
-  font-weight: 500;
+  min-height: var(--lm-ds-size-md, 32px);
+  border-color: var(--lm-ds-border, var(--lm-paper-line, #e8e2da));
+  border-radius: var(--lm-ds-radius-md, 8px);
+  background: var(--lm-ds-bg-secondary, var(--lm-paper-surface, #fff));
+  color: var(--lm-ds-label-primary, var(--lm-paper-text, #1b1c1a));
+  box-shadow: var(--lm-ds-shadow-comp-sm, none);
+  font-weight: var(--lm-ds-weight-medium, 520);
 }
 
 .calendar-paper-toolbar .calendar-paper-toolbar__nav .ant-btn,
 .calendar-paper-toolbar .calendar-paper-settings-button.ant-btn {
-  height: 32px;
+  height: var(--lm-ds-size-md, 32px);
   padding-inline: 8px;
-  border-color: var(--lm-paper-line, #e8e2da) !important;
-  border-radius: 7px !important;
-  background: var(--lm-paper-surface, #fff) !important;
-  color: var(--lm-paper-text, #1b1c1a) !important;
-  box-shadow: none !important;
+  border-color: var(--lm-ds-border, var(--lm-paper-line, #e8e2da)) !important;
+  border-radius: var(--lm-ds-radius-md, 8px) !important;
+  background: var(--lm-ds-bg-secondary, var(--lm-paper-surface, #fff)) !important;
+  color: var(--lm-ds-label-primary, var(--lm-paper-text, #1b1c1a)) !important;
+  box-shadow: var(--lm-ds-shadow-comp-sm, none) !important;
 }
 
 .calendar-paper-toolbar .calendar-paper-settings-button.ant-btn {
@@ -127,15 +127,15 @@
 }
 
 .calendar-paper-toolbar .calendar-paper-action--primary.ant-btn {
-  border-color: var(--lm-paper-accent, #4f6f52);
-  background: var(--lm-paper-accent, #4f6f52);
-  color: #fff;
+  border-color: var(--lm-ds-theme-base, var(--lm-paper-accent, #34a360));
+  background: var(--lm-ds-theme-base, var(--lm-paper-accent, #34a360));
+  color: var(--lm-ds-theme-on-base, #fff);
 }
 
 .calendar-paper-toolbar .calendar-paper-action--primary.ant-btn:hover {
-  border-color: var(--lm-paper-accent-hover, var(--lm-paper-accent, #4f6f52)) !important;
-  background: var(--lm-paper-accent-hover, var(--lm-paper-accent, #4f6f52)) !important;
-  color: #fff !important;
+  border-color: var(--lm-ds-theme-base-hover, var(--lm-paper-accent-hover, #53b578)) !important;
+  background: var(--lm-ds-theme-base-hover, var(--lm-paper-accent-hover, #53b578)) !important;
+  color: var(--lm-ds-theme-on-base, #fff) !important;
 }
 
 .calendar-paper-toolbar__actions {
@@ -435,11 +435,11 @@
 
 .calendar-paper-review-modal .ant-btn-icon-only.ant-btn,
 .calendar-paper-review-modal .ant-modal-close {
-  border-color: var(--lm-paper-line, #e8e2da) !important;
-  border-radius: 7px !important;
-  background: var(--lm-paper-surface, #fff) !important;
-  color: var(--lm-paper-text, #1b1c1a) !important;
-  box-shadow: none !important;
+  border-color: var(--lm-ds-border, var(--lm-paper-line, #e8e2da)) !important;
+  border-radius: var(--lm-ds-radius-md, 8px) !important;
+  background: var(--lm-ds-bg-secondary, var(--lm-paper-surface, #fff)) !important;
+  color: var(--lm-ds-label-primary, var(--lm-paper-text, #1b1c1a)) !important;
+  box-shadow: var(--lm-ds-shadow-comp-sm, none) !important;
 }
 
 .calendar-paper-review-modal .ant-btn-icon-only.ant-btn:hover,

@@ -147,21 +147,21 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
-  height: 42px;
-  border: 1px solid var(--lm-paper-line);
-  border-radius: 10px;
-  background: var(--lm-paper-surface);
-  color: var(--lm-paper-text);
-  box-shadow: none;
-  font-family: var(--lm-paper-font);
-  font-size: 13px;
+  height: var(--lm-ds-size-lg, 40px);
+  border: 1px solid var(--lm-ds-border, var(--lm-paper-line));
+  border-radius: var(--lm-ds-radius-lg, 10px);
+  background: var(--lm-ds-bg-secondary, var(--lm-paper-surface));
+  color: var(--lm-ds-label-primary, var(--lm-paper-text));
+  box-shadow: var(--lm-ds-shadow-comp-sm, none);
+  font-family: var(--lm-ds-font, var(--lm-paper-font));
+  font-size: var(--lm-ds-font-body, 13px);
   line-height: 1;
   white-space: nowrap;
   transition: border-color var(--lm-paper-motion-fast), color var(--lm-paper-motion-fast), background-color var(--lm-paper-motion-fast);
 }
 
 .task-manager-toolbar__icon-button.ant-btn {
-  min-width: 42px;
+  min-width: var(--lm-ds-size-lg, 40px);
   padding-inline: 12px;
 }
 
@@ -189,25 +189,25 @@
 .task-manager-toolbar__create.ant-btn {
   min-width: 124px;
   padding-inline: 16px;
-  border-color: var(--lm-paper-accent);
-  background: var(--lm-paper-accent);
-  color: var(--lm-paper-on-accent);
-  font-weight: 600;
+  border-color: var(--lm-ds-theme-base, var(--lm-paper-accent));
+  background: var(--lm-ds-theme-base, var(--lm-paper-accent));
+  color: var(--lm-ds-theme-on-base, var(--lm-paper-on-accent));
+  font-weight: var(--lm-ds-weight-semibold, 600);
 }
 
 .task-manager-toolbar__icon-button.ant-btn:hover,
 .task-manager-toolbar__icon-button.ant-btn:focus-visible,
 .task-manager-toolbar__filter-button--open.ant-btn {
-  border-color: var(--lm-paper-accent);
-  background: var(--lm-paper-accent-soft);
-  color: var(--lm-paper-accent-strong);
+  border-color: var(--lm-ds-theme-border-active, var(--lm-paper-accent));
+  background: var(--lm-ds-theme-bg, var(--lm-paper-accent-soft));
+  color: var(--lm-ds-theme-on-bg, var(--lm-paper-accent-strong));
 }
 
 .task-manager-toolbar__create.ant-btn:hover,
 .task-manager-toolbar__create.ant-btn:focus-visible {
-  border-color: var(--lm-paper-accent-strong);
-  background: var(--lm-paper-accent-strong);
-  color: var(--lm-paper-on-accent);
+  border-color: var(--lm-ds-theme-base-hover, var(--lm-paper-accent-strong));
+  background: var(--lm-ds-theme-base-hover, var(--lm-paper-accent-strong));
+  color: var(--lm-ds-theme-on-base, var(--lm-paper-on-accent));
 }
 
 .task-manager-filter-badge--idle .ant-badge-count {
@@ -718,13 +718,14 @@
   gap: 5px;
   width: fit-content;
   max-width: 100%;
-  min-height: 25px;
+  min-height: var(--lm-ds-size-sm, 24px);
   border: 1px solid var(--pill-color);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--pill-color) 7%, var(--lm-paper-surface));
-  padding: 3px 7px;
-  color: var(--lm-paper-text);
+  border-radius: var(--lm-ds-radius-sm, 6px);
+  background: color-mix(in srgb, var(--pill-color) 7%, var(--lm-ds-bg-secondary, var(--lm-paper-surface)));
+  padding: 2px 7px;
+  color: var(--lm-ds-label-primary, var(--lm-paper-text));
   font-size: 12px;
+  font-weight: var(--lm-ds-weight-medium, 520);
   line-height: 16px;
   white-space: nowrap;
   box-sizing: border-box;

@@ -177,7 +177,7 @@ describe('Notes toolbar layout', () => {
     expect(quoteButton).toHaveAttribute('data-state', 'off');
     expect(headingTrigger).toHaveAttribute('data-state', 'off');
     expect(container.querySelector('.notes-heading-trigger-badge')).not.toBeInTheDocument();
-    expect(headingTrigger.querySelector('svg.lucide-heading')).toBeInTheDocument();
+    expect(headingTrigger.querySelector('svg[data-figma-icon="heading"]')).toBeInTheDocument();
 
     testState.currentBlockType = 'quote';
     rerender(<MdxEditorWrapper markdown="abc" fileName="C:\\notes\\a.md" onChange={() => {}} isSaving={false} />);
@@ -189,7 +189,7 @@ describe('Notes toolbar layout', () => {
     expect(quoteButton).toHaveAttribute('data-state', 'on');
     expect(headingTrigger).toHaveAttribute('data-state', 'off');
     expect(container.querySelector('.notes-heading-trigger-badge')).not.toBeInTheDocument();
-    expect(headingTrigger.querySelector('svg.lucide-heading')).toBeInTheDocument();
+    expect(headingTrigger.querySelector('svg[data-figma-icon="heading"]')).toBeInTheDocument();
 
     testState.currentBlockType = 'h2';
     rerender(<MdxEditorWrapper markdown="abc" fileName="C:\\notes\\a.md" onChange={() => {}} isSaving={false} />);
@@ -201,7 +201,7 @@ describe('Notes toolbar layout', () => {
     expect(quoteButton).toHaveAttribute('data-state', 'off');
     expect(headingTrigger).toHaveAttribute('data-state', 'on');
     expect(container.querySelector('.notes-heading-trigger-badge')).not.toBeInTheDocument();
-    expect(headingTrigger.querySelector('svg.lucide-heading-2')).toBeInTheDocument();
+    expect(headingTrigger.querySelector('svg[data-figma-icon="heading-2"]')).toBeInTheDocument();
 
     testState.currentBlockType = 'h3';
     rerender(<MdxEditorWrapper markdown="abc" fileName="C:\\notes\\a.md" onChange={() => {}} isSaving={false} />);
@@ -209,7 +209,7 @@ describe('Notes toolbar layout', () => {
     headingTrigger = screen.getByRole('button', { name: /标题级别/ });
     expect(headingTrigger).toHaveAttribute('data-state', 'on');
     expect(container.querySelector('.notes-heading-trigger-badge')).not.toBeInTheDocument();
-    expect(headingTrigger.querySelector('svg.lucide-heading-3')).toBeInTheDocument();
+    expect(headingTrigger.querySelector('svg[data-figma-icon="heading-3"]')).toBeInTheDocument();
   });
 
   it('publishes paragraph and quote block type changes through applyBlockType$', () => {

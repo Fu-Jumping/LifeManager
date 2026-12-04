@@ -2,7 +2,7 @@
 
 适用范围：当你已经知道想改什么，只需要最快找到入口文件
 
-最后更新时间：2026-11-28
+最后更新时间：2026-12-04
 
 > **温室拆除标注（2026-11-27）**：温室系统已整体拆除，纸面是唯一视觉基线。主弹窗用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换用 `PaperSegmentedControl`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`，全屏页集合是 `FULL_BLEED_PAGE_KEYS`。`src/styles/greenhouse.css`、`src/components/greenhouse-modal/`、`src/assets/figma-greenhouse/`、`src/assets/daily-summary-garden/`、`src/assets/generated-ui-assets/` 与旧温室 QA 脚本均已删除；下文残留的「温室 / greenhouse」字样为历史收口点叙述或已删除素材的历史说明；旧 `*-greenhouse-*` 类名/测试 id 已于 2026-11-28 收口为 paper 命名，不代表温室视觉还在。
 
@@ -686,3 +686,25 @@
 - `notes-export=1` 与 `focusFloating=1` 入口不加载 startupWarmup，也不发起启动 dbRead 预热。
 - 修改 vite 分包时必须保持 NotesExportApp 仍能运行时加载 mdxeditor；`vendor-runtime` 承载 Vite preload-helper，不得删掉后让 App 重新静态引用 vendor-mdxeditor。
 - 改动启动预热后必须跑 `scripts/verify-startup-build.mjs`，并最后补一次 `npm run dev`。
+
+## 19. 我想改 Figma 设计系统、Tokens、基础组件或矢量图标库
+
+看：
+
+- 导出组件与图标运行时库：`src/components/design-system/*`（`<FigmaIcon />` 与 18 个 Figma 组件）
+- 设计系统 tokens：`src/styles/figma-tokens.css`（Light + Emerald 1:1 对齐 Figma 变量真源，动态衔接 `--lm-paper-*`）
+- 纸面通用容器与切换组件：`src/components/paper/*`、`src/components/PaperSegmentedControl.tsx`
+- 图标同步脚本：`scripts/sync-figma-icons.mjs`（源 `.design/figma-refresh-v1/sources/home/assets/` 与 `icons/svg/`）
+- 生成后图标资产：`src/assets/figma-icons/svg/*`、`src/assets/figma-icons/iconRegistry.ts`
+- AntD 全局同步：`src/context/ThemeProvider.tsx`
+
+搜索：
+
+- `FIGMA_ICON_REGISTRY`
+- `--lm-ds-`
+- `DSButton`
+- `DSGhostButton`
+- `DSSwitch`
+- `DSTodoCheck`
+- `DSSegmented`
+- `DSWeeklySummaryCard`

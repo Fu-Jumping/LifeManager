@@ -2,9 +2,9 @@
 
 适用范围：修改强调色系统、固定浅色视觉基底、设置保存、用户选项分组与 AI 连接配置
 
-最后更新时间：2026-11-28
+最后更新时间：2026-12-04
 
-> **温室拆除标注（2026-11-27）**：温室系统已整体拆除，设置弹窗现为纸面 `PaperModal`；旧 `user-options-greenhouse__*` 类名已于 2026-11-28 收口改名为 `user-options-paper__*`。五主题只改强调色。
+> **Figma 组件库全面对齐（2026-12-04）**：当前已落地统一 Figma 设计系统（`src/styles/figma-tokens.css` + `src/assets/figma-icons/` + `src/components/design-system/` 共 18 个组件/子组件及 `<FigmaIcon />`）。Light + Emerald 1:1 匹配 Figma 变量真源，并与 4 档外观模式（`light`/`dark`/`schedule`/`system`，含深色暖炭）× 6 套主题强调色（含 `soil` 沃土）实时衔接。`src/styles/greenhouse.css` 等历史温室资产已整体拆除。
 
 
 ## 1. 模块角色
@@ -24,11 +24,20 @@
 - `src/context/ThemeProvider.tsx`
 - `src/context/ThemeContext.tsx`
 
-### 全局样式
+### 全局样式与 Figma 设计系统
 
 - `src/styles/themes.css`
+- `src/styles/paper.css`（4×6 纸面与深色暖炭主题色板）
+- `src/styles/figma-tokens.css`（Figma Design Library 尺度/圆角/10 阶语义色/阴影变量）
 - `src/index.css`
 - `src/hooks/useTransientScrollbar.ts`
+
+### 设计系统组件与图标库
+
+- `scripts/sync-figma-icons.mjs`（从 `.design/figma-refresh-v1/sources/` 同步并清洗 SVG 资产）
+- `src/assets/figma-icons/svg/*` 与 `src/assets/figma-icons/iconRegistry.ts`
+- `src/components/design-system/`（`<FigmaIcon />` 与全部 18 个 Figma 组件：`DSButton`、`DSGhostButton`、`DSSwitch`、`DSCheckbox`、`DSCheckmark`、`DSTodoCheck`、`DSInput`、`DSInputClearAll`、`DSTextarea`、`DSTextareaResizeHandle`、`DSSegmented`、`DSSegmentedItem`、`DSTag`、`DSAvatar`、`DSTimeDivider`、`DSCalendarWeek`、`DSFocusIndicator`、`DSWeeklySummaryCard`）
+- `src/components/paper/*` 与 `src/components/PaperSegmentedControl.tsx`（纸面通用组件桥接）
 
 ### 设置入口
 
@@ -90,13 +99,11 @@ AI 设置通过 `UserOptionsAiTab`：
 
 ### 3.5 外观策略
 
-当前外观策略是固定浅色基底加可变强调色：
+当前外观策略已升级为 **4 档外观模式 × 6 套主题强调色**：
 
-- 背景、容器、侧边栏和页面基底固定为浅色
-- 强调色只影响按钮、选中态、强调文字、进度、状态点和少量图表色
-- 设置页不再提供自动外观或暗色入口
-- `settings.general.theme` 仍是兼容字段名；当前产品语义是 accent color
-- 旧值 `soil / dark / auto / system / light` 只做读取兼容，归一为 `emerald`
+- 外观模式：`light`（浅色纸面）/ `dark`（深色暖炭 `#161513`）/ `schedule`（07:00–19:00 昼夜自动）/ `system`（跟随系统）
+- 6 套主题强调色：`mist`（晨雾）、`sunrise`（朝阳）、`sky`（晴空）、`emerald`（翠叶，Light 1:1 匹配 Figma Leaf）、`sunset`（暮光）、`soil`（沃土），支持「随一天时间流转」开关按时段切换
+- `settings.general.theme` 仍是兼容字段名，与 `colorMode`、`themeTimeAuto` 共同通过 `src/context/ThemeProvider.tsx` 同步 AntD `ConfigProvider`、DOM `data-theme`/`data-color-mode` 与 `--lm-paper-*`/`--lm-ds-*` CSS 变量
 
 ### 3.6 番茄钟循环设置与同步归属（2026-11-04）
 
@@ -121,12 +128,16 @@ AI 设置通过 `UserOptionsAiTab`：
 
 ## 4. 高频修改场景
 
-### 4.1 改强调色变量或浅色基底
+### 4.1 改强调色变量、Figma Tokens 或设计系统组件
 
 先看：
 
+- `src/styles/figma-tokens.css`
+- `src/styles/paper.css`
 - `src/styles/themes.css`
 - `src/context/ThemeProvider.tsx`
+- `src/components/design-system/*`
+- `scripts/sync-figma-icons.mjs`（更新/扩充图标资产后运行 `node scripts/sync-figma-icons.mjs`）
 
 ### 4.2 改 tooltip / popover / 滚动条视觉
 

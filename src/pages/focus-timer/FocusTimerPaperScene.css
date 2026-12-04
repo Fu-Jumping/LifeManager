@@ -122,10 +122,11 @@
   align-items: center;
   justify-content: center;
   padding: 0;
-  border: 1px solid var(--focus-paper-line);
-  border-radius: 10px;
-  background: var(--focus-paper-surface);
-  color: var(--focus-paper-text-secondary);
+  border: 1px solid var(--lm-ds-border-separator, var(--focus-paper-line));
+  border-radius: var(--lm-ds-radius-lg, 10px);
+  background: var(--lm-ds-bg-secondary, var(--focus-paper-surface));
+  color: var(--lm-ds-label-secondary, var(--focus-paper-text-secondary));
+  box-shadow: var(--lm-ds-shadow-comp-sm, none);
   cursor: pointer;
   overflow: hidden;
   transition:
@@ -627,8 +628,8 @@
   letter-spacing: 0;
   cursor: pointer;
   flex: 0 0 auto;
-  min-height: 32px;
-  border-radius: 8px;
+  min-height: var(--lm-ds-size-md, 32px);
+  border-radius: var(--lm-ds-radius-md, 8px);
   padding: 0 10px;
   text-align: left;
   font-size: 13px;

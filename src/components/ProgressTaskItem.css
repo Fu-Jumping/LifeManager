@@ -25,10 +25,10 @@
 }
 
 .progress-task-item--compact .ant-btn {
-  height: 26px;
+  height: var(--lm-ds-size-sm, 24px);
   padding-inline: 7px;
-  border-radius: 8px;
-  font-size: 12px;
+  border-radius: var(--lm-ds-radius-sm, 6px);
+  font-size: var(--lm-ds-font-caption, 12px);
   line-height: 1;
 }
 
@@ -37,7 +37,7 @@
 }
 
 .progress-task-item--compact .ant-space-compact .ant-btn {
-  width: 26px;
-  min-width: 26px;
+  width: var(--lm-ds-size-sm, 24px);
+  min-width: var(--lm-ds-size-sm, 24px);
   padding-inline: 0;
 }

@@ -1,0 +1,340 @@
+/* LifeManager Figma Design Library 统一设计变量（真源：.design/figma-refresh-v1/sources/components/variable-values.json）。
+   - Light + Emerald 模式 1:1 保留 Figma 原始色值、尺寸、字重、填充、描边与阴影。
+   - 深色暖炭（html[data-color-mode='dark']）与 6 套主题色（sunrise/sky/mist/sunset/soil）通过 --lm-paper-* 动态衔接。 */
+
+:root {
+  /* 1. 组件尺度与文字留白（Figma size 集合） */
+  --lm-ds-size-tiny: 16px;
+  --lm-ds-size-sm: 24px;
+  --lm-ds-size-md: 32px;
+  --lm-ds-size-lg: 40px;
+
+  --lm-ds-ghost-sm: 24px;
+  --lm-ds-ghost-md: 28px;
+  --lm-ds-ghost-lg: 30px;
+
+  --lm-ds-textarea-sm: 40px;
+  --lm-ds-textarea-md: 52px;
+  --lm-ds-textarea-lg: 56px;
+
+  --lm-ds-switch-w: 40px;
+  --lm-ds-switch-h: 24px;
+
+  --lm-ds-todocheck-sm: 16px;
+  --lm-ds-todocheck-md: 20px;
+  --lm-ds-todocheck-lg: 24px;
+
+  --lm-ds-text-pad-sm: 2px;
+  --lm-ds-text-pad-md: 3px;
+  --lm-ds-text-pad-lg: 4px;
+
+  /* 2. 圆角 */
+  --lm-ds-radius-xs: 4px;
+  --lm-ds-radius-sm: 6px;
+  --lm-ds-radius-md: 8px;
+  --lm-ds-radius-lg: 10px;
+  --lm-ds-radius-card: var(--lm-paper-radius-md, 12px);
+  --lm-ds-radius-pill: 9999px;
+
+  /* 3. 字体阶梯与字重 */
+  --lm-ds-font: var(--lm-paper-font, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif);
+  --lm-ds-font-ultrasmall: 10px;
+  --lm-ds-lh-ultrasmall: 14px;
+  --lm-ds-font-caption: 12px;
+  --lm-ds-lh-caption: 16px;
+  --lm-ds-font-body: 14px;
+  --lm-ds-lh-body: 20px;
+  --lm-ds-font-headline: 16px;
+  --lm-ds-lh-headline: 22px;
+  --lm-ds-font-title-3: 20px;
+  --lm-ds-lh-title-3: 28px;
+  --lm-ds-font-title-2: 24px;
+  --lm-ds-lh-title-2: 32px;
+  --lm-ds-font-title-1: 28px;
+  --lm-ds-lh-title-1: 36px;
+  --lm-ds-font-large-title: 36px;
+  --lm-ds-lh-large-title: 44px;
+
+  --lm-ds-weight-light: 320;
+  --lm-ds-weight-regular: 420;
+  --lm-ds-weight-medium: 520;
+  --lm-ds-weight-semibold: 620;
+
+  /* 4. 中性灰阶（Figma Grey 1–10） */
+  --lm-ds-grey-1: #FBF9F6;
+  --lm-ds-grey-2: #EFEEEB;
+  --lm-ds-grey-3: #C7C6C4;
+  --lm-ds-grey-4: #ACABAA;
+  --lm-ds-grey-5: #91918E;
+  --lm-ds-grey-6: #777775;
+  --lm-ds-grey-7: #5E5E5C;
+  --lm-ds-grey-8: #464745;
+  --lm-ds-grey-9: #30312F;
+  --lm-ds-grey-10: #1B1C1A;
+
+  /* 5. 表面与前景文字（Light：Figma Surface/*） */
+  --lm-ds-bg-primary: var(--lm-paper-bg, #FBF9F6);
+  --lm-ds-bg-secondary: var(--lm-paper-surface, #FFFFFF);
+  --lm-ds-bg-tertiary: #EFEEEB;
+
+  --lm-ds-label-primary: #1B1C1A;
+  --lm-ds-label-secondary: rgba(27, 28, 26, 0.70);
+  --lm-ds-label-tertiary: rgba(27, 28, 26, 0.44);
+  --lm-ds-label-quaternary: rgba(27, 28, 26, 0.26);
+  --lm-ds-label-on-base: #FFFFFF;
+  --lm-ds-label-on-base-disabled: rgba(255, 255, 255, 0.70);
+
+  --lm-ds-fill-1: rgba(48, 49, 47, 0.05);
+  --lm-ds-fill-2: rgba(48, 49, 47, 0.09);
+  --lm-ds-fill-3: rgba(48, 49, 47, 0.13);
+  --lm-ds-fill-4: rgba(48, 49, 47, 0.17);
+
+  --lm-ds-border-separator: rgba(27, 28, 26, 0.09);
+  --lm-ds-border: rgba(27, 28, 26, 0.18);
+  --lm-ds-border-hover: rgba(27, 28, 26, 0.36);
+  --lm-ds-border-active: #1B1C1A;
+  --lm-ds-border-disabled: #EFEEEB;
+
+  /* Solid 按钮通道 */
+  --lm-ds-solid-base: #30312F;
+  --lm-ds-solid-base-hover: #464745;
+  --lm-ds-solid-base-active: #1B1C1A;
+  --lm-ds-solid-on-base: #FFFFFF;
+  --lm-ds-solid-bg: rgba(48, 49, 47, 0.05);
+  --lm-ds-solid-bg-hover: rgba(48, 49, 47, 0.09);
+  --lm-ds-solid-bg-active: rgba(48, 49, 47, 0.13);
+
+  /* 6. Theme 10 阶语义色（Light + Emerald 1:1 匹配 Figma Leaf，其余主题随 --lm-paper-accent* 自动衍生） */
+  --lm-ds-theme-1: #EAF6EE;
+  --lm-ds-theme-2: #CCEDD7;
+  --lm-ds-theme-3: #9FDAB3;
+  --lm-ds-theme-4: #76C894;
+  --lm-ds-theme-5: #53B578;
+  --lm-ds-theme-6: #34A360;
+  --lm-ds-theme-7: #2A8851;
+  --lm-ds-theme-8: #206D41;
+
+  --lm-ds-theme-base: var(--lm-ds-theme-6);
+  --lm-ds-theme-base-hover: var(--lm-ds-theme-5);
+  --lm-ds-theme-base-active: var(--lm-ds-theme-7);
+  --lm-ds-theme-base-disabled: var(--lm-ds-theme-3);
+  --lm-ds-theme-bg: var(--lm-ds-theme-1);
+  --lm-ds-theme-bg-hover: var(--lm-ds-theme-2);
+  --lm-ds-theme-bg-active: var(--lm-ds-theme-3);
+  --lm-ds-theme-border: var(--lm-ds-theme-3);
+  --lm-ds-theme-border-hover: var(--lm-ds-theme-4);
+  --lm-ds-theme-border-active: var(--lm-ds-theme-6);
+  --lm-ds-theme-on-base: var(--lm-paper-on-accent, #FFFFFF);
+  --lm-ds-theme-on-bg: var(--lm-ds-theme-7);
+  --lm-ds-theme-on-bg-disabled: var(--lm-ds-theme-3);
+
+  /* 7. Success / Warning / Error 语义通道（Figma variable-values.json 精确数值） */
+  --lm-ds-success-1: #F2F8EF;
+  --lm-ds-success-2: #E0F0D5;
+  --lm-ds-success-3: #C2E1AF;
+  --lm-ds-success-4: #A5D28C;
+  --lm-ds-success-5: #8AC36C;
+  --lm-ds-success-6: #70B450;
+  --lm-ds-success-7: #5B9641;
+  --lm-ds-success-base: var(--lm-ds-success-6);
+  --lm-ds-success-base-hover: var(--lm-ds-success-5);
+  --lm-ds-success-base-active: var(--lm-ds-success-7);
+  --lm-ds-success-bg: var(--lm-ds-success-1);
+  --lm-ds-success-bg-hover: var(--lm-ds-success-2);
+  --lm-ds-success-border: var(--lm-ds-success-3);
+  --lm-ds-success-on-bg: var(--lm-ds-success-7);
+
+  --lm-ds-warning-1: #FDF8EA;
+  --lm-ds-warning-2: #FBEDCB;
+  --lm-ds-warning-3: #F7D898;
+  --lm-ds-warning-4: #F4C167;
+  --lm-ds-warning-5: #F0A737;
+  --lm-ds-warning-6: #EC8B09;
+  --lm-ds-warning-7: #C56906;
+  --lm-ds-warning-base: var(--lm-ds-warning-6);
+  --lm-ds-warning-base-hover: var(--lm-ds-warning-5);
+  --lm-ds-warning-base-active: var(--lm-ds-warning-7);
+  --lm-ds-warning-bg: var(--lm-ds-warning-1);
+  --lm-ds-warning-bg-hover: var(--lm-ds-warning-2);
+  --lm-ds-warning-bg-active: var(--lm-ds-warning-3);
+  --lm-ds-warning-border: var(--lm-ds-warning-3);
+  --lm-ds-warning-border-hover: var(--lm-ds-warning-4);
+  --lm-ds-warning-border-active: var(--lm-ds-warning-6);
+  --lm-ds-warning-on-bg: var(--lm-ds-warning-7);
+
+  --lm-ds-error-1: #FFF3EF;
+  --lm-ds-error-2: #FFDFD5;
+  --lm-ds-error-3: #FEBCAB;
+  --lm-ds-error-4: #FE9782;
+  --lm-ds-error-5: #FD6F58;
+  --lm-ds-error-6: #FD442F;
+  --lm-ds-error-7: #D92E22;
+  --lm-ds-error-base: var(--lm-ds-error-6);
+  --lm-ds-error-base-hover: var(--lm-ds-error-5);
+  --lm-ds-error-base-active: var(--lm-ds-error-7);
+  --lm-ds-error-base-disabled: var(--lm-ds-error-3);
+  --lm-ds-error-bg: var(--lm-ds-error-1);
+  --lm-ds-error-bg-hover: var(--lm-ds-error-2);
+  --lm-ds-error-bg-active: var(--lm-ds-error-3);
+  --lm-ds-error-border: var(--lm-ds-error-3);
+  --lm-ds-error-border-hover: var(--lm-ds-error-4);
+  --lm-ds-error-border-active: var(--lm-ds-error-6);
+  --lm-ds-error-on-bg: var(--lm-ds-error-7);
+
+  /* 8. Tag 6 色板（Red / Green / Yellow / Blue / Purple / Grey） */
+  --lm-ds-tag-red-bg: #FFF3EF;
+  --lm-ds-tag-red-fg: #D92E22;
+  --lm-ds-tag-red-border: #FEBCAB;
+
+  --lm-ds-tag-green-bg: #EAF6EE;
+  --lm-ds-tag-green-fg: #2A8851;
+  --lm-ds-tag-green-border: #9FDAB3;
+
+  --lm-ds-tag-yellow-bg: #FDF8EA;
+  --lm-ds-tag-yellow-fg: #C56906;
+  --lm-ds-tag-yellow-border: #F7D898;
+
+  --lm-ds-tag-blue-bg: #EDF5FF;
+  --lm-ds-tag-blue-fg: #0C54DB;
+  --lm-ds-tag-blue-border: #A2C8FF;
+
+  --lm-ds-tag-purple-bg: #F7F5FF;
+  --lm-ds-tag-purple-fg: #7B55D9;
+  --lm-ds-tag-purple-border: #D0C4FE;
+
+  --lm-ds-tag-grey-bg: #EFEEEB;
+  --lm-ds-tag-grey-fg: #5E5E5C;
+  --lm-ds-tag-grey-border: rgba(27, 28, 26, 0.14);
+
+  /* 9. 阴影样式（Figma EFFECT styles） */
+  --lm-ds-shadow-comp-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --lm-ds-shadow-comp-lg: 0 4px 12px rgba(43, 37, 30, 0.08);
+  --lm-ds-shadow-card-sm: var(--lm-paper-shadow-card, 0 1px 2px rgba(43, 37, 30, 0.04));
+  --lm-ds-shadow-card-lg: var(--lm-paper-shadow-float, 0 18px 48px rgba(43, 37, 30, 0.14));
+}
+
+/* 其余 5 套主题色（sunrise / sunset / mist / sky / soil）实时衍生同一套 10 阶语义变量 */
+[data-theme='sunrise'],
+[data-theme='sunset'],
+[data-theme='mist'],
+[data-theme='sky'],
+[data-theme='soil'] {
+  --lm-ds-theme-base: var(--lm-paper-accent);
+  --lm-ds-theme-base-hover: var(--lm-paper-accent-hover);
+  --lm-ds-theme-base-active: var(--lm-paper-accent-strong);
+  --lm-ds-theme-base-disabled: var(--lm-paper-accent-line);
+  --lm-ds-theme-bg: var(--lm-paper-accent-soft);
+  --lm-ds-theme-bg-hover: color-mix(in srgb, var(--lm-paper-accent) 20%, transparent);
+  --lm-ds-theme-bg-active: color-mix(in srgb, var(--lm-paper-accent) 28%, transparent);
+  --lm-ds-theme-border: var(--lm-paper-accent-line);
+  --lm-ds-theme-border-hover: color-mix(in srgb, var(--lm-paper-accent) 62%, transparent);
+  --lm-ds-theme-border-active: var(--lm-paper-accent);
+  --lm-ds-theme-on-base: var(--lm-paper-on-accent, #FFFFFF);
+  --lm-ds-theme-on-bg: var(--lm-paper-accent-strong);
+  --lm-ds-theme-on-bg-disabled: var(--lm-paper-accent-line);
+}
+
+/* 深色暖炭模式（统一适配全部 6 套主题与全部 18 个组件） */
+html[data-color-mode='dark'] {
+  --lm-ds-bg-primary: var(--lm-paper-bg, #161513);
+  --lm-ds-bg-secondary: var(--lm-paper-surface, #1E1C1A);
+  --lm-ds-bg-tertiary: #252320;
+
+  --lm-ds-label-primary: #ECEAE6;
+  --lm-ds-label-secondary: rgba(236, 234, 230, 0.73);
+  --lm-ds-label-tertiary: rgba(236, 234, 230, 0.48);
+  --lm-ds-label-quaternary: rgba(236, 234, 230, 0.29);
+  --lm-ds-label-on-base: var(--lm-paper-on-accent, #FFFFFF);
+  --lm-ds-label-on-base-disabled: rgba(255, 255, 255, 0.48);
+
+  --lm-ds-fill-1: rgba(244, 240, 234, 0.06);
+  --lm-ds-fill-2: rgba(244, 240, 234, 0.10);
+  --lm-ds-fill-3: rgba(244, 240, 234, 0.14);
+  --lm-ds-fill-4: rgba(244, 240, 234, 0.19);
+
+  --lm-ds-border-separator: rgba(244, 240, 234, 0.095);
+  --lm-ds-border: rgba(244, 240, 234, 0.18);
+  --lm-ds-border-hover: rgba(244, 240, 234, 0.34);
+  --lm-ds-border-active: #ECEAE6;
+  --lm-ds-border-disabled: rgba(244, 240, 234, 0.08);
+
+  --lm-ds-solid-base: #ECEAE6;
+  --lm-ds-solid-base-hover: #F7F5F2;
+  --lm-ds-solid-base-active: #D8D4CE;
+  --lm-ds-solid-on-base: #161513;
+  --lm-ds-solid-bg: rgba(244, 240, 234, 0.085);
+  --lm-ds-solid-bg-hover: rgba(244, 240, 234, 0.14);
+  --lm-ds-solid-bg-active: rgba(244, 240, 234, 0.19);
+
+  --lm-ds-theme-base: var(--lm-paper-accent);
+  --lm-ds-theme-base-hover: var(--lm-paper-accent-hover);
+  --lm-ds-theme-base-active: var(--lm-paper-accent-strong);
+  --lm-ds-theme-base-disabled: color-mix(in srgb, var(--lm-paper-accent) 42%, transparent);
+  --lm-ds-theme-bg: var(--lm-paper-accent-soft);
+  --lm-ds-theme-bg-hover: color-mix(in srgb, var(--lm-paper-accent) 26%, transparent);
+  --lm-ds-theme-bg-active: color-mix(in srgb, var(--lm-paper-accent) 34%, transparent);
+  --lm-ds-theme-border: var(--lm-paper-accent-line);
+  --lm-ds-theme-border-hover: color-mix(in srgb, var(--lm-paper-accent-strong) 65%, transparent);
+  --lm-ds-theme-border-active: var(--lm-paper-accent-strong);
+  --lm-ds-theme-on-base: var(--lm-paper-on-accent, #FFFFFF);
+  --lm-ds-theme-on-bg: var(--lm-paper-accent-strong);
+  --lm-ds-theme-on-bg-disabled: color-mix(in srgb, var(--lm-paper-accent-strong) 45%, transparent);
+
+  --lm-ds-success-base: #399658;
+  --lm-ds-success-base-hover: #47AD69;
+  --lm-ds-success-base-active: #6FD497;
+  --lm-ds-success-bg: rgba(111, 212, 151, 0.15);
+  --lm-ds-success-bg-hover: rgba(111, 212, 151, 0.22);
+  --lm-ds-success-border: rgba(111, 212, 151, 0.38);
+  --lm-ds-success-on-bg: #8CE0AE;
+
+  --lm-ds-warning-base: #D98D1A;
+  --lm-ds-warning-base-hover: #E59C2A;
+  --lm-ds-warning-base-active: #F2BF66;
+  --lm-ds-warning-bg: rgba(240, 167, 55, 0.15);
+  --lm-ds-warning-bg-hover: rgba(240, 167, 55, 0.22);
+  --lm-ds-warning-bg-active: rgba(240, 167, 55, 0.28);
+  --lm-ds-warning-border: rgba(242, 191, 102, 0.40);
+  --lm-ds-warning-border-hover: rgba(242, 191, 102, 0.62);
+  --lm-ds-warning-border-active: #F2BF66;
+  --lm-ds-warning-on-bg: #F2BF66;
+
+  --lm-ds-error-base: #D94E43;
+  --lm-ds-error-base-hover: #E85E53;
+  --lm-ds-error-base-active: #F58B82;
+  --lm-ds-error-base-disabled: rgba(240, 106, 96, 0.40);
+  --lm-ds-error-bg: rgba(240, 106, 96, 0.14);
+  --lm-ds-error-bg-hover: rgba(240, 106, 96, 0.22);
+  --lm-ds-error-bg-active: rgba(240, 106, 96, 0.28);
+  --lm-ds-error-border: rgba(240, 106, 96, 0.40);
+  --lm-ds-error-border-hover: rgba(245, 139, 130, 0.62);
+  --lm-ds-error-border-active: #F06A60;
+  --lm-ds-error-on-bg: #F58B82;
+
+  --lm-ds-tag-red-bg: rgba(240, 106, 96, 0.16);
+  --lm-ds-tag-red-fg: #F58B82;
+  --lm-ds-tag-red-border: rgba(240, 106, 96, 0.36);
+
+  --lm-ds-tag-green-bg: rgba(111, 212, 151, 0.15);
+  --lm-ds-tag-green-fg: #7FD9A2;
+  --lm-ds-tag-green-border: rgba(111, 212, 151, 0.34);
+
+  --lm-ds-tag-yellow-bg: rgba(242, 191, 102, 0.15);
+  --lm-ds-tag-yellow-fg: #F2BF66;
+  --lm-ds-tag-yellow-border: rgba(242, 191, 102, 0.36);
+
+  --lm-ds-tag-blue-bg: rgba(116, 185, 247, 0.16);
+  --lm-ds-tag-blue-fg: #9FD0FC;
+  --lm-ds-tag-blue-border: rgba(116, 185, 247, 0.36);
+
+  --lm-ds-tag-purple-bg: rgba(191, 166, 245, 0.17);
+  --lm-ds-tag-purple-fg: #CBB7FA;
+  --lm-ds-tag-purple-border: rgba(191, 166, 245, 0.36);
+
+  --lm-ds-tag-grey-bg: rgba(244, 240, 234, 0.10);
+  --lm-ds-tag-grey-fg: rgba(236, 234, 230, 0.78);
+  --lm-ds-tag-grey-border: rgba(244, 240, 234, 0.16);
+
+  --lm-ds-shadow-comp-sm: 0 1px 2px rgba(0, 0, 0, 0.38);
+  --lm-ds-shadow-comp-lg: 0 4px 12px rgba(0, 0, 0, 0.45);
+}

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Input } from 'antd';
-import { FileText } from 'lucide-react';
+import { FigmaIcon } from '../../../../components/design-system';
 import type { NotesSaveState } from '../../types';
 
 interface NotesEditorTitlebarProps {
@@ -24,7 +24,7 @@ const NotesEditorTitlebar: React.FC<NotesEditorTitlebarProps> = ({
     <div className="notes-title-main">
       <div className="notes-title-row">
         <div className="notes-title-icon">
-          <FileText size={18} strokeWidth={1.6} />
+          <FigmaIcon name="file-text" size={18} />
         </div>
         {titleEditable ? (
           <Input

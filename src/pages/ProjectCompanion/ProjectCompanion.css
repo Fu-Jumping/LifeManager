@@ -536,24 +536,25 @@
 }
 
 .project-companion-page .ant-btn {
-  border-color: var(--lm-paper-line-strong);
-  border-radius: var(--lm-paper-radius-sm);
-  background: var(--lm-paper-surface);
-  color: var(--lm-paper-text);
-  box-shadow: none;
+  min-height: var(--lm-ds-size-md, 32px);
+  border-color: var(--lm-ds-border, var(--lm-paper-line-strong));
+  border-radius: var(--lm-ds-radius-md, var(--lm-paper-radius-sm));
+  background: var(--lm-ds-bg-secondary, var(--lm-paper-surface));
+  color: var(--lm-ds-label-primary, var(--lm-paper-text));
+  box-shadow: var(--lm-ds-shadow-comp-sm, none);
 }
 
 .project-companion-page .ant-btn-primary {
-  border-color: var(--lm-paper-accent);
-  background: var(--lm-paper-accent);
-  color: var(--lm-paper-text-inverse);
+  border-color: var(--lm-ds-theme-base, var(--lm-paper-accent));
+  background: var(--lm-ds-theme-base, var(--lm-paper-accent));
+  color: var(--lm-ds-theme-on-base, var(--lm-paper-text-inverse));
 }
 
 .project-companion-page .ant-btn-primary:hover,
 .project-companion-page .ant-btn-primary:focus-visible {
-  border-color: var(--lm-paper-accent-hover);
-  background: var(--lm-paper-accent-hover);
-  color: var(--lm-paper-text-inverse);
+  border-color: var(--lm-ds-theme-base-hover, var(--lm-paper-accent-hover));
+  background: var(--lm-ds-theme-base-hover, var(--lm-paper-accent-hover));
+  color: var(--lm-ds-theme-on-base, var(--lm-paper-text-inverse));
 }
 
 .project-companion-panel__header {

@@ -12,11 +12,12 @@
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  border: 1px solid var(--lm-paper-line, rgba(27, 28, 26, 0.1));
-  border-radius: 10px;
+  border: 1px solid var(--lm-ds-border, var(--lm-paper-line, rgba(27, 28, 26, 0.1)));
+  border-radius: var(--lm-ds-radius-lg, 10px);
   padding: 0;
-  background: var(--lm-paper-surface, #FFFFFF);
-  color: var(--lm-paper-text-secondary, rgba(27, 28, 26, 0.7));
+  background: var(--lm-ds-bg-secondary, var(--lm-paper-surface, #FFFFFF));
+  color: var(--lm-ds-label-secondary, var(--lm-paper-text-secondary, rgba(27, 28, 26, 0.7)));
+  box-shadow: var(--lm-ds-shadow-comp-sm, none);
   cursor: pointer;
   overflow: hidden;
   transition:

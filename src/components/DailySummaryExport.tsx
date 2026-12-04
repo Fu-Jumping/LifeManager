@@ -1,18 +1,7 @@
 import React from 'react';
 import { CheckCircleOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import {
-  BookOpen,
-  CalendarDays,
-  ChartPie,
-  Clock,
-  ListChecks,
-  ListTodo,
-  Moon,
-  Timer,
-  TrendingUp,
-  Utensils,
-} from 'lucide-react';
+import { FigmaIcon, type FigmaIconName } from './design-system';
 import {
   CartesianGrid,
   Cell,
@@ -67,19 +56,19 @@ export type DailySummaryExportPropsForTest = DailySummaryExportProps;
 // 纸面图表色板：首位为纸面强调色（--lm-paper-accent），其余为低饱和的纸面中性辅助色。
 const CHART_COLORS = ['#2A8851', '#8C6D4F', '#4E7A9E', '#B54736', '#6F5FA8', '#3F8FA3', '#B98A2E', '#5D6B58'];
 
-// 导出小节的线性图标（lucide-react），保持原温室图标各自的语义。
+// 导出小节的线性图标（统一来自 Figma 图标库），保持原温室图标各自的语义。
 const EXPORT_SECTION_ICONS = {
-  sleep: Moon,
-  diet: Utensils,
-  focusDistribution: ChartPie,
-  timeline: Clock,
-  focusRecords: Timer,
-  habits: ListChecks,
-  journal: BookOpen,
-  tasks: ListTodo,
-  tomorrow: CalendarDays,
-  projectProgress: TrendingUp,
-} as const;
+  sleep: 'moon',
+  diet: 'utensils',
+  focusDistribution: 'chart-pie',
+  timeline: 'clock',
+  focusRecords: 'timer',
+  habits: 'checklist',
+  journal: 'book',
+  tasks: 'clipboard',
+  tomorrow: 'calendar',
+  projectProgress: 'trend-up',
+} as const satisfies Record<string, FigmaIconName>;
 
 export type DailySummaryExportIconName = keyof typeof EXPORT_SECTION_ICONS;
 
@@ -119,9 +108,11 @@ const ExportEmpty: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 );
 
 const ExportSectionIcon: React.FC<{ name: DailySummaryExportIconName; label: string }> = ({ name, label }) => {
-  const Icon = EXPORT_SECTION_ICONS[name];
+  const iconName = EXPORT_SECTION_ICONS[name];
   return (
-    <Icon
+    <FigmaIcon
+      name={iconName}
+      size={16}
       className="daily-summary-export-card__line-icon"
       data-icon-name={name}
       role="img"
