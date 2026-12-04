@@ -3,6 +3,15 @@ import appSource from './App.tsx?raw';
 import sidebarMenuDndSource from './components/SidebarMenuDnd.tsx?raw';
 import sidebarMenuStaticSource from './components/SidebarMenuStatic.tsx?raw';
 
+const nodeFs = (
+  process as unknown as {
+    getBuiltinModule: (moduleName: 'fs') => {
+      readFileSync: (path: string, encoding: 'utf8') => string;
+    };
+  }
+).getBuiltinModule('fs');
+const shellCss = nodeFs.readFileSync('src/styles/shell.css', 'utf8');
+
 vi.mock('./pages/DailySummary', () => ({
   default: () => <div>DailySummary</div>,
 }));
@@ -143,6 +152,30 @@ describe('App window controls', () => {
     expect(sidebarMenuDndSource).toContain('sidebar-item__drag-handle--visible');
     expect(sidebarMenuDndSource).toContain("collapsed ? 'sidebar-item--collapsed' : 'sidebar-item--expanded'");
     expect(sidebarMenuDndSource).not.toContain('{!collapsed && (');
+  });
+
+  it('allows dragging and double-click maximizing from sidebar logo and slim drag band while keeping controls interactive', () => {
+    expect(appSource).toContain('data-testid="lm-sidebar-logo"');
+    expect(appSource).toMatch(/className=\{`lm-sidebar-logo[\s\S]*onDoubleClick=\{handleMaximize\}[\s\S]*WebkitAppRegion: 'drag'/);
+    expect(appSource).toContain('data-testid="lm-window-drag-band"');
+    expect(appSource).toMatch(/className="lm-window-drag-band lm-window-drag-band--slim"[\s\S]*onDoubleClick=\{handleMaximize\}[\s\S]*WebkitAppRegion: 'drag'/);
+    expect(appSource).toMatch(/className="lm-shell-titlebar lm-app-header"[\s\S]*pointerEvents: 'none'/);
+    expect(appSource).toMatch(/className="window-controls"[\s\S]*pointerEvents: 'auto'/);
+  });
+
+  it('mounts window controls chrome after content surface so no-drag beats page topbar drag regions', () => {
+    const contentSurfaceIndex = appSource.indexOf('data-testid="lm-content-surface"');
+    const appChromeIndex = appSource.indexOf('data-testid="lm-app-chrome"');
+    const titlebarIndex = appSource.indexOf('data-testid="lm-shell-titlebar"');
+
+    expect(contentSurfaceIndex).toBeGreaterThan(-1);
+    expect(appChromeIndex).toBeGreaterThan(contentSurfaceIndex);
+    expect(titlebarIndex).toBeGreaterThan(appChromeIndex);
+    expect(appSource).toMatch(/className="lm-shell-titlebar lm-app-header"[\s\S]*WebkitAppRegion: 'no-drag'/);
+
+    expect(shellCss).toMatch(/\.lm-shell-titlebar,\s*\r?\n\.lm-shell-titlebar\.ant-layout-header\s*\{[\s\S]*?-webkit-app-region:\s*no-drag;/);
+    expect(shellCss).toMatch(/\.window-controls\s*\{[\s\S]*?-webkit-app-region:\s*no-drag;/);
+    expect(shellCss).toMatch(/\.window-control-btn,\s*\r?\n\.window-control-close\s*\{[\s\S]*?-webkit-app-region:\s*no-drag;/);
   });
 
 });

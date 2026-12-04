@@ -1,274 +1,648 @@
-import React, { useEffect, useLayoutEffect, useState } from 'react';
-import { ConfigProvider } from 'antd';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ConfigProvider, theme as antdTheme } from 'antd';
+import type { ThemeConfig } from 'antd';
 import { DB_UPDATED_EVENT } from '../services/dbEvents';
 import { readSettingsSnapshot } from '../services/settingsSnapshot';
-import type { AppSettings, StartupThemeSnapshot } from '../types';
-import type { ThemeConfig } from 'antd';
-import { ThemeContext, type ThemeMode } from './ThemeContext';
-import { buildStartupThemeSnapshot } from '../shared/startupTheme';
+import type {
+  AppSettings,
+  ColorModePreference,
+  ResolvedColorMode,
+  StartupThemeSnapshot,
+} from '../types';
+import {
+  ThemeContext,
+  type TempColorModeOverride,
+  type ThemeMode,
+  type ToggleColorModeResult,
+} from './ThemeContext';
+import {
+  DARK_PAPER_BACKGROUND,
+  LIGHT_PAPER_BACKGROUND,
+  PAPER_ACCENT_TOKENS,
+  getScheduleHalfDaySlot,
+  getStartupBackgroundColor,
+  isColorModePreference,
+  isResolvedThemeMode,
+  resolveColorMode,
+  resolveStartupAppearance,
+  resolveThemeAccentByTime,
+} from '../shared/startupTheme';
 
-const FALLBACK_STARTUP_THEME = buildStartupThemeSnapshot('emerald');
-const PAPER_BACKGROUND = '#FBF9F6';
-const PAPER_TEXT = '#1B1C1A';
-const PAPER_ACCENTS = {
-  emerald: { primary: '#2A8851', hover: '#237246', soft: 'rgba(42, 136, 81, 0.10)' },
-  sunrise: { primary: '#D98B16', hover: '#B8750F', soft: 'rgba(217, 139, 22, 0.12)' },
-  sunset: { primary: '#7950C9', hover: '#6741AC', soft: 'rgba(121, 80, 201, 0.11)' },
-  mist: { primary: '#5E6C7D', hover: '#4B5869', soft: 'rgba(94, 108, 125, 0.11)' },
-  sky: { primary: '#1688BE', hover: '#1073A4', soft: 'rgba(22, 136, 190, 0.11)' },
-} as const;
 const PAPER_FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif";
+const SYSTEM_DARK_MEDIA_QUERY = '(prefers-color-scheme: dark)';
+const THEME_TRANSITION_MS = 520;
+const CLOCK_POLL_INTERVAL_MS = 60_000;
 
-const readStartupThemeSnapshot = (): StartupThemeSnapshot | null => {
+const readStartupSnapshot = (): StartupThemeSnapshot | null => {
   try {
-    return window.electronAPI?.getStartupThemeSnapshot?.() ?? null;
+    return window.electronAPI?.getStartupSnapshot?.()
+      ?? window.electronAPI?.getStartupThemeSnapshot?.()
+      ?? null;
   } catch {
     return null;
   }
 };
 
-const applyStartupThemeSnapshot = (snapshot: StartupThemeSnapshot) => {
-  const { documentElement, body } = document;
-  documentElement.setAttribute('data-theme', snapshot.theme);
-  documentElement.style.backgroundColor = PAPER_BACKGROUND;
-  documentElement.style.colorScheme = snapshot.colorScheme;
+const readSystemPrefersDark = (): boolean => {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
 
-  if (body) {
-    body.setAttribute('data-theme', snapshot.theme);
-    body.style.backgroundColor = PAPER_BACKGROUND;
-    body.style.colorScheme = snapshot.colorScheme;
+  try {
+    return window.matchMedia(SYSTEM_DARK_MEDIA_QUERY).matches;
+  } catch {
+    return false;
   }
 };
 
+const applyAppearanceToDom = (
+  theme: ThemeMode,
+  colorMode: ResolvedColorMode,
+) => {
+  const backgroundColor = getStartupBackgroundColor(colorMode);
+  const { documentElement, body } = document;
+
+  documentElement.setAttribute('data-theme', theme);
+  documentElement.setAttribute('data-color-mode', colorMode);
+  documentElement.style.backgroundColor = backgroundColor;
+  documentElement.style.colorScheme = colorMode;
+
+  if (body) {
+    body.setAttribute('data-theme', theme);
+    body.setAttribute('data-color-mode', colorMode);
+    body.style.backgroundColor = backgroundColor;
+    body.style.colorScheme = colorMode;
+  }
+};
+
+const buildAntdThemeConfig = (
+  resolvedTheme: ThemeMode,
+  resolvedColorMode: ResolvedColorMode,
+): ThemeConfig => {
+  const isDark = resolvedColorMode === 'dark';
+  const accent = PAPER_ACCENT_TOKENS[resolvedColorMode][resolvedTheme]
+    || PAPER_ACCENT_TOKENS[resolvedColorMode].emerald;
+
+  const bgLayout = isDark ? DARK_PAPER_BACKGROUND : LIGHT_PAPER_BACKGROUND;
+  const bgContainer = isDark ? '#1E1C1A' : '#FFFFFF';
+  const bgElevated = isDark ? '#2E2B27' : '#FFFFFF';
+  const bgSpotlight = isDark ? '#252320' : '#F6F3EE';
+  const textPrimary = isDark ? '#ECEAE6' : '#1B1C1A';
+  const textSecondary = isDark ? 'rgba(236, 234, 230, 0.72)' : 'rgba(27, 28, 26, 0.70)';
+  const textTertiary = isDark ? 'rgba(236, 234, 230, 0.48)' : 'rgba(27, 28, 26, 0.44)';
+  const borderBase = isDark ? 'rgba(244, 240, 234, 0.095)' : 'rgba(27, 28, 26, 0.10)';
+  const borderControl = isDark ? 'rgba(244, 240, 234, 0.18)' : 'rgba(27, 28, 26, 0.18)';
+  const fillSoft = isDark ? 'rgba(244, 240, 234, 0.085)' : 'rgba(48, 49, 47, 0.05)';
+  const bgMask = isDark ? 'rgba(6, 5, 4, 0.64)' : 'rgba(43, 37, 30, 0.24)';
+  const errorColor = isDark ? '#F06A60' : '#FD442F';
+  const errorBg = isDark ? 'rgba(240, 106, 96, 0.14)' : '#FFF3EF';
+  const warningColor = isDark ? '#F0A737' : '#EC8B09';
+  const warningBg = isDark ? 'rgba(240, 167, 55, 0.15)' : '#FDF8EA';
+  const successColor = isDark ? '#8AC36C' : '#70B450';
+  const successBg = isDark ? 'rgba(111, 212, 151, 0.15)' : '#F2F8EF';
+  const floatShadow = isDark
+    ? '0 18px 42px rgba(0, 0, 0, 0.58), 0 2px 8px rgba(0, 0, 0, 0.38)'
+    : '0 18px 48px rgba(43, 37, 30, 0.14)';
+
+  return {
+    algorithm: isDark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
+    token: {
+      colorPrimary: accent.accent,
+      colorPrimaryHover: accent.hover,
+      colorPrimaryActive: accent.strong,
+      colorPrimaryBg: accent.soft,
+      colorPrimaryBorder: accent.line,
+      colorPrimaryText: accent.strong,
+      colorPrimaryTextHover: accent.hover,
+      colorBgLayout: bgLayout,
+      colorBgContainer: bgContainer,
+      colorBgElevated: bgElevated,
+      colorBgSpotlight: bgSpotlight,
+      colorText: textPrimary,
+      colorTextSecondary: textSecondary,
+      colorTextTertiary: textTertiary,
+      colorTextLightSolid: accent.onAccent,
+      colorBorder: borderBase,
+      colorBorderSecondary: borderBase,
+      colorFillTertiary: fillSoft,
+      colorFillSecondary: fillSoft,
+      colorBgTextHover: fillSoft,
+      colorBgMask: bgMask,
+      colorError: errorColor,
+      colorErrorBg: errorBg,
+      colorWarning: warningColor,
+      colorWarningBg: warningBg,
+      colorSuccess: successColor,
+      colorSuccessBg: successBg,
+      borderRadius: 8,
+      borderRadiusLG: 12,
+      borderRadiusSM: 6,
+      borderRadiusXS: 4,
+      controlHeightSM: 24,
+      controlHeight: 32,
+      controlHeightLG: 40,
+      fontFamily: PAPER_FONT,
+      fontSize: 14,
+      lineHeight: 1.5,
+      boxShadowSecondary: floatShadow,
+      motionDurationFast: '0.12s',
+      motionDurationMid: '0.18s',
+      motionDurationSlow: '0.18s',
+      motionEaseOut: 'cubic-bezier(0.2, 0, 0, 1)',
+    },
+    components: {
+      Button: {
+        borderRadius: 8,
+        borderRadiusSM: 6,
+        borderRadiusLG: 10,
+        controlHeightSM: 24,
+        controlHeight: 32,
+        controlHeightLG: 40,
+        paddingInlineSM: 8,
+        paddingInline: 12,
+        paddingInlineLG: 14,
+        defaultBg: bgContainer,
+        defaultBorderColor: borderControl,
+        defaultColor: textPrimary,
+        primaryColor: accent.onAccent,
+        primaryShadow: 'none',
+        defaultShadow: 'none',
+        dangerShadow: 'none',
+      },
+      Card: {
+        headerBg: 'transparent',
+        actionsBg: 'transparent',
+        borderRadiusLG: 12,
+        boxShadowTertiary: isDark
+          ? '0 1px 2px rgba(0, 0, 0, 0.36)'
+          : '0 1px 2px rgba(43, 37, 30, 0.04)',
+      },
+      Layout: {
+        siderBg: bgLayout,
+        triggerBg: bgContainer,
+        bodyBg: bgLayout,
+        headerBg: bgContainer,
+      },
+      Menu: {
+        darkItemBg: '#1E1C1A',
+        darkItemSelectedBg: accent.accent,
+        darkItemColor: 'rgba(236, 234, 230, 0.72)',
+        darkItemSelectedColor: accent.onAccent,
+        darkItemHoverBg: 'rgba(244, 240, 234, 0.08)',
+        itemBg: 'transparent',
+        itemHoverBg: accent.soft,
+        itemSelectedBg: accent.soft,
+        itemSelectedColor: accent.strong,
+        activeBarWidth: 0,
+      },
+      Modal: {
+        contentBg: bgContainer,
+        headerBg: bgContainer,
+        footerBg: bgContainer,
+        titleColor: textPrimary,
+        colorText: textPrimary,
+        borderRadiusLG: 16,
+      },
+      Drawer: {
+        colorBgElevated: bgContainer,
+        colorText: textPrimary,
+        colorTextSecondary: textSecondary,
+        colorBorder: borderBase,
+      },
+      Dropdown: {
+        colorBgElevated: bgElevated,
+        colorText: textPrimary,
+        colorTextSecondary: textSecondary,
+        colorBorder: borderBase,
+        controlItemBgHover: accent.soft,
+        controlItemBgActive: accent.soft,
+      },
+      Select: {
+        colorBgElevated: bgElevated,
+        colorText: textPrimary,
+        colorTextSecondary: textSecondary,
+        colorBorder: borderControl,
+        optionSelectedBg: accent.soft,
+        optionActiveBg: accent.soft,
+        borderRadius: 8,
+        borderRadiusSM: 6,
+        borderRadiusLG: 10,
+        controlHeightSM: 24,
+        controlHeight: 32,
+        controlHeightLG: 40,
+      },
+      Switch: {
+        trackHeight: 24,
+        trackMinWidth: 40,
+        handleSize: 18,
+        trackPadding: 3,
+        colorPrimary: accent.accent,
+        colorPrimaryHover: accent.hover,
+      },
+      Checkbox: {
+        borderRadiusSM: 6,
+        colorPrimary: accent.accent,
+        colorPrimaryHover: accent.hover,
+      },
+      Avatar: {
+        colorTextPlaceholder: fillSoft,
+      },
+      DatePicker: {
+        colorBgElevated: bgElevated,
+        colorText: textPrimary,
+        colorTextSecondary: textSecondary,
+        colorBorder: borderBase,
+        cellActiveWithRangeBg: accent.soft,
+        cellHoverWithRangeBg: accent.soft,
+      },
+      Popover: {
+        colorBgElevated: bgElevated,
+        colorText: textPrimary,
+        colorTextSecondary: textSecondary,
+        colorBorder: borderBase,
+      },
+      Tooltip: {
+        colorBgSpotlight: bgElevated,
+        colorTextLightSolid: textPrimary,
+        borderRadius: 6,
+      },
+      Popconfirm: {
+        colorBgElevated: bgElevated,
+        colorText: textPrimary,
+        colorTextSecondary: textSecondary,
+        colorBorder: borderBase,
+      },
+      Input: {
+        colorBgContainer: bgContainer,
+        colorBorder: borderControl,
+        colorText: textPrimary,
+        colorTextPlaceholder: textTertiary,
+        activeBorderColor: accent.accent,
+        hoverBorderColor: accent.accent,
+        activeShadow: `0 0 0 2px ${accent.soft}`,
+        borderRadius: 8,
+        borderRadiusSM: 6,
+        borderRadiusLG: 10,
+        controlHeightSM: 24,
+        controlHeight: 32,
+        controlHeightLG: 40,
+      },
+      InputNumber: {
+        colorBgContainer: bgContainer,
+        colorBorder: borderControl,
+        colorText: textPrimary,
+        activeBorderColor: accent.accent,
+        hoverBorderColor: accent.accent,
+        activeShadow: `0 0 0 2px ${accent.soft}`,
+        borderRadius: 8,
+        borderRadiusSM: 6,
+        borderRadiusLG: 10,
+        controlHeightSM: 24,
+        controlHeight: 32,
+        controlHeightLG: 40,
+      },
+      Tabs: {
+        itemColor: textSecondary,
+        itemHoverColor: accent.strong,
+        itemSelectedColor: accent.strong,
+        inkBarColor: accent.accent,
+      },
+      Segmented: {
+        trackBg: fillSoft,
+        trackPadding: 3,
+        borderRadius: 8,
+        borderRadiusSM: 6,
+        itemSelectedBg: bgContainer,
+        itemSelectedColor: textPrimary,
+        itemColor: textSecondary,
+        itemHoverColor: textPrimary,
+        controlHeightSM: 24,
+        controlHeight: 32,
+        controlHeightLG: 40,
+      },
+      Tag: {
+        defaultBg: fillSoft,
+        defaultColor: textPrimary,
+        borderRadiusSM: 6,
+      },
+      Table: {
+        headerBg: bgSpotlight,
+        headerColor: textPrimary,
+        colorText: textPrimary,
+        rowHoverBg: bgSpotlight,
+        borderColor: borderBase,
+        headerSplitColor: borderBase,
+      },
+      Form: {
+        labelColor: textPrimary,
+        colorText: textPrimary,
+        colorTextSecondary: textSecondary,
+      },
+    },
+  };
+};
+
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const startupThemeSnapshot = readStartupThemeSnapshot() ?? FALLBACK_STARTUP_THEME;
+  const initialSnapshot = readStartupSnapshot();
+  const initialColorModePref: ColorModePreference = isColorModePreference(initialSnapshot?.colorModePref)
+    ? initialSnapshot.colorModePref
+    : (initialSnapshot?.colorMode === 'dark' || initialSnapshot?.colorScheme === 'dark' ? 'dark' : 'light');
+  const initialThemeAccent: ThemeMode = isResolvedThemeMode(initialSnapshot?.theme)
+    ? initialSnapshot.theme
+    : 'emerald';
+  const initialThemeTimeAuto = initialSnapshot?.themePref === 'time';
+
+  const [colorModePref, setColorModePref] = useState<ColorModePreference>(initialColorModePref);
+  const [themeAccent, setThemeAccentState] = useState<ThemeMode>(initialThemeAccent);
+  const [themeTimeAuto, setThemeTimeAutoState] = useState<boolean>(initialThemeTimeAuto);
   const [userTheme, setUserTheme] = useState<AppSettings['general']['theme']>(
-    startupThemeSnapshot.userTheme,
+    initialSnapshot?.userTheme ?? initialThemeAccent,
   );
-  const [resolvedTheme, setResolvedTheme] = useState<ThemeMode>(startupThemeSnapshot.theme);
+  const [tempColorOverride, setTempColorOverride] = useState<TempColorModeOverride | null>(null);
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => readSystemPrefersDark());
+  const [clockTick, setClockTick] = useState<number>(0);
+
+  const transitionTimerRef = useRef<number | null>(null);
+
+  const triggerThemeTransition = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.add('is-theme-transitioning');
+    if (transitionTimerRef.current !== null) {
+      window.clearTimeout(transitionTimerRef.current);
+    }
+    transitionTimerRef.current = window.setTimeout(() => {
+      document.documentElement.classList.remove('is-theme-transitioning');
+      transitionTimerRef.current = null;
+    }, THEME_TRANSITION_MS);
+  }, []);
+
+  useEffect(() => () => {
+    if (transitionTimerRef.current !== null) {
+      window.clearTimeout(transitionTimerRef.current);
+    }
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.remove('is-theme-transitioning');
+    }
+  }, []);
+
+  const syncFromSettings = useCallback((settings: Partial<AppSettings> | null | undefined) => {
+    if (!settings) return;
+    const appearance = resolveStartupAppearance(settings, new Date(), readSystemPrefersDark());
+    setColorModePref(appearance.colorModePref);
+    setThemeAccentState(appearance.themeAccent);
+    setThemeTimeAutoState(appearance.themeTimeAuto);
+    setUserTheme(settings.general?.theme ?? appearance.userTheme);
+    setTempColorOverride((prev) => {
+      if (!prev) return null;
+      return prev.pref === appearance.colorModePref ? prev : null;
+    });
+  }, []);
 
   useEffect(() => {
+    let cancelled = false;
+
     const loadTheme = async () => {
-      const settings = await readSettingsSnapshot();
-      if (settings.general?.theme) {
-        setUserTheme(settings.general.theme);
+      if (!window.electronAPI?.dbRead) {
+        return;
+      }
+
+      try {
+        const settings = await readSettingsSnapshot();
+        if (!cancelled) {
+          syncFromSettings(settings);
+        }
+      } catch {
+        // Retain startup snapshot defaults if settings read fails.
       }
     };
-    loadTheme();
+    void loadTheme();
 
     const handleDbUpdate = (e: Event) => {
-      const detail = (e as CustomEvent).detail;
-      if (detail.key === 'settings') {
-        const settings = detail.value as AppSettings;
-        if (settings.general?.theme) {
-          setUserTheme(settings.general.theme);
-        }
+      const detail = (e as CustomEvent).detail as { key?: string; value?: AppSettings } | undefined;
+      if (detail?.key === 'settings' && detail.value) {
+        syncFromSettings(detail.value);
       }
     };
     window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);
-    return () => window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
-  }, []);
 
-  useLayoutEffect(() => {
-    const update = () => {
-      const nextSnapshot = buildStartupThemeSnapshot(userTheme);
-      setResolvedTheme(nextSnapshot.theme);
-      applyStartupThemeSnapshot(nextSnapshot);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
     };
+  }, [syncFromSettings]);
 
-    update();
-
-    if (userTheme !== 'auto' && userTheme !== 'system') {
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
       return undefined;
     }
 
-    const timer = window.setInterval(update, 60000);
-    return () => window.clearInterval(timer);
-  }, [userTheme]);
+    const mediaQuery = window.matchMedia(SYSTEM_DARK_MEDIA_QUERY);
+    setSystemPrefersDark(mediaQuery.matches);
 
-  const antdConfig: ThemeConfig = React.useMemo(() => {
-    const accent = PAPER_ACCENTS[resolvedTheme] || PAPER_ACCENTS.emerald;
-
-    return {
-      token: {
-        colorPrimary: accent.primary,
-        colorPrimaryHover: accent.hover,
-        colorPrimaryActive: accent.hover,
-        colorPrimaryBg: accent.soft,
-        colorPrimaryBorder: accent.primary,
-        colorPrimaryText: accent.primary,
-        colorPrimaryTextHover: accent.hover,
-        colorBgLayout: PAPER_BACKGROUND,
-        colorBgContainer: '#FFFFFF',
-        colorBgElevated: '#FFFFFF',
-        colorBgSpotlight: '#F6F3EE',
-        colorText: PAPER_TEXT,
-        colorTextSecondary: 'rgba(27, 28, 26, 0.70)',
-        colorTextTertiary: 'rgba(27, 28, 26, 0.44)',
-        colorTextInverse: '#FFFFFF',
-        colorBorder: 'rgba(27, 28, 26, 0.10)',
-        colorBorderSecondary: 'rgba(27, 28, 26, 0.10)',
-        colorFillTertiary: 'rgba(48, 49, 47, 0.05)',
-        colorFillSecondary: 'rgba(48, 49, 47, 0.05)',
-        colorBgTextHover: 'rgba(48, 49, 47, 0.05)',
-        colorBgMask: 'rgba(43, 37, 30, 0.24)',
-        colorError: '#B54736',
-        colorErrorBg: 'rgba(181, 71, 54, 0.08)',
-        colorWarning: '#D98B16',
-        borderRadius: 12,
-        borderRadiusLG: 16,
-        borderRadiusSM: 6,
-        borderRadiusXS: 6,
-        controlHeight: 32,
-        controlHeightLG: 40,
-        fontFamily: PAPER_FONT,
-        fontSize: 14,
-        lineHeight: 1.5,
-        boxShadowSecondary: '0 18px 48px rgba(43, 37, 30, 0.14)',
-        motionDurationFast: '0.12s',
-        motionDurationMid: '0.18s',
-        motionDurationSlow: '0.18s',
-        motionEaseOut: 'cubic-bezier(0.2, 0, 0, 1)',
-      },
-      components: {
-        Button: {
-          borderRadius: 6,
-          controlHeight: 32,
-          defaultBg: '#FFFFFF',
-          defaultBorderColor: 'rgba(27, 28, 26, 0.18)',
-          defaultColor: PAPER_TEXT,
-          primaryShadow: 'none',
-          defaultShadow: 'none',
-          dangerShadow: 'none',
-        },
-        Card: {
-          headerBg: 'transparent',
-          actionsBg: 'transparent',
-          borderRadiusLG: 12,
-          boxShadowTertiary: '0 1px 2px rgba(43, 37, 30, 0.04)',
-        },
-        Layout: {
-          siderBg: '#FFFFFF',
-          triggerBg: '#FFFFFF',
-          bodyBg: PAPER_BACKGROUND,
-          headerBg: '#FFFFFF',
-        },
-        Menu: {
-          darkItemBg: PAPER_TEXT,
-          darkItemSelectedBg: accent.primary,
-          darkItemColor: 'rgba(255, 255, 255, 0.70)',
-          darkItemSelectedColor: '#FFFFFF',
-          darkItemHoverBg: 'rgba(255, 255, 255, 0.08)',
-          itemBg: 'transparent',
-          itemHoverBg: accent.soft,
-          itemSelectedBg: accent.soft,
-          itemSelectedColor: accent.primary,
-          activeBarWidth: 0,
-        },
-        Modal: {
-          contentBg: '#FFFFFF',
-          headerBg: '#FFFFFF',
-          footerBg: '#FFFFFF',
-          titleColor: PAPER_TEXT,
-          contentColor: PAPER_TEXT,
-          borderRadiusLG: 16,
-        },
-        Drawer: {
-          colorBgElevated: '#FFFFFF',
-          colorText: PAPER_TEXT,
-          colorTextSecondary: 'rgba(27, 28, 26, 0.70)',
-          colorBorder: 'rgba(27, 28, 26, 0.10)',
-        },
-        Dropdown: {
-          colorBgElevated: '#FFFFFF',
-          colorText: PAPER_TEXT,
-          colorTextSecondary: 'rgba(27, 28, 26, 0.70)',
-          colorBorder: 'rgba(27, 28, 26, 0.10)',
-          controlItemBgHover: accent.soft,
-          controlItemBgActive: accent.soft,
-        },
-        Select: {
-          colorBgElevated: '#FFFFFF',
-          colorText: PAPER_TEXT,
-          colorTextSecondary: 'rgba(27, 28, 26, 0.70)',
-          colorBorder: 'rgba(27, 28, 26, 0.10)',
-          optionSelectedBg: accent.soft,
-          optionActiveBg: accent.soft,
-        },
-        DatePicker: {
-          colorBgElevated: '#FFFFFF',
-          colorText: PAPER_TEXT,
-          colorTextSecondary: 'rgba(27, 28, 26, 0.70)',
-          colorBorder: 'rgba(27, 28, 26, 0.10)',
-          cellActiveWithRangeBg: accent.soft,
-          cellHoverWithRangeBg: accent.soft,
-        },
-        Popover: {
-          colorBgElevated: '#FFFFFF',
-          colorText: PAPER_TEXT,
-          colorTextSecondary: 'rgba(27, 28, 26, 0.70)',
-          colorBorder: 'rgba(27, 28, 26, 0.10)',
-        },
-        Tooltip: {
-          colorBgSpotlight: PAPER_TEXT,
-          colorTextLightSolid: '#FFFFFF',
-          borderRadius: 6,
-        },
-        Popconfirm: {
-          colorBgElevated: '#FFFFFF',
-          colorText: PAPER_TEXT,
-          colorTextSecondary: 'rgba(27, 28, 26, 0.70)',
-          colorBorder: 'rgba(27, 28, 26, 0.10)',
-        },
-        Input: {
-          colorBgContainer: '#FFFFFF',
-          colorBorder: 'rgba(27, 28, 26, 0.18)',
-          colorText: PAPER_TEXT,
-          colorTextPlaceholder: 'rgba(27, 28, 26, 0.44)',
-          activeBorderColor: accent.primary,
-          hoverBorderColor: accent.primary,
-          activeShadow: `0 0 0 2px ${accent.soft}`,
-          borderRadius: 6,
-        },
-        InputNumber: {
-          colorBgContainer: '#FFFFFF',
-          colorBorder: 'rgba(27, 28, 26, 0.18)',
-          colorText: PAPER_TEXT,
-          activeBorderColor: accent.primary,
-          hoverBorderColor: accent.primary,
-          activeShadow: `0 0 0 2px ${accent.soft}`,
-          borderRadius: 6,
-        },
-        Tabs: {
-          itemColor: 'rgba(27, 28, 26, 0.70)',
-          itemHoverColor: accent.primary,
-          itemSelectedColor: accent.primary,
-          inkBarColor: accent.primary,
-        },
-        Tag: {
-          defaultBg: 'rgba(48, 49, 47, 0.05)',
-          defaultColor: PAPER_TEXT,
-          borderRadiusSM: 6,
-        },
-        Table: {
-          headerBg: '#F6F3EE',
-          headerColor: PAPER_TEXT,
-          colorText: PAPER_TEXT,
-          rowHoverBg: '#F6F3EE',
-          borderColor: 'rgba(27, 28, 26, 0.10)',
-          headerSplitColor: 'rgba(27, 28, 26, 0.10)',
-        },
-        Form: {
-          labelColor: PAPER_TEXT,
-          colorText: PAPER_TEXT,
-          colorTextSecondary: 'rgba(27, 28, 26, 0.70)',
-        },
-      },
+    const handleChange = (event: MediaQueryListEvent) => {
+      setSystemPrefersDark(event.matches);
     };
-  }, [resolvedTheme]);
+
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', handleChange);
+      return () => mediaQuery.removeEventListener('change', handleChange);
+    }
+
+    mediaQuery.addListener?.(handleChange);
+    return () => mediaQuery.removeListener?.(handleChange);
+  }, []);
+
+  useEffect(() => {
+    if (colorModePref !== 'schedule' && !themeTimeAuto) {
+      return undefined;
+    }
+
+    const timer = window.setInterval(() => {
+      setClockTick((tick) => tick + 1);
+      if (tempColorOverride?.pref === 'schedule') {
+        const currentSlot = getScheduleHalfDaySlot(new Date());
+        if (tempColorOverride.slot !== currentSlot) {
+          triggerThemeTransition();
+          setTempColorOverride(null);
+        }
+      }
+    }, CLOCK_POLL_INTERVAL_MS);
+
+    return () => window.clearInterval(timer);
+  }, [colorModePref, themeTimeAuto, tempColorOverride, triggerThemeTransition]);
+
+  const nowForRender = useMemo(() => {
+    void clockTick;
+    return new Date();
+  }, [clockTick]);
+
+  const activeTempOverride = useMemo<TempColorModeOverride | null>(() => {
+    if (!tempColorOverride || tempColorOverride.pref !== colorModePref) {
+      return null;
+    }
+    if (tempColorOverride.pref === 'schedule') {
+      const currentSlot = getScheduleHalfDaySlot(nowForRender);
+      if (tempColorOverride.slot !== currentSlot) {
+        return null;
+      }
+    }
+    return tempColorOverride;
+  }, [tempColorOverride, colorModePref, nowForRender]);
+
+  const resolvedColorMode: ResolvedColorMode = useMemo(() => {
+    if (activeTempOverride) {
+      return activeTempOverride.mode;
+    }
+    return resolveColorMode(colorModePref, nowForRender, systemPrefersDark);
+  }, [activeTempOverride, colorModePref, nowForRender, systemPrefersDark]);
+
+  const resolvedTheme: ThemeMode = useMemo(
+    () => (themeTimeAuto ? resolveThemeAccentByTime(nowForRender) : themeAccent),
+    [themeTimeAuto, themeAccent, nowForRender],
+  );
+
+  useLayoutEffect(() => {
+    applyAppearanceToDom(resolvedTheme, resolvedColorMode);
+  }, [resolvedTheme, resolvedColorMode]);
+
+  const persistInterfaceAppearance = useCallback(
+    async (patch: Partial<AppSettings['interface']>) => {
+      try {
+        const { updateDeviceSettings } = await import('../commands/settings');
+        await updateDeviceSettings({ interface: patch });
+      } catch {
+        // Ignore persistence failures in isolated renderer-only contexts.
+      }
+    },
+    [],
+  );
+
+  const setAppearanceMode = useCallback(async (mode: ColorModePreference) => {
+    triggerThemeTransition();
+    setColorModePref(mode);
+    setTempColorOverride(null);
+    await persistInterfaceAppearance({ colorModePref: mode });
+  }, [persistInterfaceAppearance, triggerThemeTransition]);
+
+  const setThemeAccent = useCallback(async (accent: ThemeMode) => {
+    triggerThemeTransition();
+    setThemeAccentState(accent);
+    setThemeTimeAutoState(false);
+    setUserTheme(accent);
+    await persistInterfaceAppearance({ themeAccent: accent, themeTimeAuto: false });
+  }, [persistInterfaceAppearance, triggerThemeTransition]);
+
+  const setThemeTimeAuto = useCallback(async (enabled: boolean) => {
+    triggerThemeTransition();
+    setThemeTimeAutoState(enabled);
+    await persistInterfaceAppearance({ themeTimeAuto: enabled });
+  }, [persistInterfaceAppearance, triggerThemeTransition]);
+
+  const toggleTempColorMode = useCallback(async (): Promise<ToggleColorModeResult> => {
+    const now = new Date();
+    const nextMode: ResolvedColorMode = resolvedColorMode === 'dark' ? 'light' : 'dark';
+    const nextLabel = nextMode === 'dark' ? '深色暖炭' : '浅色纸面';
+
+    if (colorModePref === 'schedule') {
+      triggerThemeTransition();
+      if (activeTempOverride?.pref === 'schedule') {
+        const restoredMode = resolveColorMode('schedule', now, systemPrefersDark);
+        const restoredLabel = restoredMode === 'dark' ? '深色暖炭' : '浅色纸面';
+        setTempColorOverride(null);
+        return {
+          mode: restoredMode,
+          message: `已恢复昼夜自动（当前为「${restoredLabel}」）`,
+          isTempOverride: false,
+        };
+      }
+
+      const slot = getScheduleHalfDaySlot(now);
+      const nextBoundary = slot === 'day' ? '今晚 19:00' : '明早 07:00';
+      setTempColorOverride({ pref: 'schedule', mode: nextMode, slot });
+      return {
+        mode: nextMode,
+        message: `已临时切为「${nextLabel}」，将在${nextBoundary}恢复昼夜自动`,
+        isTempOverride: true,
+      };
+    }
+
+    if (colorModePref === 'system') {
+      triggerThemeTransition();
+      if (activeTempOverride?.pref === 'system') {
+        const restoredMode = resolveColorMode('system', now, systemPrefersDark);
+        const restoredLabel = restoredMode === 'dark' ? '深色暖炭' : '浅色纸面';
+        setTempColorOverride(null);
+        return {
+          mode: restoredMode,
+          message: `已恢复跟随系统（当前为「${restoredLabel}」）`,
+          isTempOverride: false,
+        };
+      }
+
+      setTempColorOverride({ pref: 'system', mode: nextMode, slot: null });
+      return {
+        mode: nextMode,
+        message: `已临时切为「${nextLabel}」（再点一次恢复跟随系统）`,
+        isTempOverride: true,
+      };
+    }
+
+    await setAppearanceMode(nextMode);
+    return {
+      mode: nextMode,
+      message: `已切换外观为「${nextLabel}」`,
+      isTempOverride: false,
+    };
+  }, [
+    activeTempOverride,
+    colorModePref,
+    resolvedColorMode,
+    setAppearanceMode,
+    systemPrefersDark,
+    triggerThemeTransition,
+  ]);
+
+  const isDarkMode = resolvedColorMode === 'dark';
+
+  const antdConfig = useMemo(
+    () => buildAntdThemeConfig(resolvedTheme, resolvedColorMode),
+    [resolvedTheme, resolvedColorMode],
+  );
+
+  const contextValue = useMemo(
+    () => ({
+      currentTheme: resolvedTheme,
+      resolvedTheme,
+      isDarkMode,
+      userTheme,
+      colorModePref,
+      resolvedColorMode,
+      themeAccent,
+      themeTimeAuto,
+      tempColorOverride: activeTempOverride,
+      setAppearanceMode,
+      setThemeAccent,
+      setThemeTimeAuto,
+      toggleTempColorMode,
+    }),
+    [
+      resolvedTheme,
+      isDarkMode,
+      userTheme,
+      colorModePref,
+      resolvedColorMode,
+      themeAccent,
+      themeTimeAuto,
+      activeTempOverride,
+      setAppearanceMode,
+      setThemeAccent,
+      setThemeTimeAuto,
+      toggleTempColorMode,
+    ],
+  );
 
   return (
-    <ThemeContext.Provider value={{ currentTheme: resolvedTheme, isDarkMode: false }}>
+    <ThemeContext.Provider value={contextValue}>
       <ConfigProvider theme={antdConfig}>
         {children}
       </ConfigProvider>

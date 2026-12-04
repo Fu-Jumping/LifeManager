@@ -19,7 +19,12 @@ import {
   DEFAULT_POMODORO_SETTINGS,
   normalizePomodoroSettings,
 } from './pomodoroSettings';
-import { normalizeThemeAccent } from './startupTheme';
+import {
+  isColorModePreference,
+  isResolvedThemeMode,
+  normalizeColorModePreference,
+  normalizeThemeAccent,
+} from './startupTheme';
 import type {
   AIConnectionValidationErrorCode,
   AIConnectionValidationResult,
@@ -162,6 +167,9 @@ export const DEFAULT_DEVICE_SETTINGS: DeviceSettings = {
     showSplashScreen: true,
     buttonSfxEnabled: true,
     closeAction: 'ask',
+    colorModePref: 'light',
+    themeAccent: 'emerald',
+    themeTimeAuto: false,
   },
   sync: {
     serverBaseUrl: undefined,
@@ -602,114 +610,138 @@ const normalizeAIConnectionValidationResult = (
   };
 };
 
-export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsPatch): AppSettings => ({
-  ...base,
-  ...settings,
-  general: {
-    ...base.general,
-    ...settings?.general,
-    theme: normalizeThemeAccent(settings?.general?.theme ?? base.general.theme),
-  },
-  companion: {
-    ...base.companion,
-    ...settings?.companion,
-  },
-  schedule: {
-    ...base.schedule,
-    ...settings?.schedule,
-  },
-  focus: {
-    ...base.focus,
-    ...settings?.focus,
-    pomodoro: normalizePomodoroSettings({
-      ...base.focus.pomodoro,
-      ...settings?.focus?.pomodoro,
-    }),
-    sounds: {
-      ...base.focus.sounds,
-      ...settings?.focus?.sounds,
-    },
-    display: {
-      ...base.focus.display,
-      ...settings?.focus?.display,
-    },
-  },
-  notifications: {
-    ...base.notifications,
-    ...settings?.notifications,
-    dailySummary: {
-      ...base.notifications.dailySummary,
-      ...settings?.notifications?.dailySummary,
-    },
-    focusReminder: {
-      ...base.notifications.focusReminder,
-      ...settings?.notifications?.focusReminder,
-    },
-  },
-  interface: {
-    ...base.interface,
-    ...settings?.interface,
-  },
-  diet: {
-    ...base.diet,
-    ...settings?.diet,
-  },
-  dailySummary: {
-    ...base.dailySummary,
-    ...settings?.dailySummary,
-    sections: {
-      ...base.dailySummary.sections,
-      ...settings?.dailySummary?.sections,
-    },
-  },
-  sync: {
-    ...base.sync,
-    ...settings?.sync,
-    serverBaseUrl: normalizeSyncServerBaseUrl(
-      settings?.sync?.serverBaseUrl ?? base.sync?.serverBaseUrl,
-    ),
-  },
-  ai: (() => {
-    const lastValidation = normalizeAIConnectionValidationResult(
-      settings?.ai?.lastValidation ?? base.ai?.lastValidation,
-    );
-    const normalizedLastValidatedAt =
-      normalizeNullableString(settings?.ai?.lastValidatedAt ?? base.ai?.lastValidatedAt) ?? null;
+export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsPatch): AppSettings => {
+  const rawGeneralTheme = settings?.general?.theme;
+  const isInitialFromDefault = base === DEFAULT_SETTINGS;
+  const colorModePref = isColorModePreference(settings?.interface?.colorModePref)
+    ? settings.interface.colorModePref
+    : (isInitialFromDefault
+      && (rawGeneralTheme === 'dark' || rawGeneralTheme === 'light' || rawGeneralTheme === 'system')
+      ? rawGeneralTheme
+      : normalizeColorModePreference(base.interface?.colorModePref));
+  const themeTimeAuto = typeof settings?.interface?.themeTimeAuto === 'boolean'
+    ? settings.interface.themeTimeAuto
+    : (isInitialFromDefault && rawGeneralTheme === 'auto'
+      ? true
+      : (typeof base.interface?.themeTimeAuto === 'boolean' ? base.interface.themeTimeAuto : false));
+  const themeAccent = settings?.interface?.themeAccent !== undefined
+    ? normalizeThemeAccent(settings.interface.themeAccent)
+    : (rawGeneralTheme !== undefined && isResolvedThemeMode(rawGeneralTheme)
+      ? rawGeneralTheme
+      : normalizeThemeAccent(base.interface?.themeAccent));
 
-    return {
-      ...base.ai,
-      ...settings?.ai,
-      providerPreset: normalizeAIProviderPreset(
-        settings?.ai?.providerPreset ?? base.ai?.providerPreset,
-      ),
-      baseUrl: normalizeAIBaseUrl(settings?.ai?.baseUrl ?? base.ai?.baseUrl),
-      model: normalizeOptionalString(settings?.ai?.model ?? base.ai?.model),
-      enableStreaming:
-        settings?.ai?.enableStreaming ?? base.ai?.enableStreaming ?? DEFAULT_DEVICE_SETTINGS.ai.enableStreaming,
-      allowWellnessWrites: normalizeBoolean(
-        settings?.ai?.allowWellnessWrites,
-        base.ai?.allowWellnessWrites ?? DEFAULT_DEVICE_SETTINGS.ai.allowWellnessWrites,
-      ),
-      // `lastValidatedAt` is kept for compatibility, but when a full validation snapshot exists
-      // it must mirror the snapshot timestamp instead of drifting independently.
-      lastValidatedAt: lastValidation?.testedAt ?? normalizedLastValidatedAt,
-      lastValidation,
-      weeklyReflectionSchedule: normalizeWeeklyReflectionSchedule(
-        settings?.ai?.weeklyReflectionSchedule ?? base.ai?.weeklyReflectionSchedule,
-      ),
-    };
-  })(),
-  syncMetadata: normalizeUserSettingsSyncMetadata({
-    userSettingsPathUpdatedAt: {
-      ...base.syncMetadata?.userSettingsPathUpdatedAt,
-      ...settings?.syncMetadata?.userSettingsPathUpdatedAt,
+  return {
+    ...base,
+    ...settings,
+    general: {
+      ...base.general,
+      ...settings?.general,
+      theme: normalizeThemeAccent(settings?.general?.theme ?? base.general.theme),
     },
-    userSettingsPathOperations: {
-      ...base.syncMetadata?.userSettingsPathOperations,
-      ...settings?.syncMetadata?.userSettingsPathOperations,
+    companion: {
+      ...base.companion,
+      ...settings?.companion,
     },
-  }),
-});
+    schedule: {
+      ...base.schedule,
+      ...settings?.schedule,
+    },
+    focus: {
+      ...base.focus,
+      ...settings?.focus,
+      pomodoro: normalizePomodoroSettings({
+        ...base.focus.pomodoro,
+        ...settings?.focus?.pomodoro,
+      }),
+      sounds: {
+        ...base.focus.sounds,
+        ...settings?.focus?.sounds,
+      },
+      display: {
+        ...base.focus.display,
+        ...settings?.focus?.display,
+      },
+    },
+    notifications: {
+      ...base.notifications,
+      ...settings?.notifications,
+      dailySummary: {
+        ...base.notifications.dailySummary,
+        ...settings?.notifications?.dailySummary,
+      },
+      focusReminder: {
+        ...base.notifications.focusReminder,
+        ...settings?.notifications?.focusReminder,
+      },
+    },
+    interface: {
+      ...base.interface,
+      ...settings?.interface,
+      colorModePref,
+      themeAccent,
+      themeTimeAuto,
+    },
+    diet: {
+      ...base.diet,
+      ...settings?.diet,
+    },
+    dailySummary: {
+      ...base.dailySummary,
+      ...settings?.dailySummary,
+      sections: {
+        ...base.dailySummary.sections,
+        ...settings?.dailySummary?.sections,
+      },
+    },
+    sync: {
+      ...base.sync,
+      ...settings?.sync,
+      serverBaseUrl: normalizeSyncServerBaseUrl(
+        settings?.sync?.serverBaseUrl ?? base.sync?.serverBaseUrl,
+      ),
+    },
+    ai: (() => {
+      const lastValidation = normalizeAIConnectionValidationResult(
+        settings?.ai?.lastValidation ?? base.ai?.lastValidation,
+      );
+      const normalizedLastValidatedAt =
+        normalizeNullableString(settings?.ai?.lastValidatedAt ?? base.ai?.lastValidatedAt) ?? null;
+
+      return {
+        ...base.ai,
+        ...settings?.ai,
+        providerPreset: normalizeAIProviderPreset(
+          settings?.ai?.providerPreset ?? base.ai?.providerPreset,
+        ),
+        baseUrl: normalizeAIBaseUrl(settings?.ai?.baseUrl ?? base.ai?.baseUrl),
+        model: normalizeOptionalString(settings?.ai?.model ?? base.ai?.model),
+        enableStreaming:
+          settings?.ai?.enableStreaming ?? base.ai?.enableStreaming ?? DEFAULT_DEVICE_SETTINGS.ai.enableStreaming,
+        allowWellnessWrites: normalizeBoolean(
+          settings?.ai?.allowWellnessWrites,
+          base.ai?.allowWellnessWrites ?? DEFAULT_DEVICE_SETTINGS.ai.allowWellnessWrites,
+        ),
+        // `lastValidatedAt` is kept for compatibility, but when a full validation snapshot exists
+        // it must mirror the snapshot timestamp instead of drifting independently.
+        lastValidatedAt: lastValidation?.testedAt ?? normalizedLastValidatedAt,
+        lastValidation,
+        weeklyReflectionSchedule: normalizeWeeklyReflectionSchedule(
+          settings?.ai?.weeklyReflectionSchedule ?? base.ai?.weeklyReflectionSchedule,
+        ),
+      };
+    })(),
+    syncMetadata: normalizeUserSettingsSyncMetadata({
+      userSettingsPathUpdatedAt: {
+        ...base.syncMetadata?.userSettingsPathUpdatedAt,
+        ...settings?.syncMetadata?.userSettingsPathUpdatedAt,
+      },
+      userSettingsPathOperations: {
+        ...base.syncMetadata?.userSettingsPathOperations,
+        ...settings?.syncMetadata?.userSettingsPathOperations,
+      },
+    }),
+  };
+};
 
 export const mergeSettings = (settings?: AppSettingsPatch): AppSettings =>
   mergeSettingsWithBase(DEFAULT_SETTINGS, settings);
@@ -767,6 +799,9 @@ const buildDeviceSettings = (settings: AppSettings): DeviceSettings => ({
     showSplashScreen: settings.interface.showSplashScreen,
     buttonSfxEnabled: settings.interface.buttonSfxEnabled,
     closeAction: settings.interface.closeAction,
+    colorModePref: settings.interface.colorModePref,
+    themeAccent: settings.interface.themeAccent,
+    themeTimeAuto: settings.interface.themeTimeAuto,
   },
   sync: {
     serverBaseUrl: settings.sync.serverBaseUrl,

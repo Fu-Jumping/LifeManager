@@ -17,6 +17,7 @@ import {
   EllipsisOutlined,
 } from '@ant-design/icons';
 import { ThemeProvider } from './context/ThemeProvider';
+import { useTheme } from './context/ThemeContext';
 import './index.css';
 import { homeV1Assets } from './assets/home-v1/homeV1AssetManifest';
 import PageLoadingState from './components/PageLoadingState';
@@ -56,7 +57,7 @@ import {
 import { resolveAppAssetUrl } from './utils/urlUtils';
 import { formatIsoDateLocal } from './utils/dateFormatting';
 import type { SidebarDragResult } from './components/sidebarMenuTypes';
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { FigmaIcon } from './components/design-system';
 import { paperModalCompatClassNames } from './components/paper';
 
 const loadTaskManagerPage = () => import('./pages/TaskManager');
@@ -88,64 +89,226 @@ type MenuItem = {
   component: React.ReactNode;
 };
 
+const SIDEBAR_ORDER_STORAGE_KEY = 'sidebarOrder';
+const SIDEBAR_ORDER_VERSION_KEY = 'sidebarOrderVersion';
+const SIDEBAR_ORDER_VERSION = '2';
+const LEGACY_DEFAULT_SIDEBAR_ORDER = ['1', '7', '9', '11', '8', '2', '12', '3', '4'];
+
+const isSameKeyOrder = (left: string[], right: string[]): boolean =>
+  left.length === right.length && left.every((key, index) => key === right[index]);
+
 const initialItems: MenuItem[] = [
   {
+    key: '11',
+    icon: (
+      <svg className="nav-ai-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path
+          d="M12 3.2L14.15 9.15L20.1 11.3L14.15 13.45L12 19.4L9.85 13.45L3.9 11.3L9.85 9.15L12 3.2Z"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinejoin="round"
+          fill="none"
+        />
+        <path
+          d="M18.6 3.8V6.8M17.1 5.3H20.1"
+          stroke="currentColor"
+          strokeWidth="1.65"
+          strokeLinecap="round"
+          fill="none"
+        />
+      </svg>
+    ),
+    label: 'AI 助手',
+    component: null,
+  },
+  {
     key: '1',
-    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navBook} alt="" />,
+    icon: (
+      <svg className="nav-svg-icon" viewBox="0 0 22 22" fill="none" aria-hidden="true" focusable="false">
+        <path
+          d="M14.9187 2.0625C15.3238 2.0625 15.6726 2.06191 15.9577 2.08712C16.252 2.11313 16.5438 2.17065 16.8203 2.32546C17.1521 2.51132 17.4262 2.78538 17.612 3.11725C17.7668 3.39369 17.8244 3.6855 17.8504 3.97976C17.8756 4.26493 17.875 4.61369 17.875 5.01884V16.5C17.875 16.5554 17.8677 16.6091 17.8553 16.6607C17.853 16.6703 17.8506 16.6798 17.8479 16.6893C17.8448 16.7001 17.8414 16.7108 17.8378 16.7213C17.8351 16.7295 17.832 16.7376 17.8289 16.7457C17.8252 16.7554 17.8216 16.7651 17.8175 16.7746C17.81 16.7917 17.802 16.8086 17.7931 16.8252C17.7907 16.8296 17.788 16.8338 17.7855 16.8382C17.7787 16.8502 17.7714 16.862 17.7638 16.8737C17.7588 16.8815 17.7536 16.8891 17.7483 16.8966C17.7423 16.9051 17.736 16.9135 17.7295 16.9219C17.7236 16.9295 17.7177 16.9371 17.7114 16.9445C17.6993 16.9587 17.6869 16.9727 17.6736 16.9861C17.1827 17.477 17.1827 18.273 17.6736 18.7639C17.8702 18.9605 17.929 19.2563 17.8226 19.5132C17.7162 19.77 17.4655 19.9375 17.1875 19.9375H6.1875C5.04841 19.9375 4.125 19.0141 4.125 17.875V5.77504C4.125 5.23068 4.12426 4.77748 4.15678 4.40967C4.1901 4.03279 4.26234 3.68017 4.44637 3.35156C4.67353 2.94595 5.00845 2.61103 5.41406 2.38387C5.74267 2.19984 6.09529 2.1276 6.47217 2.09428C6.83998 2.06176 7.29318 2.0625 7.83754 2.0625H14.9187ZM6.1875 17.1875C5.8078 17.1875 5.5 17.4953 5.5 17.875C5.5 18.2547 5.8078 18.5625 6.1875 18.5625H16.022C15.9007 18.1127 15.9007 17.6373 16.022 17.1875H6.1875ZM7.10417 3.66667C6.85104 3.66667 6.64583 3.87187 6.64583 4.125V15.125C6.64583 15.3781 6.85104 15.5833 7.10417 15.5833C7.3573 15.5833 7.5625 15.3781 7.5625 15.125V4.125C7.5625 3.87187 7.35729 3.66667 7.10417 3.66667Z"
+          fillRule="evenodd"
+          clipRule="evenodd"
+          fill="currentColor"
+        />
+      </svg>
+    ),
     label: '每日总结',
     component: <DailySummary />,
   },
   {
     key: '7',
-    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navCalendarWeek} alt="" />,
+    icon: (
+      <svg className="nav-svg-icon" viewBox="0 0 22 22" fill="none" aria-hidden="true" focusable="false">
+        <path
+          d="M7.26463 8.70833C7.54294 8.70833 7.68217 8.70831 7.78652 8.76674C7.86024 8.80804 7.92113 8.86893 7.96242 8.94265C8.02086 9.04699 8.02083 9.18622 8.02083 9.46454V14.598C8.02083 14.8763 8.02086 15.0155 7.96242 15.1199C7.92113 15.1936 7.86024 15.2545 7.78652 15.2958C7.68217 15.3542 7.54294 15.3542 7.26463 15.3542H6.02704C5.74872 15.3542 5.60949 15.3542 5.50515 15.2958C5.43143 15.2545 5.37054 15.1936 5.32924 15.1199C5.27081 15.0155 5.27083 14.8763 5.27083 14.598V9.46454C5.27083 9.18622 5.27081 9.04699 5.32924 8.94265C5.37054 8.86893 5.43143 8.80804 5.50515 8.76674C5.60949 8.70831 5.74872 8.70833 6.02704 8.70833H7.26463Z"
+          fill="currentColor"
+        />
+        <path
+          d="M11.6188 8.70833C11.8971 8.70833 12.0363 8.70831 12.1407 8.76674C12.2144 8.80804 12.2753 8.86893 12.3166 8.94265C12.375 9.04699 12.375 9.18622 12.375 9.46454V14.598C12.375 14.8763 12.375 15.0155 12.3166 15.1199C12.2753 15.1936 12.2144 15.2545 12.1407 15.2958C12.0363 15.3542 11.8971 15.3542 11.6188 15.3542H10.3812C10.1029 15.3542 9.96366 15.3542 9.85931 15.2958C9.7856 15.2545 9.7247 15.1936 9.68341 15.1199C9.62497 15.0155 9.625 14.8763 9.625 14.598V9.46454C9.625 9.18622 9.62497 9.04699 9.68341 8.94265C9.7247 8.86893 9.7856 8.80804 9.85931 8.76674C9.96366 8.70831 10.1029 8.70833 10.3812 8.70833H11.6188Z"
+          fill="currentColor"
+        />
+        <path
+          d="M15.973 8.70833C16.2513 8.70833 16.3905 8.70831 16.4949 8.76674C16.5686 8.80804 16.6295 8.86893 16.6708 8.94265C16.7292 9.04699 16.7292 9.18622 16.7292 9.46454V14.598C16.7292 14.8763 16.7292 15.0155 16.6708 15.1199C16.6295 15.1936 16.5686 15.2545 16.4949 15.2958C16.3905 15.3542 16.2513 15.3542 15.973 15.3542H14.7354C14.4571 15.3542 14.3178 15.3542 14.2135 15.2958C14.1398 15.2545 14.0789 15.1936 14.0376 15.1199C13.9791 15.0155 13.9792 14.8763 13.9792 14.598V9.46454C13.9792 9.18622 13.9791 9.04699 14.0376 8.94265C14.0789 8.86893 14.1398 8.80804 14.2135 8.76674C14.3178 8.70831 14.4571 8.70833 14.7354 8.70833H15.973Z"
+          fill="currentColor"
+        />
+        <path
+          d="M15.3886 3.4375C16.0025 3.4375 16.5078 3.43691 16.9169 3.47308C17.3351 3.51006 17.7181 3.58955 18.0728 3.78819C18.5153 4.036 18.8807 4.40133 19.1285 4.84383C19.3271 5.19853 19.4066 5.58154 19.4436 5.99973C19.4797 6.40885 19.4792 6.91412 19.4792 7.52803V14.472C19.4792 15.0859 19.4797 15.5911 19.4436 16.0003C19.4066 16.4185 19.3271 16.8015 19.1285 17.1562C18.8807 17.5987 18.5153 17.964 18.0728 18.2118C17.7181 18.4105 17.3351 18.4899 16.9169 18.5269C16.5078 18.5631 16.0025 18.5625 15.3886 18.5625H6.61137C5.99746 18.5625 5.49218 18.5631 5.08307 18.5269C4.66487 18.4899 4.28187 18.4105 3.92716 18.2118C3.48467 17.964 3.11933 17.5987 2.87152 17.1562C2.67288 16.8015 2.59339 16.4185 2.55642 16.0003C2.52025 15.5911 2.52083 15.0859 2.52083 14.472V7.52803C2.52083 6.91412 2.52025 6.40885 2.55642 5.99973C2.59339 5.58154 2.67288 5.19853 2.87152 4.84383C3.11933 4.40133 3.48467 4.036 3.92716 3.78819C4.28187 3.58955 4.66487 3.51006 5.08307 3.47308C5.49218 3.43691 5.99746 3.4375 6.61137 3.4375H15.3886ZM6.16467 6.875C5.32968 6.875 4.91205 6.87494 4.599 7.05023C4.37775 7.17414 4.19497 7.35692 4.07106 7.57816C3.89578 7.89121 3.89583 8.30885 3.89583 9.14384V14.9187C3.89583 15.7536 3.89578 16.1713 4.07106 16.4843C4.19497 16.7056 4.37775 16.8884 4.599 17.0123C4.91205 17.1876 5.32968 17.1875 6.16467 17.1875H15.8353C16.6703 17.1875 17.088 17.1876 17.401 17.0123C17.6222 16.8884 17.805 16.7056 17.9289 16.4843C18.1042 16.1713 18.1042 15.7536 18.1042 14.9187V9.14384C18.1042 8.30885 18.1042 7.89121 17.9289 7.57816C17.805 7.35692 17.6222 7.17414 17.401 7.05023C17.088 6.87494 16.6703 6.875 15.8353 6.875H6.16467Z"
+          fillRule="evenodd"
+          clipRule="evenodd"
+          fill="currentColor"
+        />
+      </svg>
+    ),
     label: '周历面板',
     component: <CalendarPage />,
   },
   {
     key: '9',
-    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navNotebook} alt="" />,
+    icon: (
+      <svg className="nav-svg-icon" viewBox="0 0 96 96" aria-hidden="true" focusable="false">
+        <path
+          d="M35.85 84H60.15C65.6157 84 68.3485 84 70.3976 82.8525C71.8458 82.0415 73.0415 80.8458 73.8525 79.3976C75 77.3485 75 74.6157 75 69.15V26.85C75 21.3843 75 18.6515 73.8525 16.6024C73.0415 15.1542 71.8458 13.9585 70.3976 13.1475C68.3485 12 65.6157 12 60.15 12H35.85C30.3843 12 27.6515 12 25.6024 13.1475C24.1542 13.9585 22.9585 15.1542 22.1475 16.6024C21 18.6515 21 21.3843 21 26.85V69.15C21 74.6157 21 77.3485 22.1475 79.3976C22.9585 80.8458 24.1542 82.0415 25.6024 82.8525C27.6515 84 30.3843 84 35.85 84Z"
+          strokeWidth="6"
+          stroke="currentColor"
+          fill="none"
+        />
+        <path
+          d="M35 27H61M35 42H61M35 57H48"
+          strokeWidth="6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          stroke="currentColor"
+          fill="none"
+        />
+      </svg>
+    ),
     label: '笔记文档',
     component: <NotesPage />,
   },
   {
     key: '10',
-    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navNotebook} alt="" />,
+    icon: (
+      <svg className="nav-svg-icon" viewBox="0 0 96 96" aria-hidden="true" focusable="false">
+        <path
+          d="M35.85 84H60.15C65.6157 84 68.3485 84 70.3976 82.8525C71.8458 82.0415 73.0415 80.8458 73.8525 79.3976C75 77.3485 75 74.6157 75 69.15V26.85C75 21.3843 75 18.6515 73.8525 16.6024C73.0415 15.1542 71.8458 13.9585 70.3976 13.1475C68.3485 12 65.6157 12 60.15 12H35.85C30.3843 12 27.6515 12 25.6024 13.1475C24.1542 13.9585 22.9585 15.1542 22.1475 16.6024C21 18.6515 21 21.3843 21 26.85V69.15C21 74.6157 21 77.3485 22.1475 79.3976C22.9585 80.8458 24.1542 82.0415 25.6024 82.8525C27.6515 84 30.3843 84 35.85 84Z"
+          strokeWidth="6"
+          stroke="currentColor"
+          fill="none"
+        />
+        <path
+          d="M35 27H61M35 42H61M35 57H48"
+          strokeWidth="6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          stroke="currentColor"
+          fill="none"
+        />
+      </svg>
+    ),
     label: '日记库',
     component: <NotesPage libraryMode="journals" />,
   },
   {
-    key: '11',
-    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navSparkle} alt="" />,
-    label: 'AI 助手',
-    component: null,
-  },
-  {
     key: '8',
-    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navForkKnife} alt="" />,
+    icon: (
+      <svg className="nav-svg-icon" viewBox="0 0 22 22" fill="none" aria-hidden="true" focusable="false">
+        <path
+          d="M7.79167 1.73324C7.93975 1.73324 8.08207 1.79213 8.18958 1.89684C8.21277 1.91947 8.2335 1.94423 8.25246 1.97002C8.32135 2.05148 8.3644 2.15829 8.36458 2.29094V2.29161C8.36468 2.29542 8.36471 2.29922 8.36481 2.30303C8.36483 2.30415 8.36478 2.30527 8.36481 2.30638L8.38405 3.05722C8.38485 3.08847 8.38572 3.11973 8.38652 3.15099C8.40029 3.69464 8.41432 4.23835 8.42814 4.78201L8.47939 6.77513C8.48747 7.08854 8.74597 7.3373 9.05947 7.33328C9.37297 7.32924 9.625 7.0739 9.625 6.76036V2.29094C9.62579 1.60435 10.7503 1.58811 10.7706 2.27483C10.8252 4.26245 10.8787 6.24992 10.8854 8.24995C10.8859 8.43865 10.8409 8.62178 10.7737 8.77564C10.4221 9.48201 9.91211 9.74762 9.43858 10.0235C9.15119 10.1677 8.88535 10.2988 8.57719 10.3939C8.65121 13.1358 8.72538 15.8778 8.79964 18.6197C8.8074 18.9062 8.81517 19.1927 8.82292 19.4791C8.83041 19.7526 8.72834 20.0149 8.53489 20.2082C8.34162 20.4016 8.07267 20.5104 7.79167 20.5104C7.51067 20.5104 7.24171 20.4016 7.04844 20.2082C6.85499 20.0149 6.75292 19.7526 6.76042 19.4791C6.76816 19.1927 6.77593 18.9062 6.78369 18.6197C6.85775 15.8853 6.93143 13.1508 7.00525 10.4163C6.55359 10.2896 6.14701 10.0997 5.74819 9.83979C5.33133 9.53222 4.7346 9.1604 4.68874 8.24995C4.6945 8.05673 4.69886 7.85879 4.70038 7.66495C4.71081 6.4454 4.73715 5.23075 4.7664 4.01641C4.78062 3.43605 4.79606 2.85152 4.81272 2.27483L4.81787 2.21239C4.90232 1.58973 5.95756 1.62583 5.95833 2.29094V6.76036C5.95833 7.0739 6.21036 7.32924 6.52386 7.33328C6.83736 7.3373 7.09586 7.08854 7.10394 6.77513L7.21853 2.30638C7.21855 2.30527 7.21828 2.30414 7.2183 2.30303C7.2184 2.29922 7.21865 2.29542 7.21875 2.29161V2.29094C7.21894 2.15829 7.26199 2.05148 7.33087 1.97002C7.34984 1.94423 7.37056 1.91947 7.39376 1.89684C7.50126 1.79213 7.64358 1.73324 7.79167 1.73324Z"
+          fill="currentColor"
+        />
+        <path
+          d="M14.7712 1.92727C14.9337 1.66723 15.2489 1.54621 15.5437 1.63075C15.8383 1.71524 16.0413 1.98455 16.0417 2.29094V2.29161C16.0474 2.57805 16.0532 2.86455 16.0589 3.15099C16.162 8.30721 16.2651 13.4635 16.3682 18.6197C16.3739 18.9062 16.3797 19.1927 16.3854 19.4791C16.391 19.7526 16.2871 20.0148 16.0936 20.2082C15.9003 20.4016 15.6332 20.5104 15.3542 20.5104C15.0751 20.5104 14.808 20.4016 14.6147 20.2082C14.4213 20.0148 14.3174 19.7526 14.3229 19.4791C14.3286 19.1927 14.3344 18.9062 14.3401 18.6197C14.369 17.177 14.3977 15.7343 14.4265 14.2915C14.254 14.2028 14.0604 14.0998 13.8657 13.9878C13.5673 13.8163 13.242 13.6113 12.9831 13.3977C12.8546 13.2917 12.7201 13.1655 12.6122 13.0226C12.5137 12.8921 12.375 12.6662 12.375 12.3749C12.375 9.08392 12.9629 6.48961 13.5562 4.70972C13.8528 3.82 14.1507 3.13363 14.3773 2.66535C14.4906 2.43122 14.5862 2.25136 14.6548 2.1278C14.6891 2.06605 14.7167 2.01827 14.7365 1.98479C14.7464 1.96806 14.7544 1.95477 14.7602 1.94518C14.7631 1.94044 14.7655 1.93651 14.7674 1.93354C14.7683 1.93209 14.769 1.93076 14.7696 1.92974L14.771 1.92772C14.771 1.92772 14.7727 1.92876 14.779 1.93265L14.7792 1.9322L14.7712 1.92727Z"
+          fill="currentColor"
+        />
+      </svg>
+    ),
     label: '健康记录',
     component: <DietRecordPage />,
   },
   {
     key: '2',
-    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navSuccess} alt="" />,
+    icon: (
+      <svg className="nav-svg-icon" viewBox="0 0 22 22" fill="none" aria-hidden="true" focusable="false">
+        <path
+          d="M13.7012 7.41681C13.8977 7.09196 14.3205 6.98783 14.6454 7.18429C14.9702 7.38079 15.0743 7.80362 14.8779 8.12848L10.9904 14.557C10.665 15.095 9.90692 15.1532 9.50326 14.6711L7.05918 11.7517C6.81551 11.4606 6.85401 11.0269 7.14512 10.7831C7.43627 10.5395 7.87 10.578 8.11371 10.8691L10.1458 13.2966L13.7012 7.41681Z"
+          fill="currentColor"
+        />
+        <path
+          d="M11 2.0625C15.936 2.0625 19.9375 6.06396 19.9375 11C19.9375 15.936 15.936 19.9375 11 19.9375C6.06396 19.9375 2.0625 15.936 2.0625 11C2.0625 6.06396 6.06396 2.0625 11 2.0625ZM11 3.4375C6.82335 3.4375 3.4375 6.82335 3.4375 11C3.4375 15.1767 6.82335 18.5625 11 18.5625C15.1767 18.5625 18.5625 15.1767 18.5625 11C18.5625 6.82335 15.1767 3.4375 11 3.4375Z"
+          fillRule="evenodd"
+          clipRule="evenodd"
+          fill="currentColor"
+        />
+      </svg>
+    ),
     label: '任务管理',
     component: <TaskManager />,
   },
   {
     key: '12',
-    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navFire} alt="" />,
+    icon: (
+      <svg className="nav-svg-icon" viewBox="0 0 22 22" fill="none" aria-hidden="true" focusable="false">
+        <path
+          d="M10.6254 11.111C10.8367 10.9737 11.1063 10.963 11.3279 11.0833C11.5494 11.2035 11.6875 11.4354 11.6875 11.6875C11.6875 12.533 12.0753 12.961 12.5986 13.4188C12.8444 13.6339 13.2003 13.9168 13.4602 14.2265C13.7481 14.5696 13.9792 15.0071 13.9792 15.5833C13.9792 16.2122 13.5845 16.7924 13.0862 17.1839C12.5643 17.594 11.8418 17.875 11 17.875C9.37798 17.875 8.02084 16.8854 8.02083 15.3542C8.02083 14.0227 8.71766 12.9482 9.34033 12.2477C9.65765 11.8907 9.97334 11.6107 10.2098 11.4196C10.3285 11.3237 10.4286 11.2489 10.5007 11.1972C10.5367 11.1713 10.566 11.1511 10.5871 11.1367C10.5976 11.1296 10.6062 11.1238 10.6126 11.1195L10.6234 11.1123C10.6237 11.1121 10.6242 11.1119 10.6245 11.1117L10.6249 11.1112C10.6252 11.1112 10.6305 11.119 11 11.6875L10.6254 11.111ZM11.3751 12.2636L11.3758 12.2633L11.376 12.2631C11.3758 12.2632 11.3755 12.2633 11.3751 12.2636Z"
+          fillRule="evenodd"
+          clipRule="evenodd"
+          fill="currentColor"
+        />
+        <path
+          d="M16.9583 13.0625C16.9583 12.1799 16.5877 11.0408 16.0352 9.94525C15.6907 9.2622 15.2963 8.63728 14.924 8.14526C14.7978 8.55759 14.6037 8.94302 14.318 9.27498C13.795 9.88268 13.0394 10.2264 12.0829 10.2982C11.3614 10.3523 10.9631 9.63616 11.1631 9.07446L11.2097 8.93929C11.6428 7.63542 11.9656 5.33532 10.174 3.43884C9.75859 5.44783 8.48252 6.86843 7.38928 8.15377C6.1092 9.65878 5.04167 11.0091 5.04167 13.0625C5.04167 14.9125 5.80357 16.2663 6.90924 17.1709C8.03139 18.0891 9.53338 18.5625 11 18.5625C12.4666 18.5625 13.9686 18.0891 15.0908 17.1709C16.1964 16.2663 16.9583 14.9125 16.9583 13.0625ZM18.3333 13.0625C18.3333 15.3374 17.3764 17.0775 15.9613 18.2353C14.5627 19.3796 12.7417 19.9375 11 19.9375C9.25832 19.9375 7.43735 19.3796 6.03868 18.2353C4.62356 17.0775 3.66667 15.3374 3.66667 13.0625C3.66667 10.4545 5.07165 8.75605 6.3417 7.26284C7.64461 5.73098 8.7868 4.42563 8.92385 2.45817L8.93034 2.39663C9.01697 1.78565 9.74292 1.3294 10.3492 1.74807L10.4094 1.79283L10.5591 1.91569C13.2173 4.14748 13.1211 7.01974 12.6843 8.78107C12.9495 8.68015 13.1379 8.53851 13.276 8.37801C13.527 8.0863 13.6885 7.64635 13.7357 7.033C13.762 6.69089 13.9699 6.40209 14.2636 6.26583C14.5528 6.1317 14.9158 6.15436 15.1953 6.3831L15.2501 6.43166L15.3748 6.55542C16.0035 7.19941 16.7062 8.22221 17.2629 9.32601C17.8535 10.497 18.3333 11.8641 18.3333 13.0625Z"
+          fill="currentColor"
+        />
+      </svg>
+    ),
     label: '项目陪跑',
     component: <ProjectCompanion />,
   },
   {
     key: '3',
-    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navClock} alt="" />,
+    icon: (
+      <svg className="nav-svg-icon" viewBox="0 0 22 22" fill="none" aria-hidden="true" focusable="false">
+        <path
+          d="M11.2292 4.8125C11.6089 4.8125 11.9167 5.1203 11.9167 5.5V11.2292C11.9167 11.6089 11.6089 11.9167 11.2292 11.9167H6.875C6.4953 11.9167 6.1875 11.6089 6.1875 11.2292C6.1875 10.8495 6.4953 10.5417 6.875 10.5417H10.5417V5.5C10.5417 5.1203 10.8495 4.8125 11.2292 4.8125Z"
+          fill="currentColor"
+        />
+        <path
+          d="M11 2.0625C15.936 2.0625 19.9375 6.06396 19.9375 11C19.9375 15.936 15.936 19.9375 11 19.9375C6.06396 19.9375 2.0625 15.936 2.0625 11C2.0625 6.06396 6.06396 2.0625 11 2.0625ZM11 3.4375C6.82335 3.4375 3.4375 6.82335 3.4375 11C3.4375 15.1767 6.82335 18.5625 11 18.5625C15.1767 18.5625 18.5625 15.1767 18.5625 11C18.5625 6.82335 15.1767 3.4375 11 3.4375Z"
+          fillRule="evenodd"
+          clipRule="evenodd"
+          fill="currentColor"
+        />
+      </svg>
+    ),
     label: '专注时钟',
     component: <FocusTimer />,
   },
   {
     key: '4',
-    icon: <img className="sidebar-item__glyph" src={homeV1Assets.navWeekly} alt="" />,
+    icon: (
+      <svg className="nav-svg-icon" viewBox="0 0 22 22" fill="none" aria-hidden="true" focusable="false">
+        <path
+          d="M18.5625 16.5C18.9422 16.5 19.25 16.8078 19.25 17.1875C19.25 17.5672 18.9422 17.875 18.5625 17.875H3.4375C3.0578 17.875 2.75 17.5672 2.75 17.1875C2.75 16.8078 3.0578 16.5 3.4375 16.5H18.5625Z"
+          fill="currentColor"
+        />
+        <path
+          d="M5.05308 8.9375C5.4706 8.9375 5.67939 8.93757 5.83592 9.02523C5.94652 9.08718 6.03782 9.17848 6.09977 9.28908C6.18743 9.44561 6.1875 9.6544 6.1875 10.0719V13.9906C6.1875 14.4081 6.18743 14.6169 6.09977 14.7734C6.03782 14.884 5.94652 14.9753 5.83592 15.0373C5.67939 15.1249 5.4706 15.125 5.05308 15.125H4.34275C3.92524 15.125 3.71644 15.1249 3.55992 15.0373C3.44931 14.9753 3.35801 14.884 3.29606 14.7734C3.2084 14.6169 3.20833 14.4081 3.20833 13.9906V10.0719C3.20833 9.6544 3.2084 9.44561 3.29606 9.28908C3.35801 9.17848 3.44931 9.08718 3.55992 9.02523C3.71644 8.93757 3.92524 8.9375 4.34275 8.9375H5.05308Z"
+          fill="currentColor"
+        />
+        <path
+          d="M9.17808 6.875C9.5956 6.875 9.80439 6.87507 9.96092 6.96273C10.0715 7.02468 10.1628 7.11598 10.2248 7.22658C10.3124 7.38311 10.3125 7.5919 10.3125 8.00942V13.9906C10.3125 14.4081 10.3124 14.6169 10.2248 14.7734C10.1628 14.884 10.0715 14.9753 9.96092 15.0373C9.80439 15.1249 9.5956 15.125 9.17808 15.125H8.46775C8.05024 15.125 7.84144 15.1249 7.68492 15.0373C7.57431 14.9753 7.48301 14.884 7.42106 14.7734C7.3334 14.6169 7.33333 14.4081 7.33333 13.9906V8.00942C7.33333 7.5919 7.3334 7.38311 7.42106 7.22658C7.48301 7.11598 7.57431 7.02468 7.68492 6.96273C7.84144 6.87507 8.05024 6.875 8.46775 6.875H9.17808Z"
+          fill="currentColor"
+        />
+        <path
+          d="M13.3031 4.125C13.7206 4.125 13.9294 4.12507 14.0859 4.21273C14.1965 4.27468 14.2878 4.36598 14.3498 4.47658C14.4374 4.63311 14.4375 4.8419 14.4375 5.25942V13.9906C14.4375 14.4081 14.4374 14.6169 14.3498 14.7734C14.2878 14.884 14.1965 14.9753 14.0859 15.0373C13.9294 15.1249 13.7206 15.125 13.3031 15.125H12.5928C12.1752 15.125 11.9664 15.1249 11.8099 15.0373C11.6993 14.9753 11.608 14.884 11.5461 14.7734C11.4584 14.6169 11.4583 14.4081 11.4583 13.9906V5.25942C11.4583 4.8419 11.4584 4.63311 11.5461 4.47658C11.608 4.36598 11.6993 4.27468 11.8099 4.21273C11.9664 4.12507 12.1752 4.125 12.5928 4.125H13.3031Z"
+          fill="currentColor"
+        />
+        <path
+          d="M17.4281 6.1875C17.8456 6.1875 18.0544 6.18757 18.2109 6.27523C18.3215 6.33718 18.4128 6.42848 18.4748 6.53908C18.5624 6.69561 18.5625 6.9044 18.5625 7.32192V13.9906C18.5625 14.4081 18.5624 14.6169 18.4748 14.7734C18.4128 14.884 18.3215 14.9753 18.2109 15.0373C18.0544 15.1249 17.8456 15.125 17.4281 15.125H16.7178C16.3002 15.125 16.0914 15.1249 15.9349 15.0373C15.8243 14.9753 15.733 14.884 15.6711 14.7734C15.5834 14.6169 15.5833 14.4081 15.5833 13.9906V7.32192C15.5833 6.9044 15.5834 6.69561 15.6711 6.53908C15.733 6.42848 15.8243 6.33718 15.9349 6.27523C16.0914 6.18757 16.3002 6.1875 16.7178 6.1875H17.4281Z"
+          fill="currentColor"
+        />
+      </svg>
+    ),
     label: '数据统计',
     component: <Statistics />,
   },
@@ -374,13 +537,32 @@ const AppInner: React.FC = () => {
     resolveInitialNotesEntryMode(visualPage)
   ));
   const [menuItems, setMenuItems] = useState<MenuItem[]>(() => {
-    const savedOrder = localStorage.getItem('sidebarOrder');
+    const savedOrder = localStorage.getItem(SIDEBAR_ORDER_STORAGE_KEY);
     if (savedOrder) {
-      const orderKeys = JSON.parse(savedOrder) as string[];
-      const orderedItems = orderKeys.map(k => sidebarItems.find(i => i.key === k)).filter(Boolean) as MenuItem[];
-      // Add any new items that weren't in saved order
-      const newItems = sidebarItems.filter(i => !orderKeys.includes(i.key));
-      return [...orderedItems, ...newItems];
+      try {
+        const orderKeys = JSON.parse(savedOrder) as string[];
+        const savedVersion = localStorage.getItem(SIDEBAR_ORDER_VERSION_KEY);
+        if (
+          Array.isArray(orderKeys)
+          && savedVersion !== SIDEBAR_ORDER_VERSION
+          && isSameKeyOrder(orderKeys, LEGACY_DEFAULT_SIDEBAR_ORDER)
+        ) {
+          localStorage.setItem(SIDEBAR_ORDER_VERSION_KEY, SIDEBAR_ORDER_VERSION);
+          localStorage.removeItem(SIDEBAR_ORDER_STORAGE_KEY);
+          return sidebarItems;
+        }
+
+        if (Array.isArray(orderKeys)) {
+          const orderedItems = orderKeys
+            .map((k) => sidebarItems.find((i) => i.key === k))
+            .filter(Boolean) as MenuItem[];
+          // Add any new items that weren't in saved order
+          const newItems = sidebarItems.filter((i) => !orderKeys.includes(i.key));
+          return [...orderedItems, ...newItems];
+        }
+      } catch {
+        // Ignore corrupted sidebar order and fall back to defaults.
+      }
     }
     return sidebarItems;
   });
@@ -399,6 +581,12 @@ const AppInner: React.FC = () => {
   const [sidebarMenuInteractive, setSidebarMenuInteractive] = useState(false);
 
   const { message: messageApi } = AntdApp.useApp();
+  const {
+    isDarkMode,
+    colorModePref,
+    tempColorOverride,
+    toggleTempColorMode,
+  } = useTheme();
 
   const buttonSfxEnabledRef = useRef(true);
   const sfxVolumeRef = useRef(0.5);
@@ -632,7 +820,8 @@ const AppInner: React.FC = () => {
     items.splice(result.destination.index, 0, reorderedItem);
 
     setMenuItems(items);
-    localStorage.setItem('sidebarOrder', JSON.stringify(items.map(i => i.key)));
+    localStorage.setItem(SIDEBAR_ORDER_STORAGE_KEY, JSON.stringify(items.map((i) => i.key)));
+    localStorage.setItem(SIDEBAR_ORDER_VERSION_KEY, SIDEBAR_ORDER_VERSION);
   };
 
   const handleNavigate = (key: string) => {
@@ -996,19 +1185,43 @@ const AppInner: React.FC = () => {
   // Window control button styles
   const controlButtonStyle: React.CSSProperties = {
     WebkitAppRegion: 'no-drag',
-    height: 48,
-    width: 48,
+    height: 28,
+    width: 34,
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
     cursor: 'pointer',
-    transition: 'background-color 180ms ease, color 180ms ease',
-    borderRadius: 0,
+    transition: 'background-color 140ms ease, color 140ms ease',
+    borderRadius: 6,
     border: 'none',
     background: 'transparent',
-    color: 'var(--lm-frame-ink)',
-    padding: 4,
+    color: 'var(--lm-paper-text-secondary)',
+    padding: 0,
   } as React.CSSProperties;
+
+  const colorModeToggleLabel = (() => {
+    if (colorModePref === 'schedule') {
+      return tempColorOverride
+        ? `当前已临时切为${isDarkMode ? '深色' : '浅色'}（点击恢复昼夜自动）`
+        : `昼夜自动中 · 当前${isDarkMode ? '深色' : '浅色'}（点击本半天临时切换）`;
+    }
+    if (colorModePref === 'system') {
+      return tempColorOverride
+        ? `当前已临时切为${isDarkMode ? '深色' : '浅色'}（点击恢复跟随系统）`
+        : `跟随系统中 · 当前${isDarkMode ? '深色' : '浅色'}（点击临时切换）`;
+    }
+    return isDarkMode ? '切换到浅色模式' : '切换到深色模式';
+  })();
+
+  const handleToggleQuickColorMode = async () => {
+    const result = await toggleTempColorMode();
+    void messageApi.open({
+      key: 'appearance-mode-toggle',
+      type: 'info',
+      content: result.message,
+      duration: 2,
+    });
+  };
 
   const handleSplashFinish = () => {
       setShowSplash(false);
@@ -1039,6 +1252,58 @@ const AppInner: React.FC = () => {
             overflow: 'hidden',
           } as React.CSSProperties}
         >
+          <div
+            className={`lm-content-surface${isFocusFullscreen ? ' lm-content-surface--fullscreen' : ' lm-content-surface--with-chrome'}${isFullBleedPage ? ' lm-content-surface--scenic' : ' lm-content-surface--standard'}`}
+            data-testid="lm-content-surface"
+          >
+            {!isFocusFullscreen ? (
+              <div
+                className="lm-window-drag-band lm-window-drag-band--slim"
+                data-testid="lm-window-drag-band"
+                onDoubleClick={handleMaximize}
+                aria-hidden="true"
+                style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+              />
+            ) : null}
+            <Content
+              className={`lm-app-content${isFullBleedPage ? ' lm-app-content--scenic' : ''}`}
+              data-testid="lm-app-content"
+              style={{
+                margin: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                flex: 1,
+                minHeight: 0,
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                className={`lm-page-viewport${isFullBleedPage ? ' lm-page-viewport--scenic' : ''}${isPageScrollPage ? ' lm-page-viewport--page-scroll' : ''}`}
+                data-testid="lm-page-viewport"
+                style={{
+                  flex: 1,
+                  overflowY: isPageScrollPage ? 'auto' : ((isFocusFullscreen || isFullBleedPage) ? 'hidden' : 'auto'),
+                  overflowX: 'hidden',
+                  paddingRight: (isFocusFullscreen || isFullBleedPage) ? 0 : 8,
+                  paddingTop: (isFocusFullscreen || isFullBleedPage) ? 0 : 16,
+                  paddingBottom: (isFocusFullscreen || isFullBleedPage) ? 0 : 12,
+                  minHeight: 0,
+                }}
+              >
+                <div
+                  key={renderedKey}
+                  className={`lm-page-transition-layer${isPageScrollPage ? ' lm-page-transition-layer--page-scroll' : ''}`}
+                  data-testid="lm-page-transition-layer"
+                  data-page-key={renderedKey}
+                >
+                  <Suspense fallback={scenicPageLoadingFallback}>
+                    {renderContent(renderedKey)}
+                  </Suspense>
+                </div>
+              </div>
+            </Content>
+          </div>
+
           {!isFocusFullscreen ? (
             <div className="lm-app-chrome" data-testid="lm-app-chrome">
               <Sider
@@ -1048,27 +1313,30 @@ const AppInner: React.FC = () => {
                 collapsed={collapsed}
                 onCollapse={handleCollapse}
                 trigger={null}
-                width={260}
-                collapsedWidth={80}
+                width={232}
+                collapsedWidth={74}
                 style={{
-                  gridArea: 'sidebar',
                   zIndex: 10,
                   overflow: 'hidden',
                   display: 'block',
                 }}
-                theme="dark"
               >
                 <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-                  {/* Logo Area - Draggable */}
-                  <div className={`lm-sidebar-logo ${collapsed ? 'lm-sidebar-logo--collapsed' : 'lm-sidebar-logo--expanded'}`} style={{
-                    height: 54,
-                    display: 'flex',
-                    alignItems: 'center',
-                    marginBottom: 0,
-                    flexShrink: 0,
-                    WebkitAppRegion: 'drag', // Allow dragging from sidebar top
-                    userSelect: 'none',
-                  } as React.CSSProperties}>
+                  {/* Logo Area - Draggable & Double-Click Maximize */}
+                  <div
+                    className={`lm-sidebar-logo ${collapsed ? 'lm-sidebar-logo--collapsed' : 'lm-sidebar-logo--expanded'}`}
+                    data-testid="lm-sidebar-logo"
+                    onDoubleClick={handleMaximize}
+                    style={{
+                      height: 46,
+                      display: 'flex',
+                      alignItems: 'center',
+                      marginBottom: 8,
+                      flexShrink: 0,
+                      WebkitAppRegion: 'drag', // Allow dragging from sidebar top
+                      userSelect: 'none',
+                    } as React.CSSProperties}
+                  >
                     <div className="lm-sidebar-brand-shell">
                       <img
                         className="lm-sidebar-brand-icon"
@@ -1109,74 +1377,88 @@ const AppInner: React.FC = () => {
                     ) : sidebarMenuFallback}
                   </div>
 
-                  {/* 底部：头像 + 设置 + 折叠 */}
+                  {/* 底部：头像 + 深浅切换 + 设置 + 折叠 */}
                   <div className="lm-sidebar-footer">
-                    <div
-                      className="lm-sidebar-user-hitarea"
-                      data-testid="lm-sidebar-user-entry"
-                      style={{
-                        flexShrink: 0,
-                        cursor: 'pointer',
-                        WebkitAppRegion: 'no-drag',
-                      } as React.CSSProperties}
-                      onClick={() => openUserOptions()}
-                    >
+                    <div className="lm-sidebar-bottom-row">
                       <div
-                        className={`lm-sidebar-user-entry ${collapsed ? 'lm-sidebar-user-entry--collapsed' : 'lm-sidebar-user-entry--expanded'}`}
+                        className="lm-sidebar-user-hitarea"
+                        data-testid="lm-sidebar-user-entry"
                         style={{
+                          flexShrink: 0,
+                          cursor: 'pointer',
                           WebkitAppRegion: 'no-drag',
                         } as React.CSSProperties}
-                        title={userSettings?.general.username || '用户设置'}
+                        onClick={() => openUserOptions()}
                       >
-                        <Avatar
-                          size={32}
-                          src={userSettings?.general.avatar || DEFAULT_AVATAR}
-                          style={{ backgroundColor: 'var(--color-primary)', flexShrink: 0 }}
-                        />
-                        <div className="lm-sidebar-user-copy">
-                          <div className="lm-sidebar-user-name">
-                            {userSettings?.general.username || '用户'}
-                          </div>
-                          <div className="lm-sidebar-user-signature">
-                            {userSettings?.general.signature?.trim() ? userSettings.general.signature.trim() : '设置个性签名'}
-                          </div>
-                        </div>
                         <div
-                          className="lm-sidebar-user-options-indicator"
-                          data-testid="sidebar-user-options-entry-hint"
-                          aria-hidden="true"
+                          className={`lm-sidebar-user-entry ${collapsed ? 'lm-sidebar-user-entry--collapsed' : 'lm-sidebar-user-entry--expanded'}`}
+                          style={{
+                            WebkitAppRegion: 'no-drag',
+                          } as React.CSSProperties}
+                          title={userSettings?.general.username || '用户设置'}
                         >
-                          <EllipsisOutlined style={{ fontSize: 12 }} />
+                          <Avatar
+                            size={32}
+                            src={userSettings?.general.avatar || DEFAULT_AVATAR}
+                            style={{ backgroundColor: 'var(--color-primary)', flexShrink: 0 }}
+                          />
+                          <div className="lm-sidebar-user-copy">
+                            <div className="lm-sidebar-user-name">
+                              {userSettings?.general.username || '用户'}
+                            </div>
+                            <div className="lm-sidebar-user-signature">
+                              {userSettings?.general.signature?.trim() ? userSettings.general.signature.trim() : '设置个性签名'}
+                            </div>
+                          </div>
+                          <div
+                            className="lm-sidebar-user-options-indicator"
+                            data-testid="sidebar-user-options-entry-hint"
+                            aria-hidden="true"
+                          >
+                            <EllipsisOutlined style={{ fontSize: 12 }} />
+                          </div>
                         </div>
                       </div>
-                    </div>
 
-                    <div className="lm-sidebar-footer-actions">
-                      <button
-                        type="button"
-                        className="lm-sidebar-settings-button"
-                        aria-label="打开设置"
-                        title="设置"
-                        onClick={() => openUserOptions()}
-                        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                      >
-                        <img src={homeV1Assets.settingsIcon} alt="" />
-                      </button>
-                      <button
-                        type="button"
-                        className="lm-sidebar-collapse-button"
-                        aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
-                        onClick={() => handleCollapse(!collapsed)}
-                        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                      >
-                        <span aria-hidden="true" className="lm-sidebar-collapse-button__chevron">
-                          {collapsed ? (
-                            <PanelLeftOpen size={18} strokeWidth={1.9} />
-                          ) : (
-                            <PanelLeftClose size={18} strokeWidth={1.9} />
-                          )}
-                        </span>
-                      </button>
+                      <div className="lm-sidebar-footer-actions">
+                        <button
+                          type="button"
+                          className="lm-sidebar-color-mode-button"
+                          data-testid="sidebar-color-mode-toggle"
+                          aria-pressed={isDarkMode}
+                          aria-label={colorModeToggleLabel}
+                          title={colorModeToggleLabel}
+                          onClick={() => void handleToggleQuickColorMode()}
+                          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                        >
+                          {isDarkMode ? <FigmaIcon name="sun" size={18} /> : <FigmaIcon name="moon" size={18} />}
+                        </button>
+                        <button
+                          type="button"
+                          className="lm-sidebar-settings-button"
+                          aria-label="打开设置"
+                          title="设置"
+                          onClick={() => openUserOptions()}
+                          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                        >
+                          <FigmaIcon name="settings" size={18} />
+                        </button>
+                        <button
+                          type="button"
+                          className="lm-sidebar-collapse-button"
+                          aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
+                          onClick={() => handleCollapse(!collapsed)}
+                          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                        >
+                          <span aria-hidden="true" className="lm-sidebar-collapse-button__chevron">
+                            {collapsed ? (
+                              <FigmaIcon name="sidebar-open" size={18} />
+                            ) : (
+                              <FigmaIcon name="sidebar-close" size={18} />
+                            )}
+                          </span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1186,17 +1468,20 @@ const AppInner: React.FC = () => {
                 className="lm-shell-titlebar lm-app-header"
                 data-testid="lm-shell-titlebar"
                 style={{
-                  gridArea: 'titlebar',
-                  padding: 0,
-                  height: 48,
+                  position: 'absolute',
+                  top: 0,
+                  right: 0,
+                  padding: '0 10px 0 8px',
+                  height: 52,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'flex-end',
                   flexShrink: 0,
-                  WebkitAppRegion: 'drag', // Allow dragging
-                  zIndex: 20,
+                  pointerEvents: 'none',
+                  WebkitAppRegion: 'no-drag',
+                  zIndex: 38,
                 } as React.CSSProperties}
-                onDoubleClick={() => window.electronAPI?.toggleMaximize()}
+                onDoubleClick={handleMaximize}
               >
                 <div
                   className="lm-shell-titlebar__actions"
@@ -1211,9 +1496,10 @@ const AppInner: React.FC = () => {
                     className="window-controls"
                     style={{
                       display: 'flex',
-                      alignItems: 'stretch',
-                      gap: 0,
+                      alignItems: 'center',
+                      gap: 2,
                       flexShrink: 0,
+                      pointerEvents: 'auto',
                       WebkitAppRegion: 'no-drag',
                     } as React.CSSProperties}
                   >
@@ -1255,49 +1541,6 @@ const AppInner: React.FC = () => {
               </Header>
             </div>
           ) : null}
-
-          <div
-            className={`lm-content-surface${isFocusFullscreen ? ' lm-content-surface--fullscreen' : ' lm-content-surface--with-chrome'}${isFullBleedPage ? ' lm-content-surface--scenic' : ' lm-content-surface--standard'}`}
-            data-testid="lm-content-surface"
-          >
-            <Content
-              className={`lm-app-content${isFullBleedPage ? ' lm-app-content--scenic' : ''}`}
-              data-testid="lm-app-content"
-              style={{
-                margin: 0,
-                display: 'flex',
-                flexDirection: 'column',
-                flex: 1,
-                minHeight: 0,
-                overflow: 'hidden',
-              }}
-            >
-              <div
-                className={`lm-page-viewport${isFullBleedPage ? ' lm-page-viewport--scenic' : ''}${isPageScrollPage ? ' lm-page-viewport--page-scroll' : ''}`}
-                data-testid="lm-page-viewport"
-                style={{
-                  flex: 1,
-                  overflowY: isPageScrollPage ? 'auto' : ((isFocusFullscreen || isFullBleedPage) ? 'hidden' : 'auto'),
-                  overflowX: 'hidden',
-                  paddingRight: (isFocusFullscreen || isFullBleedPage) ? 0 : 8,
-                  paddingTop: (isFocusFullscreen || isFullBleedPage) ? 0 : 16,
-                  paddingBottom: (isFocusFullscreen || isFullBleedPage) ? 0 : 12,
-                  minHeight: 0,
-                }}
-              >
-                <div
-                  key={renderedKey}
-                  className={`lm-page-transition-layer${isPageScrollPage ? ' lm-page-transition-layer--page-scroll' : ''}`}
-                  data-testid="lm-page-transition-layer"
-                  data-page-key={renderedKey}
-                >
-                  <Suspense fallback={scenicPageLoadingFallback}>
-                    {renderContent(renderedKey)}
-                  </Suspense>
-                </div>
-              </div>
-            </Content>
-          </div>
         </Layout>
       {weeklyReflectionDue ? (
         <div

@@ -25,7 +25,7 @@ describe('startup theme snapshot', () => {
   });
 
   it.each([
-    ['soil', 'emerald'],
+    ['soil', 'soil'],
     ['auto', 'emerald'],
     ['system', 'emerald'],
     ['light', 'emerald'],
@@ -38,5 +38,85 @@ describe('startup theme snapshot', () => {
     expect(snapshot.theme).toBe(expected);
     expect(snapshot.backgroundColor).toBe('#FBF9F6');
     expect(snapshot.colorScheme).toBe('light');
+  });
+});
+
+describe('resolveStartupAppearance & 4x6 dual-mode palette', () => {
+  it('resolves all 4 appearance modes and warm charcoal dark background', async () => {
+    const { DARK_PAPER_BACKGROUND, LIGHT_PAPER_BACKGROUND, resolveStartupAppearance } = await import('./startupTheme');
+
+    expect(resolveStartupAppearance({ interface: { colorModePref: 'light', themeAccent: 'emerald' } })).toMatchObject({
+      colorMode: 'light',
+      colorScheme: 'light',
+      backgroundColor: LIGHT_PAPER_BACKGROUND,
+      theme: 'emerald',
+    });
+
+    expect(resolveStartupAppearance({ interface: { colorModePref: 'dark', themeAccent: 'soil' } })).toMatchObject({
+      colorMode: 'dark',
+      colorScheme: 'dark',
+      backgroundColor: DARK_PAPER_BACKGROUND,
+      theme: 'soil',
+      userTheme: 'soil',
+    });
+    expect(DARK_PAPER_BACKGROUND).toBe('#161513');
+
+    // schedule boundaries: 07:00-18:59 -> light, 19:00-06:59 -> dark
+    expect(resolveStartupAppearance({ interface: { colorModePref: 'schedule' } }, new Date('2026-04-23T06:59:00')).colorMode).toBe('dark');
+    expect(resolveStartupAppearance({ interface: { colorModePref: 'schedule' } }, new Date('2026-04-23T07:00:00')).colorMode).toBe('light');
+    expect(resolveStartupAppearance({ interface: { colorModePref: 'schedule' } }, new Date('2026-04-23T18:59:00')).colorMode).toBe('light');
+    expect(resolveStartupAppearance({ interface: { colorModePref: 'schedule' } }, new Date('2026-04-23T19:00:00')).colorMode).toBe('dark');
+
+    // system follows OS preference
+    expect(resolveStartupAppearance({ interface: { colorModePref: 'system' } }, new Date('2026-04-23T12:00:00'), true).colorMode).toBe('dark');
+    expect(resolveStartupAppearance({ interface: { colorModePref: 'system' } }, new Date('2026-04-23T12:00:00'), false).colorMode).toBe('light');
+  });
+
+  it('resolves all 6 time-of-day rhythm theme accents when themeTimeAuto is enabled', async () => {
+    const { resolveStartupAppearance, resolveThemeAccentByTime } = await import('./startupTheme');
+
+    expect(resolveThemeAccentByTime(new Date('2026-04-23T03:00:00'))).toBe('mist');
+    expect(resolveThemeAccentByTime(new Date('2026-04-23T07:00:00'))).toBe('sunrise');
+    expect(resolveThemeAccentByTime(new Date('2026-04-23T11:30:00'))).toBe('sky');
+    expect(resolveThemeAccentByTime(new Date('2026-04-23T14:00:00'))).toBe('emerald');
+    expect(resolveThemeAccentByTime(new Date('2026-04-23T17:30:00'))).toBe('sunset');
+    expect(resolveThemeAccentByTime(new Date('2026-04-23T20:30:00'))).toBe('soil');
+
+    const timeAutoSnapshot = resolveStartupAppearance(
+      { interface: { colorModePref: 'dark', themeAccent: 'emerald', themeTimeAuto: true } },
+      new Date('2026-04-23T21:15:00'),
+    );
+    expect(timeAutoSnapshot.theme).toBe('soil');
+    expect(timeAutoSnapshot.themePref).toBe('time');
+    expect(timeAutoSnapshot.backgroundColor).toBe('#161513');
+  });
+
+  it('migrates legacy general.theme dark/system/auto values into interface appearance defaults', async () => {
+    const { resolveStartupAppearance } = await import('./startupTheme');
+
+    const legacyDark = resolveStartupAppearance({ general: { theme: 'dark' } });
+    expect(legacyDark.colorModePref).toBe('dark');
+    expect(legacyDark.colorMode).toBe('dark');
+    expect(legacyDark.backgroundColor).toBe('#161513');
+
+    const legacySystem = resolveStartupAppearance({ general: { theme: 'system' } }, new Date('2026-04-23T12:00:00'), true);
+    expect(legacySystem.colorModePref).toBe('system');
+    expect(legacySystem.colorMode).toBe('dark');
+
+    const legacyAuto = resolveStartupAppearance({ general: { theme: 'auto' } }, new Date('2026-04-23T10:00:00'));
+    expect(legacyAuto.themeTimeAuto).toBe(true);
+    expect(legacyAuto.themePref).toBe('time');
+    expect(legacyAuto.theme).toBe('sunrise');
+  });
+
+  it('defines dark warm-charcoal anti-flash splash styling and attribute sync in index.html', async () => {
+    const fsSpecifier = ['node', 'fs'].join(':');
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const html = readFileSync('index.html', 'utf8');
+
+    expect(html).toContain("html[data-color-mode='dark']");
+    expect(html).toContain('#161513');
+    expect(html).toContain('#ECEAE6');
+    expect(html).toContain("setAttribute('data-color-mode'");
   });
 });

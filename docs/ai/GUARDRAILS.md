@@ -267,6 +267,14 @@
 
 ## 7.1 误改踩坑台账（初始）
 
+- 日期：2026-12-02
+- 错误现象：给左侧主导航栏增加极淡主题底色浸润后，顶部自定义标题栏仍停留在原纯白/纯炭面层色，且侧栏右侧多出一条贯通到顶的竖向分割线，把侧边栏和顶部标题栏切开，破坏了 L 形应用外壳的一体感，同时在主内容区左上圆角外侧形成多余直线。
+- 错误方向：把左侧导航栏当成孤立矩形单独改底色并加右边框，忽略了桌面端外壳是由 `.app-shell + .app-sidebar + .app-titlebar` 共同构成的 L 形连续底板，且右侧主内容区 `.app-main` 本身已具备左上圆角与上/左内边框。
+- 正确做法：任何针对外壳的底色或微浸润调整，必须同步作用于 `.app-shell`、`.app-sidebar` 与 `.app-titlebar` 整个 L 形外壳底板，不得在 `.app-sidebar` 与 `.app-titlebar` 交界处画竖向边框；外壳与主内容画布的边界统一只由主内容画布自身的左上圆角和上/左细线承担。
+- 触发条件：修改 App Shell、侧边栏底色、自定义标题栏背景、主题浸润色或主内容画布左上圆角边界时。
+- 防复犯检查项：自动化样式断言必须同时校验 `shellBg === sidebarBg === titlebarBg` 且侧栏无多余右边框（`borderRightWidth === '0px'`）；截图验收必须重点观察侧栏与顶部标题栏交汇处及主内容区左上圆角处是否连续无割裂线。
+- 关联模块：App Shell / Sidebar / Titlebar / 主题色原型与正式样式
+
 - 日期：2026-10-12
 - 错误现象：`npm run dev` 启动后 Electron 窗口空白，日志报 `Failed to load VITE_DEV_SERVER_URL Error: ERR_CONNECTION_REFUSED (-102) loading 'http://localhost:5173/'`；此时 Vite 实际只绑定 IPv6 回环 `[::1]:5173`（netstat 可见），Electron/Chromium 以 IPv4 `127.0.0.1` 连接被拒，页面完全无法加载。
 - 错误方向：首轮验证时把该报错当作自动化执行环境的网络限制——用「改动前基线同样复现」归因为环境问题就结束了，没有意识到用户真实终端同样复现；开发配置从未固定 `server.host`，长期依赖 Vite 对 `localhost` 的默认解析行为，环境（Node/Vite 升级改变解析顺序）一变就断。
@@ -2192,3 +2200,21 @@
 - 落地动作：通过 Figma MCP 只读核验 [新版「今日总结」](https://www.figma.com/design/GVbPZh4GR2J7qA9jEoSRU8/LifeManager--Copy-?node-id=31-1807) 及公共组件页，完成可读性和复刻可行性评估。本轮未实施新版界面。
 - 后续约束：新版按新稿评估视觉还原范围。当前文件仅核验到一张完整业务页面，其他页面、交互状态和窗口尺寸规格按后续确认的设计稿确定。
 - 关联模块：App Shell / DailySummary / 全局视觉规范
+
+- 日期：2026-11-29
+- 对话类型：关键约束 / 关键偏好（每日总结去卡片化范围）
+- 对话摘要：用户审阅第一版去卡片化 HTML 原型后明确要求：每日总结必须一定程度保留现有 Figma 设计稿风格、适当加入并保留图标，设计稿作为重要风格参考；工作范围仅仅是「去卡片化」和「布局重排」，组件也必须按既有设计系统（`home-v1` 与 Figma Design Library 组件）来。
+- 落地动作：更新交互原型 `docs/design/2026-11-29-decarding-prototype.html`，全面恢复 `home-v1` 的真实 3D/SVG 图标、棕榈光影、`ChillJinshuSong Compact` 字体、`HomeCheckbox` / `HomePill` / `HomeDuration` / `PaperButton` / `Tag` / `Segmented` 设计系统组件，仅保留去卡片化（拆掉 5 个非书写板块的白框与目标行整行色块）和布局重排；同步更新 `docs/plans/2026-11-29-paper-layout-decarding-phase1-plan.md` §4.3。
+- 后续约束：改造每日总结（及后续参照设计稿的页面）时，不得把既有 Figma 设计稿的图标、字体、光影与设计系统组件替换成纯文字或原生浏览器简陋控件；去卡片化只消除多层白框套壳与冗余底色块，不推翻原设计风格。
+- 关联模块：DailySummary / home-v1 / HomePrimitives / TaskManager / 设计系统组件
+
+- 日期：2026-12-04
+- 对话类型：关键约束 / 正式架构升级（去 L 型左右通高外壳 × 4×6 浅深主题 × 无分组 AI 优先侧栏，**正式替代上文 `2026-12-02` L 型外壳约束**）
+- 对话摘要：正式将交互原型 `docs/design/2026-11-29-decarding-prototype.html` 接入桌面应用：取消顶部 `48px` 独立 L 型标题行，升级为左右通高布局、右上透明轻悬浮窗口按钮、品牌区与顶栏空白区可拖动及双击最大化、无分组 AI 优先侧栏，以及仅本机生效的 4 档外观 × 6 套节律主题色系统。
+- 落地动作与正式硬约束：
+  1. **左右通高窗口外壳（替代 `2026-12-02` L 型外壳条目）**：左侧边栏固定展开 `232px` / 收起 `74px`（背景 `--lm-sidebar-bg`），右侧主内容区 `.lm-content-surface` 直接贴顶至 `y = 0`（取消左上圆角、上边框与 `::before`/`::after` 伪元素），左右之间仅保留一条自顶到底的 `1px solid var(--lm-paper-line)` 垂直分隔线；全屏专注模式（`.lm-content-surface--fullscreen`）下保持 `left: 0`、无左边框并隐藏悬浮窗口控制钮。
+  2. **悬浮窗口控制与顶栏拖动**：`.lm-shell-titlebar` 改为右上角透明轻悬浮容器（`height: 52px; z-index: 38; pointer-events: none`），仅内部 `.window-controls` 允许点击并设 `no-drag`；页面顶栏右侧统一留白 `padding-inline-end: var(--lm-win-controls-inset, 134px)`；`.lm-sidebar-logo`、`.paper-topbar`/`.lm-topbar` 空白区及 `.lm-window-drag-band` 设 `-webkit-app-region: drag` 与双击 `handleMaximize`，按钮/输入框/标签切换器统一 `no-drag`；深色模式与 `.focus-canvas.is-dark-surface` 下窗口控制图标自动反白亮显。
+  3. **全站分割线与侧栏规范**：页内顶栏下方仅保留单条 `1px solid var(--lm-paper-line)` 轻底线，去掉侧栏分组分割线与冗余卡片外框；侧栏默认顺序改由「AI 助手(`'11'`)」置顶、次位「每日总结(`'1'`)」，但冷启动默认打开页仍保持 `'1'`（每日总结）；通过 `sidebarOrderVersion = '2'` 对未手动调整过顺序的历史用户自动迁移，用户自定义排序完全保留；导航图标统一继承 `currentColor` 且收起/展开横向位置零偏移（左侧 padding 固定）；左下角提供深浅快捷切换钮（`schedule`/`system` 模式下支持当前半天/会话临时接管，不覆盖持久化设置）。
+  4. **本机外观与云同步隔离**：4 档外观模式（`light` / `dark` / `schedule` / `system`）× 6 套节律主题色（含 `soil` 沃土）及随时间自动切换（`colorModePref`、`themeAccent`、`themeTimeAuto`）统一归入 `AppSettings['interface']`（`DeviceSettings`），严禁写入 `USER_SETTINGS_PATHS` 或改动 `apps/server/*`；主进程 `BrowserWindow`、`index.html` `#lm-boot-splash`（深色暖炭 `#161513` / `#ECEAE6`）、`ThemeProvider` 与 `antdTheme` 算法同源联动，旧 `general.theme` 仅作首次兼容迁移读取。
+  5. **未改造页面与历史兼容策略**：尚未进入试点重构的 7 个页面通过 `src/styles/home-v1-frame.css` 中的 `--lm-frame-*` 别名（映射到 `--lm-paper-*` 与 `--lm-sidebar-bg`）及 `.lm-window-drag-band--slim`（顶部 `10px` 拖动带，避免遮挡页内 52px 顶栏中心按钮）平滑过渡；`StartupThemeSnapshot` 保留既有字段确保 `buildStartupThemeSnapshot` 与既有启动快照契约向后兼容。
+- 关联模块：App Shell / ThemeProvider / startupTheme / settings / paper-overlays / DailySummary / AIAssistant / 全站设计系统

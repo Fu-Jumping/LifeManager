@@ -2,9 +2,9 @@
   --color-primary: var(--lm-paper-accent);
   --color-primary-hover: var(--lm-paper-accent-hover);
   --color-bg-layout: var(--lm-paper-bg);
-  --color-bg-sider: var(--lm-paper-surface);
+  --color-bg-sider: var(--lm-sidebar-bg);
   --color-bg-container: var(--lm-paper-surface);
-  --color-bg-elevated: var(--lm-paper-surface);
+  --color-bg-elevated: var(--lm-paper-surface-elevated);
   --color-bg-spotlight: linear-gradient(135deg, var(--lm-paper-accent) 0%, var(--lm-paper-accent-hover) 100%);
   --color-bg-module: var(--lm-paper-surface);
   --color-bg-header: var(--lm-paper-surface);
@@ -15,7 +15,7 @@
   --color-text-main: var(--lm-paper-text);
   --color-text-secondary: var(--lm-paper-text-secondary);
   --color-text-tertiary: var(--lm-paper-text-tertiary);
-  --color-text-inverse: var(--lm-paper-text-inverse);
+  --color-text-inverse: var(--lm-paper-on-accent, var(--lm-paper-text-inverse));
   --color-border: var(--lm-paper-line);
   --color-border-light: var(--lm-paper-line);
   --color-border-danger: var(--lm-paper-danger);
@@ -38,4 +38,12 @@
 
 [data-theme='sky'] {
   --color-item-hover: var(--lm-paper-accent-soft);
+}
+
+[data-theme='soil'] {
+  --color-item-hover: var(--lm-paper-accent-soft);
+}
+
+html[data-color-mode='dark'] {
+  --color-shadow: rgba(0, 0, 0, 0.36);
 }

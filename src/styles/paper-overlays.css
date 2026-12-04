@@ -40,7 +40,7 @@ html .ant-select-dropdown * {
   --lm-primary-action-bg-hover: var(--lm-paper-accent-hover);
   --lm-primary-action-border: var(--lm-paper-accent);
   --lm-primary-action-border-hover: var(--lm-paper-accent-hover);
-  --lm-primary-action-text: var(--lm-paper-text-inverse);
+  --lm-primary-action-text: var(--lm-paper-on-accent, var(--lm-paper-text-inverse));
   --lm-primary-action-radius: var(--lm-paper-radius-sm);
   --lm-primary-action-shadow: none;
   --lm-primary-action-glow: none;
@@ -58,6 +58,28 @@ html .ant-select-dropdown * {
   --lm-action-icon-bg-hover: var(--lm-paper-surface-subtle);
   --lm-action-icon-border: var(--lm-paper-line);
   --lm-action-icon-shadow: none;
+}
+
+html[data-color-mode='dark'] {
+  --lm-passive-bubble-bg: var(--lm-paper-surface-elevated);
+  --lm-passive-bubble-surface: var(--lm-paper-surface-elevated);
+  --lm-passive-bubble-text: var(--lm-paper-text);
+  --lm-passive-bubble-border: var(--lm-paper-line);
+  --lm-passive-bubble-radius: var(--lm-paper-radius-md);
+  --lm-passive-bubble-shadow: var(--lm-paper-shadow-float);
+  --lm-passive-tooltip-filter: drop-shadow(var(--lm-paper-shadow-float));
+  --lm-floating-panel-bg: var(--lm-paper-surface-elevated);
+  --lm-floating-panel-border: var(--lm-paper-line);
+  --lm-floating-panel-text: var(--lm-paper-text);
+  --lm-floating-panel-shadow: var(--lm-paper-shadow-float);
+  --lm-floating-panel-outline-shadow: inset 0 0 0 1px var(--lm-paper-line);
+  --lm-primary-action-text: var(--lm-paper-on-accent, var(--lm-paper-text-inverse));
+  --lm-action-secondary-bg: var(--lm-paper-surface-subtle);
+  --lm-action-secondary-bg-hover: var(--lm-paper-surface-elevated);
+  --lm-action-secondary-border: var(--lm-paper-line-strong);
+  --lm-action-secondary-text: var(--lm-paper-text);
+  --lm-action-icon-bg: var(--lm-paper-surface-subtle);
+  --lm-action-icon-bg-hover: var(--lm-paper-surface-elevated);
 }
 
 .paper-modal__shell input,
@@ -279,6 +301,14 @@ html .ant-select-dropdown * {
   -webkit-backdrop-filter: none !important;
 }
 
+html[data-color-mode='dark'] .paper-modal-compat-root .ant-modal-mask,
+html[data-color-mode='dark'] .paper-modal-drawer .ant-drawer-mask,
+html[data-color-mode='dark'] .ant-modal-mask,
+html[data-color-mode='dark'] .ant-drawer-mask,
+html[data-color-mode='dark'] .ant-image-mask {
+  background: rgba(6, 5, 4, 0.64) !important;
+}
+
 html .paper-floating-panel.ant-select-dropdown,
 html .paper-floating-panel.ant-picker-dropdown .ant-picker-panel-container,
 html .paper-floating-panel.ant-dropdown,
@@ -358,6 +388,70 @@ html .ant-tooltip::after {
 .ant-popconfirm {
   --ant-popover-arrow-background-color: var(--lm-paper-surface) !important;
   --antd-arrow-background-color: var(--lm-paper-surface) !important;
+}
+
+html[data-color-mode='dark'] .ant-popover:not(.ant-popconfirm),
+html[data-color-mode='dark'] .ant-popconfirm {
+  --ant-popover-arrow-background-color: var(--lm-paper-surface-elevated) !important;
+  --antd-arrow-background-color: var(--lm-paper-surface-elevated) !important;
+}
+
+html[data-color-mode='dark'] .paper-floating-panel.ant-select-dropdown,
+html[data-color-mode='dark'] .paper-floating-panel.ant-picker-dropdown .ant-picker-panel-container,
+html[data-color-mode='dark'] .paper-floating-panel.ant-dropdown,
+html[data-color-mode='dark'] .paper-floating-panel.ant-dropdown .ant-dropdown-menu,
+html[data-color-mode='dark'] .paper-floating-panel.ant-popover .ant-popover-container,
+html[data-color-mode='dark'] .ant-select-dropdown,
+html[data-color-mode='dark'] .ant-picker-dropdown .ant-picker-panel-container,
+html[data-color-mode='dark'] .ant-dropdown,
+html[data-color-mode='dark'] .ant-dropdown .ant-dropdown-menu,
+html[data-color-mode='dark'] .ant-popover .ant-popover-container,
+html[data-color-mode='dark'] .ant-popover:not(.ant-popconfirm) .ant-popover-inner,
+html[data-color-mode='dark'] .ant-popconfirm .ant-popover-container,
+html[data-color-mode='dark'] .ant-popconfirm .ant-popover-inner,
+html[data-color-mode='dark'] .ant-tooltip .ant-tooltip-container,
+html[data-color-mode='dark'] .ant-tooltip .ant-tooltip-inner {
+  color: var(--lm-paper-text) !important;
+  border-color: var(--lm-paper-line) !important;
+  background: var(--lm-paper-surface-elevated) !important;
+  background-color: var(--lm-paper-surface-elevated) !important;
+  box-shadow: var(--lm-paper-shadow-float) !important;
+}
+
+html[data-color-mode='dark'] .ant-popover:not(.ant-popconfirm) .ant-popover-arrow::before,
+html[data-color-mode='dark'] .ant-popconfirm .ant-popover-arrow::before,
+html[data-color-mode='dark'] .ant-tooltip::after {
+  background: var(--lm-paper-surface-elevated) !important;
+  background-color: var(--lm-paper-surface-elevated) !important;
+  background-image: none !important;
+}
+
+html[data-color-mode='dark'] .ant-message .ant-message-notice-content {
+  background: #2F2C27 !important;
+  color: var(--lm-paper-text) !important;
+  border: 1px solid var(--lm-paper-line-strong) !important;
+}
+
+html[data-color-mode='dark'] .ant-message .ant-message-custom-content,
+html[data-color-mode='dark'] .ant-message .anticon {
+  color: var(--lm-paper-text) !important;
+}
+
+html[data-color-mode='dark'] .ant-picker-cell {
+  color: var(--lm-paper-text-tertiary);
+}
+
+html[data-color-mode='dark'] .ant-picker-cell-in-view {
+  color: var(--lm-paper-text);
+}
+
+html[data-color-mode='dark'] .ant-picker-header button,
+html[data-color-mode='dark'] .ant-picker-content th {
+  color: var(--lm-paper-text-secondary);
+}
+
+html[data-color-mode='dark'] .ant-select-item {
+  color: var(--lm-paper-text);
 }
 
 .paper-floating-panel input,

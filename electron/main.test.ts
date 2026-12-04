@@ -162,6 +162,9 @@ vi.mock('electron', () => {
     ipcMain: ipcMainMock,
     protocol: protocolMock,
     nativeImage: nativeImageMock,
+    nativeTheme: {
+      shouldUseDarkColors: false,
+    },
     dialog: dialogMock,
     screen: screenMock,
   };
@@ -290,6 +293,34 @@ vi.mock('../src/shared/startupTheme', () => ({
     backgroundColor: '#ffffff',
     showSplashScreen,
   })),
+  resolveStartupAppearance: vi.fn((
+    settingsLike?: {
+      general?: { theme?: string | null } | null;
+      interface?: { colorModePref?: string | null; themeAccent?: string | null } | null;
+    } | null,
+    _now?: Date,
+    systemPrefersDark = false,
+  ) => {
+    const colorModePref = settingsLike?.interface?.colorModePref
+      ?? (settingsLike?.general?.theme === 'dark'
+        ? 'dark'
+        : (settingsLike?.general?.theme === 'system' ? 'system' : 'light'));
+    const colorMode = colorModePref === 'dark' || (colorModePref === 'system' && systemPrefersDark)
+      ? 'dark'
+      : 'light';
+    const theme = settingsLike?.interface?.themeAccent || 'emerald';
+    return {
+      userTheme: theme,
+      theme,
+      backgroundColor: colorMode === 'dark' ? '#161513' : '#ffffff',
+      colorScheme: colorMode,
+      colorMode,
+      colorModePref,
+      themePref: 'manual',
+      themeTimeAuto: false,
+      themeAccent: theme,
+    };
+  }),
 }));
 
 vi.mock('./mediaAccess', () => ({
@@ -1021,5 +1052,50 @@ describe('main window bootstrap', () => {
     await vi.waitFor(() => {
       expect(appMock.quit).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('uses dark warm charcoal #161513 background on BrowserWindow and startup snapshot IPC when dark appearance is active', async () => {
+    const dbMod = await import('./db');
+    const getMainDbMock = vi.mocked(dbMod.getMainDB);
+    const defaultDb = getMainDbMock();
+
+    getMainDbMock.mockReturnValue({
+      data: {
+        settings: {
+          general: { theme: 'soil' },
+          interface: { colorModePref: 'dark', themeAccent: 'soil', showSplashScreen: true },
+        },
+      },
+      write: vi.fn(async () => {}),
+    } as ReturnType<typeof dbMod.getMainDB>);
+
+    try {
+      await import('./main');
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(browserWindowInstances[0]?.options).toEqual(expect.objectContaining({
+        backgroundColor: '#161513',
+      }));
+
+      const snapshotHandler = ipcMainMock.on.mock.calls.find(
+        ([channel]) => channel === 'app:get-startup-snapshot',
+      )?.[1] as
+        | ((event: { returnValue: unknown }) => void)
+        | undefined;
+      const event = { returnValue: undefined } as { returnValue: unknown };
+
+      snapshotHandler?.(event);
+
+      expect(event.returnValue).toEqual(expect.objectContaining({
+        backgroundColor: '#161513',
+        colorMode: 'dark',
+        colorScheme: 'dark',
+        theme: 'soil',
+        showSplashScreen: true,
+      }));
+    } finally {
+      getMainDbMock.mockReturnValue(defaultDb);
+    }
   });
 });

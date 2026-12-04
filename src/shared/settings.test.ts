@@ -61,8 +61,8 @@ const createValidationResult = (
 });
 
 describe('shared settings sync metadata', () => {
-  it('normalizes legacy theme values to the default accent in merged settings', () => {
-    expect(normalizeSettings({ general: { theme: 'soil' } }).settings.general.theme).toBe('emerald');
+  it('normalizes legacy theme values while keeping valid soil accent in merged settings', () => {
+    expect(normalizeSettings({ general: { theme: 'soil' } }).settings.general.theme).toBe('soil');
     expect(normalizeSettings({ general: { theme: 'dark' } }).settings.general.theme).toBe('emerald');
     expect(normalizeSettings({ general: { theme: 'auto' } }).settings.general.theme).toBe('emerald');
     expect(normalizeSettings({ general: { theme: 'system' } }).settings.general.theme).toBe('emerald');
@@ -72,6 +72,37 @@ describe('shared settings sync metadata', () => {
     const normalized = normalizeSettings({ general: { theme: 'sunset' } });
 
     expect(normalized.userSettings.general.theme).toBe('sunset');
+  });
+
+  it('keeps 4x6 appearance fields device-local in interface settings without polluting USER_SETTINGS_PATHS', async () => {
+    const { USER_SETTINGS_PATHS } = await import('./settings');
+    expect(USER_SETTINGS_PATHS).not.toContain('interface.colorModePref');
+    expect(USER_SETTINGS_PATHS).not.toContain('interface.themeAccent');
+    expect(USER_SETTINGS_PATHS).not.toContain('interface.themeTimeAuto');
+
+    const normalized = normalizeSettings({
+      interface: {
+        colorModePref: 'schedule',
+        themeAccent: 'soil',
+        themeTimeAuto: true,
+      },
+    });
+
+    expect(normalized.deviceSettings.interface.colorModePref).toBe('schedule');
+    expect(normalized.deviceSettings.interface.themeAccent).toBe('soil');
+    expect(normalized.deviceSettings.interface.themeTimeAuto).toBe(true);
+    expect(normalized.settings.interface.colorModePref).toBe('schedule');
+    expect(normalized.settings.interface.themeAccent).toBe('soil');
+    expect(normalized.settings.interface.themeTimeAuto).toBe(true);
+    expect(normalized.userSettings.interface).toBeUndefined();
+
+    const migratedDark = normalizeSettings({ general: { theme: 'dark' } });
+    expect(migratedDark.deviceSettings.interface.colorModePref).toBe('dark');
+    expect(migratedDark.settings.general.theme).toBe('emerald');
+
+    const migratedAuto = normalizeSettings({ general: { theme: 'auto' } });
+    expect(migratedAuto.deviceSettings.interface.themeTimeAuto).toBe(true);
+    expect(migratedAuto.settings.general.theme).toBe('emerald');
   });
 
   it('normalizes user/device settings split with a full path metadata envelope', () => {

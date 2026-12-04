@@ -563,13 +563,19 @@ export interface FocusFloatingDebugSnapshot {
   url: string | null;
 }
 
-export type ResolvedThemeMode = 'emerald' | 'sunrise' | 'sunset' | 'mist' | 'sky';
+export type ResolvedThemeMode = 'emerald' | 'sunrise' | 'sunset' | 'mist' | 'sky' | 'soil';
+export type ColorModePreference = 'light' | 'dark' | 'schedule' | 'system';
+export type ResolvedColorMode = 'light' | 'dark';
+export type ThemeAccentPreference = 'manual' | 'time';
 
 export interface StartupThemeSnapshot {
   userTheme: AppSettings['general']['theme'];
   theme: ResolvedThemeMode;
   backgroundColor: string;
-  colorScheme: 'light' | 'dark';
+  colorScheme: ResolvedColorMode;
+  colorMode?: ResolvedColorMode;
+  colorModePref?: ColorModePreference;
+  themePref?: ThemeAccentPreference;
 }
 
 export interface StartupSnapshot extends StartupThemeSnapshot {
@@ -640,6 +646,9 @@ export interface AppSettings {
     showSplashScreen: boolean;
     buttonSfxEnabled?: boolean;
     closeAction: 'ask' | 'quit' | 'tray';
+    colorModePref?: ColorModePreference;
+    themeAccent?: ResolvedThemeMode;
+    themeTimeAuto?: boolean;
   };
   diet: {
     dailyWaterGoal: number;

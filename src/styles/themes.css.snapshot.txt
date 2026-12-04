@@ -1,3 +1,11 @@
 :root {
   --color-text-main: #1F2937;
 }
+
+[data-theme='soil'] {
+  --color-item-hover: var(--lm-paper-accent-soft);
+}
+
+[data-color-mode='dark'] {
+  --color-text-main: #ECEAE6;
+}

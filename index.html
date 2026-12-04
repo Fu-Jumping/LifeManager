@@ -13,6 +13,12 @@
         color-scheme: light;
       }
 
+      html[data-color-mode='dark'],
+      html[data-color-mode='dark'] body {
+        background: #161513;
+        color-scheme: dark;
+      }
+
       html[data-lm-boot-hidden] #lm-boot-splash {
         display: none !important;
       }
@@ -27,6 +33,11 @@
         background: #FBF9F6;
         color: #1B1C1A;
         transition: opacity 250ms ease;
+      }
+
+      html[data-color-mode='dark'] #lm-boot-splash {
+        background: #161513;
+        color: #ECEAE6;
       }
 
       #lm-boot-splash.lm-boot-splash--hiding {
@@ -48,6 +59,10 @@
         box-shadow: 0 12px 26px rgba(43, 37, 30, 0.12);
       }
 
+      html[data-color-mode='dark'] .lm-boot-splash__logo {
+        box-shadow: 0 12px 26px rgba(0, 0, 0, 0.45);
+      }
+
       .lm-boot-splash__title {
         font-family: 'OPPO Sans 4.0', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
         font-size: 20px;
@@ -67,6 +82,50 @@
         border-radius: 999px;
         background: #2A8851;
         animation: lm-boot-splash-dot 1.2s ease-in-out infinite;
+      }
+
+      html[data-theme='mist'] .lm-boot-splash__dots span {
+        background: #5E6C7D;
+      }
+
+      html[data-theme='sunrise'] .lm-boot-splash__dots span {
+        background: #D98B16;
+      }
+
+      html[data-theme='sky'] .lm-boot-splash__dots span {
+        background: #3E96E8;
+      }
+
+      html[data-theme='sunset'] .lm-boot-splash__dots span {
+        background: #7950C9;
+      }
+
+      html[data-theme='soil'] .lm-boot-splash__dots span {
+        background: #8C5A3C;
+      }
+
+      html[data-color-mode='dark'] .lm-boot-splash__dots span {
+        background: #2E8C54;
+      }
+
+      html[data-color-mode='dark'][data-theme='mist'] .lm-boot-splash__dots span {
+        background: #879AB0;
+      }
+
+      html[data-color-mode='dark'][data-theme='sunrise'] .lm-boot-splash__dots span {
+        background: #D98D1A;
+      }
+
+      html[data-color-mode='dark'][data-theme='sky'] .lm-boot-splash__dots span {
+        background: #74B9F7;
+      }
+
+      html[data-color-mode='dark'][data-theme='sunset'] .lm-boot-splash__dots span {
+        background: #7E54CF;
+      }
+
+      html[data-color-mode='dark'][data-theme='soil'] .lm-boot-splash__dots span {
+        background: #C48760;
       }
 
       .lm-boot-splash__dots span:nth-child(2) {
@@ -97,16 +156,19 @@
 
         const applySnapshot = (snapshot) => {
           if (!snapshot) return;
+          const colorMode = snapshot.colorMode || (snapshot.colorScheme === 'dark' ? 'dark' : 'light');
           const root = document.documentElement;
           root.setAttribute('data-theme', snapshot.theme);
+          root.setAttribute('data-color-mode', colorMode);
           root.style.backgroundColor = snapshot.backgroundColor;
-          root.style.colorScheme = snapshot.colorScheme;
+          root.style.colorScheme = snapshot.colorScheme || colorMode;
 
           const applyBodyTheme = () => {
             if (!document.body) return;
             document.body.setAttribute('data-theme', snapshot.theme);
+            document.body.setAttribute('data-color-mode', colorMode);
             document.body.style.backgroundColor = snapshot.backgroundColor;
-            document.body.style.colorScheme = snapshot.colorScheme;
+            document.body.style.colorScheme = snapshot.colorScheme || colorMode;
           };
 
           if (document.body) {

@@ -54,7 +54,7 @@ import {
   type FocusFloatingWindowManager,
 } from './focusFloatingWindow';
 import { DEFAULT_FOCUS_FLOATING_DISPLAY_SETTINGS } from '../src/focus-floating/focusFloatingDisplaySettings';
-import { buildStartupSnapshot, buildStartupThemeSnapshot } from '../src/shared/startupTheme';
+import { resolveStartupAppearance } from '../src/shared/startupTheme';
 import type { StartupSnapshot, StartupThemeSnapshot } from '../src/types';
 import type {
   FocusSessionSnapshot,
@@ -414,16 +414,20 @@ function registerFocusIpc () {
 }
 
 const getStartupThemeSnapshot = (): StartupThemeSnapshot => {
-  const settingsTheme = getMainDB().data.settings?.general.theme;
-  return buildStartupThemeSnapshot(settingsTheme);
+  const settings = getMainDB().data.settings;
+  return resolveStartupAppearance(
+    settings,
+    new Date(),
+    Boolean(electron.nativeTheme?.shouldUseDarkColors),
+  );
 };
 
 const getStartupSnapshot = (): StartupSnapshot => {
   const dbData = getMainDB().data;
-  return buildStartupSnapshot(
-    dbData.settings?.general.theme,
-    dbData.settings?.interface?.showSplashScreen !== false,
-  );
+  return {
+    ...getStartupThemeSnapshot(),
+    showSplashScreen: dbData.settings?.interface?.showSplashScreen !== false,
+  };
 };
 
 function registerStartupSnapshotIpc () {
