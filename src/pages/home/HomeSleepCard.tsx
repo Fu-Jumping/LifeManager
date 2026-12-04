@@ -17,6 +17,7 @@ const HomeSleepCard: React.FC<HomeSleepCardProps> = ({ view, onOpenHealth }) => 
       <HomeCardShell
         title="昨夜睡眠"
         icon={homeV1Assets.cardSleep}
+        variant="section"
         testId="home-sleep-card"
         className="lm-home-card--sleep"
       >
@@ -38,6 +39,7 @@ const HomeSleepCard: React.FC<HomeSleepCardProps> = ({ view, onOpenHealth }) => 
     <HomeCardShell
       title="昨夜睡眠"
       icon={homeV1Assets.cardSleep}
+      variant="section"
       testId="home-sleep-card"
       className="lm-home-card--sleep"
     >

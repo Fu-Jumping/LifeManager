@@ -30,6 +30,15 @@ const HomeSummaryScene: React.FC<HomeSummarySceneProps> = ({ hero, cards }) => {
         aria-hidden="true"
         draggable={false}
       />
+      <div
+        className="lm-home-drag-band"
+        data-testid="home-summary-drag-band"
+        aria-hidden="true"
+        onDoubleClick={() => {
+          window.electronAPI?.toggleMaximize?.();
+        }}
+        style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+      />
       <div className="lm-home-hero-slot">{hero}</div>
 
       <div className="lm-home-stage" ref={stageRef} data-testid="home-summary-stage">

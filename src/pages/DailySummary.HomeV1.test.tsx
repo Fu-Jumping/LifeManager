@@ -136,12 +136,12 @@ describe('DailySummary home v1 layout', () => {
     renderHome();
     await screen.findByTestId('home-summary-page');
 
-    expect(screen.getByTestId('home-sleep-card')).toBeInTheDocument();
-    expect(screen.getByTestId('home-goals-card')).toBeInTheDocument();
-    expect(screen.getByTestId('home-diet-card')).toBeInTheDocument();
-    expect(screen.getByTestId('home-habits-card')).toBeInTheDocument();
-    expect(screen.getByTestId('home-focus-card')).toBeInTheDocument();
-    expect(screen.getByTestId('home-journal-card')).toBeInTheDocument();
+    expect(screen.getByTestId('home-sleep-card')).toHaveAttribute('data-home-surface', 'section');
+    expect(screen.getByTestId('home-goals-card')).toHaveAttribute('data-home-surface', 'section');
+    expect(screen.getByTestId('home-diet-card')).toHaveAttribute('data-home-surface', 'section');
+    expect(screen.getByTestId('home-habits-card')).toHaveAttribute('data-home-surface', 'section');
+    expect(screen.getByTestId('home-focus-card')).toHaveAttribute('data-home-surface', 'section');
+    expect(screen.getByTestId('home-journal-card')).toHaveAttribute('data-home-surface', 'surface');
     expect(screen.getByTestId('home-summary-page')).toHaveAttribute('data-column-count', '3');
     expect(screen.getByTestId('home-summary-metrics')).toHaveTextContent('专注时长');
     expect(screen.getByTestId('home-summary-metrics')).toHaveTextContent('完成计划');

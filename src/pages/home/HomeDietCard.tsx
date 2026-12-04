@@ -16,6 +16,7 @@ const HomeDietCard: React.FC<HomeDietCardProps> = ({ view, onOpenHealth }) => {
     <HomeCardShell
       title="今日饮食"
       icon={homeV1Assets.cardDiet}
+      variant="section"
       testId="home-diet-card"
       className="lm-home-card--diet"
     >

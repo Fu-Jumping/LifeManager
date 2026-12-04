@@ -4,6 +4,7 @@ type HomeCardShellProps = {
   title: string;
   icon: string;
   children: React.ReactNode;
+  variant?: 'surface' | 'section';
   actions?: React.ReactNode;
   footer?: React.ReactNode;
   className?: string;
@@ -15,6 +16,7 @@ const HomeCardShell: React.FC<HomeCardShellProps> = ({
   title,
   icon,
   children,
+  variant = 'section',
   actions,
   footer,
   className,
@@ -22,8 +24,9 @@ const HomeCardShell: React.FC<HomeCardShellProps> = ({
   bodyClassName,
 }) => (
   <section
-    className={`lm-home-card${className ? ` ${className}` : ''}`}
+    className={`lm-home-card lm-home-card--${variant}${className ? ` ${className}` : ''}`}
     data-testid={testId}
+    data-home-surface={variant}
   >
     <div className="lm-home-card__header">
       <img className="lm-home-card__icon" src={icon} alt="" />

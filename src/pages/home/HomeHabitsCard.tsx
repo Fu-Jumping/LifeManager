@@ -22,6 +22,7 @@ const HomeHabitsCard: React.FC<HomeHabitsCardProps> = ({
   <HomeCardShell
     title="习惯打卡"
     icon={homeV1Assets.cardHabits}
+    variant="section"
     testId="home-habits-card"
     className="lm-home-card--habits"
   >

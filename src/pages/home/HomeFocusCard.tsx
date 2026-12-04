@@ -30,6 +30,7 @@ const HomeFocusCard: React.FC<HomeFocusCardProps> = ({ view, canRecord, onRecord
     <HomeCardShell
       title="今日专注"
       icon={homeV1Assets.metricFocus}
+      variant="section"
       testId="home-focus-card"
       className="lm-home-card--focus"
     >

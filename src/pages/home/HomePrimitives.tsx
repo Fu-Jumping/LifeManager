@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { homeV1Assets } from '../../assets/home-v1/homeV1AssetManifest';
+import { DSCheckmark } from '../../components/design-system';
 import type { HomeDuration as HomeDurationValue } from './homeModel';
 
 export const HomeDuration: React.FC<{
@@ -35,7 +35,7 @@ export const HomeCheckbox: React.FC<{
       onChange();
     }}
   >
-    {checked ? <img src={homeV1Assets.checkboxCheckIcon} alt="" /> : null}
+    <DSCheckmark checked={checked} />
   </button>
 );
 
@@ -59,7 +59,16 @@ export const HomePill: React.FC<{
     data-testid={testId}
     disabled={disabled}
   >
-    {icon ? <img src={icon} alt="" /> : null}
+    {icon ? (
+      <span
+        className="lm-home-pill__icon"
+        style={{
+          WebkitMaskImage: `url("${icon}")`,
+          maskImage: `url("${icon}")`,
+        }}
+        aria-hidden="true"
+      />
+    ) : null}
     <span>{label}</span>
   </button>
 );

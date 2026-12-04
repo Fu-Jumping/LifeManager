@@ -37,14 +37,31 @@ for (const viewport of viewports) {
     };
     const cards = [...document.querySelectorAll('.lm-home-card')].map((el) => {
       const r = el.getBoundingClientRect();
-      return { testId: el.getAttribute('data-testid'), left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) };
+      const cs = getComputedStyle(el);
+      return {
+        testId: el.getAttribute('data-testid'),
+        surface: el.getAttribute('data-home-surface'),
+        background: cs.backgroundColor,
+        borderWidth: cs.borderTopWidth,
+        left: Math.round(r.left),
+        top: Math.round(r.top),
+        width: Math.round(r.width),
+        height: Math.round(r.height),
+      };
     });
     const home = document.querySelector('[data-testid="home-summary-page"]');
     const viewport = document.querySelector('[data-testid="lm-page-viewport"]');
+    const heroEl = document.querySelector('[data-testid="home-summary-hero"]');
+    const heroStyle = heroEl ? getComputedStyle(heroEl) : null;
+    const windowControls = rect('.window-controls');
+    const heroMetrics = rect('[data-testid="home-summary-metrics"]');
     return {
       shell: rect('[data-testid="lm-app-shell"]'),
       sidebar: rect('[data-testid="lm-app-sidebar"]'),
       titlebar: rect('[data-testid="lm-shell-titlebar"]'),
+      windowControls,
+      dragBand: rect('[data-testid="home-summary-drag-band"]'),
+      palmShadow: rect('.lm-home-palm-shadow'),
       surface: rect('[data-testid="lm-content-surface"]'),
       viewport: rect('[data-testid="lm-page-viewport"]'),
       home: home ? { scrollHeight: home.scrollHeight, clientHeight: home.clientHeight } : null,
@@ -52,6 +69,9 @@ for (const viewport of viewports) {
       columns: home?.getAttribute('data-column-count'),
       stage: rect('[data-testid="home-summary-stage"]'),
       hero: rect('[data-testid="home-summary-hero"]'),
+      heroMetrics,
+      windowControlsNoCollision: windowControls && heroMetrics ? windowControls.bottom <= heroMetrics.top : null,
+      heroDivider: heroStyle ? { width: heroStyle.borderBottomWidth, color: heroStyle.borderBottomColor } : null,
       cards,
       titleFont: document.querySelector('.lm-home-hero__title') ? getComputedStyle(document.querySelector('.lm-home-hero__title')).fontFamily : null,
       titleSize: document.querySelector('.lm-home-hero__title') ? getComputedStyle(document.querySelector('.lm-home-hero__title')).fontSize : null,
@@ -70,6 +90,35 @@ for (const viewport of viewports) {
   }
 
   results.push({ viewport, metrics });
+  await context.close();
+}
+
+{
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  await context.addInitScript(() => { localStorage.setItem('sidebarCollapsed', 'false'); });
+  const page = await context.newPage();
+  await page.goto(`${baseUrl}/?lmVisualPage=daily-summary`, { waitUntil: 'networkidle', timeout: 60000 });
+  await page.waitForSelector('[data-testid="home-summary-page"]', { timeout: 60000 });
+  await page.evaluate(() => {
+    document.documentElement.setAttribute('data-color-mode', 'dark');
+  });
+  await page.waitForTimeout(600);
+  const darkMetrics = await page.evaluate(() => {
+    const home = document.querySelector('[data-testid="home-summary-page"]');
+    const journal = document.querySelector('[data-testid="home-journal-card"]');
+    const goals = document.querySelector('[data-testid="home-goals-card"]');
+    const palm = document.querySelector('.lm-home-palm-shadow');
+    return {
+      colorMode: document.documentElement.getAttribute('data-color-mode'),
+      homeBg: home ? getComputedStyle(home).backgroundColor : null,
+      journalBg: journal ? getComputedStyle(journal).backgroundColor : null,
+      goalsBg: goals ? getComputedStyle(goals).backgroundColor : null,
+      palmOpacity: palm ? getComputedStyle(palm).opacity : null,
+      palmTop: palm ? Math.round(palm.getBoundingClientRect().top) : null,
+    };
+  });
+  await page.screenshot({ path: path.join(outDir, 'home-1440x900-dark.png'), fullPage: false });
+  results.push({ viewport: { width: 1440, height: 900, name: 'home-1440x900-dark' }, darkMetrics });
   await context.close();
 }
 

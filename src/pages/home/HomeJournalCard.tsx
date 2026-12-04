@@ -37,16 +37,30 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
     <HomeCardShell
       title="今日记录"
       icon={homeV1Assets.metricJournal}
+      variant="surface"
       testId="home-journal-card"
       className="lm-home-card--journal"
       bodyClassName="lm-home-card__body--journal"
       footer={(
-        <span className="lm-home-journal__meta" data-testid="home-journal-meta">
-          {view.chars} 字{view.updatedLabel ? ` | 编辑于 ${view.updatedLabel}` : ''}
-        </span>
+        <>
+          <span className="lm-home-journal__meta" data-testid="home-journal-meta">
+            {view.chars} 字{view.updatedLabel ? ` | 编辑于 ${view.updatedLabel}` : ''}
+          </span>
+          <span className="lm-home-journal__hint">仅保存在本机</span>
+        </>
       )}
       actions={(
         <>
+          <button
+            type="button"
+            className="lm-home-journal__template-btn"
+            aria-label="今日记录模板设置"
+            title="模板设置"
+            data-testid="home-journal-template"
+            onClick={onTemplate}
+          >
+            <span>模板</span>
+          </button>
           <button
             type="button"
             className="lm-home-icon-button"

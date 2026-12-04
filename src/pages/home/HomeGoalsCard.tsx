@@ -26,6 +26,7 @@ const HomeGoalsCard: React.FC<HomeGoalsCardProps> = ({
   <HomeCardShell
     title="目标计划"
     icon={homeV1Assets.cardGoals}
+    variant="section"
     testId="home-goals-card"
     className="lm-home-card--goals"
   >
@@ -62,7 +63,6 @@ const HomeGoalsCard: React.FC<HomeGoalsCardProps> = ({
             key={task.id}
             className="lm-home-task"
             data-testid={`home-task-${task.id}`}
-            style={{ backgroundColor: task.tint }}
           >
             <span className="lm-home-task__bar" style={{ backgroundColor: task.color }} aria-hidden="true" />
             <button

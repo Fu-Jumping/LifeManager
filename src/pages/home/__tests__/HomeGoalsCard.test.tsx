@@ -63,4 +63,21 @@ describe('HomeGoalsCard tomorrow plan entry', () => {
     expect(screen.queryByTestId('home-goals-tomorrow-plan')).not.toBeInTheDocument();
     expect(screen.getByTestId('home-goals-add')).toBeInTheDocument();
   });
+
+  it('renders as a decarded flat section and removes full-row task background while keeping the 2px color bar', () => {
+    const task = buildTaskView();
+    const props = buildProps([task]);
+    render(<HomeGoalsCard {...props} />);
+
+    const card = screen.getByTestId('home-goals-card');
+    expect(card).toHaveAttribute('data-home-surface', 'section');
+    expect(card).toHaveClass('lm-home-card--section');
+
+    const row = screen.getByTestId(`home-task-${task.id}`);
+    expect(row.style.backgroundColor).toBe('');
+
+    const bar = row.querySelector('.lm-home-task__bar') as HTMLElement | null;
+    expect(bar).not.toBeNull();
+    expect(bar?.style.backgroundColor).toBe('rgb(52, 163, 96)');
+  });
 });
