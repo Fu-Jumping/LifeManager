@@ -1,11 +1,46 @@
 import React from 'react';
-import { Form, Select, Switch, Typography } from 'antd';
+import { Form, Switch, Typography } from 'antd';
 import type { FormInstance } from 'antd';
 import { DragDropContext, Draggable, Droppable, type DropResult } from '@hello-pangea/dnd';
-import { paperFloatingPanelClassNames } from '../paper';
+import { FigmaIcon } from '../design-system';
+import { useTheme } from '../../context/ThemeContext';
+import { PAPER_ACCENT_TOKENS } from '../../shared/startupTheme';
+import type { ColorModePreference, ResolvedThemeMode } from '../../types';
 
 const { Title, Text } = Typography;
-const { Option } = Select;
+
+interface AppearanceModeOption {
+  id: ColorModePreference;
+  name: string;
+  desc: string;
+}
+
+interface ThemeAccentOption {
+  id: ResolvedThemeMode;
+  name: string;
+  shortSlot: string;
+  slot: string;
+}
+
+const APPEARANCE_MODE_OPTIONS: readonly AppearanceModeOption[] = [
+  { id: 'light', name: '浅色纸面', desc: '暖白纸感，日常清晰阅读' },
+  { id: 'dark', name: '深色暖炭', desc: '温润低眩光，夜间久看护眼' },
+  { id: 'schedule', name: '昼夜自动', desc: '07:00 浅色 / 19:00 暖炭' },
+  { id: 'system', name: '跟随系统', desc: '同步操作系统深浅色' },
+] as const;
+
+const THEME_ACCENT_OPTIONS: readonly ThemeAccentOption[] = [
+  { id: 'mist', name: '晨雾', shortSlot: '00:00', slot: '凌晨 00:00–06:59' },
+  { id: 'sunrise', name: '朝阳', shortSlot: '07:00', slot: '上午 07:00–11:29' },
+  { id: 'sky', name: '晴空', shortSlot: '11:30', slot: '中午 11:30–13:59' },
+  { id: 'emerald', name: '翠叶', shortSlot: '14:00', slot: '下午 14:00–17:29' },
+  { id: 'sunset', name: '暮光', shortSlot: '17:30', slot: '傍晚 17:30–20:29' },
+  { id: 'soil', name: '沃土', shortSlot: '20:30', slot: '夜晚 20:30–23:59' },
+] as const;
+
+const CardCheckIcon: React.FC = () => (
+  <FigmaIcon name="check" size={14} className="user-options-paper__card-check" aria-hidden={true} />
+);
 
 const dailySummaryBoardStyle: React.CSSProperties = {
   display: 'grid',
@@ -72,6 +107,17 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
   sectionTitleStyle,
   enableDailySummaryDrag = true,
 }) => {
+  const {
+    colorModePref,
+    resolvedColorMode,
+    resolvedTheme,
+    themeAccent,
+    themeTimeAuto,
+    setAppearanceMode,
+    setThemeAccent,
+    setThemeTimeAuto,
+  } = useTheme();
+
   const handleDailySummaryDragEnd = (result: DropResult) => {
     const { destination, source, draggableId } = result;
     if (!destination || destination.droppableId === source.droppableId) {
@@ -211,17 +257,146 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
 
       <div className="user-options-paper__card-stack">
         <section className="user-options-paper__section-card">
-          <Title level={5} style={{ marginTop: 0 }}>界面显示</Title>
-          <div className="user-options-paper__form-grid user-options-paper__form-grid--two">
-            <Form.Item name="theme" label="强调色">
-              <Select classNames={{ popup: { root: `${paperFloatingPanelClassNames.select} settings-paper-floating` } }}>
-                <Option value="emerald">翠叶</Option>
-                <Option value="sunrise">朝阳</Option>
-                <Option value="sky">晴空</Option>
-                <Option value="sunset">暮光</Option>
-                <Option value="mist">晨雾</Option>
-              </Select>
-            </Form.Item>
+          <Title level={5} style={{ marginTop: 0 }}>主题与外观</Title>
+          <Form.Item name="colorModePref" hidden>
+            <input type="hidden" />
+          </Form.Item>
+          <Form.Item name="themeAccent" hidden>
+            <input type="hidden" />
+          </Form.Item>
+          <Form.Item name="themeTimeAuto" valuePropName="checked" hidden>
+            <input type="checkbox" readOnly />
+          </Form.Item>
+
+          <Form.Item shouldUpdate noStyle>
+            {({ getFieldsValue }) => {
+              const values = getFieldsValue(true);
+              const activeColorModePref: ColorModePreference = values.colorModePref ?? colorModePref;
+              const activeThemeTimeAuto = typeof values.themeTimeAuto === 'boolean'
+                ? values.themeTimeAuto
+                : themeTimeAuto;
+              const activeThemeAccent: ResolvedThemeMode = activeThemeTimeAuto
+                ? resolvedTheme
+                : (values.themeAccent ?? themeAccent);
+
+              return (
+                <div className="user-options-paper__appearance-stack">
+                  <div className="user-options-paper__appearance-block">
+                    <div className="user-options-paper__appearance-head">
+                      <span className="user-options-paper__appearance-label">外观模式</span>
+                      <span className="user-options-paper__appearance-desc">
+                        控制暖白纸面与深色暖炭切换规则，与下方 6 套主题色独立组合
+                      </span>
+                    </div>
+                    <div
+                      className="user-options-paper__mode-grid"
+                      role="group"
+                      aria-label="选择外观模式"
+                    >
+                      {APPEARANCE_MODE_OPTIONS.map((mode) => {
+                        const selected = activeColorModePref === mode.id;
+                        return (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            className="user-options-paper__mode-card"
+                            data-color-mode-option={mode.id}
+                            aria-pressed={selected}
+                            onClick={() => {
+                              form.setFieldsValue({ colorModePref: mode.id });
+                              void setAppearanceMode(mode.id);
+                            }}
+                          >
+                            <span
+                              className={`user-options-paper__mode-swatch user-options-paper__mode-swatch--${mode.id}`}
+                              aria-hidden="true"
+                            />
+                            <span className="user-options-paper__mode-copy">
+                              <strong>{mode.name}</strong>
+                              <span>{mode.desc}</span>
+                            </span>
+                            <CardCheckIcon />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="user-options-paper__appearance-block">
+                    <div className="user-options-paper__appearance-head">
+                      <span className="user-options-paper__appearance-label">主题强调色</span>
+                      <span className="user-options-paper__appearance-desc">
+                        按凌晨到夜晚排布的 6 套纸面主题色，点选任意色卡即固定该色
+                      </span>
+                    </div>
+                    <div
+                      className={`user-options-paper__theme-auto-bar${activeThemeTimeAuto ? ' is-on' : ''}`}
+                    >
+                      <div className="user-options-paper__theme-auto-copy">
+                        <strong>随一天时间流转</strong>
+                        <span>开启后将按晨雾 → 朝阳 → 晴空 → 翠叶 → 暮光 → 沃土随钟点柔和流转</span>
+                      </div>
+                      <Switch
+                        aria-label="随一天时间流转"
+                        data-testid="theme-time-auto-switch"
+                        checked={activeThemeTimeAuto}
+                        checkedChildren="开启"
+                        unCheckedChildren="关闭"
+                        onChange={(checked) => {
+                          form.setFieldsValue({ themeTimeAuto: checked });
+                          void setThemeTimeAuto(checked);
+                        }}
+                      />
+                    </div>
+                    <div
+                      className="user-options-paper__theme-grid"
+                      role="group"
+                      aria-label="选择主题强调色"
+                    >
+                      {THEME_ACCENT_OPTIONS.map((item) => {
+                        const selected = activeThemeAccent === item.id;
+                        const dotColor = (
+                          PAPER_ACCENT_TOKENS[resolvedColorMode][item.id]
+                          || PAPER_ACCENT_TOKENS.light[item.id]
+                        ).accent;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            className="user-options-paper__theme-card"
+                            data-theme-option={item.id}
+                            aria-pressed={selected}
+                            title={item.slot}
+                            onClick={() => {
+                              form.setFieldsValue({
+                                themeAccent: item.id,
+                                themeTimeAuto: false,
+                              });
+                              void setThemeAccent(item.id);
+                            }}
+                          >
+                            <span className="user-options-paper__theme-card-top">
+                              <span
+                                className="user-options-paper__theme-dot"
+                                style={{ backgroundColor: dotColor }}
+                              />
+                              <CardCheckIcon />
+                            </span>
+                            <span className="user-options-paper__theme-card-meta">
+                              <span className="user-options-paper__theme-name">{item.name}</span>
+                              <span className="user-options-paper__theme-slot">{item.shortSlot}</span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              );
+            }}
+          </Form.Item>
+
+          <div className="user-options-paper__splash-row">
             <Form.Item name="showSplashScreen" label="开屏动画" valuePropName="checked">
               <Switch checkedChildren="开启" unCheckedChildren="关闭" />
             </Form.Item>

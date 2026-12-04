@@ -1,7 +1,9 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import '@testing-library/jest-dom';
 import { App as AntdApp } from 'antd';
+import * as settingsCommands from '../commands/settings';
+import { normalizeSettings } from '../shared/settings';
 
 vi.mock('../services/syncManager', () => ({
   syncManager: {
@@ -49,9 +51,20 @@ describe('UserOptionsModal 纸面迁移合同', () => {
     expect(css).not.toMatch(/backdrop-filter:\s*blur/);
     expect(css).not.toContain('figma-greenhouse');
 
-    ['emerald', 'sunrise', 'sunset', 'mist', 'sky'].forEach((theme) => {
-      expect(displayTab).toContain(`value="${theme}"`);
+    ['light', 'dark', 'schedule', 'system'].forEach((mode) => {
+      expect(displayTab).toContain(`id: '${mode}'`);
     });
+    ['mist', 'sunrise', 'sky', 'emerald', 'sunset', 'soil'].forEach((theme) => {
+      expect(displayTab).toContain(`id: '${theme}'`);
+    });
+    expect(displayTab).toContain('随一天时间流转');
+    expect(css).toContain('user-options-paper__mode-grid');
+    expect(css).toContain('user-options-paper__theme-grid');
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
   });
 
   it('保留七个分区、滚动容器与固定底部按钮', async () => {
@@ -75,5 +88,58 @@ describe('UserOptionsModal 纸面迁移合同', () => {
       name: (accessibleName) => accessibleName.replace(/\s/g, '') === '关闭',
     })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '保存设置' })).toBeInTheDocument();
+  }, 60_000);
+
+  it('支持在显示设置中联调切换 4 档外观模式、6 套主题色（含沃土）与随时间流转开关', async () => {
+    const UserOptionsModal = (await import('./UserOptionsModal')).default;
+    vi.useRealTimers();
+    const saveSpy = vi
+      .spyOn(settingsCommands, 'saveSettings')
+      .mockImplementation(async (nextSettings) => normalizeSettings(nextSettings));
+
+    render(
+      <AntdApp>
+        <UserOptionsModal visible onClose={() => {}} initialTab="display" />
+      </AntdApp>,
+    );
+
+    const saveButton = await screen.findByRole('button', { name: '保存设置' });
+    await waitFor(() => {
+      expect(saveButton).not.toBeDisabled();
+    }, { timeout: 30_000 });
+
+    const timeAutoSwitch = await screen.findByTestId(
+      'theme-time-auto-switch',
+      undefined,
+      { timeout: 30_000 },
+    );
+    const displaySection = timeAutoSwitch.closest('[data-user-options-section="display"]') as HTMLElement;
+    expect(displaySection).not.toBeNull();
+
+    const darkModeCard = within(displaySection).getByRole('button', { name: /深色暖炭/ });
+    const soilThemeCard = within(displaySection).getByRole('button', { name: /沃土/ });
+
+    fireEvent.click(darkModeCard);
+    expect(darkModeCard).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(soilThemeCard);
+    expect(soilThemeCard).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(timeAutoSwitch);
+    expect(timeAutoSwitch).toHaveAttribute('aria-checked', 'true');
+
+    fireEvent.click(saveButton);
+
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          interface: expect.objectContaining({
+            colorModePref: 'dark',
+            themeAccent: 'soil',
+            themeTimeAuto: true,
+          }),
+        }),
+      );
+    });
   }, 60_000);
 });

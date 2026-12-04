@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InspectorPanel } from './InspectorPanel';
@@ -310,5 +310,56 @@ describe('InspectorPanel memo（流式#2 右栏隔离）', () => {
 
     expect(aiAssistantRenderCounters.inspectorPanel).toBe(1);
     expect(screen.getByText('调整任务日期')).toBeInTheDocument();
+  });
+});
+
+describe('InspectorPanel 头部页签与展开/折叠开关', () => {
+  const baseProps = {
+    selection: { tab: 'candidates' as const },
+    proposals: [],
+    executions: [],
+    onConfirmProposal: vi.fn(),
+    onRejectProposal: vi.fn(),
+    onUndoExecution: vi.fn(),
+  };
+
+  it('places all 4 tabs inside the top header and replaces close with collapse toggle', () => {
+    const onToggleInspector = vi.fn();
+    render(
+      <InspectorPanel
+        {...baseProps}
+        open
+        onToggleInspector={onToggleInspector}
+      />,
+    );
+
+    const header = document.querySelector('.aiwb-panel__head') as HTMLElement;
+    expect(header).not.toBeNull();
+    expect(within(header).getAllByRole('tab')).toHaveLength(4);
+    expect(screen.queryByRole('button', { name: '收起详情' })).toBeNull();
+    expect(screen.queryByTestId('ai-inspector-expand-toggle')).toBeNull();
+
+    const collapseBtn = screen.getByTestId('ai-inspector-collapse-toggle');
+    expect(collapseBtn).toHaveAttribute('aria-label', '折叠右侧边栏');
+    expect(collapseBtn).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(collapseBtn);
+    expect(onToggleInspector).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders expand toggle when collapsed and delegates click to onToggleInspector', () => {
+    const onToggleInspector = vi.fn();
+    render(
+      <InspectorPanel
+        {...baseProps}
+        open={false}
+        onToggleInspector={onToggleInspector}
+      />,
+    );
+
+    const expandBtn = screen.getByTestId('ai-inspector-expand-toggle');
+    expect(expandBtn).toHaveAttribute('aria-label', '展开右侧边栏');
+    expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(expandBtn);
+    expect(onToggleInspector).toHaveBeenCalledTimes(1);
   });
 });

@@ -49,11 +49,11 @@
 .aiwb-dock__badge {
   display: inline-flex;
   align-items: center;
-  border: 1px solid var(--awb-border);
+  border: 1px solid var(--awb-accent-line, var(--awb-border));
   border-radius: var(--awb-radius-pill);
-  background: var(--awb-surface-soft);
+  background: var(--awb-accent-soft, var(--awb-surface-soft));
   padding: 1px 10px;
-  color: var(--awb-primary-deep);
+  color: var(--awb-accent-strong, var(--awb-primary-deep));
   font-size: 12px;
   line-height: 18px;
   white-space: nowrap;
@@ -156,7 +156,7 @@
   border-radius: var(--awb-radius-panel);
   background: var(--awb-surface-soft);
   padding: 7px 14px;
-  color: var(--awb-primary-deep);
+  color: var(--awb-accent-strong, var(--awb-primary-deep));
   font-family: inherit;
   font-size: 13px;
   line-height: 18px;

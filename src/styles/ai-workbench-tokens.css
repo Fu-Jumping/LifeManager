@@ -7,11 +7,19 @@
   --awb-bg: var(--lm-paper-bg);
   --awb-surface: var(--lm-paper-surface);
   --awb-surface-soft: var(--lm-paper-surface-subtle);
+  --awb-surface-elevated: var(--lm-paper-surface-elevated);
+  --awb-surface-hover: var(--lm-paper-surface-hover);
+  --awb-composer-bg: var(--lm-paper-surface-subtle);
+  --awb-rail-selected-bg: var(--lm-rail-selected-bg);
   --awb-field: var(--lm-paper-surface-subtle);
   --awb-card-soft: var(--lm-paper-surface-subtle);
   --awb-primary: var(--lm-paper-accent);
   --awb-primary-deep: var(--lm-paper-accent-hover);
   --awb-primary-strong: var(--lm-paper-text);
+  --awb-accent-strong: var(--lm-paper-accent-strong);
+  --awb-accent-soft: var(--lm-paper-accent-soft);
+  --awb-accent-line: var(--lm-paper-accent-line);
+  --awb-on-accent: var(--lm-paper-on-accent);
   --awb-text: var(--lm-paper-text);
   --awb-text-body: var(--lm-paper-text-secondary);
   --awb-text-title: var(--lm-paper-text);
@@ -23,24 +31,37 @@
   --awb-divider: var(--lm-paper-line);
   --awb-rail-divider: var(--lm-paper-line);
   --awb-danger: var(--lm-paper-danger);
+  --awb-danger-strong: var(--lm-paper-danger-strong);
+  --awb-danger-soft: var(--lm-paper-danger-soft);
+  --awb-warn: var(--lm-paper-warn);
+  --awb-warn-strong: var(--lm-paper-warn-strong);
+  --awb-warn-soft: var(--lm-paper-warn-soft);
+  --awb-code-bg: var(--lm-paper-surface-subtle);
+  --awb-code-text: var(--lm-paper-text);
+  --awb-user-bubble-bg: var(--lm-paper-surface-subtle);
+  --awb-user-bubble-text: var(--lm-paper-text);
 
-  /* 圆角：工作台 16，卡片/面板 12，按钮 8，胶囊 999 */
+  /* 圆角与Figma控制尺度：工作台 16，卡片/面板 12，按钮 8，胶囊 999 */
   --awb-radius-workspace: var(--lm-paper-radius-lg);
   --awb-radius-card: var(--lm-paper-radius-md);
   --awb-radius-panel: var(--lm-paper-radius-md);
   --awb-radius-btn: var(--lm-paper-radius-sm);
   --awb-radius-pill: 9999px;
+  --awb-control-sm: var(--lm-ds-size-sm, 24px);
+  --awb-control-md: var(--lm-ds-size-md, 32px);
+  --awb-control-lg: var(--lm-ds-size-lg, 40px);
 
-  /* 阴影：静态卡片无阴影，浮层轻阴影 */
+  /* 阴影：静态卡片无阴影，控件微阴影，浮层轻阴影 */
   --awb-shadow-1: var(--lm-paper-shadow-card);
   --awb-shadow-2: var(--lm-paper-shadow-float);
+  --awb-shadow-control: var(--lm-ds-shadow-comp-sm);
 
   /* 字体：纸面 UI 字体栈 */
   --awb-font: var(--lm-paper-font);
 
   /* 尺寸（保持新版 AI 工作台尺度，不随纸面适配改变） */
   --awb-rail-width: 64px;
-  --awb-panel-width: 460px;
+  --awb-panel-width: 340px;
   --awb-column-max: 760px;
 
   /* 滚动条：中性暖灰，不再用绿色 */
@@ -73,4 +94,10 @@
 
 .aiwb-root .aiwb-scroll::-webkit-scrollbar-track {
   background: transparent;
+}
+
+html[data-color-mode='dark'] .aiwb-root {
+  --awb-composer-bg: var(--lm-paper-surface-elevated);
+  --awb-code-bg: var(--lm-paper-bg);
+  --awb-user-bubble-bg: var(--lm-paper-surface-subtle);
 }

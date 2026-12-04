@@ -27,6 +27,7 @@ import dayjs from 'dayjs';
 import { clearAllData, DEFAULT_SETTINGS, getDB, normalizeSettings, replaceAllData } from '../services/db';
 import { normalizePomodoroSettings } from '../shared/pomodoroSettings';
 import { saveSettings } from '../commands/settings';
+import { resolveStartupAppearance } from '../shared/startupTheme';
 import type { DBData, AppSettings } from '../types';
 import type { AuthSessionInput } from '../types/auth';
 import type {
@@ -579,12 +580,16 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 setAiValidationResult(currentAiSettings.lastValidation ?? null);
                 setAvatarUrl(currentSettings.general.avatar);
                 const normalizedPomodoro = normalizePomodoroSettings(currentSettings.focus.pomodoro);
+                const appearance = resolveStartupAppearance(currentSettings);
 
                 form.setFieldsValue({
                     username: currentSettings.general.username,
                     signature: currentSettings.general.signature,
                     theme: currentSettings.general.theme,
                     exportPath: normalizeExportDir(currentSettings.general.exportPath),
+                    colorModePref: appearance.colorModePref,
+                    themeAccent: appearance.themeAccent,
+                    themeTimeAuto: appearance.themeTimeAuto,
                     companionUseCustomName: currentSettings.companion.useCustomName,
                     companionCustomName: currentSettings.companion.customName,
                     companionTone: currentSettings.companion.tone,
@@ -1226,6 +1231,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 showSplashScreen: values.showSplashScreen ?? base.interface.showSplashScreen,
                 buttonSfxEnabled: values.buttonSfxEnabled ?? base.interface.buttonSfxEnabled ?? true,
                 closeAction: values.closeAction ?? base.interface.closeAction ?? 'ask',
+                colorModePref: values.colorModePref ?? base.interface.colorModePref,
+                themeAccent: values.themeAccent ?? base.interface.themeAccent,
+                themeTimeAuto: values.themeTimeAuto ?? base.interface.themeTimeAuto,
             },
             diet: {
                 ...base.diet,

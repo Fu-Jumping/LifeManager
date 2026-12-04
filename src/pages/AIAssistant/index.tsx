@@ -15,8 +15,10 @@ import { ChatInfoBar } from '../../components/AIAssistant/ChatInfoBar';
 import {
   BookIcon,
   HistoryIcon,
+  MemoryStackIcon,
   MoonIcon,
   PanelLeftIcon,
+  PanelRightIcon,
   PenLineIcon,
 } from '../../components/AIAssistant/aiWorkbenchIcons';
 import {
@@ -4552,24 +4554,43 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     return proposal ? `已展开联动详情 · ${proposal.title}` : null;
   })();
 
-  return (
-    <div
-      className="aiwb-root"
-      data-sidebar-open={isDrawerSurface ? undefined : sidebarOpen}
-    >
-      {!isDrawerSurface ? (
-        <ConversationSidebar
-          open={sidebarOpen}
-          sessions={chatSessions}
-          activeSessionId={chatController.activeSession?.id ?? null}
-          busy={chatController.chatBusy}
-          onSelectSession={(session) => {
-            void handleSelectConversation(session);
-          }}
-          onNewConversation={handleNewConversation}
-        />
-      ) : null}
-      <div className="aiwb-body">
+  const pendingProposalCount = chatController.proposals.filter(
+    (proposal) => proposal.status === 'pending',
+  ).length;
+  const pendingWorkbenchCount = pendingProposalCount + chatController.pendingCandidates.length;
+  const isMemoryInspectorActive = chatController.inspectorOpen
+    && chatController.inspectorSelection?.tab === 'evidence';
+
+  const handleToggleMemoryCenter = () => {
+    if (isMemoryInspectorActive) {
+      chatController.closeInspector();
+      return;
+    }
+    handleInspectorTabSelect('evidence');
+  };
+
+  const handleToggleWorkbench = useCallback(() => {
+    if (chatController.inspectorOpen) {
+      chatController.closeInspector();
+      return;
+    }
+    const targetTab = chatController.inspectorSelection?.tab
+      ?? (pendingProposalCount > 0 ? 'actions' : 'candidates');
+    handleInspectorTabSelect(targetTab);
+  }, [
+    chatController.closeInspector,
+    chatController.inspectorOpen,
+    chatController.inspectorSelection?.tab,
+    handleInspectorTabSelect,
+    pendingProposalCount,
+  ]);
+
+  const noticesContent = (statusError
+    || writeFeedback?.type === 'error'
+    || restoredDraftDateNotice
+    || chatPersistWarning
+    || latestUndoableAction) ? (
+      <>
         {statusError ? (
           <div className="aiwb-notice aiwb-notice--error" role="alert">
             <span className="aiwb-notice__text">
@@ -4640,20 +4661,44 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             </button>
           </div>
         ) : null}
+      </>
+    ) : null;
 
-        <ChatShell
-          inspectorOpen={chatController.inspectorOpen}
-          isEmpty={chatController.messages.length === 0}
-          clarificationDock={chatPendingClarifications.length > 0 ? (
-            <ClarificationDock
-              states={chatPendingClarifications}
-              onAnswer={chatController.answerClarification}
-              busy={chatController.chatBusy}
-            />
-          ) : undefined}
-          scrollSignal={`${chatController.messages.length}:${chatController.chatBusy ? 'busy' : 'idle'}:${chatController.streamVersion}`}
-          header={(
-            <>
+  return (
+    <div
+      className="aiwb-root"
+      data-sidebar-open={isDrawerSurface ? undefined : sidebarOpen}
+    >
+      <ChatShell
+        surfaceMode={surfaceMode}
+        sidebarOpen={!isDrawerSurface && sidebarOpen}
+        inspectorOpen={chatController.inspectorOpen}
+        isEmpty={chatController.messages.length === 0}
+        onHeaderDoubleClick={() => void window.electronAPI?.toggleMaximize?.()}
+        sidebar={!isDrawerSurface ? (
+          <ConversationSidebar
+            open={sidebarOpen}
+            sessions={chatSessions}
+            activeSessionId={chatController.activeSession?.id ?? null}
+            busy={chatController.chatBusy}
+            onSelectSession={(session) => {
+              void handleSelectConversation(session);
+            }}
+            onNewConversation={handleNewConversation}
+          />
+        ) : null}
+        notices={noticesContent}
+        clarificationDock={chatPendingClarifications.length > 0 ? (
+          <ClarificationDock
+            states={chatPendingClarifications}
+            onAnswer={chatController.answerClarification}
+            busy={chatController.chatBusy}
+          />
+        ) : undefined}
+        scrollSignal={`${chatController.messages.length}:${chatController.chatBusy ? 'busy' : 'idle'}:${chatController.streamVersion}`}
+        header={(
+          <>
+            <div className="aiwb-header__left">
               {!isDrawerSurface ? (
                 <button
                   type="button"
@@ -4672,8 +4717,38 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                 mode={chatRuntimeSettings.mode}
                 statusLabel={linkageStatusLabel}
               />
-            </>
-          )}
+            </div>
+            <div className="aiwb-header__right">
+              <button
+                type="button"
+                className="aiwb-top-action"
+                data-testid="ai-topbar-memory-btn"
+                aria-expanded={isMemoryInspectorActive}
+                title="查看并管理 AI 记忆与回看依据"
+                onClick={handleToggleMemoryCenter}
+              >
+                <MemoryStackIcon size={15} strokeWidth={2} />
+                <span>记忆中心</span>
+                <span className="aiwb-top-action__num">{visibleMemoryCards.length}</span>
+              </button>
+              <button
+                type="button"
+                className="aiwb-top-action"
+                data-testid="ai-topbar-inspector-toggle"
+                aria-expanded={chatController.inspectorOpen}
+                aria-label={chatController.inspectorOpen ? '收起工作台' : '展开工作台'}
+                title="依据、候选、动作与历史记录"
+                onClick={handleToggleWorkbench}
+              >
+                <PanelRightIcon size={15} strokeWidth={2} />
+                <span>工作台</span>
+                {pendingWorkbenchCount > 0 ? (
+                  <span className="aiwb-top-action__count">{pendingWorkbenchCount}</span>
+                ) : null}
+              </button>
+            </div>
+          </>
+        )}
         startup={(
           <div className="aiwb-startup" data-testid="ai-chat-startup">
             <p className="aiwb-startup__greeting">今天想让我帮你做点什么？</p>
@@ -4775,6 +4850,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             evidenceContent={evidenceInspectorContent}
             historyContent={historyInspectorContent}
             onTabSelect={handleInspectorTabSelect}
+            onToggleInspector={handleToggleWorkbench}
             onCloseInspector={chatController.closeInspector}
             onConfirmProposal={chatController.confirmProposal}
             onRejectProposal={chatController.rejectProposal}
@@ -4807,7 +4883,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           />
         )}
         />
-      </div>
       <ReflectionConsentModal
         open={reflectionConsentOpen}
         pack={reflectionConsentPack}

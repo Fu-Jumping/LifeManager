@@ -136,7 +136,7 @@ try {
     check(`${suffix} 工作台结构完整`, requiredWorkbench.every((key) => empty.workbench[key]), empty.workbench);
     check(`${suffix} 暖白底`, empty.bodyBackground === 'rgb(251, 249, 246)', empty.bodyBackground);
     check(`${suffix} 工作台白底无背景图与绿色基底`, empty.rootBackground === 'rgb(255, 255, 255)' && empty.rootBackgroundImage === 'none', { bg: empty.rootBackground, image: empty.rootBackgroundImage });
-    check(`${suffix} 白卡 12px 圆角无静态阴影`, empty.cardBackground === 'rgb(255, 255, 255)' && empty.cardRadius === '12px' && (empty.cardShadow === 'none' || /rgba\(43, 37, 30/.test(empty.cardShadow)), { bg: empty.cardBackground, radius: empty.cardRadius, shadow: empty.cardShadow });
+    check(`${suffix} 输入框与画布底色区分（12px 圆角）`, empty.cardBackground === 'rgb(246, 243, 238)' && empty.cardBackground !== empty.rootBackground && empty.cardRadius === '12px' && (empty.cardShadow === 'none' || /rgba\(43, 37, 30/.test(empty.cardShadow)), { bg: empty.cardBackground, rootBg: empty.rootBackground, radius: empty.cardRadius, shadow: empty.cardShadow });
     check(`${suffix} 近黑文字`, empty.rootColor === 'rgb(27, 28, 26)', empty.rootColor);
     check(`${suffix} 无玻璃模糊`, empty.rootBackdrop == null || empty.rootBackdrop === 'none', empty.rootBackdrop);
     check(`${suffix} 纸面字体栈`, /Segoe UI|Microsoft YaHei|PingFang SC/.test(empty.rootFont), empty.rootFont);
@@ -177,7 +177,12 @@ try {
       check(`${suffix} 模型选择入口可用`, false, '未找到模型触发按钮');
     }
 
-    // 检查器：点击第二个页签打开详情面板，验证面板宽度与纸面材质。
+    // 检查器：若处于折叠态先通过右边缘展开按钮打开，再点击第二个页签验证面板宽度（340px）。
+    const expandBtn = page.getByTestId('ai-inspector-expand-toggle');
+    if (await expandBtn.count()) {
+      await expandBtn.click();
+      await page.waitForTimeout(260);
+    }
     const tabs = page.locator('.aiwb-rail__tab');
     if (await tabs.count() > 1) {
       await tabs.nth(1).click();
@@ -188,7 +193,7 @@ try {
         const cs = panel ? getComputedStyle(panel) : null;
         return { open: panel?.getAttribute('data-open') ?? null, width: cs?.width ?? null, bg: cs?.backgroundColor ?? null };
       });
-      check(`${suffix} 检查器侧栏展开`, inspector.open === 'true' && inspector.width === '460px', inspector);
+      check(`${suffix} 检查器侧栏展开`, inspector.open === 'true' && inspector.width === '340px', inspector);
       await tabs.nth(0).click();
     } else {
       check(`${suffix} 检查器页签可用`, false, '未找到详情页签');

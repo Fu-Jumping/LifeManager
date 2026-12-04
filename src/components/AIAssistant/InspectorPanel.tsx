@@ -5,9 +5,10 @@ import { buildCandidateSummaryRows } from './chatCardUtils';
 import { aiAssistantRenderCounters } from './useAIChatController';
 import {
   BoltIcon,
+  ChevronsLeftIcon,
+  ChevronsRightIcon,
   ClipboardIcon,
   ClockIcon,
-  CloseIcon,
   FileTextIcon,
 } from './aiWorkbenchIcons';
 import type { AIInspectorSelection } from './useAIChatController';
@@ -66,6 +67,7 @@ export interface InspectorPanelProps {
   evidenceContent?: ReactNode;
   historyContent?: ReactNode;
   onTabSelect?: (tab: AIInspectorSelection['tab']) => void;
+  onToggleInspector?: () => void;
   onCloseInspector?: () => void;
   onConfirmProposal: (proposalId: string) => void;
   onRejectProposal: (proposalId: string) => void;
@@ -129,7 +131,7 @@ const CandidateSnapshotBody = ({
   );
 };
 
-/** 规格 AREA-16/17/18/19：右栏 = 56px 图标页签轨（常驻）+ 详情面板（可关闭）。 */
+/** 规格 AREA-16/17/18/19：右栏 = 头部水平页签轨 + 详情面板（支持折叠与展开）。 */
 export const InspectorPanel = memo(function InspectorPanel ({
   open,
   selection,
@@ -143,6 +145,7 @@ export const InspectorPanel = memo(function InspectorPanel ({
   evidenceContent,
   historyContent,
   onTabSelect,
+  onToggleInspector,
   onCloseInspector,
   onConfirmProposal,
   onRejectProposal,
@@ -255,49 +258,86 @@ export const InspectorPanel = memo(function InspectorPanel ({
     ),
   };
 
+  const handleCollapse = () => {
+    if (onToggleInspector) {
+      onToggleInspector();
+      return;
+    }
+    onCloseInspector?.();
+  };
+
+  const handleExpand = () => {
+    if (onToggleInspector) {
+      onToggleInspector();
+      return;
+    }
+    onTabSelect?.(activeKey);
+  };
+
   return (
-    <section className="aiwb-panel" data-open={open}>
-      <div className="aiwb-rail" role="tablist" aria-label="详情页签">
-        {(Object.keys(TAB_LABELS) as Array<AIInspectorSelection['tab']>).map((key) => {
-          const Icon = TAB_ICONS[key];
-          return (
+    <>
+      {!open ? (
+        <button
+          type="button"
+          className="aiwb-panel__expand"
+          data-testid="ai-inspector-expand-toggle"
+          aria-label="展开右侧边栏"
+          aria-expanded={false}
+          title="展开右侧边栏"
+          onClick={handleExpand}
+        >
+          <ChevronsLeftIcon size={14} strokeWidth={2.2} />
+          <span>展开</span>
+        </button>
+      ) : null}
+      <section className="aiwb-panel" data-open={open}>
+        <div className="aiwb-panel__inner">
+          <header className="aiwb-panel__head">
+            <div className="aiwb-rail" role="tablist" aria-label="详情页签">
+              {(Object.keys(TAB_LABELS) as Array<AIInspectorSelection['tab']>).map((key) => {
+                const Icon = TAB_ICONS[key];
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeKey === key}
+                    tabIndex={open ? 0 : -1}
+                    className="aiwb-rail__tab"
+                    data-active={activeKey === key}
+                    onClick={() => onTabSelect?.(key)}
+                  >
+                    <Icon size={14} strokeWidth={2.1} />
+                    <span>{TAB_LABELS[key]}</span>
+                  </button>
+                );
+              })}
+            </div>
             <button
-              key={key}
               type="button"
-              role="tab"
-              aria-selected={activeKey === key}
-              className="aiwb-rail__tab"
-              data-active={activeKey === key}
-              onClick={() => onTabSelect?.(key)}
+              className="aiwb-panel__toggle"
+              data-testid="ai-inspector-collapse-toggle"
+              aria-label="折叠右侧边栏"
+              aria-expanded={open}
+              tabIndex={open ? 0 : -1}
+              title="折叠右侧边栏"
+              onClick={handleCollapse}
             >
-              <Icon size={16} strokeWidth={2.1} />
-              <span>{TAB_LABELS[key]}</span>
+              <ChevronsRightIcon size={14} strokeWidth={2.2} />
             </button>
-          );
-        })}
-      </div>
-      <div
-        className="aiwb-panel__detail"
-        role="tabpanel"
-        data-testid={`ai-inspector-tab-${activeKey}`}
-        aria-hidden={!open}
-      >
-        <header className="aiwb-panel__head">
-          <span className="aiwb-panel__dot" aria-hidden="true" />
-          <h3 className="aiwb-panel__title">{TAB_LABELS[activeKey]}</h3>
-          <button
-            type="button"
-            className="aiwb-panel__close"
-            aria-label="收起详情"
-            onClick={() => onCloseInspector?.()}
+          </header>
+          <div
+            className="aiwb-panel__detail"
+            role="tabpanel"
+            data-testid={`ai-inspector-tab-${activeKey}`}
+            aria-hidden={!open}
           >
-            <CloseIcon size={12} strokeWidth={2.4} />
-          </button>
-        </header>
-        <div className="aiwb-panel__body aiwb-scroll">
-          {tabBodies[activeKey]}
+            <div className="aiwb-panel__body aiwb-scroll">
+              {tabBodies[activeKey]}
+            </div>
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </>
   );
 });

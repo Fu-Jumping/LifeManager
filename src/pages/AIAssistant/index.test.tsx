@@ -3566,3 +3566,58 @@ describe('包3 G6：AI 页无入口日期跨天自动翻日', () => {
     }
   });
 });
+
+describe('阶段 3：AI 顶栏记忆中心与工作台切换入口', () => {
+  it('顶栏记忆中心读取真实记忆数量并联动依据页签，工作台按钮可收起/展开右栏，且发送钮不设 disabled', async () => {
+    readAllMemoryCardsMock.mockResolvedValueOnce([
+      {
+        id: 'mem-1',
+        title: '晚间复盘习惯',
+        summary: '习惯晚上 9 点复盘',
+        kind: 'routine',
+        status: 'active',
+        riskLevel: 'low',
+        confidence: 0.9,
+        sourceRefs: [],
+        createdAt: '2026-11-01T10:00:00.000Z',
+        updatedAt: '2026-11-01T10:00:00.000Z',
+      },
+    ]);
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    const memoryBtn = await screen.findByTestId('ai-topbar-memory-btn');
+    await waitFor(() => {
+      expect(memoryBtn).toHaveTextContent('记忆中心1');
+    });
+
+    await clickWithAct(memoryBtn);
+    expect(await screen.findByTestId('ai-inspector-tab-evidence')).toBeInTheDocument();
+    expect(screen.getByText('晚间复盘习惯')).toBeInTheDocument();
+
+    const workbenchToggle = screen.getByTestId('ai-topbar-inspector-toggle');
+    const inspectorAside = screen.getByTestId('ai-chat-inspector');
+    expect(inspectorAside).toHaveAttribute('data-open', 'true');
+
+    await clickWithAct(workbenchToggle);
+    expect(inspectorAside).toHaveAttribute('data-open', 'false');
+
+    await clickWithAct(workbenchToggle);
+    expect(inspectorAside).toHaveAttribute('data-open', 'true');
+
+    // 右栏自身折叠/展开按钮与顶栏工作台开关同步，4 个页签位于右栏头部。
+    const inspectorHeader = document.querySelector('.aiwb-panel__head') as HTMLElement;
+    expect(inspectorHeader).not.toBeNull();
+    expect(within(inspectorHeader).getAllByRole('tab')).toHaveLength(4);
+
+    await clickWithAct(screen.getByTestId('ai-inspector-collapse-toggle'));
+    expect(inspectorAside).toHaveAttribute('data-open', 'false');
+    expect(workbenchToggle).toHaveAttribute('aria-expanded', 'false');
+
+    await clickWithAct(screen.getByTestId('ai-inspector-expand-toggle'));
+    expect(inspectorAside).toHaveAttribute('data-open', 'true');
+    expect(workbenchToggle).toHaveAttribute('aria-expanded', 'true');
+
+    expect(screen.getByRole('button', { name: '发送' })).not.toBeDisabled();
+  });
+});

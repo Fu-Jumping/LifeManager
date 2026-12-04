@@ -1,9 +1,29 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatShell } from './ChatShell';
+import {
+  AI_CHAT_INSPECTOR_WIDTH_STORAGE_KEY,
+  AI_CHAT_SIDEBAR_WIDTH_STORAGE_KEY,
+  LEFT_SIDEBAR_DEFAULT_WIDTH,
+  LEFT_SIDEBAR_MAX_WIDTH,
+  LEFT_SIDEBAR_MIN_WIDTH,
+  RIGHT_INSPECTOR_DEFAULT_WIDTH,
+  RIGHT_INSPECTOR_MAX_WIDTH,
+  RIGHT_INSPECTOR_MIN_WIDTH,
+} from './workbenchPaneResize';
+
+const dispatchWindowPointer = (type: string, clientX: number) => {
+  const event = new Event(type) as Event & { clientX: number };
+  event.clientX = clientX;
+  window.dispatchEvent(event);
+};
 
 describe('ChatShell', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
   it('renders replaceable shell slots', () => {
     render(
       <ChatShell
@@ -69,6 +89,146 @@ describe('ChatShell', () => {
 
     expect(screen.queryByRole('button', { name: '回到底部' })).toBeNull();
     expect(document.querySelector('.aiwb-jump')).toBeNull();
+  });
+
+  it('renders three-pane sidebar/notices slots and triggers double-click maximize only on empty topbar space', () => {
+    const onHeaderDoubleClick = vi.fn();
+    render(
+      <ChatShell
+        header={(
+          <div>
+            <button type="button">顶栏按钮</button>
+          </div>
+        )}
+        sidebar={<aside>Sidebar Slot</aside>}
+        notices={<div>Notice Slot</div>}
+        stream={<div>Stream</div>}
+        inspector={<div>Inspector</div>}
+        composer={<div>Composer</div>}
+        inspectorOpen
+        onHeaderDoubleClick={onHeaderDoubleClick}
+      />,
+    );
+
+    expect(screen.getByText('Sidebar Slot')).toBeInTheDocument();
+    expect(screen.getByText('Notice Slot')).toBeInTheDocument();
+
+    const topbar = screen.getByTestId('ai-chat-topbar');
+    fireEvent.doubleClick(screen.getByRole('button', { name: '顶栏按钮' }));
+    expect(onHeaderDoubleClick).not.toHaveBeenCalled();
+
+    fireEvent.doubleClick(topbar);
+    expect(onHeaderDoubleClick).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports bounded drag resizing, double-click reset, keyboard resize, and visibility toggling for both resizers', () => {
+    const { rerender } = render(
+      <ChatShell
+        header={<div>Header</div>}
+        sidebar={<aside>Sidebar Slot</aside>}
+        sidebarOpen
+        stream={<div>Stream</div>}
+        inspector={<div>Inspector</div>}
+        composer={<div>Composer</div>}
+        inspectorOpen
+      />,
+    );
+
+    const leftResizer = screen.getByTestId('ai-sidebar-resizer');
+    const rightResizer = screen.getByTestId('ai-inspector-resizer');
+    const body = leftResizer.parentElement as HTMLElement;
+
+    expect(leftResizer).toHaveAttribute('data-visible', 'true');
+    expect(rightResizer).toHaveAttribute('data-visible', 'true');
+    expect(leftResizer).toHaveAttribute('aria-valuenow', String(LEFT_SIDEBAR_DEFAULT_WIDTH));
+    expect(rightResizer).toHaveAttribute('aria-valuenow', String(RIGHT_INSPECTOR_DEFAULT_WIDTH));
+
+    // 左栏向左/向右拖拽受限于 [200, 360]
+    fireEvent.pointerDown(leftResizer, { clientX: 248, button: 0 });
+    act(() => {
+      dispatchWindowPointer('pointermove', 600);
+      dispatchWindowPointer('pointerup', 600);
+    });
+    expect(leftResizer).toHaveAttribute('aria-valuenow', String(LEFT_SIDEBAR_MAX_WIDTH));
+    expect(body.style.getPropertyValue('--aiwb-sidebar-width')).toBe(`${LEFT_SIDEBAR_MAX_WIDTH}px`);
+    expect(window.localStorage.getItem(AI_CHAT_SIDEBAR_WIDTH_STORAGE_KEY)).toBe(String(LEFT_SIDEBAR_MAX_WIDTH));
+
+    fireEvent.pointerDown(leftResizer, { clientX: 360, button: 0 });
+    act(() => {
+      dispatchWindowPointer('pointermove', 0);
+      dispatchWindowPointer('pointerup', 0);
+    });
+    expect(leftResizer).toHaveAttribute('aria-valuenow', String(LEFT_SIDEBAR_MIN_WIDTH));
+
+    // 双击左分隔条恢复默认宽度
+    fireEvent.doubleClick(leftResizer);
+    expect(leftResizer).toHaveAttribute('aria-valuenow', String(LEFT_SIDEBAR_DEFAULT_WIDTH));
+    expect(window.localStorage.getItem(AI_CHAT_SIDEBAR_WIDTH_STORAGE_KEY)).toBe(String(LEFT_SIDEBAR_DEFAULT_WIDTH));
+
+    // 右栏向左拖拽增大、向内极限受限于 [280, 520]
+    fireEvent.pointerDown(rightResizer, { clientX: 900, button: 0 });
+    act(() => {
+      dispatchWindowPointer('pointermove', 600);
+      dispatchWindowPointer('pointerup', 600);
+    });
+    expect(rightResizer).toHaveAttribute('aria-valuenow', String(RIGHT_INSPECTOR_MAX_WIDTH));
+    expect(body.style.getPropertyValue('--aiwb-inspector-width')).toBe(`${RIGHT_INSPECTOR_MAX_WIDTH}px`);
+    expect(window.localStorage.getItem(AI_CHAT_INSPECTOR_WIDTH_STORAGE_KEY)).toBe(String(RIGHT_INSPECTOR_MAX_WIDTH));
+
+    fireEvent.pointerDown(rightResizer, { clientX: 900, button: 0 });
+    act(() => {
+      dispatchWindowPointer('pointermove', 1300);
+      dispatchWindowPointer('pointerup', 1300);
+    });
+    expect(rightResizer).toHaveAttribute('aria-valuenow', String(RIGHT_INSPECTOR_MIN_WIDTH));
+
+    // 键盘左右微调 + 双击复位
+    fireEvent.keyDown(rightResizer, { key: 'ArrowLeft' });
+    expect(rightResizer).toHaveAttribute('aria-valuenow', String(RIGHT_INSPECTOR_MIN_WIDTH + 16));
+    fireEvent.doubleClick(rightResizer);
+    expect(rightResizer).toHaveAttribute('aria-valuenow', String(RIGHT_INSPECTOR_DEFAULT_WIDTH));
+
+    // 折叠两侧时同步隐藏分隔条交互状态
+    rerender(
+      <ChatShell
+        header={<div>Header</div>}
+        sidebar={<aside>Sidebar Slot</aside>}
+        sidebarOpen={false}
+        stream={<div>Stream</div>}
+        inspector={<div>Inspector</div>}
+        composer={<div>Composer</div>}
+        inspectorOpen={false}
+      />,
+    );
+    expect(leftResizer).toHaveAttribute('data-visible', 'false');
+    expect(rightResizer).toHaveAttribute('data-visible', 'false');
+  });
+
+  it('renders a right-edge no-drag inset on workbench topbar and omits it in drawer mode', () => {
+    const { rerender } = render(
+      <ChatShell
+        header={<div>Header</div>}
+        stream={<div>Stream</div>}
+        inspector={<div>Inspector</div>}
+        composer={<div>Composer</div>}
+        inspectorOpen
+      />,
+    );
+
+    expect(screen.getByTestId('ai-chat-topbar-win-inset')).toBeInTheDocument();
+
+    rerender(
+      <ChatShell
+        header={<div>Header</div>}
+        stream={<div>Stream</div>}
+        inspector={<div>Inspector</div>}
+        composer={<div>Composer</div>}
+        inspectorOpen
+        surfaceMode="drawer"
+      />,
+    );
+
+    expect(screen.queryByTestId('ai-chat-topbar-win-inset')).toBeNull();
   });
 });
 
