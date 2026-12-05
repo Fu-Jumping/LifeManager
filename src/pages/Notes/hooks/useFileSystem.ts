@@ -7,6 +7,11 @@ import {
   isSamePath,
   rewritePathPrefix,
 } from '../utils/path';
+import {
+  findMatchingLeafPath,
+  readLastActiveFile,
+  writeLastActiveFile,
+} from '../utils/workspacePreferences';
 import type { NotesSaveState } from '../types';
 
 type NotesNavigationState = {
@@ -103,16 +108,20 @@ export const useFileSystem = () => {
         if (res.rootPath) {
           setRootPath(res.rootPath);
         }
-        if (isFigmaNotesPreview() && !activeFileRef.current) {
-          const defaultFile = getFigmaNotesPreviewDefaultFile(res.data);
-          if (defaultFile) {
-            const fileRes = await api.readFile(defaultFile);
+        if (!activeFileRef.current) {
+          const previewDefault = isFigmaNotesPreview()
+            ? getFigmaNotesPreviewDefaultFile(res.data)
+            : null;
+          const targetDefaultFile = previewDefault
+            ?? findMatchingLeafPath(res.data, readLastActiveFile('notes'));
+          if (targetDefaultFile) {
+            const fileRes = await api.readFile(targetDefaultFile);
             if (fileRes.success && typeof fileRes.content === 'string' && !activeFileRef.current) {
-              syncActiveFile(defaultFile);
+              syncActiveFile(targetDefaultFile);
               syncDraftContent(fileRes.content);
               syncPersistedContent(fileRes.content);
               setSaveState('idle');
-              updateNavigation({ stack: [defaultFile], index: 0 });
+              updateNavigation({ stack: [targetDefaultFile], index: 0 });
             }
           }
         }
@@ -225,6 +234,11 @@ export const useFileSystem = () => {
 
       syncActiveFile(rewritePath(activeFileRef.current));
 
+      const remembered = readLastActiveFile('notes');
+      if (remembered && isWithinPrefix(remembered, oldPrefix)) {
+        writeLastActiveFile('notes', rewritePathPrefix(remembered, oldPrefix, newPrefix));
+      }
+
       if (pendingSaveRef.current && isWithinPrefix(pendingSaveRef.current.path, oldPrefix)) {
         pendingSaveRef.current = {
           ...pendingSaveRef.current,
@@ -251,6 +265,11 @@ export const useFileSystem = () => {
         syncDraftContent('');
         syncPersistedContent('');
         setSaveState('idle');
+      }
+
+      const remembered = readLastActiveFile('notes');
+      if (remembered && isWithinPrefix(remembered, pathPrefix)) {
+        writeLastActiveFile('notes', null);
       }
 
       updateNavigation((prev) => {
@@ -298,6 +317,9 @@ export const useFileSystem = () => {
         syncDraftContent(res.content);
         syncPersistedContent(res.content);
         setSaveState('idle');
+        if (!isFigmaNotesPreview()) {
+          writeLastActiveFile('notes', path);
+        }
       } else {
         message.error(res.error || 'Failed to read file');
         return;
@@ -458,6 +480,7 @@ export const useFileSystem = () => {
       clearSaveTimer();
       setRootPath(res.rootPath || nextRoot);
       syncActiveFile(null);
+      writeLastActiveFile('notes', null);
       syncDraftContent('');
       syncPersistedContent('');
       setSaveState('idle');

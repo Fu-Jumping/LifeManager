@@ -108,9 +108,9 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
 - Notes 侧栏保留折叠和拖拽宽度，默认宽度范围调整为 `248-420px`；JournalLibrary 复用视觉壳层但仍然保持主进程存储层 journals（SQLite）镜像边界，不与 Notes 文件系统主数据合并
 - 2026-12-05 Batch B：Notes / JournalLibrary 按原型 `#page-notes` 1:1 重建：
   - 使用 `notes-shell` / `wb-workbench` / `notes-left-rail` / `notes-center-stage` / `notes-right-rail`，样式由 `src/pages/Notes/notes-prototype.css` 从原型抽取；
-  - 中栏 `notes-stage-head` 承担标题编辑、收藏与更多菜单，高度 `52px`，右侧按 `--lm-win-controls-inset` 预留窗口按钮安全区；
+  - 中栏 `notes-stage-head` 承担标题编辑、收藏与更多菜单，高度 `52px`，左右内边距恢复对称 `14px`（窗口按钮已上移至全局 `38px` 顶栏）；
   - 左栏默认 `248px`，可收起，可在 `248-420px` 拖拽 / 键盘调宽；主文件树为 `PrototypeFileTree`，保留右键菜单、拖拽移动与只读模式；
-  - 右栏按需大纲解析当前 Markdown 的 1–4 级标题，点击滚动当前编辑器；大纲顶部固定 `52px` 安全带；
+  - 右栏按需大纲解析当前 Markdown 的 1–4 级标题，点击滚动当前编辑器；大纲顶部恢复对称 `14px` 内边距；
   - MDXEditor 继续承载真实编辑 / 阅读，通过 `showTitlebar={false}` 隐藏旧标题栏，避免与 `notes-stage-head` 重复；
   - 深色暖炭下补齐顶栏、文件树、正文、代码块、引用块、行内工具栏、滚动条与大纲对比度。
 
@@ -203,3 +203,10 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
 - JournalLibrary 使用 `DailyJournal.mood` 与 `DailyJournal.starred`：头部心情菜单、树内心情圆点、心情筛选条、收藏星标；模板菜单读写 `dailyJournalTemplate`。
 - 新建今日日记改为直接创建，创建失败时才回退到缺失提示弹窗。
 - 大纲支持 5–6 级标题收口到 4 级；点击标题通过 `scrollToOutlineHeading` 滚动真实 `.notes-editor-pane`。
+
+### 3.6 2026-12-05 第三轮侧栏收口与原型拉齐
+
+- 共享偏好唯一模块 `src/pages/Notes/utils/workspacePreferences.ts`：Notes 与 JournalLibrary 完全共用 `notesWorkspaceSidebarWidth`（248–420px，默认 248px）、`notesWorkspaceSidebarCollapsed`、`notesWorkspaceOutlineOpen`、`notesWorkspaceFontFamily`、`notesWorkspaceFontSize`，首次读取兼容迁移旧键；各自通过 `notesWorkspaceLastActiveFile` / `journalWorkspaceLastActiveFile` 记住上次打开文档并安全恢复。
+- 日记库操作条搜索按钮显式固定 `flex: none; inline-size: 28px;`，不挤压今日日记按钮；移除左侧栏顶部 `.notes-journal-notice` 占位块，改为点击「更多 → 删除」或清空日记正文时弹出轻提示。
+- `#page-notes .notes-mdxeditor` 高特殊度覆写 `@mdxeditor/editor/style.css` 默认蓝球与 32px 胶囊按钮：工具栏固定 41px 单行扁平、按钮 `28×28px` / `6px` 圆角、激活态使用 `--n-accent-soft` / `--n-accent-strong`、隐藏横向滚动条与孤立下拉三角，并通过 `:not(:has(.mdxeditor-toolbar))` 收口单线分割。
+- `#page-notes` 表单/按钮显式继承 `--lm-paper-font`，空态按钮使用 `8px` 纸面圆角；`App.tsx` 在 `'9'` / `'10'` 隐藏右下角全局 AI 悬浮球，主左栏 `.sidebar-item.active` 改为柔和浅底高亮条。

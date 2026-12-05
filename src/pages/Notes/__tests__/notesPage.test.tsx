@@ -256,11 +256,11 @@ describe('NotesPage UI', () => {
 
     fireEvent.keyDown(separator, { key: 'ArrowRight' });
     expect(separator).toHaveAttribute('aria-valuenow', '268');
-    expect(localStorage.getItem('notesSidebarWidth')).toBe('268');
+    expect(localStorage.getItem('notesWorkspaceSidebarWidth')).toBe('268');
 
     fireEvent.keyDown(separator, { key: 'End' });
     expect(separator).toHaveAttribute('aria-valuenow', '420');
-    expect(localStorage.getItem('notesSidebarWidth')).toBe('420');
+    expect(localStorage.getItem('notesWorkspaceSidebarWidth')).toBe('420');
   });
 
   it('opens workspace details from the stage breadcrumb and exposes full-path actions', async () => {

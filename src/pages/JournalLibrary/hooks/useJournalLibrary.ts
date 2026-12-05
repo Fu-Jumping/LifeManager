@@ -4,6 +4,11 @@ import type { FileNode, JournalMetaEntry, NoteSearchResult } from '../../../glob
 import { getJournalLibraryAPI } from '../../../services/journalLibrary';
 import type { NotesSaveState } from '../../Notes/types';
 import { getBasename, isSamePath } from '../../Notes/utils/path';
+import {
+  findMatchingLeafPath,
+  readLastActiveFile,
+  writeLastActiveFile,
+} from '../../Notes/utils/workspacePreferences';
 
 type NotesNavigationState = {
   stack: string[];
@@ -205,6 +210,8 @@ export const useJournalLibrary = () => {
           const fallbackPath = getDefaultJournalPath(nextTree);
           if (fallbackPath) {
             await openFileRef.current(fallbackPath);
+          } else {
+            writeLastActiveFile('journals', null);
           }
         }
       }
@@ -245,6 +252,7 @@ export const useJournalLibrary = () => {
       syncDraftContent(result.content);
       syncPersistedContent(result.content);
       setSaveState('idle');
+      writeLastActiveFile('journals', path);
 
       if (pushHistory) {
         updateNavigation((prev) => {
@@ -281,6 +289,11 @@ export const useJournalLibrary = () => {
       }
 
       if (!currentPath) {
+        const remembered = readLastActiveFile('journals');
+        const matched = findMatchingLeafPath(nextTree, remembered);
+        if (matched) {
+          await openFileRef.current(matched, true);
+        }
         return true;
       }
 

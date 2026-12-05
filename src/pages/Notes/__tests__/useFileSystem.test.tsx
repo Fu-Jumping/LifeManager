@@ -273,4 +273,40 @@ describe('useFileSystem', () => {
     expect(result.current.activeFile).toBe('111/周一/寒假计划.md');
     expect(result.current.fileContent).toBe('# 寒假计划');
   });
+
+  it('remembers and restores the last opened note path across remounts', async () => {
+    window.history.pushState({}, '', '/');
+    localStorage.clear();
+    readDirMock.mockResolvedValue({
+      success: true,
+      rootPath: 'C:\\notes',
+      data: [
+        { key: 'C:\\notes\\a.md', title: 'a.md', isLeaf: true, type: 'file' },
+      ],
+    });
+    readFileMock.mockResolvedValue({ success: true, content: 'remembered body' });
+
+    const first = renderHook(() => useFileSystem());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(first.result.current.activeFile).toBeNull();
+
+    await act(async () => {
+      await first.result.current.openFile('C:\\notes\\a.md');
+    });
+    expect(localStorage.getItem('notesWorkspaceLastActiveFile')).toBe('C:\\notes\\a.md');
+    first.unmount();
+
+    const second = renderHook(() => useFileSystem());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(second.result.current.activeFile).toBe('C:\\notes\\a.md');
+    expect(second.result.current.fileContent).toBe('remembered body');
+  });
 });

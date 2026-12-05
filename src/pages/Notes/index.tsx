@@ -26,23 +26,31 @@ import {
 import './notes.css';
 import './notes-prototype.css';
 import PageLoadingState from '../../components/PageLoadingState';
+import {
+  WORKSPACE_SIDEBAR_KEYBOARD_STEP,
+  WORKSPACE_SIDEBAR_MAX_WIDTH,
+  WORKSPACE_SIDEBAR_MIN_WIDTH,
+  readSharedFontFamily,
+  readSharedFontSize,
+  readSharedOutlineOpen,
+  readSharedSidebarCollapsed,
+  readSharedSidebarWidth,
+  writeSharedFontFamily,
+  writeSharedFontSize,
+  writeSharedOutlineOpen,
+  writeSharedSidebarCollapsed,
+  writeSharedSidebarWidth,
+  type WorkspaceFontFamily,
+  type WorkspaceFontSize,
+} from './utils/workspacePreferences';
 
 const JournalLibraryWorkspace = React.lazy(() => import('../JournalLibrary/JournalLibraryWorkspace'));
 const MdxEditorWrapper = React.lazy(() => import('./components/Editor/MdxEditorWrapper'));
 
-const SIDEBAR_WIDTH_KEY = 'notesSidebarWidth';
-const SIDEBAR_COLLAPSED_KEY = 'notesSidebarCollapsed';
-const SIDEBAR_MIN_WIDTH = 248;
-const SIDEBAR_MAX_WIDTH = 420;
-const SIDEBAR_DEFAULT_WIDTH = 248;
-const SIDEBAR_KEYBOARD_STEP = 20;
 const SEARCH_DEBOUNCE_MS = 200;
 const LIBRARY_MODE_STORAGE_KEY = 'notesLibraryMode';
-const OUTLINE_OPEN_STORAGE_KEY = 'notesOutlineOpen';
 const NOTES_STARRED_STORAGE_KEY = 'notesStarredPaths';
 const NOTES_SHOW_TAGS_KEY = 'notesShowTags';
-const NOTES_FONT_FAMILY_KEY = 'notesFontFamily';
-const NOTES_FONT_SIZE_KEY = 'notesFontSize';
 
 type LibraryMode = 'notes' | 'journals';
 
@@ -108,19 +116,6 @@ const findAncestorKeys = (
   }
 
   return [];
-};
-
-const readStoredSidebarWidth = (): number => {
-  const rawValue = localStorage.getItem(SIDEBAR_WIDTH_KEY);
-  if (!rawValue) return SIDEBAR_DEFAULT_WIDTH;
-
-  const parsed = Number(rawValue);
-  if (!Number.isFinite(parsed)) return SIDEBAR_DEFAULT_WIDTH;
-  return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, parsed));
-};
-
-const readStoredSidebarCollapsed = (): boolean => {
-  return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === 'true';
 };
 
 const readStoredLibraryMode = (): LibraryMode => {
@@ -220,26 +215,19 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const [createType, setCreateType] = useState<'file' | 'directory'>('file');
   const [createParentPath, setCreateParentPath] = useState<string | null>(null);
   const [browsingExpandedKeys, setBrowsingExpandedKeys] = useState<React.Key[]>([]);
-  const [sidebarWidth, setSidebarWidth] = useState(() => readStoredSidebarWidth());
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => readStoredSidebarCollapsed());
+  const [sidebarWidth, setSidebarWidth] = useState(() => readSharedSidebarWidth());
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => readSharedSidebarCollapsed());
   const [isWorkspacePanelOpen, setIsWorkspacePanelOpen] = useState(false);
   const [workspacePanelStyle, setWorkspacePanelStyle] = useState<React.CSSProperties | null>(null);
-  const [isOutlineOpen, setIsOutlineOpen] = useState(() => (
-    localStorage.getItem(OUTLINE_OPEN_STORAGE_KEY) === 'true'
-  ));
+  const [isOutlineOpen, setIsOutlineOpen] = useState(() => readSharedOutlineOpen());
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [sortBy, setSortBy] = useState<'time' | 'name'>('time');
   const [starredOnly, setStarredOnly] = useState(false);
   const [starredPaths, setStarredPaths] = useState<Set<string>>(readStarredPaths);
   const [editorTitle, setEditorTitle] = useState('');
   const [showTags, setShowTags] = useState(() => localStorage.getItem(NOTES_SHOW_TAGS_KEY) === 'true');
-  const [fontFamily, setFontFamily] = useState<'sans' | 'serif'>(() => (
-    localStorage.getItem(NOTES_FONT_FAMILY_KEY) === 'serif' ? 'serif' : 'sans'
-  ));
-  const [fontSize, setFontSize] = useState<'sm' | 'md' | 'lg'>(() => {
-    const stored = localStorage.getItem(NOTES_FONT_SIZE_KEY);
-    return stored === 'sm' || stored === 'lg' ? stored : 'md';
-  });
+  const [fontFamily, setFontFamily] = useState<WorkspaceFontFamily>(() => readSharedFontFamily());
+  const [fontSize, setFontSize] = useState<WorkspaceFontSize>(() => readSharedFontSize());
   const [noteTags, setNoteTags] = useState<Record<string, string[]>>({});
   const [tagInput, setTagInput] = useState('');
   const [isCreatingFolderInline, setIsCreatingFolderInline] = useState(false);
@@ -249,6 +237,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const wasNarrowRef = useRef<boolean | null>(null);
+  const skipNextCollapsedPersistRef = useRef(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const workspaceMenuRef = useRef<HTMLButtonElement | null>(null);
   const workspacePanelRef = useRef<HTMLDivElement | null>(null);
@@ -329,16 +318,20 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   };
 
   useEffect(() => {
-    localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth));
-    sidebarWidthRef.current = sidebarWidth;
+    const clamped = writeSharedSidebarWidth(sidebarWidth);
+    sidebarWidthRef.current = clamped;
   }, [sidebarWidth]);
 
   useEffect(() => {
-    localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(isSidebarCollapsed));
+    if (skipNextCollapsedPersistRef.current) {
+      skipNextCollapsedPersistRef.current = false;
+      return;
+    }
+    writeSharedSidebarCollapsed(isSidebarCollapsed);
   }, [isSidebarCollapsed]);
 
   useEffect(() => {
-    localStorage.setItem(OUTLINE_OPEN_STORAGE_KEY, String(isOutlineOpen));
+    writeSharedOutlineOpen(isOutlineOpen);
   }, [isOutlineOpen]);
 
   useEffect(() => {
@@ -350,11 +343,11 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   }, [showTags]);
 
   useEffect(() => {
-    localStorage.setItem(NOTES_FONT_FAMILY_KEY, fontFamily);
+    writeSharedFontFamily(fontFamily);
   }, [fontFamily]);
 
   useEffect(() => {
-    localStorage.setItem(NOTES_FONT_SIZE_KEY, fontSize);
+    writeSharedFontSize(fontSize);
   }, [fontSize]);
 
   useEffect(() => {
@@ -502,6 +495,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       const narrow = width < 1060;
       setIsNarrowStage(narrow);
       if (narrow && wasNarrowRef.current !== true) {
+        skipNextCollapsedPersistRef.current = true;
         setIsSidebarCollapsed(true);
       }
       wasNarrowRef.current = narrow;
@@ -999,8 +993,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
     const handleMouseMove = (moveEvent: MouseEvent) => {
       const nextWidth = Math.min(
-        SIDEBAR_MAX_WIDTH,
-        Math.max(SIDEBAR_MIN_WIDTH, startWidth + (moveEvent.clientX - startX)),
+        WORKSPACE_SIDEBAR_MAX_WIDTH,
+        Math.max(WORKSPACE_SIDEBAR_MIN_WIDTH, startWidth + (moveEvent.clientX - startX)),
       );
       setSidebarWidth(nextWidth);
     };
@@ -1018,13 +1012,13 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     let nextWidth: number | null = null;
 
     if (event.key === 'ArrowLeft') {
-      nextWidth = sidebarWidthRef.current - SIDEBAR_KEYBOARD_STEP;
+      nextWidth = sidebarWidthRef.current - WORKSPACE_SIDEBAR_KEYBOARD_STEP;
     } else if (event.key === 'ArrowRight') {
-      nextWidth = sidebarWidthRef.current + SIDEBAR_KEYBOARD_STEP;
+      nextWidth = sidebarWidthRef.current + WORKSPACE_SIDEBAR_KEYBOARD_STEP;
     } else if (event.key === 'Home') {
-      nextWidth = SIDEBAR_MIN_WIDTH;
+      nextWidth = WORKSPACE_SIDEBAR_MIN_WIDTH;
     } else if (event.key === 'End') {
-      nextWidth = SIDEBAR_MAX_WIDTH;
+      nextWidth = WORKSPACE_SIDEBAR_MAX_WIDTH;
     }
 
     if (nextWidth === null) {
@@ -1032,7 +1026,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     }
 
     event.preventDefault();
-    setSidebarWidth(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, nextWidth)));
+    setSidebarWidth(
+      Math.min(WORKSPACE_SIDEBAR_MAX_WIDTH, Math.max(WORKSPACE_SIDEBAR_MIN_WIDTH, nextWidth)),
+    );
   };
 
   const activeFileNode = activeFile ? findNodeByPath(fileTree, activeFile) : null;
@@ -1243,8 +1239,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
             role="separator"
             aria-label="调整侧栏宽度"
             aria-orientation="vertical"
-            aria-valuemin={SIDEBAR_MIN_WIDTH}
-            aria-valuemax={SIDEBAR_MAX_WIDTH}
+            aria-valuemin={WORKSPACE_SIDEBAR_MIN_WIDTH}
+            aria-valuemax={WORKSPACE_SIDEBAR_MAX_WIDTH}
             aria-valuenow={sidebarWidth}
             tabIndex={0}
             onMouseDown={handleSidebarResizeStart}

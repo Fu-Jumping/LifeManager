@@ -179,7 +179,7 @@ describe('Notes prototype workbench scene', () => {
     });
   });
 
-  it('keeps the prototype CSS contract with paper tokens and win-controls insets', async () => {
+  it('keeps the prototype CSS contract with paper tokens and symmetric L-shell stage padding', async () => {
     render(<NotesPage />);
     await screen.findByTestId('notes-figma-scene');
 
@@ -189,7 +189,10 @@ describe('Notes prototype workbench scene', () => {
     expect(css).toContain('grid-template-columns:');
     expect(css).toContain('#page-notes .notes-left-rail');
     expect(css).toContain('#page-notes .notes-stage-head');
-    expect(css).toContain('--lm-win-controls-inset');
+    expect(css).toMatch(/#page-notes \.notes-stage-head\s*\{[\s\S]*?padding:\s*10px 14px;/);
+    expect(css).toMatch(/#page-notes \.notes-right-rail\s*\{[\s\S]*?padding:\s*14px 12px 18px;/);
+    expect(css).not.toContain('134px');
+    expect(css).not.toContain('254px');
     expect(css).toContain('#page-notes .notes-center-stage');
     expect(css).toContain('.notes-right-rail');
     expect(css).toContain('.notes-doc-scroll');
@@ -205,6 +208,10 @@ describe('Notes prototype workbench scene', () => {
     expect(css).toMatch(/#page-notes \.notes-editor-surface--narrow \.notes-mdxeditor \[class\*='rootContentEditableWrapper'\] > :first-child\s*\{[\s\S]*max-width:\s*var\(--notes-doc-max-width,\s*720px\);/);
     expect(css).toMatch(/#page-notes \.notes-editor-surface--wide \.notes-mdxeditor \[class\*='rootContentEditableWrapper'\] > :first-child\s*\{[\s\S]*max-width:\s*100%;/);
     expect(css).toMatch(/#page-notes \.notes-mdxeditor \.notes-editor-content-body--wide > \*\s*\{[\s\S]*max-width:\s*100%;/);
+    expect(css).toMatch(/#page-notes \.notes-journal-rail-bar \.notes-icon-bar__btn\s*\{[\s\S]*flex:\s*none;[\s\S]*inline-size:\s*28px;/);
+    expect(css).toMatch(/#page-notes \.notes-center-stage:not\(:has\(\.mdxeditor-toolbar\)\):not\(:has\(\[class\*='toolbarRoot'\]\)\) \.notes-stage-head\s*\{[\s\S]*border-block-end:\s*1px solid var\(--n-line\);/);
+    expect(css).toMatch(/#page-notes button,[\s\S]*#page-notes select\s*\{[\s\S]*font-family:\s*var\(--lm-paper-font\);/);
+    expect(css).toMatch(/#page-notes \.notes-empty-stage__actions \.ant-btn,[\s\S]*border-radius:\s*8px !important;/);
   });
 
   it('supports single-character Chinese search, blank area context menu on #notes-tree-scroll, move-to-root, and meta migration on titlebar rename', async () => {

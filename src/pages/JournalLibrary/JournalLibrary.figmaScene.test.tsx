@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom';
+import { message } from 'antd';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import JournalLibraryWorkspace from './JournalLibraryWorkspace';
@@ -63,7 +64,8 @@ describe('JournalLibrary prototype workbench scene', () => {
     hookState.updateDraft.mockClear();
   });
 
-  it('uses the 1:1 Notes workbench while preserving journal actions and the mirror note', async () => {
+  it('uses the 1:1 Notes workbench while preserving journal actions and toast delete notice', async () => {
+    const infoSpy = vi.spyOn(message, 'info').mockImplementation(() => undefined as any);
     const { container } = render(<JournalLibraryWorkspace />);
 
     const scene = await screen.findByTestId('notes-figma-scene');
@@ -82,12 +84,17 @@ describe('JournalLibrary prototype workbench scene', () => {
     expect(within(tabs).getByRole('button', { name: '笔记文档' })).toHaveAttribute('aria-pressed', 'false');
     expect(within(tabs).getByRole('button', { name: '日记库' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: '新建今日日记' })).toBeInTheDocument();
+    expect(container.querySelector('.notes-journal-notice')).toBeNull();
     expect(
-      screen.getByText('当前阶段日记库仍不开放正式删除入口，清空正文只会保留为空白日记。'),
-    ).toBeInTheDocument();
+      screen.queryByText('当前阶段日记库仍不开放正式删除入口，清空正文只会保留为空白日记。'),
+    ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
     expect(await screen.findByText('打开日记库根目录')).toBeInTheDocument();
+    fireEvent.click(await screen.findByText('删除'));
+    expect(infoSpy).toHaveBeenCalledWith(
+      '当前阶段日记库仍不开放正式删除入口，清空正文只会保留为空白日记。',
+    );
 
     for (const testId of [
       'notes-figma-topbar-plant',

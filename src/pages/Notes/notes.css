@@ -706,31 +706,29 @@
 .notes-toolbar-row {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex-wrap: nowrap;
-  min-height: 36px;
+  min-height: 28px;
   max-width: 100%;
   overflow-x: auto;
-  overflow-y: visible;
-  padding-right: 8px;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  padding-right: 0;
   position: relative;
   z-index: 1;
 }
 
 .notes-toolbar-row::-webkit-scrollbar {
-  height: 4px;
-}
-
-.notes-toolbar-row::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--color-text-tertiary), transparent 40%);
-  border-radius: 999px;
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .notes-toolbar-sep {
   width: 1px;
-  height: 18px;
+  height: 15px;
   background: var(--color-border-light);
-  margin: 0 6px;
+  margin: 0 3px;
   flex: 0 0 auto;
   position: relative;
   z-index: 0;
@@ -739,7 +737,7 @@
 .notes-toolbar-blocktype-group {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex: 0 0 auto;
 }
 
@@ -750,10 +748,10 @@
 }
 
 .notes-toolbar-blocktype-button {
-  width: var(--notes-toolbar-control-size);
-  height: var(--notes-toolbar-control-size);
-  border: none;
-  border-radius: 999px;
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 6px;
   background: transparent;
   color: var(--color-text-secondary);
   display: inline-flex;
@@ -1048,9 +1046,9 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
 
 .notes-mdxeditor .mdxeditor-toolbar button,
 .notes-mdxeditor [class*='toolbarRoot'] button {
-  border-radius: 999px;
-  width: var(--notes-toolbar-control-size);
-  height: var(--notes-toolbar-control-size);
+  border-radius: 6px;
+  width: 28px;
+  height: 28px;
   line-height: 1;
   position: relative;
   z-index: 2;
@@ -1062,7 +1060,7 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
 .notes-mdxeditor .mdxeditor-toolbar [role="button"],
 .notes-mdxeditor [class*='toolbarRoot'] [role="button"] {
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: 6px;
   color: var(--notes-editor-fg);
 }
 
@@ -1120,10 +1118,10 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
   width: auto;
   min-width: 104px;
   max-width: 140px;
-  height: var(--notes-toolbar-control-size);
+  height: 28px;
   padding: 0 10px;
   border: 1px solid var(--color-border-light);
-  border-radius: 999px;
+  border-radius: 6px;
   background: var(--basePageBg);
   color: var(--notes-editor-fg);
   transition: background-color 0.2s, border-color 0.2s, color 0.2s, box-shadow 0.2s;
@@ -1875,7 +1873,7 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
   overflow: hidden;
 }
 
-/* 顶栏：中栏内嵌 52px 工具带，右侧预留窗口按钮安全区 */
+/* 顶栏：中栏内嵌 52px 工具带 */
 .notes-paper-scene .notes-topbar {
   min-height: 52px;
   flex: 0 0 auto;
@@ -1883,14 +1881,13 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
   align-items: center;
   gap: 10px;
   margin: 0;
-  padding: 10px calc(var(--lm-win-controls-inset, 134px) + 14px) 10px 14px;
+  padding: 10px 14px;
   background: var(--notes-bg);
   border: 0;
   border-bottom: 1px solid var(--notes-line);
   border-radius: 0;
   box-shadow: none;
   box-sizing: border-box;
-  -webkit-app-region: drag;
   user-select: none;
 }
 
@@ -2642,7 +2639,7 @@ html[data-color-mode='dark'] .notes-paper-scene .notes-outline-rail__scroll::-we
   }
 
   .notes-shell[data-outline-open='true'] .notes-topbar {
-    padding-inline-end: max(calc(var(--lm-win-controls-inset, 134px) + 14px), 254px);
+    padding-inline-end: 14px;
   }
 }
 

@@ -12,19 +12,29 @@ import { getBasename, getDirname, getPathSeparator, isDescendantPath, isSamePath
 import { useJournalLibrary } from './hooks/useJournalLibrary';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import { getJournalMoodColor, JOURNAL_MOODS, type JournalMood } from './journalMoods';
+import {
+  WORKSPACE_SIDEBAR_KEYBOARD_STEP,
+  WORKSPACE_SIDEBAR_MAX_WIDTH,
+  WORKSPACE_SIDEBAR_MIN_WIDTH,
+  readSharedFontFamily,
+  readSharedFontSize,
+  readSharedOutlineOpen,
+  readSharedSidebarCollapsed,
+  readSharedSidebarWidth,
+  writeSharedFontFamily,
+  writeSharedFontSize,
+  writeSharedOutlineOpen,
+  writeSharedSidebarCollapsed,
+  writeSharedSidebarWidth,
+  type WorkspaceFontFamily,
+  type WorkspaceFontSize,
+} from '../Notes/utils/workspacePreferences';
 import '../Notes/notes.css';
 import '../Notes/notes-prototype.css';
 
 const SEARCH_DEBOUNCE_MS = 200;
-const JOURNAL_SIDEBAR_WIDTH_KEY = 'journalSidebarWidth';
-const JOURNAL_SIDEBAR_COLLAPSED_KEY = 'journalSidebarCollapsed';
-const JOURNAL_OUTLINE_OPEN_KEY = 'journalOutlineOpen';
-const JOURNAL_FONT_FAMILY_KEY = 'journalFontFamily';
-const JOURNAL_FONT_SIZE_KEY = 'journalFontSize';
-const SIDEBAR_MIN_WIDTH = 248;
-const SIDEBAR_MAX_WIDTH = 420;
-const SIDEBAR_DEFAULT_WIDTH = 248;
-const SIDEBAR_KEYBOARD_STEP = 20;
+const JOURNAL_DELETE_RESTRICTION_NOTICE =
+  '当前阶段日记库仍不开放正式删除入口，清空正文只会保留为空白日记。';
 const MdxEditorWrapper = React.lazy(() => import('../Notes/components/Editor/MdxEditorWrapper'));
 
 const getTodayJournalFileName = (): string => {
@@ -107,23 +117,6 @@ interface JournalLibraryWorkspaceProps {
   onNavigate?: (key: string) => void;
 }
 
-const readStoredSidebarWidth = (): number => {
-  const rawValue = localStorage.getItem(JOURNAL_SIDEBAR_WIDTH_KEY);
-  if (!rawValue) return SIDEBAR_DEFAULT_WIDTH;
-
-  const parsed = Number(rawValue);
-  if (!Number.isFinite(parsed)) return SIDEBAR_DEFAULT_WIDTH;
-  return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, parsed));
-};
-
-const readStoredSidebarCollapsed = (): boolean => (
-  localStorage.getItem(JOURNAL_SIDEBAR_COLLAPSED_KEY) === 'true'
-);
-
-const readStoredOutlineOpen = (): boolean => (
-  localStorage.getItem(JOURNAL_OUTLINE_OPEN_KEY) === 'true'
-);
-
 const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNavigate }) => {
   const {
     rootPath,
@@ -153,43 +146,44 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   const [searchState, setSearchState] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [isMissingTodayModalOpen, setIsMissingTodayModalOpen] = useState(false);
   const [isCreatingTodayJournal, setIsCreatingTodayJournal] = useState(false);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => readStoredSidebarCollapsed());
-  const [isOutlineOpen, setIsOutlineOpen] = useState(() => readStoredOutlineOpen());
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => readSharedSidebarCollapsed());
+  const [isOutlineOpen, setIsOutlineOpen] = useState(() => readSharedOutlineOpen());
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [activeMoodFilter, setActiveMoodFilter] = useState<'all' | JournalMood>('all');
-  const [sidebarWidth, setSidebarWidth] = useState(() => readStoredSidebarWidth());
+  const [sidebarWidth, setSidebarWidth] = useState(() => readSharedSidebarWidth());
   const [isNarrowStage, setIsNarrowStage] = useState(false);
-  const [fontFamily, setFontFamily] = useState<'sans' | 'serif'>(() => (
-    localStorage.getItem(JOURNAL_FONT_FAMILY_KEY) === 'serif' ? 'serif' : 'sans'
-  ));
-  const [fontSize, setFontSize] = useState<'sm' | 'md' | 'lg'>(() => {
-    const stored = localStorage.getItem(JOURNAL_FONT_SIZE_KEY);
-    return stored === 'sm' || stored === 'lg' ? stored : 'md';
-  });
+  const [fontFamily, setFontFamily] = useState<WorkspaceFontFamily>(() => readSharedFontFamily());
+  const [fontSize, setFontSize] = useState<WorkspaceFontSize>(() => readSharedFontSize());
   const shellRef = useRef<HTMLDivElement | null>(null);
   const wasNarrowRef = useRef<boolean | null>(null);
+  const skipNextCollapsedPersistRef = useRef(false);
+  const emptyBodyNoticeShownForRef = useRef<string | null>(null);
   const sidebarWidthRef = useRef(sidebarWidth);
   const treeScrollbar = useTransientScrollbar();
 
   useEffect(() => {
-    localStorage.setItem(JOURNAL_SIDEBAR_WIDTH_KEY, String(sidebarWidth));
-    sidebarWidthRef.current = sidebarWidth;
+    const clamped = writeSharedSidebarWidth(sidebarWidth);
+    sidebarWidthRef.current = clamped;
   }, [sidebarWidth]);
 
   useEffect(() => {
-    localStorage.setItem(JOURNAL_SIDEBAR_COLLAPSED_KEY, String(isSidebarCollapsed));
+    if (skipNextCollapsedPersistRef.current) {
+      skipNextCollapsedPersistRef.current = false;
+      return;
+    }
+    writeSharedSidebarCollapsed(isSidebarCollapsed);
   }, [isSidebarCollapsed]);
 
   useEffect(() => {
-    localStorage.setItem(JOURNAL_OUTLINE_OPEN_KEY, String(isOutlineOpen));
+    writeSharedOutlineOpen(isOutlineOpen);
   }, [isOutlineOpen]);
 
   useEffect(() => {
-    localStorage.setItem(JOURNAL_FONT_FAMILY_KEY, fontFamily);
+    writeSharedFontFamily(fontFamily);
   }, [fontFamily]);
 
   useEffect(() => {
-    localStorage.setItem(JOURNAL_FONT_SIZE_KEY, fontSize);
+    writeSharedFontSize(fontSize);
   }, [fontSize]);
 
   useEffect(() => {
@@ -200,6 +194,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       const narrow = width < 1060;
       setIsNarrowStage(narrow);
       if (narrow && wasNarrowRef.current !== true) {
+        skipNextCollapsedPersistRef.current = true;
         setIsSidebarCollapsed(true);
       }
       wasNarrowRef.current = narrow;
@@ -329,8 +324,8 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
 
     const handleMouseMove = (moveEvent: MouseEvent) => {
       const nextWidth = Math.min(
-        SIDEBAR_MAX_WIDTH,
-        Math.max(SIDEBAR_MIN_WIDTH, startWidth + (moveEvent.clientX - startX)),
+        WORKSPACE_SIDEBAR_MAX_WIDTH,
+        Math.max(WORKSPACE_SIDEBAR_MIN_WIDTH, startWidth + (moveEvent.clientX - startX)),
       );
       setSidebarWidth(nextWidth);
     };
@@ -348,13 +343,13 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     let nextWidth: number | null = null;
 
     if (event.key === 'ArrowLeft') {
-      nextWidth = sidebarWidthRef.current - SIDEBAR_KEYBOARD_STEP;
+      nextWidth = sidebarWidthRef.current - WORKSPACE_SIDEBAR_KEYBOARD_STEP;
     } else if (event.key === 'ArrowRight') {
-      nextWidth = sidebarWidthRef.current + SIDEBAR_KEYBOARD_STEP;
+      nextWidth = sidebarWidthRef.current + WORKSPACE_SIDEBAR_KEYBOARD_STEP;
     } else if (event.key === 'Home') {
-      nextWidth = SIDEBAR_MIN_WIDTH;
+      nextWidth = WORKSPACE_SIDEBAR_MIN_WIDTH;
     } else if (event.key === 'End') {
-      nextWidth = SIDEBAR_MAX_WIDTH;
+      nextWidth = WORKSPACE_SIDEBAR_MAX_WIDTH;
     }
 
     if (nextWidth === null) {
@@ -362,7 +357,9 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     }
 
     event.preventDefault();
-    setSidebarWidth(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, nextWidth)));
+    setSidebarWidth(
+      Math.min(WORKSPACE_SIDEBAR_MAX_WIDTH, Math.max(WORKSPACE_SIDEBAR_MIN_WIDTH, nextWidth)),
+    );
   };
 
   const handleOutlineSelect = (heading: NotesOutlineItem) => {
@@ -546,6 +543,10 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     }
     if (key === 'open-notes') {
       onNavigate?.('9');
+      return;
+    }
+    if (key === 'delete-journal') {
+      message.info(JOURNAL_DELETE_RESTRICTION_NOTICE);
     }
   };
 
@@ -630,10 +631,6 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
               </div>
             ) : null}
 
-            <div role="note" className="notes-journal-notice" style={{ color: 'var(--color-text-secondary)' }}>
-              当前阶段日记库仍不开放正式删除入口，清空正文只会保留为空白日记。
-            </div>
-
             <div className="notes-filter-strip" role="group" aria-label="心情筛选">
               <button
                 type="button"
@@ -713,8 +710,8 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
             role="separator"
             aria-label="调整侧栏宽度"
             aria-orientation="vertical"
-            aria-valuemin={SIDEBAR_MIN_WIDTH}
-            aria-valuemax={SIDEBAR_MAX_WIDTH}
+            aria-valuemin={WORKSPACE_SIDEBAR_MIN_WIDTH}
+            aria-valuemax={WORKSPACE_SIDEBAR_MAX_WIDTH}
             aria-valuenow={sidebarWidth}
             tabIndex={0}
             onMouseDown={handleSidebarResizeStart}
@@ -832,6 +829,8 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                         { key: 'refresh', label: '刷新' },
                         { key: 'open-root', label: '打开日记库根目录' },
                         { key: 'open-notes', label: '打开笔记' },
+                        { type: 'divider' as const },
+                        { key: 'delete-journal', label: '删除', disabled: !activeFile },
                       ],
                       onClick: ({ key }: { key: string }) => {
                         void handleMoreMenuClick(key);
@@ -855,6 +854,16 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                   fileName={activeFile}
                   relativePath={activeRelativePath}
                   onChange={(markdown) => {
+                    const hadText = fileContent.trim().length > 0;
+                    const isNowEmpty = markdown.trim().length === 0;
+                    if (!isNowEmpty) {
+                      if (emptyBodyNoticeShownForRef.current === activeFile) {
+                        emptyBodyNoticeShownForRef.current = null;
+                      }
+                    } else if (hadText && emptyBodyNoticeShownForRef.current !== activeFile) {
+                      emptyBodyNoticeShownForRef.current = activeFile;
+                      message.info(JOURNAL_DELETE_RESTRICTION_NOTICE);
+                    }
                     updateDraft(activeFile, markdown);
                   }}
                   saveState={saveState}

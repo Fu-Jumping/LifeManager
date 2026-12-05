@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom';
 import React from 'react';
+import { message } from 'antd';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import JournalLibraryPage from './index';
@@ -505,7 +506,8 @@ describe('JournalLibraryPage', () => {
     ).toHaveValue('');
   });
 
-  it('keeps the cleared journal visible because deletion is not officially open yet', async () => {
+  it('omits top inline notice and informs via toast when clearing journal body or clicking more delete', async () => {
+    const infoSpy = vi.spyOn(message, 'info').mockImplementation(() => undefined as any);
     readDirMock
       .mockResolvedValueOnce({
         success: true,
@@ -529,16 +531,19 @@ describe('JournalLibraryPage', () => {
         content: 'today body',
       });
 
-    render(<JournalLibraryPage />);
+    const { container } = render(<JournalLibraryPage />);
 
-    expect(
-      await screen.findByText('当前阶段日记库仍不开放正式删除入口，清空正文只会保留为空白日记。'),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('note').getAttribute('style') ?? '').toContain('var(--color-text-secondary)');
+    await screen.findByRole('button', { name: /打开今日日记/ });
+    expect(container.querySelector('.notes-journal-notice')).toBeNull();
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
 
     await clickOpenToday();
     const editor = await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 });
     fireEvent.change(editor, { target: { value: '' } });
+
+    expect(infoSpy).toHaveBeenCalledWith(
+      '当前阶段日记库仍不开放正式删除入口，清空正文只会保留为空白日记。',
+    );
 
     await waitFor(() => {
       expect(writeFileMock).toHaveBeenCalledWith(
@@ -554,6 +559,11 @@ describe('JournalLibraryPage', () => {
     expect(screen.getByTestId('active-journal-path')).toHaveTextContent(
       'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
     );
+
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    const deleteMenuItem = await screen.findByText('删除');
+    fireEvent.click(deleteMenuItem);
+    expect(infoSpy).toHaveBeenCalledTimes(2);
   });
 
   it('renders an entry back to notes and navigates there', async () => {
