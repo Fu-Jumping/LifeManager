@@ -132,6 +132,11 @@ const createLetter = (overrides: Partial<ReflectionLetter> = {}): ReflectionLett
   ...overrides,
 });
 
+const openWeeklyReflection = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: '本周概览' }));
+  fireEvent.click(await screen.findByRole('button', { name: '打开本周总结' }));
+};
+
 describe('CalendarPage weekly reflection launcher', () => {
   beforeEach(() => {
     class MockDate extends RealDate {
@@ -167,7 +172,7 @@ describe('CalendarPage weekly reflection launcher', () => {
       </AntdApp>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: '本周总结' }));
+    await openWeeklyReflection();
 
     const launcher = await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
     // 查看周为 03-16~03-22，锚点 = min(03-22, 今天03-16) = 03-16 → 窗口 03-10 ~ 03-16。
@@ -187,7 +192,7 @@ describe('CalendarPage weekly reflection launcher', () => {
       </AntdApp>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: '本周总结' }));
+    await openWeeklyReflection();
 
     const launcher = await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
     // 查看过去周 03-02~03-08：锚点 = min(03-08, 03-16) = 03-08 → 窗口恰为该自然周。
@@ -230,7 +235,7 @@ describe('CalendarPage weekly reflection launcher', () => {
       </AntdApp>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: '本周总结' }));
+    await openWeeklyReflection();
     await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
 
     fireEvent.click(await screen.findByTestId('weekly-reflection-letter-view-letter-1'));
@@ -270,7 +275,7 @@ describe('CalendarPage weekly reflection launcher', () => {
       </AntdApp>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: '本周总结' }));
+    await openWeeklyReflection();
     await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
 
     fireEvent.click(screen.getByTestId('weekly-reflection-schedule-switch'));

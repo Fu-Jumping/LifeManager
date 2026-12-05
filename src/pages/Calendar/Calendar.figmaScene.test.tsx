@@ -1,35 +1,66 @@
 import { App as AntdApp } from 'antd';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import dayjs from 'dayjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DB_UPDATED_EVENT } from '../../services/db';
 import CalendarPage from './index';
 import {
   VISUAL_FIXTURE_DATE,
   buildVisualCalendarDb,
 } from '../../test/visualFixtures';
 
+const { courseDetailPropsSpy } = vi.hoisted(() => ({ courseDetailPropsSpy: vi.fn() }));
+
 vi.mock('./components/WeekView', () => ({
-  default: () => <div data-testid="calendar-week-view" />,
+  default: ({ data, onCourseClick }: any) => {
+    const firstCourse = data?.courses?.[0];
+    const firstSchedule = firstCourse?.schedule?.[0];
+    return (
+      <div
+        data-testid="calendar-week-view"
+        data-exceptions-count={data?.courseExceptions?.length ?? 0}
+        data-semesters-count={data?.semesters?.length ?? 0}
+        data-reviews-count={data?.weeklyReviews?.length ?? 0}
+      >
+        {firstCourse && firstSchedule ? (
+          <button
+            type="button"
+            data-testid="mock-course-block"
+            onClick={() => onCourseClick(firstCourse, firstSchedule, '2026-05-06')}
+          >
+            {firstCourse.name}
+          </button>
+        ) : null}
+      </div>
+    );
+  },
 }));
 
 vi.mock('../../components/TaskEditModal', () => ({ default: () => null }));
 vi.mock('../../components/TaskInfoModal', () => ({ default: () => null }));
 vi.mock('../../components/ProgressTaskInfoModal', () => ({ default: () => null }));
 vi.mock('./components/CourseEditModal', () => ({ default: () => null }));
-vi.mock('./components/CourseDetailModal', () => ({ default: () => null }));
+vi.mock('./components/CourseDetailModal', () => ({
+  default: (props: any) => {
+    courseDetailPropsSpy(props);
+    return props.visible ? <div data-testid="mock-course-detail-modal" data-date={props.date} /> : null;
+  },
+}));
 vi.mock('./components/SemesterConfigModal', () => ({ default: () => null }));
 vi.mock('./components/WeeklyReviewModal', () => ({ default: () => null }));
 vi.mock('./components/WeeklyReflectionLauncherModal', () => ({ default: () => null }));
 
-describe('CalendarPage paper workbench', () => {
+describe('CalendarPage prototype workbench', () => {
   beforeEach(() => {
+    localStorage.clear();
     (window as any).electronAPI = {
       dbRead: vi.fn(async () => buildVisualCalendarDb()),
       dbUpdate: vi.fn(async (_key: string, value: unknown) => value),
     };
   });
 
-  it('renders a paper workbench with every calendar entry and no greenhouse assets', async () => {
+  it('renders the 1:1 prototype workbench with a real hero glyph and all live entries', async () => {
     render(
       <AntdApp>
         <CalendarPage restoreState={{ viewedDate: VISUAL_FIXTURE_DATE }} />
@@ -37,27 +68,43 @@ describe('CalendarPage paper workbench', () => {
     );
 
     const scene = await screen.findByTestId('calendar-paper-scene');
-    const page = screen.getByTestId('calendar-paper-page');
     const toolbar = screen.getByTestId('calendar-paper-toolbar');
 
-    expect(scene).toHaveClass('calendar-paper-scene');
-    // 负向守卫：确认已删除的温室共享背景属性不再出现。
+    expect(scene).toHaveClass('cal-shell', 'calendar-paper-scene');
     expect(scene).not.toHaveAttribute('data-shared-greenhouse-background');
-    expect(page).toHaveClass('paper-page', 'paper-page--workbench', 'calendar-paper-page');
+    expect(toolbar).toHaveClass('wb-topbar', 'cal-topbar');
     expect(toolbar).toHaveAttribute('role', 'toolbar');
     expect(toolbar).toHaveAttribute('aria-label', '日历工具栏');
+
     expect(screen.getByTestId('calendar-paper-week-board')).toBeInTheDocument();
     expect(screen.getByTestId('calendar-week-view')).toBeInTheDocument();
+    expect(screen.getByTestId('calendar-paper-workbench')).toBeInTheDocument();
 
-    expect(toolbar).toHaveTextContent('2026-05');
+    const leftRail = document.querySelector('#cal-left-rail');
+    expect(leftRail).not.toBeNull();
+    expect(leftRail).not.toHaveAttribute('hidden');
+    expect(screen.getByTestId('calendar-mini-calendar')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '切换侧边日期与待排栏' })).toHaveAttribute('aria-expanded', 'true');
+
+    const inspector = document.querySelector('#cal-inspector');
+    expect(inspector).not.toBeNull();
+    expect(inspector).toHaveAttribute('aria-hidden', 'true');
+    expect(inspector).not.toHaveClass('is-open');
+
+    fireEvent.click(screen.getByRole('button', { name: '本周概览' }));
+    expect(inspector).toHaveClass('is-open');
+    expect(inspector).toHaveAttribute('aria-hidden', 'false');
+    expect(inspector).toHaveTextContent('本周概览');
+
+    expect(toolbar).toHaveTextContent('2026 年 5 月');
     expect(toolbar).toHaveTextContent('第 9 周');
     expect(toolbar).toHaveTextContent('2025-2026 第二学期');
-    expect(toolbar).toHaveTextContent('05-04 - 05-10');
+    expect(toolbar).toHaveTextContent('5月4日 - 5月10日');
     expect(screen.getByRole('button', { name: '上一周' })).toHaveAttribute(
       'data-testid',
       'calendar-prev-week-button',
     );
-    expect(screen.getByRole('button', { name: '今天' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: '回到本周' })).toHaveAttribute(
       'data-testid',
       'calendar-today-button',
     );
@@ -65,22 +112,105 @@ describe('CalendarPage paper workbench', () => {
       'data-testid',
       'calendar-next-week-button',
     );
-    expect(screen.getByRole('button', { name: 'AI 助手' })).toHaveAttribute(
-      'data-testid',
-      'calendar-ai-chat-entry',
-    );
-    expect(screen.getByRole('button', { name: '新建任务' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '课程管理' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '本周总结' })).toHaveAttribute(
-      'data-testid',
-      'calendar-open-weekly-review',
-    );
-    expect(screen.getByRole('button', { name: '学期设置' })).toBeInTheDocument();
 
-    expect(scene.querySelector('img')).toBeNull();
+    expect(screen.getByRole('button', { name: '课程表管理' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '学期设置' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '新建日程' })).toBeInTheDocument();
+
+    const hero = scene.querySelector('img.cal-hero-glyph');
+    expect(hero).not.toBeNull();
+    expect(hero?.getAttribute('src') || '').toContain('calendar');
     expect(scene.querySelector('[class*="calendar-figma-"]')).toBeNull();
-    // 负向守卫：确认已删除的温室素材路径不再出现。
     expect(scene.querySelector('[src*="figma-greenhouse/calendar"]')).toBeNull();
     expect(toolbar.querySelector('svg')).not.toBeNull();
+  });
+
+  it('highlights today week on non-Monday, passes real schedule date to CourseDetailModal, closes inspector on Escape and listens to DB_UPDATED_EVENT', async () => {
+    courseDetailPropsSpy.mockClear();
+    const db = buildVisualCalendarDb();
+    db.courses[0].schedule[0].dayOfWeek = 3; // 周三 2026-05-06
+    (window as any).electronAPI.dbRead = vi.fn(async () => db);
+
+    render(
+      <AntdApp>
+        <CalendarPage restoreState={{ viewedDate: VISUAL_FIXTURE_DATE }} />
+      </AntdApp>,
+    );
+
+    await screen.findByTestId('calendar-paper-scene');
+
+    // Escape 关闭检查器
+    fireEvent.click(screen.getByRole('button', { name: '本周概览' }));
+    const inspector = document.querySelector('#cal-inspector')!;
+    expect(inspector).toHaveClass('is-open');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(inspector).not.toHaveClass('is-open');
+
+    // 点击周三课程 -> 完整详情传真实周三日期而非周一
+    fireEvent.click(screen.getByTestId('mock-course-block'));
+    expect(inspector).toHaveClass('is-open');
+    fireEvent.click(screen.getByRole('button', { name: '完整详情' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-course-detail-modal')).toHaveAttribute('data-date', '2026-05-06');
+    });
+
+    // 关闭弹窗后测试 DB_UPDATED_EVENT 同步 courseExceptions/semesters/weeklyReviews
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'courseExceptions',
+          value: [{ id: 'ce-1', courseId: 'c1', originalDate: '2026-05-06', type: 'cancel' }],
+        },
+      }));
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'semesters',
+          value: [...db.semesters, { id: 'sem-2', name: '新学期', startDate: '2026-09-01', totalWeeks: 18, isCurrent: false }],
+        },
+      }));
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'weeklyReviews',
+          value: [{ id: 'wr-1', startDate: '2026-05-04', endDate: '2026-05-10', content: '周复盘' }],
+        },
+      }));
+    });
+
+    const weekView = screen.getByTestId('calendar-week-view');
+    expect(weekView).toHaveAttribute('data-exceptions-count', '1');
+    expect(weekView).toHaveAttribute('data-semesters-count', '2');
+    expect(weekView).toHaveAttribute('data-reviews-count', '1');
+
+    // 非周一时点击「回到本周」仍高亮 is-current
+    fireEvent.click(screen.getByRole('button', { name: '回到本周' }));
+    const todayBtn = screen.getByTestId('calendar-today-button');
+    expect(todayBtn).toHaveClass('is-current');
+    expect(dayjs().format('YYYY-MM-DD')).toBeTruthy();
+  });
+
+  it('excludes soft-deleted courses from the course list management modal', async () => {
+    const db = buildVisualCalendarDb();
+    db.courses.push({
+      ...db.courses[0],
+      id: 'course-deleted',
+      name: '已归档历史课程',
+      deletedAt: '2026-05-01T00:00:00.000Z',
+    });
+    (window as any).electronAPI.dbRead = vi.fn(async () => db);
+
+    render(
+      <AntdApp>
+        <CalendarPage restoreState={{ viewedDate: VISUAL_FIXTURE_DATE }} />
+      </AntdApp>,
+    );
+
+    await screen.findByTestId('calendar-paper-scene');
+    fireEvent.click(screen.getByRole('button', { name: '课程表管理' }));
+
+    const modal = await screen.findByTestId('course-list-paper-modal');
+    expect(modal).toHaveTextContent('当前共 2 门课程');
+    expect(modal).toHaveTextContent('形式化方法');
+    expect(modal).toHaveTextContent('软件工程');
+    expect(modal).not.toHaveTextContent('已归档历史课程');
   });
 });

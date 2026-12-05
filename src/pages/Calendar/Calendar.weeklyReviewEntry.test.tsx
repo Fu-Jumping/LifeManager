@@ -140,7 +140,8 @@ describe('CalendarPage weekly review entry', () => {
       </AntdApp>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: '本周总结' }));
+    fireEvent.click(await screen.findByRole('button', { name: '本周概览' }));
+    fireEvent.click(await screen.findByRole('button', { name: '打开本周总结' }));
 
     expect(await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 })).toBeInTheDocument();
 
@@ -178,7 +179,7 @@ describe('CalendarPage weekly review entry', () => {
       </AntdApp>,
     );
 
-    await screen.findByRole('button', { name: '本周总结' });
+    await screen.findByRole('button', { name: '本周概览' });
 
     expect(screen.queryByTestId('calendar-ai-entry')).not.toBeInTheDocument();
     expect(screen.queryByTestId('calendar-ai-coach-entry')).not.toBeInTheDocument();
@@ -187,18 +188,26 @@ describe('CalendarPage weekly review entry', () => {
   });
 
   it('wraps the calendar header controls for narrow layouts', async () => {
+    const nodeFs = (
+      process as unknown as {
+        getBuiltinModule: (moduleName: 'fs') => { readFileSync: (path: string, encoding: 'utf8') => string };
+      }
+    ).getBuiltinModule('fs');
+
     render(
       <AntdApp>
         <CalendarPage />
       </AntdApp>,
     );
 
-    const todayButton = await screen.findByRole('button', { name: /今\s*天/ });
-    const manageButton = screen.getByRole('button', { name: /课程管理/ });
+    const todayButton = await screen.findByRole('button', { name: '回到本周' });
+    const manageButton = screen.getByRole('button', { name: '课程表管理' });
     const header = findCommonAncestor(todayButton, manageButton);
 
     expect(header).not.toBeNull();
-    expect(header).toHaveStyle({ flexWrap: 'wrap' });
+    expect(header).toHaveClass('cal-topbar');
+    const css = nodeFs.readFileSync('src/pages/Calendar/calendar-prototype.css', 'utf8');
+    expect(css).toMatch(/\.cal-topbar\s*\{[\s\S]*?flex-wrap:\s*wrap/);
   });
 
   it('opens chat assistant with coach-friendly calendar context', async () => {
@@ -250,7 +259,8 @@ describe('CalendarPage weekly review entry', () => {
       </AntdApp>,
     );
 
-    fireEvent.click(await screen.findByTestId('calendar-ai-chat-entry'));
+    fireEvent.click(await screen.findByRole('button', { name: '本周概览' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'AI 分析本周' }));
 
     expect(onOpenAIAssistant).toHaveBeenCalledWith(expect.objectContaining({
       source: 'calendar',

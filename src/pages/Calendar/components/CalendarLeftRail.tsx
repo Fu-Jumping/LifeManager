@@ -1,0 +1,299 @@
+import React, { useMemo } from 'react';
+import dayjs from 'dayjs';
+import type { Course, CourseException, Semester, Task, TaskOccurrenceRecord } from '../../../types';
+import type { CalendarLayerKey } from './WeekView';
+import { CAL_LAYERS, SCENE_COLOR, layerOfTask } from './calendarLayers';
+import { getSemesterWeek, isCourseActiveInWeek, resolveActiveCourseSessionsForWeek } from '../utils';
+import { resolveTasksForDateRange } from '../../../services/recurringTasks';
+import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+
+type CalendarLeftRailProps = {
+  open: boolean;
+  month: dayjs.Dayjs;
+  startOfWeek: 0 | 1;
+  weekNum: number;
+  weekDays: dayjs.Dayjs[];
+  courses: Course[];
+  weekTasks: Task[];
+  backlogTasks: Task[];
+  allTasks?: Task[];
+  taskOccurrences?: TaskOccurrenceRecord[];
+  currentSemester?: Semester;
+  courseExceptions?: CourseException[];
+  layers: Record<CalendarLayerKey, boolean>;
+  quickSchedulingTaskId?: string | null;
+  onMonthChange: (month: dayjs.Dayjs) => void;
+  onSelectDate: (date: string) => void;
+  onToggleLayer: (layer: CalendarLayerKey) => void;
+  onResetLayers: () => void;
+  onBacklogClick: (task: Task) => void;
+  onQuickSchedule: (task: Task) => void;
+  onCreateBacklogTask: () => void;
+};
+
+const buildMiniRows = (month: dayjs.Dayjs, startOfWeek: 0 | 1) => {
+  const firstOfMonth = month.startOf('month');
+  const offset = (firstOfMonth.day() - startOfWeek + 7) % 7;
+  const startDate = firstOfMonth.subtract(offset, 'day');
+  return Array.from({ length: 6 }, (_, weekIndex) => (
+    Array.from({ length: 7 }, (_, dayIndex) => startDate.add((weekIndex * 7) + dayIndex, 'day'))
+  ));
+};
+
+const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
+  open,
+  month,
+  startOfWeek,
+  weekNum,
+  weekDays,
+  courses,
+  weekTasks,
+  backlogTasks,
+  allTasks,
+  taskOccurrences = [],
+  currentSemester,
+  courseExceptions = [],
+  layers,
+  quickSchedulingTaskId,
+  onMonthChange,
+  onSelectDate,
+  onToggleLayer,
+  onResetLayers,
+  onBacklogClick,
+  onQuickSchedule,
+  onCreateBacklogTask,
+}) => {
+  const backlogScrollbar = useTransientScrollbar();
+  const rows = useMemo(() => buildMiniRows(month, startOfWeek), [month, startOfWeek]);
+  const activeDates = useMemo(() => new Set(weekDays.map((day) => day.format('YYYY-MM-DD'))), [weekDays]);
+  const today = dayjs();
+  const unslotted = useMemo(() => backlogTasks.filter((task) => (
+    task.status !== 'completed' && !task.startTime
+  )), [backlogTasks]);
+  const miniTasks = useMemo(() => {
+    if (!allTasks) return weekTasks;
+    const startStr = rows[0]?.[0]?.format('YYYY-MM-DD');
+    const endStr = rows[5]?.[6]?.format('YYYY-MM-DD');
+    if (!startStr || !endStr) return weekTasks;
+    const base = allTasks.filter((task) => !task.deletedAt && task.dateMode !== 'recurring');
+    const recurring = resolveTasksForDateRange({ tasks: allTasks, taskOccurrences }, { startDate: startStr, endDate: endStr });
+    return [...base, ...recurring];
+  }, [allTasks, rows, taskOccurrences, weekTasks]);
+
+  const cancelledCourseKeys = useMemo(() => {
+    const keys = new Set<string>();
+    courseExceptions.forEach((item) => {
+      if (!item.deletedAt && item.type === 'cancel') {
+        keys.add(`${item.courseId}::${item.originalDate}`);
+      }
+    });
+    return keys;
+  }, [courseExceptions]);
+
+  const activeCourseSessions = useMemo(
+    () => resolveActiveCourseSessionsForWeek(courses, weekDays, weekNum, courseExceptions),
+    [courses, weekDays, weekNum, courseExceptions],
+  );
+
+  const layerCounts = useMemo(() => {
+    const counts: Record<CalendarLayerKey, number> = {
+      courses: activeCourseSessions.length,
+      study: 0,
+      work: 0,
+      life: 0,
+    };
+    weekTasks.forEach((task) => {
+      counts[layerOfTask(task)] += 1;
+    });
+    return counts;
+  }, [activeCourseSessions.length, weekTasks]);
+  const allLayersChecked = (Object.keys(layers) as CalendarLayerKey[]).every((key) => layers[key]);
+  const visibleCourseCount = layers.courses ? layerCounts.courses : 0;
+  const visibleWeekTasks = useMemo(
+    () => weekTasks.filter((task) => layers[layerOfTask(task)]),
+    [layers, weekTasks],
+  );
+  const weekEventCount = visibleWeekTasks.length;
+  const completedCount = visibleWeekTasks.filter((task) => task.status === 'completed').length;
+  const pendingCount = unslotted.length;
+
+  return (
+    <aside className="cal-left-rail" id="cal-left-rail" aria-label="日期、图层与待排任务" hidden={!open}>
+      <section className="cal-rail-section cal-rail-section--mini" aria-label="迷你月历">
+        <div className="cal-mini-head">
+          <span className="cal-mini-title" id="cal-mini-title">{month.format('YYYY 年 M 月')}</span>
+          <div className="cal-mini-nav">
+            <button type="button" id="cal-mini-prev" aria-label="上个月" title="上个月" onClick={() => onMonthChange(month.subtract(1, 'month'))}>
+              <svg className="i" viewBox="0 0 96 96" aria-hidden="true" focusable="false"><path d="M57 21L30 48L57 75" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" fill="none" /></svg>
+            </button>
+            <button type="button" id="cal-mini-next" aria-label="下个月" title="下个月" onClick={() => onMonthChange(month.add(1, 'month'))}>
+              <svg className="i" viewBox="0 0 96 96" aria-hidden="true" focusable="false"><path d="M39 21L66 48L39 75" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" fill="none" /></svg>
+            </button>
+          </div>
+        </div>
+        <div className="cal-mini-dows" aria-hidden="true">
+          {(startOfWeek === 1 ? ['一', '二', '三', '四', '五', '六', '日'] : ['日', '一', '二', '三', '四', '五', '六']).map((label) => <span key={label}>{label}</span>)}
+        </div>
+        <div className="cal-mini-grid" id="cal-mini-grid" data-testid="calendar-mini-calendar">
+          {rows.map((row, rowIndex) => {
+            const isActiveWeek = row.some((day) => activeDates.has(day.format('YYYY-MM-DD')));
+            const rowWeekNum = currentSemester ? getSemesterWeek(row[0], currentSemester, startOfWeek) : weekNum;
+            const rowInSemester = !currentSemester
+              || (rowWeekNum >= 1 && rowWeekNum <= (currentSemester.totalWeeks || 20));
+            return (
+              <div key={rowIndex} className={`cal-mini-week${isActiveWeek ? ' is-active-week' : ''}`}>
+                {row.map((day) => {
+                  const dateStr = day.format('YYYY-MM-DD');
+                  const hasTask = miniTasks.some((task) => {
+                    if (task.dateMode === 'range' && task.startDate && task.endDate) {
+                      return dateStr >= task.startDate && dateStr <= task.endDate;
+                    }
+                    return (task.startDate || task.planDate) === dateStr;
+                  });
+                  const isoDay = ((day.day() + 6) % 7) + 1;
+                  const hasCourse = rowInSemester && courses.some((course) => (
+                    !course.deletedAt
+                    && !cancelledCourseKeys.has(`${course.id}::${dateStr}`)
+                    && course.schedule.some((schedule) => (
+                      schedule.dayOfWeek === isoDay
+                      && (!currentSemester || isCourseActiveInWeek(schedule, rowWeekNum))
+                    ))
+                  ));
+                  return (
+                    <button
+                      key={dateStr}
+                      type="button"
+                      className={[
+                        'cal-mini-day',
+                        day.month() !== month.month() ? 'is-out' : '',
+                        day.isSame(today, 'day') ? 'is-today' : '',
+                        hasTask || hasCourse ? 'is-has-item' : '',
+                      ].filter(Boolean).join(' ')}
+                      aria-label={`${day.year()}年${day.month() + 1}月${day.date()}日`}
+                      data-testid={`calendar-mini-day-${dateStr}`}
+                      onClick={() => onSelectDate(dateStr)}
+                    >
+                      {day.date()}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="cal-rail-section cal-rail-section--layers" aria-label="日历图层">
+        <div className="cal-rail-heading">
+          <span>日历图层</span>
+          <button type="button" className="cal-rail-reset" id="cal-layer-reset" onClick={onResetLayers}>{allLayersChecked ? '全选' : '恢复全选'}</button>
+        </div>
+        <div className="cal-layers" id="cal-layer-list">
+          {CAL_LAYERS.map((layer) => (
+            <label key={layer.key} className="cal-layer" style={{ '--layer-color': layer.color } as React.CSSProperties}>
+              <input
+                type="checkbox"
+                checked={layers[layer.key]}
+                aria-label={`${layer.name}图层`}
+                onChange={() => onToggleLayer(layer.key)}
+              />
+              <span className="cal-layer__name">{layer.name}</span>
+              <span className="cal-layer__count">{layerCounts[layer.key]}</span>
+            </label>
+          ))}
+        </div>
+      </section>
+
+      <section className="cal-rail-section cal-rail-section--backlog" aria-label="待排任务">
+        <div className="cal-rail-heading">
+          <span>待排任务</span>
+          <button
+            type="button"
+            className="cal-rail-reset"
+            aria-label="新建待排任务"
+            onClick={onCreateBacklogTask}
+          >
+            + 新建
+          </button>
+        </div>
+        <div className={`cal-backlog-list scroll-hint-y ${backlogScrollbar.scrollbarClassName}`} id="cal-unslotted-list" onScroll={backlogScrollbar.handleScroll}>
+          {unslotted.length === 0 ? (
+            <p className="cal-backlog-empty">暂无待排任务</p>
+          ) : unslotted.map((task) => (
+            <div
+              key={task.id}
+              className={`cal-backlog-card${quickSchedulingTaskId === task.id ? ' is-selected' : ''}`}
+              role="button"
+              tabIndex={0}
+              draggable
+              aria-label={`${task.title}，可拖入时间轴排期`}
+              style={{ '--ev-color': task.color || SCENE_COLOR[task.scene || ''] || '#2a8851' } as React.CSSProperties}
+              onClick={() => onBacklogClick(task)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  onBacklogClick(task);
+                }
+              }}
+              onDragStart={(event) => {
+                event.dataTransfer.effectAllowed = 'copy';
+                event.dataTransfer.setData('application/x-lifemanager-task', JSON.stringify({
+                  taskId: task.id,
+                  duration: clampNumber(Math.round(task.estimatedTime || 45), 15, 180),
+                  title: task.title,
+                }));
+                event.dataTransfer.setData('text/plain', task.id);
+                event.currentTarget.classList.add('is-dragging');
+                document.body.classList.add('is-cal-dragging');
+              }}
+              onDragEnd={(event) => {
+                event.currentTarget.classList.remove('is-dragging');
+                document.body.classList.remove('is-cal-dragging');
+              }}
+            >
+              <span className="cal-backlog-card__dot" aria-hidden="true" />
+              <span className="cal-backlog-card__body">
+                <span className="cal-backlog-card__title">{task.title}</span>
+                <span className="cal-backlog-card__meta">
+                  {sceneLabel(task.scene)} · {task.estimatedTime || 30} 分钟
+                  {task.planDate || task.startDate ? ` · ${(task.planDate || task.startDate || '').slice(5).replace('-', '/')}` : ''}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="cal-backlog-card__quick"
+                aria-label="快捷排入空档"
+                title="快捷排入空档"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onQuickSchedule(task);
+                }}
+              >
+                <svg className="i" viewBox="0 0 96 96" aria-hidden="true" focusable="false"><path d="M18 32C18 26 22 22 28 22H68C74 22 78 26 78 32V70C78 76 74 80 68 80H28C22 80 18 76 18 70V32Z" strokeWidth="6" stroke="currentColor" fill="none" /><path d="M18 42H78M34 22V12M62 22V12" strokeWidth="6" strokeLinecap="round" stroke="currentColor" fill="none" /></svg>
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <div className="cal-rail-foot" id="cal-rail-foot">
+        <span><strong>{visibleCourseCount}</strong> 节课</span>
+        <span><strong>{completedCount}/{weekEventCount}</strong> 完成</span>
+        <span><strong>{pendingCount}</strong> 待排</span>
+      </div>
+    </aside>
+  );
+};
+
+const clampNumber = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
+
+const sceneLabel = (scene?: Task['scene']): string => {
+  if (scene === 'study') return '学习';
+  if (scene === 'internship') return '实习';
+  if (scene === 'club') return '社团';
+  if (scene === 'self_growth') return '自我成长';
+  if (scene === 'finance') return '财务';
+  return '生活';
+};
+
+export default CalendarLeftRail;

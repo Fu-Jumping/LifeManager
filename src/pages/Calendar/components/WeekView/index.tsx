@@ -1,642 +1,854 @@
-// src/pages/Calendar/components/WeekView/index.tsx
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
-import { message, Modal } from 'antd';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
-import { DragDropContext } from '@hello-pangea/dnd';
-import type { DropResult } from '@hello-pangea/dnd';
-import TimeGrid from './TimeGrid';
-import AllDayRow from './AllDayRow';
-import CourseBlock from './CourseBlock';
-import TaskBlock from './TaskBlock';
-import { timeToPixels, pixelsToTime, isCourseActiveInWeek, getSemesterWeek, DEFAULT_START_HOUR, DEFAULT_END_HOUR, TIME_COLUMN_WIDTH } from '../../utils';
-import type { DBData, Task, Course, CourseSchedule } from '../../../../types';
+import isoWeek from 'dayjs/plugin/isoWeek';
+import type { Course, CourseSchedule, DBData, Task } from '../../../../types';
 import { resolveTasksForDateRange } from '../../../../services/recurringTasks';
-import { useTransientScrollbar } from '../../../../hooks/useTransientScrollbar';
+import { getSemesterWeek, getWeekRange, isCourseActiveInWeek } from '../../utils';
+
+dayjs.extend(isoWeek);
+
+const HOUR_HEIGHT = 52;
+const GUTTER_WIDTH = 56;
+const SNAP_MINUTES = 15;
+const PROTOTYPE_START_HOUR = 8;
+const PROTOTYPE_END_HOUR = 22;
+const TASK_DRAG_MIME = 'application/x-lifemanager-task';
+
+type CalendarLayerKey = 'courses' | 'study' | 'work' | 'life';
+
+type CalendarSelection = {
+  type: 'course' | 'task';
+  id: string;
+  scheduleId?: string;
+};
+
+type QuickComposer = {
+  kind: 'timed' | 'allday';
+  date: string;
+  startMin?: number;
+  endMin?: number;
+};
+
+type LayeredTask = Task & { layerKey: CalendarLayerKey };
 
 interface WeekViewProps {
-    date: dayjs.Dayjs;
-    data: DBData;
-    onTaskCheck: (taskId: string, checked: boolean) => void;
-    onTaskClick: (task: Task) => void;
-    onTaskEdit?: (task: Task) => void;
-    onCourseClick: (course: Course, schedule: CourseSchedule, date: string) => void;
-    onTaskDrop: (taskId: string, date: string, time?: string) => void;
-    onTaskMove?: (taskId: string, date: string, startTime: string, endTime: string) => void;
-    onStartFocus?: (task: Task) => void;
-    onTaskResize?: (taskId: string, newStartTime: string, newEndTime: string) => void;
-    startHour?: number;
-    endHour?: number;
-    startOfWeek?: 0 | 1;
+  date: dayjs.Dayjs;
+  data: DBData;
+  onTaskCheck: (taskId: string, checked: boolean) => void;
+  onTaskClick: (task: Task) => void;
+  onTaskEdit?: (task: Task) => void;
+  onCourseClick: (course: Course, schedule: CourseSchedule, date: string) => void;
+  onTaskDrop: (taskId: string, date: string, time?: string) => void;
+  onTaskMove?: (taskId: string, date: string, startTime: string, endTime: string) => void;
+  onStartFocus?: (task: Task) => void;
+  onTaskResize?: (taskId: string, newStartTime: string, newEndTime: string) => void;
+  startHour?: number;
+  endHour?: number;
+  startOfWeek?: 0 | 1;
+  hiddenLayers?: CalendarLayerKey[];
+  showTasks?: boolean;
+  onCreateRange?: (date: string, startTime: string, endTime: string) => void;
+  onCreateAllDay?: (date: string) => void;
+  onQuickCreate?: (input: {
+    title: string;
+    date: string;
+    startTime?: string;
+    endTime?: string;
+  }) => void | Promise<void>;
+  selected?: CalendarSelection | null;
 }
 
-const WEEKDAY_KEYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const;
+type BlockItem = {
+  kind: 'course' | 'task';
+  id: string;
+  title: string;
+  color: string;
+  startMin: number;
+  endMin: number;
+  sub: string;
+  weekTag: string;
+  task?: Task;
+  course?: Course;
+  schedule?: CourseSchedule;
+  date: string;
+  col: number;
+  colCount: number;
+};
 
-const WeekView: React.FC<WeekViewProps> = ({ 
-    date, data, onTaskCheck, onTaskClick, onTaskEdit, onCourseClick, onTaskDrop, onTaskMove, onStartFocus, onTaskResize,
-    startHour = DEFAULT_START_HOUR,
-    endHour = DEFAULT_END_HOUR,
-    startOfWeek: weekStartDay = 1
+const parseMinutes = (value: string): number => {
+  const [hour, minute] = value.split(':').map(Number);
+  return (hour * 60) + minute;
+};
+
+const formatMinutes = (value: number): string => {
+  const safe = Math.max(0, Math.min((23 * 60) + 59, Math.round(value)));
+  const hour = Math.floor(safe / 60);
+  const minute = safe % 60;
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+};
+
+const snapMinutes = (value: number): number => Math.round(value / SNAP_MINUTES) * SNAP_MINUTES;
+const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
+
+const layerOfTask = (task: Task): CalendarLayerKey => {
+  if (task.scene === 'study') return 'study';
+  if (task.scene === 'internship' || task.scene === 'club') return 'work';
+  return 'life';
+};
+
+const sceneColor = (task: Task): string => {
+  if (task.color) return task.color;
+  const layer = layerOfTask(task);
+  if (layer === 'study') return '#2a8851';
+  if (layer === 'work') return '#1688be';
+  return '#5e6c7d';
+};
+
+const layoutItems = (items: BlockItem[]): BlockItem[] => {
+  const sorted = items.slice().sort((a, b) => a.startMin - b.startMin || b.endMin - a.endMin);
+  const clusters: Array<{ end: number; items: BlockItem[] }> = [];
+  let cluster: { end: number; items: BlockItem[] } | null = null;
+
+  sorted.forEach((item) => {
+    if (!cluster || item.startMin >= cluster.end) {
+      cluster = { end: item.endMin, items: [] };
+      clusters.push(cluster);
+    }
+    cluster.items.push(item);
+    cluster.end = Math.max(cluster.end, item.endMin);
+  });
+
+  clusters.forEach((group) => {
+    const columnEnds: number[] = [];
+    group.items.forEach((item) => {
+      let column = columnEnds.findIndex((end) => end <= item.startMin);
+      if (column === -1) {
+        columnEnds.push(item.endMin);
+        column = columnEnds.length - 1;
+      } else {
+        columnEnds[column] = item.endMin;
+      }
+      item.col = column;
+    });
+    group.items.forEach((item) => {
+      item.colCount = columnEnds.length;
+    });
+  });
+
+  return sorted;
+};
+
+const taskMatchesDate = (task: Task, date: string): boolean => {
+  if (task.dateMode === 'range' && task.startDate && task.endDate) {
+    return date >= task.startDate && date <= task.endDate;
+  }
+  return (task.startDate || task.planDate) === date;
+};
+
+const WeekView: React.FC<WeekViewProps> = ({
+  date,
+  data,
+  onTaskCheck,
+  onTaskClick,
+  onTaskEdit,
+  onCourseClick,
+  onTaskDrop,
+  onTaskMove,
+  onTaskResize,
+  startHour = PROTOTYPE_START_HOUR,
+  endHour = PROTOTYPE_END_HOUR,
+  startOfWeek: weekStartDay = 1,
+  hiddenLayers = [],
+  showTasks = true,
+  onCreateRange,
+  onCreateAllDay,
+  onQuickCreate,
+  selected = null,
 }) => {
-    const timeGridScrollbar = useTransientScrollbar();
-    const [scrollbarCompensation, setScrollbarCompensation] = React.useState(0);
-    const [isAllDayCollapsed, setIsAllDayCollapsed] = React.useState(false);
-    const timeGridScrollRef = useRef<HTMLDivElement | null>(null);
+  const [expandedDays, setExpandedDays] = useState<Set<string>>(() => new Set());
+  const [now, setNow] = useState(() => dayjs());
+  const [draftGhost, setDraftGhost] = useState<{ date: string; start: number; end: number } | null>(null);
+  const [dropGhost, setDropGhost] = useState<{ date: string; start: number; end: number; title: string } | null>(null);
+  const [composer, setComposer] = useState<QuickComposer | null>(null);
+  const [composerTitle, setComposerTitle] = useState('');
+  const [isWeekEntering, setIsWeekEntering] = useState(false);
+  const [resizingPreview, setResizingPreview] = useState<{ taskId: string; startMin: number; endMin: number } | null>(null);
+  const composerClosingRef = useRef(false);
 
-    const updateScrollbarCompensation = useCallback((target: HTMLElement | null) => {
-        if (!target) {
-            return;
-        }
-        const width = Math.max(0, target.offsetWidth - target.clientWidth);
-        setScrollbarCompensation((prev) => (prev === width ? prev : width));
-    }, []);
-    // 1. Get Week Range
-    const startOfWeek = weekStartDay === 1 ? date.startOf('isoWeek') : date.startOf('week');
-    const weekDays = Array.from({ length: 7 }).map((_, i) => startOfWeek.add(i, 'day'));
-    // 2. Determine current week number for semester
-    const currentSemester = useMemo(() => {
-        return data.semesters.find(s => s.isCurrent) || data.semesters[0];
-    }, [data.semesters]);
-    
-    const weekNumber = useMemo(() => {
-        return getSemesterWeek(startOfWeek, currentSemester);
-    }, [startOfWeek, currentSemester]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(dayjs()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
-    // 3. Filter Courses for this week
-    const activeCourses = useMemo(() => {
-        return data.courses.flatMap(course => {
-            // Filter schedules active for this week
-            const activeSchedules = course.schedule.filter(sch => {
-                // If no semester configured, assume always active? Or active if weekType is 'all'
-                if (!currentSemester) return true;
-                return isCourseActiveInWeek(sch, weekNumber);
-            });
-            
-            return activeSchedules.map(schedule => ({ course, schedule }));
-        });
-    }, [data.courses, weekNumber, currentSemester]);
+  const startOfWeek = useMemo(() => getWeekRange(date, weekStartDay).start, [date, weekStartDay]);
+  const startOfWeekKey = startOfWeek.format('YYYY-MM-DD');
+  const days = useMemo(() => Array.from({ length: 7 }, (_, index) => {
+    const day = startOfWeek.add(index, 'day');
+    const jsDay = day.day();
+    return {
+      dateObj: day,
+      dateStr: day.format('YYYY-MM-DD'),
+      isoDay: jsDay === 0 ? 7 : jsDay,
+      dow: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][jsDay],
+      dowShort: ['日', '一', '二', '三', '四', '五', '六'][jsDay],
+      dayNum: day.date(),
+      monthNum: day.month() + 1,
+      isToday: day.isSame(now, 'day'),
+      isWeekend: jsDay === 0 || jsDay === 6,
+    };
+  }), [startOfWeek, now]);
 
-    // 4. Filter Tasks
-    const weekTasks = useMemo(() => {
-        const startStr = startOfWeek.format('YYYY-MM-DD');
-        const endStr = startOfWeek.endOf(weekStartDay === 1 ? 'isoWeek' : 'week').format('YYYY-MM-DD');
+  useEffect(() => {
+    setIsWeekEntering(true);
+    const timer = window.setTimeout(() => setIsWeekEntering(false), 220);
+    return () => window.clearTimeout(timer);
+  }, [startOfWeekKey]);
 
-        const datedBaseTasks = data.tasks.filter(t => {
-             if (t.deletedAt) return false;
-             if (t.dateMode === 'recurring') return false;
-             // Check overlap with week
-             const tStart = t.startDate || t.planDate;
-             if (!tStart) return false;
-             
-             // Simple check: if single date is within week
-             if (tStart >= startStr && tStart <= endStr) return true;
-             
-             // Range check
-             if (t.dateMode === 'range' && t.endDate) {
-                 return (t.startDate! <= endStr && t.endDate >= startStr);
-             }
-             
-             return false;
-        });
-        const recurringTasks = resolveTasksForDateRange(data, {
-            startDate: startStr,
-            endDate: endStr,
-        });
+  const currentSemester = useMemo(() => (
+    data.semesters.find((semester) => semester.isCurrent) || data.semesters[0]
+  ), [data.semesters]);
+  const weekNumber = useMemo(() => getSemesterWeek(startOfWeek, currentSemester, weekStartDay), [startOfWeek, currentSemester, weekStartDay]);
 
-        return [...datedBaseTasks, ...recurringTasks];
-    }, [data, startOfWeek, weekStartDay]);
+  const visibleLayers = useMemo(() => new Set(
+    (['courses', 'study', 'work', 'life'] as CalendarLayerKey[]).filter((key) => !hiddenLayers.includes(key)),
+  ), [hiddenLayers]);
 
-    const timedTasks = weekTasks.filter(t => t.startTime);
-    const allDayTasks = weekTasks.filter(t => !t.startTime);
+  const tasksInWeek = useMemo(() => {
+    if (!showTasks) return [];
+    const startStr = startOfWeek.format('YYYY-MM-DD');
+    const endStr = startOfWeek.add(6, 'day').format('YYYY-MM-DD');
+    const baseTasks = data.tasks.filter((task) => {
+      if (task.deletedAt || task.dateMode === 'recurring') return false;
+      const taskDate = task.startDate || task.planDate;
+      if (!taskDate) return false;
+      if (taskDate >= startStr && taskDate <= endStr) return true;
+      if (task.dateMode === 'range' && task.endDate) {
+        return taskDate <= endStr && task.endDate >= startStr;
+      }
+      return false;
+    });
+    const recurring = resolveTasksForDateRange(data, { startDate: startStr, endDate: endStr });
+    return [...baseTasks, ...recurring].filter((task) => visibleLayers.has(layerOfTask(task)));
+  }, [data, startOfWeek, showTasks, visibleLayers]);
 
-    // 5. Add resizing state
-    const [resizingTask, setResizingTask] = React.useState<{ id: string, top: number, height: number, startTime: string, endTime: string } | null>(null);
+  const timedTasks = useMemo(() => tasksInWeek.filter((task) => Boolean(task.startTime)), [tasksInWeek]);
+  const allDayTasks = useMemo(() => tasksInWeek.filter((task) => !task.startTime), [tasksInWeek]);
 
-    const timeToMinutes = (t: string) => {
-        const [h, m] = t.split(':').map(Number);
-        return (h * 60) + m;
+  const courseItems = useMemo(() => {
+    if (!visibleLayers.has('courses')) return [];
+    return data.courses.flatMap((course) => (
+      course.deletedAt ? [] : course.schedule
+        .filter((schedule) => !currentSemester || isCourseActiveInWeek(schedule, weekNumber))
+        .map((schedule) => ({ course, schedule }))
+    ));
+  }, [data.courses, currentSemester, weekNumber, visibleLayers]);
+
+  const minutesFromY = (lane: HTMLElement, clientY: number): number => {
+    const rect = lane.getBoundingClientRect();
+    const y = clamp(clientY - rect.top, 0, rect.height);
+    return (startHour * 60) + ((y / HOUR_HEIGHT) * 60);
+  };
+
+  const handleLaneDrop = (event: React.DragEvent<HTMLDivElement>, dateStr: string) => {
+    event.preventDefault();
+    setDropGhost(null);
+    event.currentTarget.classList.remove('is-drop-target');
+    const raw = event.dataTransfer.getData(TASK_DRAG_MIME) || event.dataTransfer.getData('text/plain');
+    if (!raw) return;
+    let payload: { taskId?: string; duration?: number } | null = null;
+    try {
+      payload = JSON.parse(raw);
+    } catch {
+      payload = { taskId: raw };
+    }
+    const taskId = payload?.taskId;
+    if (!taskId) return;
+    const duration = clamp(snapMinutes(Number(payload?.duration) || 45), 15, 240);
+    const anchor = snapMinutes(minutesFromY(event.currentTarget, event.clientY));
+    const start = clamp(anchor, startHour * 60, (endHour * 60) - duration);
+    const end = start + duration;
+    if (onTaskMove) {
+      onTaskMove(taskId, dateStr, formatMinutes(start), formatMinutes(end));
+    } else {
+      onTaskDrop(taskId, dateStr, formatMinutes(start));
+    }
+  };
+
+  const handleLaneDragOver = (event: React.DragEvent<HTMLDivElement>, dateStr: string) => {
+    const types = Array.from(event.dataTransfer.types);
+    if (!types.includes(TASK_DRAG_MIME) && !types.includes('text/plain')) return;
+    event.preventDefault();
+    event.currentTarget.classList.add('is-drop-target');
+    let duration = 45;
+    let title = '任务';
+    try {
+      const payload = JSON.parse(event.dataTransfer.getData(TASK_DRAG_MIME));
+      duration = clamp(snapMinutes(Number(payload.duration) || 45), 15, 240);
+      title = payload.title || title;
+    } catch {
+      // 拖拽数据在 dragover 阶段可能不可读，使用默认值。
+    }
+    const anchor = snapMinutes(minutesFromY(event.currentTarget, event.clientY));
+    const start = clamp(anchor, startHour * 60, (endHour * 60) - duration);
+    setDropGhost({ date: dateStr, start, end: start + duration, title });
+  };
+
+  const handleLanePointerDown = (event: React.PointerEvent<HTMLDivElement>, dateStr: string) => {
+    if (event.button !== 0) return;
+    if (!onCreateRange && !onQuickCreate) return;
+    const target = event.target as HTMLElement;
+    if (target.closest('.cal-event-block, .cal-ghost, .cal-composer')) return;
+
+    const lane = event.currentTarget;
+    const originY = event.clientY;
+    const anchor = snapMinutes(minutesFromY(lane, event.clientY));
+    let drafting = false;
+    let currentDraft: { start: number; end: number } | null = null;
+
+    const onMove = (moveEvent: PointerEvent) => {
+      if (!drafting && Math.abs(moveEvent.clientY - originY) < 6) return;
+      drafting = true;
+      const current = snapMinutes(minutesFromY(lane, moveEvent.clientY));
+      const start = clamp(Math.min(anchor, current), startHour * 60, (endHour * 60) - SNAP_MINUTES);
+      const end = clamp(Math.max(anchor, current), start + SNAP_MINUTES, endHour * 60);
+      currentDraft = { start, end };
+      setDraftGhost({ date: dateStr, start, end });
     };
 
-    const minutesToTime = (mins: number) => {
-        mins = Math.max(startHour * 60, Math.min(endHour * 60 + 59, mins));
-        const h = Math.floor(mins / 60);
-        const m = mins % 60;
-        return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (drafting && currentDraft) {
+        if (onQuickCreate) {
+          composerClosingRef.current = false;
+          setComposer({ kind: 'timed', date: dateStr, startMin: currentDraft.start, endMin: currentDraft.end });
+          setComposerTitle('');
+        } else {
+          onCreateRange?.(dateStr, formatMinutes(currentDraft.start), formatMinutes(currentDraft.end));
+        }
+      }
+      setDraftGhost(null);
     };
 
-    const addMinutes = (t: string, delta: number) => minutesToTime(timeToMinutes(t) + delta);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp, { once: true });
+  };
 
-    const getTaskDurationMinutes = (task: Task) => {
-        if (task.startTime && task.endTime) {
-            const d = timeToMinutes(task.endTime) - timeToMinutes(task.startTime);
-            if (d > 0) return d;
-        }
-        if (typeof task.estimatedTime === 'number' && task.estimatedTime > 0) return task.estimatedTime;
-        return 60;
+  const openAllDayComposer = (dateStr: string) => {
+    if (!onQuickCreate) {
+      onCreateAllDay?.(dateStr);
+      return;
+    }
+    composerClosingRef.current = false;
+    setComposer({ kind: 'allday', date: dateStr });
+    setComposerTitle('');
+  };
+
+  const closeComposer = () => {
+    composerClosingRef.current = true;
+    setComposer(null);
+    setComposerTitle('');
+  };
+
+  const commitComposer = async () => {
+    if (!composer || composerClosingRef.current) return;
+    composerClosingRef.current = true;
+    const activeComposer = composer;
+    const title = composerTitle.trim();
+    setComposer(null);
+    setComposerTitle('');
+    if (!title) {
+      return;
+    }
+    if (onQuickCreate) {
+      await onQuickCreate({
+        title,
+        date: activeComposer.date,
+        startTime: activeComposer.kind === 'timed' && typeof activeComposer.startMin === 'number'
+          ? formatMinutes(activeComposer.startMin)
+          : undefined,
+        endTime: activeComposer.kind === 'timed' && typeof activeComposer.endMin === 'number'
+          ? formatMinutes(activeComposer.endMin)
+          : undefined,
+      });
+    } else if (activeComposer.kind === 'timed' && typeof activeComposer.startMin === 'number' && typeof activeComposer.endMin === 'number') {
+      onCreateRange?.(activeComposer.date, formatMinutes(activeComposer.startMin), formatMinutes(activeComposer.endMin));
+    } else {
+      onCreateAllDay?.(activeComposer.date);
+    }
+  };
+
+  const startResize = (
+    event: React.PointerEvent<HTMLSpanElement>,
+    task: Task,
+    direction: 'top' | 'bottom',
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!onTaskResize || !task.startTime) return;
+    const originY = event.clientY;
+    const start0 = parseMinutes(task.startTime);
+    const end0 = task.endTime ? parseMinutes(task.endTime) : start0 + 60;
+    let nextStart = start0;
+    let nextEnd = end0;
+    document.body.classList.add('is-cal-resizing');
+    setResizingPreview({ taskId: task.id, startMin: start0, endMin: end0 });
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const delta = snapMinutes(((moveEvent.clientY - originY) / HOUR_HEIGHT) * 60);
+      if (direction === 'top') {
+        nextStart = clamp(start0 + delta, startHour * 60, end0 - SNAP_MINUTES);
+      } else {
+        nextEnd = clamp(end0 + delta, start0 + SNAP_MINUTES, endHour * 60);
+      }
+      setResizingPreview({ taskId: task.id, startMin: nextStart, endMin: nextEnd });
     };
 
-    const findCourseByStartTime = (dayIndex: number, startTime: string) => {
-        const startMin = timeToMinutes(startTime);
-        return activeCourses.find(item => {
-            // Adjust dayIndex based on startOfWeek
-            // item.schedule.dayOfWeek is 1-7 (Mon-Sun)
-            // If week starts on Mon, dayIndex 0 is Mon (1)
-            // If week starts on Sun, dayIndex 0 is Sun (7)
-            
-            // Map dayIndex (0-6) to ISO Day (1-7)
-            let currentIsoDay;
-            if (weekStartDay === 1) {
-                // Mon=0 -> 1, Sun=6 -> 7
-                currentIsoDay = dayIndex + 1;
-            } else {
-                // Sun=0 -> 7, Mon=1 -> 1
-                currentIsoDay = dayIndex === 0 ? 7 : dayIndex;
-            }
-
-            if (item.schedule.dayOfWeek !== currentIsoDay) return false;
-
-            const courseStart = timeToMinutes(item.schedule.startTime);
-            const courseEnd = timeToMinutes(item.schedule.endTime);
-            return startMin >= courseStart && startMin < courseEnd;
-        });
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      document.body.classList.remove('is-cal-resizing');
+      setResizingPreview(null);
+      onTaskResize(task.id, formatMinutes(nextStart), formatMinutes(nextEnd));
     };
 
-    const onDragEnd = (result: DropResult) => {
-        const { destination, source, draggableId } = result;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp, { once: true });
+  };
 
-        if (!destination) return;
+  const nowMinutes = (now.hour() * 60) + now.minute();
+  const showNow = nowMinutes >= startHour * 60 && nowMinutes <= endHour * 60;
+  const nowTop = ((nowMinutes - (startHour * 60)) / 60) * HOUR_HEIGHT;
 
-        if (destination.droppableId === source.droppableId && destination.index === source.index) {
-            return;
-        }
-
-        if (destination.droppableId.startsWith('all-day-')) {
-            const dayIndex = Number(destination.droppableId.slice('all-day-'.length));
-            const targetDay = weekDays[dayIndex];
-            if (!targetDay) return;
-
-            void onTaskDrop?.(draggableId, targetDay.format('YYYY-MM-DD'));
-            return;
-        }
-
-        if (destination.droppableId.startsWith('day-')) {
-            const parts = destination.droppableId.split('-');
-            
-            if (parts.length >= 4 && parts[2] === 'time') {
-                const dayIndex = parseInt(parts[1], 10);
-                const timeStr = parts[3]; // "09:00"
-                const targetDate = weekDays[dayIndex].format('YYYY-MM-DD');
-                
-                const task = weekTasks.find(t => t.id === draggableId);
-                if (!task) return;
-
-                const originDate = task.startDate || task.planDate;
-                // Calculate originDayIndex based on weekDays
-                const originDayIndex = weekDays.findIndex(d => d.format('YYYY-MM-DD') === originDate);
-                
-                const originCourse = (originDayIndex >= 0 && task.startTime) ? findCourseByStartTime(originDayIndex, task.startTime) : undefined;
-                const targetCourse = findCourseByStartTime(dayIndex, timeStr);
-
-                const taskDurationMin = getTaskDurationMinutes(task);
-                const nextNormalEndTime = addMinutes(timeStr, taskDurationMin);
-
-                if (!task.startTime) {
-                    if (onTaskMove) {
-                        onTaskMove(draggableId, targetDate, timeStr, addMinutes(timeStr, 60));
-                    } else {
-                        onTaskDrop(draggableId, targetDate, timeStr);
-                        onTaskResize?.(draggableId, timeStr, addMinutes(timeStr, 60));
-                    }
-                    return;
-                }
-
-                if (!targetCourse) {
-                    if (originCourse) {
-                        // Dragged OUT of a course: reset to default 1h
-                        if (onTaskMove) {
-                            onTaskMove(draggableId, targetDate, timeStr, addMinutes(timeStr, 60));
-                        } else {
-                            onTaskDrop(draggableId, targetDate, timeStr);
-                            onTaskResize?.(draggableId, timeStr, addMinutes(timeStr, 60));
-                        }
-                    } else {
-                        // Dragged from outside to outside: keep original duration
-                        if (onTaskMove) {
-                            onTaskMove(draggableId, targetDate, timeStr, nextNormalEndTime);
-                        } else {
-                            onTaskDrop(draggableId, targetDate, timeStr);
-                            onTaskResize?.(draggableId, timeStr, nextNormalEndTime);
-                        }
-                    }
-                    return;
-                }
-
-                const courseDurationMin = timeToMinutes(targetCourse.schedule.endTime) - timeToMinutes(targetCourse.schedule.startTime);
-
-                // Use relaxed check for same course drag (allow date/time match)
-                const sameCourse = originCourse &&
-                    originCourse.course.id === targetCourse.course.id &&
-                    originCourse.schedule.dayOfWeek === targetCourse.schedule.dayOfWeek &&
-                    originCourse.schedule.startTime === targetCourse.schedule.startTime &&
-                    originCourse.schedule.endTime === targetCourse.schedule.endTime;
-
-                const existingSubtasks = timedTasks.filter(t => {
-                    if (t.id === draggableId) return false;
-                    const tDate = dayjs(t.startDate || t.planDate);
-                    // Check if date matches target day
-                    if (tDate.format('YYYY-MM-DD') !== targetDate) return false;
-                    
-                    if (!t.startTime) return false;
-                    const tMin = timeToMinutes(t.startTime);
-                    const cStart = timeToMinutes(targetCourse.schedule.startTime);
-                    const cEnd = timeToMinutes(targetCourse.schedule.endTime);
-                    return tMin >= cStart && tMin < cEnd;
-                });
-
-                if (existingSubtasks.length >= 2) {
-                    message.warning('每节课最多添加2个子任务');
-                    return;
-                }
-
-                const applyAsCourseSubtask = () => {
-                    if (onTaskMove) {
-                        onTaskMove(draggableId, targetDate, targetCourse.schedule.startTime, targetCourse.schedule.endTime);
-                    } else {
-                        onTaskDrop(draggableId, targetDate, targetCourse.schedule.startTime);
-                        onTaskResize?.(draggableId, targetCourse.schedule.startTime, targetCourse.schedule.endTime);
-                    }
-                };
-
-                if (sameCourse) {
-                    applyAsCourseSubtask();
-                    return;
-                }
-
-                // Allow dragging task into course even if it was from another day
-                // Just check duration constraint
-                if (taskDurationMin <= courseDurationMin) {
-                    applyAsCourseSubtask();
-                    return;
-                }
-
-                Modal.confirm({
-                    title: '该任务时长大于课程时长，是否将其设定为课程子任务？',
-                    okText: '是',
-                    cancelText: '否',
-                    rootClassName: 'calendar-paper-confirm-root',
-                    className: 'calendar-paper-confirm',
-                    onOk: applyAsCourseSubtask
-                });
-                return;
-            }
-        }
-    };
-
-    const handleResizeStart = (e: React.MouseEvent, task: Task, direction: 'top' | 'bottom') => {
-        e.preventDefault();
-        e.stopPropagation();
-
-        const startY = e.clientY;
-        const startTop = Math.max(0, timeToPixels(task.startTime!, startHour));
-        const startHeight = task.endTime 
-            ? Math.max(0, timeToPixels(task.endTime, startHour)) - startTop 
-            : (task.estimatedTime || 60);
-        const maxResizeBottom = timeToPixels(minutesToTime(endHour * 60 + 45), startHour);
-
-        const handleMouseMove = (moveEvent: MouseEvent) => {
-            const deltaY = moveEvent.clientY - startY;
-            
-            let newTop = startTop;
-            let newHeight = startHeight;
-
-            // Calculate 15 min snap
-            // 15 mins = 15 pixels if HOUR_HEIGHT is 60
-            const SNAP_PX = 15;
-            
-            if (direction === 'bottom') {
-                newHeight = Math.max(SNAP_PX, startHeight + deltaY);
-                // Snap height
-                newHeight = Math.round(newHeight / SNAP_PX) * SNAP_PX;
-                newHeight = Math.max(SNAP_PX, Math.min(maxResizeBottom - startTop, newHeight));
-            } else {
-                newTop = Math.max(0, startTop + deltaY);
-                // Snap top
-                newTop = Math.round(newTop / SNAP_PX) * SNAP_PX;
-                
-                // Adjust height to compensate for top change (bottom stays fixed)
-                const originalBottom = startTop + startHeight;
-                newHeight = originalBottom - newTop;
-                
-                if (newHeight < SNAP_PX) {
-                    newHeight = SNAP_PX;
-                    newTop = originalBottom - SNAP_PX;
-                }
-            }
-            
-            const newStartTime = pixelsToTime(newTop, startHour);
-            const newEndTime = pixelsToTime(newTop + newHeight, startHour);
-            
-            setResizingTask({
-                id: task.id,
-                top: newTop,
-                height: newHeight,
-                startTime: newStartTime,
-                endTime: newEndTime
-            });
-        };
-
-        const handleMouseUp = (upEvent: MouseEvent) => {
-            const deltaY = upEvent.clientY - startY;
-            const SNAP_PX = 15;
-            
-            let finalTop = startTop;
-            let finalHeight = startHeight;
-            
-            if (direction === 'bottom') {
-                finalHeight = Math.max(SNAP_PX, startHeight + deltaY);
-                finalHeight = Math.round(finalHeight / SNAP_PX) * SNAP_PX;
-                finalHeight = Math.max(SNAP_PX, Math.min(maxResizeBottom - startTop, finalHeight));
-            } else {
-                finalTop = Math.max(0, startTop + deltaY);
-                finalTop = Math.round(finalTop / SNAP_PX) * SNAP_PX;
-                const originalBottom = startTop + startHeight;
-                finalHeight = originalBottom - finalTop;
-                if (finalHeight < SNAP_PX) {
-                    finalHeight = SNAP_PX;
-                    finalTop = originalBottom - SNAP_PX;
-                }
-            }
-
-            const newStartTime = pixelsToTime(finalTop, startHour);
-            const newEndTime = pixelsToTime(finalTop + finalHeight, startHour);
-
-            onTaskResize?.(task.id, newStartTime, newEndTime);
-            setResizingTask(null);
-
-            document.removeEventListener('mousemove', handleMouseMove);
-            document.removeEventListener('mouseup', handleMouseUp);
-        };
-
-        document.addEventListener('mousemove', handleMouseMove);
-        document.addEventListener('mouseup', handleMouseUp);
-    };
-
-    useEffect(() => {
-        const target = timeGridScrollRef.current;
-        if (!target) {
-            return;
-        }
-
-        const syncCompensation = () => updateScrollbarCompensation(target);
-        syncCompensation();
-
-        const resizeObserver = typeof ResizeObserver === 'undefined'
-            ? null
-            : new ResizeObserver(() => syncCompensation());
-        resizeObserver?.observe(target);
-
-        window.addEventListener('resize', syncCompensation);
-        return () => {
-            resizeObserver?.disconnect();
-            window.removeEventListener('resize', syncCompensation);
-        };
-    }, [updateScrollbarCompensation]);
-
-    return (
-        <DragDropContext onDragEnd={onDragEnd}>
+  return (
+    <div className={`cal-grid-inner${isWeekEntering ? ' is-week-in' : ''}`} data-testid="week-view-shell">
+      <div className="cal-sticky-container">
+        <div className="cal-week-head" data-testid="week-view-header-days">
+          <div className="cal-corner-cell" aria-hidden="true">时段</div>
+          {days.map((day) => (
             <div
-                data-testid="week-view-shell"
-                className="week-view-shell"
-                style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}
+              key={day.dateStr}
+              className={`cal-day-col-head${day.isWeekend ? ' is-weekend' : ''}${day.isToday ? ' is-today' : ''}`}
+              data-testid="calendar-paper-weekday-header"
+              data-calendar-weekday-key={day.dowShort}
+              role="columnheader"
+              aria-label={`${day.monthNum}月${day.dayNum}日 ${day.dow}`}
             >
-                 {/* Header Row (Days) */}
-                 <div className="week-view-header-row" style={{ display: 'flex', borderBottom: '1px solid var(--week-view-grid-line-strong)', background: 'var(--color-bg-container)' }}>
-                     <div
-                        className="week-view-corner"
-                        style={{
-                          width: TIME_COLUMN_WIDTH,
-                          flexShrink: 0,
-                          borderRight: '1px solid var(--week-view-grid-line-strong)',
-                          background: 'var(--color-bg-subtle)',
-                        }}
-                     >
-                        {isAllDayCollapsed ? (
-                            <button
-                                type="button"
-                                data-testid="week-view-all-day-toggle"
-                                className="week-view-all-day-toggle week-view-all-day-toggle--header is-collapsed"
-                                aria-label="展开全天事项"
-                                aria-expanded={false}
-                                onClick={() => setIsAllDayCollapsed(false)}
-                            >
-                                <span className="week-view-all-day-toggle__chevron" aria-hidden="true" />
-                            </button>
-                        ) : null}
-                     </div>
-                     <div
-                        data-testid="week-view-header-days"
-                        style={{
-                            flex: 1,
-                            display: 'flex',
-                            paddingRight: scrollbarCompensation,
-                            boxSizing: 'border-box',
-                        }}
-                    >
-                        {weekDays.map((d, i) => {
-                            const dayKey = WEEKDAY_KEYS[(d.day() + 6) % 7];
-                            const isToday = d.isSame(dayjs(), 'day');
-                            return (
-                                <div
-                                    key={i}
-                                    data-testid="calendar-paper-weekday-header"
-                                    data-calendar-weekday-index={i}
-                                    data-calendar-weekday-key={dayKey}
-                                    className={`week-view-day-header week-view-day-header--${i} week-view-day-header--${dayKey}`}
-                                    style={{ flex: 1, minWidth: 0, textAlign: 'center', padding: 0, overflow: 'hidden', borderRight: i === weekDays.length - 1 ? 'none' : '1px solid var(--week-view-grid-line-strong)', boxSizing: 'border-box' }}
-                                >
-                                    <div className="week-view-day-header__paper">
-                                        <div className="week-view-day-header__label">
-                                            {['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.day()]}
-                                        </div>
-                                        <div
-                                            data-testid="calendar-paper-date-badge"
-                                            data-calendar-weekday-key={dayKey}
-                                            data-figma-calendar-today={isToday ? 'true' : 'false'}
-                                            aria-current={isToday ? 'date' : undefined}
-                                            className={`week-view-date-badge${isToday ? ' is-today' : ''}`}
-                                        >
-                                            <span className="week-view-date-badge__value">{d.format('DD')}</span>
-                                        </div>
-                                    </div>
-                                </div>
-                            );
-                        })}
-                     </div>
-                 </div>
-
-                 {/* All Day Row */}
-                 <div style={{ flexShrink: 0 }}>
-                     <AllDayRow
-                        tasks={allDayTasks}
-                        date={startOfWeek}
-                        onCheck={onTaskCheck}
-                        onTaskClick={onTaskClick}
-                        rightPadding={scrollbarCompensation}
-                        collapsed={isAllDayCollapsed}
-                        onToggleCollapsed={() => setIsAllDayCollapsed((value) => !value)}
-                     />
-                 </div>
-
-                 {/* Scrollable Time Grid */}
-                 <div
-                    ref={timeGridScrollRef}
-                    data-testid="week-view-time-grid-scroll"
-                    className={`${timeGridScrollbar.scrollbarClassName} week-view-time-grid-scroll`}
-                    onScroll={(event) => {
-                        timeGridScrollbar.handleScroll(event);
-                        updateScrollbarCompensation(event.currentTarget);
-                    }}
-                    style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', position: 'relative' }}
-                 >
-                     <TimeGrid date={startOfWeek} startHour={startHour} endHour={endHour}>
-                         {/* Render Courses */}
-                         {activeCourses.map((item, idx) => {
-                             // Map ISO day to current view index
-                             const isoDay = item.schedule.dayOfWeek; // 1-7
-                             let dayIndex;
-                             if (weekStartDay === 1) {
-                                 dayIndex = isoDay - 1; // Mon(1)->0, Sun(7)->6
-                             } else {
-                                 dayIndex = isoDay === 7 ? 0 : isoDay; // Sun(7)->0, Mon(1)->1
-                             }
-                             
-                             if (dayIndex < 0 || dayIndex > 6) return null;
-
-                             const top = Math.max(0, timeToPixels(item.schedule.startTime, startHour));
-                             const bottom = Math.max(0, timeToPixels(item.schedule.endTime, startHour));
-                             const height = bottom - top;
-                             
-                             const overlappingTasks = timedTasks.filter(t => {
-                                 const tDate = dayjs(t.startDate || t.planDate);
-                                 // Fix: Check date match correctly
-                                 if (tDate.format('YYYY-MM-DD') !== weekDays[dayIndex].format('YYYY-MM-DD')) return false;
-
-                                if (!t.startTime) return false;
-                                const tStart = timeToMinutes(t.startTime);
-                                const cStart = timeToMinutes(item.schedule.startTime);
-                                const cEnd = timeToMinutes(item.schedule.endTime);
-                                return tStart >= cStart && tStart < cEnd;
-                             });
-                             
-                             return (
-                                 <CourseBlock
-                                     key={`course-${item.course.id}-${idx}`}
-                                     course={item.course}
-                                     schedule={item.schedule}
-                                     top={top}
-                                     height={height}
-                                     width={`${100/7}%`}
-                                     left={`${(100/7) * dayIndex}%`}
-                                     onClick={() => onCourseClick(item.course, item.schedule, weekDays[dayIndex].format('YYYY-MM-DD'))}
-                                     hasSubtasks={overlappingTasks.length > 0}
-                                 />
-                             );
-                         })}
-
-                         {/* Render Timed Tasks */}
-                        {timedTasks.map((task, index) => {
-                             const taskDate = dayjs(task.startDate || task.planDate);
-                             // Calculate dayIndex based on weekDays
-                             const dayIndex = weekDays.findIndex(d => d.format('YYYY-MM-DD') === taskDate.format('YYYY-MM-DD'));
-                             
-                             if (dayIndex < 0 || dayIndex > 6) return null; 
-
-                             const isResizing = resizingTask?.id === task.id;
-                             const top = isResizing ? resizingTask.top : Math.max(0, timeToPixels(task.startTime!, startHour));
-                             let height = isResizing ? resizingTask.height : 60;
-                             if (!isResizing) {
-                                if (task.endTime) {
-                                    const bottom = Math.max(0, timeToPixels(task.endTime, startHour));
-                                    height = bottom - top;
-                                } else if (task.estimatedTime) {
-                                    height = task.estimatedTime;
-                                }
-                             }
-                             
-                             // Fix overlap logic: match against correct day
-                             const overlapCourse = activeCourses.find(item => {
-                                 const isoDay = item.schedule.dayOfWeek;
-                                 let courseDayIndex;
-                                 if (weekStartDay === 1) {
-                                     courseDayIndex = isoDay - 1;
-                                 } else {
-                                     courseDayIndex = isoDay === 7 ? 0 : isoDay;
-                                 }
-                                 
-                                 if (courseDayIndex !== dayIndex) return false;
-                                 
-                                 const courseStartMin = timeToMinutes(item.schedule.startTime);
-                                 const courseEndMin = timeToMinutes(item.schedule.endTime);
-                                 const taskStartMin = timeToMinutes(task.startTime!);
-                                 return taskStartMin >= courseStartMin && taskStartMin < courseEndMin;
-                             });
-
-                             let adjustedTop = top;
-                             let adjustedHeight = height;
-                             let adjustedLeft = `${(100/7) * dayIndex}%`;
-                             let adjustedWidth = `${100/7}%`;
-                             
-                             if (overlapCourse) {
-                                 const courseEnd = Math.max(0, timeToPixels(overlapCourse.schedule.endTime, startHour));
-                                 
-                                 const courseTasks = timedTasks.filter(t => {
-                                     const tDate = dayjs(t.startDate || t.planDate);
-                                     if (tDate.format('YYYY-MM-DD') !== weekDays[dayIndex].format('YYYY-MM-DD')) return false;
-
-                                     if (!t.startTime) return false;
-                                     const tStart = timeToMinutes(t.startTime);
-                                     const cStart = timeToMinutes(overlapCourse.schedule.startTime);
-                                     const cEnd = timeToMinutes(overlapCourse.schedule.endTime);
-                                     return tStart >= cStart && tStart < cEnd;
-                                 });
-                                 
-                                 courseTasks.sort((a, b) => a.startTime!.localeCompare(b.startTime!));
-                                 
-                                 const index = courseTasks.findIndex(t => t.id === task.id);
-                                 const ONE_LINE_HEIGHT = 28;
-                                 
-                                adjustedTop = courseEnd - ((index + 1) * ONE_LINE_HEIGHT) - 4;
-                                 adjustedHeight = ONE_LINE_HEIGHT;
-                                 
-                                 if (isResizing) {
-                                     adjustedTop = top;
-                                     adjustedHeight = height;
-                                     adjustedWidth = `calc(${100/7}% - 60px)`;
-                                     adjustedLeft = `calc(${(100/7) * dayIndex}% + 60px)`;
-                                 }
-                             }
-
-                             return (
-                                 <TaskBlock
-                                     key={task.id}
-                                     task={task}
-                                     top={adjustedTop}
-                                     height={adjustedHeight}
-                                     width={adjustedWidth}
-                                     left={adjustedLeft}
-                                    index={index}
-                                     onCheck={(c) => onTaskCheck(task.id, c)}
-                                     onView={() => onTaskClick(task)}
-                                     onEdit={() => (onTaskEdit ? onTaskEdit(task) : onTaskClick(task))}
-                                     onStartFocus={onStartFocus}
-                                     onResizeStart={overlapCourse ? undefined : (e, dir) => handleResizeStart(e, task, dir)}
-                                 />
-                             );
-                         })}
-                     </TimeGrid>
-                 </div>
+              <span className="cal-dow">{day.dow}</span>
+              <span className="cal-dom" data-testid="calendar-paper-date-badge" aria-current={day.isToday ? 'date' : undefined}>
+                {day.dayNum}
+              </span>
             </div>
-        </DragDropContext>
-    );
+          ))}
+        </div>
+
+        <div className="cal-allday-strip" data-testid="week-view-all-day-row">
+          <div className="cal-allday-label" aria-hidden="true">全天</div>
+          {days.map((day) => {
+            const tasks = allDayTasks.filter((task) => taskMatchesDate(task, day.dateStr));
+            const expanded = expandedDays.has(day.dateStr);
+            const visibleTasks = expanded ? tasks : tasks.slice(0, 2);
+            return (
+              <div
+                key={day.dateStr}
+                className={`cal-allday-col${day.isToday ? ' is-today' : ''}`}
+                data-date={day.dateStr}
+                onDragOver={(event) => {
+                  if (Array.from(event.dataTransfer.types).includes(TASK_DRAG_MIME)) event.preventDefault();
+                }}
+                onDrop={(event) => {
+                  const raw = event.dataTransfer.getData(TASK_DRAG_MIME) || event.dataTransfer.getData('text/plain');
+                  if (!raw) return;
+                  event.preventDefault();
+                  try {
+                    const payload = JSON.parse(raw);
+                    onTaskDrop(payload.taskId, day.dateStr);
+                  } catch {
+                    onTaskDrop(raw, day.dateStr);
+                  }
+                }}
+              >
+                {visibleTasks.map((task) => (
+                  <button
+                    key={task.id}
+                    type="button"
+                    className={`cal-allpill${task.status === 'completed' ? ' is-completed' : ''}`}
+                    style={{ '--ev-color': sceneColor(task) } as React.CSSProperties}
+                    title={task.title}
+                    onClick={() => onTaskClick(task)}
+                  >
+                    <span>{task.title}</span>
+                  </button>
+                ))}
+                {tasks.length > 2 ? (
+                  <button
+                    type="button"
+                    className="cal-allday-more"
+                    onClick={() => {
+                      setExpandedDays((previous) => {
+                        const next = new Set(previous);
+                        if (next.has(day.dateStr)) next.delete(day.dateStr);
+                        else next.add(day.dateStr);
+                        return next;
+                      });
+                    }}
+                  >
+                    {expanded ? (
+                      <>
+                        <svg className="i" viewBox="0 0 96 96" aria-hidden="true" focusable="false"><path d="M30 60L48 40L66 60" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" fill="none" /></svg>
+                        <span>收起</span>
+                      </>
+                    ) : <span>还有 {tasks.length - 2} 项</span>}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="cal-allday-plus"
+                  aria-label={`为 ${day.monthNum}月${day.dayNum}日 添加全天事项`}
+                  title="添加全天事项"
+                  onClick={() => openAllDayComposer(day.dateStr)}
+                >
+                  +
+                </button>
+                {composer?.kind === 'allday' && composer.date === day.dateStr ? (
+                  <div className="cal-composer is-allday">
+                    <input
+                      autoFocus
+                      type="text"
+                      maxLength={60}
+                      placeholder="全天事项"
+                      aria-label="全天事项标题"
+                      value={composerTitle}
+                      onChange={(event) => setComposerTitle(event.target.value)}
+                      onBlur={() => { void commitComposer(); }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          void commitComposer();
+                        }
+                        if (event.key === 'Escape') {
+                          event.preventDefault();
+                          closeComposer();
+                        }
+                      }}
+                    />
+                    <span className="cal-composer__hint">{day.monthNum}/{day.dayNum} · 回车添加 · Esc 取消</span>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="cal-time-body" style={{ height: (endHour - startHour) * HOUR_HEIGHT }}>
+        <div className="cal-hours-col">
+          {Array.from({ length: endHour - startHour + 1 }, (_, index) => startHour + index).map((hour) => (
+            <span
+              key={hour}
+              className="cal-hour-label"
+              style={{ top: hour === endHour ? ((hour - startHour) * HOUR_HEIGHT) - 12 : ((hour - startHour) * HOUR_HEIGHT) + 5 }}
+            >
+              {String(hour).padStart(2, '0')}:00
+            </span>
+          ))}
+          {showNow ? (
+            <span className="cal-now-pill" style={{ top: nowTop }}>{now.format('HH:mm')}</span>
+          ) : null}
+        </div>
+
+        <div className="cal-days-overlay">
+          {days.map((day) => {
+            const dayTasks = timedTasks.filter((task) => taskMatchesDate(task, day.dateStr));
+            const items: BlockItem[] = [];
+
+            courseItems.forEach(({ course, schedule }) => {
+              const scheduleIso = schedule.dayOfWeek;
+              if (scheduleIso !== day.isoDay) return;
+              const exception = (data.courseExceptions || []).find((item) => (
+                !item.deletedAt
+                && item.courseId === course.id
+                && item.originalDate === day.dateStr
+              ));
+              if (exception?.type === 'cancel') return;
+              const startTime = exception?.type === 'modify' && exception.newStartTime
+                ? exception.newStartTime
+                : schedule.startTime;
+              const endTime = exception?.type === 'modify' && exception.newEndTime
+                ? exception.newEndTime
+                : schedule.endTime;
+              items.push({
+                kind: 'course',
+                id: `${course.id}-${schedule.startTime}-${schedule.dayOfWeek}`,
+                title: course.name,
+                color: course.color || '#5B8DEF',
+                startMin: parseMinutes(startTime),
+                endMin: parseMinutes(endTime),
+                sub: exception?.newLocation || schedule.location || course.defaultLocation || '',
+                weekTag: schedule.weekType === 'odd' ? '单周' : schedule.weekType === 'even' ? '双周' : '',
+                course,
+                schedule,
+                date: day.dateStr,
+                col: 0,
+                colCount: 1,
+              });
+            });
+
+            dayTasks.forEach((task) => {
+              const isResizing = resizingPreview?.taskId === task.id;
+              const startMin = isResizing ? resizingPreview.startMin : parseMinutes(task.startTime || '09:00');
+              const endMin = isResizing
+                ? resizingPreview.endMin
+                : task.endTime
+                  ? parseMinutes(task.endTime)
+                  : startMin + (task.estimatedTime && task.estimatedTime > 0 ? task.estimatedTime : 60);
+              items.push({
+                kind: 'task',
+                id: task.id,
+                title: task.title,
+                color: sceneColor(task),
+                startMin,
+                endMin,
+                sub: '',
+                weekTag: '',
+                task,
+                date: day.dateStr,
+                col: 0,
+                colCount: 1,
+              });
+            });
+
+            const gridStart = startHour * 60;
+            const gridEnd = endHour * 60;
+            const visibleItems = items
+              .filter((item) => item.endMin > gridStart && item.startMin < gridEnd)
+              .map((item) => ({
+                ...item,
+                startMin: Math.max(gridStart, item.startMin),
+                endMin: Math.min(gridEnd, item.endMin),
+              }));
+
+            return (
+              <div
+                key={day.dateStr}
+                className={`cal-day-lane${day.isToday ? ' is-today' : ''}`}
+                data-date={day.dateStr}
+                data-testid="calendar-day-lane"
+                role="gridcell"
+                aria-label={`${day.monthNum}月${day.dayNum}日 ${day.dow}`}
+                onPointerDown={(event) => handleLanePointerDown(event, day.dateStr)}
+                onDragOver={(event) => handleLaneDragOver(event, day.dateStr)}
+                onDragLeave={(event) => {
+                  if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+                  event.currentTarget.classList.remove('is-drop-target');
+                  setDropGhost(null);
+                }}
+                onDrop={(event) => handleLaneDrop(event, day.dateStr)}
+              >
+                {showNow && day.isToday ? (
+                  <div className="cal-now-line" style={{ top: nowTop }} data-testid="calendar-paper-current-time" />
+                ) : null}
+                {showNow && !day.isToday ? (
+                  <div className="cal-now-ghost" style={{ top: nowTop }} />
+                ) : null}
+
+                {layoutItems(visibleItems).map((item) => {
+                  const height = Math.max(20, ((item.endMin - item.startMin) / 60) * HOUR_HEIGHT);
+                  const width = 100 / item.colCount;
+                  const left = width * item.col;
+                  const duration = item.endMin - item.startMin;
+                  const compact = item.kind === 'task' && duration <= 45 && height >= 26;
+                  const micro = height < 26;
+                  const completed = item.task?.status === 'completed';
+                  const gap = item.colCount > 1 ? 3 : 4;
+                  const style = {
+                    top: ((item.startMin - (startHour * 60)) / 60) * HOUR_HEIGHT,
+                    height,
+                    '--ev-color': item.color,
+                    left: `calc(${left}% + 1.5px)`,
+                    width: `calc(${width}% - ${gap}px)`,
+                  } as React.CSSProperties & { '--ev-color': string };
+
+                  const handleBlockClick = () => {
+                    if (item.kind === 'course' && item.course && item.schedule) {
+                      onCourseClick(item.course, item.schedule, day.dateStr);
+                    } else if (item.task) {
+                      onTaskClick(item.task);
+                    }
+                  };
+                  const isSelected = Boolean(selected) && (
+                    (item.kind === 'course'
+                      && selected?.type === 'course'
+                      && selected.id === item.course?.id
+                      && (!selected.scheduleId || selected.scheduleId === item.schedule?.id))
+                    || (item.kind === 'task' && selected?.type === 'task' && selected.id === item.task?.id)
+                  );
+
+                  return (
+                    <div
+                      key={item.id}
+                      className={[
+                        'cal-event-block',
+                        item.kind === 'course' ? 'is-course' : 'is-event',
+                        compact ? 'is-compact' : '',
+                        micro ? 'is-micro' : '',
+                        completed ? 'is-completed' : '',
+                        isSelected ? 'is-selected' : '',
+                      ].filter(Boolean).join(' ')}
+                      style={style}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`${item.title}，${formatMinutes(item.startMin)} 到 ${formatMinutes(item.endMin)}`}
+                      draggable={item.kind === 'task'}
+                      onDragStart={(event) => {
+                        if (item.kind !== 'task' || !item.task) return;
+                        const duration = Math.max(15, item.endMin - item.startMin);
+                        event.dataTransfer.effectAllowed = 'move';
+                        event.dataTransfer.setData(TASK_DRAG_MIME, JSON.stringify({
+                          taskId: item.task.id,
+                          duration,
+                          title: item.task.title,
+                        }));
+                        event.dataTransfer.setData('text/plain', item.task.id);
+                        event.currentTarget.classList.add('is-dragging-ev');
+                      }}
+                      onDragEnd={(event) => event.currentTarget.classList.remove('is-dragging-ev')}
+                      onClick={handleBlockClick}
+                      onDoubleClick={() => {
+                        if (item.task) onTaskEdit?.(item.task);
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          handleBlockClick();
+                        }
+                      }}
+                    >
+                      {compact ? (
+                        <>
+                          {item.kind === 'course' ? <span className="cal-ev__dot" aria-hidden="true" /> : (
+                            <button
+                              type="button"
+                              className="cal-ev__check"
+                              role="checkbox"
+                              aria-checked={completed}
+                              aria-label="标记完成"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                if (item.task) onTaskCheck(item.task.id, !completed);
+                              }}
+                            />
+                          )}
+                          <span className="cal-ev__title">{item.title}</span>
+                          {item.colCount === 1 ? <span className="cal-ev__meta">{formatMinutes(item.startMin)}</span> : null}
+                        </>
+                      ) : (
+                        <>
+                          <span className="cal-ev__head">
+                            {item.kind === 'course' ? <span className="cal-ev__dot" aria-hidden="true" /> : (
+                              <button
+                                type="button"
+                                className="cal-ev__check"
+                                role="checkbox"
+                                aria-checked={completed}
+                                aria-label="标记完成"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  if (item.task) onTaskCheck(item.task.id, !completed);
+                                }}
+                              />
+                            )}
+                            <span className="cal-ev__title">{item.title}</span>
+                            {item.kind === 'course' && item.weekTag ? <span className="cal-ev__tag">{item.weekTag}</span> : null}
+                          </span>
+                          <span className="cal-ev__meta">{formatMinutes(item.startMin)} – {formatMinutes(item.endMin)}</span>
+                          {item.kind === 'course' && item.sub && height >= 52 ? <span className="cal-ev__room">{item.sub}</span> : null}
+                        </>
+                      )}
+
+                      {item.task ? (
+                        <>
+                          <span
+                            className="cal-ev__resize"
+                            data-resize="top"
+                            onPointerDown={(event) => startResize(event, item.task as Task, 'top')}
+                          />
+                          <span
+                            className="cal-ev__resize"
+                            data-resize="bottom"
+                            onPointerDown={(event) => startResize(event, item.task as Task, 'bottom')}
+                          />
+                        </>
+                      ) : null}
+                    </div>
+                  );
+                })}
+
+                {composer?.kind === 'timed' && composer.date === day.dateStr ? (
+                  <div
+                    className="cal-composer"
+                    style={{
+                      top: (((composer.startMin ?? 0) - (startHour * 60)) / 60) * HOUR_HEIGHT,
+                      height: Math.max(46, (((composer.endMin ?? 0) - (composer.startMin ?? 0)) / 60) * HOUR_HEIGHT),
+                    }}
+                  >
+                    <input
+                      autoFocus
+                      type="text"
+                      maxLength={60}
+                      placeholder="新建日程"
+                      aria-label="日程标题"
+                      value={composerTitle}
+                      onChange={(event) => setComposerTitle(event.target.value)}
+                      onBlur={() => { void commitComposer(); }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          void commitComposer();
+                        }
+                        if (event.key === 'Escape') {
+                          event.preventDefault();
+                          closeComposer();
+                        }
+                      }}
+                    />
+                    <span className="cal-composer__hint">
+                      {formatMinutes(composer.startMin ?? 0)} – {formatMinutes(composer.endMin ?? 0)} · 回车添加 · Esc 取消
+                    </span>
+                  </div>
+                ) : null}
+                {draftGhost?.date === day.dateStr ? (
+                  <div
+                    className="cal-ghost is-draft"
+                    style={{
+                      top: ((draftGhost.start - (startHour * 60)) / 60) * HOUR_HEIGHT,
+                      height: Math.max(18, ((draftGhost.end - draftGhost.start) / 60) * HOUR_HEIGHT),
+                    }}
+                  >
+                    <span className="cal-ghost__title">新建日程</span>
+                    <span className="cal-ghost__time">{formatMinutes(draftGhost.start)} – {formatMinutes(draftGhost.end)}</span>
+                  </div>
+                ) : null}
+                {dropGhost?.date === day.dateStr ? (
+                  <div
+                    className="cal-ghost is-drop"
+                    style={{
+                      top: ((dropGhost.start - (startHour * 60)) / 60) * HOUR_HEIGHT,
+                      height: Math.max(18, ((dropGhost.end - dropGhost.start) / 60) * HOUR_HEIGHT),
+                    }}
+                  >
+                    <span className="cal-ghost__title">{dropGhost.title}</span>
+                    <span className="cal-ghost__time">{formatMinutes(dropGhost.start)} – {formatMinutes(dropGhost.end)}</span>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
 };
 
 export default WeekView;
+export type { CalendarLayerKey, CalendarSelection };
