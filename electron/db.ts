@@ -86,6 +86,8 @@ const normalizeJournal = (journal: DailyJournal, fallbackIso: string): DailyJour
   date: journal.date,
   lifeLog: journal.lifeLog,
   ...(journal.showInLibrary !== undefined ? { showInLibrary: journal.showInLibrary } : {}),
+  ...(typeof journal.mood === 'string' && journal.mood.trim() ? { mood: journal.mood.trim() } : {}),
+  ...(typeof journal.starred === 'boolean' ? { starred: journal.starred } : {}),
   updatedAt: journal.updatedAt || fallbackIso,
 });
 

@@ -86,6 +86,8 @@ export const getJournalLibraryAPI = (): JournalLibraryAPI => {
           filePath: FIGMA_JOURNALS_SAMPLE_PATH,
         };
       },
+      getMeta: async () => ({ success: true, meta: {} }),
+      updateMeta: async () => ({ success: false }),
     };
   }
 
@@ -115,5 +117,7 @@ export const getJournalLibraryAPI = (): JournalLibraryAPI => {
         filePath: '',
       };
     },
+    getMeta: async () => ({ success: true, meta: {} }),
+    updateMeta: async () => ({ success: false }),
   };
 };

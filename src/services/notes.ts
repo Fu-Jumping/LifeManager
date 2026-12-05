@@ -107,6 +107,8 @@ const browserMockNotesAPI: NotesAPI = {
         ]
       : [],
   }),
+  readMeta: async () => ({ success: true, meta: { version: 1, docs: {} } }),
+  writeMeta: async () => ({ success: true }),
 };
 
 export const getNotesAPI = (): NotesAPI => {

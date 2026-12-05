@@ -45,13 +45,27 @@
   - `electron/journalLibrary.ts`
 - 典型测试：
   - `src/pages/Notes/__tests__/*`
+  - `src/pages/Notes/__tests__/notesOutline.test.tsx`
   - `src/pages/JournalLibrary/index.test.tsx`
   - `electron/journalLibrary.test.ts`
+- 2026-12-05 Batch B 收口：
+  - Notes / JournalLibrary 按原型 `#page-notes` 1:1 重建为 `notes-shell` + `wb-workbench` + `notes-left-rail` / `notes-center-stage` / `notes-right-rail`，样式来自 `src/pages/Notes/notes-prototype.css`
+  - 文件树主界面改为 `src/pages/Notes/components/FileSidebar/PrototypeFileTree.tsx`，支持文件夹展开、右键菜单、内联重命名、移动到子菜单、空白右键新建、拖拽移动、只读模式与收藏星标
+  - 右栏大纲由 `src/pages/Notes/components/Outline/NotesOutlineRail.tsx` 与 `src/pages/Notes/utils/outline.ts` 提供，顶部固定 `52px` 安全带；5–6 级标题收口到 4 级；点击真实滚动编辑器
+  - 中栏 `notes-stage-head` 承担标题编辑与窗口按钮避让；左栏支持收起与 `248-420px` 拖宽（默认 `248px`）
+  - 底部状态栏显示字数、阅读分钟、保存状态；右侧“实时排版 / Markdown 源码 / 实时预览 / 栏宽”菜单
+  - Notes 标签写入根目录 `.lifemanager/note-meta.json` 侧车；支持标签栏增删、字体/字号偏好
+  - JournalLibrary 新增 `DailyJournal.mood` 心情、`starred` 收藏、心情筛选条、树内心情圆点和模板套用；新建今日日记直接创建
 - 适合搜索的关键词：
   - `notesAPI`
   - `journalLibraryAPI`
   - `requestedLibraryMode`
   - `showInLibrary`
+  - `notes-prototype.css`
+  - `PrototypeFileTree`
+  - `note-meta.json`
+  - `notesOutlineOpen`
+  - `journalOutlineOpen`
 
 ## 3. 任务与进度 TaskManager / Progress
 
@@ -337,24 +351,35 @@
   - `src/pages/Calendar/index.tsx`
 - 关键组件：
   - `src/pages/Calendar/components/WeekView/index.tsx`
-  - `src/pages/Calendar/components/WeekView/AllDayRow.tsx`
-  - `src/pages/Calendar/components/WeekView/TimeGrid.tsx`
+  - `src/pages/Calendar/components/CalendarLeftRail.tsx`
+  - `src/pages/Calendar/components/CalendarInspector.tsx`
+  - `src/pages/Calendar/components/calendarLayers.ts`
   - `src/pages/Calendar/components/CourseEditModal.tsx`
   - `src/pages/Calendar/components/SemesterConfigModal.tsx`
+  - `src/pages/Calendar/calendar-prototype.css`
 - 近期收口点：
-  - 上方日期栏 / 全天栏 / 下方网格通过滚动条占位补偿对齐
-  - 全天栏内层滚动不再拉偏列边界
   - 课程新增时间段周次默认读取当前学期 `totalWeeks`（fallback `16`）
-  - 2026-05-24 后页面外壳采用共享工作台（历史经 `src/styles/greenhouse.css`；该文件已随温室拆除，共享外壳与周视图规则现位于 `src/styles/shell.css`，页面为暖白纸面）
+  - 2026-12-05 Batch B：按原型 `#page-calendar` 1:1 重建为 `cal-shell` / `cal-topbar` / `cal-workbench`；顶栏右侧按 `--lm-win-controls-inset` 避让窗口按钮；左栏提供迷你月历、四图层与待排任务；周网格使用 `cal-week-head` / `cal-allday-strip` / `cal-time-body`；右栏按需显示本周概览与详情
+  - WeekView 使用原生 HTML5 拖拽与 15 分钟吸附，任务可跨天拖入全天、在时间轴内移动和上下缩放；当前时间线只在真实今天显示
+  - 周一起始 / 周日起始都由真实星期计算，表头、课程落格、迷你月历与统计标签保持一致
+  - 课程块支持选中高亮、本周调休（`CourseException`）与备注 / 关联任务；右栏待排任务显示精确空档
+  - 拖选时间段和全天“+”使用格内快速输入框；操作反馈使用原型右下角 toast
 - 典型测试：
   - `src/pages/Calendar/components/WeekView/WeekView.layout.test.tsx`
+  - `src/pages/Calendar/components/WeekView/WeekView.dragDrop.test.tsx`
+  - `src/pages/Calendar/Calendar.leftRail.test.tsx`
+  - `src/pages/Calendar/Calendar.inspector.test.tsx`
   - `src/pages/Calendar/components/CourseEditModal.commands.test.tsx`
   - `src/pages/Calendar/components/SemesterConfigModal.commands.test.tsx`
 - 适合搜索的关键词：
-  - `TIME_COLUMN_WIDTH`
-  - `scrollbarCompensation`
-  - `week-view-time-grid-scroll`
-  - `rightPadding`
+  - `cal-grid-inner`
+  - `cal-time-body`
+  - `cal-event-block`
+  - `cal-allday-strip`
+  - `calendar-prototype.css`
+  - `calendarLayers`
+  - `onTaskResize`
+  - `CourseException`
 
 ## 8. 数据统计 Statistics
 

@@ -19,6 +19,7 @@ export interface FileNode {
   isLeaf: boolean;
   children?: FileNode[];
   type: 'file' | 'directory';
+  mtimeMs?: number;
 }
 
 export interface NoteSearchResult {
@@ -27,6 +28,16 @@ export interface NoteSearchResult {
   relativePath: string;
   matchType: 'title' | 'content';
   excerpt: string;
+}
+
+export interface NoteMetaEntry {
+  tags: string[];
+  starred?: boolean;
+}
+
+export interface NotesLibraryMeta {
+  version: 1;
+  docs: Record<string, NoteMetaEntry>;
 }
 
 type NotesErrorCode =
@@ -120,6 +131,111 @@ const ensureRootExists = async () => {
     await fs.mkdir(root, { recursive: true });
   }
   return root;
+};
+
+const NOTES_META_DIR = '.lifemanager';
+const NOTES_META_FILE = 'note-meta.json';
+
+const getNotesMetaPath = (root: string) => path.join(root, NOTES_META_DIR, NOTES_META_FILE);
+
+const normalizeNotesMeta = (value: unknown): NotesLibraryMeta => {
+  const meta = (value && typeof value === 'object' ? value : {}) as Partial<NotesLibraryMeta>;
+  const docs: Record<string, NoteMetaEntry> = {};
+  for (const [key, entry] of Object.entries(meta.docs ?? {})) {
+    if (!entry || typeof entry !== 'object') continue;
+    const tags = Array.isArray((entry as NoteMetaEntry).tags)
+      ? (entry as NoteMetaEntry).tags
+        .filter((tag): tag is string => typeof tag === 'string')
+        .map((tag) => tag.trim())
+        .filter(Boolean)
+        .slice(0, 20)
+      : [];
+    const starred = (entry as NoteMetaEntry).starred === true;
+    if (tags.length === 0 && !starred) continue;
+    docs[key] = {
+      tags,
+      ...(starred ? { starred: true } : {}),
+    };
+  }
+  return { version: 1, docs };
+};
+
+const readExistingNotesMeta = async (root: string): Promise<NotesLibraryMeta | null> => {
+  try {
+    const raw = await fs.readFile(getNotesMetaPath(root), 'utf-8');
+    return normalizeNotesMeta(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+};
+
+const migrateNotesMetaOnPathChange = async (
+  root: string,
+  oldAbsPath: string,
+  newAbsPath: string,
+): Promise<void> => {
+  const meta = await readExistingNotesMeta(root);
+  if (!meta) return;
+
+  let changed = false;
+  const nextDocs: Record<string, NoteMetaEntry> = {};
+  for (const [key, entry] of Object.entries(meta.docs)) {
+    const resolvedKey = path.resolve(root, key);
+    if (isSameResolvedPath(resolvedKey, oldAbsPath)) {
+      nextDocs[path.relative(root, newAbsPath)] = entry;
+      changed = true;
+    } else if (isNestedPath(resolvedKey, oldAbsPath)) {
+      const relocatedAbs = path.join(newAbsPath, path.relative(oldAbsPath, resolvedKey));
+      nextDocs[path.relative(root, relocatedAbs)] = entry;
+      changed = true;
+    } else {
+      nextDocs[key] = entry;
+    }
+  }
+
+  if (changed) {
+    await writeNotesMeta({ version: 1, docs: nextDocs });
+  }
+};
+
+const cleanupNotesMetaOnDelete = async (
+  root: string,
+  deletedAbsPath: string,
+): Promise<void> => {
+  const meta = await readExistingNotesMeta(root);
+  if (!meta) return;
+
+  let changed = false;
+  const nextDocs: Record<string, NoteMetaEntry> = {};
+  for (const [key, entry] of Object.entries(meta.docs)) {
+    const resolvedKey = path.resolve(root, key);
+    if (isSameResolvedPath(resolvedKey, deletedAbsPath) || isNestedPath(resolvedKey, deletedAbsPath)) {
+      changed = true;
+      continue;
+    }
+    nextDocs[key] = entry;
+  }
+
+  if (changed) {
+    await writeNotesMeta({ version: 1, docs: nextDocs });
+  }
+};
+
+export const readNotesMeta = async (): Promise<NotesLibraryMeta> => {
+  const root = await ensureRootExists();
+  try {
+    const raw = await fs.readFile(getNotesMetaPath(root), 'utf-8');
+    return normalizeNotesMeta(JSON.parse(raw));
+  } catch {
+    return { version: 1, docs: {} };
+  }
+};
+
+export const writeNotesMeta = async (meta: NotesLibraryMeta): Promise<void> => {
+  const root = await ensureRootExists();
+  const metaDir = path.join(root, NOTES_META_DIR);
+  await fs.mkdir(metaDir, { recursive: true });
+  await fs.writeFile(getNotesMetaPath(root), JSON.stringify(normalizeNotesMeta(meta), null, 2), 'utf-8');
 };
 
 const getSearchExcerpt = (content: string, matchIndex: number): string => {
@@ -228,11 +344,18 @@ export const buildFileTree = async (dirPath: string): Promise<FileNode[]> => {
     if (entry.isFile() && !isMarkdownFileName(entry.name)) continue;
 
     const fullPath = path.join(dirPath, entry.name);
+    let stat: { mtimeMs?: number } | null = null;
+    try {
+      stat = await fs.stat(fullPath);
+    } catch {
+      stat = null;
+    }
     const node: FileNode = {
       key: fullPath,
       title: entry.name,
       isLeaf: !entry.isDirectory(),
       type: entry.isDirectory() ? 'directory' : 'file',
+      mtimeMs: stat?.mtimeMs,
     };
 
     if (entry.isDirectory()) {
@@ -378,6 +501,24 @@ const registerHandle = (channel: string, handler: Parameters<typeof ipcMain.hand
 };
 
 export const setupNotesHandlers = () => {
+  registerHandle('notes:read-meta', async () => {
+    try {
+      const meta = await readNotesMeta();
+      return { success: true, meta };
+    } catch (error) {
+      return toErrorResult(error, 'Failed to read notes metadata');
+    }
+  });
+
+  registerHandle('notes:write-meta', async (_event, meta: NotesLibraryMeta) => {
+    try {
+      await writeNotesMeta(meta);
+      return { success: true };
+    } catch (error) {
+      return toErrorResult(error, 'Failed to write notes metadata');
+    }
+  });
+
   registerHandle('notes:read-dir', async () => {
     try {
       const root = await ensureRootExists();
@@ -439,6 +580,7 @@ export const setupNotesHandlers = () => {
       const safeNewPath = resolvePathInRoot(newPath, root);
       await assertValidMoveTarget(safeOldPath, safeNewPath);
       await fs.rename(safeOldPath, safeNewPath);
+      await migrateNotesMetaOnPathChange(root, safeOldPath, safeNewPath);
       return { success: true };
     } catch (error) {
       return toErrorResult(error, 'Failed to rename note');
@@ -450,6 +592,7 @@ export const setupNotesHandlers = () => {
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(filePath, root);
       await shell.trashItem(safePath);
+      await cleanupNotesMetaOnDelete(root, safePath);
       return { success: true };
     } catch {
       try {
@@ -461,6 +604,7 @@ export const setupNotesHandlers = () => {
         } else {
           await fs.unlink(safePath);
         }
+        await cleanupNotesMetaOnDelete(root, safePath);
         return { success: true };
       } catch (error) {
         return toErrorResult(error, 'Failed to delete note');
@@ -475,6 +619,7 @@ export const setupNotesHandlers = () => {
       const safeTargetPath = resolvePathInRoot(targetPath, root);
       await assertValidMoveTarget(safeSourcePath, safeTargetPath);
       await fs.rename(safeSourcePath, safeTargetPath);
+      await migrateNotesMetaOnPathChange(root, safeSourcePath, safeTargetPath);
       return { success: true };
     } catch (error) {
       return toErrorResult(error, 'Failed to move note');

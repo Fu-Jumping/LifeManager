@@ -31,7 +31,14 @@ const shellMock = {
 
 const journalsState = {
   data: {
-    journals: {} as Record<string, { date: string; lifeLog: string; showInLibrary?: boolean }>,
+    journals: {} as Record<string, {
+      date: string;
+      lifeLog: string;
+      showInLibrary?: boolean;
+      mood?: string;
+      starred?: boolean;
+      updatedAt?: string;
+    }>,
   },
   write: vi.fn(async () => {}),
 };
@@ -272,5 +279,36 @@ describe('journal library backend', () => {
       expect.objectContaining({ date: '2026-03-18', lifeLog: 'new body' }),
     );
     expect(journalsState.write).toHaveBeenCalledTimes(1);
+  });
+
+  it('persists journal mood and starred metadata without touching the mirror body', async () => {
+    const mod = await import('./journalLibrary');
+    mod.setupJournalLibraryHandlers();
+    journalsState.data.journals = {
+      '2026-03-18': {
+        date: '2026-03-18',
+        lifeLog: 'today body',
+        showInLibrary: true,
+        mood: '平静',
+      },
+    };
+
+    const handler = handlers.get('journal-library:update-meta');
+    expect(handler).toBeTruthy();
+    const result = await handler!({}, { date: '2026-03-18', mood: '开心', starred: true });
+
+    expect(result.success).toBe(true);
+    expect(journalsState.data.journals['2026-03-18']).toEqual(
+      expect.objectContaining({
+        lifeLog: 'today body',
+        mood: '开心',
+        starred: true,
+      }),
+    );
+    expect(fsMock.writeFile).not.toHaveBeenCalled();
+
+    const getMeta = handlers.get('journal-library:get-meta');
+    const metaResult = await getMeta!();
+    expect(metaResult.meta['2026-03-18']).toMatchObject({ mood: '开心', starred: true });
   });
 });

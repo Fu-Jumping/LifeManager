@@ -133,4 +133,38 @@ describe('expandedSyncNormalization optional field stability', () => {
     expect(normalized.dietRecords[0]).not.toHaveProperty('healthScore');
     expect(normalized.dietFavorites[0]).not.toHaveProperty('feeling');
   });
+
+  it('preserves Course note and linkedTaskIds without adding undefined optional fields when absent', () => {
+    const normalized = normalizeExpandedSyncCollections({
+      courses: [
+        {
+          id: 'course-with-meta',
+          name: '软件工程',
+          color: '#1688be',
+          semesterId: 'sem-1',
+          schedule: [],
+          note: '重点章节第3章',
+          linkedTaskIds: ['task-a', 'task-b'],
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+          deletedAt: null,
+        },
+        {
+          id: 'course-plain',
+          name: '高等数学',
+          color: '#2a8851',
+          semesterId: 'sem-1',
+          schedule: [],
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    } as any);
+
+    expect(normalized.courses[0].note).toBe('重点章节第3章');
+    expect(normalized.courses[0].linkedTaskIds).toEqual(['task-a', 'task-b']);
+    expect(normalized.courses[1]).not.toHaveProperty('note');
+    expect(normalized.courses[1]).not.toHaveProperty('linkedTaskIds');
+  });
 });

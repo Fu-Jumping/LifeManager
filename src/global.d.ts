@@ -82,6 +82,7 @@ export interface FileNode {
   isLeaf: boolean;
   children?: FileNode[];
   type: 'file' | 'directory';
+  mtimeMs?: number;
 }
 
 export interface NoteSearchResult {
@@ -90,6 +91,16 @@ export interface NoteSearchResult {
   relativePath: string;
   matchType: 'title' | 'content';
   excerpt: string;
+}
+
+export interface NoteMetaEntry {
+  tags: string[];
+  starred?: boolean;
+}
+
+export interface NotesLibraryMeta {
+  version: 1;
+  docs: Record<string, NoteMetaEntry>;
 }
 
 export interface NotesAPI {
@@ -107,12 +118,22 @@ export interface NotesAPI {
   setRoot: (path: string) => Promise<{ success: boolean; rootPath?: string; error?: string; code?: string }>;
   exportPDF: (options: { filePath: string }) => Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string; code?: string }>;
   search: (query: string, options?: { limit?: number }) => Promise<{ success: boolean; results?: NoteSearchResult[]; error?: string; code?: string }>;
+  readMeta: () => Promise<{ success: boolean; meta?: NotesLibraryMeta; error?: string; code?: string }>;
+  writeMeta: (meta: NotesLibraryMeta) => Promise<{ success: boolean; error?: string; code?: string }>;
 }
 
 export interface JournalUpsertPayload {
   date: string;
   lifeLog: string;
   showInLibrary?: boolean;
+  mood?: string;
+  starred?: boolean;
+}
+
+export interface JournalMetaEntry {
+  mood?: string;
+  starred?: boolean;
+  updatedAt?: string;
 }
 
 export interface JournalLibraryAPI {
@@ -132,6 +153,8 @@ export interface JournalLibraryAPI {
     error?: string;
     code?: string;
   }>;
+  getMeta: () => Promise<{ success: boolean; meta?: Record<string, JournalMetaEntry>; error?: string; code?: string }>;
+  updateMeta: (payload: { date: string; mood?: string; starred?: boolean }) => Promise<{ success: boolean; journal?: DailyJournal; error?: string; code?: string }>;
 }
 
 declare global {

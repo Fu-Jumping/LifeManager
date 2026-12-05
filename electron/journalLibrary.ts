@@ -340,6 +340,8 @@ export const setupJournalLibraryHandlers = () => {
           date,
           lifeLog: content,
           showInLibrary,
+          mood: previous?.mood,
+          starred: previous?.starred,
           updatedAt: nowIso,
         },
       };
@@ -362,7 +364,7 @@ export const setupJournalLibraryHandlers = () => {
     'journal-library:upsert-entry',
     async (
       _event,
-      payload: { date: string; lifeLog: string; showInLibrary?: boolean },
+      payload: { date: string; lifeLog: string; showInLibrary?: boolean; mood?: string; starred?: boolean },
     ) => {
     try {
       const root = await ensureJournalRootExists();
@@ -377,6 +379,8 @@ export const setupJournalLibraryHandlers = () => {
           date,
           lifeLog: payload.lifeLog,
           showInLibrary,
+          mood: payload.mood ?? previous?.mood,
+          starred: payload.starred ?? previous?.starred,
           updatedAt: nowIso,
         },
       };
@@ -398,6 +402,50 @@ export const setupJournalLibraryHandlers = () => {
     } catch (error) {
       return toErrorResult(error, 'Failed to save journal entry');
     }
+    },
+  );
+
+  registerHandle('journal-library:get-meta', async () => {
+    try {
+      const journals = getMainDB().data.journals || {};
+      const meta = Object.fromEntries(
+        Object.entries(journals).map(([date, entry]) => [
+          date,
+          { mood: entry.mood, starred: entry.starred, updatedAt: entry.updatedAt },
+        ]),
+      );
+      return { success: true, meta };
+    } catch (error) {
+      return toErrorResult(error, 'Failed to read journal metadata');
+    }
+  });
+
+  registerHandle(
+    'journal-library:update-meta',
+    async (_event, payload: { date: string; mood?: string; starred?: boolean }) => {
+      try {
+        const date = normalizeDate(payload.date);
+        const db = getMainDB();
+        const previous = db.data.journals?.[date];
+        if (!previous) {
+          return { success: false, error: '日记不存在' };
+        }
+        const nowIso = new Date().toISOString();
+        const next = {
+          ...previous,
+          mood: payload.mood !== undefined ? payload.mood : previous.mood,
+          starred: payload.starred !== undefined ? payload.starred : previous.starred,
+          updatedAt: nowIso,
+        };
+        db.data.journals = {
+          ...db.data.journals,
+          [date]: next,
+        };
+        await db.write();
+        return { success: true, journal: next };
+      } catch (error) {
+        return toErrorResult(error, 'Failed to update journal metadata');
+      }
     },
   );
 

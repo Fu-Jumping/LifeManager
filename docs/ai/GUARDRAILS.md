@@ -2218,3 +2218,15 @@
   4. **本机外观与云同步隔离**：4 档外观模式（`light` / `dark` / `schedule` / `system`）× 6 套节律主题色（含 `soil` 沃土）及随时间自动切换（`colorModePref`、`themeAccent`、`themeTimeAuto`）统一归入 `AppSettings['interface']`（`DeviceSettings`），严禁写入 `USER_SETTINGS_PATHS` 或改动 `apps/server/*`；主进程 `BrowserWindow`、`index.html` `#lm-boot-splash`（深色暖炭 `#161513` / `#ECEAE6`）、`ThemeProvider` 与 `antdTheme` 算法同源联动，旧 `general.theme` 仅作首次兼容迁移读取。
   5. **未改造页面与历史兼容策略**：尚未进入试点重构的 7 个页面通过 `src/styles/home-v1-frame.css` 中的 `--lm-frame-*` 别名（映射到 `--lm-paper-*` 与 `--lm-sidebar-bg`）及 `.lm-window-drag-band--slim`（顶部 `10px` 拖动带，避免遮挡页内 52px 顶栏中心按钮）平滑过渡；`StartupThemeSnapshot` 保留既有字段确保 `buildStartupThemeSnapshot` 与既有启动快照契约向后兼容。
 - 关联模块：App Shell / ThemeProvider / startupTheme / settings / paper-overlays / DailySummary / AIAssistant / 全站设计系统
+
+- 日期：2026-12-05
+- 对话类型：关键约束 / Batch B 周历与笔记日记 1:1 原型复刻
+- 对话摘要：用户明确否决“参考原型调整现有界面”的做法，要求周历面板（`Calendar`）与笔记 / 日记库（`Notes` / `JournalLibrary`）按 `docs/design/2026-11-29-decarding-prototype.html` 的 `#page-calendar` 与 `#page-notes` 1:1 重建，同时保留全部真实功能：课程 / 学期 / 拖拽排期、MDXEditor、文件树拖拽与右键、PDF 导出、搜索、标题大纲、日记库镜像边界；顶栏右侧必须用 `--lm-win-controls-inset` 避让窗口按钮且空白区可拖动 / 双击最大化；大纲顶部至少 `52px` 安全带；浅色、深色暖炭与 6 套主题都要可读。
+- 落地动作：原型 CSS 原样抽取为 `calendar-prototype.css` / `notes-prototype.css`，DOM 按原型类名重建；Calendar 使用原生 HTML5 拖拽与 15 分钟吸附，左栏 / 右栏拆为纯展示组件；Notes 新增 `PrototypeFileTree`，隐藏 MDXEditor 旧标题栏并把标题编辑移入 `notes-stage-head`；JournalLibrary 复用同一原型工作台。
+- 后续约束：
+  1. 已确认为 1:1 复刻的页面，不得再以“参考原型微调”为由保留旧卡片外壳；类名与层级直接对齐原型，样式差异必须能定位到原型来源。
+  2. Notes 仍以 `window.notesAPI` 文件工作区为唯一数据源；JournalLibrary 仍以 `window.journalLibraryAPI` 镜像 `DBData.journals`，不得新增独立存储。
+  3. Notes 编辑器不得降级为普通文本框；MDXEditor、文件树拖拽 / 右键、PDF 导出、搜索、标题大纲必须同时存在。
+  4. 大纲顶部安全带最小 `52px`；顶栏右侧必须保留窗口按钮安全区。
+  5. 每次改动必须同时验证浅色与深色暖炭，并覆盖 `soil` 沃土等 6 套主题的 token 路径。
+- 关联模块：Calendar / WeekView / Notes / JournalLibrary / PrototypeFileTree / NotesOutlineRail / calendar-prototype.css / notes-prototype.css / decarding-batch-b-electron-check

@@ -114,6 +114,9 @@ const toDateTimeIso = (
 
 const normalizeCourse = (course: Partial<Course>): Course => {
   const createdAt = course.createdAt ?? EPOCH_ISO;
+  const linkedTaskIds = Array.isArray(course.linkedTaskIds)
+    ? course.linkedTaskIds.filter(isNonEmptyString)
+    : undefined;
   return omitUndefinedFields({
     id: course.id ?? '',
     name: course.name ?? '',
@@ -122,6 +125,8 @@ const normalizeCourse = (course: Partial<Course>): Course => {
     defaultLocation: course.defaultLocation,
     schedule: Array.isArray(course.schedule) ? course.schedule : [],
     semesterId: course.semesterId ?? '',
+    note: typeof course.note === 'string' ? course.note : undefined,
+    linkedTaskIds,
     createdAt,
     updatedAt: course.updatedAt ?? createdAt,
     deletedAt: course.deletedAt ?? null,

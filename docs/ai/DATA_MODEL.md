@@ -102,8 +102,10 @@ export interface DBData {
 export interface DailyJournal {
   date: string;
   lifeLog: string;
-  tomorrowPlan: string;
   showInLibrary?: boolean;
+  mood?: string;
+  starred?: boolean;
+  updatedAt?: string;
 }
 ```
 
@@ -111,8 +113,38 @@ export interface DailyJournal {
 
 - `journals[date]` 是主数据
 - `lifeLog` 是日记正文
-- `tomorrowPlan` 是明日计划
 - `showInLibrary` 用于控制空日记是否仍显示在日记库中
+- `mood` 是日记心情（平静 / 充实 / 开心 / 思考 / 疲惫），只存主数据，不写入 Markdown 正文
+- `starred` 是日记库收藏标记
+- `updatedAt` 是主数据最后更新时间，日记库右侧统计优先显示该时间
+
+### 2.2.1 Notes 标签侧车
+
+Notes 仍然是纯文件工作区。标签保存在笔记根目录：
+
+`<notes-root>/.lifemanager/note-meta.json`
+
+```json
+{
+  "version": 1,
+  "docs": {
+    "相对路径/笔记.md": { "tags": ["学习", "复盘"] }
+  }
+}
+```
+
+- `.lifemanager` 目录不进入文件树
+- 重命名、移动、删除笔记时同步迁移或清理标签
+- 标签不得写入 Markdown 正文，也不得以 localStorage 作为唯一存储
+
+### 2.2.2 Course 扩展字段
+
+`Course` 新增可选字段：
+
+- `note?: string`：课程备注
+- `linkedTaskIds?: string[]`：关联任务 id，最多 3 个
+
+课程调休仍使用既有的 `CourseException`（`type: 'cancel'`），不新增 `skippedWeeks` 字段。
 
 ### 2.3 Settings
 

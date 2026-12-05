@@ -258,6 +258,8 @@ contextBridge.exposeInMainWorld('notesAPI', {
   setRoot: (path: string) => ipcRenderer.invoke('notes:set-root', path),
   exportPDF: (options: { filePath: string }) => ipcRenderer.invoke('notes:export-pdf', options),
   search: (query: string, options?: { limit?: number }) => ipcRenderer.invoke('notes:search', query, options),
+  readMeta: () => ipcRenderer.invoke('notes:read-meta'),
+  writeMeta: (meta: unknown) => ipcRenderer.invoke('notes:write-meta', meta),
 });
 
 // JournalLibrary is a local mirror bridge around lowdb journals, not a separate sync source.
@@ -270,8 +272,11 @@ contextBridge.exposeInMainWorld('journalLibraryAPI', {
   openRoot: () => ipcRenderer.invoke('journal-library:open-root'),
   openPath: (path: string) => ipcRenderer.invoke('journal-library:open-path', path),
   reveal: (path: string) => ipcRenderer.invoke('journal-library:reveal', path),
-  upsertEntry: (payload: { date: string; lifeLog: string; showInLibrary?: boolean }) =>
+  upsertEntry: (payload: { date: string; lifeLog: string; showInLibrary?: boolean; mood?: string; starred?: boolean }) =>
     ipcRenderer.invoke('journal-library:upsert-entry', payload),
+  getMeta: () => ipcRenderer.invoke('journal-library:get-meta'),
+  updateMeta: (payload: { date: string; mood?: string; starred?: boolean }) =>
+    ipcRenderer.invoke('journal-library:update-meta', payload),
 });
 
 if (new URLSearchParams(window.location.search).get('notes-export') === '1') {

@@ -186,6 +186,8 @@ export interface DailyJournal {
   date: string;
   lifeLog: string;
   showInLibrary?: boolean;
+  mood?: string;
+  starred?: boolean;
   updatedAt?: string;
 }
 
@@ -213,6 +215,8 @@ export interface Course {
   defaultLocation?: string;
   schedule: CourseSchedule[];
   semesterId: string;
+  note?: string;
+  linkedTaskIds?: string[];
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;

@@ -105,7 +105,15 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
 - Notes 工作区侧栏三点菜单改为不受侧栏 `overflow` 裁切的弹层实现（优先 portal 容器）
 - JournalLibrary “清空正文但保留入口”提示卡在浅色主题下使用主题 token，避免白字不可见
 - 2026-05-24 后 Notes / JournalLibrary 共享 `.figma/35_183` 工作台视觉（历史为温室稿：浅色双边框与共享 greenhouse 背景；2026-11-27 温室拆除后为纸面工作台）：顶部搜索/动作横条、左侧文件树卡、右侧编辑器卡保持既有布局
-- Notes 侧栏保留折叠和拖拽宽度，默认宽度范围调整为 `320-420px`；JournalLibrary 复用视觉壳层但仍然保持主进程存储层 journals（SQLite）镜像边界，不与 Notes 文件系统主数据合并
+- Notes 侧栏保留折叠和拖拽宽度，默认宽度范围调整为 `248-420px`；JournalLibrary 复用视觉壳层但仍然保持主进程存储层 journals（SQLite）镜像边界，不与 Notes 文件系统主数据合并
+- 2026-12-05 Batch B：Notes / JournalLibrary 按原型 `#page-notes` 1:1 重建：
+  - 使用 `notes-shell` / `wb-workbench` / `notes-left-rail` / `notes-center-stage` / `notes-right-rail`，样式由 `src/pages/Notes/notes-prototype.css` 从原型抽取；
+  - 中栏 `notes-stage-head` 承担标题编辑、收藏与更多菜单，高度 `52px`，右侧按 `--lm-win-controls-inset` 预留窗口按钮安全区；
+  - 左栏默认 `248px`，可收起，可在 `248-420px` 拖拽 / 键盘调宽；主文件树为 `PrototypeFileTree`，保留右键菜单、拖拽移动与只读模式；
+  - 右栏按需大纲解析当前 Markdown 的 1–4 级标题，点击滚动当前编辑器；大纲顶部固定 `52px` 安全带；
+  - MDXEditor 继续承载真实编辑 / 阅读，通过 `showTitlebar={false}` 隐藏旧标题栏，避免与 `notes-stage-head` 重复；
+  - 深色暖炭下补齐顶栏、文件树、正文、代码块、引用块、行内工具栏、滚动条与大纲对比度。
+
 
 ## 4. 高频修改场景
 
@@ -121,7 +129,7 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
 - `src/pages/Notes/components/Editor/notesEditorDisplayMode.ts`
 - `src/components/markdown/markdownPastePolicy.ts`
 - `src/components/markdown/markdownPasteFixtures.ts`
-- `src/pages/Notes/components/TopBar/NotesTopBar.tsx`
+- `src/pages/Notes/notes-prototype.css`
 - `src/pages/Notes/notes.css`
 
 注意：
@@ -185,3 +193,13 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
 - `notesLibraryMode`
 - `journal-library:`
 - `showInLibrary`
+
+### 3.5 2026-12-05 第二轮 1:1 补齐
+
+- 搜索改为过滤左侧文件树：搜索结果路径命中树节点时保留文件夹层级，不再整块替换成独立结果列表。
+- 文件树支持内联重命名、空白区域右键新建、右键“移动到”子菜单，并保留拖拽移动与只读日记库模式。
+- 状态栏固定显示“字符 / 阅读分钟 / 保存状态”，右侧菜单提供实时排版、Markdown 源码、实时预览与栏宽切换。
+- Notes 标签写入根目录 `.lifemanager/note-meta.json` 侧车；标签栏可增删，重命名 / 移动 / 删除时同步迁移或清理。
+- JournalLibrary 使用 `DailyJournal.mood` 与 `DailyJournal.starred`：头部心情菜单、树内心情圆点、心情筛选条、收藏星标；模板菜单读写 `dailyJournalTemplate`。
+- 新建今日日记改为直接创建，创建失败时才回退到缺失提示弹窗。
+- 大纲支持 5–6 级标题收口到 4 级；点击标题通过 `scrollToOutlineHeading` 滚动真实 `.notes-editor-pane`。

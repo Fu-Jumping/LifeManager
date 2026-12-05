@@ -45,6 +45,11 @@
   --lm-paper-line-height: 1.5;
   --lm-paper-shadow-card: 0 1px 2px rgba(43, 37, 30, 0.04);
   --lm-paper-shadow-float: 0 18px 48px rgba(43, 37, 30, 0.14);
+  --lm-paper-ink-soft: rgba(27, 28, 26, 0.07);
+  --lm-shadow-md: 0 8px 24px rgba(34, 30, 24, 0.12);
+  --lm-cal-grid-hour: rgba(27, 28, 26, 0.068);
+  --lm-cal-grid-half: rgba(27, 28, 26, 0.026);
+  --lm-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --lm-paper-motion-fast: 120ms;
   --lm-paper-motion-base: 180ms;
   --lm-paper-ease: cubic-bezier(0.2, 0, 0, 1);
@@ -161,6 +166,10 @@ html[data-color-mode='dark'] {
   --lm-paper-warn-soft: var(--lm-paper-danger-soft);
   --lm-paper-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.36);
   --lm-paper-shadow-float: 0 18px 42px rgba(0, 0, 0, 0.58), 0 2px 8px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 250, 242, 0.05);
+  --lm-paper-ink-soft: rgba(244, 240, 234, 0.08);
+  --lm-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.48);
+  --lm-cal-grid-hour: rgba(244, 240, 234, 0.075);
+  --lm-cal-grid-half: rgba(244, 240, 234, 0.03);
 }
 
 html[data-color-mode='dark'][data-theme='sunrise'] {
@@ -266,4 +275,65 @@ html.is-theme-transitioning .paper-rail-item {
   html.is-theme-transitioning .paper-rail-item {
     transition: none !important;
   }
+}
+
+/* Prototype-compatible paper buttons used by decarded Calendar/Notes pages. */
+.paper-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-block-size: 34px;
+  padding: 6px 14px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 8px;
+  background: var(--lm-paper-surface);
+  color: var(--lm-paper-text);
+  font-family: var(--lm-paper-font);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.paper-btn:hover,
+.paper-btn:focus-visible {
+  border-color: var(--lm-paper-line-strong);
+  background: var(--lm-paper-surface-subtle);
+  color: var(--lm-paper-text);
+  outline: none;
+}
+
+.paper-btn--sm {
+  min-block-size: 28px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.paper-btn--icon {
+  inline-size: 30px;
+  min-inline-size: 30px;
+  padding: 0;
+}
+
+.paper-btn--primary {
+  border-color: var(--lm-paper-accent);
+  background: var(--lm-paper-accent);
+  color: var(--lm-paper-text-inverse);
+}
+
+.paper-btn--primary:hover,
+.paper-btn--primary:focus-visible {
+  border-color: var(--lm-paper-accent-hover);
+  background: var(--lm-paper-accent-hover);
+  color: var(--lm-paper-text-inverse);
+}
+
+.paper-btn .i {
+  inline-size: 16px;
+  block-size: 16px;
+  flex: none;
 }

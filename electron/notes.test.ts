@@ -324,4 +324,85 @@ describe('electron notes handlers', () => {
     expect(exportWindow.webContents.printToPDF).toHaveBeenCalledTimes(1);
     expect(fsMock.writeFile).toHaveBeenCalledWith('C:\\exports\\active.pdf', Buffer.from('pdf-bytes'));
   });
+
+  it('persists note tags in the .lifemanager sidecar and reads them back', async () => {
+    const mod = await import('./notes');
+    mod.setupNotesHandlers();
+
+    const writeMeta = handlers.get('notes:write-meta');
+    expect(writeMeta).toBeTruthy();
+    const meta = { version: 1 as const, docs: { 'active.md': { tags: ['学习', '复盘'] } } };
+    const writeResult = await writeMeta!({}, meta);
+
+    expect(writeResult.success).toBe(true);
+    expect(fsMock.writeFile).toHaveBeenCalledWith(
+      expect.stringContaining('.lifemanager'),
+      expect.stringContaining('"学习"'),
+      'utf-8',
+    );
+
+    fsMock.readFile.mockResolvedValueOnce(JSON.stringify(meta));
+    const readMeta = handlers.get('notes:read-meta');
+    const readResult = await readMeta!();
+    expect(readResult.success).toBe(true);
+    expect(readResult.meta.docs['active.md'].tags).toEqual(['学习', '复盘']);
+  });
+
+  it('migrates and cleans up .lifemanager/note-meta.json tags and starred on rename, move and delete', async () => {
+    const mod = await import('./notes');
+    mod.setupNotesHandlers();
+
+    let currentMeta = {
+      version: 1,
+      docs: {
+        'draft.md': { tags: ['重点'], starred: true },
+        'folder\\nested.md': { tags: ['周报'], starred: true },
+      },
+    };
+
+    fsMock.access.mockImplementation(async (targetPath: string) => {
+      if (targetPath.endsWith('renamed.md')) {
+        throw new Error('ENOENT');
+      }
+      return undefined;
+    });
+    fsMock.stat.mockImplementation(async (targetPath: string) => {
+      if (targetPath.endsWith('\\Notes') || targetPath.endsWith('\\Notes\\archive')) {
+        return { isDirectory: () => true, isFile: () => false };
+      }
+      return { isDirectory: () => false, isFile: () => true };
+    });
+    fsMock.readFile.mockImplementation(async () => JSON.stringify(currentMeta));
+    fsMock.writeFile.mockImplementation(async (_target: string, content: string) => {
+      currentMeta = JSON.parse(content);
+    });
+    fsMock.rename.mockResolvedValue(undefined);
+    shellMock.trashItem.mockResolvedValue(undefined);
+
+    const renameHandler = handlers.get('notes:rename')!;
+    const renameRes = await renameHandler(
+      {},
+      'C:\\Documents\\LifeManager\\Notes\\draft.md',
+      'C:\\Documents\\LifeManager\\Notes\\renamed.md',
+    );
+    expect(renameRes.success).toBe(true);
+    expect(currentMeta.docs['draft.md']).toBeUndefined();
+    expect(currentMeta.docs['renamed.md']).toEqual({ tags: ['重点'], starred: true });
+
+    const moveHandler = handlers.get('notes:move')!;
+    const moveRes = await moveHandler(
+      {},
+      'C:\\Documents\\LifeManager\\Notes\\renamed.md',
+      'C:\\Documents\\LifeManager\\Notes\\archive\\renamed.md',
+    );
+    expect(moveRes.success).toBe(true);
+    expect(currentMeta.docs['renamed.md']).toBeUndefined();
+    expect(currentMeta.docs['archive\\renamed.md']).toEqual({ tags: ['重点'], starred: true });
+
+    const deleteHandler = handlers.get('notes:delete')!;
+    const deleteRes = await deleteHandler({}, 'C:\\Documents\\LifeManager\\Notes\\folder');
+    expect(deleteRes.success).toBe(true);
+    expect(currentMeta.docs['folder\\nested.md']).toBeUndefined();
+    expect(currentMeta.docs['archive\\renamed.md']).toEqual({ tags: ['重点'], starred: true });
+  });
 });
