@@ -30,8 +30,15 @@ const isWithinPrefix = (pathValue: string, pathPrefix: string): boolean => {
   return isSamePath(pathValue, pathPrefix) || isDescendantPath(pathValue, pathPrefix);
 };
 
+const flattenLeafPaths = (nodes: FileNode[]): string[] => {
+  return nodes.flatMap((node) => {
+    if (node.isLeaf) return [node.key];
+    return node.children ? flattenLeafPaths(node.children) : [];
+  });
+};
+
 export const useFileSystem = () => {
-  const api = getNotesAPI();
+  const api = useMemo(() => getNotesAPI(), []);
 
   const [rootPath, setRootPath] = useState('');
   const [fileTree, setFileTree] = useState<FileNode[]>([]);
@@ -43,6 +50,7 @@ export const useFileSystem = () => {
   const [nav, setNav] = useState<NotesNavigationState>(EMPTY_NAVIGATION);
 
   const activeFileRef = useRef<string | null>(null);
+  const fileTreeRef = useRef<FileNode[]>([]);
   const draftContentRef = useRef('');
   const persistedContentRef = useRef('');
   const navRef = useRef<NotesNavigationState>(EMPTY_NAVIGATION);
@@ -85,11 +93,12 @@ export const useFileSystem = () => {
     }
   }, []);
 
-  const loadTree = useCallback(async () => {
+  const loadTreeNodes = useCallback(async (): Promise<FileNode[] | null> => {
     setIsLoading(true);
     try {
       const res = await api.readDir();
       if (res.success && res.data) {
+        fileTreeRef.current = res.data;
         setFileTree(res.data);
         if (res.rootPath) {
           setRootPath(res.rootPath);
@@ -107,15 +116,20 @@ export const useFileSystem = () => {
             }
           }
         }
-        return true;
+        return res.data;
       }
 
       message.error(res.error || '加载笔记失败');
-      return false;
+      return null;
     } finally {
       setIsLoading(false);
     }
   }, [api, syncActiveFile, syncDraftContent, syncPersistedContent, updateNavigation]);
+
+  const loadTree = useCallback(async () => {
+    const nodes = await loadTreeNodes();
+    return Boolean(nodes);
+  }, [loadTreeNodes]);
 
   const scheduleSave = useCallback(
     (path: string, content: string) => {
@@ -384,6 +398,12 @@ export const useFileSystem = () => {
       const flushed = await flushPendingSave('delete');
       if (!flushed) return false;
 
+      const wasActiveAffected = Boolean(activeFileRef.current && isWithinPrefix(activeFileRef.current, path));
+      const prevLeaves = flattenLeafPaths(fileTreeRef.current);
+      const deletedIndex = activeFileRef.current
+        ? prevLeaves.findIndex((item) => isSamePath(item, activeFileRef.current!))
+        : -1;
+
       const res = await api.delete(path);
       if (!res.success) {
         message.error(res.error || 'Failed to delete');
@@ -392,10 +412,17 @@ export const useFileSystem = () => {
 
       cancelPendingSaveForPrefix(path);
       clearSelectionForPrefix(path);
-      await loadTree();
+      const nextTree = await loadTreeNodes();
+      if (wasActiveAffected && nextTree) {
+        const nextLeaves = flattenLeafPaths(nextTree);
+        if (nextLeaves.length > 0) {
+          const targetIdx = deletedIndex >= 0 ? Math.min(deletedIndex, nextLeaves.length - 1) : 0;
+          await openFile(nextLeaves[targetIdx], false);
+        }
+      }
       return true;
     },
-    [api, cancelPendingSaveForPrefix, clearSelectionForPrefix, flushPendingSave, loadTree],
+    [api, cancelPendingSaveForPrefix, clearSelectionForPrefix, flushPendingSave, loadTreeNodes, openFile],
   );
 
   const moveNode = useCallback(

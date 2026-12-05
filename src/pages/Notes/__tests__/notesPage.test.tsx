@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom';
 import { message } from 'antd';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import NotesPage from '../index';
 
@@ -9,6 +9,8 @@ const revealMock = vi.fn(async () => ({ success: true }));
 const openPathMock = vi.fn(async () => ({ success: true }));
 const importMarkdownMock = vi.fn(async () => ({ success: true }));
 const exportPDFMock = vi.fn(async () => ({ success: true }));
+const readMetaMock = vi.fn(async () => ({ success: true, meta: { version: 1 as const, docs: {} } }));
+const writeMetaMock = vi.fn(async () => ({ success: true }));
 
 const hookState = {
   rootPath: 'C:\\notes',
@@ -38,7 +40,9 @@ const hookState = {
 };
 
 vi.mock('../components/Editor/MdxEditorWrapper', () => ({
-  default: () => <div data-testid="mdx-editor" />,
+  default: ({ metaBar }: { metaBar?: React.ReactNode }) => (
+    <div data-testid="mdx-editor">{metaBar}</div>
+  ),
 }));
 
 vi.mock('../../JournalLibrary/JournalLibraryWorkspace', () => ({
@@ -63,8 +67,15 @@ vi.mock('../../../services/notes', () => ({
     openPath: openPathMock,
     importMarkdown: importMarkdownMock,
     exportPDF: exportPDFMock,
+    readMeta: readMetaMock,
+    writeMeta: writeMetaMock,
   }),
 }));
+
+const openSearchBox = () => {
+  fireEvent.click(screen.getByRole('button', { name: '展开或收起搜索框' }));
+  return screen.getByRole('textbox', { name: '搜索标题或正文' });
+};
 
 describe('NotesPage UI', () => {
   beforeEach(() => {
@@ -79,6 +90,8 @@ describe('NotesPage UI', () => {
     openPathMock.mockClear();
     importMarkdownMock.mockClear();
     exportPDFMock.mockClear();
+    readMetaMock.mockClear();
+    writeMetaMock.mockClear();
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
       value: {
@@ -94,33 +107,35 @@ describe('NotesPage UI', () => {
     localStorage.clear();
   });
 
-  it('renders the top controls, centers search in the topbar, and disables share when no note is active', () => {
+  it('renders the library tabs, compact action bar and desktop import affordance', () => {
     const { container } = render(<NotesPage />);
 
-    expect(screen.getByRole('button', { name: '后退' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '前进' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '分享' })).toBeDisabled();
+    const tabs = container.querySelector('.notes-lib-tabs');
+    expect(tabs).toBeTruthy();
+    expect(within(tabs as HTMLElement).getByRole('button', { name: '笔记文档' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(tabs as HTMLElement).getByRole('button', { name: '日记库' })).toHaveAttribute('aria-pressed', 'false');
 
-    const topbarCenter = container.querySelector('.notes-topbar-center');
-    const topbarRight = container.querySelector('.notes-topbar-right');
-    const sidebarHeader = container.querySelector('.notes-sidebar-header');
+    const iconBar = container.querySelector('.notes-icon-bar');
+    expect(iconBar).toBeTruthy();
+    expect(within(iconBar as HTMLElement).getByRole('button', { name: '新建笔记' })).toBeInTheDocument();
+    expect(within(iconBar as HTMLElement).getByRole('button', { name: '新建文件夹' })).toBeInTheDocument();
+    expect(within(iconBar as HTMLElement).getByRole('button', { name: '仅看收藏星标' })).toBeInTheDocument();
+    expect(within(iconBar as HTMLElement).getByRole('button', { name: '展开或收起搜索框' })).toBeInTheDocument();
 
-    expect(topbarCenter).toBeTruthy();
-    expect(within(topbarCenter as HTMLElement).getByRole('textbox', { name: '搜索笔记' })).toBeInTheDocument();
-    expect(topbarRight).toBeTruthy();
-    expect(within(topbarRight as HTMLElement).getByRole('button', { name: '新建笔记' })).toBeInTheDocument();
-    expect(within(topbarRight as HTMLElement).getByRole('button', { name: '导入 Markdown' })).toBeInTheDocument();
-
-    expect(sidebarHeader).toBeTruthy();
-    expect(within(sidebarHeader as HTMLElement).queryByRole('textbox', { name: '搜索笔记' })).not.toBeInTheDocument();
-    expect(within(sidebarHeader as HTMLElement).queryByRole('button', { name: '新建笔记' })).not.toBeInTheDocument();
-    expect(within(sidebarHeader as HTMLElement).queryByRole('button', { name: '导入 Markdown' })).not.toBeInTheDocument();
+    const importZone = screen.getByRole('button', { name: '拖拽 .md 文件或目录到此处导入' });
+    expect(importZone.closest('.notes-import-bar')).toBeTruthy();
     expect(screen.queryByText('未选择笔记')).not.toBeInTheDocument();
   });
 
   it('switches from the file tree to dedicated search results and opens the selected result', async () => {
     vi.useFakeTimers();
     hookState.fileTree = [
+      {
+        key: 'C:\\notes\\query-match.md',
+        title: 'query-match.md',
+        isLeaf: true,
+        type: 'file',
+      },
       {
         key: 'C:\\notes\\folder',
         title: 'folder',
@@ -153,9 +168,8 @@ describe('NotesPage UI', () => {
 
     expect(screen.getByText('folder')).toBeInTheDocument();
 
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索笔记' }), {
-      target: { value: 'query' },
-    });
+    const searchInput = openSearchBox();
+    fireEvent.change(searchInput, { target: { value: 'query' } });
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(220);
@@ -165,16 +179,13 @@ describe('NotesPage UI', () => {
     });
 
     expect(searchMock).toHaveBeenCalledWith('query', { limit: 50 });
-    expect(screen.getByRole('button', { name: /query-match\.md/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /query-match/i })).toBeInTheDocument();
     expect(screen.queryByText('folder')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /query-match\.md/i }));
+    fireEvent.click(screen.getByRole('button', { name: /query-match/i }));
     expect(hookState.openFile).toHaveBeenCalledWith('C:\\notes\\query-match.md');
 
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索笔记' }), {
-      target: { value: '' },
-    });
-
+    fireEvent.change(searchInput, { target: { value: '' } });
     expect(screen.getByText('folder')).toBeInTheDocument();
   });
 
@@ -183,10 +194,9 @@ describe('NotesPage UI', () => {
     searchMock.mockResolvedValue({ success: true, results: [] });
 
     render(<NotesPage />);
+    const searchInput = openSearchBox();
 
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索笔记' }), {
-      target: { value: 'zz' },
-    });
+    fireEvent.change(searchInput, { target: { value: 'zz' } });
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(220);
@@ -199,20 +209,33 @@ describe('NotesPage UI', () => {
     expect(screen.getByText('试试搜索标题、路径或正文内容')).toBeInTheDocument();
   });
 
-  it('renders empty-state actions for creating and importing notes', () => {
+  it('renders empty-stage actions for creating and importing notes', () => {
     render(<NotesPage />);
 
-    const emptyStateCopy = screen.getAllByText(/当前根目录/i).find((node) =>
-      node.closest('.notes-empty-card'),
-    );
-    expect(emptyStateCopy).toBeTruthy();
+    const emptyStage = document.querySelector('.notes-empty-stage');
+    expect(emptyStage).toBeTruthy();
+    expect(screen.getByText('还没有笔记文档')).toBeInTheDocument();
 
-    const emptyState = emptyStateCopy?.closest('.notes-empty-card');
-    expect(emptyState).toBeTruthy();
+    const emptyQueries = within(emptyStage as HTMLElement);
+    expect(emptyQueries.getByRole('button', { name: '新建一篇笔记' })).toBeInTheDocument();
+    expect(emptyQueries.getByRole('button', { name: '导入 Markdown' })).toBeInTheDocument();
+  });
 
-    const emptyStateQueries = within(emptyState as HTMLElement);
-    expect(emptyStateQueries.getByRole('button', { name: '新建笔记' })).toBeInTheDocument();
-    expect(emptyStateQueries.getByRole('button', { name: '导入 Markdown' })).toBeInTheDocument();
+  it('prompts to select an existing note when workspace has files but none is active', () => {
+    hookState.fileTree = [
+      {
+        key: 'C:\\notes\\existing.md',
+        title: 'existing.md',
+        isLeaf: true,
+        type: 'file',
+      },
+    ];
+    hookState.activeFile = null;
+
+    render(<NotesPage />);
+
+    expect(screen.getByText('选择一篇笔记开始写作')).toBeInTheDocument();
+    expect(screen.queryByText('还没有笔记文档')).not.toBeInTheDocument();
   });
 
   it('shows a readable workspace placeholder when no root directory is configured', () => {
@@ -220,7 +243,7 @@ describe('NotesPage UI', () => {
 
     render(<NotesPage />);
 
-    expect(screen.getByText('未设置工作区')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '未设置工作区' })).toBeInTheDocument();
     expect(screen.queryByText('鏈缃伐浣滃尯')).not.toBeInTheDocument();
   });
 
@@ -229,44 +252,37 @@ describe('NotesPage UI', () => {
 
     const separator = screen.getByRole('separator', { name: '调整侧栏宽度' });
     expect(separator).toHaveAttribute('tabindex', '0');
-    expect(separator).toHaveAttribute('aria-valuenow', '360');
+    expect(separator).toHaveAttribute('aria-valuenow', '248');
 
     fireEvent.keyDown(separator, { key: 'ArrowRight' });
-    expect(separator).toHaveAttribute('aria-valuenow', '380');
-    expect(localStorage.getItem('notesSidebarWidth')).toBe('380');
+    expect(separator).toHaveAttribute('aria-valuenow', '268');
+    expect(localStorage.getItem('notesSidebarWidth')).toBe('268');
 
     fireEvent.keyDown(separator, { key: 'End' });
     expect(separator).toHaveAttribute('aria-valuenow', '420');
     expect(localStorage.getItem('notesSidebarWidth')).toBe('420');
   });
 
-  it('shows the workspace basename in the sidebar and exposes full-path actions in the details panel', async () => {
+  it('opens workspace details from the stage breadcrumb and exposes full-path actions', async () => {
     hookState.rootPath = 'C:\\Users\\sky\\Documents\\very-long-notes-workspace';
     hookState.activeFile = 'C:\\Users\\sky\\Documents\\very-long-notes-workspace\\active.md';
 
-    const { container } = render(<NotesPage />);
+    render(<NotesPage />);
 
-    const sidebarHeader = container.querySelector('.notes-sidebar-header');
-    expect(sidebarHeader).toBeTruthy();
-    expect(within(sidebarHeader as HTMLElement).getByText('very-long-notes-workspace')).toBeInTheDocument();
-    expect(
-      within(sidebarHeader as HTMLElement).queryByText('C:\\Users\\sky\\Documents\\very-long-notes-workspace'),
-    ).not.toBeInTheDocument();
-    expect(within(sidebarHeader as HTMLElement).getByRole('button', { name: '工作区详情' })).toBeInTheDocument();
-    expect(within(sidebarHeader as HTMLElement).getByRole('button', { name: '收起侧栏' })).toBeInTheDocument();
+    const workspaceTrigger = screen.getByRole('button', { name: '根目录' });
+    expect(workspaceTrigger).toHaveAttribute('title', 'C:\\Users\\sky\\Documents\\very-long-notes-workspace');
 
-    fireEvent.click(within(sidebarHeader as HTMLElement).getByRole('button', { name: '工作区详情' }));
+    fireEvent.click(workspaceTrigger);
 
     const workspaceDialog = screen.getByRole('dialog', { name: '工作区详情' });
-    expect(sidebarHeader?.contains(workspaceDialog)).toBe(false);
     expect(screen.getByDisplayValue('C:\\Users\\sky\\Documents\\very-long-notes-workspace')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '复制路径' }));
+    fireEvent.click(within(workspaceDialog).getByRole('button', { name: '复制路径' }));
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith('C:\\Users\\sky\\Documents\\very-long-notes-workspace');
 
-    fireEvent.click(screen.getByRole('button', { name: '在资源管理器中打开' }));
+    fireEvent.click(within(workspaceDialog).getByRole('button', { name: '在资源管理器中打开' }));
     expect(openPathMock).toHaveBeenCalledWith('C:\\Users\\sky\\Documents\\very-long-notes-workspace');
 
-    fireEvent.click(screen.getByRole('button', { name: '切换工作区' }));
+    fireEvent.click(within(workspaceDialog).getByRole('button', { name: '切换工作区' }));
     await act(async () => {
       await Promise.resolve();
     });
@@ -281,10 +297,9 @@ describe('NotesPage UI', () => {
     const messageErrorSpy = vi.spyOn(message, 'error').mockImplementation(() => undefined as any);
 
     render(<NotesPage />);
+    const searchInput = openSearchBox();
 
-    fireEvent.change(screen.getByRole('textbox', { name: '搜索笔记' }), {
-      target: { value: 'query' },
-    });
+    fireEvent.change(searchInput, { target: { value: 'query' } });
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(220);
@@ -293,46 +308,64 @@ describe('NotesPage UI', () => {
       await Promise.resolve();
     });
 
-    expect(screen.getByText('搜索失败')).toBeInTheDocument();
+    expect(screen.getByText('没有找到匹配的笔记')).toBeInTheDocument();
     expect(messageErrorSpy).toHaveBeenCalledWith('搜索失败');
   });
 
-  it('keeps search accessible when the sidebar starts collapsed', () => {
+  it('keeps search reachable with a keyboard shortcut when the sidebar starts collapsed', async () => {
     localStorage.setItem('notesSidebarCollapsed', 'true');
 
     render(<NotesPage />);
 
-    fireEvent.click(screen.getByRole('button', { name: '展开搜索' }));
-    expect(screen.getByRole('textbox', { name: '搜索笔记' })).toHaveFocus();
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
+
+    const input = await screen.findByRole('textbox', { name: '搜索标题或正文' });
+    await waitFor(() => expect(input).toHaveFocus());
   });
 
   it('renders a bottom import zone in the sidebar for click and drag import affordance', () => {
     const { container } = render(<NotesPage />);
 
-    const importZone = screen.getByRole('button', { name: '点击或拖曳至此导入markdown' });
+    const importZone = screen.getByRole('button', { name: '拖拽 .md 文件或目录到此处导入' });
     expect(importZone).toBeInTheDocument();
-    expect(importZone.closest('.notes-sidebar-import')).toBeTruthy();
+    expect(importZone.closest('.notes-import-bar')).toBeTruthy();
 
-    const sidebarHeader = container.querySelector('.notes-sidebar-header');
-    expect(sidebarHeader).toBeTruthy();
-    expect(within(sidebarHeader as HTMLElement).queryByRole('button', { name: '点击或拖曳至此导入markdown' })).not.toBeInTheDocument();
+    const railTop = container.querySelector('.notes-rail-top');
+    expect(railTop).toBeTruthy();
+    expect(within(railTop as HTMLElement).queryByRole('button', { name: '拖拽 .md 文件或目录到此处导入' })).not.toBeInTheDocument();
   });
-  it('renders 打开日记库 in the notes top bar', () => {
+
+  it('persists note tags through the notes metadata sidecar', async () => {
+    hookState.rootPath = 'C:\\notes';
+    hookState.activeFile = 'C:\\notes\\active.md';
+    hookState.fileTree = [{ key: 'C:\\notes\\active.md', title: 'active.md', isLeaf: true, type: 'file' }];
+
+    render(<NotesPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    fireEvent.click(await screen.findByText('显示标签'));
+
+    const tagInput = await screen.findByRole('textbox', { name: '添加标签' });
+    fireEvent.change(tagInput, { target: { value: '学习' } });
+    fireEvent.keyDown(tagInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(writeMetaMock).toHaveBeenCalledWith({
+        version: 1,
+        docs: { 'active.md': { tags: ['学习'] } },
+      });
+    });
+  });
+
+  it('switches to the journal workspace from the library tab and remembers the mode', async () => {
     const onNavigate = vi.fn();
 
     render(<NotesPage onNavigate={onNavigate} />);
 
-    const button = screen.getByRole('button', { name: '打开日记库' });
-    fireEvent.click(button);
-
-    expect(onNavigate).toHaveBeenCalledWith('10');
-  });
-  it('switches to the journal workspace from the unified notes page and remembers the mode', async () => {
-    render(<NotesPage />);
-
-    fireEvent.click(screen.getByRole('button', { name: '打开日记库' }));
+    fireEvent.click(screen.getByRole('button', { name: '日记库' }));
 
     expect(await screen.findByTestId('journal-workspace')).toBeInTheDocument();
+    expect(onNavigate).toHaveBeenCalledWith('10');
     expect(localStorage.getItem('notesLibraryMode')).toBe('journals');
   });
 

@@ -96,8 +96,8 @@ describe('Task6: Notes 未勾选清单项与布局回归', () => {
       expect(openFileCalls).toHaveBeenCalledWith('C:\\notes\\imported\\imported.md');
     });
 
-    const topbarRight = container.querySelector('.notes-topbar-right') as HTMLElement;
-    fireEvent.click(within(topbarRight).getByRole('button', { name: '新建笔记' }));
+    const iconBar = container.querySelector('.notes-icon-bar') as HTMLElement;
+    fireEvent.click(within(iconBar).getByRole('button', { name: '新建笔记' }));
     fireEvent.change(screen.getByLabelText('名称'), { target: { value: 'task6-new' } });
     fireEvent.click(screen.getByRole('button', { name: /创\s*建/ }));
 

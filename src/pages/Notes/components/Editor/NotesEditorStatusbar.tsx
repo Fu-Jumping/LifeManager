@@ -1,6 +1,8 @@
 import React from 'react';
-import { Button } from 'antd';
+import { Dropdown } from 'antd';
+import type { MenuProps } from 'antd';
 import { FigmaIcon } from '../../../../components/design-system';
+import type { NotesSaveState } from '../../types';
 import {
   getDisplayModeLabel,
   type NotesEditorDisplayMode,
@@ -8,44 +10,85 @@ import {
 
 interface NotesEditorStatusbarProps {
   charCount: number;
+  readMinutes: number;
+  saveState: NotesSaveState;
   displayMode: NotesEditorDisplayMode;
   isPreviewMode: boolean;
+  isSourceMode: boolean;
   onToggleDisplayMode: () => void;
-  onTogglePreviewMode: () => void;
+  onSetEditorMode: (mode: 'wysiwyg' | 'source' | 'preview') => void;
 }
+
+const SAVE_STATE_LABELS: Record<NotesSaveState, string> = {
+  idle: '已自动保存',
+  dirty: '未保存',
+  saving: '保存中',
+  error: '保存失败',
+};
 
 const NotesEditorStatusbar: React.FC<NotesEditorStatusbarProps> = ({
   charCount,
+  readMinutes,
+  saveState,
   displayMode,
   isPreviewMode,
+  isSourceMode,
   onToggleDisplayMode,
-  onTogglePreviewMode,
-}) => (
-  <div className="notes-statusbar">
-    <div className="notes-statusbar-left">
-      <span>{`字符: ${charCount}`}</span>
+  onSetEditorMode,
+}) => {
+  const currentMode = isSourceMode ? 'source' : isPreviewMode ? 'preview' : 'wysiwyg';
+  const menuItems: MenuProps['items'] = [
+    {
+      key: 'wysiwyg',
+      label: `实时排版${currentMode === 'wysiwyg' ? ' ✓' : ''}`,
+    },
+    {
+      key: 'source',
+      label: `Markdown 源码${currentMode === 'source' ? ' ✓' : ''}`,
+    },
+    {
+      key: 'preview',
+      label: `实时预览${currentMode === 'preview' ? ' ✓' : ''}`,
+    },
+    { type: 'divider' as const },
+    {
+      key: 'width',
+      label: `${getDisplayModeLabel(displayMode)}${displayMode === 'wide' ? ' ✓' : ''}`,
+    },
+  ];
+
+  return (
+    <div className="notes-statusbar">
+      <div className="notes-statusbar-left">
+        <span>{`字符: ${charCount} · 约 ${readMinutes} 分钟`}</span>
+        <span className={`notes-save-status is-${saveState}`}>
+          <i className="notes-save-status__dot" aria-hidden="true" />
+          <span>{SAVE_STATE_LABELS[saveState]}</span>
+        </span>
+      </div>
+      <div className="notes-statusbar-right">
+        <Dropdown
+          trigger={['click']}
+          placement="topRight"
+          menu={{
+            items: menuItems,
+            onClick: ({ key }) => {
+              if (key === 'width') {
+                onToggleDisplayMode();
+                return;
+              }
+              onSetEditorMode(key as 'wysiwyg' | 'source' | 'preview');
+            },
+          }}
+        >
+          <button type="button" className="notes-mode-btn" aria-haspopup="menu">
+            <span>{currentMode === 'source' ? 'Markdown 源码' : currentMode === 'preview' ? '实时预览' : '实时排版'}</span>
+            <FigmaIcon name="chevron-down" size={12} className="i" />
+          </button>
+        </Dropdown>
+      </div>
     </div>
-    <div className="notes-statusbar-right">
-      <Button
-        className="notes-statusbtn notes-displaymode-btn"
-        type="text"
-        size="small"
-        aria-pressed={displayMode === 'wide'}
-        onClick={onToggleDisplayMode}
-      >
-        {getDisplayModeLabel(displayMode)}
-      </Button>
-      <Button
-        className="notes-statusbtn notes-preview-btn"
-        type="text"
-        size="small"
-        onClick={onTogglePreviewMode}
-        icon={isPreviewMode ? <FigmaIcon name="eye-off" size={14} /> : <FigmaIcon name="eye" size={14} />}
-      >
-        {isPreviewMode ? '编辑模式' : '实时预览'}
-      </Button>
-    </div>
-  </div>
-);
+  );
+};
 
 export default NotesEditorStatusbar;

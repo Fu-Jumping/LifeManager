@@ -240,9 +240,9 @@ describe('Notes toolbar layout', () => {
 
     const statusbar = container.querySelector('.notes-statusbar');
     expect(statusbar).toBeTruthy();
-    expect(statusbar).toHaveTextContent('字符: 3');
-    expect(within(statusbar as HTMLElement).getByRole('button', { name: '实时预览' })).toBeInTheDocument();
-    expect(within(statusbar as HTMLElement).getByRole('button', { name: '标准宽度' })).toBeInTheDocument();
+    expect(statusbar).toHaveTextContent(/字符: 3/);
+    expect(within(statusbar as HTMLElement).getByRole('button', { name: '实时排版' })).toBeInTheDocument();
+    expect(within(statusbar as HTMLElement).getByText('已自动保存')).toBeInTheDocument();
   });
 
   it('renders a distinct content panel and persists narrow or wide display mode in localStorage', () => {
@@ -261,12 +261,12 @@ describe('Notes toolbar layout', () => {
     expect(surface).toHaveClass('notes-editor-surface--narrow');
     expect(localStorage.getItem('notesEditorDisplayMode')).toBe('narrow');
 
-    fireEvent.click(within(statusbar as HTMLElement).getByRole('button', { name: '标准宽度' }));
+    fireEvent.click(within(statusbar as HTMLElement).getByRole('button', { name: '实时排版' }));
+    fireEvent.click(screen.getByText('标准宽度'));
 
     expect(contentBody).toHaveClass('notes-editor-content-body--wide');
     expect(surface).toHaveClass('notes-editor-surface--wide');
     expect(localStorage.getItem('notesEditorDisplayMode')).toBe('wide');
-    expect(within(statusbar as HTMLElement).getByRole('button', { name: '全宽布局' })).toBeInTheDocument();
   });
 
   it('keeps the editor chrome stretched to the full right-side container width', () => {
@@ -287,7 +287,8 @@ describe('Notes toolbar layout', () => {
     render(<MdxEditorWrapper markdown="abc" fileName="C:\\notes\\a.md" onChange={() => {}} isSaving={false} />);
     expect(screen.getByTestId('mdx-toolbar')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '实时预览' }));
+    fireEvent.click(screen.getByRole('button', { name: '实时排版' }));
+    fireEvent.click(screen.getByText('实时预览'));
 
     expect(screen.getByTestId('markdown-read-renderer')).toBeInTheDocument();
     expect(screen.queryByTestId('mdx-toolbar')).not.toBeInTheDocument();

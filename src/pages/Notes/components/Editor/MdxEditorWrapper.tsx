@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { MDXEditorMethods } from '@mdxeditor/editor';
 import '@mdxeditor/editor/style.css';
 import {
@@ -7,6 +7,7 @@ import {
 } from '../../../../components/markdown/markdownPastePolicy';
 import { useTheme } from '../../../../context/ThemeContext';
 import type { NotesSaveState } from '../../types';
+import { countNotesCharacters } from '../../utils/outline';
 import { getBasename } from '../../utils/path';
 import NotesEditableMdxSurface from './NotesEditableMdxSurface';
 import {
@@ -27,6 +28,10 @@ interface Props {
   isSaving?: boolean;
   saveState?: NotesSaveState;
   titleEditable?: boolean;
+  showTitlebar?: boolean;
+  fontFamily?: 'sans' | 'serif';
+  fontSize?: 'sm' | 'md' | 'lg';
+  metaBar?: React.ReactNode;
 }
 
 const getDisplayTitle = (fileName: string | null): string => {
@@ -43,25 +48,27 @@ const MdxEditorWrapper: React.FC<Props> = ({
   isSaving = false,
   saveState,
   titleEditable = true,
+  showTitlebar = true,
+  fontFamily = 'sans',
+  fontSize = 'md',
+  metaBar,
 }) => {
   const editorRef = useRef<MDXEditorMethods>(null);
   const { isDarkMode } = useTheme();
 
   const [title, setTitle] = useState(getDisplayTitle(fileName));
-  const [charCount, setCharCount] = useState(0);
   const [isPreviewMode, setIsPreviewMode] = useState(false);
+  const [isSourceMode, setIsSourceMode] = useState(false);
   const [displayMode, setDisplayMode] = useState<NotesEditorDisplayMode>(() => readStoredDisplayMode());
 
   const resolvedSaveState: NotesSaveState = saveState ?? (isSaving ? 'saving' : 'idle');
+  const charCount = useMemo(() => countNotesCharacters(markdown), [markdown]);
 
   useEffect(() => {
     setTitle(getDisplayTitle(fileName));
     setIsPreviewMode(false);
+    setIsSourceMode(false);
   }, [fileName]);
-
-  useEffect(() => {
-    setCharCount(markdown.length);
-  }, [markdown]);
 
   useEffect(() => {
     localStorage.setItem(NOTES_EDITOR_DISPLAY_MODE_KEY, displayMode);
@@ -117,6 +124,12 @@ const MdxEditorWrapper: React.FC<Props> = ({
     setDisplayMode((currentMode) => (currentMode === 'narrow' ? 'wide' : 'narrow'));
   };
 
+  useEffect(() => {
+    const handler = () => setDisplayMode((currentMode) => (currentMode === 'narrow' ? 'wide' : 'narrow'));
+    window.addEventListener('notes-toggle-display-mode', handler);
+    return () => window.removeEventListener('notes-toggle-display-mode', handler);
+  }, []);
+
   const handleEditablePasteCapture: React.ClipboardEventHandler<HTMLDivElement> = (event) => {
     if (isPreviewMode) {
       return;
@@ -158,19 +171,36 @@ const MdxEditorWrapper: React.FC<Props> = ({
       className="notes-editor-pane"
       style={{ height: '100%', minHeight: 0, minWidth: 0, width: '100%', flex: '1 1 auto', display: 'flex', flexDirection: 'column' }}
     >
-      <NotesEditorTitlebar
-        title={title}
-        relativePath={relativePath}
-        titleEditable={titleEditable}
-        resolvedSaveState={resolvedSaveState}
-        onTitleChange={handleTitleChange}
-        onTitleBlur={() => {
-          void handleTitleBlur();
-        }}
-      />
+      {showTitlebar ? (
+        <NotesEditorTitlebar
+          title={title}
+          relativePath={relativePath}
+          titleEditable={titleEditable}
+          resolvedSaveState={resolvedSaveState}
+          onTitleChange={handleTitleChange}
+          onTitleBlur={() => {
+            void handleTitleBlur();
+          }}
+        />
+      ) : null}
 
-      <div className={`notes-editor-surface notes-editor-surface--${displayMode}`}>
-        {isPreviewMode ? (
+      <div
+        className={`notes-editor-surface notes-editor-surface--${displayMode}`}
+        style={{
+          '--notes-content-font': fontFamily === 'serif' ? 'Georgia, "Noto Serif SC", serif' : 'var(--lm-paper-font)',
+          '--notes-content-size': fontSize === 'sm' ? '13.5px' : fontSize === 'lg' ? '16.5px' : '15px',
+        } as React.CSSProperties}
+      >
+        {metaBar}
+        {isSourceMode ? (
+          <textarea
+            className="notes-editor-source"
+            aria-label="Markdown 源码"
+            value={markdown}
+            spellCheck={false}
+            onChange={(event) => onChange(event.target.value)}
+          />
+        ) : isPreviewMode ? (
           <NotesReaderSurface markdown={markdown} displayMode={displayMode} />
         ) : (
           <NotesEditableMdxSurface
@@ -187,10 +217,16 @@ const MdxEditorWrapper: React.FC<Props> = ({
 
       <NotesEditorStatusbar
         charCount={charCount}
+        readMinutes={Math.max(1, Math.ceil(charCount / 320))}
+        saveState={resolvedSaveState}
         displayMode={displayMode}
         isPreviewMode={isPreviewMode}
+        isSourceMode={isSourceMode}
         onToggleDisplayMode={toggleDisplayMode}
-        onTogglePreviewMode={() => setIsPreviewMode(!isPreviewMode)}
+        onSetEditorMode={(mode) => {
+          setIsSourceMode(mode === 'source');
+          setIsPreviewMode(mode === 'preview');
+        }}
       />
     </div>
   );

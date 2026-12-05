@@ -51,7 +51,7 @@ describe('导入区与拖拽状态', () => {
     const input = container.querySelector('input[type="file"]') as HTMLInputElement;
     const clickSpy = vi.spyOn(input, 'click');
 
-    fireEvent.click(screen.getByRole('button', { name: '点击或拖曳至此导入markdown' }));
+    fireEvent.click(screen.getByRole('button', { name: '拖拽 .md 文件或目录到此处导入' }));
 
     expect(clickSpy).toHaveBeenCalled();
   });

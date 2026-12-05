@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { message } from 'antd';
-import type { FileNode, NoteSearchResult } from '../../../global';
+import type { FileNode, JournalMetaEntry, NoteSearchResult } from '../../../global';
 import { getJournalLibraryAPI } from '../../../services/journalLibrary';
 import type { NotesSaveState } from '../../Notes/types';
 import { getBasename, isSamePath } from '../../Notes/utils/path';
@@ -78,6 +78,7 @@ export const useJournalLibrary = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [saveState, setSaveState] = useState<NotesSaveState>('idle');
   const [nav, setNav] = useState<NotesNavigationState>(EMPTY_NAVIGATION);
+  const [metaByDate, setMetaByDate] = useState<Record<string, JournalMetaEntry>>({});
 
   const activeFileRef = useRef<string | null>(null);
   const draftContentRef = useRef('');
@@ -423,6 +424,36 @@ export const useJournalLibrary = () => {
   }, [loadTree]);
 
   useEffect(() => {
+    if (!api.getMeta) return;
+    let cancelled = false;
+    void api.getMeta().then((result) => {
+      if (cancelled || !result.success || !result.meta) return;
+      setMetaByDate(result.meta);
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [api, fileTree.length]);
+
+  const updateJournalMeta = useCallback(
+    async (date: string, patch: { mood?: string; starred?: boolean }) => {
+      if (!api.updateMeta) return false;
+      const result = await api.updateMeta({ date, ...patch });
+      if (!result.success) return false;
+      setMetaByDate((previous) => ({
+        ...previous,
+        [date]: {
+          ...previous[date],
+          ...patch,
+          updatedAt: result.journal?.updatedAt ?? previous[date]?.updatedAt,
+        },
+      }));
+      return true;
+    },
+    [api],
+  );
+
+  useEffect(() => {
     return () => {
       clearSaveTimer();
       void flushPendingSave('unmount');
@@ -437,6 +468,8 @@ export const useJournalLibrary = () => {
     fileContent: draftContent,
     isLoading,
     saveState,
+    metaByDate,
+    updateJournalMeta,
     loadTree,
     openFile,
     updateDraft,

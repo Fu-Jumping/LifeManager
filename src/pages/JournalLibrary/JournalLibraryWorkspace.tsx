@@ -1,18 +1,60 @@
-import React, { Suspense, useEffect, useMemo, useState } from 'react';
-import { Button, Space, message } from 'antd';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Dropdown, Space, message } from 'antd';
 import type { MenuProps } from 'antd';
 import { FigmaIcon } from '../../components/design-system';
 import type { FileNode, NoteSearchResult } from '../../global';
 import CustomLoading from '../../components/CustomLoading';
-import { PaperModal } from '../../components/paper';
-import FileTree from '../Notes/components/FileSidebar/FileTree';
-import NotesTopBar from '../Notes/components/TopBar/NotesTopBar';
-import { getBasename, getPathSeparator, isDescendantPath, isSamePath } from '../Notes/utils/path';
+import { PaperModal, paperFloatingPanelClassNames } from '../../components/paper';
+import PrototypeFileTree from '../Notes/components/FileSidebar/PrototypeFileTree';
+import NotesOutlineRail from '../Notes/components/Outline/NotesOutlineRail';
+import { scrollToOutlineHeading, type NotesOutlineItem } from '../Notes/utils/outline';
+import { getBasename, getDirname, getPathSeparator, isDescendantPath, isSamePath } from '../Notes/utils/path';
 import { useJournalLibrary } from './hooks/useJournalLibrary';
+import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
+import { getJournalMoodColor, JOURNAL_MOODS, type JournalMood } from './journalMoods';
 import '../Notes/notes.css';
+import '../Notes/notes-prototype.css';
 
 const SEARCH_DEBOUNCE_MS = 200;
+const JOURNAL_SIDEBAR_WIDTH_KEY = 'journalSidebarWidth';
+const JOURNAL_SIDEBAR_COLLAPSED_KEY = 'journalSidebarCollapsed';
+const JOURNAL_OUTLINE_OPEN_KEY = 'journalOutlineOpen';
+const JOURNAL_FONT_FAMILY_KEY = 'journalFontFamily';
+const JOURNAL_FONT_SIZE_KEY = 'journalFontSize';
+const SIDEBAR_MIN_WIDTH = 248;
+const SIDEBAR_MAX_WIDTH = 420;
+const SIDEBAR_DEFAULT_WIDTH = 248;
+const SIDEBAR_KEYBOARD_STEP = 20;
 const MdxEditorWrapper = React.lazy(() => import('../Notes/components/Editor/MdxEditorWrapper'));
+
+const getTodayJournalFileName = (): string => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}.md`;
+};
+
+const treeContainsFileName = (nodes: FileNode[], fileName: string): boolean => {
+  for (const node of nodes) {
+    if (node.isLeaf && getBasename(node.key) === fileName) return true;
+    if (node.children?.length && treeContainsFileName(node.children, fileName)) return true;
+  }
+  return false;
+};
+
+const filterTreeByPaths = (nodes: FileNode[], paths: Set<string>): FileNode[] => (
+  nodes.flatMap((node) => {
+    if (node.isLeaf) return paths.has(node.key) ? [node] : [];
+    const children = filterTreeByPaths(node.children ?? [], paths);
+    return children.length ? [{ ...node, children }] : [];
+  })
+);
+
+const filterTreeByPredicate = (nodes: FileNode[], predicate: (path: string) => boolean): FileNode[] => (
+  nodes.flatMap((node) => {
+    if (node.isLeaf) return predicate(node.key) ? [node] : [];
+    const children = filterTreeByPredicate(node.children ?? [], predicate);
+    return children.length ? [{ ...node, children }] : [];
+  })
+);
 
 const journalEditorLoadingFallback = (
   <div className="notes-empty">
@@ -40,30 +82,47 @@ const getRelativePath = (fullPath: string | null, rootPath: string): string | nu
   return normalizedFullPath.slice(normalizedRoot.length + 1);
 };
 
-const findAncestorKeys = (
-  nodes: FileNode[],
-  targetPath: string,
-  trail: React.Key[] = [],
-): React.Key[] => {
-  for (const node of nodes) {
-    if (node.key === targetPath) {
-      return trail;
-    }
+const formatJournalUpdatedAt = (updatedAt?: string): string | null => {
+  if (!updatedAt) return null;
+  const parsed = new Date(updatedAt);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+};
 
-    if (node.children?.length) {
-      const matched = findAncestorKeys(node.children, targetPath, [...trail, node.key]);
-      if (matched.length > 0) {
-        return matched;
-      }
-    }
-  }
-
-  return [];
+const formatJournalHeaderPath = (relativePath: string | null): string => {
+  if (!relativePath) return '日记库';
+  const dir = getDirname(relativePath);
+  if (!dir) return '日记库';
+  const segments = dir.split(/[\\/]+/).filter(Boolean);
+  return segments.length ? segments.join(' / ') : '日记库';
 };
 
 interface JournalLibraryWorkspaceProps {
   onNavigate?: (key: string) => void;
 }
+
+const readStoredSidebarWidth = (): number => {
+  const rawValue = localStorage.getItem(JOURNAL_SIDEBAR_WIDTH_KEY);
+  if (!rawValue) return SIDEBAR_DEFAULT_WIDTH;
+
+  const parsed = Number(rawValue);
+  if (!Number.isFinite(parsed)) return SIDEBAR_DEFAULT_WIDTH;
+  return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, parsed));
+};
+
+const readStoredSidebarCollapsed = (): boolean => (
+  localStorage.getItem(JOURNAL_SIDEBAR_COLLAPSED_KEY) === 'true'
+);
+
+const readStoredOutlineOpen = (): boolean => (
+  localStorage.getItem(JOURNAL_OUTLINE_OPEN_KEY) === 'true'
+);
 
 const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNavigate }) => {
   const {
@@ -73,6 +132,8 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     fileContent,
     isLoading,
     saveState,
+    metaByDate = {},
+    updateJournalMeta = async () => false,
     openFile,
     updateDraft,
     search,
@@ -90,33 +151,143 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<NoteSearchResult[]>([]);
   const [searchState, setSearchState] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
-  const [expandedKeys, setExpandedKeys] = useState<React.Key[]>([]);
   const [isMissingTodayModalOpen, setIsMissingTodayModalOpen] = useState(false);
   const [isCreatingTodayJournal, setIsCreatingTodayJournal] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => readStoredSidebarCollapsed());
+  const [isOutlineOpen, setIsOutlineOpen] = useState(() => readStoredOutlineOpen());
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [activeMoodFilter, setActiveMoodFilter] = useState<'all' | JournalMood>('all');
+  const [sidebarWidth, setSidebarWidth] = useState(() => readStoredSidebarWidth());
+  const [isNarrowStage, setIsNarrowStage] = useState(false);
+  const [fontFamily, setFontFamily] = useState<'sans' | 'serif'>(() => (
+    localStorage.getItem(JOURNAL_FONT_FAMILY_KEY) === 'serif' ? 'serif' : 'sans'
+  ));
+  const [fontSize, setFontSize] = useState<'sm' | 'md' | 'lg'>(() => {
+    const stored = localStorage.getItem(JOURNAL_FONT_SIZE_KEY);
+    return stored === 'sm' || stored === 'lg' ? stored : 'md';
+  });
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const wasNarrowRef = useRef<boolean | null>(null);
+  const sidebarWidthRef = useRef(sidebarWidth);
+  const treeScrollbar = useTransientScrollbar();
+
+  useEffect(() => {
+    localStorage.setItem(JOURNAL_SIDEBAR_WIDTH_KEY, String(sidebarWidth));
+    sidebarWidthRef.current = sidebarWidth;
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    localStorage.setItem(JOURNAL_SIDEBAR_COLLAPSED_KEY, String(isSidebarCollapsed));
+  }, [isSidebarCollapsed]);
+
+  useEffect(() => {
+    localStorage.setItem(JOURNAL_OUTLINE_OPEN_KEY, String(isOutlineOpen));
+  }, [isOutlineOpen]);
+
+  useEffect(() => {
+    localStorage.setItem(JOURNAL_FONT_FAMILY_KEY, fontFamily);
+  }, [fontFamily]);
+
+  useEffect(() => {
+    localStorage.setItem(JOURNAL_FONT_SIZE_KEY, fontSize);
+  }, [fontSize]);
+
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+    const syncNarrow = (width: number) => {
+      if (width <= 0) return;
+      const narrow = width < 1060;
+      setIsNarrowStage(narrow);
+      if (narrow && wasNarrowRef.current !== true) {
+        setIsSidebarCollapsed(true);
+      }
+      wasNarrowRef.current = narrow;
+    };
+    syncNarrow(shell.clientWidth);
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect?.width ?? shell.clientWidth;
+      syncNarrow(width);
+    });
+    observer.observe(shell);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!isNarrowStage || isSidebarCollapsed) return;
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsSidebarCollapsed(true);
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [isNarrowStage, isSidebarCollapsed]);
+
+  useEffect(() => {
+    if (!isSearchOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      const input = document.getElementById('notes-search-input') as HTMLInputElement | null;
+      input?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isSearchOpen]);
 
   const trimmedSearchQuery = searchQuery.trim();
   const isSearchMode = trimmedSearchQuery.length > 0;
   const activeRelativePath = useMemo(() => getRelativePath(activeFile, rootPath), [activeFile, rootPath]);
-
-  useEffect(() => {
-    if (!activeFile) {
-      return;
-    }
-
-    const nextKeys = findAncestorKeys(fileTree, activeFile);
-    if (nextKeys.length > 0) {
-      setExpandedKeys((prev) => Array.from(new Set([...prev, ...nextKeys])));
-    }
-  }, [activeFile, fileTree]);
+  const hasTodayJournal = useMemo(
+    () => treeContainsFileName(fileTree, getTodayJournalFileName()),
+    [fileTree],
+  );
+  const activeJournalDate = activeRelativePath ? getBasename(activeRelativePath).replace(/\.md$/i, '') : '';
+  const activeMeta = activeJournalDate ? metaByDate[activeJournalDate] : undefined;
+  const activeMood = activeMeta?.mood;
+  const moodByPath = useMemo(() => {
+    const map: Record<string, string> = {};
+    const walk = (nodes: FileNode[]) => {
+      nodes.forEach((node) => {
+        if (node.isLeaf) {
+          const date = getBasename(node.key).replace(/\.md$/i, '');
+          const mood = metaByDate[date]?.mood;
+          if (mood) map[node.key] = mood;
+        } else if (node.children) {
+          walk(node.children);
+        }
+      });
+    };
+    walk(fileTree);
+    return map;
+  }, [fileTree, metaByDate]);
+  const starredJournalPaths = useMemo(() => {
+    const paths = new Set<string>();
+    const walk = (nodes: FileNode[]) => {
+      nodes.forEach((node) => {
+        if (node.isLeaf) {
+          const date = getBasename(node.key).replace(/\.md$/i, '');
+          if (metaByDate[date]?.starred) paths.add(node.key);
+        } else if (node.children) {
+          walk(node.children);
+        }
+      });
+    };
+    walk(fileTree);
+    return paths;
+  }, [fileTree, metaByDate]);
+  const displayFileTree = useMemo(() => {
+    const moodFiltered = activeMoodFilter === 'all'
+      ? fileTree
+      : filterTreeByPredicate(fileTree, (path) => (
+        metaByDate[getBasename(path).replace(/\.md$/i, '')]?.mood === activeMoodFilter
+      ));
+    return isSearchMode
+      ? filterTreeByPaths(moodFiltered, new Set(searchResults.map((result) => result.path)))
+      : moodFiltered;
+  }, [activeMoodFilter, fileTree, isSearchMode, metaByDate, searchResults]);
 
   useEffect(() => {
     if (!trimmedSearchQuery) {
-      setSearchState('idle');
-      setSearchResults([]);
-      return;
-    }
-
-    if (trimmedSearchQuery.length < 2) {
       setSearchState('idle');
       setSearchResults([]);
       return;
@@ -150,6 +321,54 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       window.clearTimeout(timer);
     };
   }, [search, trimmedSearchQuery]);
+
+  const handleSidebarResizeStart: React.MouseEventHandler<HTMLDivElement> = (event) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = sidebarWidthRef.current;
+
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      const nextWidth = Math.min(
+        SIDEBAR_MAX_WIDTH,
+        Math.max(SIDEBAR_MIN_WIDTH, startWidth + (moveEvent.clientX - startX)),
+      );
+      setSidebarWidth(nextWidth);
+    };
+
+    const handleMouseUp = () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+  };
+
+  const handleSidebarResizeKeyDown: React.KeyboardEventHandler<HTMLDivElement> = (event) => {
+    let nextWidth: number | null = null;
+
+    if (event.key === 'ArrowLeft') {
+      nextWidth = sidebarWidthRef.current - SIDEBAR_KEYBOARD_STEP;
+    } else if (event.key === 'ArrowRight') {
+      nextWidth = sidebarWidthRef.current + SIDEBAR_KEYBOARD_STEP;
+    } else if (event.key === 'Home') {
+      nextWidth = SIDEBAR_MIN_WIDTH;
+    } else if (event.key === 'End') {
+      nextWidth = SIDEBAR_MAX_WIDTH;
+    }
+
+    if (nextWidth === null) {
+      return;
+    }
+
+    event.preventDefault();
+    setSidebarWidth(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, nextWidth)));
+  };
+
+  const handleOutlineSelect = (heading: NotesOutlineItem) => {
+    const editorRoot = document.querySelector('.notes-editor-pane') ?? document.querySelector('.notes-mdxeditor');
+    scrollToOutlineHeading(editorRoot, heading);
+  };
 
   const shareMenuItems: MenuProps['items'] = [
     {
@@ -193,8 +412,44 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     setSearchQuery('');
     const result = await openToday();
     if (result.status === 'missing_today') {
-      setIsMissingTodayModalOpen(true);
+      const template = localStorage.getItem('dailyJournalTemplate') || '';
+      const created = await createTodayJournal(template);
+      if (created) {
+        message.success('已创建今日日记');
+      } else {
+        setIsMissingTodayModalOpen(true);
+      }
     }
+  };
+
+  const handleSelectMood = async (mood: JournalMood) => {
+    if (!activeJournalDate) return;
+    const updated = await updateJournalMeta(activeJournalDate, { mood });
+    if (updated) message.success(`已记录心情：${mood}`);
+  };
+
+  const handleToggleStar = async () => {
+    if (!activeJournalDate) return;
+    const nextStarred = !activeMeta?.starred;
+    const updated = await updateJournalMeta(activeJournalDate, { starred: nextStarred });
+    if (updated) message.success(nextStarred ? '已收藏日记' : '已取消收藏');
+  };
+
+  const handleApplyTemplate = () => {
+    if (!activeFile) return;
+    const template = localStorage.getItem('dailyJournalTemplate') || '';
+    if (!template.trim()) {
+      message.info('还没有日记模板，可先把当前内容保存为模板');
+      return;
+    }
+    updateDraft(activeFile, template);
+    message.success('已套用日记模板');
+  };
+
+  const handleSaveTemplate = () => {
+    if (!activeFile) return;
+    localStorage.setItem('dailyJournalTemplate', fileContent);
+    message.success('已用当前内容更新日记模板');
   };
 
   const handleCreateTodayJournal = async () => {
@@ -223,217 +478,451 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     }
   };
 
-  const renderSearchContent = () => {
-    if (trimmedSearchQuery.length < 2) {
-      return (
-        <div className="notes-search-state">
-          <FigmaIcon name="file-search" size={22} />
-          <div className="notes-search-state-title">至少输入 2 个字符</div>
-          <div className="notes-search-state-copy">可按日期、标题或正文片段搜索日记。</div>
-        </div>
-      );
+  const handleMoreMenuClick = async (key: string) => {
+    if (key === 'copy-markdown') {
+      if (!activeFile) return;
+      try {
+        await navigator.clipboard.writeText(fileContent);
+        message.success('已复制全文');
+      } catch {
+        message.error('复制失败');
+      }
+      return;
     }
-
-    if (searchState === 'loading') {
-      return (
-        <div className="notes-search-state">
-          <FigmaIcon name="loader" size={22} spin className="notes-spin" />
-          <div className="notes-search-state-title">正在搜索日记</div>
-          <div className="notes-search-state-copy">优先匹配日期标题，其次匹配正文内容。</div>
-        </div>
-      );
+    if (key === 'export-md') {
+      if (!activeFile) return;
+      const blob = new Blob([fileContent], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = getBasename(activeFile);
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      message.success('已导出 Markdown 文件');
+      return;
     }
-
-    if (searchState === 'error') {
-      return (
-        <div className="notes-search-state">
-          <FigmaIcon name="file-search" size={22} />
-          <div className="notes-search-state-title">搜索失败</div>
-          <div className="notes-search-state-copy">请稍后重试，或检查日记目录是否可用。</div>
-        </div>
-      );
+    if (key === 'print') {
+      if (!activeFile) return;
+      window.print();
+      return;
     }
-
-    if (searchResults.length === 0) {
-      return (
-        <div className="notes-search-state">
-          <FigmaIcon name="file-search" size={22} />
-          <div className="notes-search-state-title">没有找到匹配的日记</div>
-          <div className="notes-search-state-copy">试试输入完整日期，或正文中的关键词。</div>
-        </div>
-      );
+    if (key === 'toggle-width') {
+      window.dispatchEvent(new CustomEvent('notes-toggle-display-mode'));
+      return;
     }
-
-    return (
-      <div className="notes-search-results" role="list" aria-label="搜索结果">
-        <div className="notes-search-summary">{`搜索结果 ${searchResults.length} 条`}</div>
-        {searchResults.map((result) => (
-          <button
-            key={result.path}
-            type="button"
-            className="notes-search-result"
-            onClick={() => void openFile(result.path)}
-            aria-label={`打开搜索结果 ${result.title}`}
-          >
-            <div className="notes-search-result-head">
-              <span className="notes-search-result-title">{result.title}</span>
-              <span className="notes-search-result-badge">
-                {result.matchType === 'title' ? '标题命中' : '正文命中'}
-              </span>
-            </div>
-            <div className="notes-search-result-path">{result.relativePath}</div>
-            <div className="notes-search-result-excerpt">{result.excerpt}</div>
-          </button>
-        ))}
-      </div>
-    );
-  };
-
-  const renderSidebarContent = () => {
-    if (isSearchMode) {
-      return renderSearchContent();
+    if (key === 'outline') {
+      setIsOutlineOpen((open) => !open);
+      return;
     }
-
-    if (isLoading && fileTree.length === 0) {
-      return (
-        <div className="notes-loading">
-          <CustomLoading size={28} />
-        </div>
-      );
+    if (key === 'font-sans') {
+      setFontFamily('sans');
+      return;
     }
-
-    if (fileTree.length === 0) {
-      return (
-        <div className="notes-search-state">
-          <FigmaIcon name="file-text" size={28} />
-          <div className="notes-search-state-title">还没有可查看的日记</div>
-          <div className="notes-search-state-copy">先在每日总结里写下今日记录，日记库会自动生成文档。</div>
-        </div>
-      );
+    if (key === 'font-serif') {
+      setFontFamily('serif');
+      return;
     }
-
-    return (
-      <div className="notes-tree">
-        <FileTree
-          treeData={fileTree}
-          activeFile={activeFile}
-          expandedKeys={expandedKeys}
-          onExpandedKeysChange={setExpandedKeys}
-          onSelect={openFile}
-          onRename={() => undefined}
-          onDelete={() => undefined}
-          onMove={() => undefined}
-          readOnly
-        />
-      </div>
-    );
+    if (key === 'font-sm') {
+      setFontSize('sm');
+      return;
+    }
+    if (key === 'font-md') {
+      setFontSize('md');
+      return;
+    }
+    if (key === 'font-lg') {
+      setFontSize('lg');
+      return;
+    }
+    if (key === 'refresh') {
+      void loadTree();
+      return;
+    }
+    if (key === 'open-root') {
+      void handleOpenRoot();
+      return;
+    }
+    if (key === 'open-notes') {
+      onNavigate?.('9');
+    }
   };
 
   return (
     <div
-      className="notes-root notes-figma-scene notes-paper-scene journal-paper-scene"
+      ref={shellRef}
+      className="notes-root notes-shell notes-figma-scene journal-paper-scene"
+      id="page-notes"
       data-testid="notes-figma-scene"
       data-paper-scene="journals"
       style={{ height: '100%', overflow: 'hidden' }}
     >
-      <div className="notes-paper-stage">
-      <div data-testid="journal-library-workspace" className="journal-library-workspace">
-        <span className="sr-only">日记库工作区</span>
-      </div>
-      <NotesTopBar
-        canBack={canBack}
-        canForward={canForward}
-        onBack={() => void back()}
-        onForward={() => void forward()}
-        onRefresh={() => void loadTree()}
-        searchValue={searchQuery}
-        onSearchChange={setSearchQuery}
-        shareMenuItems={shareMenuItems}
-        onShareMenuClick={handleShareMenuClick}
-        shareDisabled={!activeFile}
-        showCreateAction={false}
-        showImportAction={false}
-        showMoreAction={false}
-        extraActions={
-          <Space size={8}>
-            <Button className="notes-topbar-action" onClick={() => onNavigate?.('9')}>
-              打开笔记
-            </Button>
-            <Button className="notes-topbar-action" onClick={() => void handleOpenToday()}>
-              回到今天
-            </Button>
-            <Button className="notes-topbar-action" onClick={() => void handleOpenRoot()}>
-              打开日记库根目录
-            </Button>
-          </Space>
-        }
-      />
-
-      <div className="notes-shell">
-        <div className="notes-sidebar notes-figma-sidebar" style={{ width: 360 }}>
-          <div className="notes-sidebar-header">
-            <div className="notes-sidebar-heading">
-              <div className="notes-sidebar-heading-copy">
-                <div className="notes-sidebar-title">日记库</div>
-                <div className="notes-sidebar-workspace-name" title={rootPath || ''}>
-                  {rootPath || '尚未生成日记目录'}
-                </div>
-              </div>
+      <div className="wb-workbench notes-workbench" data-testid="journal-library-workbench" data-outline-open={isOutlineOpen ? 'true' : 'false'}>
+        <button
+          type="button"
+          className="notes-rail-backdrop"
+          id="notes-rail-backdrop"
+          aria-label="收起日记目录"
+          hidden={!(isNarrowStage && !isSidebarCollapsed)}
+          onClick={() => setIsSidebarCollapsed(true)}
+        />
+        <aside
+          className="wb-left-rail notes-left-rail"
+          id="notes-left-rail"
+          aria-label="笔记文件夹与日记归档"
+          hidden={isSidebarCollapsed}
+          style={{ width: sidebarWidth }}
+        >
+          <div className="notes-rail-top">
+            <div className="tm-tablist notes-lib-tabs" role="group" aria-label="文档库切换">
+              <button type="button" className="tm-tab" data-notes-lib="notes" aria-pressed="false" onClick={() => onNavigate?.('9')}>
+                <FigmaIcon name="file-text" size={14} className="i" />
+                笔记文档
+              </button>
+              <button type="button" className="tm-tab" data-notes-lib="journals" aria-pressed="true">
+                <FigmaIcon name="book" size={14} className="i" />
+                日记库
+              </button>
             </div>
-            <div
-              role="note"
-              style={{
-                marginTop: 8,
-                borderRadius: 10,
-                padding: '8px 10px',
-                fontSize: 12,
-                lineHeight: 1.5,
-                color: 'var(--color-text-secondary)',
-                background: 'var(--color-bg-subtle)',
-                border: '1px solid var(--color-border-light)',
-              }}
-            >
+
+            <div className="notes-journal-rail-bar">
+              <button type="button" className="paper-btn paper-btn--primary notes-journal-today-btn" id="notes-new-btn" onClick={() => void handleOpenToday()}>
+                <FigmaIcon name="plus" size={13} className="i" />
+                <span>{hasTodayJournal ? '打开今日日记' : '新建今日日记'}</span>
+              </button>
+              <button
+                type="button"
+                className="notes-icon-bar__btn"
+                aria-pressed={isSearchOpen || isSearchMode}
+                title="搜索日记"
+                aria-label="展开或收起搜索框"
+                onClick={() => setIsSearchOpen((open) => {
+                  if (open) setSearchQuery('');
+                  return !open;
+                })}
+              >
+                <FigmaIcon name="search" size={15} className="i" />
+              </button>
+            </div>
+
+            {isSearchOpen || isSearchMode ? (
+              <div className="notes-rail-search" id="notes-search-box">
+                <FigmaIcon name="search" size={13} className="i" />
+                <label htmlFor="notes-search-input" className="notes-sr-only">搜索标题或正文</label>
+                <input
+                  id="notes-search-input"
+                  type="text"
+                  value={searchQuery}
+                  placeholder="搜索日记标题或正文…"
+                  autoComplete="off"
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      setSearchQuery('');
+                      setIsSearchOpen(false);
+                    }
+                  }}
+                />
+                {isSearchMode ? (
+                  <button type="button" className="notes-rail-search__clear" aria-label="清空搜索" title="清空搜索" onClick={() => setSearchQuery('')}>×</button>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div role="note" className="notes-journal-notice" style={{ color: 'var(--color-text-secondary)' }}>
               当前阶段日记库仍不开放正式删除入口，清空正文只会保留为空白日记。
+            </div>
+
+            <div className="notes-filter-strip" role="group" aria-label="心情筛选">
+              <button
+                type="button"
+                className="notes-filter-chip"
+                aria-pressed={activeMoodFilter === 'all'}
+                onClick={() => setActiveMoodFilter('all')}
+              >
+                全部
+              </button>
+              {JOURNAL_MOODS.map((mood) => (
+                <button
+                  key={mood.key}
+                  type="button"
+                  className="notes-filter-chip"
+                  data-notes-mood={mood.key}
+                  aria-pressed={activeMoodFilter === mood.key}
+                  onClick={() => setActiveMoodFilter(mood.key)}
+                >
+                  <i className="notes-mood-dot" style={{ background: mood.color }} aria-hidden="true" />
+                  {mood.key}
+                </button>
+              ))}
             </div>
           </div>
 
-          <div className="notes-sidebar-content">{renderSidebarContent()}</div>
-        </div>
-
-        <div className="notes-editor notes-figma-editor">
-          {activeFile ? (
-            <Suspense fallback={journalEditorLoadingFallback}>
-              <MdxEditorWrapper
-                key={activeFile}
-                markdown={fileContent}
-                fileName={activeFile}
-                relativePath={activeRelativePath}
-                onChange={(markdown) => {
-                  updateDraft(activeFile, markdown);
-                }}
-                saveState={saveState}
-                titleEditable={false}
+          <div className={`notes-tree-scroll scroll-hint-y ${treeScrollbar.scrollbarClassName}`} id="notes-tree-scroll" onScroll={treeScrollbar.handleScroll}>
+            {isSearchMode ? (
+              <div className="notes-search-summary">
+                {`搜索结果 ${searchState === 'loading' ? '…' : searchResults.length} 条`}
+              </div>
+            ) : null}
+            {isLoading && fileTree.length === 0 ? (
+              <div className="notes-loading"><CustomLoading size={28} /></div>
+            ) : displayFileTree.length === 0 ? (
+              <div className="notes-rail-empty">
+                <span>
+                  {isSearchMode
+                    ? '没有找到匹配的日记'
+                    : activeMoodFilter !== 'all'
+                      ? `没有「${activeMoodFilter}」心情的日记`
+                      : '还没有可查看的日记'}
+                </span>
+                {isSearchMode ? (
+                  <span className="notes-rail-empty__hint">试试更换关键词或清空筛选条件</span>
+                ) : activeMoodFilter !== 'all' ? (
+                  <span className="notes-rail-empty__hint">切换其他心情或恢复显示全部日记</span>
+                ) : null}
+                <button
+                  type="button"
+                  className="notes-mini-btn"
+                  onClick={() => {
+                    if (isSearchMode) setSearchQuery('');
+                    else if (activeMoodFilter !== 'all') setActiveMoodFilter('all');
+                    else void loadTree();
+                  }}
+                >
+                  {isSearchMode ? '清空搜索' : activeMoodFilter !== 'all' ? '恢复全部' : '重新加载'}
+                </button>
+              </div>
+            ) : (
+              <PrototypeFileTree
+                treeData={displayFileTree}
+                activeFile={activeFile}
+                onSelect={(path) => void openFile(path)}
+                onRename={() => undefined}
+                onDelete={() => undefined}
+                onMove={() => undefined}
+                readOnly
+                moodByPath={moodByPath}
+                starredPaths={starredJournalPaths}
               />
-            </Suspense>
-          ) : (
-            <div className="notes-empty">
-              <div className="notes-empty-card">
-                <FigmaIcon name="file-text" size={56} />
-                <div className="notes-empty-title">选择一篇日记开始查看</div>
-                <div className="notes-empty-copy">
-                  {rootPath ? `当前根目录 · ${rootPath}` : '当前还没有可用的日记目录'}
+            )}
+          </div>
+
+          <div
+            className="notes-sidebar-resize"
+            role="separator"
+            aria-label="调整侧栏宽度"
+            aria-orientation="vertical"
+            aria-valuemin={SIDEBAR_MIN_WIDTH}
+            aria-valuemax={SIDEBAR_MAX_WIDTH}
+            aria-valuenow={sidebarWidth}
+            tabIndex={0}
+            onMouseDown={handleSidebarResizeStart}
+            onKeyDown={handleSidebarResizeKeyDown}
+          />
+        </aside>
+
+        <div className={`wb-center-stage notes-center-stage${activeFile ? '' : ' is-empty'}`} id="notes-center-stage">
+          {activeFile ? (
+            <>
+              <header className="notes-stage-head">
+                <div className="notes-stage-head__left">
+                  <button
+                    type="button"
+                    className="notes-head-icon-btn sidebar-toggle"
+                    id="notes-toggle-left-btn"
+                    data-side="left"
+                    aria-expanded={!isSidebarCollapsed}
+                    aria-controls="notes-left-rail"
+                    aria-label="展开或收起文档目录"
+                    title="展开或收起文档目录"
+                    onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+                  >
+                    <FigmaIcon name="sidebar-left" size={16} className="i" />
+                  </button>
+                  <span className="notes-head-path" title={rootPath || ''}>
+                    {formatJournalHeaderPath(activeRelativePath)}
+                  </span>
+                  <span className="notes-head-sep" aria-hidden="true">/</span>
+                  <span className="notes-head-journal-title">
+                    {activeRelativePath ? getBasename(activeRelativePath).replace(/\.md$/i, '') : '今日日记'}
+                  </span>
                 </div>
-                <div className="notes-empty-actions">
-                  <Button type="primary" onClick={() => void handleOpenToday()}>
-                    回到今天
-                  </Button>
+                <div className="notes-stage-head__right">
+                  <Dropdown
+                    menu={{
+                      items: [
+                        { key: 'apply', label: '套用日记模板' },
+                        { key: 'save', label: '用当前内容更新模板' },
+                      ],
+                      onClick: ({ key }: { key: string }) => {
+                        if (key === 'apply') handleApplyTemplate();
+                        if (key === 'save') handleSaveTemplate();
+                      },
+                    }}
+                    trigger={['click']}
+                    placement="bottomRight"
+                    classNames={{ root: paperFloatingPanelClassNames.dropdown }}
+                  >
+                    <button type="button" className="notes-doc-action-btn" aria-label="套用或管理日记模板" title="套用或管理日记模板">
+                      <FigmaIcon name="file-text" size={14} className="i" />
+                      <span>模板</span>
+                    </button>
+                  </Dropdown>
+
+                  <Dropdown
+                    menu={{
+                      items: JOURNAL_MOODS.map((mood) => ({
+                        key: mood.key,
+                        label: (
+                          <span className="notes-mood-option">
+                            <i className="notes-mood-dot" style={{ background: mood.color }} aria-hidden="true" />
+                            <span>{mood.key}</span>
+                            {activeMood === mood.key ? <span className="notes-more-check">✓</span> : null}
+                          </span>
+                        ),
+                      })),
+                      onClick: ({ key }: { key: string }) => {
+                        void handleSelectMood(key as JournalMood);
+                      },
+                    }}
+                    trigger={['click']}
+                    placement="bottomRight"
+                    classNames={{ root: paperFloatingPanelClassNames.dropdown }}
+                  >
+                    <button type="button" className="notes-doc-action-btn" aria-label="切换当日心情" title="切换当日心情">
+                      <i
+                        className="notes-mood-dot"
+                        style={activeMood
+                          ? { background: getJournalMoodColor(activeMood) }
+                          : { background: 'transparent', border: '1px dashed var(--n-text-3)' }}
+                        aria-hidden="true"
+                      />
+                      <span>{activeMood || '心情'}</span>
+                    </button>
+                  </Dropdown>
+
+                  <button
+                    type="button"
+                    className={`notes-head-icon-btn${activeMeta?.starred ? ' is-starred' : ''}`}
+                    aria-pressed={Boolean(activeMeta?.starred)}
+                    aria-label={activeMeta?.starred ? '取消收藏' : '收藏此日记'}
+                    title={activeMeta?.starred ? '取消收藏' : '收藏此日记'}
+                    onClick={() => void handleToggleStar()}
+                  >
+                    <FigmaIcon name="star" size={15} className="i" />
+                  </button>
+
+                  <Dropdown
+                    menu={{
+                      items: [
+                        { key: 'copy-markdown', label: '复制全文', disabled: !activeFile },
+                        { key: 'export-md', label: '导出为 Markdown (.md)', disabled: !activeFile },
+                        { key: 'print', label: '打印', disabled: !activeFile },
+                        { type: 'divider' as const },
+                        { key: 'toggle-width', label: '切换栏宽', disabled: !activeFile },
+                        { key: 'outline', label: isOutlineOpen ? '隐藏目录大纲' : '显示目录大纲' },
+                        { type: 'divider' as const },
+                        { key: 'font-sans', label: `默认字体${fontFamily === 'sans' ? ' ✓' : ''}` },
+                        { key: 'font-serif', label: `衬线字体${fontFamily === 'serif' ? ' ✓' : ''}` },
+                        { key: 'font-sm', label: `小号字${fontSize === 'sm' ? ' ✓' : ''}` },
+                        { key: 'font-md', label: `中号字${fontSize === 'md' ? ' ✓' : ''}` },
+                        { key: 'font-lg', label: `大号字${fontSize === 'lg' ? ' ✓' : ''}` },
+                        { type: 'divider' as const },
+                        { key: 'refresh', label: '刷新' },
+                        { key: 'open-root', label: '打开日记库根目录' },
+                        { key: 'open-notes', label: '打开笔记' },
+                      ],
+                      onClick: ({ key }: { key: string }) => {
+                        void handleMoreMenuClick(key);
+                      },
+                    }}
+                    trigger={['click']}
+                    placement="bottomRight"
+                    classNames={{ root: paperFloatingPanelClassNames.dropdown }}
+                  >
+                    <button type="button" className="notes-head-icon-btn" aria-label="更多排版与文档设置" title="更多排版与文档设置">
+                      <FigmaIcon name="more" size={15} className="i" />
+                    </button>
+                  </Dropdown>
+                </div>
+              </header>
+
+              <Suspense fallback={journalEditorLoadingFallback}>
+                <MdxEditorWrapper
+                  key={activeFile}
+                  markdown={fileContent}
+                  fileName={activeFile}
+                  relativePath={activeRelativePath}
+                  onChange={(markdown) => {
+                    updateDraft(activeFile, markdown);
+                  }}
+                  saveState={saveState}
+                  titleEditable={false}
+                  showTitlebar={false}
+                  fontFamily={fontFamily}
+                  fontSize={fontSize}
+                />
+              </Suspense>
+            </>
+          ) : (
+            <>
+              <header className="notes-stage-head">
+                <div className="notes-stage-head__left">
+                  <button
+                    type="button"
+                    className="notes-head-icon-btn sidebar-toggle"
+                    aria-expanded={!isSidebarCollapsed}
+                    aria-label="展开或收起文档目录"
+                    title="展开或收起文档目录"
+                    onClick={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+                  >
+                    <FigmaIcon name="sidebar-left" size={16} className="i" />
+                  </button>
+                  <span className="notes-head-path">日记库</span>
+                </div>
+              </header>
+              <div className="notes-empty-stage">
+                <span className="notes-empty-stage__icon" aria-hidden="true">
+                  <FigmaIcon name="book" size={22} className="i" />
+                </span>
+                <h3>
+                  {isSearchMode
+                    ? '没有找到匹配的日记'
+                    : activeMoodFilter !== 'all'
+                      ? `没有「${activeMoodFilter}」心情的日记`
+                      : fileTree.length
+                        ? '选择一篇日记开始查看'
+                        : '还没有可查看的日记'}
+                </h3>
+                <p>
+                  {isSearchMode
+                    ? '试试更换关键词或清空筛选条件。'
+                    : fileTree.length
+                      ? '从左侧日期目录选择一篇日记，或回到今天继续记录。'
+                      : '先在每日总结里写下今日记录，日记库会自动生成文档。'}
+                </p>
+                <div className="notes-empty-stage__actions">
+                  {activeMoodFilter !== 'all' ? (
+                    <Button onClick={() => setActiveMoodFilter('all')}>恢复全部</Button>
+                  ) : null}
+                  <Button type="primary" onClick={() => void handleOpenToday()}>回到今天</Button>
                   <Button onClick={() => void loadTree()}>重新加载</Button>
                 </div>
               </div>
-            </div>
+            </>
           )}
         </div>
-        </div>
+
+        {isOutlineOpen ? (
+          <NotesOutlineRail
+            markdown={fileContent}
+            onSelectHeading={handleOutlineSelect}
+            onClose={() => setIsOutlineOpen(false)}
+            updatedText={formatJournalUpdatedAt(activeMeta?.updatedAt)
+              ?? (saveState === 'saving' ? '保存中' : saveState === 'dirty' ? '未保存' : '已同步每日总结')}
+          />
+        ) : null}
       </div>
 
       <PaperModal

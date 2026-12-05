@@ -120,17 +120,16 @@ const treeWithoutToday = [
   },
 ];
 
-const openMissingTodayPrompt = async () => {
-  await clickOpenToday();
-  await screen.findByText('今天还没有日记', {}, { timeout: 3000 });
-  return screen.getByRole('dialog');
-};
-
 const clickOpenToday = async () => {
-  const openTodayButtons = await screen.findAllByRole('button', { name: '回到今天' });
+  const openTodayButtons = await screen.findAllByRole('button', { name: /回到今天|打开今日日记|新建今日日记/ });
   await act(async () => {
     fireEvent.click(openTodayButtons[0]);
   });
+};
+
+const openJournalSearch = () => {
+  fireEvent.click(screen.getByRole('button', { name: '展开或收起搜索框' }));
+  return screen.getByRole('textbox', { name: '搜索标题或正文' });
 };
 
 describe('JournalLibraryPage', () => {
@@ -174,6 +173,7 @@ describe('JournalLibraryPage', () => {
     revealMock.mockResolvedValue({ success: true });
 
     upsertEntryMock.mockReset();
+    upsertEntryMock.mockResolvedValue({ success: false });
   });
 
   afterEach(() => {
@@ -220,7 +220,7 @@ describe('JournalLibraryPage', () => {
 
     render(<JournalLibraryPage />);
 
-    fireEvent.change(await screen.findByRole('textbox', { name: '搜索笔记' }), {
+    fireEvent.change(openJournalSearch(), {
       target: { value: '2026-03-17' },
     });
 
@@ -228,7 +228,7 @@ describe('JournalLibraryPage', () => {
       expect(searchMock).toHaveBeenCalledWith('2026-03-17', { limit: 50 });
     });
 
-    fireEvent.click(await screen.findByRole('button', { name: /2026-03-17\.md/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /2026-03-17/ }));
 
     await waitFor(() => {
       expect(readFileMock).toHaveBeenCalledWith('C:\\Journals\\2026\\2026-03\\2026-03-17.md');
@@ -317,12 +317,11 @@ describe('JournalLibraryPage', () => {
 
     render(<JournalLibraryPage />);
 
-    expect((await screen.findAllByRole('button', { name: '回到今天' })).length).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: '打开日记库根目录' })).toBeInTheDocument();
+    expect((await screen.findAllByRole('button', { name: /回到今天|打开今日日记|新建今日日记/ })).length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: '新建笔记' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '导入 Markdown' })).not.toBeInTheDocument();
 
-    fireEvent.change(await screen.findByRole('textbox', { name: '搜索笔记' }), {
+    fireEvent.change(openJournalSearch(), {
       target: { value: '2026-03-17' },
     });
 
@@ -330,7 +329,7 @@ describe('JournalLibraryPage', () => {
       expect(searchMock).toHaveBeenCalledWith('2026-03-17', { limit: 50 });
     });
 
-    fireEvent.click(await screen.findByRole('button', { name: /2026-03-17\.md/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /2026-03-17/ }));
 
     await waitFor(() => {
       expect(readFileMock).toHaveBeenLastCalledWith('C:\\Journals\\2026\\2026-03\\2026-03-17.md');
@@ -342,7 +341,8 @@ describe('JournalLibraryPage', () => {
       expect(readFileMock).toHaveBeenLastCalledWith('C:\\Journals\\2026\\2026-03\\2026-03-18.md');
     });
 
-    fireEvent.click(screen.getByRole('button', { name: '打开日记库根目录' }));
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    fireEvent.click(await screen.findByText('打开日记库根目录'));
 
     await waitFor(() => {
       expect(openRootMock).toHaveBeenCalledTimes(1);
@@ -368,7 +368,7 @@ describe('JournalLibraryPage', () => {
     expect(screen.queryByRole('textbox', { name: 'journal-editor' })).not.toBeInTheDocument();
   });
 
-  it('shows an explicit prompt when today journal is missing', async () => {
+  it('falls back to an explicit prompt when today journal creation fails', async () => {
     readDirMock.mockResolvedValue({
       success: true,
       rootPath: 'C:\\Journals',
@@ -394,13 +394,14 @@ describe('JournalLibraryPage', () => {
 
     render(<JournalLibraryPage onNavigate={onNavigate} />);
 
-    const modal = await openMissingTodayPrompt();
+    await clickOpenToday();
+    const modal = await screen.findByRole('dialog');
     fireEvent.click(within(modal).getByRole('button', { name: '跳到每日总结' }));
 
     expect(onNavigate).toHaveBeenCalledWith('1');
   });
 
-  it('creates today journal from the template when requested from the missing-today prompt', async () => {
+  it('creates today journal from the template in one click', async () => {
     localStorage.setItem('dailyJournalTemplate', '# Today\n\nTemplate body');
     readDirMock
       .mockResolvedValueOnce({
@@ -434,8 +435,7 @@ describe('JournalLibraryPage', () => {
 
     render(<JournalLibraryPage />);
 
-    const modal = await openMissingTodayPrompt();
-    fireEvent.click(within(modal).getByRole('button', { name: '直接创建' }));
+    await clickOpenToday();
 
     await waitFor(() => {
       expect(upsertEntryMock).toHaveBeenCalledWith({
@@ -485,8 +485,7 @@ describe('JournalLibraryPage', () => {
 
     render(<JournalLibraryPage />);
 
-    const modal = await openMissingTodayPrompt();
-    fireEvent.click(within(modal).getByRole('button', { name: '直接创建' }));
+    await clickOpenToday();
 
     await waitFor(() => {
       expect(upsertEntryMock).toHaveBeenCalledWith({
@@ -562,7 +561,7 @@ describe('JournalLibraryPage', () => {
 
     render(<JournalLibraryPage onNavigate={onNavigate} />);
 
-    const button = await screen.findByRole('button', { name: /打开笔记/ });
+    const button = await screen.findByRole('button', { name: '笔记文档' });
     fireEvent.click(button);
 
     expect(onNavigate).toHaveBeenCalledWith('9');

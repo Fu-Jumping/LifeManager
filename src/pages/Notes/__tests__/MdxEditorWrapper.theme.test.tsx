@@ -8,6 +8,7 @@ let isDarkMode = true;
 const mdxEditorMethods = {
   insertMarkdown: vi.fn(),
   focus: vi.fn(),
+  setMarkdown: vi.fn(),
 };
 
 vi.mock('../../../context/ThemeContext', () => ({
@@ -86,6 +87,7 @@ describe('MdxEditorWrapper theme and state binding', () => {
   beforeEach(() => {
     mdxEditorMethods.insertMarkdown.mockReset();
     mdxEditorMethods.focus.mockReset();
+    mdxEditorMethods.setMarkdown.mockReset();
   });
 
   it('adds the dark theme class when the app theme is dark', () => {
@@ -112,22 +114,23 @@ describe('MdxEditorWrapper theme and state binding', () => {
   it('resets preview mode when the file changes', () => {
     isDarkMode = true;
     const { rerender } = render(<MdxEditorWrapper markdown="x" fileName="C:\\notes\\a.md" onChange={() => {}} isSaving={false} />);
-    fireEvent.click(screen.getByRole('button', { name: '实时预览' }));
-    expect(screen.getByRole('button', { name: '编辑模式' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '实时排版' }));
+    fireEvent.click(screen.getByText('实时预览'));
+    expect(screen.getByRole('button', { name: '实时预览' })).toBeInTheDocument();
 
     rerender(<MdxEditorWrapper markdown="y" fileName="C:\\notes\\b.md" onChange={() => {}} isSaving={false} />);
-    expect(screen.getByRole('button', { name: '实时预览' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '实时排版' })).toBeInTheDocument();
   });
 
   it('keeps the title input and character counter in sync with the current file', () => {
     isDarkMode = true;
     const { rerender } = render(<MdxEditorWrapper markdown="abc" fileName="C:\\notes\\a.md" onChange={() => {}} isSaving={false} />);
     expect(screen.getByDisplayValue('a')).toBeInTheDocument();
-    expect(screen.getByText('字符: 3')).toBeInTheDocument();
+    expect(screen.getByText(/字符: 3/)).toBeInTheDocument();
 
     rerender(<MdxEditorWrapper markdown="123456" fileName="C:\\notes\\b.md" onChange={() => {}} isSaving={false} />);
     expect(screen.getByDisplayValue('b')).toBeInTheDocument();
-    expect(screen.getByText('字符: 6')).toBeInTheDocument();
+    expect(screen.getByText(/字符: 6/)).toBeInTheDocument();
   });
 
   it('syncs the body class used by dark-mode portal content', () => {
@@ -148,13 +151,13 @@ describe('MdxEditorWrapper theme and state binding', () => {
     const { rerender } = render(
       <MdxEditorWrapper markdown="x" fileName="C:\\notes\\a.md" onChange={() => {}} saveState="dirty" isSaving={false} />,
     );
-    expect(screen.getByText('未保存')).toBeInTheDocument();
+    expect(screen.getAllByText('未保存').length).toBeGreaterThan(0);
 
     rerender(<MdxEditorWrapper markdown="x" fileName="C:\\notes\\a.md" onChange={() => {}} saveState="saving" isSaving={false} />);
-    expect(screen.getByText('保存中')).toBeInTheDocument();
+    expect(screen.getAllByText('保存中').length).toBeGreaterThan(0);
 
     rerender(<MdxEditorWrapper markdown="x" fileName="C:\\notes\\a.md" onChange={() => {}} saveState="error" isSaving={false} />);
-    expect(screen.getByText('保存失败')).toBeInTheDocument();
+    expect(screen.getAllByText('保存失败').length).toBeGreaterThan(0);
   });
 
   it('rolls the local title back when rename fails', async () => {
@@ -204,7 +207,8 @@ describe('MdxEditorWrapper theme and state binding', () => {
       <MdxEditorWrapper markdown="# 只读" fileName="C:\\notes\\a.md" onChange={onChange} isSaving={false} />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '实时预览' }));
+    fireEvent.click(screen.getByRole('button', { name: '实时排版' }));
+    fireEvent.click(screen.getByText('实时预览'));
 
     expect(screen.getByTestId('markdown-read-renderer')).toHaveAttribute('data-markdown', '# 只读');
     expect(screen.queryByTestId('mdx')).not.toBeInTheDocument();
@@ -262,5 +266,27 @@ describe('MdxEditorWrapper theme and state binding', () => {
 
     expect(result).toBe(true);
     expect(mdxEditorMethods.insertMarkdown).not.toHaveBeenCalled();
+  });
+
+  it('syncs external markdown updates (e.g. applying a journal template) into the live MDXEditor instance', () => {
+    isDarkMode = false;
+    const { rerender } = render(
+      <MdxEditorWrapper markdown="旧正文" fileName="C:\\Journals\\2026-12-05.md" onChange={() => {}} isSaving={false} />,
+    );
+    expect(mdxEditorMethods.setMarkdown).not.toHaveBeenCalled();
+
+    rerender(
+      <MdxEditorWrapper markdown={'# 今日模板\n\n- 重点'} fileName="C:\\Journals\\2026-12-05.md" onChange={() => {}} isSaving={false} />,
+    );
+    expect(mdxEditorMethods.setMarkdown).toHaveBeenCalledWith('# 今日模板\n\n- 重点');
+  });
+
+  it('counts non-whitespace characters consistently with NotesOutlineRail in the statusbar', () => {
+    isDarkMode = false;
+    const { container } = render(
+      <MdxEditorWrapper markdown={'你好 世界\n第二行'} fileName="C:\\notes\\count.md" onChange={() => {}} isSaving={false} />,
+    );
+
+    expect(container.querySelector('.notes-statusbar')).toHaveTextContent('字符: 7 · 约 1 分钟');
   });
 });

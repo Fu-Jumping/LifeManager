@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   AdmonitionDirectiveDescriptor,
   BoldItalicUnderlineToggles,
@@ -54,20 +54,40 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
   editorRef,
   onPasteCapture,
   onChange,
-}) => (
-  <div
-    className="notes-editor-surface-inner"
-    onPasteCapture={onPasteCapture}
-    style={{ flex: '1 1 auto', minWidth: 0, minHeight: 0, width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}
-  >
-    <MDXEditor
-      ref={editorRef}
-      key={fileName || 'notes-empty-editor'}
-      markdown={markdown}
-      onChange={onChange}
-      className={`notes-mdxeditor ${isDarkMode ? 'dark-theme' : ''}`}
-      contentEditableClassName={`mdxeditor-content-editable notes-editor-content-body notes-editor-content-body--${displayMode}`}
-      translation={notesEditorTranslation}
+}) => {
+  const lastSyncedMarkdownRef = useRef(markdown);
+  const lastFileNameRef = useRef(fileName);
+
+  useEffect(() => {
+    if (lastFileNameRef.current !== fileName) {
+      lastFileNameRef.current = fileName;
+      lastSyncedMarkdownRef.current = markdown;
+      return;
+    }
+
+    if (markdown !== lastSyncedMarkdownRef.current) {
+      editorRef.current?.setMarkdown?.(markdown);
+      lastSyncedMarkdownRef.current = markdown;
+    }
+  }, [editorRef, fileName, markdown]);
+
+  return (
+    <div
+      className="notes-editor-surface-inner"
+      onPasteCapture={onPasteCapture}
+      style={{ flex: '1 1 auto', minWidth: 0, minHeight: 0, width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}
+    >
+      <MDXEditor
+        ref={editorRef}
+        key={fileName || 'notes-empty-editor'}
+        markdown={markdown}
+        onChange={(nextMarkdown) => {
+          lastSyncedMarkdownRef.current = nextMarkdown;
+          onChange(nextMarkdown);
+        }}
+        className={`notes-mdxeditor ${isDarkMode ? 'dark-theme' : ''}`}
+        contentEditableClassName={`mdxeditor-content-editable notes-editor-content-body notes-editor-content-body--${displayMode}`}
+        translation={notesEditorTranslation}
       plugins={[
         headingsPlugin(),
         listsPlugin(),
@@ -150,8 +170,9 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
           ),
         }),
       ]}
-    />
-  </div>
-);
+      />
+    </div>
+  );
+};
 
 export default NotesEditableMdxSurface;

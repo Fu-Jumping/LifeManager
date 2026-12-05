@@ -1862,30 +1862,49 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
 }
 
 .notes-paper-stage {
-  width: min(calc(100% - 32px), 1500px);
+  width: 100%;
+  max-width: none;
   height: 100%;
   min-height: 0;
-  margin: 0 auto;
-  padding: 16px 0;
+  margin: 0;
+  padding: 0;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 0;
+  overflow: hidden;
 }
 
-/* 顶栏：纸面白条，无玻璃、无径向高光 */
+/* 顶栏：中栏内嵌 52px 工具带，右侧预留窗口按钮安全区 */
 .notes-paper-scene .notes-topbar {
-  min-height: 56px;
+  min-height: 52px;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 0;
-  padding: 8px 12px;
-  background: var(--notes-surface);
-  border: 1px solid var(--notes-line);
-  border-radius: var(--notes-radius);
+  margin: 0;
+  padding: 10px calc(var(--lm-win-controls-inset, 134px) + 14px) 10px 14px;
+  background: var(--notes-bg);
+  border: 0;
+  border-bottom: 1px solid var(--notes-line);
+  border-radius: 0;
   box-shadow: none;
+  box-sizing: border-box;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.notes-paper-scene .notes-topbar button,
+.notes-paper-scene .notes-topbar input,
+.notes-paper-scene .notes-topbar textarea,
+.notes-paper-scene .notes-topbar select,
+.notes-paper-scene .notes-topbar a,
+.notes-paper-scene .notes-topbar [role='button'] {
+  -webkit-app-region: no-drag;
+}
+
+.notes-shell[data-outline-open='true'] .notes-topbar {
+  padding-inline-end: 14px;
 }
 
 .notes-paper-scene .notes-topbar::before,
@@ -1909,6 +1928,11 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
 .notes-paper-scene .notes-topbar-left,
 .notes-paper-scene .notes-topbar-right {
   gap: 4px;
+}
+
+.notes-paper-scene .notes-topbar-right {
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .notes-paper-scene .notes-topbar-center {
@@ -2001,14 +2025,26 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
   box-shadow: none;
 }
 
-/* 工作区：白卡侧栏 + 白卡编辑器，页面本身不滚 */
+/* 工作区：左轻栏 + 中主纸面 + 右大纲，全部贴边无卡片外框 */
 .notes-paper-scene .notes-shell {
   flex: 1;
   min-height: 0;
   display: flex;
-  gap: 12px;
+  gap: 0;
   overflow: hidden;
   background: transparent;
+}
+
+.notes-paper-scene .notes-center-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--notes-surface);
+  container-type: inline-size;
 }
 
 .notes-root.notes-paper-scene .notes-shell,
@@ -2024,16 +2060,22 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--notes-surface);
-  border: 1px solid var(--notes-line);
-  border-radius: var(--notes-radius);
+  border: 0;
+  border-radius: 0;
   box-shadow: none;
   color: var(--notes-text);
 }
 
+.notes-paper-scene .notes-sidebar {
+  background: color-mix(in srgb, var(--lm-paper-surface-subtle) 62%, var(--lm-paper-bg));
+  padding-top: 10px;
+}
+
 .notes-paper-scene .notes-editor {
+  flex: 1 1 auto;
   flex-direction: row;
   align-items: stretch;
+  background: var(--notes-surface);
 }
 
 /* 侧栏固定头/尾，文件树占满剩余高度并在内部滚动 */
@@ -2092,6 +2134,12 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
 
 .notes-paper-scene .notes-sidebar-workspace-name {
   color: var(--notes-text-soft);
+}
+
+.notes-paper-scene .notes-journal-notice {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .notes-paper-scene .notes-tree {
@@ -2277,15 +2325,57 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
   --notes-editor-panel-focus-shadow: var(--lm-paper-shadow-card);
 }
 
-.notes-paper-scene .notes-editor-surface--narrow .notes-mdxeditor [class*='rootContentEditableWrapper'] > div:first-child,
-.notes-paper-scene .notes-editor-surface--wide .notes-mdxeditor [class*='rootContentEditableWrapper'] > div:first-child {
-  border-radius: var(--notes-radius);
-  box-shadow: var(--lm-paper-shadow-card);
+.notes-paper-scene .notes-editor-surface--narrow .notes-mdxeditor [class*='rootContentEditableWrapper'] > :first-child,
+.notes-paper-scene .notes-editor-surface--wide .notes-mdxeditor [class*='rootContentEditableWrapper'] > :first-child {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
 }
 
-.notes-paper-scene .notes-editor-surface--narrow .notes-mdxeditor [class*='rootContentEditableWrapper'] > div:first-child:focus-within,
-.notes-paper-scene .notes-editor-surface--wide .notes-mdxeditor [class*='rootContentEditableWrapper'] > div:first-child:focus-within {
-  box-shadow: var(--lm-paper-shadow-card);
+.notes-paper-scene .notes-editor-surface--narrow .notes-mdxeditor [class*='rootContentEditableWrapper'] > :first-child:focus-within,
+.notes-paper-scene .notes-editor-surface--wide .notes-mdxeditor [class*='rootContentEditableWrapper'] > :first-child:focus-within {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none;
+}
+
+.notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper'],
+.notes-paper-scene .notes-tree,
+.notes-outline-rail__scroll {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--notes-line-strong) 72%, transparent) transparent;
+}
+
+.notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar,
+.notes-paper-scene .notes-tree::-webkit-scrollbar,
+.notes-outline-rail__scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+  background: transparent;
+}
+
+.notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-track,
+.notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-track-piece,
+.notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-corner,
+.notes-paper-scene .notes-tree::-webkit-scrollbar-track,
+.notes-paper-scene .notes-tree::-webkit-scrollbar-track-piece,
+.notes-paper-scene .notes-tree::-webkit-scrollbar-corner,
+.notes-outline-rail__scroll::-webkit-scrollbar-track,
+.notes-outline-rail__scroll::-webkit-scrollbar-track-piece,
+.notes-outline-rail__scroll::-webkit-scrollbar-corner {
+  background: transparent;
+  border: 0;
+}
+
+.notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper']::-webkit-scrollbar-thumb,
+.notes-paper-scene .notes-tree::-webkit-scrollbar-thumb,
+.notes-outline-rail__scroll::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--notes-line-strong) 72%, transparent);
+  background-clip: content-box;
 }
 
 .notes-paper-scene .notes-mdxeditor .mdxeditor-toolbar,
@@ -2318,6 +2408,258 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
 .notes-paper-scene .notes-figma-editor__right-vine,
 .notes-paper-scene .notes-figma-editor__terrarium {
   display: none !important;
+}
+
+/* 右侧大纲：全高轻栏，顶部 52px 窗口按钮安全带 */
+.notes-outline-rail {
+  flex: 0 0 240px;
+  width: 240px;
+  min-width: 0;
+  min-height: 0;
+  padding: 52px 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--lm-paper-surface-subtle) 62%, var(--lm-paper-bg));
+  color: var(--notes-text);
+  box-sizing: border-box;
+}
+
+.notes-outline-rail__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 6px;
+  color: var(--notes-text);
+}
+
+.notes-outline-rail__head > svg {
+  flex: none;
+  color: var(--notes-accent);
+}
+
+.notes-outline-rail__head h3 {
+  flex: 1 1 auto;
+  margin: 0;
+  color: var(--notes-text);
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.notes-outline-rail__head span {
+  color: var(--notes-text-tertiary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.notes-outline-rail__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.notes-outline-rail__list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.notes-outline-rail__link {
+  display: block;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-inline-start: 2px solid transparent;
+  border-radius: 0 6px 6px 0;
+  background: transparent;
+  color: var(--notes-text-soft);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.notes-outline-rail__link:hover,
+.notes-outline-rail__link:focus-visible {
+  background: var(--lm-paper-fill);
+  color: var(--notes-text);
+  outline: none;
+}
+
+.notes-outline-rail__link.is-active {
+  border-inline-start-color: var(--notes-accent);
+  background: var(--notes-accent-soft);
+  color: var(--notes-accent);
+  font-weight: 600;
+}
+
+.notes-outline-rail__link[data-level='2'] {
+  padding-inline-start: 16px;
+}
+
+.notes-outline-rail__link[data-level='3'] {
+  padding-inline-start: 26px;
+  font-size: 11.5px;
+}
+
+.notes-outline-rail__link[data-level='4'] {
+  padding-inline-start: 34px;
+  font-size: 11.5px;
+}
+
+.notes-outline-rail__empty {
+  padding: 6px 4px;
+  color: var(--notes-text-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.notes-outline-rail__stats {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 4px 0;
+  border-top: 1px solid var(--notes-line);
+}
+
+.notes-outline-rail__stats > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--notes-text-tertiary);
+  font-size: 11px;
+}
+
+.notes-outline-rail__stats strong {
+  color: var(--notes-text-soft);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.notes-paper-scene .notes-outline-toggle.ant-btn.is-active {
+  background: var(--notes-accent-soft);
+  color: var(--notes-accent);
+}
+
+.notes-paper-scene .notes-topbar-search.ant-input-affix-wrapper {
+  width: min(360px, 100%);
+  height: 32px;
+  border-radius: 8px;
+  background: var(--lm-paper-surface-subtle);
+  border-color: var(--notes-line);
+}
+
+/* 深色暖炭：顶栏、侧栏、大纲、代码块、引用块与滚动条 */
+html[data-color-mode='dark'] .notes-paper-scene .notes-topbar {
+  background: var(--lm-paper-bg);
+  border-bottom-color: var(--lm-paper-line);
+}
+
+html[data-color-mode='dark'] .notes-paper-scene .notes-sidebar,
+html[data-color-mode='dark'] .notes-outline-rail {
+  background: color-mix(in srgb, var(--lm-paper-surface-subtle) 78%, var(--lm-paper-bg));
+}
+
+html[data-color-mode='dark'] .notes-paper-scene .notes-sidebar-header,
+html[data-color-mode='dark'] .notes-paper-scene .notes-titlebar,
+html[data-color-mode='dark'] .notes-paper-scene .notes-statusbar {
+  background: transparent;
+}
+
+html[data-color-mode='dark'] .notes-paper-scene .notes-mdxeditor .notes-editor-content-body blockquote {
+  border-inline-start-color: color-mix(in srgb, var(--lm-paper-accent) 62%, var(--lm-paper-line-strong));
+  background: color-mix(in srgb, var(--lm-paper-accent) 16%, var(--lm-paper-surface));
+  color: var(--lm-paper-text);
+}
+
+html[data-color-mode='dark'] .notes-paper-scene .notes-mdxeditor .mdxeditor-content-editable pre {
+  border-color: var(--lm-paper-line-strong);
+  background: color-mix(in srgb, var(--lm-paper-bg) 76%, var(--lm-paper-surface));
+}
+
+html[data-color-mode='dark'] .notes-paper-scene .notes-mdxeditor .mdxeditor-content-editable :not(pre) > code {
+  border-color: var(--lm-paper-line-strong);
+  background: color-mix(in srgb, var(--lm-paper-surface-subtle) 82%, var(--lm-paper-bg));
+  color: color-mix(in srgb, var(--lm-paper-accent) 62%, var(--lm-paper-text));
+}
+
+html[data-color-mode='dark'] .notes-paper-scene .notes-mdxeditor .mdxeditor-toolbar,
+html[data-color-mode='dark'] .notes-paper-scene .notes-mdxeditor [class*='toolbarRoot'] {
+  background: var(--lm-paper-surface);
+  border-bottom-color: var(--lm-paper-line);
+}
+
+.notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper'] {
+  background: var(--notes-surface);
+}
+
+html[data-color-mode='dark'] .notes-paper-scene .notes-mdxeditor [class*='rootContentEditableWrapper'] {
+  background: var(--lm-paper-surface);
+}
+
+html[data-color-mode='dark'] .transient-scrollbars.is-scrolling {
+  --lm-scrollbar-thumb: rgba(244, 240, 234, 0.34);
+  scrollbar-color: var(--lm-scrollbar-thumb) transparent;
+}
+
+html[data-color-mode='dark'] .transient-scrollbars.is-scrolling::-webkit-scrollbar-thumb {
+  background: var(--lm-scrollbar-thumb);
+}
+
+html[data-color-mode='dark'] .notes-paper-scene .notes-tree::-webkit-scrollbar,
+html[data-color-mode='dark'] .notes-paper-scene .notes-outline-rail__scroll::-webkit-scrollbar {
+  width: 8px;
+  background: transparent;
+}
+
+html[data-color-mode='dark'] .notes-paper-scene .notes-tree::-webkit-scrollbar-thumb,
+html[data-color-mode='dark'] .notes-paper-scene .notes-outline-rail__scroll::-webkit-scrollbar-thumb {
+  background: rgba(244, 240, 234, 0.24);
+  border-radius: 999px;
+}
+
+@media (max-width: 1280px) {
+  .notes-outline-rail {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    z-index: 20;
+    width: 240px;
+    max-width: min(240px, calc(100% - 32px));
+    box-shadow: var(--lm-paper-shadow-float);
+  }
+
+  .notes-shell {
+    position: relative;
+  }
+
+  .notes-shell[data-outline-open='true'] .notes-topbar {
+    padding-inline-end: max(calc(var(--lm-win-controls-inset, 134px) + 14px), 254px);
+  }
+}
+
+@container (max-width: 760px) {
+  .notes-paper-scene .notes-topbar {
+    flex-wrap: wrap;
+  }
+
+  .notes-paper-scene .notes-topbar-center {
+    order: 3;
+    flex-basis: 100%;
+  }
+
+  .notes-paper-scene .notes-topbar-search.ant-input-affix-wrapper {
+    min-width: min(100%, 280px);
+    width: 100%;
+  }
 }
 
 /* 窄窗：工具带换行但不裁切，树与编辑器仍各自内部滚动 */

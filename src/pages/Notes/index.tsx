@@ -1,16 +1,18 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Suspense } from 'react';
 import { useCallback } from 'react';
-import { Button, Dropdown, Form, Input, Modal, Tooltip, message } from 'antd';
-import type { InputRef, MenuProps } from 'antd';
+import { Button, Dropdown, Form, Input, Modal, message } from 'antd';
+import type { MenuProps } from 'antd';
 import { createPortal } from 'react-dom';
 import { FigmaIcon } from '../../components/design-system';
 import type { FileNode, NoteSearchResult } from '../../global';
 import { getNotesAPI } from '../../services/notes';
 import CustomLoading from '../../components/CustomLoading';
-import FileTree from './components/FileSidebar/FileTree';
-import NotesTopBar from './components/TopBar/NotesTopBar';
+import PrototypeFileTree from './components/FileSidebar/PrototypeFileTree';
+import NotesOutlineRail from './components/Outline/NotesOutlineRail';
+import { scrollToOutlineHeading, type NotesOutlineItem } from './utils/outline';
 import { PaperModal, paperFloatingPanelClassNames, paperModalCompatClassNames } from '../../components/paper';
+import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import { useFileSystem } from './hooks/useFileSystem';
 import {
   getBasename,
@@ -22,6 +24,7 @@ import {
   normalizeNoteFileName,
 } from './utils/path';
 import './notes.css';
+import './notes-prototype.css';
 import PageLoadingState from '../../components/PageLoadingState';
 
 const JournalLibraryWorkspace = React.lazy(() => import('../JournalLibrary/JournalLibraryWorkspace'));
@@ -29,12 +32,17 @@ const MdxEditorWrapper = React.lazy(() => import('./components/Editor/MdxEditorW
 
 const SIDEBAR_WIDTH_KEY = 'notesSidebarWidth';
 const SIDEBAR_COLLAPSED_KEY = 'notesSidebarCollapsed';
-const SIDEBAR_MIN_WIDTH = 320;
+const SIDEBAR_MIN_WIDTH = 248;
 const SIDEBAR_MAX_WIDTH = 420;
-const SIDEBAR_DEFAULT_WIDTH = 360;
+const SIDEBAR_DEFAULT_WIDTH = 248;
 const SIDEBAR_KEYBOARD_STEP = 20;
 const SEARCH_DEBOUNCE_MS = 200;
 const LIBRARY_MODE_STORAGE_KEY = 'notesLibraryMode';
+const OUTLINE_OPEN_STORAGE_KEY = 'notesOutlineOpen';
+const NOTES_STARRED_STORAGE_KEY = 'notesStarredPaths';
+const NOTES_SHOW_TAGS_KEY = 'notesShowTags';
+const NOTES_FONT_FAMILY_KEY = 'notesFontFamily';
+const NOTES_FONT_SIZE_KEY = 'notesFontSize';
 
 type LibraryMode = 'notes' | 'journals';
 
@@ -119,6 +127,49 @@ const readStoredLibraryMode = (): LibraryMode => {
   return localStorage.getItem(LIBRARY_MODE_STORAGE_KEY) === 'journals' ? 'journals' : 'notes';
 };
 
+const readStarredPaths = (): Set<string> => {
+  try {
+    const raw = localStorage.getItem(NOTES_STARRED_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as string[];
+    return new Set(Array.isArray(parsed) ? parsed : []);
+  } catch {
+    return new Set();
+  }
+};
+
+const sortFileTree = (nodes: FileNode[], mode: 'time' | 'name'): FileNode[] => {
+  const sorted = nodes
+    .map((node) => ({
+      ...node,
+      children: node.children ? sortFileTree(node.children, mode) : node.children,
+    }))
+    .sort((a, b) => {
+      if (Boolean(a.isLeaf) !== Boolean(b.isLeaf)) return a.isLeaf ? 1 : -1;
+      if (mode === 'time') {
+        return (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0) || a.title.localeCompare(b.title, 'zh-Hans-CN');
+      }
+      return a.title.localeCompare(b.title, 'zh-Hans-CN');
+    });
+  return sorted;
+};
+
+const filterStarredTree = (nodes: FileNode[], starred: Set<string>): FileNode[] => (
+  nodes.flatMap((node) => {
+    if (node.isLeaf) return starred.has(node.key) ? [node] : [];
+    const children = filterStarredTree(node.children ?? [], starred);
+    return children.length ? [{ ...node, children }] : [];
+  })
+);
+
+const filterTreeByPaths = (nodes: FileNode[], paths: Set<string>): FileNode[] => (
+  nodes.flatMap((node) => {
+    if (node.isLeaf) return paths.has(node.key) ? [node] : [];
+    const children = filterTreeByPaths(node.children ?? [], paths);
+    return children.length ? [{ ...node, children }] : [];
+  })
+);
+
 const getRelativePath = (fullPath: string | null, rootPath: string): string | null => {
   if (!fullPath || !rootPath) return null;
   if (isSamePath(fullPath, rootPath)) {
@@ -173,10 +224,33 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => readStoredSidebarCollapsed());
   const [isWorkspacePanelOpen, setIsWorkspacePanelOpen] = useState(false);
   const [workspacePanelStyle, setWorkspacePanelStyle] = useState<React.CSSProperties | null>(null);
+  const [isOutlineOpen, setIsOutlineOpen] = useState(() => (
+    localStorage.getItem(OUTLINE_OPEN_STORAGE_KEY) === 'true'
+  ));
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [sortBy, setSortBy] = useState<'time' | 'name'>('time');
+  const [starredOnly, setStarredOnly] = useState(false);
+  const [starredPaths, setStarredPaths] = useState<Set<string>>(readStarredPaths);
+  const [editorTitle, setEditorTitle] = useState('');
+  const [showTags, setShowTags] = useState(() => localStorage.getItem(NOTES_SHOW_TAGS_KEY) === 'true');
+  const [fontFamily, setFontFamily] = useState<'sans' | 'serif'>(() => (
+    localStorage.getItem(NOTES_FONT_FAMILY_KEY) === 'serif' ? 'serif' : 'sans'
+  ));
+  const [fontSize, setFontSize] = useState<'sm' | 'md' | 'lg'>(() => {
+    const stored = localStorage.getItem(NOTES_FONT_SIZE_KEY);
+    return stored === 'sm' || stored === 'lg' ? stored : 'md';
+  });
+  const [noteTags, setNoteTags] = useState<Record<string, string[]>>({});
+  const [tagInput, setTagInput] = useState('');
+  const [isCreatingFolderInline, setIsCreatingFolderInline] = useState(false);
+  const [inlineFolderName, setInlineFolderName] = useState('');
+  const [isNarrowStage, setIsNarrowStage] = useState(false);
+  const treeScrollbar = useTransientScrollbar();
 
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const wasNarrowRef = useRef<boolean | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
-  const searchInputRef = useRef<InputRef | null>(null);
-  const workspaceMenuRef = useRef<HTMLDivElement | null>(null);
+  const workspaceMenuRef = useRef<HTMLButtonElement | null>(null);
   const workspacePanelRef = useRef<HTMLDivElement | null>(null);
   const searchRequestIdRef = useRef(0);
   const sidebarWidthRef = useRef(sidebarWidth);
@@ -187,6 +261,72 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const isSearchMode = trimmedSearchQuery.length > 0;
   const activeRelativePath = useMemo(() => getRelativePath(activeFile, rootPath), [activeFile, rootPath]);
   const workspaceName = useMemo(() => (rootPath ? getBasename(rootPath) : '未设置工作区'), [rootPath]);
+  const activeTags = activeFile ? noteTags[activeFile] ?? [] : [];
+
+  const persistNoteMeta = useCallback(
+    async (nextTags: Record<string, string[]>, nextStarred: Set<string>) => {
+      setNoteTags(nextTags);
+      setStarredPaths(nextStarred);
+      if (!rootPath) return;
+      const allPaths = new Set([
+        ...Object.keys(nextTags),
+        ...Array.from(nextStarred),
+      ]);
+      const docs: Record<string, { tags: string[]; starred?: boolean }> = {};
+      allPaths.forEach((absolutePath) => {
+        const relativePath = getRelativePath(absolutePath, rootPath);
+        if (!relativePath) return;
+        const tags = nextTags[absolutePath] ?? [];
+        const starred = nextStarred.has(absolutePath);
+        if (tags.length === 0 && !starred) return;
+        docs[relativePath] = {
+          tags,
+          ...(starred ? { starred: true } : {}),
+        };
+      });
+      if (notesAPI.writeMeta) await notesAPI.writeMeta({ version: 1, docs });
+    },
+    [notesAPI, rootPath],
+  );
+
+  const migrateMetaForPathChange = useCallback(
+    (oldPath: string, newPath: string | null) => {
+      const relocate = (entryPath: string): string | null => {
+        if (isSamePath(entryPath, oldPath)) {
+          return newPath;
+        }
+        if (isDescendantPath(entryPath, oldPath)) {
+          if (!newPath) return null;
+          const sep = getPathSeparator(entryPath);
+          const normalizedEntry = entryPath.replace(/[\\/]+/g, sep);
+          const normalizedOld = oldPath.replace(/[\\/]+$/, '').replace(/[\\/]+/g, sep);
+          return `${newPath.replace(/[\\/]+$/, '')}${normalizedEntry.slice(normalizedOld.length)}`;
+        }
+        return entryPath;
+      };
+
+      const nextTags: Record<string, string[]> = {};
+      Object.entries(noteTags).forEach(([key, tags]) => {
+        const nextKey = relocate(key);
+        if (nextKey) nextTags[nextKey] = tags;
+      });
+
+      const nextStarred = new Set<string>();
+      starredPaths.forEach((item) => {
+        const nextItem = relocate(item);
+        if (nextItem) nextStarred.add(nextItem);
+      });
+
+      void persistNoteMeta(nextTags, nextStarred);
+    },
+    [noteTags, persistNoteMeta, starredPaths],
+  );
+
+  const updateActiveTags = (updater: (tags: string[]) => string[]) => {
+    if (!activeFile) return;
+    const nextTags = updater(noteTags[activeFile] ?? []).slice(0, 20);
+    void persistNoteMeta({ ...noteTags, [activeFile]: nextTags }, starredPaths);
+  };
 
   useEffect(() => {
     localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth));
@@ -196,6 +336,91 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   useEffect(() => {
     localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(isSidebarCollapsed));
   }, [isSidebarCollapsed]);
+
+  useEffect(() => {
+    localStorage.setItem(OUTLINE_OPEN_STORAGE_KEY, String(isOutlineOpen));
+  }, [isOutlineOpen]);
+
+  useEffect(() => {
+    localStorage.setItem(NOTES_STARRED_STORAGE_KEY, JSON.stringify(Array.from(starredPaths)));
+  }, [starredPaths]);
+
+  useEffect(() => {
+    localStorage.setItem(NOTES_SHOW_TAGS_KEY, String(showTags));
+  }, [showTags]);
+
+  useEffect(() => {
+    localStorage.setItem(NOTES_FONT_FAMILY_KEY, fontFamily);
+  }, [fontFamily]);
+
+  useEffect(() => {
+    localStorage.setItem(NOTES_FONT_SIZE_KEY, fontSize);
+  }, [fontSize]);
+
+  useEffect(() => {
+    if (!rootPath) {
+      setNoteTags({});
+      return;
+    }
+    let cancelled = false;
+    if (!notesAPI.readMeta) return undefined;
+    void notesAPI.readMeta().then((result) => {
+      if (cancelled || !result.success || !result.meta) return;
+      const nextTags: Record<string, string[]> = {};
+      const metaStarred: string[] = [];
+      Object.entries(result.meta.docs).forEach(([relativePath, entry]) => {
+        const absPath = joinPath(rootPath, relativePath);
+        if (entry.tags?.length) {
+          nextTags[absPath] = entry.tags;
+        }
+        if (entry.starred) {
+          metaStarred.push(absPath);
+        }
+      });
+      setNoteTags(nextTags);
+      if (metaStarred.length > 0) {
+        setStarredPaths((prev) => new Set([...prev, ...metaStarred]));
+      }
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [notesAPI, rootPath]);
+
+  useEffect(() => {
+    if (!activeFile) {
+      setEditorTitle('');
+      return;
+    }
+    setEditorTitle(stripMarkdownExtension(getBasename(activeFile)));
+  }, [activeFile]);
+
+  useEffect(() => {
+    if (trimmedSearchQuery) {
+      setIsSearchOpen(true);
+    }
+  }, [trimmedSearchQuery]);
+
+  useEffect(() => {
+    if (!isSearchOpen) return;
+    const frame = window.requestAnimationFrame(() => {
+      const input = document.getElementById('notes-search-input') as HTMLInputElement | null;
+      input?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isSearchOpen]);
+
+  useEffect(() => {
+    const handleQuickSearch = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'f') return;
+      event.preventDefault();
+      setIsWorkspacePanelOpen(false);
+      setIsSidebarCollapsed(false);
+      setIsSearchOpen(true);
+    };
+    window.addEventListener('keydown', handleQuickSearch);
+    return () => window.removeEventListener('keydown', handleQuickSearch);
+  }, []);
 
   const updateWorkspacePanelPosition = useCallback(() => {
     const anchor = workspaceMenuRef.current;
@@ -270,13 +495,40 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   }, [isWorkspacePanelOpen, updateWorkspacePanelPosition]);
 
   useEffect(() => {
-    if (!trimmedSearchQuery) {
-      setSearchState('idle');
-      setSearchResults([]);
-      return;
-    }
+    const shell = shellRef.current;
+    if (!shell) return;
+    const syncNarrow = (width: number) => {
+      if (width <= 0) return;
+      const narrow = width < 1060;
+      setIsNarrowStage(narrow);
+      if (narrow && wasNarrowRef.current !== true) {
+        setIsSidebarCollapsed(true);
+      }
+      wasNarrowRef.current = narrow;
+    };
+    syncNarrow(shell.clientWidth);
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect?.width ?? shell.clientWidth;
+      syncNarrow(width);
+    });
+    observer.observe(shell);
+    return () => observer.disconnect();
+  }, []);
 
-    if (trimmedSearchQuery.length < 2) {
+  useEffect(() => {
+    if (!isNarrowStage || isSidebarCollapsed) return;
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsSidebarCollapsed(true);
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [isNarrowStage, isSidebarCollapsed]);
+
+  useEffect(() => {
+    if (!trimmedSearchQuery) {
       setSearchState('idle');
       setSearchResults([]);
       return;
@@ -356,10 +608,28 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
       const succeeded = await renameNode(renameTarget.path, nextPath);
       if (succeeded !== false) {
+        migrateMetaForPathChange(renameTarget.path, nextPath);
         setIsRenameModalOpen(false);
       }
     } catch (error) {
       void error;
+    }
+  };
+
+  const handleCreateFolderInline = async () => {
+    const name = inlineFolderName.trim();
+    if (!name || !rootPath) {
+      setIsCreatingFolderInline(false);
+      setInlineFolderName('');
+      return;
+    }
+    const targetPath = joinPath(rootPath, name);
+    const succeeded = await createFile(targetPath, 'directory');
+    setIsCreatingFolderInline(false);
+    setInlineFolderName('');
+    if (succeeded !== false) {
+      await loadTree();
+      message.success(`已新建文件夹「${name}」`);
     }
   };
 
@@ -368,6 +638,27 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     setCreateParentPath(parentPath || null);
     createForm.setFieldsValue({ name: '' });
     setIsCreateModalOpen(true);
+  };
+
+  const handleInlineRename = async (path: string, nextName: string) => {
+    const node = findNodeByPath(fileTree, path);
+    const target: RenameTarget = {
+      path,
+      type: node?.isLeaf ? 'file' : 'directory',
+      name: getBasename(path).replace(/\.md$/i, ''),
+    };
+    const nextPath = buildRenamedPath(target, nextName);
+    if (nextPath === path) return;
+    const succeeded = await renameNode(path, nextPath);
+    if (succeeded === false) return;
+    migrateMetaForPathChange(path, nextPath);
+    message.success('已重命名');
+  };
+
+  const handleMoveNode = async (source: string, target: string) => {
+    const succeeded = await moveNode(source, target);
+    if (succeeded === false) return;
+    migrateMetaForPathChange(source, target);
   };
 
   const handleCreateSubmit = async () => {
@@ -395,32 +686,15 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       cancelText: '取消',
       rootClassName: paperModalCompatClassNames.root,
       className: paperModalCompatClassNames.confirm,
-      onOk: () => deleteNode(path),
+      onOk: async () => {
+        const succeeded = await deleteNode(path);
+        if (succeeded === false) return;
+        migrateMetaForPathChange(path, null);
+      },
     });
   };
 
-  const shareMenuItems: MenuProps['items'] = [
-    {
-      key: 'copy-path',
-      label: '复制文件路径',
-      icon: <FigmaIcon name="copy" size={14} />,
-      disabled: !activeFile,
-    },
-    {
-      key: 'open-in-explorer',
-      label: '在资源管理器中打开',
-      icon: <FigmaIcon name="folder-open" size={14} />,
-      disabled: !activeFile,
-    },
-    {
-      key: 'copy-markdown',
-      label: '复制 Markdown 内容',
-      icon: <FigmaIcon name="file-text" size={14} />,
-      disabled: !activeFile,
-    },
-  ];
-
-  const handleShareMenuClick: MenuProps['onClick'] = async ({ key }) => {
+  const handleShareMenuClick = async ({ key }: { key: string }) => {
     if (!activeFile) return;
 
     try {
@@ -444,11 +718,28 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   };
 
   const moreMenuItems: MenuProps['items'] = [
-    { key: 'new-file', label: '新建笔记' },
-    { key: 'new-folder', label: '新建文件夹' },
+    { key: 'copy-markdown', label: '复制全文', disabled: !activeFile },
+    { key: 'export-md', label: '导出为 Markdown (.md)', disabled: !activeFile },
+    { key: 'print', label: '打印', disabled: !activeFile },
+    { type: 'divider' },
+    { key: 'toggle-width', label: '切换栏宽', disabled: !activeFile },
+    { key: 'outline', label: isOutlineOpen ? '隐藏目录大纲' : '显示目录大纲', disabled: !activeFile },
+    { key: 'toggle-tags', label: `显示标签${showTags ? ' ✓' : ''}`, disabled: !activeFile },
+    { type: 'divider' },
+    { key: 'font-sans', label: `默认字体${fontFamily === 'sans' ? ' ✓' : ''}` },
+    { key: 'font-serif', label: `衬线字体${fontFamily === 'serif' ? ' ✓' : ''}` },
+    { key: 'font-sm', label: `小号字${fontSize === 'sm' ? ' ✓' : ''}` },
+    { key: 'font-md', label: `中号字${fontSize === 'md' ? ' ✓' : ''}` },
+    { key: 'font-lg', label: `大号字${fontSize === 'lg' ? ' ✓' : ''}` },
+    { type: 'divider' },
+    { key: 'delete-doc', label: '删除此文档', danger: true, disabled: !activeFile },
     { type: 'divider' },
     { key: 'export-pdf', label: '导出为 PDF', disabled: !activeFile },
+    { key: 'copy-path', label: '复制文件路径', disabled: !activeFile },
+    { key: 'open-in-explorer', label: '在资源管理器中打开', disabled: !activeFile },
     { type: 'divider' },
+    { key: 'new-file', label: '新建笔记' },
+    { key: 'new-folder', label: '新建文件夹' },
     { key: 'refresh', label: '刷新' },
     { key: 'open-root', label: '打开笔记根目录' },
     { key: 'set-root', label: '切换笔记根目录' },
@@ -490,7 +781,59 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     }
   };
 
-  const handleMoreMenuClick: MenuProps['onClick'] = async ({ key }) => {
+  const handleMoreMenuClick = async ({ key }: { key: string }) => {
+    if (key === 'copy-markdown' || key === 'copy-path' || key === 'open-in-explorer') {
+      await handleShareMenuClick({ key });
+      return;
+    }
+
+    if (key === 'export-md') {
+      if (!activeFile) return;
+      const blob = new Blob([fileContent], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = getBasename(activeFile);
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      message.success('已导出 Markdown 文件');
+      return;
+    }
+
+    if (key === 'print') {
+      if (!activeFile) return;
+      window.print();
+      return;
+    }
+
+    if (key === 'toggle-width') {
+      window.dispatchEvent(new CustomEvent('notes-toggle-display-mode'));
+      return;
+    }
+
+    if (key === 'outline') {
+      setIsOutlineOpen((open) => !open);
+      return;
+    }
+
+    if (key === 'toggle-tags') {
+      setShowTags((show) => !show);
+      return;
+    }
+
+    if (key === 'font-sans') setFontFamily('sans');
+    if (key === 'font-serif') setFontFamily('serif');
+    if (key === 'font-sm') setFontSize('sm');
+    if (key === 'font-md') setFontSize('md');
+    if (key === 'font-lg') setFontSize('lg');
+
+    if (key === 'delete-doc') {
+      if (activeFile) handleDelete(activeFile);
+      return;
+    }
+
     if (key === 'new-file') openCreateModal('file');
     if (key === 'new-folder') openCreateModal('directory');
     if (key === 'refresh') {
@@ -606,9 +949,47 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     }
   };
 
-  const handleExpandSearch = () => {
-    setSidebarCollapsed(false);
-    searchInputRef.current?.focus();
+  const handleOutlineSelect = useCallback((heading: NotesOutlineItem) => {
+    const editorRoot = document.querySelector('.notes-editor-pane') ?? document.querySelector('.notes-mdxeditor');
+    scrollToOutlineHeading(editorRoot, heading);
+  }, []);
+
+  const displayFileTree = useMemo(() => {
+    const sorted = sortFileTree(fileTree, sortBy);
+    const filtered = isSearchMode
+      ? filterTreeByPaths(sorted, new Set(searchResults.map((result) => result.path)))
+      : sorted;
+    return starredOnly ? filterStarredTree(filtered, starredPaths) : filtered;
+  }, [fileTree, isSearchMode, searchResults, sortBy, starredOnly, starredPaths]);
+
+  const activeIsStarred = Boolean(activeFile && starredPaths.has(activeFile));
+
+  const toggleActiveStar = () => {
+    if (!activeFile) return;
+    const next = new Set(starredPaths);
+    if (next.has(activeFile)) next.delete(activeFile);
+    else next.add(activeFile);
+    void persistNoteMeta(noteTags, next);
+  };
+
+  const commitEditorTitle = async () => {
+    if (!activeFile) return;
+    const nextTitle = editorTitle.trim();
+    const previousTitle = stripMarkdownExtension(getBasename(activeFile));
+    if (!nextTitle) {
+      setEditorTitle(previousTitle);
+      return;
+    }
+    if (nextTitle === previousTitle) return;
+    const target: RenameTarget = { path: activeFile, type: 'file', name: previousTitle };
+    const nextPath = buildRenamedPath(target, nextTitle);
+    if (nextPath === activeFile) return;
+    const succeeded = await renameNode(activeFile, nextPath);
+    if (succeeded === false) {
+      setEditorTitle(previousTitle);
+      return;
+    }
+    migrateMetaForPathChange(activeFile, nextPath);
   };
 
   const handleSidebarResizeStart: React.MouseEventHandler<HTMLDivElement> = (event) => {
@@ -654,227 +1035,221 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     setSidebarWidth(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, nextWidth)));
   };
 
-  const renderSearchContent = () => {
-    if (trimmedSearchQuery.length < 2) {
-      return (
-        <div className="notes-search-state">
-          <FigmaIcon name="file-search" size={22} />
-          <div className="notes-search-state-title">至少输入 2 个字符</div>
-          <div className="notes-search-state-copy">搜索标题、路径或正文内容。</div>
-        </div>
-      );
-    }
-
-    if (searchState === 'loading') {
-      return (
-        <div className="notes-search-state">
-          <FigmaIcon name="loader" size={22} spin className="notes-spin" />
-          <div className="notes-search-state-title">正在搜索笔记</div>
-          <div className="notes-search-state-copy">按标题优先、正文其次返回结果。</div>
-        </div>
-      );
-    }
-
-    if (searchState === 'error') {
-      return (
-        <div className="notes-search-state">
-          <FigmaIcon name="file-search" size={22} />
-          <div className="notes-search-state-title">搜索失败</div>
-          <div className="notes-search-state-copy">请稍后重试或检查笔记目录。</div>
-        </div>
-      );
-    }
-
-    if (searchResults.length === 0) {
-      return (
-        <div className="notes-search-state">
-          <FigmaIcon name="file-search" size={22} />
-          <div className="notes-search-state-title">没有找到匹配的笔记</div>
-          <div className="notes-search-state-copy">试试搜索标题、路径或正文内容</div>
-        </div>
-      );
-    }
-
-    return (
-      <div className="notes-search-results" role="list" aria-label="搜索结果">
-        <div className="notes-search-summary">{`搜索结果 ${searchResults.length} 条`}</div>
-        {searchResults.map((result) => (
-          <button
-            key={result.path}
-            type="button"
-            className="notes-search-result"
-            onClick={() => void openFile(result.path)}
-            aria-label={`打开搜索结果 ${result.title}`}
-          >
-            <div className="notes-search-result-head">
-              <span className="notes-search-result-title">{result.title}</span>
-              <span className="notes-search-result-badge">
-                {result.matchType === 'title' ? '标题命中' : '正文命中'}
-              </span>
-            </div>
-            <div className="notes-search-result-path">{result.relativePath}</div>
-            <div className="notes-search-result-excerpt">{result.excerpt}</div>
-          </button>
-        ))}
-      </div>
-    );
-  };
+  const activeFileNode = activeFile ? findNodeByPath(fileTree, activeFile) : null;
+  const activeUpdatedText = activeFileNode?.mtimeMs
+    ? new Date(activeFileNode.mtimeMs).toLocaleString('zh-CN', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+    : saveState === 'saving' ? '保存中' : saveState === 'dirty' ? '未保存' : '已自动保存';
 
   return (
     <div
-      className="notes-root notes-figma-scene notes-paper-scene"
+      ref={shellRef}
+      className="notes-root notes-shell notes-figma-scene"
+      id="page-notes"
       data-testid="notes-figma-scene"
       data-paper-scene="notes"
       style={{ height: '100%', overflow: 'hidden' }}
     >
-      <div className="notes-paper-stage">
-      <NotesTopBar
-        canBack={canBack}
-        canForward={canForward}
-        onBack={() => void back()}
-        onForward={() => void forward()}
-        onRefresh={() => void loadTree()}
-        searchValue={searchQuery}
-        onSearchChange={handleSearchChange}
-        onCreateNote={() => openCreateModal('file')}
-        onImportMarkdown={handleImportClick}
-        searchInputRef={searchInputRef}
-        shareMenuItems={shareMenuItems}
-        onShareMenuClick={handleShareMenuClick}
-        shareDisabled={!activeFile}
-        moreMenuItems={moreMenuItems}
-        onMoreMenuClick={handleMoreMenuClick}
-        extraActions={
-          <Button
-            className="notes-topbar-action"
-            onClick={() => onNavigate?.('10')}
-          >
-            打开日记库
-          </Button>
-        }
-      />
-
-      <div className="notes-shell">
-        <div
-          className={`notes-sidebar notes-figma-sidebar${isSidebarCollapsed ? ' is-collapsed' : ''}`}
-          style={isSidebarCollapsed ? undefined : { width: sidebarWidth }}
+      <div className="wb-workbench notes-workbench" data-testid="notes-workbench" data-outline-open={isOutlineOpen ? 'true' : 'false'}>
+        <button
+          type="button"
+          className="notes-rail-backdrop"
+          id="notes-rail-backdrop"
+          aria-label="收起文档目录"
+          hidden={!(isNarrowStage && !isSidebarCollapsed)}
+          onClick={() => setSidebarCollapsed(true)}
+        />
+        <aside
+          className="wb-left-rail notes-left-rail"
+          id="notes-left-rail"
+          aria-label="笔记文件夹与日记归档"
+          hidden={isSidebarCollapsed}
+          style={{ width: sidebarWidth }}
           onDrop={handleImportDrop}
           onDragOver={handleImportDragOver}
         >
-          {isSidebarCollapsed ? (
-            <div className="notes-sidebar-rail">
-              <Tooltip title="展开侧栏" placement="right">
-                <Button
-                  className="notes-rail-btn"
-                  type="text"
-                  aria-label="展开侧栏"
-                  icon={<FigmaIcon name="sidebar-open" size={18} />}
-                  onClick={() => setSidebarCollapsed(false)}
-                />
-              </Tooltip>
-              <Tooltip title="展开搜索" placement="right">
-                <Button
-                  className="notes-rail-btn"
-                  type="text"
-                  aria-label="展开搜索"
-                  icon={<FigmaIcon name="search" size={18} />}
-                  onClick={handleExpandSearch}
-                />
-              </Tooltip>
+          <div className="notes-rail-top">
+            <div className="tm-tablist notes-lib-tabs" role="group" aria-label="文档库切换">
+              <button type="button" className="tm-tab" data-notes-lib="notes" aria-pressed="true">
+                <FigmaIcon name="file-text" size={14} className="i" />
+                笔记文档
+              </button>
+              <button type="button" className="tm-tab" data-notes-lib="journals" aria-pressed="false" onClick={() => onNavigate?.('10')}>
+                <FigmaIcon name="book" size={14} className="i" />
+                日记库
+              </button>
             </div>
-          ) : (
-            <>
-              <div className="notes-sidebar-header">
-                <div className="notes-sidebar-heading">
-                  <div className="notes-sidebar-heading-copy">
-                    <div className="notes-sidebar-title">笔记工作区</div>
-                    <div className="notes-sidebar-workspace-name" title={rootPath || ''}>
-                      {workspaceName}
-                    </div>
-                  </div>
-                  <div className="notes-sidebar-heading-actions">
-                    <div className="notes-workspace-menu" ref={workspaceMenuRef}>
-                      <Button
-                        className="notes-sidebar-info-btn"
-                        type="text"
-                        aria-label="工作区详情"
-                        aria-haspopup="dialog"
-                        aria-expanded={isWorkspacePanelOpen}
-                        icon={<FigmaIcon name="more" size={18} />}
-                        onClick={() => setIsWorkspacePanelOpen((open) => !open)}
-                      />
-                    </div>
-                    <Button
-                      className="notes-sidebar-toggle"
-                      type="text"
-                      aria-label="收起侧栏"
-                      icon={<FigmaIcon name="sidebar-close" size={18} />}
-                      onClick={() => setSidebarCollapsed(true)}
+
+            <div className="notes-icon-bar" role="toolbar" aria-label="笔记快捷操作">
+              <button type="button" className="notes-icon-bar__btn" title="新建笔记" aria-label="新建笔记" onClick={() => openCreateModal('file')}>
+                <FigmaIcon name="file-plus" size={15} className="i" />
+              </button>
+              <button type="button" className="notes-icon-bar__btn" title="新建文件夹" aria-label="新建文件夹" onClick={() => {
+                setIsSidebarCollapsed(false);
+                setIsCreatingFolderInline(true);
+                setInlineFolderName('');
+              }}>
+                <FigmaIcon name="folder" size={15} className="i" />
+              </button>
+              <button
+                type="button"
+                className="notes-icon-bar__btn"
+                aria-pressed={sortBy === 'name'}
+                title={sortBy === 'name' ? '按名称排序（点击切按时间）' : '按时间排序（点击切按名称）'}
+                aria-label="切换笔记排序方式"
+                onClick={() => {
+                  setSortBy((current) => {
+                    const next = current === 'time' ? 'name' : 'time';
+                    message.success(next === 'name' ? '已切换为按名称排序' : '已切换为按时间排序');
+                    return next;
+                  });
+                }}
+              >
+                <FigmaIcon name="filter" size={15} className="i" />
+              </button>
+              <button
+                type="button"
+                className="notes-icon-bar__btn"
+                aria-pressed={starredOnly}
+                title={starredOnly ? '显示全部笔记' : '仅看收藏星标'}
+                aria-label="仅看收藏星标"
+                onClick={() => setStarredOnly((value) => !value)}
+              >
+                <FigmaIcon name="star" size={15} className="i" />
+              </button>
+              <button
+                type="button"
+                className="notes-icon-bar__btn"
+                aria-pressed={isSearchOpen || isSearchMode}
+                title="搜索笔记"
+                aria-label="展开或收起搜索框"
+                onClick={() => {
+                  setIsSearchOpen((open) => {
+                    if (open) setSearchQuery('');
+                    return !open;
+                  });
+                }}
+              >
+                <FigmaIcon name="search" size={15} className="i" />
+              </button>
+            </div>
+
+            {isSearchOpen || isSearchMode ? (
+              <div className="notes-rail-search" id="notes-search-box">
+                <FigmaIcon name="search" size={13} className="i" />
+                <label htmlFor="notes-search-input" className="notes-sr-only">搜索标题或正文</label>
+                <input
+                  id="notes-search-input"
+                  type="text"
+                  value={searchQuery}
+                  placeholder="搜索笔记标题或正文…"
+                  autoComplete="off"
+                  onChange={(event) => handleSearchChange(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      setSearchQuery('');
+                      setIsSearchOpen(false);
+                    }
+                  }}
+                />
+                {isSearchMode ? (
+                  <button type="button" className="notes-rail-search__clear" aria-label="清空搜索" title="清空搜索" onClick={() => setSearchQuery('')}>×</button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
+          <Dropdown
+            menu={sidebarContextMenu}
+            trigger={['contextMenu']}
+            classNames={{ root: paperFloatingPanelClassNames.dropdown }}
+          >
+            <div className={`notes-tree-scroll scroll-hint-y ${treeScrollbar.scrollbarClassName}`} id="notes-tree-scroll" onScroll={treeScrollbar.handleScroll}>
+              {isCreatingFolderInline ? (
+                <div className="notes-folder-row is-creating-folder">
+                  <div className="notes-folder-toggle">
+                    <FigmaIcon name="folder" size={15} className="notes-folder-icon" />
+                    <input
+                      className="notes-inline-rename-input"
+                      autoFocus
+                      value={inlineFolderName}
+                      placeholder="新文件夹名称"
+                      aria-label="新文件夹名称"
+                      onChange={(event) => setInlineFolderName(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          void handleCreateFolderInline();
+                        }
+                        if (event.key === 'Escape') {
+                          event.preventDefault();
+                          setIsCreatingFolderInline(false);
+                          setInlineFolderName('');
+                        }
+                      }}
                     />
                   </div>
                 </div>
-              </div>
+              ) : null}
+              {isSearchMode ? (
+                <div className="notes-search-summary">
+                  {`搜索结果 ${searchState === 'loading' ? '…' : searchResults.length} 条`}
+                </div>
+              ) : null}
+              {isLoading && fileTree.length === 0 ? (
+                <div className="notes-loading"><CustomLoading size={28} /></div>
+              ) : displayFileTree.length === 0 ? (
+                <div className="notes-rail-empty">
+                  <span>
+                    {isSearchMode
+                      ? '没有找到匹配的笔记'
+                      : starredOnly
+                        ? '还没有收藏星标笔记。'
+                        : '暂无笔记，点击上方图标或右键新建。'}
+                  </span>
+                  {isSearchMode ? <span className="notes-rail-empty__hint">试试搜索标题、路径或正文内容</span> : null}
+                  {starredOnly ? <button type="button" className="notes-mini-btn" onClick={() => setStarredOnly(false)}>恢复全部</button> : null}
+                </div>
+              ) : (
+                <PrototypeFileTree
+                  treeData={displayFileTree}
+                  rootPath={rootPath}
+                  activeFile={activeFile}
+                  onSelect={openFile}
+                  onRename={openRenameModal}
+                  onRenameCommit={(path, nextName) => void handleInlineRename(path, nextName)}
+                  onDelete={handleDelete}
+                  onMove={(source, target) => void handleMoveNode(source, target)}
+                  onCreateInFolder={(folderPath, type) => openCreateModal(type, folderPath)}
+                  onInvalidMove={(reason) => message.warning(reason)}
+                  starredPaths={starredPaths}
+                />
+              )}
+            </div>
+          </Dropdown>
 
-              <div className="notes-sidebar-content">
-                {isSearchMode ? (
-                  renderSearchContent()
-                ) : (
-                  <Dropdown
-                    menu={sidebarContextMenu}
-                    trigger={['contextMenu']}
-                    classNames={{ root: paperFloatingPanelClassNames.dropdown }}
-                  >
-                    <div className="notes-tree">
-                      {isLoading && fileTree.length === 0 ? (
-                        <div className="notes-loading">
-                          <CustomLoading size={28} />
-                        </div>
-                      ) : (
-                        <FileTree
-                          treeData={fileTree}
-                          activeFile={activeFile}
-                          expandedKeys={browsingExpandedKeys}
-                          onExpandedKeysChange={setBrowsingExpandedKeys}
-                          onSelect={openFile}
-                          onRename={openRenameModal}
-                          onDelete={handleDelete}
-                          onMove={moveNode}
-                          onInvalidMove={(reason) => message.warning(reason)}
-                          onCreateInFolder={(folderPath, type) => openCreateModal(type, folderPath)}
-                        />
-                      )}
-                    </div>
-                  </Dropdown>
-                )}
-              </div>
+          <button type="button" className="notes-import-bar" id="notes-import-dropzone" onClick={handleImportClick} onDrop={handleImportDrop} onDragOver={handleImportDragOver}>
+            <FigmaIcon name="file-up" size={13} className="i" />
+            <span>拖拽 .md 文件或目录到此处导入</span>
+          </button>
 
-              <div className="notes-sidebar-import">
-                <button
-                  type="button"
-                  className="notes-sidebar-import-btn"
-                  onClick={handleImportClick}
-                  onDrop={handleImportDrop}
-                  onDragOver={handleImportDragOver}
-                >
-                  点击或拖曳至此导入markdown
-                </button>
-              </div>
-
-              <div
-                className="notes-sidebar-resize"
-                role="separator"
-                aria-label="调整侧栏宽度"
-                aria-orientation="vertical"
-                aria-valuemin={SIDEBAR_MIN_WIDTH}
-                aria-valuemax={SIDEBAR_MAX_WIDTH}
-                aria-valuenow={sidebarWidth}
-                tabIndex={0}
-                onMouseDown={handleSidebarResizeStart}
-                onKeyDown={handleSidebarResizeKeyDown}
-              />
-            </>
-          )}
-
+          <div
+            className="notes-sidebar-resize"
+            role="separator"
+            aria-label="调整侧栏宽度"
+            aria-orientation="vertical"
+            aria-valuemin={SIDEBAR_MIN_WIDTH}
+            aria-valuemax={SIDEBAR_MAX_WIDTH}
+            aria-valuenow={sidebarWidth}
+            tabIndex={0}
+            onMouseDown={handleSidebarResizeStart}
+            onKeyDown={handleSidebarResizeKeyDown}
+          />
           <input
             ref={importInputRef}
             type="file"
@@ -883,63 +1258,212 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
             style={{ display: 'none' }}
             onChange={handleImportInputChange}
           />
-        </div>
+        </aside>
 
-        <div className="notes-editor notes-figma-editor">
+        <div className={`wb-center-stage notes-center-stage${activeFile ? '' : ' is-empty'}`} id="notes-center-stage">
           {activeFile ? (
-            <Suspense fallback={notesEditorLoadingFallback}>
-              <MdxEditorWrapper
-                key={activeFile}
-                markdown={draftContent}
-                fileName={activeFile}
-                relativePath={activeRelativePath}
-                onChange={(markdown) => {
-                  updateDraft(activeFile, markdown);
-                }}
-                onRename={async (newName) => {
-                  const target: RenameTarget = {
-                    path: activeFile,
-                    type: 'file',
-                    name: stripMarkdownExtension(getBasename(activeFile)),
-                  };
-                  const nextPath = buildRenamedPath(target, newName);
-                  if (nextPath === activeFile) {
-                    return true;
-                  }
-                  return renameNode(activeFile, nextPath);
-                }}
-                saveState={saveState}
-                isSaving={saveState === 'saving'}
-              />
-            </Suspense>
-          ) : (
-            <div className="notes-empty" onDrop={handleImportDrop} onDragOver={handleImportDragOver}>
-              <div className="notes-empty-card">
-                <FigmaIcon name="file-text" size={56} />
-                <div className="notes-empty-title">选择或创建一篇笔记</div>
-                <div className="notes-empty-copy">
-                  {rootPath ? `当前根目录 · ${rootPath}` : '当前根目录未设置'}
+            <>
+              <header className="notes-stage-head">
+                <div className="notes-stage-head__left">
+                  <button
+                    type="button"
+                    className="notes-head-icon-btn sidebar-toggle"
+                    id="notes-toggle-left-btn"
+                    data-side="left"
+                    aria-expanded={!isSidebarCollapsed}
+                    aria-controls="notes-left-rail"
+                    aria-label="展开或收起文档目录"
+                    title="展开或收起文档目录"
+                    onClick={() => setSidebarCollapsed(!isSidebarCollapsed)}
+                  >
+                    <FigmaIcon name="sidebar-left" size={16} className="i" />
+                  </button>
+                  <button
+                    type="button"
+                    ref={workspaceMenuRef}
+                    className="notes-head-path notes-workspace-trigger"
+                    title={rootPath || workspaceName}
+                    onClick={() => setIsWorkspacePanelOpen((open) => !open)}
+                  >
+                    {activeRelativePath ? getDirname(activeRelativePath) || '根目录' : workspaceName}
+                  </button>
+                  <span className="notes-head-sep" aria-hidden="true">/</span>
+                  <label htmlFor="notes-title-input" className="notes-sr-only">文档标题</label>
+                  <input
+                    id="notes-title-input"
+                    className="notes-head-title-input"
+                    type="text"
+                    value={editorTitle}
+                    placeholder="输入文档标题…"
+                    onChange={(event) => setEditorTitle(event.target.value)}
+                    onBlur={() => { void commitEditorTitle(); }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        event.currentTarget.blur();
+                      }
+                      if (event.key === 'Escape') {
+                        setEditorTitle(stripMarkdownExtension(getBasename(activeFile)));
+                      }
+                    }}
+                  />
                 </div>
-                <div className="notes-empty-actions">
-                  <Button
-                    type="primary"
-                    icon={<FigmaIcon name="file-plus" size={16} />}
-                    onClick={() => openCreateModal('file')}
+                <div className="notes-stage-head__right">
+                  <button
+                    type="button"
+                    className={`notes-head-icon-btn${activeIsStarred ? ' is-starred' : ''}`}
+                    aria-pressed={activeIsStarred}
+                    title={activeIsStarred ? '取消收藏' : '收藏此文档'}
+                    aria-label={activeIsStarred ? '取消收藏' : '收藏此文档'}
+                    onClick={toggleActiveStar}
                   >
-                    新建笔记
-                  </Button>
-                  <Button
-                    icon={<FigmaIcon name="file-up" size={16} />}
-                    onClick={handleImportClick}
+                    <FigmaIcon name="star" size={15} className="i" />
+                  </button>
+                  <Dropdown
+                    menu={{
+                      items: moreMenuItems,
+                      onClick: ({ key }) => {
+                        void handleMoreMenuClick({ key });
+                      },
+                    }}
+                    trigger={['click']}
+                    placement="bottomRight"
+                    classNames={{ root: paperFloatingPanelClassNames.dropdown }}
                   >
-                    导入 Markdown
-                  </Button>
+                    <button type="button" className="notes-head-icon-btn" aria-label="更多排版与文档设置" title="更多排版与文档设置">
+                      <FigmaIcon name="more" size={15} className="i" />
+                    </button>
+                  </Dropdown>
+                </div>
+              </header>
+
+              <Suspense fallback={notesEditorLoadingFallback}>
+                <MdxEditorWrapper
+                  key={activeFile}
+                  markdown={draftContent}
+                  fileName={activeFile}
+                  relativePath={activeRelativePath}
+                  onChange={(markdown) => {
+                    updateDraft(activeFile, markdown);
+                  }}
+                  onRename={async (newName) => {
+                    const target: RenameTarget = {
+                      path: activeFile,
+                      type: 'file',
+                      name: stripMarkdownExtension(getBasename(activeFile)),
+                    };
+                    const nextPath = buildRenamedPath(target, newName);
+                    if (nextPath === activeFile) return true;
+                    const succeeded = await renameNode(activeFile, nextPath);
+                    if (succeeded !== false) {
+                      migrateMetaForPathChange(activeFile, nextPath);
+                    }
+                    return succeeded;
+                  }}
+                  saveState={saveState}
+                  isSaving={saveState === 'saving'}
+                  showTitlebar={false}
+                  fontFamily={fontFamily}
+                  fontSize={fontSize}
+                  metaBar={showTags ? (
+                    <div className="notes-meta-bar" aria-label="文档标签">
+                      <span className="notes-meta-label">标签</span>
+                      {activeTags.map((tag) => (
+                        <span key={tag} className="notes-tag-chip">
+                          <span>#{tag}</span>
+                          <button
+                            type="button"
+                            className="notes-tag-chip__remove"
+                            aria-label={`移除标签 ${tag}`}
+                            onClick={() => updateActiveTags((tags) => tags.filter((item) => item !== tag))}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                      <input
+                        className="notes-tag-input"
+                        type="text"
+                        value={tagInput}
+                        maxLength={14}
+                        placeholder="回车添加标签"
+                        aria-label="添加标签"
+                        onChange={(event) => setTagInput(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key !== 'Enter') return;
+                          event.preventDefault();
+                          const nextTag = tagInput.trim().replace(/^#/, '');
+                          if (!nextTag) return;
+                          updateActiveTags((tags) => (tags.includes(nextTag) ? tags : [...tags, nextTag]));
+                          setTagInput('');
+                        }}
+                      />
+                    </div>
+                  ) : null}
+                />
+              </Suspense>
+            </>
+          ) : (
+            <>
+              <header className="notes-stage-head">
+                <div className="notes-stage-head__left">
+                  <button
+                    type="button"
+                    className="notes-head-icon-btn sidebar-toggle"
+                    aria-expanded={!isSidebarCollapsed}
+                    aria-label="展开或收起文档目录"
+                    title="展开或收起文档目录"
+                    onClick={() => setSidebarCollapsed(!isSidebarCollapsed)}
+                  >
+                    <FigmaIcon name="sidebar-left" size={16} className="i" />
+                  </button>
+                  <button
+                    type="button"
+                    ref={workspaceMenuRef}
+                    className="notes-head-path notes-workspace-trigger"
+                    title={rootPath || workspaceName}
+                    onClick={() => setIsWorkspacePanelOpen((open) => !open)}
+                  >
+                    {workspaceName}
+                  </button>
+                </div>
+              </header>
+              <div className="notes-empty-stage">
+                <span className="notes-empty-stage__icon" aria-hidden="true">
+                  <FigmaIcon name="file-text" size={22} className="i" />
+                </span>
+                <h3>
+                  {isSearchMode
+                    ? '没有找到匹配的文档'
+                    : fileTree.length > 0
+                      ? '选择一篇笔记开始写作'
+                      : '还没有笔记文档'}
+                </h3>
+                <p>
+                  {isSearchMode
+                    ? '试试更换关键词或清空筛选条件，也可以直接新建一篇继续记录。'
+                    : fileTree.length > 0
+                      ? '从左侧目录树选择已有笔记，或新建、导入一篇继续记录。'
+                      : '点击下方按钮开始写下今天的第一条想法。'}
+                </p>
+                <div className="notes-empty-stage__actions">
+                  {isSearchMode ? <Button onClick={() => setSearchQuery('')}>恢复全部</Button> : null}
+                  <Button type="primary" onClick={() => openCreateModal('file')}>新建一篇笔记</Button>
+                  <Button onClick={handleImportClick}>导入 Markdown</Button>
                 </div>
               </div>
-            </div>
+            </>
           )}
         </div>
-        </div>
+
+        {isOutlineOpen ? (
+          <NotesOutlineRail
+            markdown={draftContent}
+            onSelectHeading={handleOutlineSelect}
+            onClose={() => setIsOutlineOpen(false)}
+            updatedText={activeUpdatedText}
+          />
+        ) : null}
       </div>
 
       {isWorkspacePanelOpen && workspacePanelStyle

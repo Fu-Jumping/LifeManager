@@ -1,10 +1,9 @@
 import '@testing-library/jest-dom';
 import React from 'react';
-import { act, render } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import NotesPage from '../index';
 
-const topBarSpy = vi.fn();
 const exportPDFMock = vi.fn(async () => ({ success: true, filePath: 'C:\\exports\\note.pdf' }));
 const flushPendingSaveMock = vi.fn(async () => true);
 
@@ -35,13 +34,6 @@ const hookState = {
   setRoot: vi.fn(),
 };
 
-vi.mock('../components/TopBar/NotesTopBar', () => ({
-  default: (props: any) => {
-    topBarSpy(props);
-    return <div data-testid="notes-topbar-mock" />;
-  },
-}));
-
 vi.mock('../components/Editor/MdxEditorWrapper', () => ({
   default: () => <div data-testid="mdx-editor" />,
 }));
@@ -70,7 +62,7 @@ vi.mock('../../../services/notes', () => ({
 
 describe('Notes PDF export entry', () => {
   beforeEach(() => {
-    topBarSpy.mockClear();
+    localStorage.clear();
     exportPDFMock.mockClear();
     flushPendingSaveMock.mockClear();
     hookState.activeFile = null;
@@ -78,12 +70,12 @@ describe('Notes PDF export entry', () => {
     hookState.draftContent = '';
   });
 
-  it('disables the export menu item when there is no active note', () => {
+  it('has no export entry before a note is active', () => {
     render(<NotesPage />);
-    const props = topBarSpy.mock.calls[0]?.[0];
-    const items = props?.moreMenuItems || [];
-    const exportItem = items.find((item: any) => item?.key === 'export-pdf');
-    expect(exportItem?.disabled).toBe(true);
+
+    expect(screen.queryByRole('button', { name: '更多排版与文档设置' })).not.toBeInTheDocument();
+    expect(screen.queryByText('导出为 PDF')).not.toBeInTheDocument();
+    expect(screen.getByText('还没有笔记文档')).toBeInTheDocument();
   });
 
   it('flushes pending edits and passes the current file path to the export API', async () => {
@@ -92,13 +84,17 @@ describe('Notes PDF export entry', () => {
     hookState.draftContent = '# Active note';
 
     render(<NotesPage />);
-    const props = topBarSpy.mock.calls[0]?.[0];
+
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    fireEvent.click(await screen.findByText('导出为 PDF'));
 
     await act(async () => {
-      await props?.onMoreMenuClick?.({ key: 'export-pdf' });
+      await Promise.resolve();
     });
 
-    expect(flushPendingSaveMock).toHaveBeenCalled();
-    expect(exportPDFMock).toHaveBeenCalledWith({ filePath: 'C:\\notes\\active.md' });
+    await waitFor(() => {
+      expect(flushPendingSaveMock).toHaveBeenCalledWith('export-pdf');
+      expect(exportPDFMock).toHaveBeenCalledWith({ filePath: 'C:\\notes\\active.md' });
+    });
   });
 });

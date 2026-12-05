@@ -1,7 +1,22 @@
 import '@testing-library/jest-dom';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import NotesPage from '../index';
+
+const { editorPropsSpy, searchSpy, readMetaSpy, writeMetaSpy } = vi.hoisted(() => ({
+  editorPropsSpy: vi.fn(),
+  searchSpy: vi.fn(async () => ({ success: true, results: [] })),
+  readMetaSpy: vi.fn(async () => ({
+    success: true,
+    meta: {
+      version: 1 as const,
+      docs: {
+        '本周工作安排\\寒假计划.md': { tags: ['重要'], starred: true },
+      },
+    },
+  })),
+  writeMetaSpy: vi.fn(async () => ({ success: true })),
+}));
 
 const hookState = {
   rootPath: 'G:\\LifeManager\\Notes',
@@ -46,16 +61,16 @@ const hookState = {
 };
 
 vi.mock('../components/Editor/MdxEditorWrapper', () => ({
-  default: ({ fileName }: { fileName: string | null }) => (
-    <div data-testid="mdx-editor">
-      <div className="notes-titlebar">
-        <div>{fileName}</div>
+  default: (props: { fileName: string | null }) => {
+    editorPropsSpy(props);
+    return (
+      <div data-testid="mdx-editor">
+        <div className="notes-editor-surface">
+          <div className="notes-toolbar-row" />
+        </div>
       </div>
-      <div className="notes-editor-surface">
-        <div className="notes-toolbar-row" />
-      </div>
-    </div>
-  ),
+    );
+  },
 }));
 
 vi.mock('../hooks/useFileSystem', () => ({
@@ -64,56 +79,67 @@ vi.mock('../hooks/useFileSystem', () => ({
 
 vi.mock('../../../services/notes', () => ({
   getNotesAPI: () => ({
-    search: vi.fn(async () => ({ success: true, results: [] })),
+    search: searchSpy,
     reveal: vi.fn(async () => ({ success: true })),
     openPath: vi.fn(async () => ({ success: true })),
     importMarkdown: vi.fn(async () => ({ success: true })),
     exportPDF: vi.fn(async () => ({ success: true })),
+    readMeta: readMetaSpy,
+    writeMeta: writeMetaSpy,
   }),
 }));
 
-const readNotesCss = async (): Promise<string> => {
+const readNotesPrototypeCss = async (): Promise<string> => {
   const fsSpecifier = 'node:fs';
   const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
-
-  return readFileSync('src/pages/Notes/notes.css', 'utf8');
+  return readFileSync('src/pages/Notes/notes-prototype.css', 'utf8');
 };
 
-const getCssBlock = (cssText: string, selectorPattern: RegExp): string => {
-  const match = cssText.match(selectorPattern);
-  expect(match).not.toBeNull();
-  return match?.[1] ?? '';
-};
-
-describe('Notes paper workbench scene', () => {
+describe('Notes prototype workbench scene', () => {
   beforeEach(() => {
     localStorage.clear();
+    editorPropsSpy.mockClear();
+    searchSpy.mockClear();
+    readMetaSpy.mockClear();
+    writeMetaSpy.mockClear();
+    hookState.renameNode.mockReset();
+    hookState.renameNode.mockResolvedValue(true);
   });
 
-  it('renders a full-bleed paper scene with topbar, file tree, editor and no greenhouse assets', async () => {
+  it('renders the 1:1 prototype workbench: library rail, stage head, MDX editor and no greenhouse assets', async () => {
     const { container } = render(<NotesPage />);
 
     const scene = await screen.findByTestId('notes-figma-scene');
-    expect(scene).toHaveClass('notes-paper-scene');
-    // 负向守卫：确认已删除的温室素材/装饰类名不再出现。
+    expect(scene).toHaveClass('notes-root', 'notes-shell', 'notes-figma-scene');
     expect(scene).not.toHaveClass('greenhouse-workspace');
     expect(scene).toHaveAttribute('data-paper-scene', 'notes');
     expect(scene).not.toHaveAttribute('data-background-source');
     expect(scene).not.toHaveAttribute('data-background-asset');
     expect(scene).toHaveStyle({ height: '100%', overflow: 'hidden' });
 
-    expect(container.querySelector('.notes-paper-stage')).toBeTruthy();
-    const topbar = container.querySelector('.notes-figma-topbar');
-    expect(topbar).toBeTruthy();
-    expect(container.querySelector('.notes-figma-topbar__search')).toBeTruthy();
-    expect(container.querySelector('.notes-figma-topbar__actions')).toBeTruthy();
-    expect(within(topbar as HTMLElement).getByRole('textbox', { name: '搜索笔记' })).toBeInTheDocument();
-    expect(within(topbar as HTMLElement).getByRole('button', { name: '新建笔记' })).toBeInTheDocument();
+    const workbench = screen.getByTestId('notes-workbench');
+    expect(workbench).toHaveClass('wb-workbench', 'notes-workbench');
+    expect(workbench).toHaveAttribute('data-outline-open', 'false');
 
-    expect(container.querySelector('.notes-sidebar')).toBeTruthy();
-    expect(container.querySelector('.notes-tree')).toBeTruthy();
-    expect(container.querySelector('.notes-editor')).toBeTruthy();
+    const leftRail = container.querySelector('#notes-left-rail');
+    expect(leftRail).toBeTruthy();
+    expect(leftRail).not.toHaveAttribute('hidden');
+    expect(container.querySelector('.notes-lib-tabs')).toBeTruthy();
+    expect(container.querySelector('.notes-icon-bar')).toBeTruthy();
+    expect(container.querySelector('.notes-import-bar')).toBeTruthy();
+    expect(container.querySelector('.notes-folder-row')).toBeTruthy();
+    expect(container.querySelector('.notes-doc-row')).toBeTruthy();
+
+    const stageHead = container.querySelector('.notes-stage-head');
+    expect(stageHead).toBeTruthy();
+    expect(container.querySelector('#notes-center-stage')).toBeTruthy();
     expect(await screen.findByTestId('mdx-editor')).toBeInTheDocument();
+    expect(editorPropsSpy).toHaveBeenCalledWith(expect.objectContaining({
+      showTitlebar: false,
+      fileName: hookState.activeFile,
+    }));
+
+    expect(container.querySelector('.notes-right-rail')).toBeNull();
 
     for (const testId of [
       'notes-figma-topbar-plant',
@@ -130,110 +156,118 @@ describe('Notes paper workbench scene', () => {
 
     for (const image of Array.from(container.querySelectorAll('img'))) {
       expect(image.getAttribute('src') || '').not.toContain('.figma/');
-      // 负向守卫：确认已删除的温室素材路径不再出现。
       expect(image.getAttribute('src') || '').not.toContain('figma-greenhouse');
     }
   });
 
-  it('paints the warm-white 1500px workbench with a short paper fade-in', async () => {
+  it('opens the real outline from the stage-head more menu and closes it again', async () => {
     render(<NotesPage />);
     await screen.findByTestId('notes-figma-scene');
 
-    const notesCss = await readNotesCss();
-    const sceneBlock = getCssBlock(
-      notesCss,
-      /\.notes-root\.notes-paper-scene\s*\{([\s\S]*?)\n\}/,
-    );
-    expect(sceneBlock).toContain('background: var(--notes-bg)');
-    expect(sceneBlock).toContain('font-family: var(--lm-paper-font)');
-    expect(sceneBlock).toContain('animation: notes-paper-enter var(--lm-paper-motion-base)');
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    fireEvent.click(await screen.findByText('显示目录大纲'));
 
-    const stageBlock = getCssBlock(notesCss, /\.notes-paper-stage\s*\{([\s\S]*?)\n\}/);
-    expect(stageBlock).toContain('width: min(calc(100% - 32px), 1500px)');
-    expect(stageBlock).toContain('margin: 0 auto');
-    expect(stageBlock).toContain('height: 100%');
+    const outline = await screen.findByTestId('notes-outline-rail');
+    expect(outline).toHaveClass('wb-right-rail', 'notes-right-rail');
+    expect(outline).toHaveTextContent('文档大纲');
+    expect(outline).toHaveTextContent('寒假计划');
+    expect(screen.getByTestId('notes-workbench')).toHaveAttribute('data-outline-open', 'true');
 
-    expect(notesCss).toContain('@keyframes notes-paper-enter');
-    expect(notesCss).not.toContain('garden-ground');
-    expect(notesCss).not.toContain('--notes-glass-condensation');
-    expect(notesCss).not.toContain('--lm-material-blur');
-    expect(notesCss).not.toContain('backdrop-filter: blur(');
+    fireEvent.click(screen.getByRole('button', { name: '收起目录大纲' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('notes-outline-rail')).not.toBeInTheDocument();
+    });
   });
 
-  it('uses paper surfaces for the topbar, tree, selection, drag feedback and editor panel', async () => {
+  it('keeps the prototype CSS contract with paper tokens and win-controls insets', async () => {
     render(<NotesPage />);
     await screen.findByTestId('notes-figma-scene');
 
-    const notesCss = await readNotesCss();
+    const css = await readNotesPrototypeCss();
+    expect(css).toContain('Extracted 1:1 from docs/design/2026-11-29-decarding-prototype.html');
+    expect(css).toContain('#page-notes .notes-workbench');
+    expect(css).toContain('grid-template-columns:');
+    expect(css).toContain('#page-notes .notes-left-rail');
+    expect(css).toContain('#page-notes .notes-stage-head');
+    expect(css).toContain('--lm-win-controls-inset');
+    expect(css).toContain('#page-notes .notes-center-stage');
+    expect(css).toContain('.notes-right-rail');
+    expect(css).toContain('.notes-doc-scroll');
+    expect(css).toContain('.notes-import-bar');
+    expect(css).toContain('var(--lm-paper-bg');
+    expect(css).toContain('var(--n-bg)');
+    expect(css).not.toContain('figma-greenhouse');
+    expect(css).not.toContain('calendar-figma-');
 
-    const topbarBlock = getCssBlock(
-      notesCss,
-      /\.notes-paper-scene \.notes-topbar\s*\{([\s\S]*?)\n\}/,
-    );
-    expect(topbarBlock).toContain('background: var(--notes-surface)');
-    expect(topbarBlock).toContain('border-radius: var(--notes-radius)');
-    expect(topbarBlock).toContain('box-shadow: none');
-
-    const shellBlock = getCssBlock(
-      notesCss,
-      /\.notes-paper-scene \.notes-shell\s*\{([\s\S]*?)\n\}/,
-    );
-    expect(shellBlock).toContain('overflow: hidden');
-    expect(shellBlock).toContain('gap: 12px');
-
-    expect(notesCss).toContain(
-      '.notes-paper-scene .notes-tree .ant-tree-node-content-wrapper.ant-tree-node-selected {',
-    );
-    expect(notesCss).toContain('background: var(--notes-accent-soft);');
-    expect(notesCss).toContain(
-      '.notes-paper-scene .notes-tree .ant-tree-treenode.notes-drop-folder-node > .ant-tree-node-content-wrapper {',
-    );
-    expect(notesCss).toContain('box-shadow: inset 0 0 0 1px var(--notes-accent);');
-
-    const editorBlock = getCssBlock(
-      notesCss,
-      /\.notes-paper-scene \.notes-editor\s*\{([\s\S]*?)\n\}/,
-    );
-    expect(editorBlock).toContain('background: var(--notes-surface)');
-    expect(editorBlock).toContain('border-radius: var(--notes-radius)');
-    expect(editorBlock).toContain('box-shadow: none');
-
-    const editorTokenBlock = getCssBlock(
-      notesCss,
-      /\.notes-paper-scene \.notes-mdxeditor:not\(\.dark-theme\)\s*\{([\s\S]*?)\n\}/,
-    );
-    expect(editorTokenBlock).toContain('--notes-editor-tooltip-bg: var(--notes-surface)');
-    expect(editorTokenBlock).toContain('--notes-editor-panel-bg: var(--notes-surface)');
+    // P0-10, P0-11 & P2-1 CSS contracts: narrow=720px vs wide=100%, left rail position: relative, resize handle inside rail
+    expect(css).toMatch(/#page-notes \.notes-left-rail\s*\{[\s\S]*position:\s*relative;/);
+    expect(css).toMatch(/#page-notes \.notes-sidebar-resize\s*\{[\s\S]*inset-inline-end:\s*0;[\s\S]*inline-size:\s*6px;/);
+    expect(css).toMatch(/#page-notes \.notes-editor-surface--narrow \.notes-mdxeditor \[class\*='rootContentEditableWrapper'\] > :first-child\s*\{[\s\S]*max-width:\s*var\(--notes-doc-max-width,\s*720px\);/);
+    expect(css).toMatch(/#page-notes \.notes-editor-surface--wide \.notes-mdxeditor \[class\*='rootContentEditableWrapper'\] > :first-child\s*\{[\s\S]*max-width:\s*100%;/);
+    expect(css).toMatch(/#page-notes \.notes-mdxeditor \.notes-editor-content-body--wide > \*\s*\{[\s\S]*max-width:\s*100%;/);
   });
 
-  it('keeps the paper empty state, import affordance and reduced-motion contract', async () => {
-    render(<NotesPage />);
+  it('supports single-character Chinese search, blank area context menu on #notes-tree-scroll, move-to-root, and meta migration on titlebar rename', async () => {
+    searchSpy.mockResolvedValueOnce({
+      success: true,
+      results: [
+        {
+          path: 'G:\\LifeManager\\Notes\\本周工作安排\\寒假计划.md',
+          title: '寒假计划.md',
+          relativePath: '本周工作安排\\寒假计划.md',
+          matchType: 'title',
+          excerpt: '寒假计划',
+        },
+      ],
+    } as any);
+
+    const { container } = render(<NotesPage />);
     await screen.findByTestId('notes-figma-scene');
 
-    const notesCss = await readNotesCss();
-    expect(notesCss).toMatch(
-      /\.notes-paper-scene \.notes-empty-card\s*\{[\s\S]*border-radius:\s*var\(--notes-radius\)\s*;/,
-    );
-    expect(notesCss).toContain('transition: opacity 140ms ease, transform 180ms ease;');
-    expect(notesCss).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*\.notes-root\.notes-paper-scene/);
-    expect(notesCss).toMatch(
-      /\.notes-paper-scene \.notes-figma-editor__terrarium\s*\{[\s\S]*display:\s*none\s*!important\s*;/,
-    );
-  });
+    // 等元数据加载完，确保 starred + tags 已读入
+    await waitFor(() => {
+      expect(readMetaSpy).toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: '取消收藏' })).toBeInTheDocument();
+    });
 
-  it('defines a compact responsive topbar contract without horizontal clipping', async () => {
-    render(<NotesPage />);
-    await screen.findByTestId('notes-figma-scene');
+    // 1 个汉字搜索不再被 < 2 拦截
+    fireEvent.click(screen.getByRole('button', { name: '展开或收起搜索框' }));
+    const searchInput = screen.getByRole('textbox', { name: '搜索标题或正文' });
+    fireEvent.change(searchInput, { target: { value: '寒' } });
+    await waitFor(() => {
+      expect(searchSpy).toHaveBeenCalledWith('寒', { limit: 50 });
+    });
+    expect(await screen.findByText('搜索结果 1 条')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '清空搜索' }));
 
-    const notesCss = await readNotesCss();
-    expect(notesCss).toMatch(
-      /@media \(max-width:\s*960px\)\s*\{[\s\S]*\.notes-paper-scene \.notes-topbar\s*\{[\s\S]*flex-wrap:\s*wrap\s*;/,
-    );
-    expect(notesCss).toMatch(
-      /@media \(max-width:\s*960px\)\s*\{[\s\S]*\.notes-paper-scene \.notes-topbar-center\s*\{[\s\S]*order:\s*3\s*;/,
-    );
-    expect(notesCss).toMatch(
-      /@media \(max-width:\s*960px\)\s*\{[\s\S]*\.notes-paper-scene \.notes-topbar-search\.ant-input-affix-wrapper\s*\{[\s\S]*min-width:\s*min\(100%,\s*280px\)\s*;/,
-    );
+    // 中栏标题框重命名迁移 tags 与 starred
+    const titleInput = container.querySelector('#notes-title-input') as HTMLInputElement;
+    fireEvent.change(titleInput, { target: { value: '春季计划' } });
+    fireEvent.blur(titleInput);
+
+    await waitFor(() => {
+      expect(hookState.renameNode).toHaveBeenCalledWith(
+        'G:\\LifeManager\\Notes\\本周工作安排\\寒假计划.md',
+        'G:\\LifeManager\\Notes\\本周工作安排\\春季计划.md',
+      );
+      expect(writeMetaSpy).toHaveBeenCalledWith({
+        version: 1,
+        docs: {
+          '本周工作安排\\春季计划.md': { tags: ['重要'], starred: true },
+        },
+      });
+    });
+
+    // 空白区右键菜单挂在 #notes-tree-scroll
+    const treeScroll = container.querySelector('#notes-tree-scroll')!;
+    fireEvent.contextMenu(treeScroll);
+    expect(await screen.findByText('刷新')).toBeInTheDocument();
+
+    // 文件「移动到」子菜单包含「根目录」
+    const docMoreBtn = container.querySelector('.notes-doc-more')!;
+    fireEvent.click(docMoreBtn);
+    const moveMenu = await screen.findByText('移动到');
+    fireEvent.mouseEnter(moveMenu);
+    expect(await screen.findByText('根目录')).toBeInTheDocument();
   });
 });

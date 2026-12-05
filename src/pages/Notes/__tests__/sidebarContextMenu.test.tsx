@@ -38,11 +38,13 @@ vi.mock('../hooks/useFileSystem', () => ({
 }));
 
 describe('sidebar context menus', () => {
-  it('shows the blank-area create menu on sidebar right click', async () => {
+  it('shows create-inside-folder actions on prototype folder right click', async () => {
     const { container } = render(<NotesPage />);
-    const treeArea = container.querySelector('.notes-tree') as HTMLElement;
-    fireEvent.contextMenu(treeArea);
-    expect(await screen.findByText('新建文件夹')).toBeInTheDocument();
+    const folder = container.querySelector('.notes-folder-toggle');
+    expect(folder).toBeTruthy();
+
+    fireEvent.contextMenu(folder!);
+    expect(await screen.findByText('在此文件夹中新建笔记')).toBeInTheDocument();
   });
 
   it('shows create-inside-folder actions on folder right click', async () => {
