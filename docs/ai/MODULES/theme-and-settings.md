@@ -2,7 +2,7 @@
 
 适用范围：修改强调色系统、固定浅色视觉基底、设置保存、用户选项分组与 AI 连接配置
 
-最后更新时间：2026-12-04
+最后更新时间：2026-12-05
 
 > **Figma 组件库全面对齐（2026-12-04）**：当前已落地统一 Figma 设计系统（`src/styles/figma-tokens.css` + `src/assets/figma-icons/` + `src/components/design-system/` 共 18 个组件/子组件及 `<FigmaIcon />`）。Light + Emerald 1:1 匹配 Figma 变量真源，并与 4 档外观模式（`light`/`dark`/`schedule`/`system`，含深色暖炭）× 6 套主题强调色（含 `soil` 沃土）实时衔接。`src/styles/greenhouse.css` 等历史温室资产已整体拆除。
 
@@ -104,6 +104,7 @@ AI 设置通过 `UserOptionsAiTab`：
 - 外观模式：`light`（浅色纸面）/ `dark`（深色暖炭 `#161513`）/ `schedule`（07:00–19:00 昼夜自动）/ `system`（跟随系统）
 - 6 套主题强调色：`mist`（晨雾）、`sunrise`（朝阳）、`sky`（晴空）、`emerald`（翠叶，Light 1:1 匹配 Figma Leaf）、`sunset`（暮光）、`soil`（沃土），支持「随一天时间流转」开关按时段切换
 - `settings.general.theme` 仍是兼容字段名，与 `colorMode`、`themeTimeAuto` 共同通过 `src/context/ThemeProvider.tsx` 同步 AntD `ConfigProvider`、DOM `data-theme`/`data-color-mode` 与 `--lm-paper-*`/`--lm-ds-*` CSS 变量
+- 2026-12-05 窗口外壳与底色同步升级为「L 型一体外壳 + 四角圆角独立主画布」（方案 21）：`--lm-sidebar-bg` 在浅色下为 `color-mix(in srgb, var(--lm-paper-accent) 4%, var(--lm-paper-surface-subtle))`、深色暖炭下为 `color-mix(in srgb, var(--lm-paper-accent) 2.5%, #121110)`，统一作为 `body`、`.lm-app-shell`、顶部 `38px` `.lm-shell-titlebar` 与左侧栏底色，主画布 `.lm-content-surface` 呈现 `top: 38px; right: 8px; bottom: 8px;` 的 `12px` 四角圆角卡片，页面顶栏右侧不再额外避让窗口按钮（`--lm-win-controls-inset: 20px`）
 
 ### 3.6 番茄钟循环设置与同步归属（2026-11-04）
 
@@ -125,6 +126,12 @@ AI 设置通过 `UserOptionsAiTab`：
 - 关闭循环开关时，4 个数字控件与「自动进入下一段」禁用，由 `Form.useWatch('pomodoroEnabled', form)` 驱动。
 - 表单带说明 `运行中修改在下次开始时生效`：配置在 `start` 时以快照形式传入主进程，运行中途同步改写不会让状态机变轨。
 - 番茄钟专注时长复用 `settings.focus.defaultDuration`，不新增重复字段。
+
+### 3.5 全站默认 110% 缩放与显示设置控制
+
+- `electron/zoom.ts` 与 `src/shared/settings.ts` 分别定义 `DEFAULT_ZOOM_FACTOR = 1.1` / `DEFAULT_UI_ZOOM_FACTOR = 1.1`（范围 `0.5–2.0`）；`Ctrl+0` 重置回 `110%`（`1.1`）。
+- `AppSettings['interface'].uiZoomFactor` 保留为设备本地字段（不加入 `USER_SETTINGS_PATHS`），由 `electron/main.ts` 在启动、`did-finish-load`、`did-navigate`、`did-navigate-in-page` 自动应用，并在快捷键（`Ctrl++/-/0`）及 IPC（`app:get-zoom-factor` / `app:set-zoom-factor`）变更时调用 `updateMainDBUiZoomFactor` 写回数据库且广播 `lifemanager:zoom-changed`。
+- `src/components/settings/UserOptionsDisplayTab.tsx` 在「主题与外观」卡片下提供「界面缩放」预设档位（`90%`、`100%`、`110%（默认）`、`120%`），与快捷键双向同步；快捷键调出非预设比例时展示当前百分比及一键「恢复 110%」按钮。
 
 ## 4. 高频修改场景
 
@@ -178,6 +185,7 @@ AI 设置通过 `UserOptionsAiTab`：
 - `src/components/UserOptionsModal.*.test.tsx`
 - `src/components/UserOptionsModal.pomodoro.test.tsx`
 - `src/components/settings/UserOptionsFocusTab.test.tsx`
+- `src/components/settings/__tests__/UserOptionsDisplayTab.zoom.test.tsx`
 - `src/components/UserOptionsModal.aiSettings.test.tsx`
 - `src/components/UserOptionsModal.lazyTabs.test.tsx`
 - `src/shared/pomodoroSettings.test.ts`

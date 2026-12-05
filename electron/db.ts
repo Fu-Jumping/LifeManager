@@ -4,7 +4,7 @@ import type { Low } from 'lowdb';
 import fs from 'fs';
 import path from 'path';
 import type { WebContents as ElectronWebContents } from 'electron';
-import type { DailyJournal, DBData, FocusLog, Habit, HabitRecord, Task } from '../src/types';
+import type { AppSettings, DailyJournal, DBData, FocusLog, Habit, HabitRecord, Task } from '../src/types';
 import {
   applyUserSettingsPathMetadata,
   mergeSettings,
@@ -272,6 +272,28 @@ export const getMainDB = (): Pick<Low<DBData>, 'data' | 'write'> => {
     throw new Error('Database has not been initialized');
   }
   return db;
+};
+
+export const updateMainDBUiZoomFactor = async (
+  uiZoomFactor: number,
+): Promise<AppSettings | null> => {
+  if (!db) {
+    return null;
+  }
+  db.data = normalizeStoredDBSnapshot({
+    ...db.data,
+    settings: {
+      ...db.data.settings,
+      interface: {
+        ...db.data.settings?.interface,
+        uiZoomFactor,
+      },
+    },
+  });
+  await db.write();
+  const nextSettings = cloneDBValue(db.data.settings);
+  broadcastDBUpdated(null, 'settings', nextSettings);
+  return nextSettings;
 };
 
 export const replaceAllDBData = async (

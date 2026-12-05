@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Form, Switch, Typography } from 'antd';
 import type { FormInstance } from 'antd';
 import { DragDropContext, Draggable, Droppable, type DropResult } from '@hello-pangea/dnd';
 import { FigmaIcon } from '../design-system';
 import { useTheme } from '../../context/ThemeContext';
+import { DEFAULT_UI_ZOOM_FACTOR, normalizeUiZoomFactor } from '../../shared/settings';
 import { PAPER_ACCENT_TOKENS } from '../../shared/startupTheme';
 import type { ColorModePreference, ResolvedThemeMode } from '../../types';
 
@@ -38,13 +39,20 @@ const THEME_ACCENT_OPTIONS: readonly ThemeAccentOption[] = [
   { id: 'soil', name: '沃土', shortSlot: '20:30', slot: '夜晚 20:30–23:59' },
 ] as const;
 
+const UI_ZOOM_OPTIONS = [
+  { factor: 0.9, label: '90%' },
+  { factor: 1, label: '100%' },
+  { factor: 1.1, label: '110%（默认）' },
+  { factor: 1.2, label: '120%' },
+] as const;
+
 const CardCheckIcon: React.FC = () => (
   <FigmaIcon name="check" size={14} className="user-options-paper__card-check" aria-hidden={true} />
 );
 
 const dailySummaryBoardStyle: React.CSSProperties = {
   display: 'grid',
-  gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+  gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
   gap: 20,
   alignItems: 'start',
 };
@@ -117,6 +125,44 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
     setThemeAccent,
     setThemeTimeAuto,
   } = useTheme();
+  const [liveZoomFactor, setLiveZoomFactor] = useState<number>(() =>
+    normalizeUiZoomFactor(form.getFieldValue('uiZoomFactor') ?? DEFAULT_UI_ZOOM_FACTOR),
+  );
+
+  useEffect(() => {
+    const api = (window as unknown as { electronAPI?: Window['electronAPI'] }).electronAPI;
+    let mounted = true;
+
+    if (api?.getZoomFactor) {
+      void api.getZoomFactor().then((factor) => {
+        if (!mounted || typeof factor !== 'number') return;
+        const normalized = normalizeUiZoomFactor(factor);
+        setLiveZoomFactor(normalized);
+        form.setFieldsValue({ uiZoomFactor: normalized });
+      }).catch(() => undefined);
+    }
+
+    const dispose = api?.onZoomChanged?.(({ factor }) => {
+      const normalized = normalizeUiZoomFactor(factor);
+      setLiveZoomFactor(normalized);
+      form.setFieldsValue({ uiZoomFactor: normalized });
+    });
+
+    return () => {
+      mounted = false;
+      if (typeof dispose === 'function') {
+        dispose();
+      }
+    };
+  }, [form]);
+
+  const applyZoomFactor = (nextFactor: number) => {
+    const normalized = normalizeUiZoomFactor(nextFactor);
+    setLiveZoomFactor(normalized);
+    form.setFieldsValue({ uiZoomFactor: normalized });
+    const api = (window as unknown as { electronAPI?: Window['electronAPI'] }).electronAPI;
+    void api?.setZoomFactor?.(normalized, { silent: true });
+  };
 
   const handleDailySummaryDragEnd = (result: DropResult) => {
     const { destination, source, draggableId } = result;
@@ -267,6 +313,9 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
           <Form.Item name="themeTimeAuto" valuePropName="checked" hidden>
             <input type="checkbox" readOnly />
           </Form.Item>
+          <Form.Item name="uiZoomFactor" hidden>
+            <input type="hidden" />
+          </Form.Item>
 
           <Form.Item shouldUpdate noStyle>
             {({ getFieldsValue }) => {
@@ -278,6 +327,13 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
               const activeThemeAccent: ResolvedThemeMode = activeThemeTimeAuto
                 ? resolvedTheme
                 : (values.themeAccent ?? themeAccent);
+              const activeZoomFactor = normalizeUiZoomFactor(
+                typeof values.uiZoomFactor === 'number' ? values.uiZoomFactor : liveZoomFactor,
+              );
+              const activeZoomPercent = Math.round(activeZoomFactor * 100);
+              const isPresetZoom = UI_ZOOM_OPTIONS.some(
+                (item) => Math.abs(item.factor - activeZoomFactor) < 0.001,
+              );
 
               return (
                 <div className="user-options-paper__appearance-stack">
@@ -386,6 +442,48 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
                               <span className="user-options-paper__theme-name">{item.name}</span>
                               <span className="user-options-paper__theme-slot">{item.shortSlot}</span>
                             </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="user-options-paper__appearance-block">
+                    <div className="user-options-paper__appearance-head">
+                      <span className="user-options-paper__appearance-label">界面缩放</span>
+                      {!isPresetZoom ? (
+                        <div className="user-options-paper__zoom-custom-status">
+                          <span className="user-options-paper__zoom-custom-badge">
+                            当前 {activeZoomPercent}%
+                          </span>
+                          <button
+                            type="button"
+                            className="user-options-paper__zoom-reset-btn"
+                            onClick={() => applyZoomFactor(DEFAULT_UI_ZOOM_FACTOR)}
+                          >
+                            恢复 110%
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                    <div
+                      className="user-options-paper__zoom-grid"
+                      role="group"
+                      aria-label="选择界面缩放比例"
+                    >
+                      {UI_ZOOM_OPTIONS.map((item) => {
+                        const selected = Math.abs(activeZoomFactor - item.factor) < 0.001;
+                        return (
+                          <button
+                            key={item.factor}
+                            type="button"
+                            className="user-options-paper__zoom-btn"
+                            data-zoom-option={String(item.factor)}
+                            aria-pressed={selected}
+                            onClick={() => applyZoomFactor(item.factor)}
+                          >
+                            <span>{item.label}</span>
+                            <CardCheckIcon />
                           </button>
                         );
                       })}

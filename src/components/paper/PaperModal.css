@@ -135,7 +135,9 @@
 .paper-modal__shell {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
+  width: 100%;
   height: var(--paper-modal-measured-height, auto);
   max-height: min(86vh, 820px);
   overflow: hidden;

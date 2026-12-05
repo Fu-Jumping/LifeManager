@@ -241,6 +241,7 @@ vi.mock('./db', () => ({
     write: vi.fn(async () => {}),
   })),
   setupDB: vi.fn(async () => {}),
+  updateMainDBUiZoomFactor: vi.fn(async () => null),
 }));
 
 vi.mock('./syncState', () => ({
@@ -260,8 +261,15 @@ vi.mock('./features', () => ({
 }));
 
 vi.mock('./zoom', () => ({
+  DEFAULT_ZOOM_FACTOR: 1.1,
+  MIN_ZOOM_FACTOR: 0.5,
+  MAX_ZOOM_FACTOR: 2,
+  normalizeZoomFactor: vi.fn((value: unknown) => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return 1.1;
+    return Math.round(Math.min(2, Math.max(0.5, value)) * 100) / 100;
+  }),
   getZoomAction: vi.fn(() => null),
-  nextZoomFactor: vi.fn((_current: number) => 1),
+  nextZoomFactor: vi.fn((_current: number) => 1.1),
 }));
 
 vi.mock('./notifications', () => ({
@@ -1097,5 +1105,37 @@ describe('main window bootstrap', () => {
     } finally {
       getMainDbMock.mockReturnValue(defaultDb);
     }
+  });
+
+  it('applies 110% default zoom on startup and persists zoom changes via IPC', async () => {
+    const dbMod = await import('./db');
+    const updateZoomMock = vi.mocked(dbMod.updateMainDBUiZoomFactor);
+    updateZoomMock.mockClear();
+
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const main = browserWindowInstances[0];
+    expect(main?.webContents.setZoomFactor).toHaveBeenCalledWith(1.1);
+
+    const getZoomHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'app:get-zoom-factor')?.[1] as
+      | (() => number)
+      | undefined;
+    const setZoomHandler = ipcMainMock.handle.mock.calls.find(([channel]) => channel === 'app:set-zoom-factor')?.[1] as
+      | ((event: unknown, factor: number, options?: { silent?: boolean }) => Promise<number>)
+      | undefined;
+
+    expect(getZoomHandler?.()).toBe(1.1);
+
+    const result = await setZoomHandler?.({}, 1.2, { silent: true });
+    expect(result).toBe(1.2);
+    expect(main?.webContents.setZoomFactor).toHaveBeenLastCalledWith(1.2);
+    expect(main?.webContents.send).toHaveBeenCalledWith('lifemanager:zoom-changed', {
+      factor: 1.2,
+      percent: 120,
+      silent: true,
+    });
+    expect(updateZoomMock).toHaveBeenCalledWith(1.2);
   });
 });

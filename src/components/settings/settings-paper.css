@@ -13,6 +13,8 @@
   --user-options-glass-border: var(--lm-paper-line);
 
   display: flex;
+  width: 100%;
+  min-width: 0;
   min-height: 0;
   padding: 0;
   overflow: hidden;
@@ -31,6 +33,9 @@
 /* 左侧分区导航：平面文字列表，选中态只显示强调色。 */
 .settings-paper.user-options-paper .user-options-tabs {
   display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
   height: 100%;
   min-height: 0;
   overflow: hidden;
@@ -115,6 +120,7 @@
 .settings-paper.user-options-paper .user-options-paper__page-scroll {
   flex: 1 1 auto;
   width: 100%;
+  min-width: 0;
   min-height: 0;
   max-height: 100%;
   padding: 16px 20px 8px;
@@ -139,6 +145,7 @@
 
 .settings-paper.user-options-paper .user-options-paper__card-stack {
   display: flex;
+  min-width: 0;
   flex-direction: column;
   gap: 16px;
 }
@@ -545,6 +552,88 @@
   color: var(--lm-paper-text-tertiary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.settings-paper.user-options-paper .user-options-paper__zoom-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .settings-paper.user-options-paper .user-options-paper__zoom-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.settings-paper.user-options-paper .user-options-paper__zoom-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--lm-paper-line);
+  background: var(--lm-paper-surface);
+  color: var(--lm-paper-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    border-color var(--lm-paper-motion-fast) var(--lm-paper-ease),
+    background-color var(--lm-paper-motion-fast) var(--lm-paper-ease),
+    color var(--lm-paper-motion-fast) var(--lm-paper-ease);
+}
+
+.settings-paper.user-options-paper .user-options-paper__zoom-btn:hover {
+  border-color: var(--lm-paper-line-strong);
+  background: var(--lm-paper-surface-hover);
+}
+
+.settings-paper.user-options-paper .user-options-paper__zoom-btn[aria-pressed='true'] {
+  border-color: var(--lm-paper-accent);
+  background: var(--lm-paper-accent-soft);
+  color: var(--lm-paper-accent-strong);
+  font-weight: 600;
+}
+
+.settings-paper.user-options-paper .user-options-paper__zoom-btn[aria-pressed='true'] .user-options-paper__card-check {
+  opacity: 1;
+}
+
+.settings-paper.user-options-paper .user-options-paper__zoom-custom-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-paper.user-options-paper .user-options-paper__zoom-custom-badge {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--lm-paper-accent-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-paper.user-options-paper .user-options-paper__zoom-reset-btn {
+  appearance: none;
+  min-height: 26px;
+  padding: 2px 9px;
+  border-radius: var(--lm-paper-radius-sm);
+  border: 1px solid var(--lm-paper-line-strong);
+  background: var(--lm-paper-surface);
+  color: var(--lm-paper-text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.settings-paper.user-options-paper .user-options-paper__zoom-reset-btn:hover {
+  border-color: var(--lm-paper-accent);
+  background: var(--lm-paper-accent-soft);
+  color: var(--lm-paper-accent-strong);
 }
 
 .settings-paper.user-options-paper .user-options-paper__splash-row {

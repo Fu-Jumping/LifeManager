@@ -38,6 +38,18 @@ import type {
   AIValidationSurface,
 } from './ai/providerTypes';
 
+export const DEFAULT_UI_ZOOM_FACTOR = 1.1;
+export const MIN_UI_ZOOM_FACTOR = 0.5;
+export const MAX_UI_ZOOM_FACTOR = 2;
+
+export const normalizeUiZoomFactor = (value: unknown): number => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_UI_ZOOM_FACTOR;
+  }
+  const clamped = Math.min(MAX_UI_ZOOM_FACTOR, Math.max(MIN_UI_ZOOM_FACTOR, value));
+  return Math.round(clamped * 100) / 100;
+};
+
 export const USER_SETTINGS_PATHS: UserSettingsPath[] = [
   'general.username',
   'general.avatar',
@@ -170,6 +182,7 @@ export const DEFAULT_DEVICE_SETTINGS: DeviceSettings = {
     colorModePref: 'light',
     themeAccent: 'emerald',
     themeTimeAuto: false,
+    uiZoomFactor: DEFAULT_UI_ZOOM_FACTOR,
   },
   sync: {
     serverBaseUrl: undefined,
@@ -629,6 +642,9 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
     : (rawGeneralTheme !== undefined && isResolvedThemeMode(rawGeneralTheme)
       ? rawGeneralTheme
       : normalizeThemeAccent(base.interface?.themeAccent));
+  const uiZoomFactor = normalizeUiZoomFactor(
+    settings?.interface?.uiZoomFactor ?? base.interface?.uiZoomFactor,
+  );
 
   return {
     ...base,
@@ -680,6 +696,7 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
       colorModePref,
       themeAccent,
       themeTimeAuto,
+      uiZoomFactor,
     },
     diet: {
       ...base.diet,
@@ -802,6 +819,7 @@ const buildDeviceSettings = (settings: AppSettings): DeviceSettings => ({
     colorModePref: settings.interface.colorModePref,
     themeAccent: settings.interface.themeAccent,
     themeTimeAuto: settings.interface.themeTimeAuto,
+    uiZoomFactor: settings.interface.uiZoomFactor,
   },
   sync: {
     serverBaseUrl: settings.sync.serverBaseUrl,

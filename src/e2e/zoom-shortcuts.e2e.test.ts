@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { getZoomAction, nextZoomFactor } from '../../electron/zoom';
+import { DEFAULT_ZOOM_FACTOR, getZoomAction, nextZoomFactor } from '../../electron/zoom';
 
 describe('Zoom shortcuts (e2e-like)', () => {
-  it('applies a realistic key sequence and clamps correctly', () => {
-    let zoom = 1;
+  it('applies a realistic key sequence and resets to 110% default while clamping correctly', () => {
+    let zoom = DEFAULT_ZOOM_FACTOR;
 
     const seq = [
       { type: 'keyDown', control: true, key: '=' },
@@ -19,7 +19,7 @@ describe('Zoom shortcuts (e2e-like)', () => {
       zoom = nextZoomFactor(zoom, action, 0.1, 0.5, 2);
     }
 
-    expect(zoom).toBe(1);
+    expect(zoom).toBe(DEFAULT_ZOOM_FACTOR);
 
     for (let i = 0; i < 50; i += 1) {
       zoom = nextZoomFactor(zoom, 'zoomOut', 0.1, 0.5, 2);

@@ -590,6 +590,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     colorModePref: appearance.colorModePref,
                     themeAccent: appearance.themeAccent,
                     themeTimeAuto: appearance.themeTimeAuto,
+                    uiZoomFactor: currentSettings.interface.uiZoomFactor,
                     companionUseCustomName: currentSettings.companion.useCustomName,
                     companionCustomName: currentSettings.companion.customName,
                     companionTone: currentSettings.companion.tone,
@@ -1234,6 +1235,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 colorModePref: values.colorModePref ?? base.interface.colorModePref,
                 themeAccent: values.themeAccent ?? base.interface.themeAccent,
                 themeTimeAuto: values.themeTimeAuto ?? base.interface.themeTimeAuto,
+                uiZoomFactor: values.uiZoomFactor ?? base.interface.uiZoomFactor,
             },
             diet: {
                 ...base.diet,

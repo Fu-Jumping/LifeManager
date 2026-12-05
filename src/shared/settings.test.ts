@@ -79,22 +79,30 @@ describe('shared settings sync metadata', () => {
     expect(USER_SETTINGS_PATHS).not.toContain('interface.colorModePref');
     expect(USER_SETTINGS_PATHS).not.toContain('interface.themeAccent');
     expect(USER_SETTINGS_PATHS).not.toContain('interface.themeTimeAuto');
+    expect(USER_SETTINGS_PATHS).not.toContain('interface.uiZoomFactor');
 
     const normalized = normalizeSettings({
       interface: {
         colorModePref: 'schedule',
         themeAccent: 'soil',
         themeTimeAuto: true,
+        uiZoomFactor: 1.2,
       },
     });
 
     expect(normalized.deviceSettings.interface.colorModePref).toBe('schedule');
     expect(normalized.deviceSettings.interface.themeAccent).toBe('soil');
     expect(normalized.deviceSettings.interface.themeTimeAuto).toBe(true);
+    expect(normalized.deviceSettings.interface.uiZoomFactor).toBe(1.2);
     expect(normalized.settings.interface.colorModePref).toBe('schedule');
     expect(normalized.settings.interface.themeAccent).toBe('soil');
     expect(normalized.settings.interface.themeTimeAuto).toBe(true);
+    expect(normalized.settings.interface.uiZoomFactor).toBe(1.2);
     expect(normalized.userSettings.interface).toBeUndefined();
+
+    expect(normalizeSettings({}).settings.interface.uiZoomFactor).toBe(1.1);
+    expect(normalizeSettings({ interface: { uiZoomFactor: 0.2 } }).settings.interface.uiZoomFactor).toBe(0.5);
+    expect(normalizeSettings({ interface: { uiZoomFactor: 3.4 } }).settings.interface.uiZoomFactor).toBe(2);
 
     const migratedDark = normalizeSettings({ general: { theme: 'dark' } });
     expect(migratedDark.deviceSettings.interface.colorModePref).toBe('dark');

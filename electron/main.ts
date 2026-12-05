@@ -15,12 +15,19 @@ import { setupAIReflection } from './ai/reflection';
 import { setupAIModelDiscovery } from './ai/modelDiscovery';
 import { setupAIInputParsing } from './ai/parseInput';
 import { setupAIProviderValidation } from './ai/providerValidation';
-import { getMainDB, setupDB } from './db';
+import { getMainDB, setupDB, updateMainDBUiZoomFactor } from './db';
 import { setupSyncState } from './syncState';
 import { setupJournalLibraryHandlers } from './journalLibrary';
 import { setupNotesHandlers } from './notes';
 import { UPDATES_ENABLED } from './features';
-import { getZoomAction, nextZoomFactor } from './zoom';
+import {
+  DEFAULT_ZOOM_FACTOR,
+  MAX_ZOOM_FACTOR,
+  MIN_ZOOM_FACTOR,
+  getZoomAction,
+  nextZoomFactor,
+  normalizeZoomFactor,
+} from './zoom';
 import fs from 'fs';
 import Store from 'electron-store';
 import { Readable } from 'stream';
@@ -448,6 +455,46 @@ function registerStartupSnapshotIpc () {
   });
 }
 
+const getPersistedUiZoomFactor = (): number => {
+  try {
+    return normalizeZoomFactor(getMainDB().data.settings?.interface?.uiZoomFactor);
+  } catch {
+    return DEFAULT_ZOOM_FACTOR;
+  }
+};
+
+const applyMainWindowZoomFactor = (
+  targetWindow: ElectronBrowserWindow | null,
+  factor: number,
+  options?: { notify?: boolean; silent?: boolean },
+): number => {
+  const normalized = normalizeZoomFactor(factor);
+  if (targetWindow && !targetWindow.isDestroyed()) {
+    targetWindow.webContents.setZoomFactor(normalized);
+    if (options?.notify) {
+      targetWindow.webContents.send('lifemanager:zoom-changed', {
+        factor: normalized,
+        percent: Math.round(normalized * 100),
+        ...(options.silent ? { silent: true } : {}),
+      });
+    }
+  }
+  return normalized;
+};
+
+const persistUiZoomFactor = async (
+  targetWindow: ElectronBrowserWindow | null,
+  factor: number,
+  options?: { silent?: boolean },
+): Promise<number> => {
+  const normalized = applyMainWindowZoomFactor(targetWindow, factor, {
+    notify: true,
+    silent: options?.silent,
+  });
+  await updateMainDBUiZoomFactor(normalized);
+  return normalized;
+};
+
 function createWindow () {
   const icon = getAppIconPath();
   const startupThemeSnapshot = getStartupThemeSnapshot();
@@ -505,32 +552,25 @@ function createWindow () {
     win.webContents.send('window-maximized-state', false);
   });
 
-  const ZOOM_MIN = 0.5;
-  const ZOOM_MAX = 2;
   const ZOOM_STEP = 0.1;
 
-  const resetZoom = () => {
-    win.webContents.setZoomFactor(1);
-    win.webContents.setZoomLevel(0);
+  const applyPersistedZoom = () => {
+    applyMainWindowZoomFactor(win, getPersistedUiZoomFactor());
   };
 
-  const applyZoomFactor = (next: number) => {
-    win.webContents.setZoomFactor(next);
-  };
-
-  resetZoom();
+  applyPersistedZoom();
 
   win.webContents.on('did-finish-load', () => {
     markMainStartupTrace('lm:main:did-finish-load');
-    resetZoom();
+    applyPersistedZoom();
   });
 
   win.webContents.on('did-navigate', () => {
-    resetZoom();
+    applyPersistedZoom();
   });
 
   win.webContents.on('did-navigate-in-page', () => {
-    resetZoom();
+    applyPersistedZoom();
   });
 
   win.webContents.on('before-input-event', (event, input) => {
@@ -547,9 +587,10 @@ function createWindow () {
 
     event.preventDefault();
     const current = win.webContents.getZoomFactor();
-    const next = nextZoomFactor(current, action, ZOOM_STEP, ZOOM_MIN, ZOOM_MAX);
-    applyZoomFactor(next);
-    win.webContents.send('lifemanager:zoom-changed', { factor: next, percent: Math.round(next * 100) });
+    const next = nextZoomFactor(current, action, ZOOM_STEP, MIN_ZOOM_FACTOR, MAX_ZOOM_FACTOR);
+    void persistUiZoomFactor(win, next).catch((error) => {
+      console.error('Failed to persist uiZoomFactor after shortcut:', error);
+    });
   });
 
   if (UPDATES_ENABLED) {
@@ -801,6 +842,18 @@ if (acquiredSingleInstanceLock) {
   ipcMain.handle('app:get-version', () => {
     return app.getVersion();
   });
+
+  ipcMain.handle('app:get-zoom-factor', () => {
+    return getPersistedUiZoomFactor();
+  });
+
+  ipcMain.handle(
+    'app:set-zoom-factor',
+    async (_event, factor: unknown, options?: { silent?: boolean }) => {
+      const target = typeof factor === 'number' ? factor : DEFAULT_ZOOM_FACTOR;
+      return persistUiZoomFactor(mainWindow, target, options);
+    },
+  );
 
   // Auto Update IPC
   ipcMain.handle('update:check', async () => {

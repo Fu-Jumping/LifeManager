@@ -653,6 +653,7 @@ export interface AppSettings {
     colorModePref?: ColorModePreference;
     themeAccent?: ResolvedThemeMode;
     themeTimeAuto?: boolean;
+    uiZoomFactor?: number;
   };
   diet: {
     dailyWaterGoal: number;

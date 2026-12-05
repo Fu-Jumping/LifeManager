@@ -202,8 +202,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('window-maximized-state', listener);
     return () => ipcRenderer.removeListener('window-maximized-state', listener);
   },
-  onZoomChanged: (callback: (payload: { factor: number; percent: number }) => void) => {
-    const listener = (_event: unknown, payload: { factor: number; percent: number }) => callback(payload);
+  getZoomFactor: () => ipcRenderer.invoke('app:get-zoom-factor') as Promise<number>,
+  setZoomFactor: (factor: number, options?: { silent?: boolean }) =>
+    ipcRenderer.invoke('app:set-zoom-factor', factor, options) as Promise<number>,
+  onZoomChanged: (callback: (payload: { factor: number; percent: number; silent?: boolean }) => void) => {
+    const listener = (_event: unknown, payload: { factor: number; percent: number; silent?: boolean }) => callback(payload);
     ipcRenderer.on('lifemanager:zoom-changed', listener);
     return () => ipcRenderer.removeListener('lifemanager:zoom-changed', listener);
   },

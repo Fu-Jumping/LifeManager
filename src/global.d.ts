@@ -249,7 +249,9 @@ declare global {
         pageVisible: boolean;
       }) => void;
       onMaximizedChange: (callback: (isMaximized: boolean) => void) => (() => void);
-      onZoomChanged?: (callback: (payload: { factor: number; percent: number }) => void) => (() => void) | void;
+      getZoomFactor?: () => Promise<number>;
+      setZoomFactor?: (factor: number, options?: { silent?: boolean }) => Promise<number>;
+      onZoomChanged?: (callback: (payload: { factor: number; percent: number; silent?: boolean }) => void) => (() => void) | void;
       onOpenPage?: (callback: (page: 'daily-summary' | 'focus-timer') => void) => (() => void) | void;
       // Auto Update
       checkForUpdates: () => Promise<any>;

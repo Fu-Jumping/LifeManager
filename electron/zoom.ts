@@ -42,20 +42,36 @@ export function getZoomAction(input: ZoomInput): ZoomAction {
   return null;
 }
 
-export function clampZoomFactor(value: number, min = 0.5, max = 2): number {
-  if (!Number.isFinite(value)) return 1;
+export const DEFAULT_ZOOM_FACTOR = 1.1;
+export const MIN_ZOOM_FACTOR = 0.5;
+export const MAX_ZOOM_FACTOR = 2;
+
+export function clampZoomFactor(value: number, min = MIN_ZOOM_FACTOR, max = MAX_ZOOM_FACTOR): number {
+  if (!Number.isFinite(value)) return DEFAULT_ZOOM_FACTOR;
   return Math.min(max, Math.max(min, value));
+}
+
+export function normalizeZoomFactor(
+  value: unknown,
+  min = MIN_ZOOM_FACTOR,
+  max = MAX_ZOOM_FACTOR,
+): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_ZOOM_FACTOR;
+  }
+  const clamped = clampZoomFactor(value, min, max);
+  return Math.round(clamped * 100) / 100;
 }
 
 export function nextZoomFactor(
   current: number,
   action: Exclude<ZoomAction, null>,
   step = 0.1,
-  min = 0.5,
-  max = 2
+  min = MIN_ZOOM_FACTOR,
+  max = MAX_ZOOM_FACTOR
 ): number {
   const cur = clampZoomFactor(current, min, max);
-  if (action === 'reset') return 1;
+  if (action === 'reset') return DEFAULT_ZOOM_FACTOR;
   const next = action === 'zoomIn' ? cur + step : cur - step;
   const clamped = clampZoomFactor(next, min, max);
   return Math.round(clamped * 100) / 100;
