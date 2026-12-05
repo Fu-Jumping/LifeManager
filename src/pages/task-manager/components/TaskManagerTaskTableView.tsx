@@ -28,6 +28,7 @@ import {
 type TaskManagerTaskTableViewProps = {
   tasks: Task[];
   settings?: AppSettings | null;
+  selectedTaskId?: string | null;
   onEdit: (task: Task) => void;
   onView: (task: Task) => void;
   onTaskUpdate: (task: Task) => void | Promise<void>;
@@ -60,6 +61,7 @@ const buildDefaultColumnWidths = (): ColumnWidthState => Object.fromEntries(
 const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
   tasks,
   settings,
+  selectedTaskId = null,
   onEdit,
   onView,
   onTaskUpdate,
@@ -351,13 +353,15 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
                 const dateTime = formatTaskDateTime(task, settings);
                 const sceneColor = task.scene ? TASK_SCENES[task.scene]?.color : 'var(--lm-paper-accent)';
                 const quadrantColor = task.quadrant ? TASK_QUADRANTS[task.quadrant]?.color : 'var(--lm-paper-accent)';
+                const isSelected = Boolean(selectedTaskId && selectedTaskId === task.id);
 
                 return (
                   <article
                     key={task.id}
-                    className="task-manager-table-row"
+                    className={`task-manager-table-row${isSelected ? ' task-manager-table-row--selected' : ''}`}
                     data-testid="task-manager-table-row"
                     data-column-template={fittedTable.template}
+                    aria-current={isSelected ? 'true' : undefined}
                     onClick={() => onView(task)}
                     title={task.title}
                   >

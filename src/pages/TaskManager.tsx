@@ -9,7 +9,7 @@ import type {
   AIAssistantLaunchRequest,
   AIAssistantTaskManagerSourceState,
 } from '../types/ai';
-import { isProjectTask } from '../services/projectRules';
+import { resolveRecurringOccurrenceTask } from '../services/recurringTasks';
 import { useTaskManagerData } from './task-manager/hooks/useTaskManagerData';
 import { useTaskManagerViewState } from './task-manager/hooks/useTaskManagerViewState';
 import { useTaskManagerDerivedData } from './task-manager/hooks/useTaskManagerDerivedData';
@@ -25,8 +25,6 @@ dayjs.updateLocale('zh-cn', {
 });
 
 const TaskEditModal = lazy(() => import('../components/TaskEditModal'));
-const TaskInfoModal = lazy(() => import('../components/TaskInfoModal'));
-const ProgressTaskInfoModal = lazy(() => import('../components/ProgressTaskInfoModal'));
 const RecycleBinModal = lazy(() => import('../components/RecycleBinModal'));
 
 const dialogFallback = null;
@@ -46,7 +44,10 @@ const TaskManager: React.FC<TaskManagerProps> = ({
   const [isTaskEditModalVisible, setIsTaskEditModalVisible] = useState(false);
   const [isRecycleBinVisible, setIsRecycleBinVisible] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
-  const [viewingTask, setViewingTask] = useState<Task | null>(null);
+  const [selectedTarget, setSelectedTarget] = useState<{
+    id: string;
+    occurrenceMeta?: Task['occurrenceMeta'];
+  } | null>(null);
   const handleLoadError = useCallback(() => {
     message.error('加载任务失败');
   }, [message]);
@@ -74,7 +75,10 @@ const TaskManager: React.FC<TaskManagerProps> = ({
     const handleOpenDetail = (event: Event) => {
       const task = (event as CustomEvent<Task>).detail;
       if (task) {
-        setViewingTask(task);
+        setSelectedTarget({
+          id: task.id,
+          occurrenceMeta: task.occurrenceMeta,
+        });
       }
     };
 
@@ -82,16 +86,29 @@ const TaskManager: React.FC<TaskManagerProps> = ({
     return () => window.removeEventListener('open-task-detail', handleOpenDetail);
   }, []);
 
-  useEffect(() => {
-    if (!viewingTask) {
-      return;
+  const selectedTask = useMemo(() => {
+    if (!selectedTarget) {
+      return null;
     }
 
-    const updated = data.tasks.find((task) => task.id === viewingTask.id);
-    if (updated && updated !== viewingTask) {
-      setViewingTask(updated);
+    if (selectedTarget.occurrenceMeta) {
+      return resolveRecurringOccurrenceTask(
+        {
+          tasks: data.tasks,
+          taskOccurrences: data.taskOccurrences,
+        },
+        selectedTarget.occurrenceMeta.taskId,
+        selectedTarget.occurrenceMeta.occurrenceDate,
+      ) ?? null;
     }
-  }, [data.tasks, viewingTask]);
+
+    const updated = data.tasks.find((task) => task.id === selectedTarget.id);
+    if (!updated || updated.deletedAt) {
+      return null;
+    }
+
+    return updated;
+  }, [data.taskOccurrences, data.tasks, selectedTarget]);
 
   const handleAdd = useCallback(() => {
     setEditingTask(null);
@@ -104,7 +121,10 @@ const TaskManager: React.FC<TaskManagerProps> = ({
   }, []);
 
   const handleViewDetail = useCallback((task: Task) => {
-    setViewingTask(task);
+    setSelectedTarget({
+      id: task.id,
+      occurrenceMeta: task.occurrenceMeta,
+    });
   }, []);
 
   const aiLaunchRequest = useMemo(() => (
@@ -131,6 +151,7 @@ const TaskManager: React.FC<TaskManagerProps> = ({
         loadError={data.loadError}
         viewState={viewState}
         filteredTasks={derived.filteredTasks}
+        scopeCounts={derived.scopeCounts}
         activeTasks={derived.activeTasks}
         calendarViewTasks={derived.calendarViewTasks}
         taskOccurrences={data.taskOccurrences}
@@ -138,6 +159,8 @@ const TaskManager: React.FC<TaskManagerProps> = ({
         settings={data.settings}
         hasProjectTasks={derived.hasProjectTasks}
         aiContextSummary={derived.taskManagerAIContextSummary}
+        selectedTask={selectedTask}
+        onCloseInspector={() => setSelectedTarget(null)}
         onAddTask={handleAdd}
         onEditTask={handleEdit}
         onViewTask={handleViewDetail}
@@ -165,40 +188,6 @@ const TaskManager: React.FC<TaskManagerProps> = ({
             }}
           />
         </Suspense>
-      ) : null}
-
-      {viewingTask ? (
-        isProjectTask(viewingTask) ? (
-          <Suspense fallback={dialogFallback}>
-            <ProgressTaskInfoModal
-              open={!!viewingTask}
-              task={viewingTask}
-              onClose={() => setViewingTask(null)}
-              onEdit={(task) => {
-                setViewingTask(null);
-                handleEdit(task);
-              }}
-              onChanged={() => {
-                void data.fetchTasks();
-              }}
-            />
-          </Suspense>
-        ) : (
-          <Suspense fallback={dialogFallback}>
-            <TaskInfoModal
-              open={!!viewingTask}
-              task={viewingTask}
-              onClose={() => setViewingTask(null)}
-              onEdit={(task) => {
-                setViewingTask(null);
-                handleEdit(task);
-              }}
-              onChanged={() => {
-                void data.fetchTasks();
-              }}
-            />
-          </Suspense>
-        )
       ) : null}
 
       {isRecycleBinVisible ? (

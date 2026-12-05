@@ -10,6 +10,7 @@ import TaskManagerEmptyState from './TaskManagerEmptyState';
 type TaskManagerKanbanViewProps = {
   tasks: Task[];
   groupBy: 'status' | 'scene';
+  selectedTaskId?: string | null;
   onEdit: (task: Task) => void;
   onView: (task: Task) => void;
   onDragEnd: (result: DropResult) => void;
@@ -21,6 +22,7 @@ type TaskManagerKanbanViewProps = {
 type TaskManagerKanbanColumnProps = {
   column: { id: string; title: React.ReactNode; color: string };
   tasks: Task[];
+  selectedTaskId?: string | null;
   showInlineEmpty: boolean;
   onEdit: (task: Task) => void;
   onView: (task: Task) => void;
@@ -33,6 +35,7 @@ const getDragCloneContainer = () => document.body;
 const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
   column,
   tasks,
+  selectedTaskId = null,
   showInlineEmpty,
   onEdit,
   onView,
@@ -98,6 +101,7 @@ const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
                     draggableProps={dragProvided.draggableProps}
                     dragHandleProps={dragProvided.dragHandleProps}
                     isDragging={dragSnapshot.isDragging}
+                    isSelected={Boolean(selectedTaskId && selectedTaskId === task.id)}
                     onEdit={onEdit}
                     onView={onView}
                     onTaskUpdate={onTaskUpdate}
@@ -125,6 +129,7 @@ const TaskManagerKanbanColumn: React.FC<TaskManagerKanbanColumnProps> = ({
 const TaskManagerKanbanView: React.FC<TaskManagerKanbanViewProps> = ({
   tasks,
   groupBy,
+  selectedTaskId = null,
   onEdit,
   onView,
   onDragEnd,
@@ -184,6 +189,7 @@ const TaskManagerKanbanView: React.FC<TaskManagerKanbanViewProps> = ({
               key={col.id}
               column={col}
               tasks={tasksByGroup[col.id] ?? []}
+              selectedTaskId={selectedTaskId}
               showInlineEmpty={tasks.length > 0}
               onEdit={onEdit}
               onView={onView}

@@ -9,6 +9,7 @@ import TaskManagerEmptyState from './TaskManagerEmptyState';
 
 type TaskManagerQuadrantViewProps = {
   tasks: Task[];
+  selectedTaskId?: string | null;
   onEdit: (task: Task) => void;
   onView: (task: Task) => void;
   onDragEnd: (result: DropResult) => void;
@@ -30,6 +31,7 @@ const getDragCloneContainer = () => document.body;
 const QuadrantColumn: React.FC<QuadrantColumnProps> = ({
   quadrant,
   tasks,
+  selectedTaskId = null,
   showInlineEmpty,
   onEdit,
   onView,
@@ -96,6 +98,7 @@ const QuadrantColumn: React.FC<QuadrantColumnProps> = ({
                     draggableProps={dragProvided.draggableProps}
                     dragHandleProps={dragProvided.dragHandleProps}
                     isDragging={snapshot.isDragging}
+                    isSelected={Boolean(selectedTaskId && selectedTaskId === task.id)}
                     compact
                     onEdit={onEdit}
                     onView={onView}

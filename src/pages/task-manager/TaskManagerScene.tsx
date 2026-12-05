@@ -1,11 +1,23 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import type { DropResult } from '@hello-pangea/dnd';
 import type { AppSettings, DBData, ProgressRecord, Task } from '../../types';
+import { TASK_SCENES } from '../../utils/constants';
+import { FigmaIcon } from '../../components/design-system';
 import { PaperPage } from '../../components/paper';
-import { normalizeTaskManagerVisibleView, type TaskManagerViewKey } from './taskManagerViewMeta';
+import {
+  countTaskManagerScopes,
+  type TaskManagerScopeCounts,
+} from '../taskManagerFilters';
+import {
+  TASK_MANAGER_TIME_SCOPE_META,
+  normalizeTaskManagerVisibleView,
+  type TaskManagerViewKey,
+} from './taskManagerViewMeta';
 import type { useTaskManagerViewState } from './hooks/useTaskManagerViewState';
 import TaskManagerToolbar from './components/TaskManagerToolbar';
 import TaskManagerTodayProgress from './components/TaskManagerTodayProgress';
+import TaskManagerLeftRail from './components/TaskManagerLeftRail';
+import TaskManagerInspectorPanel from './components/TaskManagerInspectorPanel';
 import TaskManagerLoadingState from './components/TaskManagerLoadingState';
 import TaskManagerErrorState from './components/TaskManagerErrorState';
 import TaskManagerTaskTableView from './components/TaskManagerTaskTableView';
@@ -22,6 +34,7 @@ type TaskManagerSceneProps = {
   loadError: boolean;
   viewState: TaskManagerViewState;
   filteredTasks: Task[];
+  scopeCounts?: TaskManagerScopeCounts;
   activeTasks: Task[];
   calendarViewTasks: Task[];
   taskOccurrences: NonNullable<DBData['taskOccurrences']>;
@@ -29,6 +42,8 @@ type TaskManagerSceneProps = {
   settings: AppSettings | null;
   hasProjectTasks: boolean;
   aiContextSummary: string;
+  selectedTask?: Task | null;
+  onCloseInspector?: () => void;
   onAddTask: () => void;
   onEditTask: (task: Task) => void;
   onViewTask: (task: Task) => void;
@@ -37,7 +52,7 @@ type TaskManagerSceneProps = {
   onKanbanDragEnd: (result: DropResult) => void | Promise<void>;
   onQuadrantDragEnd: (result: DropResult) => void | Promise<void>;
   onOpenRecycleBin: () => void;
-  onTaskRefresh: () => void;
+  onTaskRefresh: () => void | Promise<void>;
 };
 
 const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
@@ -45,12 +60,15 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
   loadError,
   viewState,
   filteredTasks,
+  scopeCounts,
   activeTasks,
   calendarViewTasks,
   taskOccurrences,
   settings,
   hasProjectTasks,
   aiContextSummary,
+  selectedTask = null,
+  onCloseInspector,
   onAddTask,
   onEditTask,
   onViewTask,
@@ -62,6 +80,54 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
   onTaskRefresh,
 }) => {
   const activeView = normalizeTaskManagerVisibleView(viewState.activeTab);
+  const timeScopeFilter = viewState.timeScopeFilter ?? 'all';
+  const leftRailOpen = viewState.leftRailOpen ?? true;
+
+  const resolvedScopeCounts = useMemo(() => (
+    scopeCounts ?? countTaskManagerScopes(activeTasks, {
+      activeTab: viewState.activeTab,
+      kanbanGroupBy: viewState.kanbanGroupBy,
+      showCompleted: viewState.showCompleted,
+      currentDate: viewState.logicalDate,
+      objectTypeFilter: viewState.objectTypeFilter,
+      projectKindFilter: viewState.projectKindFilter,
+      projectStatusFilter: viewState.projectStatusFilter,
+      regularStatusFilter: viewState.regularStatusFilter,
+      quadrantFilter: viewState.quadrantFilter,
+    })
+  ), [
+    activeTasks,
+    scopeCounts,
+    viewState.activeTab,
+    viewState.kanbanGroupBy,
+    viewState.logicalDate,
+    viewState.objectTypeFilter,
+    viewState.projectKindFilter,
+    viewState.projectStatusFilter,
+    viewState.quadrantFilter,
+    viewState.regularStatusFilter,
+    viewState.showCompleted,
+  ]);
+
+  const activeScopeSummary = useMemo(() => {
+    const parts: string[] = [];
+    if (timeScopeFilter !== 'all') {
+      const timeMeta = TASK_MANAGER_TIME_SCOPE_META.find((item) => item.key === timeScopeFilter);
+      if (timeMeta) parts.push(timeMeta.label);
+    }
+    if (viewState.sceneFilter) {
+      parts.push(TASK_SCENES[viewState.sceneFilter]?.label ?? viewState.sceneFilter);
+    }
+    return parts.join(' · ');
+  }, [timeScopeFilter, viewState.sceneFilter]);
+
+  const handleToggleLeftRail = () => {
+    if (viewState.toggleLeftRail) {
+      viewState.toggleLeftRail();
+    } else if (viewState.setLeftRailOpen) {
+      viewState.setLeftRailOpen(!leftRailOpen);
+    }
+  };
 
   const renderActiveView = () => {
     if (loading) {
@@ -77,6 +143,7 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
         <TaskManagerTaskTableView
           tasks={filteredTasks}
           settings={settings}
+          selectedTaskId={selectedTask?.id ?? null}
           onEdit={onEditTask}
           onView={onViewTask}
           onTaskUpdate={onTaskUpdate}
@@ -91,6 +158,7 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
         <TaskManagerKanbanView
           tasks={filteredTasks}
           groupBy={viewState.kanbanGroupBy}
+          selectedTaskId={selectedTask?.id ?? null}
           onEdit={onEditTask}
           onView={onViewTask}
           onDragEnd={onKanbanDragEnd}
@@ -105,6 +173,7 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
       return (
         <TaskManagerQuadrantView
           tasks={filteredTasks}
+          selectedTaskId={selectedTask?.id ?? null}
           onEdit={onEditTask}
           onView={onViewTask}
           onDragEnd={onQuadrantDragEnd}
@@ -168,6 +237,8 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
             <TaskManagerToolbar
               activeView={viewState.activeTab}
               onViewChange={(view: TaskManagerViewKey) => viewState.setActiveTab(view)}
+              leftRailOpen={leftRailOpen}
+              onToggleLeftRail={handleToggleLeftRail}
               showCompleted={viewState.showCompleted}
               onShowCompletedChange={viewState.setShowCompleted}
               kanbanGroupBy={viewState.kanbanGroupBy}
@@ -191,10 +262,59 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
               todayProgress={<TaskManagerTodayProgress tasks={activeTasks} logicalDate={viewState.logicalDate} />}
             />
           </header>
-          <div className="task-manager-view-panel" data-testid="task-manager-view-panel" data-material="paper">
+          <div
+            className="task-manager-view-panel"
+            data-testid="task-manager-view-panel"
+            data-material="paper"
+            data-rail-open={leftRailOpen ? 'true' : 'false'}
+            data-inspector-open={selectedTask ? 'true' : 'false'}
+          >
+            <TaskManagerLeftRail
+              open={leftRailOpen}
+              activeView={activeView}
+              kanbanGroupBy={viewState.kanbanGroupBy}
+              timeScopeFilter={timeScopeFilter}
+              onTimeScopeChange={(scope) => viewState.setTimeScopeFilter?.(scope)}
+              sceneFilter={viewState.sceneFilter}
+              onSceneFilterChange={viewState.setSceneFilter}
+              showCompleted={viewState.showCompleted}
+              onShowCompletedChange={viewState.setShowCompleted}
+              scopeCounts={resolvedScopeCounts}
+            />
             <div className="task-manager-view-panel__inner">
-              {renderActiveView()}
+              {activeScopeSummary ? (
+                <div className="task-manager-scope-bar" data-testid="task-manager-scope-bar">
+                  <div className="task-manager-scope-bar__meta">
+                    <strong>{activeScopeSummary}</strong>
+                    <span>{filteredTasks.length} 项</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="task-manager-scope-bar__reset"
+                    data-testid="task-manager-scope-reset"
+                    onClick={() => {
+                      viewState.setTimeScopeFilter?.('all');
+                      viewState.setSceneFilter(null);
+                    }}
+                  >
+                    <FigmaIcon name="close" size={12} />
+                    <span>重置范围</span>
+                  </button>
+                </div>
+              ) : null}
+              <div className="task-manager-view-panel__content">
+                {renderActiveView()}
+              </div>
             </div>
+            <TaskManagerInspectorPanel
+              task={selectedTask}
+              logicalDate={viewState.logicalDate}
+              onClose={() => onCloseInspector?.()}
+              onEdit={onEditTask}
+              onTaskUpdate={onTaskUpdate}
+              onDelete={onDeleteTask}
+              onTaskRefresh={onTaskRefresh}
+            />
           </div>
         </div>
       </div>

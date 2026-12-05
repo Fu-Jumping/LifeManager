@@ -1,4 +1,5 @@
 import React from 'react';
+import { FigmaIcon } from '../../../components/design-system';
 import { TASK_MANAGER_VIEW_META, type TaskManagerViewKey } from '../taskManagerViewMeta';
 
 type TaskManagerViewSwitchProps = {
@@ -23,7 +24,6 @@ const TaskManagerViewSwitch: React.FC<TaskManagerViewSwitchProps> = ({ activeVie
     >
       {TASK_MANAGER_VIEW_META.map((view) => {
         const active = view.key === activeView;
-        const Icon = view.icon;
         return (
           <button
             key={view.key}
@@ -36,7 +36,9 @@ const TaskManagerViewSwitch: React.FC<TaskManagerViewSwitchProps> = ({ activeVie
             className={`task-manager-view-switch__button${active ? ' task-manager-view-switch__button--active' : ''}`}
             onClick={() => onChange(view.key)}
           >
-            <Icon className="task-manager-view-switch__icon" />
+            <span className="task-manager-view-switch__icon" aria-hidden="true">
+              <FigmaIcon name={view.iconName} size={15} />
+            </span>
             <span>{view.label}</span>
           </button>
         );

@@ -26,6 +26,7 @@ type TaskManagerDraggableTaskCardProps = {
   dragHandleProps?: DraggableProvidedDragHandleProps | null;
   isDragging?: boolean;
   isClone?: boolean;
+  isSelected?: boolean;
   compact?: boolean;
   onEdit: (task: Task) => void;
   onView: (task: Task) => void;
@@ -49,6 +50,7 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
   dragHandleProps,
   isDragging = false,
   isClone = false,
+  isSelected = false,
   compact = false,
   onEdit,
   onView,
@@ -79,6 +81,7 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
     `task-manager-draggable-task-card--${variant}`,
     variant === 'kanban' ? 'task-manager-kanban__task' : 'task-manager-quadrant__task',
     compact ? 'task-manager-task-card--compact task-manager-draggable-task-card--compact' : '',
+    isSelected ? 'task-manager-task-card--selected' : '',
     isDragging ? 'task-manager-draggable-task-card--dragging' : '',
     isClone ? 'task-manager-draggable-task-card--clone' : '',
   ].filter(Boolean).join(' ');

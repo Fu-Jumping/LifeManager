@@ -4,7 +4,7 @@ import type { DBData, Task } from '../../../types';
 import { getProjectStatus, isProjectTask } from '../../../services/projectRules';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { buildTaskManagerAIContextSummary } from '../../../shared/ai/entryContextSummary';
-import { filterTaskManagerTasks } from '../../taskManagerFilters';
+import { countTaskManagerScopes, filterTaskManagerTasks } from '../../taskManagerFilters';
 import { TASK_MANAGER_VIEW_LABELS, type TaskManagerViewKey } from '../taskManagerViewMeta';
 import type { useTaskManagerViewState } from './useTaskManagerViewState';
 
@@ -27,6 +27,7 @@ export function useTaskManagerDerivedData({
       kanbanGroupBy: viewState.kanbanGroupBy,
       showCompleted: viewState.showCompleted,
       currentDate: viewState.logicalDate,
+      timeScopeFilter: viewState.timeScopeFilter,
       objectTypeFilter: viewState.objectTypeFilter,
       projectKindFilter: viewState.projectKindFilter,
       projectStatusFilter: viewState.projectStatusFilter,
@@ -40,11 +41,37 @@ export function useTaskManagerDerivedData({
     viewState.kanbanGroupBy,
     viewState.showCompleted,
     viewState.logicalDate,
+    viewState.timeScopeFilter,
     viewState.objectTypeFilter,
     viewState.projectKindFilter,
     viewState.projectStatusFilter,
     viewState.regularStatusFilter,
     viewState.sceneFilter,
+    viewState.quadrantFilter,
+  ]);
+
+  const scopeCounts = useMemo(() => (
+    countTaskManagerScopes(tasks, {
+      activeTab: viewState.activeTab,
+      kanbanGroupBy: viewState.kanbanGroupBy,
+      showCompleted: viewState.showCompleted,
+      currentDate: viewState.logicalDate,
+      objectTypeFilter: viewState.objectTypeFilter,
+      projectKindFilter: viewState.projectKindFilter,
+      projectStatusFilter: viewState.projectStatusFilter,
+      regularStatusFilter: viewState.regularStatusFilter,
+      quadrantFilter: viewState.quadrantFilter,
+    })
+  ), [
+    tasks,
+    viewState.activeTab,
+    viewState.kanbanGroupBy,
+    viewState.showCompleted,
+    viewState.logicalDate,
+    viewState.objectTypeFilter,
+    viewState.projectKindFilter,
+    viewState.projectStatusFilter,
+    viewState.regularStatusFilter,
     viewState.quadrantFilter,
   ]);
 
@@ -114,6 +141,7 @@ export function useTaskManagerDerivedData({
 
   return {
     filteredTasks,
+    scopeCounts,
     activeTasks,
     hasProjectTasks,
     calendarViewTasks,

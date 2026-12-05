@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import dayjs from 'dayjs';
 import type { ProjectKind, ProjectStatus, TaskQuadrant, TaskScene, TaskStatus } from '../../../types';
 import type { AIAssistantTaskManagerSourceState } from '../../../types/ai';
-import type { TaskManagerObjectFilter } from '../../taskManagerFilters';
+import type { TaskManagerObjectFilter, TaskManagerTimeScopeFilter } from '../../taskManagerFilters';
 import { normalizeTaskManagerVisibleView, type TaskManagerViewKey } from '../taskManagerViewMeta';
 
 type UseTaskManagerViewStateOptions = {
@@ -17,6 +17,8 @@ export function useTaskManagerViewState({
   const [activeTab, setActiveTab] = useState<TaskManagerViewKey>(() => (
     restoreState ? normalizeTaskManagerVisibleView(restoreState.activeView) : 'table'
   ));
+  const [timeScopeFilter, setTimeScopeFilter] = useState<TaskManagerTimeScopeFilter>('all');
+  const [leftRailOpen, setLeftRailOpen] = useState(true);
   const [sceneFilter, setSceneFilter] = useState<TaskScene | null>(null);
   const [quadrantFilter, setQuadrantFilter] = useState<TaskQuadrant | null>(null);
   const [regularStatusFilter, setRegularStatusFilter] = useState<TaskStatus | null>(null);
@@ -37,6 +39,10 @@ export function useTaskManagerViewState({
     onRestoreStateApplied?.();
   }, [onRestoreStateApplied, restoreState]);
 
+  const toggleLeftRail = useCallback(() => {
+    setLeftRailOpen((prev) => !prev);
+  }, []);
+
   const enabledFilterCount = [
     sceneFilter,
     quadrantFilter,
@@ -49,6 +55,11 @@ export function useTaskManagerViewState({
   return {
     activeTab,
     setActiveTab,
+    timeScopeFilter,
+    setTimeScopeFilter,
+    leftRailOpen,
+    setLeftRailOpen,
+    toggleLeftRail,
     sceneFilter,
     setSceneFilter,
     quadrantFilter,

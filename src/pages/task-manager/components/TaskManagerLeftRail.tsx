@@ -1,0 +1,142 @@
+import React from 'react';
+import type { TaskScene } from '../../../types';
+import { TASK_SCENES } from '../../../utils/constants';
+import { DSSwitch, FigmaIcon } from '../../../components/design-system';
+import type { TaskManagerScopeCounts, TaskManagerTimeScopeFilter } from '../../taskManagerFilters';
+import { TASK_MANAGER_TIME_SCOPE_META, type TaskManagerVisibleViewKey } from '../taskManagerViewMeta';
+
+const SCENE_DOT_COLORS: Record<TaskScene, string> = {
+  life: 'var(--chart-c1, var(--lm-paper-accent))',
+  study: 'var(--chart-c4, #567D9C)',
+  internship: 'var(--chart-c3, #B08963)',
+  club: 'var(--chart-c6, #C07A58)',
+  self_growth: 'var(--chart-c5, #8F7BA8)',
+  finance: 'var(--chart-c2, #7A8B74)',
+};
+
+type TaskManagerLeftRailProps = {
+  open: boolean;
+  activeView: TaskManagerVisibleViewKey;
+  kanbanGroupBy: 'status' | 'scene';
+  timeScopeFilter: TaskManagerTimeScopeFilter;
+  onTimeScopeChange: (scope: TaskManagerTimeScopeFilter) => void;
+  sceneFilter: TaskScene | null;
+  onSceneFilterChange: (scene: TaskScene | null) => void;
+  showCompleted: boolean;
+  onShowCompletedChange: (value: boolean) => void;
+  scopeCounts: TaskManagerScopeCounts;
+};
+
+const TaskManagerLeftRail: React.FC<TaskManagerLeftRailProps> = ({
+  open,
+  activeView,
+  kanbanGroupBy,
+  timeScopeFilter,
+  onTimeScopeChange,
+  sceneFilter,
+  onSceneFilterChange,
+  showCompleted,
+  onShowCompletedChange,
+  scopeCounts,
+}) => {
+  const showCompletedApplies = activeView === 'table' || activeView === 'gantt' || (
+    activeView === 'kanban' && kanbanGroupBy === 'scene'
+  );
+
+  return (
+    <aside
+      className="task-manager-left-rail"
+      data-testid="task-manager-left-rail"
+      aria-label="任务范围筛选"
+      hidden={!open}
+    >
+      <div className="task-manager-left-rail__group">
+        <div className="task-manager-left-rail__heading">时间聚焦</div>
+        {TASK_MANAGER_TIME_SCOPE_META.map((item) => {
+          const active = timeScopeFilter === item.key;
+          const count = scopeCounts.timeScopes[item.key] ?? 0;
+          const isOverdueHighlight = item.key === 'overdue' && count > 0;
+
+          return (
+            <button
+              key={item.key}
+              type="button"
+              className={[
+                'task-manager-left-rail__item',
+                active ? 'task-manager-left-rail__item--active' : '',
+              ].filter(Boolean).join(' ')}
+              aria-pressed={active}
+              data-testid={`task-manager-time-scope-${item.key}`}
+              onClick={() => onTimeScopeChange(item.key)}
+            >
+              <span className="task-manager-left-rail__item-left">
+                <FigmaIcon name={item.icon} size={15} className="task-manager-left-rail__icon" />
+                <span className="task-manager-left-rail__label">{item.label}</span>
+              </span>
+              <span
+                className={[
+                  'task-manager-left-rail__count',
+                  isOverdueHighlight ? 'task-manager-left-rail__count--danger' : '',
+                ].filter(Boolean).join(' ')}
+              >
+                {count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="task-manager-left-rail__group">
+        <div className="task-manager-left-rail__heading">场景分类</div>
+        {(Object.keys(TASK_SCENES) as TaskScene[]).map((sceneKey) => {
+          const meta = TASK_SCENES[sceneKey];
+          const active = sceneFilter === sceneKey;
+          const count = scopeCounts.scenes[sceneKey] ?? 0;
+
+          return (
+            <button
+              key={sceneKey}
+              type="button"
+              className={[
+                'task-manager-left-rail__item',
+                active ? 'task-manager-left-rail__item--active' : '',
+              ].filter(Boolean).join(' ')}
+              aria-pressed={active}
+              data-testid={`task-manager-scene-scope-${sceneKey}`}
+              onClick={() => onSceneFilterChange(active ? null : sceneKey)}
+            >
+              <span className="task-manager-left-rail__item-left">
+                <span
+                  className="task-manager-left-rail__scene-dot"
+                  style={{ backgroundColor: SCENE_DOT_COLORS[sceneKey] }}
+                  aria-hidden="true"
+                />
+                <span className="task-manager-left-rail__label">{meta.label}</span>
+              </span>
+              <span className="task-manager-left-rail__count">{count}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div
+        className="task-manager-left-rail__switch-row"
+        title={showCompletedApplies ? '控制是否显示已完成任务' : '当前视图固定包含已完成分组'}
+      >
+        <span id="task-manager-rail-completed-label" className="task-manager-left-rail__switch-label">
+          显示已完成
+        </span>
+        <DSSwitch
+          id="task-manager-rail-show-completed"
+          data-testid="task-manager-rail-show-completed-switch"
+          aria-labelledby="task-manager-rail-completed-label"
+          checked={showCompleted}
+          onChange={onShowCompletedChange}
+          disabled={!showCompletedApplies}
+        />
+      </div>
+    </aside>
+  );
+};
+
+export default TaskManagerLeftRail;

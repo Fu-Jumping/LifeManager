@@ -62,6 +62,11 @@ const getCssSectionAfter = (cssText: string, afterText: string, startText: strin
 const buildViewState = () => ({
   activeTab: 'table' as const,
   setActiveTab: vi.fn(),
+  timeScopeFilter: 'all' as const,
+  setTimeScopeFilter: vi.fn(),
+  leftRailOpen: true,
+  setLeftRailOpen: vi.fn(),
+  toggleLeftRail: vi.fn(),
   sceneFilter: null,
   setSceneFilter: vi.fn(),
   quadrantFilter: null,
@@ -186,22 +191,29 @@ describe('TaskManagerScene paper workbench contract', () => {
     expect(sceneSource).not.toContain('garden-ground.png');
   });
 
-  it('uses paper tokens, a bounded workbench, and internal-only scrolling', () => {
+  it('uses paper tokens, a full-bleed de-carded workbench, and internal-only scrolling', () => {
     const rootBlock = getCssBlock(sceneCss, /\.task-manager-figma-scene\s*\{([\s\S]*?)\n\}/);
     const stageBlock = getCssBlock(sceneCss, /\.task-manager-figma-scene__stage\s*\{([\s\S]*?)\n\}/);
     const workspaceBlock = getCssBlock(sceneCss, /\.task-manager-figma-scene__workspace\s*\{([\s\S]*?)\n\}/);
+    const topBandBlock = getCssBlock(sceneCss, /\.task-manager-figma-scene__top-band\s*\{([\s\S]*?)\n\}/);
     const panelBlock = getCssBlock(sceneCss, /\.task-manager-view-panel\s*\{([\s\S]*?)\n\}/);
 
     expect(rootBlock).toContain('background: var(--lm-paper-bg)');
     expect(rootBlock).toContain('color: var(--task-manager-text)');
     expect(rootBlock).toContain('font-family: var(--lm-paper-font)');
     expect(rootBlock).toContain('overflow: hidden');
-    expect(stageBlock).toContain('width: min(calc(100% - 32px), 1500px)');
-    expect(stageBlock).toContain('padding: 16px 0');
+    expect(stageBlock).toContain('width: 100%');
+    expect(stageBlock).toContain('padding: 0');
+    expect(topBandBlock).toContain('var(--lm-win-controls-inset');
+    expect(topBandBlock).toContain('-webkit-app-region: drag');
+    expect(topBandBlock).toContain('box-shadow: none');
     expect(workspaceBlock).toContain('height: 100%');
     expect(workspaceBlock).toContain('overflow: hidden');
     expect(panelBlock).toContain('min-height: 0');
     expect(panelBlock).toContain('overflow: hidden');
+    expect(panelBlock).toContain('box-shadow: none');
+    expect(sceneCss).not.toContain('#edf5ec');
+    expect(sceneCss).toContain("html[data-color-mode='dark']");
     expect(sceneCss).toContain('animation: task-manager-paper-enter var(--lm-paper-motion-base)');
     expect(rootBlock + stageBlock + workspaceBlock + panelBlock).not.toContain('backdrop-filter');
     expect(rootBlock + stageBlock + workspaceBlock + panelBlock).not.toContain('condensation');
@@ -724,5 +736,182 @@ describe('TaskManagerScene paper workbench contract', () => {
       expect(filterButton).toHaveClass('task-manager-toolbar__filter-button--open');
     });
     expect(filterButton.querySelector('.task-manager-toolbar__filter-arrow')).toHaveAttribute('data-direction', 'down');
+  });
+
+  it('renders the collapsible left scope rail with time scopes including tomorrow, scenes, and DS show-completed switch', () => {
+    const viewState = buildViewState();
+    renderSceneWithProps(
+      { viewState },
+      [
+        buildTask({ id: 't-today', title: '今日事项', planDate: '2026-06-20', scene: 'life' }),
+        buildTask({ id: 't-tomorrow', title: '明日事项', planDate: '2026-06-21', scene: 'study' }),
+      ],
+    );
+
+    const rail = screen.getByTestId('task-manager-left-rail');
+    expect(rail).toBeVisible();
+    expect(rail).not.toHaveAttribute('hidden');
+
+    ['全部任务', '今天', '明天', '最近 7 天', '已逾期', '未排期'].forEach((label) => {
+      expect(within(rail).getByText(label)).toBeInTheDocument();
+    });
+    ['个人生活', '学业/课程', '实习/项目', '社团/活动', '自我提升', '财务管理'].forEach((label) => {
+      expect(within(rail).getByText(label)).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId('task-manager-time-scope-tomorrow'));
+    expect(viewState.setTimeScopeFilter).toHaveBeenCalledWith('tomorrow');
+
+    fireEvent.click(screen.getByTestId('task-manager-scene-scope-study'));
+    expect(viewState.setSceneFilter).toHaveBeenCalledWith('study');
+
+    const switchBtn = screen.getByTestId('task-manager-rail-show-completed-switch');
+    expect(switchBtn).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(switchBtn);
+    expect(viewState.setShowCompleted).toHaveBeenCalledWith(true);
+
+    const toggleBtn = screen.getByTestId('task-manager-rail-toggle');
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(toggleBtn);
+    expect(viewState.toggleLeftRail).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows active scope summary bar and hides left rail when collapsed', () => {
+    const viewState = {
+      ...buildViewState(),
+      timeScopeFilter: 'tomorrow' as const,
+      sceneFilter: 'study' as const,
+      leftRailOpen: false,
+    };
+
+    renderSceneWithProps(
+      { viewState },
+      [buildTask({ id: 't-tomorrow', title: '明日高数练习', planDate: '2026-06-21', scene: 'study' })],
+    );
+
+    expect(screen.getByTestId('task-manager-left-rail')).toHaveAttribute('hidden');
+    expect(screen.getByTestId('task-manager-rail-toggle')).toHaveAttribute('aria-expanded', 'false');
+
+    const scopeBar = screen.getByTestId('task-manager-scope-bar');
+    expect(scopeBar).toHaveTextContent('明天 · 学业/课程');
+    expect(scopeBar).toHaveTextContent('1 项');
+
+    fireEvent.click(screen.getByTestId('task-manager-scope-reset'));
+    expect(viewState.setTimeScopeFilter).toHaveBeenCalledWith('all');
+    expect(viewState.setSceneFilter).toHaveBeenCalledWith(null);
+  });
+
+  it('hides the right inspector by default and renders inline editing, postpone, focus, and full-edit controls when selected', async () => {
+    const selectedTask = buildTask({
+      id: 'task-selected',
+      title: '准备明天的周会汇报',
+      description: '梳理任务管理改动细节',
+      status: 'todo',
+      scene: 'internship',
+      quadrant: 'q1',
+      dateMode: 'single',
+      planDate: '2026-06-20',
+      startDate: '2026-06-20',
+      estimatedTime: 45,
+      timeSpent: 15,
+    });
+
+    const onTaskUpdate = vi.fn();
+    const onEditTask = vi.fn();
+    const onCloseInspector = vi.fn();
+    const focusHandler = vi.fn();
+    window.addEventListener('start-focus-task', focusHandler);
+
+    const { rerender } = renderSceneWithProps(
+      { selectedTask: null },
+      [selectedTask],
+    );
+    expect(screen.queryByTestId('task-manager-right-inspector')).not.toBeInTheDocument();
+
+    rerender(
+      <TaskManagerScene
+        loading={false}
+        loadError={false}
+        viewState={buildViewState()}
+        filteredTasks={[selectedTask]}
+        activeTasks={[selectedTask]}
+        calendarViewTasks={[selectedTask]}
+        taskOccurrences={[]}
+        progressRecords={[]}
+        settings={null}
+        hasProjectTasks={false}
+        aiContextSummary="当前视图：列表视图"
+        selectedTask={selectedTask}
+        onCloseInspector={onCloseInspector}
+        onAddTask={vi.fn()}
+        onEditTask={onEditTask}
+        onViewTask={vi.fn()}
+        onTaskUpdate={onTaskUpdate}
+        onDeleteTask={vi.fn()}
+        onKanbanDragEnd={vi.fn()}
+        onQuadrantDragEnd={vi.fn()}
+        onOpenRecycleBin={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+
+    const inspector = screen.getByTestId('task-manager-right-inspector');
+    expect(inspector).toBeInTheDocument();
+    expect(screen.getByTestId('task-manager-table-row')).toHaveClass('task-manager-table-row--selected');
+
+    expect(within(inspector).getByLabelText('任务标题')).toHaveValue('准备明天的周会汇报');
+    expect(within(inspector).getByLabelText('任务说明')).toHaveValue('梳理任务管理改动细节');
+
+    fireEvent.click(screen.getByTestId('task-manager-inspector-check'));
+    expect(onTaskUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: 'task-selected', status: 'completed' }));
+
+    fireEvent.change(screen.getByTestId('task-manager-inspector-status'), { target: { value: 'blocked' } });
+    expect(onTaskUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: 'task-selected', status: 'blocked' }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('task-manager-inspector-postpone'));
+    });
+    expect(onTaskUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'task-selected', startDate: '2026-06-21', planDate: '2026-06-21' }),
+    );
+
+    fireEvent.click(screen.getByTestId('task-manager-inspector-start-focus'));
+    expect(focusHandler).toHaveBeenCalledTimes(1);
+    window.removeEventListener('start-focus-task', focusHandler);
+
+    fireEvent.click(screen.getByTestId('task-manager-inspector-full-edit'));
+    expect(onEditTask).toHaveBeenCalledWith(selectedTask);
+
+    fireEvent.click(screen.getByTestId('task-manager-inspector-close'));
+    expect(onCloseInspector).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders project progress check-in controls in the right inspector for project tasks', () => {
+    const projectTask = buildTask({
+      id: 'proj-selected',
+      title: '论文精读打卡',
+      dateMode: 'progress',
+      startDate: '2026-06-01',
+      progressConfig: {
+        type: 'count',
+        total: 10,
+        unit: '篇',
+        currentCount: 3,
+      },
+      projectMeta: {
+        kind: 'continuous',
+        status: 'in_progress',
+        manualStatus: null,
+      },
+    });
+
+    renderSceneWithProps(
+      { selectedTask: projectTask, hasProjectTasks: true },
+      [projectTask],
+    );
+
+    const projectBox = screen.getByTestId('task-manager-inspector-project');
+    expect(projectBox).toHaveTextContent('3 / 10 篇');
+    expect(screen.getByTestId('task-manager-inspector-checkin')).toBeInTheDocument();
   });
 });

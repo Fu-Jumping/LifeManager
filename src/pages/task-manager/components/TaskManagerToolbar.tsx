@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Badge, Button } from 'antd';
-import { DeleteOutlined, DownOutlined, FilterOutlined, PlusOutlined, RightOutlined } from '@ant-design/icons';
+import { FigmaIcon } from '../../../components/design-system';
 import { PaperPopover } from '../../../components/paper';
 import type { TaskManagerViewKey } from '../taskManagerViewMeta';
 import TaskManagerViewSwitch from './TaskManagerViewSwitch';
@@ -11,6 +11,8 @@ import type { TaskManagerObjectFilter } from '../../taskManagerFilters';
 type TaskManagerToolbarProps = {
   activeView: TaskManagerViewKey;
   onViewChange: (view: TaskManagerViewKey) => void;
+  leftRailOpen?: boolean;
+  onToggleLeftRail?: () => void;
   showCompleted: boolean;
   onShowCompletedChange: (value: boolean) => void;
   kanbanGroupBy: 'status' | 'scene';
@@ -37,6 +39,8 @@ type TaskManagerToolbarProps = {
 const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
   activeView,
   onViewChange,
+  leftRailOpen = true,
+  onToggleLeftRail,
   showCompleted,
   onShowCompletedChange,
   kanbanGroupBy,
@@ -64,6 +68,20 @@ const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
   return (
     <div className="task-manager-toolbar" data-testid="task-manager-toolbar" data-material="paper">
       <div className="task-manager-toolbar__views">
+        <button
+          type="button"
+          className={[
+            'task-manager-toolbar__rail-toggle',
+            leftRailOpen ? 'task-manager-toolbar__rail-toggle--active' : '',
+          ].filter(Boolean).join(' ')}
+          data-testid="task-manager-rail-toggle"
+          aria-expanded={leftRailOpen}
+          aria-label={leftRailOpen ? '收起范围栏' : '展开范围栏'}
+          title={leftRailOpen ? '收起范围栏' : '展开范围栏'}
+          onClick={onToggleLeftRail}
+        >
+          <FigmaIcon name={leftRailOpen ? 'sidebar-close' : 'sidebar-open'} size={16} />
+        </button>
         <TaskManagerViewSwitch activeView={activeView} onChange={onViewChange} />
       </div>
       <div className="task-manager-toolbar__today">
@@ -104,12 +122,12 @@ const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
             aria-expanded={filterOpen}
             title="筛选"
           >
-            <FilterOutlined />
+            <FigmaIcon name="filter" size={15} />
             <span className="task-manager-toolbar__filter-label">
               {enabledFilterCount > 0 ? '筛选' : '全部'}
             </span>
             <span className="task-manager-toolbar__filter-arrow" data-direction={filterOpen ? 'down' : 'right'} aria-hidden="true">
-              {filterOpen ? <DownOutlined /> : <RightOutlined />}
+              <FigmaIcon name={filterOpen ? 'chevron-down' : 'chevron-right'} size={12} />
             </span>
             <Badge
               count={enabledFilterCount}
@@ -124,14 +142,14 @@ const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
           title="回收站"
           onClick={onOpenRecycleBin}
         >
-          <DeleteOutlined />
+          <FigmaIcon name="trash" size={15} />
         </Button>
         <Button
           type="primary"
           onClick={onAddTask}
           className="task-manager-toolbar__create"
         >
-          <PlusOutlined aria-hidden="true" />
+          <FigmaIcon name="plus" size={14} />
           新建任务
         </Button>
       </div>
