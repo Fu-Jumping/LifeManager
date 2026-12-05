@@ -21,7 +21,7 @@
   overflow: hidden;
 }
 
-/* ---------------- 顶栏：通顶画布 + 右上窗口按钮安全区 ---------------- */
+/* ---------------- 顶栏：对称纸面工具栏 ---------------- */
 .calendar-paper-toolbar {
   flex: none;
   min-inline-size: 0;
@@ -30,14 +30,13 @@
   justify-content: space-between;
   gap: 10px 14px;
   min-block-size: 54px;
-  padding: 10px calc(var(--lm-win-controls-inset, 134px) + 14px) 10px 18px;
+  padding: 10px 18px;
   border: 0;
   border-bottom: 1px solid var(--lm-paper-line, #e8e2da);
   border-radius: 0;
   background: var(--lm-paper-bg, #fbf9f6);
   box-shadow: none;
   box-sizing: border-box;
-  -webkit-app-region: drag;
   user-select: none;
 }
 

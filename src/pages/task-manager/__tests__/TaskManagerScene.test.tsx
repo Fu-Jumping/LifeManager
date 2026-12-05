@@ -204,8 +204,9 @@ describe('TaskManagerScene paper workbench contract', () => {
     expect(rootBlock).toContain('overflow: hidden');
     expect(stageBlock).toContain('width: 100%');
     expect(stageBlock).toContain('padding: 0');
-    expect(topBandBlock).toContain('var(--lm-win-controls-inset');
-    expect(topBandBlock).toContain('-webkit-app-region: drag');
+    expect(topBandBlock).toContain('padding: 10px 18px;');
+    expect(topBandBlock).not.toContain('134px');
+    expect(topBandBlock).not.toContain('-webkit-app-region: drag');
     expect(topBandBlock).toContain('box-shadow: none');
     expect(workspaceBlock).toContain('height: 100%');
     expect(workspaceBlock).toContain('overflow: hidden');

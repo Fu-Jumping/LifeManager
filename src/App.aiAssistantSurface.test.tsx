@@ -264,6 +264,14 @@ describe('App AI assistant surface', () => {
     expect(screen.queryByTestId('global-ai-float-button')).not.toBeInTheDocument();
   });
 
+  it('hides the global AI float button on the notes and journal pages', async () => {
+    render(<App />);
+
+    fireEvent.click(await screen.findByTestId('sidebar-nav-9'));
+
+    expect(screen.queryByTestId('global-ai-float-button')).not.toBeInTheDocument();
+  });
+
   it('attaches the shared hover motion class to the global AI float button', async () => {
     render(<App />);
 

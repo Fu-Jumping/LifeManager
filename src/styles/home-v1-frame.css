@@ -1,5 +1,5 @@
 /* Home v1 全局窗口框架与语义令牌映射层
- * 说明：2026-12-04 升级为去 L 型左右通高外壳，--lm-frame-* 统一别名到 --lm-paper-* 与 --lm-sidebar-bg，
+ * 说明：2026-12-05 升级为 L 型一体外壳 + 四角圆角独立主画布，--lm-frame-* 统一别名到 --lm-paper-* 与 --lm-sidebar-bg，
  * 以便未改造页面及 HomeSummaryScene 自动继承浅深双色与 6 套主题。
  */
 

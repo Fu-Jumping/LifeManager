@@ -81,14 +81,13 @@
   align-items: center;
   gap: 12px;
   min-width: 0;
-  padding: 10px calc(var(--lm-win-controls-inset, 134px) + 14px) 10px 18px;
+  padding: 10px 18px;
   border: 0;
   border-bottom: 1px solid var(--lm-paper-line);
   border-radius: 0;
   box-sizing: border-box;
   background: var(--lm-paper-bg);
   box-shadow: none;
-  -webkit-app-region: drag;
 }
 
 .task-manager-view-panel {
@@ -1178,7 +1177,7 @@
 
 @media (max-width: 1180px) {
   .task-manager-figma-scene__top-band {
-    padding: 8px calc(var(--lm-win-controls-inset, 134px) + 12px) 8px 14px;
+    padding: 8px 14px;
   }
 
   .task-manager-toolbar__today {
@@ -2568,7 +2567,7 @@
     align-items: center;
     gap: 8px 12px;
     min-width: 0;
-    padding-right: calc(var(--lm-win-controls-inset, 134px) + 14px);
+    padding-right: 18px;
   }
 
   .task-manager-toolbar__views {

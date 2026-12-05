@@ -2556,7 +2556,7 @@ button.cal-prop:hover { background: var(--cal-subtle); }
 /* ---------------- 响应式（1180×860 左栏自动收起、顶栏文字保留不消失） ---------------- */
 @container cal-stage (inline-size < 980px) {
   #page-calendar .cal-topbar {
-    padding: 10px var(--lm-win-controls-inset) 10px 14px;
+    padding: 10px 14px;
     gap: 8px;
   }
 

@@ -654,11 +654,6 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         role="toolbar"
         aria-label="日历工具栏"
         data-testid="calendar-paper-toolbar"
-        onDoubleClick={(event) => {
-          const target = event.target as HTMLElement | null;
-          if (target?.closest('button, input, textarea, select, a, [role="button"]')) return;
-          window.electronAPI?.toggleMaximize?.();
-        }}
       >
         <div className="cal-topbar__left">
           <button

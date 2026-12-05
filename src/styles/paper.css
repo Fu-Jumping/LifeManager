@@ -14,9 +14,9 @@
   --lm-paper-accent-hover: #1E6B3F;
   --lm-paper-accent-soft: #EAF6EE;
   --lm-paper-accent-line: #9FDAB3;
-  --lm-sidebar-bg: color-mix(in srgb, var(--lm-paper-accent) 3%, var(--lm-paper-bg));
+  --lm-sidebar-bg: color-mix(in srgb, var(--lm-paper-accent) 4%, var(--lm-paper-surface-subtle));
   --lm-rail-selected-bg: #FFFFFF;
-  --lm-win-controls-inset: 134px;
+  --lm-win-controls-inset: 20px;
   --chart-c1: var(--lm-paper-accent);
   --chart-c2: #7A8B74;
   --chart-c3: #B08963;
@@ -148,7 +148,7 @@ html[data-color-mode='dark'] {
   --lm-paper-accent-hover: #369D60;
   --lm-paper-accent-soft: rgba(46, 140, 84, 0.18);
   --lm-paper-accent-line: rgba(111, 212, 151, 0.42);
-  --lm-sidebar-bg: color-mix(in srgb, var(--lm-paper-accent) 3.5%, var(--lm-paper-surface));
+  --lm-sidebar-bg: color-mix(in srgb, var(--lm-paper-accent) 2.5%, #121110);
   --lm-rail-selected-bg: #272522;
   --chart-c2: #98B38F;
   --chart-c3: #D6AE85;

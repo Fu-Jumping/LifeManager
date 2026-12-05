@@ -2,7 +2,7 @@
 
 适用范围：本仓库所有 AI 工具（Claude / Codex / Cursor / Trae）
 
-最后更新时间：2026-11-28
+最后更新时间：2026-12-05
 
 ## 0. 阶段 6 用户硬性例外（2026-11-27）
 
@@ -2209,7 +2209,7 @@
 - 关联模块：DailySummary / home-v1 / HomePrimitives / TaskManager / 设计系统组件
 
 - 日期：2026-12-04
-- 对话类型：关键约束 / 正式架构升级（去 L 型左右通高外壳 × 4×6 浅深主题 × 无分组 AI 优先侧栏，**正式替代上文 `2026-12-02` L 型外壳约束**）
+- 对话类型：关键约束 / 正式架构升级（去 L 型左右通高外壳 × 4×6 浅深主题 × 无分组 AI 优先侧栏，**正式替代上文 `2026-12-02` L 型外壳约束**；其中第 1、2、5 条窗口外壳与悬浮窗控留白条款已被文末 `2026-12-05`「方案 21：L 型一体外壳 + 四角圆角独立主画布」正式替代）
 - 对话摘要：正式将交互原型 `docs/design/2026-11-29-decarding-prototype.html` 接入桌面应用：取消顶部 `48px` 独立 L 型标题行，升级为左右通高布局、右上透明轻悬浮窗口按钮、品牌区与顶栏空白区可拖动及双击最大化、无分组 AI 优先侧栏，以及仅本机生效的 4 档外观 × 6 套节律主题色系统。
 - 落地动作与正式硬约束：
   1. **左右通高窗口外壳（替代 `2026-12-02` L 型外壳条目）**：左侧边栏固定展开 `232px` / 收起 `74px`（背景 `--lm-sidebar-bg`），右侧主内容区 `.lm-content-surface` 直接贴顶至 `y = 0`（取消左上圆角、上边框与 `::before`/`::after` 伪元素），左右之间仅保留一条自顶到底的 `1px solid var(--lm-paper-line)` 垂直分隔线；全屏专注模式（`.lm-content-surface--fullscreen`）下保持 `left: 0`、无左边框并隐藏悬浮窗口控制钮。
@@ -2227,6 +2227,17 @@
   1. 已确认为 1:1 复刻的页面，不得再以“参考原型微调”为由保留旧卡片外壳；类名与层级直接对齐原型，样式差异必须能定位到原型来源。
   2. Notes 仍以 `window.notesAPI` 文件工作区为唯一数据源；JournalLibrary 仍以 `window.journalLibraryAPI` 镜像 `DBData.journals`，不得新增独立存储。
   3. Notes 编辑器不得降级为普通文本框；MDXEditor、文件树拖拽 / 右键、PDF 导出、搜索、标题大纲必须同时存在。
-  4. 大纲顶部安全带最小 `52px`；顶栏右侧必须保留窗口按钮安全区。
+  4. ~~大纲顶部安全带最小 `52px`；顶栏右侧必须保留窗口按钮安全区。~~（已被文末 `2026-12-05` L 型一体外壳正式替代：窗口按钮上移至全局 `38px` 顶栏，大纲顶部改回 `14px`、各页顶栏左右对称。）
   5. 每次改动必须同时验证浅色与深色暖炭，并覆盖 `soil` 沃土等 6 套主题的 token 路径。
 - 关联模块：Calendar / WeekView / Notes / JournalLibrary / PrototypeFileTree / NotesOutlineRail / calendar-prototype.css / notes-prototype.css / decarding-batch-b-electron-check
+
+- 日期：2026-12-05
+- 对话类型：关键约束 / 正式架构升级（**方案 21：L 型一体外壳 + 四角圆角独立主画布**，**正式替代 `2026-12-04` 去 L 型左右通高外壳、悬浮窗控留白及 `2026-12-05 Batch B` 第 4 条安全带约束**）
+- 对话摘要：用户确认最新视觉原型 `docs/design/2026-11-29-decarding-prototype.html` 的桌面端窗口外壳改版定稿，将主窗口从「左右通高无顶栏」升级为对标 OpenCode / Antigravity 桌面端的「L 型一体外壳 + 四角圆角独立主画布」。
+- 落地动作与当前权威规范：
+  1. **L 型外壳底板与令牌真源**：浅色模式 `--lm-sidebar-bg` 为 `color-mix(in srgb, var(--lm-paper-accent) 4%, var(--lm-paper-surface-subtle))`，深色暖炭模式为 `color-mix(in srgb, var(--lm-paper-accent) 2.5%, #121110)`；`body` 与 `.lm-app-shell` 统一使用 `var(--lm-sidebar-bg)`，消除窗口边缘透白；`--lm-win-controls-inset` 从 `134px` 调整为 `20px`。
+  2. **顶部 `38px` 独立全宽标题栏 `.lm-shell-titlebar`**：`--lm-shell-titlebar-height: 38px`，底色 `var(--lm-sidebar-bg)`，与下方左侧栏无缝拼接且中间不画分割线；空白区启用 `-webkit-app-region: drag` 并绑定双击最大化（`handleMaximize`），交互按钮全部设 `no-drag`。标题栏左侧放置 `18×18` 品牌图标、`13.5px / 600` 常显品牌文字 `LifeManager`（侧栏收起至 `74px` 时保持常显）与 `26×26` 圆角 `6px` 侧栏折叠钮 `.lm-sidebar-collapse-button`；右侧垂直居中放置 `34×26` 圆角 `6px` 三颗窗口控制按钮 `.window-controls`，并移除 `.focus-canvas.is-dark-surface` 窗口按钮颜色覆盖。
+  3. **左侧栏与独立四角圆角主画布**：左侧栏 `.lm-app-sidebar` 从 `top: 38px` 起至底边，移除内部重复品牌行与底部折叠钮，底部保留头像入口、深浅切换与设置按钮；主内容区 `.lm-content-surface` 改为 `top: 38px; right: 8px; bottom: 8px; left: var(--lm-sidebar-width); border: 1px solid var(--lm-paper-line); border-radius: 12px; box-shadow: var(--lm-paper-shadow-card); overflow: hidden;`，并移除旧 `.lm-window-drag-band`。
+  4. **专注真全屏沉浸模式**：`.lm-app-shell--fullscreen` / `.lm-content-surface--fullscreen` 下隐藏 `.lm-app-chrome`（标题栏与左侧栏），主内容区 `top/right/bottom/left/border/border-radius/box-shadow` 全部归零，保持 `100vw × 100vh` 零边缘铺满。
+  5. **业务页面顶栏对称化**：清理 Notes/JournalLibrary（`notes-right-rail` 顶部内边距 `52px→14px`，`.notes-stage-head` 左右对称 `14px`，清理 `1280px` 以下 `254px` 特殊留白）、Calendar、TaskManager、AIAssistant、DailySummary 及通用 `.paper-topbar` 中依赖旧悬浮窗口按钮的 `134px` 叠加留白与页内拖窗条。
+- 关联模块：App Shell / paper.css / shell.css / home-v1-frame.css / Notes / Calendar / TaskManager / AIAssistant / DailySummary / FocusTimer

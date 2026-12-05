@@ -67,19 +67,6 @@ html[data-color-mode='dark'] .lm-home-palm-shadow {
   mix-blend-mode: soft-light;
 }
 
-/* 顶部约 46px 窗口拖动与双击最大化安全带，避开右上悬浮窗口按钮 */
-.lm-home-drag-band {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: var(--lm-win-controls-inset, 134px);
-  height: 46px;
-  z-index: 2;
-  background: transparent;
-  pointer-events: auto;
-  -webkit-app-region: drag;
-}
-
 .lm-home-hero-slot,
 .lm-home-stage {
   position: relative;

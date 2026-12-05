@@ -273,13 +273,6 @@ export const ChatShell = ({
         onDoubleClick={handleHeaderDoubleClick}
       >
         {header}
-        {surfaceMode !== 'drawer' ? (
-          <span
-            className="aiwb-header__win-inset"
-            data-testid="ai-chat-topbar-win-inset"
-            aria-hidden="true"
-          />
-        ) : null}
       </header>
       {notices}
       <div

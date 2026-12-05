@@ -4674,7 +4674,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         sidebarOpen={!isDrawerSurface && sidebarOpen}
         inspectorOpen={chatController.inspectorOpen}
         isEmpty={chatController.messages.length === 0}
-        onHeaderDoubleClick={() => void window.electronAPI?.toggleMaximize?.()}
         sidebar={!isDrawerSurface ? (
           <ConversationSidebar
             open={sidebarOpen}

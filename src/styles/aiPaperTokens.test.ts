@@ -99,13 +99,15 @@ describe('AI 工作台纸面令牌合同', () => {
     }
   });
 
-  it('AI 三段纸面工作台包含顶栏右避让、拖窗、去多余竖线、3px 左栏选中条与深色暖炭适配', () => {
+  it('AI 三段纸面工作台包含对称顶栏、去多余竖线、3px 左栏选中条与深色暖炭适配', () => {
     expect(tokenCss).toContain("html[data-color-mode='dark'] .aiwb-root");
     expect(readDeclaration(tokenCss, '--awb-panel-width')).toBe('340px');
     expect(readDeclaration(tokenCss, '--awb-composer-bg')).toBe('var(--lm-paper-surface-subtle)');
     expect(tokenCss).toMatch(/html\[data-color-mode='dark'\] \.aiwb-root\s*\{[\s\S]*?--awb-composer-bg:\s*var\(--lm-paper-surface-elevated\);/);
-    expect(aiPageCss).toContain('padding: 10px var(--lm-win-controls-inset, 134px) 10px 20px;');
-    expect(aiPageCss).toContain('-webkit-app-region: drag;');
+    expect(aiPageCss).toContain('padding: 10px 20px;');
+    expect(aiPageCss).not.toContain('134px');
+    expect(aiPageCss).not.toContain('-webkit-app-region: drag;');
+    expect(aiPageCss).not.toContain('.aiwb-header__win-inset');
     expect(aiPageCss).toMatch(/\.aiwb-sidebar\s*\{[\s\S]*?border-right:\s*0;/);
     expect(aiPageCss).toMatch(/\.aiwb-workspace__main\s*\{[\s\S]*?border-right:\s*0;/);
     expect(aiPageCss).toMatch(/\.aiwb-sidebar__item::before\s*\{[\s\S]*?width:\s*3px;/);

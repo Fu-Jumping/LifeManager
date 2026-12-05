@@ -35,38 +35,9 @@
   gap: var(--lm-paper-space-3, 12px);
   min-height: 52px;
   padding: 8px 20px;
-  padding-inline-end: var(--lm-win-controls-inset, 134px);
   border-bottom: 1px solid var(--lm-paper-line, rgba(27, 28, 26, 0.1));
   background: transparent;
-  -webkit-app-region: drag;
   user-select: none;
-}
-
-.paper-topbar button,
-.paper-topbar input,
-.paper-topbar textarea,
-.paper-topbar select,
-.paper-topbar a,
-.paper-topbar [role='button'],
-.paper-topbar [role='tablist'],
-.paper-topbar .ant-btn,
-.paper-topbar .ant-input,
-.paper-topbar .ant-select,
-.paper-topbar .ant-picker,
-.paper-topbar .ant-segmented,
-.lm-topbar button,
-.lm-topbar input,
-.lm-topbar textarea,
-.lm-topbar select,
-.lm-topbar a,
-.lm-topbar [role='button'],
-.lm-topbar [role='tablist'],
-.lm-topbar .ant-btn,
-.lm-topbar .ant-input,
-.lm-topbar .ant-select,
-.lm-topbar .ant-picker,
-.lm-topbar .ant-segmented {
-  -webkit-app-region: no-drag;
 }
 
 .paper-section {

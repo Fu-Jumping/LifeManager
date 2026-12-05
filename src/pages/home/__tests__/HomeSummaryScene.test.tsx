@@ -73,21 +73,11 @@ describe('HomeSummaryScene layout', () => {
     expect(buildHomeCardColumns(HOME_CARD_ORDER, 1)).toEqual([HOME_CARD_ORDER]);
   });
 
-  it('mounts the 46px drag safe band and forwards double-click to toggleMaximize', () => {
-    const toggleMaximize = vi.fn();
-    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
-      ...(window.electronAPI ?? {}),
-      toggleMaximize,
-    };
-
+  it('omits page-level drag safe band now that the 38px L-shell titlebar owns window dragging', () => {
     render(<HomeSummaryScene hero={<div data-testid="mock-hero" />} cards={{}} />);
 
-    const dragBand = screen.getByTestId('home-summary-drag-band');
-    expect(dragBand).toBeInTheDocument();
-    expect(sceneSource).toContain("WebkitAppRegion: 'drag'");
-
-    fireEvent.doubleClick(dragBand);
-    expect(toggleMaximize).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('home-summary-drag-band')).not.toBeInTheDocument();
+    expect(sceneSource).not.toContain('lm-home-drag-band');
   });
 
   it('anchors palm shadow and theme glow to y=0, decards non-journal sections, and adapts dark warm-charcoal 4x6 themes', () => {
@@ -102,10 +92,8 @@ describe('HomeSummaryScene layout', () => {
     expect(palmBlock).toContain('top: 0');
     expect(palmBlock).toContain('right: 0');
 
-    const dragBlock = getCssBlock(sceneCss, /\.lm-home-drag-band\s*\{([\s\S]*?)\n\}/);
-    expect(dragBlock).toContain('height: 46px');
-    expect(dragBlock).toContain('-webkit-app-region: drag');
-    expect(dragBlock).toContain('right: var(--lm-win-controls-inset, 134px)');
+    expect(sceneCss).not.toContain('.lm-home-drag-band');
+    expect(sceneCss).not.toContain('134px');
 
     const heroBlock = getCssBlock(sceneCss, /\.lm-home-hero\s*\{([\s\S]*?)\n\}/);
     expect(heroBlock).toContain('border-bottom: 1px solid var(--lm-paper-line)');

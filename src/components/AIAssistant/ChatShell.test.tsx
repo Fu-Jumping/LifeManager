@@ -204,7 +204,7 @@ describe('ChatShell', () => {
     expect(rightResizer).toHaveAttribute('data-visible', 'false');
   });
 
-  it('renders a right-edge no-drag inset on workbench topbar and omits it in drawer mode', () => {
+  it('does not render a right-edge win-controls inset in either workbench or drawer mode under L-shell', () => {
     const { rerender } = render(
       <ChatShell
         header={<div>Header</div>}
@@ -215,7 +215,7 @@ describe('ChatShell', () => {
       />,
     );
 
-    expect(screen.getByTestId('ai-chat-topbar-win-inset')).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-chat-topbar-win-inset')).toBeNull();
 
     rerender(
       <ChatShell

@@ -12,6 +12,8 @@ const nodeFs = (
   }
 ).getBuiltinModule('fs');
 const appCss = nodeFs.readFileSync('src/index.css', 'utf8');
+const paperCss = nodeFs.readFileSync('src/styles/paper.css', 'utf8');
+const overlaysCss = nodeFs.readFileSync('src/styles/paper-overlays.css', 'utf8');
 const shellCss = nodeFs.readFileSync('src/styles/shell.css', 'utf8');
 const appSource = nodeFs.readFileSync('src/App.tsx', 'utf8');
 const mainSource = nodeFs.readFileSync('src/main.tsx', 'utf8');
@@ -326,26 +328,42 @@ describe('App full-bleed page layout', () => {
     expect(titlebar).toHaveClass('lm-shell-titlebar');
   });
 
-  it('uses full-height left sidebar and y=0 content surface with a single vertical divider', () => {
+  it('uses L-shaped unified shell, 38px full-width titlebar, and 12px rounded independent content surface', () => {
+    expect(paperCss).toContain('--lm-sidebar-bg: color-mix(in srgb, var(--lm-paper-accent) 4%, var(--lm-paper-surface-subtle));');
+    expect(paperCss).toContain('--lm-sidebar-bg: color-mix(in srgb, var(--lm-paper-accent) 2.5%, #121110);');
+    expect(paperCss).toContain('--lm-win-controls-inset: 20px;');
+    expect(appCss).toContain('background-color: var(--lm-sidebar-bg);');
+    expect(overlaysCss).toContain('background-color: var(--lm-sidebar-bg) !important;');
+
     expect(shellCss).toContain('@property --lm-sidebar-width');
     expect(shellCss).toContain("syntax: '<length>'");
     expect(shellCss).toContain('initial-value: 232px;');
+    expect(shellCss).toContain('--lm-shell-titlebar-height: 38px;');
+    expect(shellCss).toContain('--lm-shell-inset: 8px;');
+    expect(shellCss).toContain('--lm-stage-radius: 12px;');
     expect(shellCss).toContain('--lm-shell-sidebar-transition:');
     expect(shellCss).toContain('transition: --lm-sidebar-width var(--lm-shell-sidebar-transition)');
-    expect(shellCss).toContain('.lm-app-shell--sidebar-expanded {\r\n  --lm-sidebar-width: 232px;\r\n}');
-    expect(shellCss).toContain('.lm-app-shell--sidebar-collapsed {\r\n  --lm-sidebar-width: 74px;\r\n}');
+    expect(shellCss).toMatch(/\.lm-app-shell--sidebar-expanded\s*\{\s*--lm-sidebar-width:\s*232px;\s*\}/);
+    expect(shellCss).toMatch(/\.lm-app-shell--sidebar-collapsed\s*\{\s*--lm-sidebar-width:\s*74px;\s*\}/);
+
+    const shellBlock = getCssBlock(
+      shellCss,
+      /\.lm-app-shell\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(shellBlock).toContain('background: var(--lm-sidebar-bg);');
 
     const sidebarBlock = getCssBlock(
       shellCss,
       /\.lm-app-sidebar\.ant-layout-sider\s*\{([\s\S]*?)\n\}/,
     );
+    expect(sidebarBlock).toContain('top: var(--lm-shell-titlebar-height, 38px)');
     expect(sidebarBlock).toContain('width: var(--lm-sidebar-width, 232px) !important');
     expect(sidebarBlock).toContain('min-width: var(--lm-sidebar-width, 232px) !important');
     expect(sidebarBlock).toContain('max-width: var(--lm-sidebar-width, 232px) !important');
     expect(sidebarBlock).toContain('transition: none !important');
     expect(sidebarBlock).toContain('background: var(--lm-sidebar-bg) !important');
     expect(sidebarBlock).toContain('border-right: 0 !important');
-    expect(sidebarBlock).toContain('padding: 4px 14px 16px');
+    expect(sidebarBlock).toContain('padding: 6px 12px 14px');
     expect(shellCss).not.toContain('.lm-app-shell--sidebar-expanded .lm-app-sidebar.ant-layout-sider');
     expect(shellCss).not.toContain('.lm-app-shell--sidebar-collapsed .lm-app-sidebar.ant-layout-sider');
 
@@ -353,13 +371,17 @@ describe('App full-bleed page layout', () => {
       shellCss,
       /\.lm-content-surface\s*\{([\s\S]*?)\n\}/,
     );
-    expect(surfaceBlock).toContain('top: 0;');
+    expect(surfaceBlock).toContain('top: var(--lm-shell-titlebar-height, 38px);');
+    expect(surfaceBlock).toContain('right: var(--lm-shell-inset, 8px);');
+    expect(surfaceBlock).toContain('bottom: var(--lm-shell-inset, 8px);');
     expect(surfaceBlock).toContain('left: var(--lm-sidebar-width, 232px)');
-    expect(surfaceBlock).toContain('border-left: 1px solid var(--lm-paper-line)');
-    expect(surfaceBlock).toContain('border-radius: 0');
-    expect(surfaceBlock).toContain('box-shadow: none');
+    expect(surfaceBlock).toContain('border: 1px solid var(--lm-paper-line)');
+    expect(surfaceBlock).toContain('border-radius: var(--lm-stage-radius, 12px)');
+    expect(surfaceBlock).toContain('box-shadow: var(--lm-paper-shadow-card)');
+    expect(surfaceBlock).toContain('overflow: hidden');
     expect(shellCss).not.toContain('.lm-content-surface::before');
     expect(shellCss).not.toContain('.lm-content-surface::after');
+    expect(shellCss).not.toContain('.lm-window-drag-band');
 
     // 负向守卫：确认已删除的温室共享背景 CSS 与径向渐变不再出现在外壳样式区域。
     const shellChromeCss = shellCss.split('.week-view-shell')[0];
@@ -368,18 +390,19 @@ describe('App full-bleed page layout', () => {
     expect(shellChromeCss).not.toContain('radial-gradient');
   });
 
-  it('floats transparent window controls at top-right without L-chrome titlebar and supports dark-mode icons', () => {
+  it('mounts full-width 38px L-chrome titlebar with brand + collapse toggle and dark-mode window controls', () => {
     const titlebarBlock = getCssBlock(
       shellCss,
       /\.lm-shell-titlebar,\s*\r?\n\.lm-shell-titlebar\.ant-layout-header\s*\{([\s\S]*?)\n\}/,
     );
     expect(titlebarBlock).toContain('position: absolute');
     expect(titlebarBlock).toContain('top: 0');
+    expect(titlebarBlock).toContain('left: 0');
     expect(titlebarBlock).toContain('right: 0');
-    expect(titlebarBlock).toContain('left: auto');
-    expect(titlebarBlock).toContain('height: 52px');
-    expect(titlebarBlock).toContain('background: transparent !important');
-    expect(titlebarBlock).toContain('pointer-events: none');
+    expect(titlebarBlock).toContain('height: var(--lm-shell-titlebar-height, 38px)');
+    expect(titlebarBlock).toContain('background: var(--lm-sidebar-bg) !important');
+    expect(titlebarBlock).toContain('-webkit-app-region: drag');
+    expect(titlebarBlock).toContain('pointer-events: auto');
 
     const controlsBlock = getCssBlock(
       shellCss,
@@ -387,53 +410,62 @@ describe('App full-bleed page layout', () => {
     );
     expect(controlsBlock).toContain('pointer-events: auto');
 
+    const controlBtnBlock = getCssBlock(
+      shellCss,
+      /\.window-control-btn,\s*\r?\n\.window-control-close\s*\{([\s\S]*?)\n\}/,
+    );
+    expect(controlBtnBlock).toContain('width: 34px');
+    expect(controlBtnBlock).toContain('height: 26px');
+    expect(controlBtnBlock).toContain('border-radius: 6px');
+
     expect(shellCss).toContain("html[data-color-mode='dark'] .window-control-btn img");
-    expect(shellCss).toContain('.focus-canvas.is-dark-surface .window-control-btn img');
+    expect(shellCss).not.toContain('.focus-canvas.is-dark-surface .window-control-btn img');
     expect(shellCss).toContain('filter: brightness(0) invert(1)');
     expect(shellCss).not.toMatch(/@media\s*\(max-width:\s*760px\)[\s\S]*?\.lm-shell-titlebar__actions\s*>\s*:first-child[\s\S]*?display:\s*none/);
   });
 
-  it('uses fixed sidebar horizontal padding and mounted labels for zero horizontal icon shift when collapsing', () => {
+  it('keeps brand text always visible in titlebar when sidebar collapses and keeps zero horizontal nav icon shift', () => {
     expect(appSource).toContain('lm-sidebar-brand-shell');
-    expect(appSource).toContain("collapsed ? 'lm-sidebar-logo--collapsed' : 'lm-sidebar-logo--expanded'");
+    expect(appSource).toContain('data-testid="lm-shell-titlebar-left"');
+    expect(appSource).toContain('data-testid="lm-shell-brand"');
+    expect(appSource).toContain('data-testid="sidebar-collapse-toggle"');
+    expect(appSource).not.toContain('lm-sidebar-logo');
     expect(appSource).not.toMatch(/\{!collapsed && \(\s*<span className="lm-sidebar-brand-text">/);
     expect(appSource).toContain('FigmaIcon');
     expect(appSource).toContain('sidebar-open');
     expect(appSource).toContain('sidebar-close');
     expect(appSource).not.toContain("{collapsed ? '›' : '‹'}");
 
-    const logoBlock = getCssBlock(
-      shellCss,
-      /\.lm-sidebar-logo\s*\{([\s\S]*?)\n\}/,
-    );
-    expect(logoBlock).toContain('padding: 0 12px');
-
     const brandTextBlock = getCssBlock(
       shellCss,
       /\.lm-sidebar-brand-text\s*\{([\s\S]*?)\n\}/,
     );
-    expect(brandTextBlock).toContain('max-width var(--lm-shell-sidebar-transition)');
-    expect(brandTextBlock).toContain('opacity var(--lm-shell-menu-label-transition)');
+    expect(brandTextBlock).toContain('font-size: 13.5px');
+    expect(brandTextBlock).toContain('font-weight: 600');
+    expect(shellCss).not.toContain('.lm-app-shell--sidebar-collapsed .lm-sidebar-brand-text');
 
-    const collapsedBrandTextBlock = getCssBlock(
+    const collapseBtnBlock = getCssBlock(
       shellCss,
-      /\.lm-app-shell--sidebar-collapsed \.lm-sidebar-brand-text\s*\{([\s\S]*?)\n\}/,
+      /\.lm-sidebar-collapse-button\s*\{([\s\S]*?)\n\}/,
     );
-    expect(collapsedBrandTextBlock).toContain('max-width: 0');
-    expect(collapsedBrandTextBlock).toContain('opacity: 0');
+    expect(collapseBtnBlock).toContain('width: 26px');
+    expect(collapseBtnBlock).toContain('height: 26px');
+    expect(collapseBtnBlock).toContain('border-radius: 6px');
+    expect(collapseBtnBlock).toContain('-webkit-app-region: no-drag');
 
     const itemBlock = getCssBlock(
       shellCss,
       /\.lm-app-shell \.sidebar-item\s*\{([\s\S]*?)\n\}/,
     );
-    expect(itemBlock).toContain('padding: 8px 13px');
+    expect(itemBlock).toContain('padding: 8px 14px');
     expect(itemBlock).toContain('background: transparent !important');
 
     const activeItemBlock = getCssBlock(
       shellCss,
       /\.lm-app-shell \.sidebar-item\.active\s*\{([\s\S]*?)\n\}/,
     );
-    expect(activeItemBlock).toContain('background: var(--lm-rail-selected-bg) !important');
+    expect(activeItemBlock).toContain('background: color-mix(in srgb, var(--lm-paper-accent) 10%, var(--lm-paper-surface)) !important');
+    expect(activeItemBlock).toContain('box-shadow: none !important');
 
     const iconBlock = getCssBlock(
       shellCss,
@@ -468,6 +500,7 @@ describe('App full-bleed page layout', () => {
     expect(shellCss).toContain('.lm-sidebar-collapse-button');
     expect(shellCss).toContain('.lm-app-shell--sidebar-collapsed .lm-sidebar-settings-button');
     expect(shellCss).toContain('.lm-app-shell--sidebar-collapsed .lm-sidebar-footer-actions');
+    expect(appSource).not.toMatch(/className="lm-sidebar-user-hitarea"[\s\S]{0,160}flexShrink:\s*0/);
   });
 
   it('keeps every page full-bleed scenic without any shared background layer', async () => {

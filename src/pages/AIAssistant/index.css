@@ -381,7 +381,7 @@
   border-right: 0;
 }
 
-/* ---------- 规格 AREA-03：全宽纸面顶栏（预留右上窗口控制安全距 + 空白区可拖窗 + 单条 1px 轻底线） ---------- */
+/* ---------- 规格 AREA-03：全宽纸面顶栏（左右对称 + 单条 1px 轻底线） ---------- */
 
 .aiwb-header {
   position: relative;
@@ -391,37 +391,15 @@
   justify-content: space-between;
   gap: 12px;
   min-height: 52px;
-  padding: 10px var(--lm-win-controls-inset, 134px) 10px 20px;
+  padding: 10px 20px;
   border-bottom: 1px solid var(--awb-divider);
   background: var(--awb-surface);
-  -webkit-app-region: drag;
   user-select: none;
-}
-
-.aiwb-header__win-inset {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: var(--lm-win-controls-inset, 134px);
-  pointer-events: none;
-  -webkit-app-region: no-drag;
 }
 
 .aiwb-workspace[data-surface-mode="drawer"] .aiwb-header {
   padding: 10px 20px;
   flex-wrap: wrap;
-  -webkit-app-region: no-drag;
-}
-
-.aiwb-header button,
-.aiwb-header input,
-.aiwb-header a,
-.aiwb-header [role="button"],
-.aiwb-header [role="tab"],
-.aiwb-header-pill,
-.aiwb-header-status {
-  -webkit-app-region: no-drag;
 }
 
 .aiwb-header__left,
@@ -2105,12 +2083,14 @@ button.aiwb-trace__steprow:focus-visible {
   flex: 1;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   row-gap: 22px;
   width: 100%;
+  min-width: 0;
   max-width: var(--awb-column-max);
   margin: 0 auto;
-  padding: 24px 28px;
+  padding: 24px 20px;
+  overflow-x: hidden;
   overflow-y: auto;
 }
 
@@ -2136,7 +2116,10 @@ button.aiwb-trace__steprow:focus-visible {
 
 .aiwb-startup__cards {
   display: grid;
-  grid-template-columns: repeat(2, minmax(280px, 360px));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  max-width: 734px;
+  margin-inline: auto;
   justify-content: center;
   column-gap: 14px;
   row-gap: 14px;
@@ -2146,6 +2129,7 @@ button.aiwb-trace__steprow:focus-visible {
 .aiwb-startup-card {
   display: flex;
   align-items: flex-start;
+  min-width: 0;
   column-gap: 14px;
   border: 1px solid var(--awb-border);
   border-radius: var(--awb-radius-card);
@@ -2645,7 +2629,7 @@ html[data-color-mode='dark'] .aiwb-panel__body .ant-card .ant-card {
   }
 
   .aiwb-header {
-    padding: 10px var(--lm-win-controls-inset, 134px) 10px 16px;
+    padding: 10px 16px;
   }
 
   .aiwb-workspace[data-surface-mode="drawer"] .aiwb-header {
@@ -2657,6 +2641,6 @@ html[data-color-mode='dark'] .aiwb-panel__body .ant-card .ant-card {
   }
 
   .aiwb-startup__cards {
-    grid-template-columns: minmax(280px, 360px);
+    grid-template-columns: minmax(0, 1fr);
   }
 }

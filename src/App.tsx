@@ -748,7 +748,8 @@ const AppInner: React.FC = () => {
     
     // Zoom handling
     if (api?.onZoomChanged) {
-      const dispose = api.onZoomChanged(({ percent }) => {
+      const dispose = api.onZoomChanged(({ percent, silent }) => {
+        if (silent) return;
         messageApi.open({
           key: 'zoom-percent',
           content: `缩放：${percent}%`,
@@ -1171,6 +1172,8 @@ const AppInner: React.FC = () => {
   const isPageScrollPage = !isFocusFullscreen && renderedKey === '1';
   const aiSurfaceSourceUi = getAIAssistantEntrySourceUi(aiAssistantEntry?.source ?? 'ai-assistant');
   const showGlobalAIFloat = !isFocusFullscreen
+    && currentKey !== '9'
+    && currentKey !== '10'
     && currentKey !== '11'
     && !PAGE_KEYS_WITH_CONTEXTUAL_AI_ENTRY.has(currentKey);
   const sidebarMenuFallback = (
@@ -1185,7 +1188,7 @@ const AppInner: React.FC = () => {
   // Window control button styles
   const controlButtonStyle: React.CSSProperties = {
     WebkitAppRegion: 'no-drag',
-    height: 28,
+    height: 26,
     width: 34,
     display: 'flex',
     alignItems: 'center',
@@ -1256,15 +1259,6 @@ const AppInner: React.FC = () => {
             className={`lm-content-surface${isFocusFullscreen ? ' lm-content-surface--fullscreen' : ' lm-content-surface--with-chrome'}${isFullBleedPage ? ' lm-content-surface--scenic' : ' lm-content-surface--standard'}`}
             data-testid="lm-content-surface"
           >
-            {!isFocusFullscreen ? (
-              <div
-                className="lm-window-drag-band lm-window-drag-band--slim"
-                data-testid="lm-window-drag-band"
-                onDoubleClick={handleMaximize}
-                aria-hidden="true"
-                style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
-              />
-            ) : null}
             <Content
               className={`lm-app-content${isFullBleedPage ? ' lm-app-content--scenic' : ''}`}
               data-testid="lm-app-content"
@@ -1322,37 +1316,6 @@ const AppInner: React.FC = () => {
                 }}
               >
                 <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-                  {/* Logo Area - Draggable & Double-Click Maximize */}
-                  <div
-                    className={`lm-sidebar-logo ${collapsed ? 'lm-sidebar-logo--collapsed' : 'lm-sidebar-logo--expanded'}`}
-                    data-testid="lm-sidebar-logo"
-                    onDoubleClick={handleMaximize}
-                    style={{
-                      height: 46,
-                      display: 'flex',
-                      alignItems: 'center',
-                      marginBottom: 8,
-                      flexShrink: 0,
-                      WebkitAppRegion: 'drag', // Allow dragging from sidebar top
-                      userSelect: 'none',
-                    } as React.CSSProperties}
-                  >
-                    <div className="lm-sidebar-brand-shell">
-                      <img
-                        className="lm-sidebar-brand-icon"
-                        src={homeV1Assets.appLogo}
-                        alt="LifeManager Logo"
-                        width={22}
-                        height={22}
-                        draggable={false}
-                        style={{ display: 'block' }}
-                      />
-                      <span className="lm-sidebar-brand-text">
-                        LifeManager
-                      </span>
-                    </div>
-                  </div>
-
                   {/* Menu Area - Flex Grow to take available space */}
                   <div
                     className="lm-sidebar-menu-scroll"
@@ -1377,14 +1340,13 @@ const AppInner: React.FC = () => {
                     ) : sidebarMenuFallback}
                   </div>
 
-                  {/* 底部：头像 + 深浅切换 + 设置 + 折叠 */}
+                  {/* 底部：头像 + 深浅切换 + 设置 */}
                   <div className="lm-sidebar-footer">
                     <div className="lm-sidebar-bottom-row">
                       <div
                         className="lm-sidebar-user-hitarea"
                         data-testid="lm-sidebar-user-entry"
                         style={{
-                          flexShrink: 0,
                           cursor: 'pointer',
                           WebkitAppRegion: 'no-drag',
                         } as React.CSSProperties}
@@ -1443,21 +1405,6 @@ const AppInner: React.FC = () => {
                         >
                           <FigmaIcon name="settings" size={18} />
                         </button>
-                        <button
-                          type="button"
-                          className="lm-sidebar-collapse-button"
-                          aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
-                          onClick={() => handleCollapse(!collapsed)}
-                          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                        >
-                          <span aria-hidden="true" className="lm-sidebar-collapse-button__chevron">
-                            {collapsed ? (
-                              <FigmaIcon name="sidebar-open" size={18} />
-                            ) : (
-                              <FigmaIcon name="sidebar-close" size={18} />
-                            )}
-                          </span>
-                        </button>
                       </div>
                     </div>
                   </div>
@@ -1467,22 +1414,64 @@ const AppInner: React.FC = () => {
               <Header
                 className="lm-shell-titlebar lm-app-header"
                 data-testid="lm-shell-titlebar"
+                aria-label="窗口控制栏"
                 style={{
                   position: 'absolute',
                   top: 0,
+                  left: 0,
                   right: 0,
-                  padding: '0 10px 0 8px',
-                  height: 52,
+                  padding: '0 8px 0 14px',
+                  height: 38,
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'flex-end',
+                  justifyContent: 'space-between',
                   flexShrink: 0,
-                  pointerEvents: 'none',
-                  WebkitAppRegion: 'no-drag',
+                  background: 'var(--lm-sidebar-bg)',
+                  pointerEvents: 'auto',
+                  WebkitAppRegion: 'drag',
                   zIndex: 38,
                 } as React.CSSProperties}
-                onDoubleClick={handleMaximize}
+                onDoubleClick={(event) => {
+                  const target = event.target as HTMLElement | null;
+                  if (target?.closest('button, [role="button"], input, a')) return;
+                  handleMaximize();
+                }}
               >
+                <div className="lm-shell-titlebar__left" data-testid="lm-shell-titlebar-left">
+                  <div className="lm-sidebar-brand-shell" data-testid="lm-shell-brand">
+                    <img
+                      className="lm-sidebar-brand-icon"
+                      src={homeV1Assets.appLogo}
+                      alt="LifeManager Logo"
+                      width={18}
+                      height={18}
+                      draggable={false}
+                      style={{ display: 'block' }}
+                    />
+                    <span className="lm-sidebar-brand-text">
+                      LifeManager
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="lm-sidebar-collapse-button"
+                    data-testid="sidebar-collapse-toggle"
+                    aria-expanded={!collapsed}
+                    aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
+                    title={collapsed ? '展开侧边栏' : '收起侧边栏'}
+                    onClick={() => handleCollapse(!collapsed)}
+                    style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                  >
+                    <span aria-hidden="true" className="lm-sidebar-collapse-button__chevron">
+                      {collapsed ? (
+                        <FigmaIcon name="sidebar-open" size={15} />
+                      ) : (
+                        <FigmaIcon name="sidebar-close" size={15} />
+                      )}
+                    </span>
+                  </button>
+                </div>
+
                 <div
                   className="lm-shell-titlebar__actions"
                   style={{
@@ -1490,7 +1479,9 @@ const AppInner: React.FC = () => {
                     alignItems: 'center',
                     gap: 0,
                     minWidth: 0,
-                  }}
+                    pointerEvents: 'auto',
+                    WebkitAppRegion: 'no-drag',
+                  } as React.CSSProperties}
                 >
                   <div
                     className="window-controls"
