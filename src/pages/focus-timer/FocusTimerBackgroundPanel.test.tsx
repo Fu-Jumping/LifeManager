@@ -18,7 +18,7 @@ vi.mock('../../components/media/LocalMediaThumbnail', () => ({
 
 describe('FocusTimerBackgroundPanel', () => {
   it('keeps the selected overlay from blocking pointer interaction on controls', async () => {
-    const focusTimerPaperSceneCss = await readSourceFile('src/pages/focus-timer/FocusTimerPaperScene.css');
+    const focusTimerPaperSceneCss = await readSourceFile('src/pages/focus-timer/focus-prototype.css');
 
     render(
       <FocusTimerBackgroundPanel
@@ -48,24 +48,24 @@ describe('FocusTimerBackgroundPanel', () => {
   });
 
   it('keeps the background selection highlight tied to the theme accent color', async () => {
-    const focusTimerPaperSceneCss = await readSourceFile('src/pages/focus-timer/FocusTimerPaperScene.css');
+    const focusTimerPaperSceneCss = await readSourceFile('src/pages/focus-timer/focus-prototype.css');
 
-    expect(focusTimerPaperSceneCss).toContain('var(--color-primary)');
+    expect(focusTimerPaperSceneCss).toContain('var(--lm-paper-accent-soft)');
     expect(focusTimerBackgroundPanelSource).toContain('focus-background-panel__thumb-frame');
     expect(focusTimerBackgroundPanelSource).not.toContain('#10b981');
     expect(focusTimerBackgroundPanelSource).not.toContain('rgba(24,144,255,0.2)');
   });
 
   it('adds safe inset around the thumbnail grid so selected outlines are not clipped by rounded containers', async () => {
-    const focusTimerPaperSceneCss = await readSourceFile('src/pages/focus-timer/FocusTimerPaperScene.css');
+    const focusTimerPaperSceneCss = await readSourceFile('src/pages/focus-timer/focus-prototype.css');
 
     expect(focusTimerBackgroundPanelSource).toContain('focus-background-panel__thumb-scroll');
     expect(focusTimerBackgroundPanelSource).toContain('focus-background-panel__thumb-grid');
     expect(focusTimerPaperSceneCss).toMatch(
-      /\.focus-background-panel__thumb-scroll\s*\{[\s\S]*padding:\s*6px 8px 10px\s*;/,
+      /\.focus-background-panel__thumb-scroll\s*\{[\s\S]*overflow-y:\s*auto\s*;/,
     );
     expect(focusTimerPaperSceneCss).toMatch(
-      /\.focus-background-panel__thumb\.is-selected\s*\{[\s\S]*inset 0 0 0 2px var\(--color-primary\)/,
+      /\.focus-background-panel__thumb\.is-selected\s*\{[\s\S]*box-shadow:\s*0 0 0 2px var\(--lm-paper-accent-soft\)/,
     );
   });
 });

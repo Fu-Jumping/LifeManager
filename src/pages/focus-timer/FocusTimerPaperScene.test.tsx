@@ -14,13 +14,18 @@ import type {
   UseFocusRecordsResult,
   UseFocusTargetsResult,
 } from './types';
-import { FocusContentPicker } from './FocusContentPicker';
-import { FocusGoalCard } from './FocusGoalCard';
-import { FocusGrowthPanel } from './FocusGrowthPanel';
 import { FocusFullscreenScene } from './FocusFullscreenScene';
+import { FocusLeftRail } from './FocusLeftRail';
 import { FocusTimerPaperScene } from './FocusTimerPaperScene';
-import { FocusMainCard } from './FocusMainCard';
+import { FocusCanvas } from './FocusCanvas';
+import { FocusTimerParamFields } from './FocusTimerParamFields';
 import type { FocusTimeDisplayState } from './focusDisplaySettings';
+import type { FocusTodayStats } from './useFocusTodayStats';
+
+vi.mock('./FocusLeftRail', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./FocusLeftRail')>();
+  return actual;
+});
 
 const createController = (
   overrides: Partial<UseFocusTimerControllerResult['state']> = {},
@@ -45,9 +50,9 @@ const createController = (
   setMode: vi.fn(),
   setCustomMinutes: vi.fn(),
   setSelection: vi.fn(),
-  start: vi.fn(),
-  pause: vi.fn(),
-  resume: vi.fn(),
+  start: vi.fn(async () => undefined),
+  pause: vi.fn(async () => undefined),
+  resume: vi.fn(async () => undefined),
   requestStop: vi.fn(),
   reset: vi.fn(),
   rejectExternalStartIfBusy: vi.fn(() => false),
@@ -59,9 +64,9 @@ const createMedia = (overrides: Partial<UseFocusTimerMediaResult> = {}): UseFocu
   audioRef: React.createRef<HTMLAudioElement>(),
   backgrounds: [
     {
-      id: 'default-focus-plant-background',
-      name: '植物温室',
-      path: '/src/assets/focus/focustimerbackground.png',
+      id: 'default-focus-hourglass-background',
+      name: '纸面光影',
+      path: '/assets/focus-paper-background.png',
     },
   ],
   noises: [],
@@ -108,6 +113,13 @@ const createTimeDisplay = (
   ...overrides,
 });
 
+const createTodayStats = (overrides: Partial<FocusTodayStats> = {}): FocusTodayStats => ({
+  totalCount: 12,
+  todayCount: 3,
+  todayMinutes: 95,
+  ...overrides,
+});
+
 const achievements: FocusAchievementView[] = [
   {
     key: 'sprout',
@@ -139,6 +151,8 @@ const createTaskView = (overrides: Partial<FocusTaskView> = {}): FocusTaskView =
   id: 'task-1',
   title: '写计划',
   timeLabel: '09:00 - 10:00',
+  scene: '学习',
+  estimatedMinutes: 60,
   completed: false,
   sourceTask: {
     id: 'task-1',
@@ -229,729 +243,250 @@ const createRecordsResult = (): UseFocusRecordsResult => ({
   refreshFocusRecords: vi.fn(async () => void 0),
 });
 
-const renderRightCard = (
-  selection: FocusSelection = { type: 'task', taskId: 'task-1', label: '写计划' },
-  controller = createController({ selection, canStart: Boolean(selection) }),
-  options: { onStartUnavailable?: () => void; timeDisplay?: FocusTimeDisplayState } = {},
+const renderScene = (
+  options: {
+    controller?: UseFocusTimerControllerResult;
+    targets?: UseFocusTargetsResult;
+    records?: UseFocusRecordsResult;
+    onStartUnavailable?: () => void;
+  } = {},
 ) => {
-  const onOpenAudioPanel = vi.fn();
-  const onOpenBackgroundPanel = vi.fn();
-  const onOpenDisplayPanel = vi.fn();
-  const onFullscreen = vi.fn();
-  const onSelectionChange = vi.fn();
-  const media = createMedia();
-  const timeDisplay = options.timeDisplay ?? createTimeDisplay({
-    primaryText: controller.state.displayTime,
-    statusText: controller.state.statusLabel,
-    modeStatusText: controller.state.modeStatusLabel,
-  });
-
-  const renderResult = render(
-    <FocusMainCard
-      controller={controller}
-      media={media}
-      timeDisplay={timeDisplay}
-      activeSettingsPanel={null}
-      onStartUnavailable={options.onStartUnavailable}
-      onOpenAudioPanel={onOpenAudioPanel}
-      onOpenBackgroundPanel={onOpenBackgroundPanel}
-      onOpenDisplayPanel={onOpenDisplayPanel}
-      onFullscreen={onFullscreen}
-      contentPicker={(
-        <FocusContentPicker
-          selection={selection}
-          tasks={[{ id: 'task-1', title: '写计划' }]}
-          habits={[{ id: 'habit-1', title: '阅读' }]}
-          disabled={false}
-          onChange={onSelectionChange}
-        />
-      )}
-      growthPanel={(
-        <FocusGrowthPanel
-          completedFocusCount={10}
-          achievements={achievements}
-          selection={selection}
-        />
-      )}
-    />,
-  );
+  const controller = options.controller ?? createController();
+  const targets = options.targets ?? createTargetsResult();
+  const records = options.records ?? createRecordsResult();
 
   return {
-    ...renderResult,
     controller,
-    media,
-    onOpenAudioPanel,
-    onOpenBackgroundPanel,
-    onOpenDisplayPanel,
-    onFullscreen,
-    onSelectionChange,
-  };
-};
-
-describe('FocusTimer paper scene right card', () => {
-  it('renders the shared display result instead of the raw controller display time', () => {
-    renderRightCard(
-      { type: 'task', taskId: 'task-1', label: '写计划' },
-      createController({
-        displayTime: '05:09',
-        modeStatusLabel: '正计时 · 专注中',
-        statusLabel: '专注中',
-        selection: { type: 'task', taskId: 'task-1', label: '写计划' },
-        canStart: true,
-      }),
-      {
-        timeDisplay: createTimeDisplay({
-          primaryText: '14:05',
-          secondaryText: '05:09',
-          statusText: '专注中',
-          modeStatusText: '时钟 · 专注中',
-          clockMode: 'clock',
-          fontFamily: "'Georgia', 'Times New Roman', serif",
-          timeSize: 'large',
-        }),
-      },
-    );
-
-    const timeNode = document.querySelector('.focus-main-card__time') as HTMLElement;
-    const secondaryNode = document.querySelector('.focus-main-card__secondary-time') as HTMLElement;
-
-    expect(timeNode).toHaveTextContent('14:05');
-    expect(timeNode).not.toHaveTextContent('05:09');
-    expect(timeNode).toHaveAttribute('data-time-size', 'large');
-    expect(timeNode.style.fontFamily).toContain('Georgia');
-    expect(secondaryNode).toHaveTextContent('05:09');
-    expect(screen.getByText('时钟 · 专注中')).toBeInTheDocument();
-  });
-
-  it('renders the paper scene root without any shared greenhouse background or decor', () => {
-    render(
+    targets,
+    records,
+    ...render(
       <FocusTimerPaperScene
-        controller={createController({ selection: { type: 'task', taskId: 'task-1', label: '写计划' }, canStart: true })}
+        controller={controller}
         media={createMedia()}
-        timeDisplay={createTimeDisplay()}
-        targets={createTargetsResult()}
-        records={createRecordsResult()}
+        timeDisplay={createTimeDisplay({
+          primaryText: controller.state.displayTime,
+          modeStatusText: controller.state.modeStatusLabel,
+        })}
+        targets={targets}
+        records={records}
+        todayStats={createTodayStats()}
+        achievements={records.achievements}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
         allowManualEntry={false}
+        currentDate="2026-12-06"
         onManualEntry={vi.fn()}
         onOpenRecord={vi.fn()}
-        activeSettingsPanel={null}
+        onFullscreen={vi.fn()}
+        onStartUnavailable={options.onStartUnavailable}
         onOpenAudioPanel={vi.fn()}
         onOpenBackgroundPanel={vi.fn()}
         onOpenDisplayPanel={vi.fn()}
-        onFullscreen={vi.fn()}
       />,
-    );
+    ),
+  };
+};
+
+describe('FocusTimer paper scene（原型 24090-24387 重建）', () => {
+  it('renders the shell + left rail + canvas without greenhouse decor', () => {
+    renderScene();
 
     const scene = screen.getByTestId('focus-paper-scene');
     expect(scene).toHaveAttribute('data-surface', 'paper');
     expect(scene).toHaveAttribute('data-background-source', 'none');
-    expect(scene).not.toHaveAttribute('data-background-asset');
-    expect((scene as HTMLElement).style.backgroundImage).toBe('');
-    expect(scene.querySelectorAll('[data-figma-asset-name]')).toHaveLength(0);
-    expect(screen.getByTestId('focus-goal-card')).toBeInTheDocument();
-    expect(screen.getByTestId('focus-main-card')).toBeInTheDocument();
-    expect(screen.queryByText(/小贴士/)).not.toBeInTheDocument();
+    expect(scene).toHaveClass('focus-shell');
+    expect(screen.getByTestId('focus-left-rail')).toBeInTheDocument();
+    expect(screen.getByTestId('focus-canvas')).toBeInTheDocument();
+    expect(screen.queryByTestId('focus-goal-card')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('focus-main-card')).not.toBeInTheDocument();
+    scene.querySelectorAll('img').forEach((img) => {
+      expect(img.getAttribute('src') || '').not.toMatch(/greenhouse/i);
+    });
   });
 
-  it('keeps the paper workbench grid inside the 1180px visual QA viewport', async () => {
+  it('keeps the prototype paper css greenhouse-free with font inheritance rules', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
-    const focusPaperCss = readFileSync(
-      'src/pages/focus-timer/FocusTimerPaperScene.css',
-      'utf8',
-    );
-    const sceneBlock = focusPaperCss.match(/\.focus-paper-scene\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const sceneContentBlock = focusPaperCss.match(
-      /\.focus-paper-scene__content\s*\{[\s\S]*?\n\}/,
-    )?.[0] ?? '';
+    const css = readFileSync('src/pages/focus-timer/focus-prototype.css', 'utf8');
 
-    expect(sceneBlock).toContain('background: var(--lm-paper-bg, #FBF9F6)');
-    expect(sceneBlock).toContain('animation: focus-paper-enter');
-    expect(sceneBlock).not.toContain('backdrop-filter');
-    expect(sceneBlock).not.toContain('--greenhouse-');
-    expect(sceneBlock).toContain('--focus-paper-gutter: 16px');
-    expect(sceneBlock).toContain('--focus-paper-max-width: 1500px');
-    expect(sceneContentBlock).toContain('width: min(calc(100% - (var(--focus-paper-gutter) * 2)), var(--focus-paper-max-width))');
-    expect(sceneContentBlock).not.toContain('minmax(700px, 1fr)');
-    expect(focusPaperCss).toContain('grid-template-columns: minmax(0, 1fr) minmax(240px, 280px)');
+    expect(css).toContain('Extracted 1:1 from docs/design/2026-11-29-decarding-prototype.html');
+    expect(css).not.toContain('greenhouse');
+    expect(css).not.toContain('--greenhouse-');
+    expect(css).toContain('container: focus-stage / inline-size');
+    expect(css).toContain('font-family: var(--lm-paper-font)');
+    expect(css).toContain('.focus-shell button,');
+    expect(css).toContain('progress.focus-progress-ring');
+    expect(css).toContain('clamp(220px, 31cqw, 312px)');
+    expect(css).not.toContain('condensation');
   });
 
-  it('keeps every focus surface flat paper without glass, condensation, or greenhouse textures', async () => {
-    const fsSpecifier = 'node:fs';
-    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
-    const focusPaperCss = readFileSync(
-      'src/pages/focus-timer/FocusTimerPaperScene.css',
-      'utf8',
-    );
+  it('renders idle semantics per prototype: stopwatch 0 with rail line, pomodoro full accent ring (30386-30395)', () => {
+    const { rerender } = renderScene();
 
-    expect(focusPaperCss).not.toContain('backdrop-filter');
-    expect(focusPaperCss).not.toContain('condensation');
-    // 负向守卫：确认已删除的温室 CSS 变量不再出现。
-    expect(focusPaperCss).not.toContain('--greenhouse-');
-    expect(focusPaperCss).not.toContain('text-shadow');
-    expect(focusPaperCss).not.toContain('figma');
-    expect(focusPaperCss).toContain('background: var(--focus-paper-surface)');
+    expect(screen.getByTestId('focus-progress-ring')).toHaveAttribute('data-progress-value', '0');
+    expect(screen.getByTestId('focus-progress-ring').tagName.toLowerCase()).toBe('progress');
 
-    const mainCardBlock = focusPaperCss.match(/^\.focus-main-card \{[\s\S]*?\n\}/m)?.[0] ?? '';
-    const goalShellBlock = focusPaperCss.match(/^\.focus-goal-card__shell \{[\s\S]*?\n\}/m)?.[0] ?? '';
-    const sidePanelBlock = focusPaperCss.match(/^\.focus-main-card__side-panel \{[\s\S]*?\n\}/m)?.[0] ?? '';
-
-    expect(mainCardBlock).toContain('border-radius: var(--focus-paper-radius)');
-    expect(goalShellBlock).toContain('border-radius: var(--focus-paper-radius)');
-    expect(sidePanelBlock).toContain('border-radius: var(--focus-paper-radius)');
-    expect(sidePanelBlock).toContain('scrollbar-gutter: stable');
-  });
-
-  it('renders no greenhouse decor images inside the focus scene', () => {
-    render(
+    rerender(
       <FocusTimerPaperScene
-        controller={createController({ selection: { type: 'task', taskId: 'task-1', label: '写计划' }, canStart: true })}
+        controller={createController({ mode: 'pomodoro', initialTimeSeconds: 1500, timeSeconds: 1500 })}
         media={createMedia()}
-        timeDisplay={createTimeDisplay()}
+        timeDisplay={createTimeDisplay({ primaryText: '25:00', modeStatusText: '番茄钟 · 未开始' })}
         targets={createTargetsResult()}
         records={createRecordsResult()}
+        todayStats={createTodayStats()}
+        achievements={achievements}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
         allowManualEntry={false}
+        currentDate="2026-12-06"
         onManualEntry={vi.fn()}
         onOpenRecord={vi.fn()}
-        activeSettingsPanel={null}
+        onFullscreen={vi.fn()}
         onOpenAudioPanel={vi.fn()}
         onOpenBackgroundPanel={vi.fn()}
         onOpenDisplayPanel={vi.fn()}
-        onFullscreen={vi.fn()}
       />,
     );
 
-    const scene = screen.getByTestId('focus-paper-scene');
-    expect(scene.querySelector('.focus-paper-scene__decor')).toBeNull();
-    expect(scene.querySelector('.focus-goal-card__decor')).toBeNull();
-    expect(scene.querySelectorAll('img')).toHaveLength(0);
-  });
+    expect(screen.getByTestId('focus-progress-ring')).toHaveAttribute('data-progress-value', '1');
+    expect(screen.getByTestId('focus-clock-sub').textContent).toMatch(/^预计 \d{2}:\d{2} 完成本轮$/);
 
-  it('uses flat paper feedback for ordinary Focus controls', async () => {
-    const fsSpecifier = 'node:fs';
-    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
-    const focusPaperCss = readFileSync(
-      'src/pages/focus-timer/FocusTimerPaperScene.css',
-      'utf8',
-    );
-    const focusControlsCss = readFileSync(
-      'src/pages/focus-timer/FocusControlButtons.css',
-      'utf8',
-    );
-
-    expect(focusPaperCss).not.toContain('::after');
-    expect(focusPaperCss).toContain('.focus-main-card__tool-button[aria-pressed=\'true\']');
-    expect(focusPaperCss).toContain('.focus-mode-pill__option.is-active');
-    expect(focusControlsCss).toContain('.focus-control-buttons__button::after');
-    expect(focusControlsCss).toContain('.focus-control-buttons__button:not(:disabled):active::after');
-    expect(focusControlsCss).not.toContain('backdrop-filter');
-  });
-
-  it('keeps the default card paper and applies an actively selected background image', () => {
-    const { rerender } = renderRightCard();
-    const defaultCard = screen.getByTestId('focus-main-card');
-    expect(defaultCard.style.backgroundImage).toBe('');
-    expect(defaultCard).toHaveAttribute('data-focus-background-asset', 'none');
-    expect(screen.getByTestId('focus-timer-ring')).toHaveAttribute('data-surface', 'paper');
-    expect(screen.queryByTestId('focus-control-dock')).not.toBeInTheDocument();
-    expect(screen.queryByText(/Lv\.2|经验值|120\/200/)).not.toBeInTheDocument();
-
-    const media = createMedia({
-      selectedAtmosphereBackgroundUrl: '/media/my-focus.jpg',
-      currentBg: 'my-focus',
-    });
-    rerender(
-      <FocusMainCard
-        controller={createController({ selection: { type: 'task', taskId: 'task-1', label: '写计划' }, canStart: true })}
-        media={media}
-        timeDisplay={createTimeDisplay()}
-        activeSettingsPanel={null}
-        onOpenAudioPanel={vi.fn()}
-        onOpenBackgroundPanel={vi.fn()}
-        onOpenDisplayPanel={vi.fn()}
-        onFullscreen={vi.fn()}
-        contentPicker={null}
-        growthPanel={null}
-      />,
-    );
-    const overridden = screen.getByTestId('focus-main-card');
-    expect(overridden.style.backgroundImage).toContain('/media/my-focus.jpg');
-    expect(overridden).toHaveAttribute('data-focus-background-asset', 'custom');
-  });
-
-  it('collapses and restores the right sidebar without removing the timer stage', () => {
-    renderRightCard();
-
-    const mainCard = screen.getByTestId('focus-main-card');
-    const sidePanel = screen.getByTestId('focus-main-card-side-panel');
-    const toggle = screen.getByRole('button', { name: '隐藏右侧栏' });
-
-    expect(mainCard).toHaveAttribute('data-side-panel-state', 'expanded');
-    expect(sidePanel).toHaveAttribute('aria-hidden', 'false');
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-
-    fireEvent.click(toggle);
-
-    expect(mainCard).toHaveAttribute('data-side-panel-state', 'collapsed');
-    expect(mainCard).toHaveClass('is-side-panel-collapsed');
-    expect(sidePanel).toHaveAttribute('aria-hidden', 'true');
-    expect(screen.getByRole('button', { name: '展开右侧栏' })).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getByText('专注时刻')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '展开右侧栏' }));
-
-    expect(mainCard).toHaveAttribute('data-side-panel-state', 'expanded');
-    expect(sidePanel).toHaveAttribute('aria-hidden', 'false');
-  });
-
-  it('keeps the right side card on stable responsive layout and scroll boundaries', async () => {
-    const fsSpecifier = 'node:fs';
-    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
-    const focusPaperCss = readFileSync(
-      'src/pages/focus-timer/FocusTimerPaperScene.css',
-      'utf8',
-    );
-    const sidePanelBlock = focusPaperCss.match(/\.focus-main-card__side-panel\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const pickerBlock = focusPaperCss.match(/\.focus-content-picker\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const pickerListBlock = focusPaperCss.match(/\.focus-content-picker__list\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const growthPanelBlock = focusPaperCss.match(/\.focus-growth-panel\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const previewBlock = focusPaperCss.match(/\.focus-growth-panel__preview\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const previewCopyBlock = focusPaperCss.match(/\.focus-growth-panel__preview-copy\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const achievementsBlock = focusPaperCss.match(/\.focus-growth-panel__achievements\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const achievementListBlock = focusPaperCss.match(/\.focus-growth-panel__achievement-list\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const quoteBlock = focusPaperCss.match(/\.focus-growth-panel__quote\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-
-    expect(sidePanelBlock).toContain('min-height: 0');
-    expect(sidePanelBlock).toContain('height: calc(100% - 16px)');
-    expect(sidePanelBlock).toContain('scrollbar-gutter: stable');
-    expect(sidePanelBlock).not.toContain('max-height: calc(100% - 34px)');
-
-    expect(pickerBlock).toContain('flex: 0 0 auto');
-    expect(pickerBlock).toContain('min-height: clamp(136px, 20vh, 168px)');
-    expect(pickerListBlock).toContain('min-height: 0');
-    expect(pickerListBlock).toContain('max-height: clamp(72px, 13vh, 128px)');
-    expect(pickerListBlock).not.toContain('max-height: 104px');
-
-    expect(growthPanelBlock).toContain('overflow: visible');
-    expect(previewBlock).toContain('grid-template-columns: minmax(0, 1fr) auto');
-    expect(previewBlock).toContain('overflow: hidden');
-    expect(previewCopyBlock).toContain('min-width: 0');
-    expect(achievementsBlock).not.toContain('background-image');
-    expect(achievementListBlock).toContain('gap: clamp(5px, 0.8vh, 8px)');
-    expect(quoteBlock).not.toContain('margin: auto 0 0');
-    expect(quoteBlock).toContain('margin: 0');
-  });
-
-  it('keeps the right side card compact enough for low-height desktop windows', async () => {
-    const fsSpecifier = 'node:fs';
-    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
-    const focusPaperCss = readFileSync(
-      'src/pages/focus-timer/FocusTimerPaperScene.css',
-      'utf8',
-    );
-    const mediumCompactBlock = focusPaperCss.match(
-      /@media \(max-height: 940px\) \{[\s\S]*?\n\}/,
-    )?.[0] ?? '';
-    const compactBlock = focusPaperCss.match(
-      /@media \(max-height: 820px\) \{[\s\S]*?\n\}/,
-    )?.[0] ?? '';
-
-    expect(mediumCompactBlock).toContain('.focus-content-picker');
-    expect(mediumCompactBlock).toContain('min-height: 148px');
-    expect(mediumCompactBlock).toContain('.focus-growth-panel__preview');
-    expect(mediumCompactBlock).toContain('min-height: 88px');
-    expect(mediumCompactBlock).toContain('.focus-growth-panel__quote');
-    expect(mediumCompactBlock).toContain('white-space: nowrap');
-    expect(compactBlock).toContain('.focus-content-picker');
-    expect(compactBlock).toContain('min-height: 124px');
-    expect(compactBlock).toContain('.focus-growth-panel__preview');
-    expect(compactBlock).toContain('min-height: 76px');
-    expect(compactBlock).toContain('.focus-growth-panel__achievement svg');
-    expect(compactBlock).toContain('width: 24px');
-    expect(compactBlock).toContain('.focus-growth-panel__quote');
-    expect(compactBlock).toContain('white-space: nowrap');
-    expect(compactBlock).toContain('text-overflow: ellipsis');
-  });
-
-  it('exposes top tool buttons and uses shared visible control buttons with real actions', () => {
-    const { onOpenAudioPanel, onOpenBackgroundPanel, onOpenDisplayPanel, controller, media } = renderRightCard();
-
-    const topTools = screen.getByLabelText('专注设置');
-    const toolButtons = within(topTools).getAllByRole('button');
-
-    expect(toolButtons).toHaveLength(5);
-    toolButtons.forEach((button) => {
-      expect(button).toHaveClass('focus-main-card__tool-button');
-      expect(button).not.toHaveClass('focus-main-card__tool-button--figma-shell');
-    });
-
-    fireEvent.click(screen.getByTitle('背景音设置'));
-    fireEvent.click(screen.getByTitle('背景图设置'));
-    fireEvent.click(screen.getByTitle('显示设置'));
-    fireEvent.click(screen.getByTitle('打开悬浮窗'));
-    fireEvent.click(screen.getByTitle('切换下一首背景音'));
-    fireEvent.click(screen.getByTitle('开始专注'));
-    fireEvent.click(screen.getByTitle('结束专注'));
-
-    expect(onOpenAudioPanel).toHaveBeenCalled();
-    expect(onOpenBackgroundPanel).toHaveBeenCalled();
-    expect(onOpenDisplayPanel).toHaveBeenCalled();
-    expect(controller.toggleFloating).toHaveBeenCalled();
-    expect(media.nextTrack).toHaveBeenCalled();
-    expect(controller.start).toHaveBeenCalled();
-    expect(controller.requestStop).not.toHaveBeenCalled();
-    expect(screen.getByTitle('开始专注')).toHaveClass('focus-control-buttons__button');
-    expect(screen.getByTitle('开始专注')).not.toHaveClass('focus-main-card__control-hit-area');
-    expect(screen.queryByTestId('focus-control-dock')).not.toBeInTheDocument();
-  });
-
-  it('uses the same shared focus control button surface in fullscreen mode', () => {
     const controller = createController({
+      mode: 'custom',
       hasStarted: true,
       isActive: true,
+      initialTimeSeconds: 600,
+      timeSeconds: 300,
+      displayTime: '05:00',
       selection: { type: 'task', taskId: 'task-1', label: '写计划' },
       canStart: true,
     });
-    const media = createMedia();
-
-    render(
-      <FocusFullscreenScene
+    rerender(
+      <FocusTimerPaperScene
         controller={controller}
-        media={media}
-        timeDisplay={createTimeDisplay({
-          primaryText: '14:05',
-          secondaryText: '05:09',
-          statusText: '专注中',
-          modeStatusText: '时钟 · 专注中',
-          fontFamily: "'Georgia', 'Times New Roman', serif",
-          timeSize: 'large',
-        })}
-        activeSettingsPanel={null}
+        media={createMedia()}
+        timeDisplay={createTimeDisplay({ primaryText: '05:00', modeStatusText: '倒计时 · 专注中' })}
+        targets={createTargetsResult()}
+        records={createRecordsResult()}
+        todayStats={createTodayStats()}
+        achievements={achievements}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
+        allowManualEntry={false}
+        currentDate="2026-12-06"
+        onManualEntry={vi.fn()}
+        onOpenRecord={vi.fn()}
+        onFullscreen={vi.fn()}
         onOpenAudioPanel={vi.fn()}
         onOpenBackgroundPanel={vi.fn()}
         onOpenDisplayPanel={vi.fn()}
-        onExitFullscreen={vi.fn()}
       />,
-    );
-
-    expect(screen.queryByTitle('背景音设置')).not.toBeInTheDocument();
-    expect(screen.queryByTitle('背景图设置')).not.toBeInTheDocument();
-    expect(screen.queryByTitle('显示设置')).not.toBeInTheDocument();
-    expect(screen.getByTitle('退出全屏')).toBeInTheDocument();
-    const fullscreenTime = document.querySelector('.focus-fullscreen-scene__time') as HTMLElement;
-    expect(fullscreenTime).toHaveTextContent('14:05');
-    expect(fullscreenTime).not.toHaveTextContent('05:09');
-    expect(fullscreenTime).toHaveAttribute('data-time-size', 'large');
-    expect(fullscreenTime.style.fontFamily).toContain('Georgia');
-    expect(document.querySelector('.focus-fullscreen-scene__secondary-time')).toHaveTextContent('05:09');
-
-    fireEvent.click(screen.getByTitle('展开设置抽屉'));
-    const tools = screen.getByLabelText('专注设置');
-    expect(screen.getByTestId('focus-fullscreen-settings-drawer')).toHaveAttribute('data-placement', 'left');
-    expect(screen.getByTestId('focus-fullscreen-settings-drawer')).toHaveAttribute('data-orientation', 'horizontal');
-
-    fireEvent.click(within(tools).getByTitle('背景音设置'));
-    fireEvent.click(within(tools).getByTitle('背景图设置'));
-    fireEvent.click(within(tools).getByTitle('显示设置'));
-    expect(within(tools).queryByTitle('退出全屏')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTitle('退出全屏'));
-    fireEvent.click(screen.getByTitle('切换下一首背景音'));
-    fireEvent.click(screen.getByTitle('暂停计时'));
-    fireEvent.click(screen.getByTitle('结束专注'));
-
-    expect(media.nextTrack).toHaveBeenCalled();
-    expect(controller.pause).toHaveBeenCalled();
-    expect(controller.requestStop).toHaveBeenCalled();
-    expect(screen.getByTitle('收起设置抽屉')).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByTitle('暂停计时')).toHaveClass('focus-control-buttons__button');
-    expect(screen.getByLabelText('专注控制')).toHaveClass('focus-control-buttons');
-  });
-
-  it('opens the custom mode menu and changes timer modes through the paper pill', () => {
-    const { controller } = renderRightCard();
-
-    fireEvent.click(screen.getByRole('button', { name: /正计时/ }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '番茄钟' }));
-
-    expect(controller.setMode).toHaveBeenCalledWith('pomodoro');
-  });
-
-  it('renders only a rotating dropdown SVG arrow inside the timer mode pill', () => {
-    renderRightCard();
-
-    const modeButton = screen.getByRole('button', { name: /正计时/ });
-    const arrow = modeButton.querySelector('.focus-mode-pill__arrow');
-
-    expect(modeButton.querySelectorAll('img')).toHaveLength(0);
-    expect(arrow?.tagName.toLowerCase()).toBe('svg');
-    expect(arrow).toHaveAttribute('aria-hidden', 'true');
-
-    fireEvent.click(modeButton);
-
-    expect(modeButton).toHaveAttribute('aria-expanded', 'true');
-  });
-
-  it('renders the custom minute input as a paper pill instead of a default form box', async () => {
-    renderRightCard(
-      { type: 'task', taskId: 'task-1', label: '写计划' },
-      createController({
-        mode: 'custom',
-        customMinutes: 25,
-        selection: { type: 'task', taskId: 'task-1', label: '写计划' },
-        canStart: true,
-      }),
-    );
-
-    const durationControl = screen.getByTestId('focus-custom-duration-control');
-    const minuteInput = screen.getByRole('spinbutton', { name: '自定义倒计时分钟' });
-
-    expect(durationControl).toHaveAttribute('data-variant', 'paper-minute-pill');
-    expect(minuteInput).toHaveAttribute('inputMode', 'numeric');
-
-    const fsSpecifier = 'node:fs';
-    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
-    const focusPaperCss = readFileSync(
-      'src/pages/focus-timer/FocusTimerPaperScene.css',
-      'utf8',
-    );
-    const durationInputBlock = focusPaperCss.match(
-      /\.focus-main-card__duration-input\s*\{[^}]*\}/,
-    )?.[0] ?? '';
-
-    expect(durationInputBlock).toContain('appearance: textfield');
-    expect(durationInputBlock).toContain('border-radius: 999px');
-    expect(durationInputBlock).toContain('background: var(--focus-paper-fill)');
-    expect(durationInputBlock).toContain('font-variant-numeric: tabular-nums');
-    expect(durationInputBlock).not.toContain('rgba(232, 246, 208');
-  });
-
-  it('uses near-black paper headline and tabular clock text without shadows', async () => {
-    const fsSpecifier = 'node:fs';
-    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
-    const focusPaperCss = readFileSync(
-      'src/pages/focus-timer/FocusTimerPaperScene.css',
-      'utf8',
-    );
-    const focusMainCardSource = readFileSync(
-      'src/pages/focus-timer/FocusMainCard.tsx',
-      'utf8',
-    );
-    const titleBlock = focusPaperCss.match(/\.focus-main-card__timer-copy h2\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const subtitleBlock = focusPaperCss.match(/\.focus-main-card__timer-copy p\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    const timeBlock = focusPaperCss.match(/\.focus-main-card__time\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-
-    expect(titleBlock).toContain('color: var(--focus-paper-text)');
-    expect(subtitleBlock).toContain('color: var(--focus-paper-text-tertiary)');
-    expect(timeBlock).toContain('color: var(--focus-paper-text)');
-    expect(timeBlock).toContain('font-variant-numeric: tabular-nums');
-    expect(timeBlock).not.toContain('text-shadow');
-    expect(focusMainCardSource).not.toContain('figmaGreenhouseAssets');
-  });
-
-  it('keeps the mode menu mounted for its close animation', () => {
-    vi.useFakeTimers();
-    try {
-      renderRightCard();
-
-      fireEvent.click(screen.getByRole('button', { name: /正计时/ }));
-      expect(screen.getByRole('menu', { name: '选择计时模式' })).toHaveAttribute('data-state', 'open');
-
-      fireEvent.keyDown(document, { key: 'Escape' });
-      expect(screen.getByRole('menu', { name: '选择计时模式' })).toHaveAttribute('data-state', 'closing');
-
-      act(() => {
-        vi.advanceTimersByTime(180);
-      });
-      expect(screen.queryByRole('menu', { name: '选择计时模式' })).not.toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('renders dynamic progress as empty while an idle stopwatch has no target progress', () => {
-    renderRightCard();
-
-    expect(screen.getByTestId('focus-progress-ring')).toHaveAttribute('data-progress-value', '0');
-  });
-
-  it('renders countdown progress from elapsed time instead of a static painted asset', () => {
-    renderRightCard(
-      { type: 'task', taskId: 'task-1', label: '写计划' },
-      createController({
-        mode: 'custom',
-        hasStarted: true,
-        isActive: true,
-        initialTimeSeconds: 600,
-        timeSeconds: 300,
-        displayTime: '05:00',
-        selection: { type: 'task', taskId: 'task-1', label: '写计划' },
-        canStart: true,
-      }),
     );
 
     expect(screen.getByTestId('focus-progress-ring')).toHaveAttribute('data-progress-value', '0.5');
   });
 
-  it('keeps start reachable before selection and emits the no-content prompt instead of silently doing nothing', () => {
-    const onStartUnavailable = vi.fn();
-    const controller = createController({ selection: null, canStart: false });
-
-    renderRightCard(null, controller, { onStartUnavailable });
-
-    expect(screen.getByTitle('开始专注')).not.toBeDisabled();
-    expect(screen.getByTitle('开始专注')).not.toHaveAttribute('aria-disabled');
-    expect(screen.getByTitle('开始专注')).toHaveAttribute('data-unavailable', 'true');
-    fireEvent.click(screen.getByTitle('开始专注'));
-
-    expect(onStartUnavailable).toHaveBeenCalledTimes(1);
-    expect(controller.start).not.toHaveBeenCalled();
-    expect(screen.getByTitle('结束专注')).toBeDisabled();
-  });
-
-  it('keeps the floating window entry reachable but warns when no focus content is selected', () => {
-    const onStartUnavailable = vi.fn();
-    const controller = createController({ selection: null, canStart: false });
-
-    renderRightCard(null, controller, { onStartUnavailable });
-
-    fireEvent.click(screen.getByTitle('打开悬浮窗'));
-
-    expect(onStartUnavailable).toHaveBeenCalledTimes(1);
-    expect(controller.toggleFloating).not.toHaveBeenCalled();
-  });
-
-  it('renders content picker modes and emits task, habit, and custom selections', () => {
-    const { onSelectionChange } = renderRightCard(null, createController({ selection: null, canStart: false }));
-
-    fireEvent.click(screen.getByText('任务'));
-    fireEvent.click(screen.getByText('写计划'));
-    expect(onSelectionChange).toHaveBeenCalledWith({
-      type: 'task',
-      taskId: 'task-1',
-      label: '写计划',
+  it('shows the stopwatch running ring advancing by hour loop (原型 30390)', () => {
+    const controller = createController({
+      mode: 'stopwatch',
+      hasStarted: true,
+      isActive: true,
+      initialTimeSeconds: 0,
+      timeSeconds: 1800,
+      displayTime: '30:00',
+      selection: { type: 'custom', label: '自由书写' },
+      canStart: true,
     });
-
-    fireEvent.click(screen.getByText('习惯'));
-    fireEvent.click(screen.getByText('阅读'));
-    expect(onSelectionChange).toHaveBeenCalledWith({
-      type: 'habit',
-      habitId: 'habit-1',
-      label: '阅读',
-    });
-
-    fireEvent.click(screen.getByText('自定义'));
-    fireEvent.change(screen.getByPlaceholderText('输入你要专注的内容'), {
-      target: { value: '整理资料' },
-    });
-    expect(onSelectionChange).toHaveBeenCalledWith({
-      type: 'custom',
-      label: '整理资料',
-    });
-  });
-
-  it('renders growth preview and achievements from real focus log derivation copy', () => {
-    renderRightCard();
-
-    expect(screen.getByText('成长预览')).toBeInTheDocument();
-    expect(screen.getByText('专注成就')).toBeInTheDocument();
-    expect(screen.getByText('“专注是种子，时间是土壤，你的成长自有光芒”')).toBeInTheDocument();
-    expect(screen.getByText('累计完成 10 次专注')).toBeInTheDocument();
-    expect(screen.getByText('专注新芽')).toBeInTheDocument();
-    expect(screen.getByText('成长之叶')).toBeInTheDocument();
-    expect(screen.getByText('繁花似锦')).toBeInTheDocument();
-    expect(document.querySelector('.focus-growth-panel img')).toBeNull();
-  });
-});
-
-describe('FocusTimer paper scene left goal card', () => {
-  it('exposes animated tab state and remounts the tab panel when switching goals', () => {
-    const actions = createTargetActions();
-    const GoalCardHarness: React.FC = () => {
-      const [activeTab, setActiveTab] = React.useState<'tasks' | 'habits'>('tasks');
-      return (
-        <FocusGoalCard
-          tasks={[]}
-          habits={[]}
-          recentRecords={[]}
-          allowManualEntry={false}
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
-          onManualEntry={vi.fn()}
-          onOpenRecord={vi.fn()}
-          actions={actions}
-        />
-      );
-    };
-
-    render(<GoalCardHarness />);
-
-    const tabs = screen.getByRole('tablist', { name: '今日目标类型' });
-    expect(tabs).toHaveAttribute('data-active-tab', 'tasks');
-    expect(document.querySelector('.focus-goal-card__tab-panel')).toHaveAttribute('data-active-tab', 'tasks');
-
-    fireEvent.click(screen.getByText('习惯打卡'));
-
-    expect(tabs).toHaveAttribute('data-active-tab', 'habits');
-    expect(document.querySelector('.focus-goal-card__tab-panel')).toHaveAttribute('data-active-tab', 'habits');
-    expect(screen.getByText('今天暂无习惯')).toBeInTheDocument();
-  });
-
-  it('renders goal title, tabs, task action buttons, and hides manual entry when disabled', () => {
-    const actions = createTargetActions();
 
     render(
-      <FocusGoalCard
-        tasks={[createTaskView()]}
-        habits={[]}
-        recentRecords={[]}
+      <FocusTimerPaperScene
+        controller={controller}
+        media={createMedia()}
+        timeDisplay={createTimeDisplay({ primaryText: '30:00', modeStatusText: '正计时 · 专注中' })}
+        targets={createTargetsResult()}
+        records={createRecordsResult()}
+        todayStats={createTodayStats()}
+        achievements={achievements}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
         allowManualEntry={false}
-        activeTab="tasks"
-        onTabChange={actions.setActiveTab}
+        currentDate="2026-12-06"
         onManualEntry={vi.fn()}
         onOpenRecord={vi.fn()}
-        actions={actions}
+        onFullscreen={vi.fn()}
+        onOpenAudioPanel={vi.fn()}
+        onOpenBackgroundPanel={vi.fn()}
+        onOpenDisplayPanel={vi.fn()}
       />,
     );
 
-    expect(screen.getByText('今日目标')).toBeInTheDocument();
-    expect(screen.getByText('今日任务')).toBeInTheDocument();
-    expect(screen.getByText('习惯打卡')).toBeInTheDocument();
-    expect(screen.queryByText('补录今日专注记录')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByTitle('完成任务'));
-    fireEvent.click(screen.getByTitle('开始专注'));
-    fireEvent.click(screen.getByTitle('查看详情'));
-
-    expect(actions.completeTask).toHaveBeenCalledWith(expect.objectContaining({ id: 'task-1' }));
-    expect(actions.startTaskFocus).toHaveBeenCalledWith(expect.objectContaining({ id: 'task-1' }));
-    expect(actions.openTaskDetail).toHaveBeenCalledWith(expect.objectContaining({ id: 'task-1' }));
+    expect(screen.getByTestId('focus-progress-ring')).toHaveAttribute('data-progress-value', '0.5');
   });
 
-  it('renders the goal card with linear icons instead of greenhouse plant textures', () => {
-    render(
-      <FocusGoalCard
-        tasks={[createTaskView()]}
-        habits={[]}
-        recentRecords={[createRecentRecord(1)]}
-        allowManualEntry
-        activeTab="tasks"
-        onTabChange={vi.fn()}
+  it('exposes prototype topbar pieces: rail toggle, mode tabs, stat pill, immersive button', () => {
+    const onFullscreen = vi.fn();
+    const targets = createTargetsResult();
+    const { rerender } = renderScene({ targets });
+
+    fireEvent.click(screen.getByTitle('切换左侧目标与记录栏'));
+    expect(within(screen.getByTestId('focus-left-rail')).getByRole('button', { name: '今日任务' })).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: '番茄钟' }));
+    // 运行锁定保留：idle 时直接切换
+    expect(screen.getByRole('button', { name: '番茄钟' })).toBeInTheDocument();
+
+    expect(screen.getByTestId('focus-today-stat')).toHaveTextContent('今日 95 分钟 · 3 次完成');
+    expect(screen.getByTestId('focus-dock-timer')).toHaveTextContent('自由计时');
+
+    rerender(
+      <FocusTimerPaperScene
+        controller={createController()}
+        media={createMedia()}
+        timeDisplay={createTimeDisplay()}
+        targets={targets}
+        records={createRecordsResult()}
+        todayStats={createTodayStats()}
+        achievements={achievements}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
+        allowManualEntry={false}
+        currentDate="2026-12-06"
         onManualEntry={vi.fn()}
         onOpenRecord={vi.fn()}
-        actions={createTargetActions()}
+        onFullscreen={onFullscreen}
+        onOpenAudioPanel={vi.fn()}
+        onOpenBackgroundPanel={vi.fn()}
+        onOpenDisplayPanel={vi.fn()}
       />,
     );
 
-    const goalCard = screen.getByTestId('focus-goal-card');
-    expect(goalCard.querySelectorAll('img')).toHaveLength(0);
-    expect(goalCard.querySelector('.focus-goal-card__decor')).toBeNull();
-    expect(screen.getByText('今日目标')).toBeInTheDocument();
-    expect(screen.getByText('补录今日专注记录')).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle('进入全屏专注'));
+    expect(onFullscreen).toHaveBeenCalled();
   });
 
-  it('renders habit boolean, count, and time actions as independent row buttons', () => {
+  it('renders target rows with prototype flat grid and hover actions (决策 F-3)', () => {
     const actions = createTargetActions();
-    const booleanHabit = createHabitView({ id: 'habit-bool', title: '冥想', type: 'boolean' });
+    renderScene({ targets: createTargetsResult(actions) });
+
+    const row = screen.getByTestId('focus-target-task');
+    expect(row).toHaveClass('focus-target-flat-row');
+    expect(within(row).getByText('学习 · 预估 60 分钟')).toBeInTheDocument();
+
+    fireEvent.click(within(row).getByTitle('开始专注'));
+    expect(actions.startTaskFocus).toHaveBeenCalledWith(expect.objectContaining({ id: 'task-1' }));
+    fireEvent.click(within(row).getByTitle('查看详情'));
+    expect(actions.openTaskDetail).toHaveBeenCalledWith(expect.objectContaining({ id: 'task-1' }));
+    fireEvent.click(within(row).getByRole('checkbox', { name: '完成任务' }));
+    expect(actions.completeTask).toHaveBeenCalledWith(expect.objectContaining({ id: 'task-1' }));
+  });
+
+  it('renders habit rows: boolean check, count +1 and count reading', () => {
+    const actions = createTargetActions();
     const countHabit = createHabitView({
       id: 'habit-count',
       title: '喝水',
@@ -968,71 +503,444 @@ describe('FocusTimer paper scene left goal card', () => {
         unit: '杯',
       },
     });
-    const timeHabit = createHabitView({
-      id: 'habit-time',
-      title: '阅读',
-      type: 'time',
-      unit: '分钟',
-      goal: 30,
-      sourceHabit: {
-        ...createHabitView().sourceHabit,
-        id: 'habit-time',
-        title: '阅读',
-        type: 'time',
-        goal: 30,
-        unit: '分钟',
-      },
-    });
+    const targets = createTargetsResult(actions);
+    targets.state.habits = [createHabitView(), countHabit];
 
-    render(
-      <FocusGoalCard
-        tasks={[]}
-        habits={[booleanHabit, countHabit, timeHabit]}
-        recentRecords={[]}
-        allowManualEntry
-        activeTab="habits"
-        onTabChange={actions.setActiveTab}
-        onManualEntry={vi.fn()}
-        onOpenRecord={vi.fn()}
-        actions={actions}
-      />,
-    );
+    renderScene({ targets });
 
-    fireEvent.click(screen.getByTitle('完成习惯'));
-    fireEvent.click(screen.getByTitle('+1'));
-    fireEvent.click(screen.getByTitle('开始阅读专注'));
+    fireEvent.click(screen.getByRole('button', { name: '习惯打卡' }));
+    expect(actions.setActiveTab).toHaveBeenCalledWith('habits');
 
-    expect(actions.toggleBooleanHabit).toHaveBeenCalledWith(expect.objectContaining({ id: 'habit-bool' }));
-    expect(actions.incrementCountHabit).toHaveBeenCalledWith(expect.objectContaining({ id: 'habit-count' }));
-    expect(actions.startHabitFocus).toHaveBeenCalledWith(expect.objectContaining({ id: 'habit-time' }));
-    expect(screen.getByText('3/8 杯')).toBeInTheDocument();
+    // 直接以习惯 tab 渲染断言行内动作
+    const habitTargets = createTargetsResult(actions);
+    habitTargets.state.activeTab = 'habits';
+    renderScene({ targets: habitTargets });
+
+    fireEvent.click(within(screen.getByTestId('focus-target-habit')).getByTitle('开始专注'));
+    expect(actions.startHabitFocus).toHaveBeenCalledWith(expect.objectContaining({ id: 'habit-1' }));
   });
 
-  it('renders recent records at most five entries and opens the existing detail modal callback', () => {
+  it('collapses completed tasks into the done group and hides via the rail menu', async () => {
     const actions = createTargetActions();
+    const targets = createTargetsResult(actions);
+    targets.state.tasks = [
+      createTaskView(),
+      createTaskView({ id: 'task-done', title: '已完成任务', completed: true }),
+    ];
+
+    renderScene({ targets });
+
+    expect(screen.getByTestId('focus-done-group')).toHaveTextContent('已完成 (1)');
+    const doneGroup = screen.getByTestId('focus-done-group');
+    expect(within(doneGroup).getByText('已完成任务')).toBeInTheDocument();
+    expect(within(screen.getByTestId('focus-target-list')).getByText('写计划')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('focus-rail-more'));
+    fireEvent.click(screen.getByText('隐藏已完成任务'));
+    expect(screen.queryByTestId('focus-done-group')).not.toBeInTheDocument();
+  });
+
+  it('keeps recent records on the prototype row shape and opens the detail modal (决策 F-1)', () => {
     const onOpenRecord = vi.fn();
-    const records = Array.from({ length: 6 }, (_, index) => createRecentRecord(index + 1));
+    const records = createRecordsResult();
+    records.recentRecords = Array.from({ length: 6 }, (_, index) => createRecentRecord(index + 1));
 
     render(
-      <FocusGoalCard
-        tasks={[]}
-        habits={[]}
-        recentRecords={records}
+      <FocusTimerPaperScene
+        controller={createController()}
+        media={createMedia()}
+        timeDisplay={createTimeDisplay()}
+        targets={createTargetsResult()}
+        records={records}
+        todayStats={createTodayStats()}
+        achievements={achievements}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
         allowManualEntry
-        activeTab="tasks"
-        onTabChange={actions.setActiveTab}
+        currentDate="2026-12-06"
         onManualEntry={vi.fn()}
         onOpenRecord={onOpenRecord}
-        actions={actions}
+        onFullscreen={vi.fn()}
+        onOpenAudioPanel={vi.fn()}
+        onOpenBackgroundPanel={vi.fn()}
+        onOpenDisplayPanel={vi.fn()}
       />,
     );
 
-    expect(screen.getByText('最近专注')).toBeInTheDocument();
-    expect(screen.getAllByTestId('focus-recent-record')).toHaveLength(5);
+    const rows = screen.getAllByTestId('focus-recent-record');
+    expect(rows).toHaveLength(5);
+    expect(rows[0]).toHaveAttribute('title', '专注记录 1 · 25 分钟');
+    expect(within(rows[0]).getByText('25 分')).toBeInTheDocument();
 
-    fireEvent.click(screen.getAllByTestId('focus-recent-record')[0]);
+    fireEvent.click(rows[0]);
+    expect(onOpenRecord).toHaveBeenCalledWith(records.recentRecords[0].log);
+  });
 
-    expect(onOpenRecord).toHaveBeenCalledWith(records[0].log);
-    expect(screen.getAllByTestId('focus-recent-record')[0]).toHaveAttribute('title', '专注记录 1 · 25 分钟');
+  it('opens the growth popover with today stats and the three achievements (决策 F-12)', () => {
+    renderScene();
+
+    fireEvent.click(screen.getByTestId('focus-stat-pill'));
+
+    expect(screen.getByTestId('focus-total-count')).toHaveTextContent('12');
+    expect(screen.getByTestId('focus-today-count')).toHaveTextContent('3');
+    expect(screen.getByTestId('focus-today-minutes')).toHaveTextContent('95');
+    expect(screen.getByTestId('focus-growth-achievements')).toHaveTextContent('专注新芽');
+    expect(screen.getByTestId('focus-growth-achievements')).toHaveTextContent('10/50');
+    expect(screen.getByTestId('focus-growth-achievements')).toHaveTextContent('10/100');
+  });
+
+  it('closes a popover when its trigger button is clicked a second time（原型 toggle-popover）', () => {
+    renderScene();
+
+    fireEvent.click(screen.getByTestId('focus-stat-pill'));
+    expect(screen.getByTestId('focus-total-count')).toBeInTheDocument();
+
+    // 再点一次触发钮：触发钮 onClick 先 toggle 关闭，document 冒泡监听随后关一次为无操作
+    fireEvent.click(screen.getByTestId('focus-stat-pill'));
+    expect(screen.queryByTestId('focus-total-count')).not.toBeInTheDocument();
+
+    // 再点一次重新打开
+    fireEvent.click(screen.getByTestId('focus-stat-pill'));
+    expect(screen.getByTestId('focus-total-count')).toBeInTheDocument();
+  });
+
+  it('opens the task pill popover and emits task, habit and custom selections', () => {
+    const controller = createController();
+    renderScene({ controller });
+
+    fireEvent.click(screen.getByTestId('focus-task-pill'));
+
+    const picker = screen.getByTestId('focus-task-pop');
+    fireEvent.click(within(picker).getByText('写计划'));
+    expect(controller.setSelection).toHaveBeenCalledWith({ type: 'task', taskId: 'task-1', label: '写计划' });
+
+    fireEvent.click(screen.getByTestId('focus-task-pill'));
+    const reopened = screen.getByTestId('focus-task-pop');
+    fireEvent.change(within(reopened).getByPlaceholderText('搜索今日任务，或输入自由专注主题'), {
+      target: { value: '整理资料' },
+    });
+    fireEvent.keyDown(within(reopened).getByPlaceholderText('搜索今日任务，或输入自由专注主题'), { key: 'Enter' });
+    expect(controller.setSelection).toHaveBeenCalledWith({ type: 'custom', label: '整理资料' });
+  });
+
+  it('blocks target and mode switching while a session is running and toasts', () => {
+    const controller = createController({
+      hasStarted: true,
+      isActive: true,
+      selection: { type: 'task', taskId: 'task-1', label: '写计划' },
+      canStart: true,
+    });
+    renderScene({ controller });
+
+    fireEvent.click(screen.getByTestId('focus-task-pill'));
+    expect(within(screen.getByTestId('focus-task-pop')).queryByText('写计划')).not.toBeInTheDocument();
+    expect(screen.getByTestId('focus-toast')).toHaveTextContent('计时进行中，请先结束当前专注再切换目标');
+
+    fireEvent.click(screen.getByRole('button', { name: '倒计时' }));
+    expect(controller.setMode).not.toHaveBeenCalled();
+    expect(screen.getByTestId('focus-toast')).toHaveTextContent('计时进行中，请先结束当前专注再切换模式');
+  });
+
+  it('renders dock entries wired to the settings panels and the floating window (原型 24172-24192)', () => {
+    const onOpenAudioPanel = vi.fn();
+    const onOpenBackgroundPanel = vi.fn();
+    const onOpenDisplayPanel = vi.fn();
+    const onStartUnavailable = vi.fn();
+    const controller = createController();
+    const { rerender } = render(
+      <FocusTimerPaperScene
+        controller={controller}
+        media={createMedia()}
+        timeDisplay={createTimeDisplay()}
+        targets={createTargetsResult()}
+        records={createRecordsResult()}
+        todayStats={createTodayStats()}
+        achievements={achievements}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
+        allowManualEntry={false}
+        currentDate="2026-12-06"
+        onManualEntry={vi.fn()}
+        onOpenRecord={vi.fn()}
+        onFullscreen={vi.fn()}
+        onStartUnavailable={onStartUnavailable}
+        onOpenAudioPanel={onOpenAudioPanel}
+        onOpenBackgroundPanel={onOpenBackgroundPanel}
+        onOpenDisplayPanel={onOpenDisplayPanel}
+      />,
+    );
+
+    fireEvent.click(screen.getByTitle('背景音设置'));
+    fireEvent.click(screen.getByTitle('背景图设置'));
+    fireEvent.click(screen.getByTitle('显示设置'));
+    expect(onOpenAudioPanel).toHaveBeenCalledTimes(1);
+    expect(onOpenBackgroundPanel).toHaveBeenCalledTimes(1);
+    expect(onOpenDisplayPanel).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTitle('打开悬浮窗'));
+    expect(onStartUnavailable).toHaveBeenCalledTimes(1);
+    expect(controller.toggleFloating).not.toHaveBeenCalled();
+
+    const runningController = createController({
+      selection: { type: 'task', taskId: 'task-1', label: '写计划' },
+      canStart: true,
+    });
+    rerender(
+      <FocusTimerPaperScene
+        controller={runningController}
+        media={createMedia()}
+        timeDisplay={createTimeDisplay()}
+        targets={createTargetsResult()}
+        records={createRecordsResult()}
+        todayStats={createTodayStats()}
+        achievements={achievements}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
+        allowManualEntry={false}
+        currentDate="2026-12-06"
+        onManualEntry={vi.fn()}
+        onOpenRecord={vi.fn()}
+        onFullscreen={vi.fn()}
+        onOpenAudioPanel={vi.fn()}
+        onOpenBackgroundPanel={vi.fn()}
+        onOpenDisplayPanel={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTitle('打开悬浮窗'));
+    expect(runningController.toggleFloating).toHaveBeenCalled();
+  });
+
+  it('opens the timer param popover with lock note while running (决策 F-9)', () => {
+    const controller = createController({ mode: 'custom', customMinutes: 45, selection: { type: 'task', taskId: 'task-1', label: '写计划' }, canStart: true });
+    renderScene({ controller });
+
+    fireEvent.click(screen.getByTestId('focus-dock-timer'));
+    const dialog = screen.getByTestId('focus-timer-pop');
+    expect(dialog).toHaveTextContent('倒计时');
+    const customSection = within(dialog).getByTestId('focus-custom-duration');
+    expect(within(customSection).getByLabelText('减少五分钟')).not.toBeDisabled();
+
+    fireEvent.click(within(customSection).getByLabelText('增加五分钟'));
+    expect(controller.setCustomMinutes).toHaveBeenCalledWith(50);
+  });
+
+  it('keeps start reachable before selection and prompts instead of silently failing', () => {
+    const onStartUnavailable = vi.fn();
+    const controller = createController({ selection: null, canStart: false });
+    renderScene({ controller, onStartUnavailable });
+
+    const primary = screen.getByTestId('focus-primary-btn');
+    expect(primary).toHaveTextContent('开始专注');
+    expect(primary).toHaveAttribute('data-unavailable', 'true');
+    fireEvent.click(primary);
+    expect(onStartUnavailable).toHaveBeenCalledTimes(1);
+    expect(controller.start).not.toHaveBeenCalled();
+  });
+});
+
+describe('FocusTimer fullscreen immersive scene（决策 F-5：dock + hint 承接全部入口）', () => {
+  const renderFullscreen = (
+    controller = createController({
+      hasStarted: true,
+      isActive: true,
+      selection: { type: 'task', taskId: 'task-1', label: '写计划' },
+      canStart: true,
+    }),
+  ) => {
+    const onOpenAudioPanel = vi.fn();
+    const onOpenBackgroundPanel = vi.fn();
+    const onOpenDisplayPanel = vi.fn();
+    const onExitFullscreen = vi.fn();
+    render(
+      <FocusFullscreenScene
+        controller={controller}
+        media={createMedia()}
+        timeDisplay={createTimeDisplay({
+          primaryText: '14:05',
+          modeStatusText: '时钟 · 专注中',
+          fontFamily: "'Georgia', 'Times New Roman', serif",
+          timeSize: 'large',
+        })}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
+        activeSettingsPanel={null}
+        onOpenAudioPanel={onOpenAudioPanel}
+        onOpenBackgroundPanel={onOpenBackgroundPanel}
+        onOpenDisplayPanel={onOpenDisplayPanel}
+        onExitFullscreen={onExitFullscreen}
+      />,
+    );
+    return { controller, onOpenAudioPanel, onOpenBackgroundPanel, onOpenDisplayPanel, onExitFullscreen };
+  };
+
+  it('renders the dock entries and exit hint without the retired left drawer', () => {
+    const harness = renderFullscreen();
+
+    expect(screen.queryByTestId('focus-fullscreen-settings-drawer')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('展开设置抽屉')).not.toBeInTheDocument();
+    expect(screen.getByTestId('focus-dock-bar')).toBeInTheDocument();
+    expect(screen.getByTestId('focus-immersive-hint')).toHaveTextContent('退出全屏 · Esc');
+
+    fireEvent.click(screen.getByTestId('focus-immersive-hint'));
+    expect(harness.onExitFullscreen).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTitle('背景音设置'));
+    fireEvent.click(screen.getByTitle('背景图设置'));
+    fireEvent.click(screen.getByTitle('显示设置'));
+    expect(harness.onOpenAudioPanel).toHaveBeenCalledTimes(1);
+    expect(harness.onOpenBackgroundPanel).toHaveBeenCalledTimes(1);
+    expect(harness.onOpenDisplayPanel).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the reset ghost while a session is running and keeps phase attributes', () => {
+    const controller = createController({
+      hasStarted: true,
+      isActive: true,
+      cycle: {
+        phase: 'shortBreak',
+        roundInSet: 2,
+        setIndex: 1,
+        roundsPerSet: 4,
+        totalSets: 2,
+        completedFocusRounds: 1,
+        plannedFocusRounds: 8,
+      },
+      selection: { type: 'task', taskId: 'task-1', label: '写计划' },
+      canStart: true,
+    });
+
+    renderFullscreen(controller);
+
+    expect(screen.getByTestId('focus-fullscreen-scene')).toHaveAttribute('data-focus-phase', 'shortBreak');
+    fireEvent.click(screen.getByTitle('重置计时'));
+    expect(controller.reset).toHaveBeenCalled();
+
+    const stopButton = screen.getByTitle('结束并记录');
+    expect(stopButton).toBeInTheDocument();
+    fireEvent.click(stopButton);
+    expect(controller.requestStop).toHaveBeenCalled();
+  });
+
+  it('applies photo background反转 attributes on the immersive scene', () => {
+    const media = createMedia({ selectedAtmosphereBackgroundUrl: '/media/my-focus.jpg' });
+    render(
+      <FocusFullscreenScene
+        controller={createController()}
+        media={media}
+        timeDisplay={createTimeDisplay()}
+        pomodoroMinutes={25}
+        pomodoroRounds={4}
+        pomodoroBreakMinutes={5}
+        activeSettingsPanel={null}
+        onOpenAudioPanel={vi.fn()}
+        onOpenBackgroundPanel={vi.fn()}
+        onOpenDisplayPanel={vi.fn()}
+        onExitFullscreen={vi.fn()}
+      />,
+    );
+
+    const scene = screen.getByTestId('focus-fullscreen-scene');
+    expect(scene.style.backgroundImage).toContain('/media/my-focus.jpg');
+    expect(scene).toHaveAttribute('data-focus-background-asset', 'custom');
+    expect(scene).toHaveClass('is-dark-surface');
+    expect(scene).toHaveClass('has-photo-bg');
+  });
+});
+
+describe('FocusTimerParamFields 计时参数（原型 24209-24270）', () => {
+  it('番茄钟参数未开始可交互：chips 与 stepper 触发真实写入回调（原型 24226-24250）', () => {
+    const onPomodoroMinutesChange = vi.fn();
+    const onPomodoroRoundsChange = vi.fn();
+    const onPomodoroBreakChange = vi.fn();
+
+    render(
+      <div data-testid="focus-timer-pop">
+        <FocusTimerParamFields
+          state={createController({ mode: 'pomodoro' }).state}
+          pomodoroMinutes={25}
+          pomodoroRounds={4}
+          pomodoroBreakMinutes={5}
+          setCustomMinutes={vi.fn()}
+          onPomodoroMinutesChange={onPomodoroMinutesChange}
+          onPomodoroRoundsChange={onPomodoroRoundsChange}
+          onPomodoroBreakChange={onPomodoroBreakChange}
+        />
+      </div>,
+    );
+
+    const dialog = screen.getByTestId('focus-timer-pop');
+    expect(within(dialog).getByTestId('focus-param-pomodoro')).toBeInTheDocument();
+    expect(within(dialog).queryByText('进行中不可修改')).not.toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '50m' }));
+    expect(onPomodoroMinutesChange).toHaveBeenCalledWith(50);
+
+    fireEvent.click(within(dialog).getByLabelText('增加一轮'));
+    expect(onPomodoroRoundsChange).toHaveBeenCalledWith(5);
+    fireEvent.click(within(dialog).getByLabelText('减少一轮'));
+    expect(onPomodoroRoundsChange).toHaveBeenCalledWith(3);
+
+    fireEvent.click(within(dialog).getByLabelText('增加一分钟休息'));
+    expect(onPomodoroBreakChange).toHaveBeenCalledWith(6);
+  });
+
+  it('自定义 chip 展开单轮时长步进器并按 ±5 步进（原型 31258-31273）', () => {
+    const onPomodoroMinutesChange = vi.fn();
+
+    render(
+      <div data-testid="focus-timer-pop">
+        <FocusTimerParamFields
+          state={createController({ mode: 'pomodoro' }).state}
+          pomodoroMinutes={25}
+          pomodoroRounds={4}
+          pomodoroBreakMinutes={5}
+          setCustomMinutes={vi.fn()}
+          onPomodoroMinutesChange={onPomodoroMinutesChange}
+        />
+      </div>,
+    );
+
+    const dialog = screen.getByTestId('focus-timer-pop');
+    const pomoSection = within(dialog).getByTestId('focus-param-pomodoro');
+    const pomoStepper = within(pomoSection).getByLabelText('增加五分钟').closest('.focus-stepper') as HTMLElement;
+    expect(pomoStepper).toHaveAttribute('id', 'focus-pomo-stepper');
+    expect(pomoStepper).toHaveAttribute('hidden');
+
+    fireEvent.click(within(pomoSection).getByRole('button', { name: '自定义' }));
+    expect(pomoStepper).not.toHaveAttribute('hidden');
+
+    fireEvent.click(within(pomoStepper).getByLabelText('增加五分钟'));
+    expect(onPomodoroMinutesChange).toHaveBeenCalledWith(30);
+    fireEvent.click(within(pomoStepper).getByLabelText('减少五分钟'));
+    expect(onPomodoroMinutesChange).toHaveBeenCalledWith(20);
+  });
+
+  it('计时进行后整节禁用并显示「进行中不可修改」（原型 30527-30535）', () => {
+    render(
+      <div data-testid="focus-timer-pop">
+        <FocusTimerParamFields
+          state={createController({ mode: 'pomodoro', hasStarted: true, isActive: true }).state}
+          pomodoroMinutes={25}
+          pomodoroRounds={4}
+          pomodoroBreakMinutes={5}
+          setCustomMinutes={vi.fn()}
+          onPomodoroMinutesChange={vi.fn()}
+          onPomodoroRoundsChange={vi.fn()}
+          onPomodoroBreakChange={vi.fn()}
+        />
+      </div>,
+    );
+
+    const dialog = screen.getByTestId('focus-timer-pop');
+    expect(within(dialog).getByText('进行中不可修改')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('增加一轮')).toBeDisabled();
+    expect(within(dialog).getByLabelText('减少一轮')).toBeDisabled();
+    expect(within(dialog).getByLabelText('增加一分钟休息')).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: '25m' })).toBeDisabled();
   });
 });

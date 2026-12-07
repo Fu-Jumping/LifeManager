@@ -17,6 +17,8 @@ import { useFocusRecords } from './focus-timer/useFocusRecords';
 import { useFocusTargets } from './focus-timer/useFocusTargets';
 import { useFocusTimerController } from './focus-timer/useFocusTimerController';
 import { useFocusTimerMedia } from './focus-timer/useFocusTimerMedia';
+import { useFocusTodayStats } from './focus-timer/useFocusTodayStats';
+import { saveSettings } from '../commands/settings';
 
 const { Suspense, lazy } = React;
 
@@ -202,6 +204,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     removeBackground,
     removeNoise,
     makeThumbUrl,
+    nextTrack,
+    randomBackground,
   } = media;
 
   React.useEffect(() => {
@@ -436,6 +440,67 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   }, [activeSettingsPanel, closeSettingsPanel]);
 
   const allowManualEntry = appSettings?.focus?.allowManualEntry !== false;
+  const todayStats = useFocusTodayStats(records.focusLogs, currentDate);
+
+  /* 番茄钟参数浮层（未开始可调，原型 24226-24250）：写入与设置页相同的真源
+     settings.focus（同走 saveSettings 命令；updateUserSettings 的 patch 白名单不含
+     focus.pomodoro，故此处与设置页一致直接落全量 settings）。 */
+  const changePomodoroMinutes = React.useCallback(async (minutes: number) => {
+    const dbData = await getDB();
+    const nextSettings = dbData.settings ?? ({} as AppSettings);
+    await saveSettings({
+      ...nextSettings,
+      focus: {
+        ...nextSettings.focus,
+        defaultDuration: minutes,
+      },
+    }).catch(() => undefined);
+  }, []);
+  const changePomodoroRounds = React.useCallback(async (rounds: number) => {
+    const dbData = await getDB();
+    const nextSettings = dbData.settings ?? ({} as AppSettings);
+    await saveSettings({
+      ...nextSettings,
+      focus: {
+        ...nextSettings.focus,
+        pomodoro: normalizePomodoroSettings({
+          ...nextSettings.focus?.pomodoro,
+          rounds,
+        }),
+      },
+    }).catch(() => undefined);
+  }, []);
+  const changePomodoroBreak = React.useCallback(async (minutes: number) => {
+    const dbData = await getDB();
+    const nextSettings = dbData.settings ?? ({} as AppSettings);
+    await saveSettings({
+      ...nextSettings,
+      focus: {
+        ...nextSettings.focus,
+        pomodoro: normalizePomodoroSettings({
+          ...nextSettings.focus?.pomodoro,
+          shortBreakMinutes: minutes,
+        }),
+      },
+    }).catch(() => undefined);
+  }, []);
+
+  /* 沉浸态 Esc 退出（zen/shortcuts 挂在普通场景，全屏期间由页面层接管 Esc 层级） */
+  React.useEffect(() => {
+    if (!isFullScreen) return undefined;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      const target = event.target;
+      if (target instanceof HTMLElement
+        && (target.closest('input, textarea, select, [contenteditable="true"]') || target.isContentEditable)) return;
+      if (activeSettingsPanel) return;
+      handleExitFullscreen();
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [activeSettingsPanel, handleExitFullscreen, isFullScreen]);
 
   return (
     <div
@@ -450,6 +515,12 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           controller={controller}
           media={media}
           timeDisplay={timeDisplay}
+          pomodoroMinutes={appSettings?.focus?.defaultDuration ?? 25}
+          pomodoroRounds={pomodoroSettings.rounds}
+          pomodoroBreakMinutes={pomodoroSettings.shortBreakMinutes}
+          onPomodoroMinutesChange={changePomodoroMinutes}
+          onPomodoroRoundsChange={changePomodoroRounds}
+          onPomodoroBreakChange={changePomodoroBreak}
           activeSettingsPanel={activeSettingsPanel}
           onOpenAudioPanel={(anchor) => toggleSettingsPanel('audio', anchor)}
           onOpenBackgroundPanel={(anchor) => toggleSettingsPanel('background', anchor)}
@@ -464,15 +535,23 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           timeDisplay={timeDisplay}
           targets={targets}
           records={records}
+          todayStats={todayStats}
+          achievements={records.achievements}
+          pomodoroMinutes={appSettings?.focus?.defaultDuration ?? 25}
+          pomodoroRounds={pomodoroSettings.rounds}
+          pomodoroBreakMinutes={pomodoroSettings.shortBreakMinutes}
+          onPomodoroMinutesChange={changePomodoroMinutes}
+          onPomodoroRoundsChange={changePomodoroRounds}
+          onPomodoroBreakChange={changePomodoroBreak}
           allowManualEntry={allowManualEntry}
+          currentDate={currentDate}
           onManualEntry={() => setIsManualModalVisible(true)}
           onOpenRecord={setSelectedFocusLog}
-          activeSettingsPanel={activeSettingsPanel}
+          onFullscreen={handleEnterFullscreen}
+          onStartUnavailable={showMissingSelectionWarning}
           onOpenAudioPanel={(anchor) => toggleSettingsPanel('audio', anchor)}
           onOpenBackgroundPanel={(anchor) => toggleSettingsPanel('background', anchor)}
           onOpenDisplayPanel={(anchor) => toggleSettingsPanel('display', anchor)}
-          onFullscreen={handleEnterFullscreen}
-          onStartUnavailable={showMissingSelectionWarning}
         />
       )}
 
@@ -528,6 +607,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                 }}
                 onImportFiles={() => void importMedia('audio', 'files')}
                 onImportFolder={() => void importMedia('audio', 'folder')}
+                onNextTrack={nextTrack}
                 onAudioModeChange={setAudioMode}
                 onVolumeChange={setVolume}
                 onVolumeCommit={setVolume}
@@ -548,6 +628,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
                 onBgTimerIntervalChange={setBgTimerInterval}
                 onImportFiles={() => void importMedia('background', 'files')}
                 onImportFolder={() => void importMedia('background', 'folder')}
+                onNextBackground={randomBackground}
                 onClearBackground={() => setCurrentBg(getDefaultFocusBackgroundId())}
                 onSelectBackground={setCurrentBg}
                 onRemoveBackground={removeBackground}

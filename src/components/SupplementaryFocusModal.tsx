@@ -144,22 +144,21 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
     <>
       <Form form={manualForm} component={false} />
       <PaperModal
-        title="手动添加记录"
+        className="focus-log-paper-modal"
+        title="补录今日专注记录"
         open={visible}
-        subtitle="补录专注时段、关联任务或习惯"
         onClose={onCancel}
         kind="form"
-        size="wide"
-        width={800}
+        width={560}
         fixedFooter
         closeLabel="关闭手动补录"
         dataTestId="supplementary-focus-paper-modal"
         footer={[
-          <Button key="cancel" onClick={onCancel} disabled={confirmLoading}>
+          <Button key="cancel" onClick={onCancel} disabled={confirmLoading} autoInsertSpace={false}>
             取消
           </Button>,
           <Button key="submit" type="primary" loading={confirmLoading} onClick={handleManualAdd}>
-            保存
+            保存记录
           </Button>,
         ]}
       >
@@ -171,9 +170,16 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
           onValuesChange={onValuesChange}
         >
           <section className="paper-section-card">
+            <Form.Item name="tag" label="专注内容" rules={[{ required: true }]}>
+              <Input placeholder="例如：高数第四章刷题" />
+            </Form.Item>
+          </section>
+
+          <section className="paper-section-card">
           <div className="paper-form-row">
             <Form.Item name="date" label="日期" rules={[{ required: true }]}>
               <DatePicker
+                style={{ width: '100%' }}
                 disabledDate={(current) => current && current > dayjs().endOf('day')}
                 classNames={datePickerClassNames}
               />
@@ -193,7 +199,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
                 },
               ]}
             >
-              <TimePicker format="HH:mm" allowClear classNames={datePickerClassNames} />
+              <TimePicker format="HH:mm" allowClear placeholder="选择时间" style={{ width: '100%' }} classNames={datePickerClassNames} />
             </Form.Item>
             <Form.Item
               name="endTime"
@@ -210,26 +216,46 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
                 },
               ]}
             >
-              <TimePicker format="HH:mm" allowClear classNames={datePickerClassNames} />
+              <TimePicker format="HH:mm" allowClear placeholder="选择时间" style={{ width: '100%' }} classNames={datePickerClassNames} />
             </Form.Item>
           </div>
           </section>
 
+          {/* 时长与快捷时长占整行（原型行 24702-24712：耗时输入框在上、四个快捷值在下），
+              关联任务 / 关联习惯两个真实字段并排在下一行。 */}
           <section className="paper-section-card">
-          <div className="paper-form-grid">
             <Form.Item
               name="duration"
               label="时长(分钟)"
               rules={[{ required: true }]}
-              help={lastDurationType === 'auto' ? '根据时间自动计算' : '用户手动修改'}
-              style={{ width: 140 }}
             >
-              <InputNumber min={1} style={{ width: '100%' }} />
+              <InputNumber min={1} max={300} style={{ width: '100%' }} />
             </Form.Item>
 
-            <div data-testid="supplementary-task-select" style={{ width: 220 }}>
+            <div className="focus-manual-presets" role="group" aria-label="快捷时长">
+              {[15, 25, 45, 60].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  className="focus-chip"
+                  data-manual-preset={preset}
+                  onClick={() => {
+                    manualForm.setFieldsValue({ duration: preset });
+                    setLastDurationType('manual');
+                  }}
+                >
+                  {preset} 分钟
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="paper-section-card">
+          <div className="paper-form-grid">
+            <div data-testid="supplementary-task-select" style={{ width: '100%' }}>
               <Form.Item name="taskId" label="关联任务">
                 <Select
+                  style={{ width: '100%' }}
                   allowClear
                   showSearch
                   placeholder="不关联"
@@ -240,9 +266,10 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
               </Form.Item>
             </div>
 
-            <div data-testid="supplementary-habit-select" style={{ width: 220 }}>
+            <div data-testid="supplementary-habit-select" style={{ width: '100%' }}>
               <Form.Item name="habitId" label="关联习惯">
                 <Select
+                  style={{ width: '100%' }}
                   allowClear
                   showSearch
                   placeholder="不关联"
@@ -253,9 +280,6 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
               </Form.Item>
             </div>
 
-            <Form.Item name="tag" label="标签" rules={[{ required: true }]} style={{ flex: 1, minWidth: 180 }}>
-              <Input />
-            </Form.Item>
           </div>
           </section>
 
@@ -267,7 +291,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
 
           <section className="paper-section-card">
             <Form.Item label="记录内容/笔记 (Markdown)" style={{ marginBottom: 0 }}>
-              <MarkdownEditor value={manualContent} onChange={(val) => setManualContent(val || '')} height={300} />
+              <MarkdownEditor value={manualContent} onChange={(val) => setManualContent(val || '')} height={160} />
             </Form.Item>
           </section>
         </Form>

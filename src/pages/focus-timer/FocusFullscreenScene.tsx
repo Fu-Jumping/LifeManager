@@ -1,16 +1,31 @@
 import React from 'react';
-import { FigmaIcon } from '../../components/design-system';
-import { getFocusBackgroundAssetName } from './focusBackgroundAssets';
-import type { FocusSettingsPanelKey, UseFocusTimerControllerResult, UseFocusTimerMediaResult } from './types';
+import { useFocusPopover } from './focusPopover';
 import { FocusControlButtons } from './FocusControlButtons';
+import { FocusDock } from './FocusDock';
+import { FocusTimerParamFields } from './FocusTimerParamFields';
+import { FocusTimerProgressRing } from './FocusTimerProgressRing';
+import { getFocusBackgroundAssetName } from './focusBackgroundAssets';
+import { useFocusToast } from './useFocusToast';
+import { buildFocusIdleClockSub } from './focusClockSub';
+import { FocusIconImmersiveExitHint } from './prototypeIcons';
 import type { FocusTimeDisplayState } from './focusDisplaySettings';
 import './FocusFullscreenScene.css';
+import type {
+  UseFocusTimerControllerResult,
+  UseFocusTimerMediaResult,
+} from './types';
 
 export interface FocusFullscreenSceneProps {
   controller: UseFocusTimerControllerResult;
   media: UseFocusTimerMediaResult;
   timeDisplay: FocusTimeDisplayState;
-  activeSettingsPanel: FocusSettingsPanelKey | null;
+  pomodoroMinutes: number;
+  pomodoroRounds: number;
+  pomodoroBreakMinutes: number;
+  onPomodoroMinutesChange?: (minutes: number) => void;
+  onPomodoroRoundsChange?: (rounds: number) => void;
+  onPomodoroBreakChange?: (minutes: number) => void;
+  activeSettingsPanel: string | null;
   onOpenAudioPanel: (anchor: HTMLElement) => void;
   onOpenBackgroundPanel: (anchor: HTMLElement) => void;
   onOpenDisplayPanel: (anchor: HTMLElement) => void;
@@ -18,18 +33,26 @@ export interface FocusFullscreenSceneProps {
   onStartUnavailable?: () => void;
 }
 
-const SETTINGS_DRAWER_EXIT_TRANSITION_MS = 180;
-
 const getSelectionLabel = (controller: UseFocusTimerControllerResult): string => {
   const selection = controller.state.selection;
   return selection?.label?.trim() || '尚未选择专注内容';
 };
 
+/**
+ * 沉浸场景（原型第十四轮 9596-9678 沉浸段 + is-dark-surface 反转 10409-10559）：
+ * 顶栏隐藏、舞台 padding 28/32/96、环与数字放大、底部控制坞 + 右上「退出全屏 · Esc」hint；
+ * 决策 F-5：左抽屉退役，全部入口由 dock + hint 承接。
+ */
 export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
   controller,
   media,
   timeDisplay,
-  activeSettingsPanel,
+  pomodoroMinutes,
+  pomodoroRounds,
+  pomodoroBreakMinutes,
+  onPomodoroMinutesChange,
+  onPomodoroRoundsChange,
+  onPomodoroBreakChange,
   onOpenAudioPanel,
   onOpenBackgroundPanel,
   onOpenDisplayPanel,
@@ -40,51 +63,58 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
   const backgroundUrl = media.selectedAtmosphereBackgroundUrl;
   const backgroundAssetName = getFocusBackgroundAssetName(backgroundUrl);
   const selectionLabel = getSelectionLabel(controller);
-  const [isSettingsDrawerOpen, setIsSettingsDrawerOpen] = React.useState(false);
-  const [isSettingsDrawerClosing, setIsSettingsDrawerClosing] = React.useState(false);
-  const settingsDrawerCloseTimerRef = React.useRef<number | null>(null);
-
-  const clearSettingsDrawerCloseTimer = React.useCallback(() => {
-    if (settingsDrawerCloseTimerRef.current === null) return;
-    window.clearTimeout(settingsDrawerCloseTimerRef.current);
-    settingsDrawerCloseTimerRef.current = null;
-  }, []);
-
-  React.useEffect(() => () => {
-    clearSettingsDrawerCloseTimer();
-  }, [clearSettingsDrawerCloseTimer]);
+  const { showToast, toast } = useFocusToast();
+  const timerPopEl = React.useRef<HTMLDivElement | null>(null);
+  const timerPopover = useFocusPopover(timerPopEl);
+  const isDarkSurface = Boolean(backgroundUrl);
+  const isOnBreak = Boolean(state.cycle && state.cycle.phase !== 'focus');
 
   const handleCenterControl = () => {
     if (!state.hasStarted) {
-      controller.start();
+      void controller.start();
       return;
     }
     if (state.isActive) {
-      controller.pause();
+      void controller.pause();
       return;
     }
-    controller.resume();
+    void controller.resume();
   };
 
-  const openSettingsDrawer = () => {
-    clearSettingsDrawerCloseTimer();
-    setIsSettingsDrawerClosing(false);
-    setIsSettingsDrawerOpen(true);
+  const handleMuteToggle = () => {
+    if (media.isPlayingNoise) {
+      media.pauseNoise();
+      showToast('已静音背景音');
+      return;
+    }
+    if (media.noises.length === 0) {
+      showToast('暂无背景音，导入后可循环播放');
+      return;
+    }
+    media.startNoise();
+    showToast('已开启背景音');
   };
 
-  const closeSettingsDrawer = () => {
-    clearSettingsDrawerCloseTimer();
-    setIsSettingsDrawerClosing(true);
-    settingsDrawerCloseTimerRef.current = window.setTimeout(() => {
-      settingsDrawerCloseTimerRef.current = null;
-      setIsSettingsDrawerClosing(false);
-      setIsSettingsDrawerOpen(false);
-    }, SETTINGS_DRAWER_EXIT_TRANSITION_MS);
+  const handleReset = () => {
+    controller.reset();
+    showToast('已重置当前计时');
   };
 
-  const isSettingsDrawerVisible = isSettingsDrawerOpen || isSettingsDrawerClosing;
-  const settingsDrawerState = isSettingsDrawerClosing ? 'closing' : 'open';
-  const settingsToggleTitle = isSettingsDrawerOpen && !isSettingsDrawerClosing ? '收起设置抽屉' : '展开设置抽屉';
+  const currentTrackName = media.noises.find((noise) => noise.id === media.currentNoise)?.name;
+  const audioLabel = !media.isPlayingNoise
+    ? (media.noises.length === 0 ? '背景音' : '已静音')
+    : currentTrackName
+      ? `${currentTrackName} · ${media.volume}%`
+      : '背景音';
+  const activeBackgroundName = media.backgrounds.find((bg) => bg.id === media.currentBg)?.name ?? '纸面';
+  const rotateLabel = media.bgMode === 'random_timer'
+    ? (media.bgTimerInterval < 1 ? `${media.bgTimerInterval * 60}秒轮播` : `${media.bgTimerInterval} 分钟轮播`)
+    : '';
+  const timerText = state.mode === 'pomodoro'
+    ? `${pomodoroMinutes}m · ${pomodoroRounds} 轮`
+    : state.mode === 'custom'
+      ? `${state.customMinutes}m`
+      : '自由计时';
 
   return (
     <section
@@ -92,120 +122,146 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
       data-focus-phase={state.cycle?.phase ?? 'none'}
       data-focus-background-asset={backgroundAssetName}
       data-focus-background-source={backgroundUrl || ''}
-      className="focus-fullscreen-scene"
+      className={`focus-fullscreen-scene${backgroundUrl ? ' has-photo-bg is-dark-surface' : ''}`}
       style={backgroundUrl ? { backgroundImage: `url("${backgroundUrl}")` } : undefined}
       aria-label="专注沉浸模式"
     >
-      <div className="focus-fullscreen-scene__shade" />
+      {backgroundUrl ? <div className="focus-fullscreen-scene__shade" aria-hidden="true" /> : null}
 
-      <div className="focus-fullscreen-scene__settings-host">
-        <button
-          type="button"
-          className="focus-fullscreen-scene__tool-button focus-fullscreen-scene__drawer-toggle"
-          title={settingsToggleTitle}
-          aria-label={settingsToggleTitle}
-          aria-expanded={isSettingsDrawerOpen && !isSettingsDrawerClosing}
-          onClick={() => {
-            if (isSettingsDrawerOpen && !isSettingsDrawerClosing) {
-              closeSettingsDrawer();
-              return;
-            }
-            openSettingsDrawer();
-          }}
-        >
-          {isSettingsDrawerOpen && !isSettingsDrawerClosing
-            ? <FigmaIcon name="sidebar-close" aria-hidden={true} size={20} />
-            : <FigmaIcon name="sidebar-open" aria-hidden={true} size={20} />}
-        </button>
+      <div className="focus-fullscreen-scene__stage">
+        <div className="focus-fullscreen-scene__inner">
+          <span className="focus-task-pill" data-testid="focus-fullscreen-task-pill">
+            <span className="focus-task-pill__dot" aria-hidden="true" />
+            <span className="focus-task-pill__meta">
+              {state.cycle
+                ? (isOnBreak
+                  ? `休息 · 第 ${state.cycle.roundInSet}/${state.cycle.roundsPerSet} 轮`
+                  : `第 ${state.cycle.roundInSet}/${state.cycle.roundsPerSet} 轮`)
+                : state.mode === 'pomodoro'
+                  ? `第 1/${pomodoroRounds} 轮`
+                  : state.mode === 'custom' ? '倒计时' : '自由计时'}
+            </span>
+            <span className="focus-task-pill__label" title={selectionLabel}>{selectionLabel}</span>
+          </span>
 
-        {isSettingsDrawerVisible ? (
           <div
-            className="focus-fullscreen-scene__settings-drawer"
-            data-testid="focus-fullscreen-settings-drawer"
-            data-state={settingsDrawerState}
-            data-placement="left"
-            data-orientation="horizontal"
-            aria-label="专注设置"
+            className="focus-ring-wrapper"
+            data-testid="focus-fullscreen-ring"
+            role="button"
+            tabIndex={0}
+            aria-label="打开计时参数"
+            onClick={() => timerPopover.show()}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                timerPopover.show();
+              }
+            }}
           >
-            <button
-              type="button"
-              className="focus-fullscreen-scene__tool-button"
-              title="背景音设置"
-              aria-label="背景音设置"
-              data-focus-settings-trigger="true"
-              data-focus-settings-panel="audio"
-              aria-pressed={activeSettingsPanel === 'audio'}
-              onClick={(event) => onOpenAudioPanel(event.currentTarget)}
-            >
-              <FigmaIcon name="music" size={20} aria-hidden={true} />
-            </button>
-            <button
-              type="button"
-              className="focus-fullscreen-scene__tool-button"
-              title="背景图设置"
-              aria-label="背景图设置"
-              data-focus-settings-trigger="true"
-              data-focus-settings-panel="background"
-              aria-pressed={activeSettingsPanel === 'background'}
-              onClick={(event) => onOpenBackgroundPanel(event.currentTarget)}
-            >
-              <FigmaIcon name="image" size={20} aria-hidden={true} />
-            </button>
-            <button
-              type="button"
-              className="focus-fullscreen-scene__tool-button"
-              title="显示设置"
-              aria-label="显示设置"
-              data-focus-settings-trigger="true"
-              data-focus-settings-panel="display"
-              aria-pressed={activeSettingsPanel === 'display'}
-              onClick={(event) => onOpenDisplayPanel(event.currentTarget)}
-            >
-              <FigmaIcon name="settings" aria-hidden={true} size={20} />
-            </button>
+            <FocusTimerProgressRing
+              mode={state.mode}
+              hasStarted={state.hasStarted}
+              initialTimeSeconds={state.initialTimeSeconds}
+              timeSeconds={state.timeSeconds}
+            />
+            <div className="focus-ring-center" aria-hidden="true">
+              <div
+                className="focus-digits"
+                data-testid="focus-fullscreen-digits"
+                data-size={timeDisplay.timeSize}
+                data-font={/georgia|times|serif/i.test(timeDisplay.fontFamily) ? 'serif' : /mono/i.test(timeDisplay.fontFamily) ? 'mono' : 'sans'}
+              >
+                {timeDisplay.primaryText}
+              </div>
+              {timeDisplay.secondaryText ? (
+                <div className="focus-clock-secondary">{timeDisplay.secondaryText}</div>
+              ) : null}
+              <div className="focus-clock-sub">
+                {state.hasStarted || timeDisplay.clockMode !== 'timer'
+                  ? timeDisplay.modeStatusText
+                  : buildFocusIdleClockSub(state.mode, state.initialTimeSeconds)}
+              </div>
+            </div>
           </div>
-        ) : null}
+
+          <FocusControlButtons
+            hasStarted={state.hasStarted}
+            isActive={state.isActive}
+            canStart={state.canStart}
+            isBreakPhase={isOnBreak}
+            showReset={state.hasStarted}
+            onPrimary={handleCenterControl}
+            onPrimaryUnavailable={onStartUnavailable}
+            onStop={controller.requestStop}
+            onReset={handleReset}
+          />
+        </div>
       </div>
+
+      <FocusDock
+        labels={{
+          timerText,
+          audioText: audioLabel,
+          backgroundText: `${activeBackgroundName}${rotateLabel ? ` · ${rotateLabel}` : ''}`,
+        }}
+        media={media}
+        onMuteToggle={handleMuteToggle}
+        onOpenTimerParam={(event) => timerPopover.toggle(event)}
+        timerParamOpen={timerPopover.open}
+        onOpenAudioPanel={onOpenAudioPanel}
+        onOpenBackgroundPanel={onOpenBackgroundPanel}
+        onOpenDisplayPanel={onOpenDisplayPanel}
+        onToggleFloating={async () => {
+          await controller.toggleFloating();
+        }}
+        canOpenFloating={state.hasStarted || state.canStart}
+        onFloatingUnavailable={onStartUnavailable}
+      />
 
       <button
         type="button"
-        className="focus-fullscreen-scene__tool-button focus-fullscreen-scene__exit-button"
-        title="退出全屏"
-        aria-label="退出全屏"
+        className="focus-immersive-hint"
+        data-testid="focus-immersive-hint"
+        title="退出沉浸模式"
+        aria-label="退出沉浸模式"
         onClick={onExitFullscreen}
       >
-        <FigmaIcon name="minimize" aria-hidden={true} size={22} />
+        <FocusIconImmersiveExitHint className="i" />
+        <span>退出全屏 · Esc</span>
       </button>
 
-      <div className="focus-fullscreen-scene__center">
-        <div className="focus-fullscreen-scene__eyebrow">{timeDisplay.modeStatusText}</div>
-        <h1>专注时刻</h1>
-        <div
-          className="focus-fullscreen-scene__time"
-          data-time-size={timeDisplay.timeSize}
-          style={{ fontFamily: timeDisplay.fontFamily }}
-        >
-          {timeDisplay.primaryText}
-        </div>
-        {timeDisplay.secondaryText ? (
-          <div className="focus-fullscreen-scene__secondary-time">
-            {timeDisplay.secondaryText}
-          </div>
-        ) : null}
-        <div className="focus-fullscreen-scene__selection" title={selectionLabel}>
-          <span className="focus-fullscreen-scene__selection-text">{selectionLabel}</span>
-        </div>
+      <div
+        className={`focus-toast${toast ? ' is-visible' : ''}`}
+        role="status"
+        aria-live="polite"
+        data-testid="focus-fullscreen-toast"
+      >
+        {toast}
+      </div>
 
-        <FocusControlButtons
-          className="focus-fullscreen-scene__controls"
-          hasStarted={state.hasStarted}
-          isActive={state.isActive}
-          canStart={state.canStart}
-          onNextTrack={media.nextTrack}
-          onPrimary={handleCenterControl}
-          onPrimaryUnavailable={onStartUnavailable}
-          onStop={controller.requestStop}
-        />
+      {/* 计时参数浮层（沉浸场景独立锚点实例，DOM 与普通画布互斥，id 复用安全） */}
+      <div
+        popover="auto"
+        id="focus-timer-pop"
+        className="focus-pop focus-timer-pop"
+        role="dialog"
+        aria-label="计时参数"
+        data-testid="focus-timer-pop"
+        ref={timerPopEl}
+        data-open={timerPopover.open || undefined}
+      >
+        {timerPopover.open ? (
+          <FocusTimerParamFields
+            state={state}
+            pomodoroMinutes={pomodoroMinutes}
+            pomodoroRounds={pomodoroRounds}
+            pomodoroBreakMinutes={pomodoroBreakMinutes}
+            setCustomMinutes={controller.setCustomMinutes}
+            onPomodoroMinutesChange={onPomodoroMinutesChange}
+            onPomodoroRoundsChange={onPomodoroRoundsChange}
+            onPomodoroBreakChange={onPomodoroBreakChange}
+          />
+        ) : null}
       </div>
     </section>
   );

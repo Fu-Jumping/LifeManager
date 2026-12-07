@@ -1,9 +1,8 @@
 import React from 'react';
-import { Button, Popconfirm, Slider, Space, Switch, Tooltip } from 'antd';
-import { DeleteOutlined, FolderOpenOutlined, RetweetOutlined, SoundOutlined, SwapOutlined, UploadOutlined } from '@ant-design/icons';
-import { PaperTabs, paperFloatingPanelClassNames } from '../../components/paper';
-
-import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
+import { Popconfirm, Slider } from 'antd';
+import { FigmaIcon } from '../../components/design-system';
+import { paperFloatingPanelClassNames } from '../../components/paper';
+import { FocusIconPlaySequence, FocusIconPlayShuffle, FocusIconPlaySingle, FocusIconSpeakerOff, FocusIconSpeakerOn } from './prototypeIcons';
 
 type NoiseItem = {
   id: string;
@@ -21,6 +20,7 @@ type FocusTimerAudioPanelProps = {
   onTogglePlayback: (checked: boolean) => void;
   onImportFiles: () => void;
   onImportFolder: () => void;
+  onNextTrack?: () => void;
   onAudioModeChange: (mode: 'sequence' | 'random' | 'single') => void;
   onVolumeChange: (value: number) => void;
   onVolumeCommit: (value: number) => void | Promise<void>;
@@ -28,6 +28,17 @@ type FocusTimerAudioPanelProps = {
   onRemoveNoise: (noiseId: string) => void;
 };
 
+const PLAY_MODES: Array<{ value: 'sequence' | 'random' | 'single'; label: string; title: string; icon: 'sequence' | 'single' | 'shuffle' }> = [
+  { value: 'sequence', label: '顺序', title: '按列表顺序循环播放', icon: 'sequence' },
+  { value: 'single', label: '单曲', title: '单曲循环当前音频', icon: 'single' },
+  { value: 'random', label: '随机', title: '随机切换音频', icon: 'shuffle' },
+];
+
+/**
+ * 背景音浮层内容（原型 #focus-audio-pop 24273-24297 + 10890-11007）。
+ * 容器外观由 .focus-timer-panel（focus-pop 形态）承载；导入（文件 + 文件夹）、删除、
+ * 音量持久化与草稿-提交合同全部保留。
+ */
 const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
   isPlayingNoise,
   audioMode,
@@ -37,140 +48,48 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
   onTogglePlayback,
   onImportFiles,
   onImportFolder,
+  onNextTrack,
   onAudioModeChange,
   onVolumeChange,
   onVolumeCommit,
   onSelectNoise,
   onRemoveNoise,
-}) => {
-  const audioScrollbar = useTransientScrollbar();
-
-  return (
-  <div
-    style={{
-      padding: 16,
-      width: 320,
-      color: 'var(--color-text-main)',
-      background: 'var(--color-bg-container)',
-      borderRadius: 12,
-    }}
-  >
-    <div style={{ marginBottom: 16 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
-          <SoundOutlined /> 背景音设置
-        </span>
-        <Switch checked={isPlayingNoise} onChange={onTogglePlayback} checkedChildren="开" unCheckedChildren="关" />
-      </div>
-      <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
-        <Button style={{ flex: 1 }} size="small" icon={<UploadOutlined />} onClick={onImportFiles}>
-          导入文件
-        </Button>
-        <Button style={{ flex: 1 }} size="small" icon={<FolderOpenOutlined />} onClick={onImportFolder}>
+}) => (
+  <div className="focus-audio-panel">
+    <div className="focus-pop__head">
+      <strong>背景音</strong>
+      <span className="focus-audio-panel__imports">
+        <button type="button" className="focus-link-btn" onClick={onImportFiles} title="导入音频文件">
+          <FigmaIcon name="download" size={11} className="i" aria-hidden={true} />
+          导入歌曲
+        </button>
+        <button type="button" className="focus-link-btn" onClick={onImportFolder} title="导入音频文件夹">
+          <FigmaIcon name="folder-open" size={11} className="i" aria-hidden={true} />
           导入文件夹
-        </Button>
-      </div>
+        </button>
+      </span>
     </div>
 
-    <div style={{ marginBottom: 12 }}>
-      <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>播放模式</div>
-      <PaperTabs
-        items={[
-          {
-            value: 'sequence',
-            label: (
-              <Tooltip title="顺序播放" classNames={{ root: paperFloatingPanelClassNames.tooltip }}>
-                <Space><SwapOutlined /> 顺序</Space>
-              </Tooltip>
-            ),
-          },
-          {
-            value: 'random',
-            label: (
-              <Tooltip title="随机播放" classNames={{ root: paperFloatingPanelClassNames.tooltip }}>
-                <Space><RetweetOutlined /> 随机</Space>
-              </Tooltip>
-            ),
-          },
-          {
-            value: 'single',
-            label: (
-              <Tooltip title="单曲循环" classNames={{ root: paperFloatingPanelClassNames.tooltip }}>
-                <Space>
-                  <span role="img" aria-label="单曲循环" className="anticon anticon-repeat-one">
-                    <svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" aria-hidden="true">
-                      <path d="M7,7H17V10L21,6L17,2V5H5V11H7V7M17,17H7V14L3,18L7,22V19H19V13H17V17M13,15V9H12L10,10V11.5L11.5,10.5H12V15H13Z" />
-                    </svg>
-                  </span>
-                  单曲循环
-                </Space>
-              </Tooltip>
-            ),
-          },
-        ]}
-        activeKey={audioMode}
-        onChange={(value) => onAudioModeChange(value as 'sequence' | 'random' | 'single')}
-        ariaLabel="播放模式"
-        className="focus-settings-panel__segmented focus-audio-panel__mode"
-        testId="focus-audio-mode-switch"
-      />
-    </div>
-
-    <div style={{ marginBottom: 16 }}>
-      <Slider
-        data-testid="focus-volume-slider"
-        min={0}
-        max={100}
-        value={volume}
-        onChange={(value) => onVolumeChange(Array.isArray(value) ? value[0] : value)}
-        onAfterChange={(value) => void onVolumeCommit(Array.isArray(value) ? value[0] : value)}
-      />
-    </div>
-
-    <div
-      className={audioScrollbar.scrollbarClassName}
-      onScroll={audioScrollbar.handleScroll}
-      style={{ maxHeight: 200, overflowY: 'auto', border: '1px solid var(--color-border-light)', borderRadius: 14 }}
-    >
+    <div className="focus-track-list" id="focus-track-list" aria-label="背景音列表">
       {noises.length === 0 ? (
-        <div style={{ padding: 12, color: 'var(--color-text-tertiary)', fontSize: 12 }}>暂无背景音</div>
+        <div className="focus-empty-line">暂无背景音，导入后可循环播放。</div>
       ) : (
         noises.map((item) => (
           <div
             key={item.id}
+            role="button"
+            tabIndex={0}
+            className={`focus-track-row${currentNoise === item.id ? ' is-active' : ''}`}
+            aria-pressed={currentNoise === item.id}
             onClick={() => onSelectNoise(item.id)}
-            style={{
-              cursor: 'pointer',
-              padding: '8px 12px',
-              display: 'flex',
-              alignItems: 'center',
-              background: currentNoise === item.id ? 'var(--color-item-hover)' : 'transparent',
-              color: currentNoise === item.id ? 'var(--color-primary)' : 'inherit',
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') onSelectNoise(item.id);
             }}
           >
-            <div style={{ flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', position: 'relative' }}>
-              <div
-                className={currentNoise === item.id ? 'scrolling-text' : ''}
-                style={{
-                  display: 'inline-block',
-                  paddingRight: currentNoise === item.id ? 20 : 0,
-                }}
-              >
-                {item.name}
-              </div>
-              <style>{`
-                @keyframes scrollText {
-                  0% { transform: translateX(0); }
-                  100% { transform: translateX(-50%); }
-                }
-                .scrolling-text {
-                  animation: scrollText 10s linear infinite;
-                  min-width: 100%;
-                  white-space: nowrap;
-                }
-              `}</style>
-            </div>
-            {currentNoise === item.id && isPlayingNoise ? <SoundOutlined /> : null}
+            <FigmaIcon name="music" size={13} className="i" aria-hidden={true} />
+            <span className="focus-track-row__name">{item.name}</span>
+            {currentNoise === item.id && isPlayingNoise ? <FigmaIcon name="play" size={13} className="i" aria-hidden={true} /> : null}
+            <span className="focus-track-row__tag">{item.isCustom ? '本地' : '内置'}</span>
             {item.isCustom ? (
               <Popconfirm
                 title="移除该音频？"
@@ -185,15 +104,72 @@ const FocusTimerAudioPanel: React.FC<FocusTimerAudioPanelProps> = ({
                 onCancel={(event) => event?.stopPropagation()}
                 classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
               >
-                <Button type="text" size="small" icon={<DeleteOutlined />} onClick={(event) => event.stopPropagation()} />
+                <button
+                  type="button"
+                  className="focus-track-row__remove"
+                  title="移除该音频"
+                  aria-label="移除该音频"
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <FigmaIcon name="trash" size={12} className="i" aria-hidden={true} />
+                </button>
               </Popconfirm>
             ) : null}
           </div>
         ))
       )}
     </div>
+
+    <div className="focus-pop__divider" role="presentation" />
+    <div className="focus-playmode-row">
+      <div className="focus-playmode-group" role="group" aria-label="播放方式" data-testid="focus-audio-mode-switch">
+        {PLAY_MODES.map((mode) => (
+          <button
+            key={mode.value}
+            type="button"
+            className={`focus-chip focus-chip--icon${audioMode === mode.value ? ' is-active' : ''}`}
+            data-play-mode={mode.value}
+            aria-pressed={audioMode === mode.value}
+            title={mode.title}
+            onClick={() => onAudioModeChange(mode.value)}
+          >
+            {mode.icon === 'sequence' ? <FocusIconPlaySequence /> : mode.icon === 'single' ? <FocusIconPlaySingle /> : <FocusIconPlayShuffle />}
+            <span>{mode.label}</span>
+          </button>
+        ))}
+      </div>
+      {onNextTrack ? (
+        <button type="button" className="focus-mini-btn" id="focus-track-next-btn" title="切到下一首" onClick={onNextTrack}>
+          <span>下一首</span>
+          <FigmaIcon name="skip-forward" size={11} className="i" aria-hidden={true} />
+        </button>
+      ) : null}
+    </div>
+
+    <div className="focus-pop__divider" role="presentation" />
+    <div className="focus-volume-row">
+      <button
+        type="button"
+        className="focus-volume-mute"
+        id="focus-volume-mute"
+        aria-pressed={!isPlayingNoise}
+        aria-label={isPlayingNoise ? '静音背景音' : '开启背景音'}
+        onClick={() => onTogglePlayback(!isPlayingNoise)}
+      >
+        {isPlayingNoise ? <FocusIconSpeakerOn /> : <FocusIconSpeakerOff />}
+      </button>
+      <Slider
+        data-testid="focus-volume-slider"
+        className="focus-volume-slider"
+        min={0}
+        max={100}
+        value={volume}
+        onChange={(value) => onVolumeChange(Array.isArray(value) ? value[0] : value)}
+        onAfterChange={(value) => void onVolumeCommit(Array.isArray(value) ? value[0] : value)}
+      />
+      <span id="focus-volume-val">{volume}%</span>
+    </div>
   </div>
-  );
-};
+);
 
 export default FocusTimerAudioPanel;

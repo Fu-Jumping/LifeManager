@@ -1,17 +1,18 @@
 import React from 'react';
 import type {
-  FocusSettingsPanelKey,
   UseFocusRecordsResult,
   UseFocusTargetsResult,
   UseFocusTimerControllerResult,
   UseFocusTimerMediaResult,
 } from './types';
-import { FocusContentPicker } from './FocusContentPicker';
-import { FocusGoalCard } from './FocusGoalCard';
-import { FocusGrowthPanel } from './FocusGrowthPanel';
-import { FocusMainCard } from './FocusMainCard';
+import { FocusCanvas } from './FocusCanvas';
+import { useFocusToast } from './useFocusToast';
+import { FocusLeftRail } from './FocusLeftRail';
+import { useFocusZenAndShortcuts } from './useFocusZenAndShortcuts';
 import type { FocusTimeDisplayState } from './focusDisplaySettings';
-import './FocusTimerPaperScene.css';
+import type { FocusTodayStats } from './useFocusTodayStats';
+import type { FocusAchievementView } from './types';
+import './focus-prototype.css';
 
 export interface FocusTimerPaperSceneProps {
   controller: UseFocusTimerControllerResult;
@@ -19,78 +20,156 @@ export interface FocusTimerPaperSceneProps {
   timeDisplay: FocusTimeDisplayState;
   targets: UseFocusTargetsResult;
   records: UseFocusRecordsResult;
+  todayStats: FocusTodayStats;
+  achievements: FocusAchievementView[];
+  pomodoroMinutes: number;
+  pomodoroRounds: number;
+  pomodoroBreakMinutes: number;
+  onPomodoroMinutesChange?: (minutes: number) => void;
+  onPomodoroRoundsChange?: (rounds: number) => void;
+  onPomodoroBreakChange?: (minutes: number) => void;
   allowManualEntry: boolean;
+  currentDate: string;
   onManualEntry: () => void;
   onOpenRecord: (log: import('../../types').FocusLog) => void;
-  activeSettingsPanel: FocusSettingsPanelKey | null;
+  onFullscreen: () => void;
+  onStartUnavailable?: () => void;
   onOpenAudioPanel: (anchor: HTMLElement) => void;
   onOpenBackgroundPanel: (anchor: HTMLElement) => void;
   onOpenDisplayPanel: (anchor: HTMLElement) => void;
-  onFullscreen: () => void;
-  onStartUnavailable?: () => void;
 }
 
+/**
+ * 原型 #page-focus-timer 场景（原型 24090-24387）：
+ * .focus-shell > aside.focus-left-rail + div.focus-canvas（顶栏 / 舞台 / 控制坞 / 浮层家族）。
+ */
 export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
   controller,
   media,
   timeDisplay,
   targets,
   records,
+  todayStats,
+  achievements,
+  pomodoroMinutes,
+  pomodoroRounds,
+  pomodoroBreakMinutes,
+  onPomodoroMinutesChange,
+  onPomodoroRoundsChange,
+  onPomodoroBreakChange,
   allowManualEntry,
+  currentDate,
   onManualEntry,
   onOpenRecord,
-  activeSettingsPanel,
+  onFullscreen,
+  onStartUnavailable,
   onOpenAudioPanel,
   onOpenBackgroundPanel,
   onOpenDisplayPanel,
-  onFullscreen,
-  onStartUnavailable,
-}) => (
-  <div
-    data-testid="focus-paper-scene"
-    data-surface="paper"
-    data-background-source="none"
-    className="focus-paper-scene"
-  >
-    <div className="focus-paper-scene__content">
-      <FocusGoalCard
-        tasks={targets.state.tasks}
-        habits={targets.state.habits}
+}) => {
+  const { toast, showToast } = useFocusToast();
+  const shellEl = React.useRef<HTMLDivElement | null>(null);
+  const zen = useFocusZenAndShortcuts({
+    shellEl,
+    hasStarted: controller.state.hasStarted,
+    isActive: controller.state.isActive,
+    mode: controller.state.mode,
+    customMinutes: controller.state.customMinutes,
+    immersive: false,
+    onToggleImmersive: onFullscreen,
+    onToggleRun: () => {
+      if (!controller.state.hasStarted) {
+        void controller.start();
+        return;
+      }
+      if (controller.state.isActive) {
+        void controller.pause();
+        return;
+      }
+      void controller.resume();
+    },
+    onToggleMute: () => {
+      if (media.isPlayingNoise) {
+        media.pauseNoise();
+        showToast('已静音背景音');
+      } else if (media.noises.length === 0) {
+        showToast('暂无背景音，导入后可循环播放');
+      } else {
+        media.startNoise();
+        showToast('已开启背景音');
+      }
+    },
+    onCustomMinutesChange: controller.setCustomMinutes,
+    onToast: showToast,
+  });
+
+  const pickerTasks = React.useMemo(
+    () => targets.state.tasks
+      .filter((task) => !task.completed)
+      .map((task) => ({ id: task.id, title: task.title })),
+    [targets.state.tasks],
+  );
+  const pickerHabits = React.useMemo(
+    () => targets.state.habits
+      .filter((habit) => !habit.completed)
+      .map((habit) => ({ id: habit.id, title: habit.title })),
+    [targets.state.habits],
+  );
+
+  return (
+    <div
+      data-testid="focus-paper-scene"
+      data-surface="paper"
+      data-background-source="none"
+      className={`focus-shell${zen.leftOpen ? '' : ' is-rail-hidden'}${zen.railWake ? ' is-rail-wake' : ''}`}
+      ref={shellEl}
+      onPointerMove={zen.handleShellPointerMove}
+      onPointerLeave={zen.handleShellPointerLeave}
+    >
+      <FocusLeftRail
+        targets={targets.state}
+        rawTasks={targets.raw.tasks}
+        actions={targets.actions}
+        refreshTargets={targets.refreshTargets}
+        selection={controller.state.selection}
+        setSelection={controller.setSelection}
         recentRecords={records.recentRecords}
         allowManualEntry={allowManualEntry}
-        activeTab={targets.state.activeTab}
-        onTabChange={targets.actions.setActiveTab}
         onManualEntry={onManualEntry}
         onOpenRecord={onOpenRecord}
-        actions={targets.actions}
+        hasStarted={controller.state.hasStarted}
+        onToast={showToast}
+        currentDate={currentDate}
+        onRailClick={zen.handleRailClick}
       />
-      <FocusMainCard
+      <FocusCanvas
+        state={controller.state}
         controller={controller}
         media={media}
         timeDisplay={timeDisplay}
-        activeSettingsPanel={activeSettingsPanel}
+        todayStats={todayStats}
+        achievements={achievements}
+        pomodoroMinutes={pomodoroMinutes}
+        pomodoroRounds={pomodoroRounds}
+        pomodoroBreakMinutes={pomodoroBreakMinutes}
+        onPomodoroMinutesChange={onPomodoroMinutesChange}
+        onPomodoroRoundsChange={onPomodoroRoundsChange}
+        onPomodoroBreakChange={onPomodoroBreakChange}
+        tasks={pickerTasks}
+        habits={pickerHabits}
+        leftHidden={!zen.leftOpen}
+        onToggleLeftRail={zen.toggleLeftRail}
+        onFullscreen={onFullscreen}
+        onToggleFloating={() => {
+          void controller.toggleFloating();
+        }}
+        onStartUnavailable={onStartUnavailable}
         onOpenAudioPanel={onOpenAudioPanel}
         onOpenBackgroundPanel={onOpenBackgroundPanel}
         onOpenDisplayPanel={onOpenDisplayPanel}
-        onFullscreen={onFullscreen}
-        onStartUnavailable={onStartUnavailable}
-        contentPicker={(
-          <FocusContentPicker
-            selection={controller.state.selection}
-            tasks={targets.state.tasks.map((task) => ({ id: task.id, title: task.title }))}
-            habits={targets.state.habits.map((habit) => ({ id: habit.id, title: habit.title }))}
-            disabled={controller.state.hasStarted}
-            onChange={controller.setSelection}
-          />
-        )}
-        growthPanel={(
-          <FocusGrowthPanel
-            completedFocusCount={records.completedFocusCount}
-            achievements={records.achievements}
-            selection={controller.state.selection}
-          />
-        )}
+        toastMessage={toast}
+        onToast={showToast}
       />
     </div>
-  </div>
-);
+  );
+};

@@ -1,56 +1,60 @@
 import React from 'react';
 import { FigmaIcon } from '../../components/design-system';
-import type { FocusAchievementView, FocusSelection } from './types';
+import growthGlyph from '../../assets/decarding/focus.png';
+import type { FocusAchievementView } from './types';
 
 export interface FocusGrowthPanelProps {
-  completedFocusCount: number;
+  totalCount: number;
+  todayCount: number;
+  todayMinutes: number;
   achievements: FocusAchievementView[];
-  selection: FocusSelection;
 }
 
+/**
+ * 原型 #focus-growth-pop 内容（原型 24369-24379）：三格数字（累计 / 今日次数 / 今日分钟）。
+ * 决策 F-12：三档「专注成就」必须并入本浮层，不得丢失。
+ */
 export const FocusGrowthPanel: React.FC<FocusGrowthPanelProps> = ({
-  completedFocusCount,
+  totalCount,
+  todayCount,
+  todayMinutes,
   achievements,
-  selection,
-}) => {
-  const selectionLabel = selection?.label?.trim() || '选择一个目标，开始这次专注';
-
-  return (
-    <section className="focus-growth-panel" aria-label="成长预览">
-      <div className="focus-growth-panel__preview">
-        <div className="focus-growth-panel__preview-copy">
-          <div className="focus-growth-panel__eyebrow">当前内容</div>
-          <div className="focus-growth-panel__selection">{selectionLabel}</div>
+}) => (
+  <>
+    <div className="focus-pop__head">
+      <span className="focus-pop__title">
+        <img className="board-glyph focus-board-glyph" src={growthGlyph} alt="" />
+        <strong>专注成长</strong>
+      </span>
+      <span className="focus-pop__note">按本地记录累计</span>
+    </div>
+    <div className="focus-growth-grid" data-testid="focus-growth-grid">
+      <div>
+        <strong data-testid="focus-total-count">{totalCount}</strong>
+        <span>累计次数</span>
+      </div>
+      <div>
+        <strong data-testid="focus-today-count">{todayCount}</strong>
+        <span>今日次数</span>
+      </div>
+      <div>
+        <strong data-testid="focus-today-minutes">{todayMinutes}</strong>
+        <span>今日分钟</span>
+      </div>
+    </div>
+    <div className="focus-growth-achievements" data-testid="focus-growth-achievements">
+      {achievements.map((achievement) => (
+        <div
+          key={achievement.key}
+          className={`focus-growth-achievement${achievement.unlocked ? ' is-unlocked' : ''}`}
+        >
+          {achievement.unlocked
+            ? <FigmaIcon name="check" size={13} aria-hidden={true} />
+            : <FigmaIcon name="lock" size={13} aria-hidden={true} />}
+          <strong>{achievement.title}</strong>
+          <span>{achievement.progressText}</span>
         </div>
-        <FigmaIcon name="sparkle" className="focus-growth-panel__plant" size={24} aria-hidden={true} />
-      </div>
-
-      <div className="focus-growth-panel__block">
-        <h3>成长预览</h3>
-        <p>累计完成 {completedFocusCount} 次专注</p>
-      </div>
-
-      <div className="focus-growth-panel__achievements">
-        <h3>专注成就</h3>
-        <div className="focus-growth-panel__achievement-list">
-          {achievements.map((achievement) => (
-            <div
-              key={achievement.key}
-              className={`focus-growth-panel__achievement${achievement.unlocked ? ' is-unlocked' : ''}`}
-            >
-              {achievement.unlocked ? <FigmaIcon name="check" size={16} aria-hidden={true} /> : <FigmaIcon name="lock" size={16} aria-hidden={true} />}
-              <div>
-                <strong>{achievement.title}</strong>
-                <span>{achievement.progressText}</span>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <blockquote className="focus-growth-panel__quote">
-        “专注是种子，时间是土壤，你的成长自有光芒”
-      </blockquote>
-    </section>
-  );
-};
+      ))}
+    </div>
+  </>
+);

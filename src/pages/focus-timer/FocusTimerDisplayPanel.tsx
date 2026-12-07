@@ -1,13 +1,11 @@
 import React from 'react';
-import { InputNumber, Select, Slider, Switch } from 'antd';
-import { SettingOutlined } from '@ant-design/icons';
+import { InputNumber, Slider, Switch } from 'antd';
 import type {
   FocusClockDisplayMode,
   FocusClockHourCycle,
   FocusFloatingLayoutPreset,
   FocusTimeSize,
 } from '../../types';
-import { PaperTabs, paperFloatingPanelClassNames } from '../../components/paper';
 
 import { FOCUS_FLOATING_SIZE_LIMITS } from '../../focus-floating/focusFloatingDisplaySettings';
 
@@ -137,11 +135,9 @@ const SizeControl: React.FC<SizeControlProps> = ({
   };
 
   return (
-    <div style={{ marginBottom: 16 }}>
-      <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>
-        {label}
-      </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 86px', gap: 10, alignItems: 'center' }}>
+    <div className="focus-field-row">
+      <span className="focus-field__label">{label}</span>
+      <div className="focus-display-size-ctrl">
         <div
           onPointerUpCapture={commitDraftValue}
           onBlurCapture={commitDraftValue}
@@ -158,25 +154,76 @@ const SizeControl: React.FC<SizeControlProps> = ({
             tooltip={{ formatter: (nextValue) => `${nextValue}px` }}
           />
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', alignItems: 'center', gap: 4 }}>
-          <InputNumber
-            aria-label={label}
-            size="small"
-            min={min}
-            max={max}
-            step={step}
-            value={draftValue}
-            controls
-            onChange={handleInputChange}
-            style={{ width: '100%' }}
-          />
-          <span style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>px</span>
-        </div>
+        <InputNumber
+          aria-label={label}
+          size="small"
+          min={min}
+          max={max}
+          step={step}
+          value={draftValue}
+          controls
+          onChange={handleInputChange}
+          style={{ width: 74 }}
+          addonAfter="px"
+        />
       </div>
     </div>
   );
 };
 
+const TIME_SIZE_OPTIONS: Array<{ value: FocusTimeSize; label: string }> = [
+  { value: 'compact', label: '紧凑' },
+  { value: 'normal', label: '标准' },
+  { value: 'large', label: '特大' },
+];
+
+const FONT_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "'JetBrains Mono', 'Roboto Mono', monospace", label: '等宽' },
+  { value: "'Inter', 'Helvetica Neue', Arial, sans-serif", label: '系统' },
+  { value: "'Georgia', 'Times New Roman', serif", label: '衬线' },
+];
+
+const CLOCK_MODE_OPTIONS: Array<{ value: FocusClockDisplayMode; label: string }> = [
+  { value: 'timer', label: '计时' },
+  { value: 'clock', label: '时钟' },
+  { value: 'both', label: '全部' },
+];
+
+const LAYOUT_OPTIONS: Array<{ value: FocusFloatingLayoutPreset; label: string }> = [
+  { value: 'compact', label: '紧凑' },
+  { value: 'standard', label: '标准' },
+  { value: 'bar', label: '横条' },
+];
+
+const buildChipRow = <T extends string | number | boolean>(
+  options: Array<{ value: T; label: string }>,
+  activeValue: T,
+  onSelect: (value: T) => void,
+  groupLabel: string,
+  testId?: string,
+  disabled = false,
+): React.ReactElement => (
+  <div className="focus-chip-row focus-chip-row--sm" role="group" aria-label={groupLabel} data-testid={testId}>
+    {options.map((option) => (
+      <button
+        key={String(option.value)}
+        type="button"
+        className={`focus-chip${option.value === activeValue ? ' is-active' : ''}`}
+        aria-pressed={option.value === activeValue}
+        disabled={disabled}
+        onClick={() => onSelect(option.value)}
+      >
+        {option.label}
+      </button>
+    ))}
+  </div>
+);
+
+/**
+ * 时钟显示浮层内容（原型 #focus-display-pop 24339-24366 + 11114-11124）：
+ * 三行原型 chips（字号 / 字体 / 计时 vs 时钟）+ 保留项扩展行
+ * （12/24h、秒数、悬浮窗版式 / 宽高 / 任务名——原型没有但必须保留）。
+ */
 const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
   clockMode,
   clockHourCycle,
@@ -197,107 +244,53 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
   onFloatingWidthChange,
   onFloatingHeightChange,
 }) => (
-  <div
-    style={{
-      padding: 16,
-      width: 320,
-      color: 'var(--color-text-main)',
-      background: 'var(--color-bg-container)',
-      borderRadius: 12,
-    }}
-  >
-    <div style={{ marginBottom: 16 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
-          <SettingOutlined /> 显示设置
-        </span>
-      </div>
+  <div className="focus-display-panel">
+    <div className="focus-pop__head">
+      <strong>时钟显示</strong>
     </div>
 
-    <div style={{ marginBottom: 16 }}>
-      <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>显示内容</div>
-      <PaperTabs
-        items={[
-          { value: 'timer', label: '计时器' },
-          { value: 'clock', label: '时钟' },
-          { value: 'both', label: '全部' },
-        ]}
-        activeKey={clockMode}
-        onChange={(value) => onClockModeChange(value as FocusClockDisplayMode)}
-        ariaLabel="显示内容"
-        className="focus-settings-panel__segmented focus-display-panel__clock-mode"
-        testId="focus-display-clock-mode-switch"
-      />
+    <div className="focus-field-row">
+      <span className="focus-field__label">字号</span>
+      {buildChipRow(TIME_SIZE_OPTIONS, timeSize, onTimeSizeChange, '计时字号', 'focus-display-time-size-switch')}
+    </div>
+    <div className="focus-field-row">
+      <span className="focus-field__label">字体</span>
+      {buildChipRow(
+        FONT_OPTIONS,
+        FONT_OPTIONS.some((option) => option.value === fontFamily) ? fontFamily : FONT_OPTIONS[0].value,
+        onFontFamilyChange,
+        '计时字体',
+      )}
+    </div>
+    <div className="focus-field-row">
+      <span className="focus-field__label">显示</span>
+      {buildChipRow(CLOCK_MODE_OPTIONS, clockMode, onClockModeChange, '显示计时或时钟', 'focus-display-clock-mode-switch')}
     </div>
 
-    <div style={{ marginBottom: 16 }}>
-      <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>时钟制式</div>
-      <PaperTabs
-        items={[
-          { value: '24h', label: '24 小时制' },
-          { value: '12h', label: '12 小时制' },
-        ]}
-        activeKey={clockHourCycle}
-        onChange={(value) => onClockHourCycleChange(value as FocusClockHourCycle)}
-        ariaLabel="时钟制式"
-        className="focus-settings-panel__segmented focus-display-panel__hour-cycle"
-        testId="focus-display-hour-cycle-switch"
-      />
+    <div className="focus-pop__divider" role="presentation" />
+    <div className="focus-field-row">
+      <span className="focus-field__label">时钟制式</span>
+      {buildChipRow(
+        [
+          { value: '24h' as FocusClockHourCycle, label: '24 小时制' },
+          { value: '12h' as FocusClockHourCycle, label: '12 小时制' },
+        ],
+        clockHourCycle,
+        onClockHourCycleChange,
+        '时钟制式',
+        'focus-display-hour-cycle-switch',
+      )}
+    </div>
+    <div className="focus-field-row">
+      <span className="focus-field__label">显示秒数</span>
+      <Switch size="small" checked={showClockSeconds} onChange={onShowClockSecondsChange} aria-label="显示秒数" />
     </div>
 
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-      <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>显示秒数</div>
-      <Switch size="small" checked={showClockSeconds} onChange={onShowClockSecondsChange} />
+    <div className="focus-pop__divider" role="presentation" />
+    <div className="focus-field-row">
+      <span className="focus-field__label">悬浮窗版式</span>
+      {buildChipRow(LAYOUT_OPTIONS, floatingLayoutPreset, onFloatingLayoutPresetChange, '悬浮窗版式', 'focus-display-layout-switch')}
     </div>
-
-    <div style={{ marginBottom: 16 }}>
-      <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>时间字号</div>
-      <PaperTabs
-        items={[
-          { value: 'compact', label: '紧凑' },
-          { value: 'normal', label: '标准' },
-          { value: 'large', label: '放大' },
-        ]}
-        activeKey={timeSize}
-        onChange={(value) => onTimeSizeChange(value as FocusTimeSize)}
-        ariaLabel="时间字号"
-        className="focus-settings-panel__segmented focus-display-panel__time-size"
-        testId="focus-display-time-size-switch"
-      />
-    </div>
-
-    <div style={{ marginBottom: 16 }}>
-      <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>字体风格</div>
-      <Select
-        value={fontFamily}
-        onChange={onFontFamilyChange}
-        style={{ width: '100%' }}
-        size="small"
-        classNames={{ popup: { root: paperFloatingPanelClassNames.select } }}
-        options={[
-          { label: '等宽字体', value: "'JetBrains Mono', 'Roboto Mono', monospace" },
-          { label: '现代无衬线', value: "'Inter', 'Helvetica Neue', Arial, sans-serif" },
-          { label: '经典衬线', value: "'Georgia', 'Times New Roman', serif" },
-        ]}
-      />
-    </div>
-
-    <div style={{ marginBottom: 16 }}>
-      <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>悬浮窗版式</div>
-      <PaperTabs
-        items={[
-          { value: 'compact', label: '紧凑' },
-          { value: 'standard', label: '标准' },
-          { value: 'bar', label: '横条' },
-        ]}
-        activeKey={floatingLayoutPreset}
-        onChange={(value) => onFloatingLayoutPresetChange(value as FocusFloatingLayoutPreset)}
-        ariaLabel="悬浮窗版式"
-        className="focus-settings-panel__segmented focus-display-panel__layout"
-        testId="focus-display-layout-switch"
-      />
-    </div>
-
     <SizeControl
       label="悬浮窗宽度"
       min={FOCUS_FLOATING_SIZE_LIMITS.minWidth}
@@ -306,7 +299,6 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
       value={floatingWidth}
       onChange={onFloatingWidthChange}
     />
-
     <SizeControl
       label="悬浮窗高度"
       min={FOCUS_FLOATING_SIZE_LIMITS.minHeight}
@@ -315,10 +307,9 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
       value={floatingHeight}
       onChange={onFloatingHeightChange}
     />
-
-    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-      <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>悬浮窗任务名</div>
-      <Switch size="small" checked={floatingShowTargetName} onChange={onFloatingShowTargetNameChange} />
+    <div className="focus-field-row">
+      <span className="focus-field__label">悬浮窗任务名</span>
+      <Switch size="small" checked={floatingShowTargetName} onChange={onFloatingShowTargetNameChange} aria-label="悬浮窗任务名" />
     </div>
   </div>
 );

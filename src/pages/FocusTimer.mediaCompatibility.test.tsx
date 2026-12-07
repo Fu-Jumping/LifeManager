@@ -222,7 +222,7 @@ describe('FocusTimer local media compatibility', () => {
     expect(screen.queryByRole('img', { name: '植物温室' })).not.toBeInTheDocument();
 
     await waitFor(() => {
-      const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
+      const focusMainCard = container.querySelector('[data-testid="focus-canvas"]') as HTMLElement | null;
       expect(focusMainCard?.style.backgroundImage).toBe('');
       expect(focusMainCard).toHaveAttribute('data-focus-background-asset', 'none');
     });
@@ -246,14 +246,14 @@ describe('FocusTimer local media compatibility', () => {
     });
 
     await waitFor(() => {
-      const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
+      const focusMainCard = container.querySelector('[data-testid="focus-canvas"]') as HTMLElement | null;
       expect(focusMainCard?.style.backgroundImage).toContain('focus-paper-background.png');
     });
 
     fireEvent.click(await screen.findByRole('button', { name: '清除背景' }, { timeout: PANEL_TIMEOUT_MS }));
 
     await waitFor(() => {
-      const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
+      const focusMainCard = container.querySelector('[data-testid="focus-canvas"]') as HTMLElement | null;
       expect(focusMainCard?.style.backgroundImage).toBe('');
       expect(focusMainCard).toHaveAttribute('data-focus-background-asset', 'none');
       expect(screen.queryByRole('img', { name: '植物温室' })).not.toBeInTheDocument();
@@ -281,12 +281,12 @@ describe('FocusTimer local media compatibility', () => {
     });
 
     await waitFor(() => {
-      const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
+      const focusMainCard = container.querySelector('[data-testid="focus-canvas"]') as HTMLElement | null;
       expect(focusMainCard?.style.backgroundImage).toBe('');
       expect(focusMainCard).toHaveAttribute('data-focus-background-asset', 'none');
     });
 
-    fireEvent.click(screen.getByTitle('进入全屏'));
+    fireEvent.click(screen.getByTitle('进入全屏专注'));
 
     await waitFor(() => {
       const fullscreenScene = screen.getByTestId('focus-fullscreen-scene') as HTMLElement;
@@ -315,7 +315,7 @@ describe('FocusTimer local media compatibility', () => {
     await screen.findByRole('img', { name: '纸面光影' }, { timeout: PANEL_TIMEOUT_MS });
 
     await waitFor(() => {
-      const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
+      const focusMainCard = container.querySelector('[data-testid="focus-canvas"]') as HTMLElement | null;
       expect(focusMainCard?.style.backgroundImage).toBe('');
       expect(focusMainCard).toHaveAttribute('data-focus-background-asset', 'none');
     });
@@ -343,11 +343,11 @@ describe('FocusTimer local media compatibility', () => {
     });
 
     await waitFor(() => {
-      const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
+      const focusMainCard = container.querySelector('[data-testid="focus-canvas"]') as HTMLElement | null;
       expect(focusMainCard?.style.backgroundImage).toContain('bg.png');
     });
 
-    fireEvent.click(await screen.findByTitle('进入全屏'));
+    fireEvent.click(await screen.findByTitle('进入全屏专注'));
 
     await waitFor(() => {
       const fullscreenScene = screen.getByTestId('focus-fullscreen-scene') as HTMLElement;
@@ -369,12 +369,12 @@ describe('FocusTimer local media compatibility', () => {
     });
 
     await waitFor(() => {
-      const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
+      const focusMainCard = container.querySelector('[data-testid="focus-canvas"]') as HTMLElement | null;
       expect(focusMainCard?.style.backgroundImage).toContain('focus-paper-background.png');
       expect(focusMainCard).toHaveAttribute('data-focus-background-asset', 'focus-paper-background.png');
     });
 
-    fireEvent.click(screen.getByTitle('进入全屏'));
+    fireEvent.click(screen.getByTitle('进入全屏专注'));
 
     await waitFor(() => {
       const fullscreenScene = screen.getByTestId('focus-fullscreen-scene') as HTMLElement;
@@ -403,7 +403,7 @@ describe('FocusTimer local media compatibility', () => {
     expect(thumbnail).toHaveAttribute('src', expect.stringContaining('focus-paper-background.png'));
 
     await waitFor(() => {
-      const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
+      const focusMainCard = container.querySelector('[data-testid="focus-canvas"]') as HTMLElement | null;
       expect(focusMainCard?.style.backgroundImage).toBe('');
       expect(focusMainCard).toHaveAttribute('data-focus-background-asset', 'none');
     });
@@ -440,7 +440,7 @@ describe('FocusTimer local media compatibility', () => {
     });
 
     await waitFor(() => {
-      const focusMainCard = container.querySelector('[data-testid="focus-main-card"]') as HTMLElement | null;
+      const focusMainCard = container.querySelector('[data-testid="focus-canvas"]') as HTMLElement | null;
       expect(focusMainCard?.style.backgroundImage).toContain('lifemanager-file://D/Focus/bg.png');
     });
   });

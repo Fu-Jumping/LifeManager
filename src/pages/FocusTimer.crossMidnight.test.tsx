@@ -106,7 +106,7 @@ describe('FocusTimer cross-midnight behavior', () => {
       await Promise.resolve();
     });
 
-    const goalCard = screen.getByTestId('focus-goal-card');
+    const goalCard = screen.getByTestId('focus-left-rail');
     expect(within(goalCard).getByText('Task Before Midnight')).toBeInTheDocument();
     expect(within(goalCard).queryByText('Task After Midnight')).not.toBeInTheDocument();
 
@@ -174,7 +174,7 @@ describe('FocusTimer cross-midnight behavior', () => {
       await Promise.resolve();
     });
 
-    const stopButton = within(screen.getByLabelText('专注控制')).getByTitle('结束专注');
+    const stopButton = within(screen.getByLabelText('专注控制')).getByTitle('结束并记录');
     expect(stopButton).toBeTruthy();
 
     await act(async () => {

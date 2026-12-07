@@ -11,6 +11,11 @@ export interface FocusTimerProgressRingProps {
 
 const formatProgress = (progress: number): string => Number(progress.toFixed(3)).toString();
 
+/**
+ * 原生 <progress> 圆形进度环（原型 5513-5573 基础段 + 10223-10231 画布段）：
+ * conic-gradient + background-clip: border-area，不支持时以 radial mask 回退；
+ * --focus-ring-value 由本组件按 0-100 写入（原型 30403-30405）。
+ */
 export const FocusTimerProgressRing: React.FC<FocusTimerProgressRingProps> = ({
   mode,
   hasStarted,
@@ -23,35 +28,19 @@ export const FocusTimerProgressRing: React.FC<FocusTimerProgressRingProps> = ({
     initialTimeSeconds,
     timeSeconds,
   });
-  const radius = 148;
-  const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - progress);
+  const percent = Math.round(progress * 100);
 
   return (
-    <svg
-      data-testid="focus-timer-ring"
+    <progress
+      data-testid="focus-progress-ring"
       data-surface="paper"
-      className="focus-main-card__timer-ring"
-      viewBox="0 0 320 320"
-      role="img"
-      aria-label="专注进度"
-    >
-      <circle
-        className="focus-main-card__timer-ring-base"
-        cx="160"
-        cy="160"
-        r={radius}
-      />
-      <circle
-        data-testid="focus-progress-ring"
-        data-progress-value={formatProgress(progress)}
-        className="focus-main-card__timer-ring-progress"
-        cx="160"
-        cy="160"
-        r={radius}
-        strokeDasharray={circumference}
-        strokeDashoffset={dashOffset}
-      />
-    </svg>
+      data-progress-value={formatProgress(progress)}
+      className="focus-progress-ring"
+      value={percent}
+      max={100}
+      style={{ ['--focus-ring-value' as string]: String(percent) }}
+      aria-label="当前专注进度"
+      aria-valuetext={`进度 ${percent}%`}
+    />
   );
 };

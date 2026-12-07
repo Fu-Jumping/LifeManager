@@ -1,0 +1,119 @@
+import React from 'react';
+import { fireEvent, render, screen } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { describe, expect, it, vi } from 'vitest';
+import { FocusLeftRail } from './FocusLeftRail';
+import { useFocusRecentResizer } from './useFocusRecentResizer';
+import type { FocusTargetsActions } from './types';
+
+const saveTask = vi.fn(async () => ({
+  task: { id: 'new-task', title: '背单词' },
+  tasks: [],
+  created: true,
+}));
+
+vi.mock('../../commands/tasks', () => ({
+  saveTask: (...args: unknown[]) => saveTask(...(args as [])),
+}));
+
+const noop = vi.fn();
+
+const createActions = (): FocusTargetsActions => ({
+  setActiveTab: noop,
+  completeTask: vi.fn(async () => void 0),
+  openTaskDetail: noop,
+  startTaskFocus: noop,
+  toggleBooleanHabit: vi.fn(async () => void 0),
+  incrementCountHabit: vi.fn(async () => void 0),
+  startHabitFocus: noop,
+});
+
+const renderRail = (overrides: Partial<Parameters<typeof FocusLeftRail>[0]> = {}) => {
+  const props: Parameters<typeof FocusLeftRail>[0] = {
+    targets: { tasks: [], habits: [], activeTab: 'tasks', dbLoaded: true },
+    rawTasks: [],
+    actions: createActions(),
+    refreshTargets: vi.fn(async () => void 0),
+    selection: null,
+    setSelection: vi.fn(),
+    recentRecords: [],
+    allowManualEntry: false,
+    onManualEntry: noop,
+    onOpenRecord: noop,
+    hasStarted: false,
+    onToast: noop,
+    currentDate: '2026-12-06',
+    ...overrides,
+  };
+  return render(<FocusLeftRail {...props} />);
+};
+
+describe('FocusLeftRail 快速输入（原型 24098-24100）', () => {
+  it('Enter 创建任务并选中；Shift+Enter 设为自由主题', async () => {
+    const setSelection = vi.fn();
+    const refreshTargets = vi.fn(async () => void 0);
+    renderRail({ setSelection, refreshTargets });
+
+    const input = screen.getByTestId('focus-quick-input');
+
+    fireEvent.change(input, { target: { value: '背单词' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await vi.waitFor(() => {
+      expect(saveTask).toHaveBeenCalledWith(expect.objectContaining({ title: '背单词', planDate: '2026-12-06' }));
+      expect(refreshTargets).toHaveBeenCalled();
+      expect(setSelection).toHaveBeenCalledWith({ type: 'task', taskId: 'new-task', label: '背单词' });
+    });
+
+    fireEvent.change(input, { target: { value: '自由整理' } });
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+    expect(setSelection).toHaveBeenCalledWith({ type: 'custom', label: '自由整理' });
+  });
+
+  it('目标二段页签切换触发 setActiveTab', () => {
+    const actions = createActions();
+    renderRail({ actions });
+
+    fireEvent.click(screen.getByRole('button', { name: '习惯打卡' }));
+    expect(actions.setActiveTab).toHaveBeenCalledWith('habits');
+    fireEvent.click(screen.getByRole('button', { name: '今日任务' }));
+    expect(actions.setActiveTab).toHaveBeenCalledWith('tasks');
+  });
+
+  it('空态文案按原型渲染', () => {
+    renderRail();
+    expect(screen.getByText('今天没有待办任务，输入框回车即可新增。')).toBeInTheDocument();
+
+    renderRail({ targets: { tasks: [], habits: [], activeTab: 'habits', dbLoaded: true } });
+    expect(screen.getByText('今天没有打卡习惯。')).toBeInTheDocument();
+  });
+});
+
+describe('useFocusRecentResizer 最近记录分隔线（原型 7929-7944）', () => {
+  it('拖动分隔线调整高度并持久化；双击恢复默认', () => {
+    localStorage.removeItem('focusRecentSectionHeight');
+
+    const Probe: React.FC = () => {
+      const { height, resizerProps } = useFocusRecentResizer();
+      return (
+        <div>
+          <span data-testid="height">{height}</span>
+          <div data-testid="resizer" {...resizerProps} />
+        </div>
+      );
+    };
+
+    const { getByTestId } = render(<Probe />);
+    expect(getByTestId('height')).toHaveTextContent('196');
+
+    const resizer = getByTestId('resizer');
+    fireEvent.pointerDown(resizer, { clientY: 200 });
+    fireEvent.pointerMove(window, { clientY: 160 });
+    fireEvent.pointerUp(window);
+
+    expect(getByTestId('height')).toHaveTextContent('236');
+    expect(localStorage.getItem('focusRecentSectionHeight')).toBe('236');
+
+    fireEvent.dblClick(resizer);
+    expect(getByTestId('height')).toHaveTextContent('196');
+  });
+});

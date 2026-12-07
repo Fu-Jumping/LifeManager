@@ -81,7 +81,7 @@ describe('FocusTimer 今日目标侧边栏同步与空态', () => {
   it('今日任务不展示已删除任务', async () => {
     render(<FocusTimer />);
 
-    const goalCard = screen.getByTestId('focus-goal-card');
+    const goalCard = screen.getByTestId('focus-left-rail');
     await within(goalCard).findByText('Task A');
     expect(screen.queryByText('Deleted Task')).not.toBeInTheDocument();
   });
@@ -90,19 +90,19 @@ describe('FocusTimer 今日目标侧边栏同步与空态', () => {
     (window as any).__test_db__.tasks = [];
     render(<FocusTimer />);
 
-    const goalCard = screen.getByTestId('focus-goal-card');
-    await within(goalCard).findByText('今天暂无任务');
+    const goalCard = screen.getByTestId('focus-left-rail');
+    await within(goalCard).findByText('今天没有待办任务，输入框回车即可新增。');
     const noDataDescriptions = within(goalCard)
       .queryAllByText('No data')
       .filter(el => el.classList.contains('ant-empty-description'));
     expect(noDataDescriptions.length).toBe(0);
 
-    const habitTab = within(goalCard).getByRole('tab', { name: /习惯打卡/ });
+    const habitTab = within(goalCard).getByRole('button', { name: '习惯打卡' });
     act(() => {
       fireEvent.click(habitTab);
     });
 
-    await within(goalCard).findByText('今天暂无习惯');
+    await within(goalCard).findByText('今天没有打卡习惯。');
     const noDataDescriptionsAfterTab = within(goalCard)
       .queryAllByText('No data')
       .filter(el => el.classList.contains('ant-empty-description'));
@@ -113,13 +113,13 @@ describe('FocusTimer 今日目标侧边栏同步与空态', () => {
     (window as any).__test_db__.habits = [];
     render(<FocusTimer />);
 
-    const goalCard = screen.getByTestId('focus-goal-card');
-    const habitTab = await within(goalCard).findByRole('tab', { name: /习惯打卡/ });
+    const goalCard = screen.getByTestId('focus-left-rail');
+    const habitTab = await within(goalCard).findByRole('button', { name: '习惯打卡' });
     act(() => {
       fireEvent.click(habitTab);
     });
 
-    await within(goalCard).findByText('今天暂无习惯');
+    await within(goalCard).findByText('今天没有打卡习惯。');
 
     act(() => {
       window.dispatchEvent(new CustomEvent('lifemanager:db-updated', {
@@ -170,8 +170,8 @@ describe('FocusTimer 今日目标侧边栏同步与空态', () => {
 
     render(<FocusTimer />);
 
-    const goalCard = screen.getByTestId('focus-goal-card');
-    const habitTab = await within(goalCard).findByRole('tab', { name: /习惯打卡/ });
+    const goalCard = screen.getByTestId('focus-left-rail');
+    const habitTab = await within(goalCard).findByRole('button', { name: '习惯打卡' });
     act(() => {
       fireEvent.click(habitTab);
     });
@@ -183,16 +183,16 @@ describe('FocusTimer 今日目标侧边栏同步与空态', () => {
   it('勾选完成基于最新 DB，避免已删任务被写回', async () => {
     render(<FocusTimer />);
 
-    const goalCard = screen.getByTestId('focus-goal-card');
+    const goalCard = screen.getByTestId('focus-left-rail');
     await within(goalCard).findByText('Task A');
     (window as any).__test_db__.tasks = [];
 
     const title = within(goalCard).getByText('Task A');
-    const targetRow = title.closest('.focus-target-row') as HTMLElement;
+    const targetRow = title.closest('.focus-target-flat-row') as HTMLElement;
     expect(targetRow).toBeTruthy();
 
     act(() => {
-      fireEvent.click(within(targetRow).getByTitle('完成任务'));
+      fireEvent.click(within(targetRow).getByRole('checkbox', { name: '完成任务' }));
     });
 
     await waitFor(() => {

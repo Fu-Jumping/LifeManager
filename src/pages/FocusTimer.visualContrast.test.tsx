@@ -147,10 +147,10 @@ describe('FocusTimer visual contrast and display copy', () => {
 
     expect(await screen.findByTestId('focus-paper-scene')).toBeInTheDocument();
 
-    const title = screen.getByText('专注时刻');
-    expect(title).toBeInTheDocument();
-    const subtitle = screen.getByText('保持专注，成就更好的自己');
-    expect(subtitle).toBeInTheDocument();
+    expect(screen.getByText('今日专注')).toBeInTheDocument();
+    expect(screen.getByTestId('focus-digits')).toBeInTheDocument();
+    expect(screen.getByTestId('focus-stat-pill')).toBeInTheDocument();
+    expect(screen.getByTestId('focus-dock-bar')).toBeInTheDocument();
 
     expect(screen.queryByText(/小贴士/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Lv\.2|经验值|120\/200/)).not.toBeInTheDocument();
@@ -183,12 +183,11 @@ describe('FocusTimer visual contrast and display copy', () => {
       />,
     );
 
-    expect(screen.getByText('显示内容')).toBeInTheDocument();
-    expect(screen.getByText('计时器')).toBeInTheDocument();
+    expect(screen.getByText('字号')).toBeInTheDocument();
+    expect(screen.getByText('字体')).toBeInTheDocument();
+    expect(screen.getByText('显示')).toBeInTheDocument();
     expect(screen.getByText('时钟制式')).toBeInTheDocument();
     expect(screen.getByText('显示秒数')).toBeInTheDocument();
-    expect(screen.getByText('时间字号')).toBeInTheDocument();
-    expect(screen.getByText('等宽字体')).toBeInTheDocument();
     expect(screen.getByText('悬浮窗版式')).toBeInTheDocument();
     expect(screen.getByText('悬浮窗任务名')).toBeInTheDocument();
 
@@ -207,9 +206,9 @@ describe('FocusTimer visual contrast and display copy', () => {
 
     expect(screen.getByText('时钟')).toBeInTheDocument();
     expect(screen.getByText('12 小时制')).toBeInTheDocument();
-    expect(screen.getByText('放大')).toBeInTheDocument();
+    expect(screen.getByText('特大')).toBeInTheDocument();
     expect(screen.getByText('横条')).toBeInTheDocument();
-    expect(screen.getByText('现代无衬线')).toBeInTheDocument();
+    expect(screen.getByText('系统')).toBeInTheDocument();
 
     rerender(
       <FocusTimerDisplayPanel
@@ -223,7 +222,7 @@ describe('FocusTimer visual contrast and display copy', () => {
 
     expect(screen.getByText('全部')).toBeInTheDocument();
     expect(screen.getAllByText('紧凑')).toHaveLength(2);
-    expect(screen.getByText('经典衬线')).toBeInTheDocument();
+    expect(screen.getByText('衬线')).toBeInTheDocument();
     expect(screen.getByText('悬浮窗宽度')).toBeInTheDocument();
     expect(screen.getByText('悬浮窗高度')).toBeInTheDocument();
   });
@@ -235,12 +234,12 @@ describe('FocusTimer visual contrast and display copy', () => {
       </AntdApp>,
     );
 
-    expect(await screen.findByTestId('focus-timer-ring')).toHaveAttribute('data-surface', 'paper');
+    expect(await screen.findByTestId('focus-progress-ring')).toHaveAttribute('data-surface', 'paper');
     expect(screen.queryByTestId('focus-control-dock')).not.toBeInTheDocument();
     const controls = screen.getByLabelText('专注控制');
-    expect(within(controls).getByTitle('切换下一首背景音')).toHaveClass('focus-control-buttons__button');
-    expect(within(controls).getByTitle('开始专注')).toHaveClass('focus-control-buttons__button');
-    expect(within(controls).getByTitle('结束专注')).toHaveClass('focus-control-buttons__button');
+    expect(within(controls).getByTestId('focus-primary-btn')).toHaveClass('focus-primary-btn');
+    expect(within(controls).getByTitle('开始专注')).toBeInTheDocument();
+    expect(within(controls).getByTitle('结束并记录')).toHaveClass('focus-ghost-btn');
   });
 
   it('switches to a paper fullscreen focus scene without greenhouse panels or date', async () => {
@@ -250,40 +249,28 @@ describe('FocusTimer visual contrast and display copy', () => {
       </AntdApp>,
     );
 
-    fireEvent.click(await screen.findByTitle('进入全屏'));
+    fireEvent.click(await screen.findByTitle('进入全屏专注'));
 
     expect(await screen.findByTestId('focus-fullscreen-scene')).toBeInTheDocument();
     expect(screen.queryByTestId('focus-paper-scene')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('focus-goal-card')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('focus-left-rail')).not.toBeInTheDocument();
     expect(screen.queryByText('成长预览')).not.toBeInTheDocument();
     expect(screen.queryByText(dayjs().format('YYYY-MM-DD'))).not.toBeInTheDocument();
 
-    expect(screen.getByText('专注时刻')).toBeInTheDocument();
-    expect(screen.getByText('00:00')).toBeInTheDocument();
+    expect(screen.getByTestId('focus-fullscreen-digits')).toHaveTextContent('00:00');
     expect(screen.getByTestId('focus-fullscreen-scene')).toHaveAttribute('data-focus-background-source', '');
 
-    expect(screen.queryByTitle('背景音设置')).not.toBeInTheDocument();
-    expect(screen.queryByTitle('背景图设置')).not.toBeInTheDocument();
-    expect(screen.queryByTitle('显示设置')).not.toBeInTheDocument();
-    expect(screen.getByTitle('退出全屏')).toBeInTheDocument();
+    // 决策 F-5：左抽屉退役，入口由底部控制坞 + 右上沉浸 hint 承接
+    expect(screen.queryByTestId('focus-fullscreen-settings-drawer')).not.toBeInTheDocument();
+    expect(screen.getByTestId('focus-dock-bar')).toBeInTheDocument();
+    expect(screen.getByTitle('背景音设置')).toBeInTheDocument();
+    expect(screen.getByTitle('背景图设置')).toBeInTheDocument();
+    expect(screen.getByTitle('显示设置')).toBeInTheDocument();
+    expect(screen.getByTestId('focus-immersive-hint')).toHaveTextContent('退出全屏 · Esc');
 
-    fireEvent.click(screen.getByTitle('展开设置抽屉'));
-
-    const tools = await screen.findByLabelText('专注设置');
-    expect(screen.getByTestId('focus-fullscreen-settings-drawer')).toHaveAttribute('data-placement', 'left');
-    expect(screen.getByTestId('focus-fullscreen-settings-drawer')).toHaveAttribute('data-orientation', 'horizontal');
-    expect(within(tools).queryByText(/音|景|显|退/)).not.toBeInTheDocument();
-    expect(within(tools).getByTitle('背景音设置')).toBeInTheDocument();
-    expect(within(tools).getByTitle('背景图设置')).toBeInTheDocument();
-    expect(within(tools).getByTitle('显示设置')).toBeInTheDocument();
-    expect(within(tools).queryByTitle('退出全屏')).not.toBeInTheDocument();
-    expect(within(tools).getAllByRole('button')).toHaveLength(3);
     const controls = screen.getByLabelText('专注控制');
-    expect(controls).toHaveClass('focus-control-buttons');
-    expect(within(controls).queryByText(/下一首|开始专注|暂停计时|继续专注|结束/)).not.toBeInTheDocument();
-    expect(within(controls).getByTitle('切换下一首背景音')).toBeInTheDocument();
     expect(within(controls).getByTitle('开始专注')).toBeInTheDocument();
-    expect(within(controls).getByTitle('结束专注')).toBeInTheDocument();
+    expect(within(controls).getByTitle('结束并记录')).toBeInTheDocument();
   });
 
   it('requests native window fullscreen and marks enter/exit transition states', async () => {
@@ -300,7 +287,7 @@ describe('FocusTimer visual contrast and display copy', () => {
     );
 
     const root = container.querySelector('.focus-timer-root') as HTMLElement;
-    const enterButton = await screen.findByTitle('进入全屏');
+    const enterButton = await screen.findByTitle('进入全屏专注');
 
     vi.useFakeTimers();
     fireEvent.click(enterButton);
@@ -316,7 +303,7 @@ describe('FocusTimer visual contrast and display copy', () => {
 
     expect(root).toHaveAttribute('data-fullscreen-transition', 'idle');
 
-    fireEvent.click(screen.getByTitle('退出全屏'));
+    fireEvent.click(screen.getByTestId('focus-immersive-hint'));
     expect(root).toHaveAttribute('data-fullscreen-transition', 'exiting');
     expect(setWindowFullscreen).not.toHaveBeenCalledWith(false);
 
@@ -343,15 +330,11 @@ describe('FocusTimer visual contrast and display copy', () => {
     expect(focusFullscreenSceneCss).toContain("data-fullscreen-transition='exiting'");
   });
 
-  it('defines paper legibility, single-shell popovers, and unclipped background thumbnails', async () => {
+  it('defines paper legibility, single-shell panels, and unclipped background thumbnails', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
-    const focusPaperCss = readFileSync(
-      'src/pages/focus-timer/FocusTimerPaperScene.css',
-      'utf8',
-    );
-    const focusControlsCss = readFileSync(
-      'src/pages/focus-timer/FocusControlButtons.css',
+    const focusPrototypeCss = readFileSync(
+      'src/pages/focus-timer/focus-prototype.css',
       'utf8',
     );
     const backgroundPanelSource = readFileSync(
@@ -359,92 +342,49 @@ describe('FocusTimer visual contrast and display copy', () => {
       'utf8',
     );
 
-    expect(focusPaperCss).toContain('@keyframes focus-paper-enter');
-    expect(focusPaperCss).toContain('@keyframes focusSettingsPanelIn');
-    expect(focusPaperCss).toContain('@keyframes focusSettingsPanelOut');
-    expect(focusPaperCss).toContain(".focus-timer-panel[data-state='closing']");
-    expect(focusPaperCss).toContain('.focus-main-card__mode-area');
-    expect(focusPaperCss).toContain('font-variant-numeric: tabular-nums');
-    expect(focusPaperCss).toContain('overflow: visible');
-    expect(focusPaperCss).not.toContain('text-shadow');
-    expect(focusPaperCss).not.toContain('backdrop-filter');
+    expect(focusPrototypeCss).toContain(".focus-timer-panel[data-state='closing']");
+    expect(focusPrototypeCss).toContain('.focus-topbar');
+    expect(focusPrototypeCss).toContain('font-variant-numeric: tabular-nums');
+    expect(focusPrototypeCss).toContain('.focus-canvas.has-photo-bg::before');
+    expect(focusPrototypeCss).toContain('.focus-canvas.is-dark-surface');
+    expect(focusPrototypeCss).toContain('.focus-background-panel__thumb-scroll');
     // 负向守卫：确认已删除的温室 CSS 变量不再出现。
-    expect(focusPaperCss).not.toContain('var(--greenhouse-');
-    const titleBlock = focusPaperCss.match(
-      /\.focus-main-card__timer-copy h2\s*\{[^}]*\}/,
-    )?.[0] ?? '';
-    const subtitleBlock = focusPaperCss.match(
-      /\.focus-main-card__timer-copy p\s*\{[^}]*\}/,
-    )?.[0] ?? '';
-    expect(titleBlock).toContain('color: var(--focus-paper-text)');
-    expect(subtitleBlock).toContain('color: var(--focus-paper-text-tertiary)');
-    expect(focusControlsCss).toContain('.focus-control-buttons__button');
-    expect(focusControlsCss).toContain('.focus-control-buttons__button::after');
-    expect(focusControlsCss).toContain("[data-unavailable='true']");
-    expect(focusControlsCss).not.toContain(".focus-control-buttons__button[aria-disabled='true']");
-    expect(focusControlsCss).not.toContain('backdrop-filter');
+    expect(focusPrototypeCss).not.toContain('var(--greenhouse-');
+    expect(focusPrototypeCss).not.toContain('condensation');
     expect(backgroundPanelSource).toContain('focus-background-panel__thumb-scroll');
     expect(backgroundPanelSource).toContain('focus-background-panel__thumb-frame');
     expect(backgroundPanelSource).not.toContain('__legacy_disabled__');
   });
 
-  it('keeps fullscreen selection text shadows from being clipped by the ellipsis container', async () => {
+  it('mirrors prototype immersive sizes in the fullscreen scene stylesheet', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
     const focusFullscreenSceneCss = readFileSync(
       'src/pages/focus-timer/FocusFullscreenScene.css',
       'utf8',
     );
-    const focusFullscreenSceneSource = readFileSync(
-      'src/pages/focus-timer/FocusFullscreenScene.tsx',
-      'utf8',
-    );
 
-    expect(focusFullscreenSceneSource).toContain('focus-fullscreen-scene__selection-text');
-    expect(focusFullscreenSceneCss).toContain('.focus-fullscreen-scene__selection-text');
-    const selectionBlock = focusFullscreenSceneCss.match(
-      /\.focus-fullscreen-scene__selection\s*\{[^}]*\}/,
-    )?.[0] ?? '';
-    const selectionTextBlock = focusFullscreenSceneCss.match(
-      /\.focus-fullscreen-scene__selection-text\s*\{[^}]*\}/,
-    )?.[0] ?? '';
-    expect(selectionBlock).not.toContain('overflow: hidden');
-    expect(selectionBlock).not.toContain('border:');
-    expect(selectionBlock).not.toContain('background:');
-    expect(selectionBlock).not.toContain('backdrop-filter:');
-    expect(selectionBlock).not.toContain('box-shadow:');
-    expect(selectionBlock).toContain('text-shadow: none');
-    expect(selectionBlock).toContain('padding: 0 6px 14px');
-    expect(selectionBlock).toContain('filter:');
-    expect(selectionBlock).toContain('drop-shadow');
-    expect(selectionTextBlock).toContain('overflow: hidden');
-    expect(selectionTextBlock).not.toContain('filter:');
-    expect(selectionTextBlock).not.toContain('text-shadow:');
+    expect(focusFullscreenSceneCss).toContain('clamp(290px, 42vmin, 388px)');
+    expect(focusFullscreenSceneCss).toContain('clamp(58px, 8vmin, 82px)');
+    expect(focusFullscreenSceneCss).toContain('padding: 28px 32px 96px');
+    expect(focusFullscreenSceneCss).toContain('.focus-fullscreen-scene.is-dark-surface .focus-dock__bar');
+    expect(focusFullscreenSceneCss).toContain('.focus-fullscreen-scene.has-photo-bg::before');
+    expect(focusFullscreenSceneCss).not.toContain('--greenhouse-');
   });
 
-  it('defines a left fold-out fullscreen settings drawer with enter and exit motion states', async () => {
+  it('carries all fullscreen entries on the dock and the immersive hint (决策 F-5)', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
-    const focusFullscreenSceneCss = readFileSync(
-      'src/pages/focus-timer/FocusFullscreenScene.css',
-      'utf8',
-    );
     const focusFullscreenSceneSource = readFileSync(
       'src/pages/focus-timer/FocusFullscreenScene.tsx',
       'utf8',
     );
 
-    expect(focusFullscreenSceneSource).toContain('focus-fullscreen-scene__settings-drawer');
-    expect(focusFullscreenSceneSource).toContain('focus-fullscreen-scene__exit-button');
-    expect(focusFullscreenSceneSource).toContain('展开设置抽屉');
-    expect(focusFullscreenSceneSource).toContain('收起设置抽屉');
-    expect(focusFullscreenSceneCss).toContain('.focus-fullscreen-scene__settings-drawer');
-    expect(focusFullscreenSceneCss).toContain(".focus-fullscreen-scene__settings-drawer[data-state='open']");
-    expect(focusFullscreenSceneCss).toContain(".focus-fullscreen-scene__settings-drawer[data-state='closing']");
-    expect(focusFullscreenSceneCss).toContain('left: 28px');
-    expect(focusFullscreenSceneCss).toContain('flex-direction: row');
-    expect(focusFullscreenSceneCss).toContain('@keyframes focusFullscreenSettingsDrawerIn');
-    expect(focusFullscreenSceneCss).toContain('@keyframes focusFullscreenSettingsDrawerOut');
+    expect(focusFullscreenSceneSource).toContain('FocusDock');
+    expect(focusFullscreenSceneSource).toContain('focus-immersive-hint');
+    expect(focusFullscreenSceneSource).toContain('退出全屏 · Esc');
+    expect(focusFullscreenSceneSource).not.toContain('focus-fullscreen-settings-drawer');
+    expect(focusFullscreenSceneSource).not.toContain('展开设置抽屉');
   });
 
 });

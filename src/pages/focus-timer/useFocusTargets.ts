@@ -47,6 +47,8 @@ const toTaskView = (task: Task, currentDate: string): FocusTaskView => ({
   id: task.id,
   title: task.title,
   timeLabel: buildTaskTimeLabel(task),
+  scene: task.scene,
+  estimatedMinutes: task.estimatedTime,
   completed: isProjectTask(task)
     ? getProjectStatus(task, currentDate) === 'completed'
     : task.status === 'completed',
@@ -167,13 +169,21 @@ export const useFocusTargets = ({
   React.useEffect(() => {
     if (!dbLoaded || !selection) return;
 
-    if (selection.type === 'task' && !todayTasks.some((task) => task.id === selection.taskId)) {
-      onSelectionChange(null);
+    // 选区清理只针对「来源条目已不存在 / 已删除」；非今日但仍在库中的任务允许
+    // 经左栏「显示全部未完成任务」范围继续作为专注目标（原型 rail 范围切换）。
+    if (selection.type === 'task') {
+      const sourceTask = tasks.find((task) => task.id === selection.taskId);
+      if (!sourceTask || sourceTask.deletedAt) {
+        onSelectionChange(null);
+      }
     }
-    if (selection.type === 'habit' && !todayHabits.some((habit) => habit.id === selection.habitId)) {
-      onSelectionChange(null);
+    if (selection.type === 'habit') {
+      const sourceHabit = habits.find((habit) => habit.id === selection.habitId);
+      if (!sourceHabit || sourceHabit.archived) {
+        onSelectionChange(null);
+      }
     }
-  }, [dbLoaded, onSelectionChange, selection, todayHabits, todayTasks]);
+  }, [dbLoaded, habits, onSelectionChange, selection, tasks]);
 
   const requestStartSelection = React.useCallback((nextSelection: Exclude<FocusSelection, null>) => {
     if (rejectExternalStartIfBusy()) return;

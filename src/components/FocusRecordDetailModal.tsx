@@ -160,13 +160,14 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
     <>
       <Form form={form} component={false} />
       <PaperModal
+        className="focus-log-paper-modal"
         title="专注记录详情"
         open={visible}
         subtitle={record?.date ?? undefined}
         onClose={onCancel}
         kind="form"
         size="wide"
-        width={800}
+        width={560}
         fixedFooter
         closeLabel="关闭专注记录详情"
         dataTestId="focus-record-detail-paper-modal"
@@ -184,7 +185,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
               删除
             </Button>
           </Popconfirm>,
-          <Button key="cancel" onClick={onCancel}>
+          <Button key="cancel" onClick={onCancel} autoInsertSpace={false}>
             取消
           </Button>,
           <Button key="submit" type="primary" loading={confirmLoading} onClick={handleUpdate}>
@@ -197,6 +198,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
           <div className="paper-form-row">
             <Form.Item name="date" label="日期" rules={[{ required: true }]}>
               <DatePicker
+                style={{ width: '100%' }}
                 disabledDate={(current) => current && current > dayjs().endOf('day')}
                 classNames={datePickerClassNames}
               />
@@ -216,7 +218,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
                 },
               ]}
             >
-              <TimePicker format="HH:mm" allowClear classNames={datePickerClassNames} />
+              <TimePicker format="HH:mm" allowClear placeholder="选择时间" style={{ width: '100%' }} classNames={datePickerClassNames} />
             </Form.Item>
             <Form.Item
               name="endTime"
@@ -233,26 +235,34 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
                 },
               ]}
             >
-              <TimePicker format="HH:mm" allowClear classNames={datePickerClassNames} />
+              <TimePicker format="HH:mm" allowClear placeholder="选择时间" style={{ width: '100%' }} classNames={datePickerClassNames} />
+            </Form.Item>
+          </div>
+          </section>
+
+          <section className="paper-section-card">
+          {/* 时长 | 标签一行，关联任务 | 关联习惯一行（字段不减，只是不再各占整行）。 */}
+          <div className="paper-form-grid">
+            <Form.Item
+              name="duration"
+              label="时长(分钟)"
+              rules={[{ required: true }]}
+            >
+              <InputNumber min={1} style={{ width: '100%' }} />
+            </Form.Item>
+
+            <Form.Item name="tag" label="标签" rules={[{ required: true }]}>
+              <Input />
             </Form.Item>
           </div>
           </section>
 
           <section className="paper-section-card">
           <div className="paper-form-grid">
-            <Form.Item
-              name="duration"
-              label="时长(分钟)"
-              rules={[{ required: true }]}
-              help={lastDurationType === 'auto' ? '根据时间自动计算' : '用户手动修改'}
-              style={{ width: 140 }}
-            >
-              <InputNumber min={1} style={{ width: '100%' }} />
-            </Form.Item>
-
-            <div data-testid="focus-detail-task-select" style={{ width: 220 }}>
+            <div data-testid="focus-detail-task-select" style={{ width: '100%' }}>
               <Form.Item name="taskId" label="关联任务">
                 <Select
+                  style={{ width: '100%' }}
                   allowClear
                   showSearch
                   placeholder="不关联"
@@ -263,9 +273,10 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
               </Form.Item>
             </div>
 
-            <div data-testid="focus-detail-habit-select" style={{ width: 220 }}>
+            <div data-testid="focus-detail-habit-select" style={{ width: '100%' }}>
               <Form.Item name="habitId" label="关联习惯">
                 <Select
+                  style={{ width: '100%' }}
                   allowClear
                   showSearch
                   placeholder="不关联"
@@ -279,10 +290,6 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
           </section>
 
           <section className="paper-section-card">
-            <Form.Item name="tag" label="标签" rules={[{ required: true }]}>
-              <Input />
-            </Form.Item>
-
             <Form.Item name="isConcurrent" valuePropName="checked" style={{ marginBottom: 0 }}>
               <Checkbox>允许与其他任务时间重叠</Checkbox>
             </Form.Item>
@@ -290,7 +297,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
 
           <section className="paper-section-card">
             <Form.Item label="内容/笔记" style={{ marginBottom: 0 }}>
-              <MarkdownEditor value={content} onChange={(val) => setContent(val || '')} height={300} />
+              <MarkdownEditor value={content} onChange={(val) => setContent(val || '')} height={160} />
             </Form.Item>
           </section>
         </Form>

@@ -8,8 +8,8 @@ import type {
   UseFocusTimerControllerResult,
   UseFocusTimerMediaResult,
 } from './types';
+import { FocusCanvas } from './FocusCanvas';
 import { FocusFullscreenScene } from './FocusFullscreenScene';
-import { FocusMainCard } from './FocusMainCard';
 
 const shortBreakCycle: FocusCycleState = {
   phase: 'shortBreak',
@@ -46,9 +46,9 @@ const createController = (
   setMode: vi.fn(),
   setCustomMinutes: vi.fn(),
   setSelection: vi.fn(),
-  start: vi.fn(),
-  pause: vi.fn(),
-  resume: vi.fn(),
+  start: vi.fn(async () => undefined),
+  pause: vi.fn(async () => undefined),
+  resume: vi.fn(async () => undefined),
   requestStop: vi.fn(),
   reset: vi.fn(),
   rejectExternalStartIfBusy: vi.fn(() => false),
@@ -57,8 +57,35 @@ const createController = (
 });
 
 const media = {
+  audioRef: React.createRef<HTMLAudioElement>(),
+  backgrounds: [],
+  noises: [],
+  currentBg: null,
+  currentNoise: null,
+  isPlayingNoise: false,
+  volume: 50,
+  audioMode: 'single',
+  bgMode: 'static',
+  bgTimerInterval: 1,
+  cardOpacity: 80,
   selectedAtmosphereBackgroundUrl: '',
+  makeThumbUrl: (src: string) => src,
+  setCurrentBg: vi.fn(),
+  setCurrentNoise: vi.fn(),
+  setVolume: vi.fn(),
+  setAudioMode: vi.fn(),
+  setBgMode: vi.fn(),
+  setBgTimerInterval: vi.fn(),
+  setCardOpacity: vi.fn(),
+  startNoise: vi.fn(),
+  pauseNoise: vi.fn(),
+  playNoise: vi.fn(),
   nextTrack: vi.fn(),
+  randomBackground: vi.fn(),
+  randomNoise: vi.fn(),
+  importMedia: vi.fn(async () => void 0),
+  removeBackground: vi.fn(),
+  removeNoise: vi.fn(),
 } as unknown as UseFocusTimerMediaResult;
 
 const createTimeDisplay = (cycle: FocusCycleState | null): FocusTimeDisplayState => ({
@@ -74,18 +101,28 @@ const createTimeDisplay = (cycle: FocusCycleState | null): FocusTimeDisplayState
   timeSize: 'normal',
 });
 
-const renderMainCard = (cycle: FocusCycleState | null) => render(
-  <FocusMainCard
+const renderCanvas = (cycle: FocusCycleState | null) => render(
+  <FocusCanvas
+    state={createController(cycle).state}
     controller={createController(cycle)}
     media={media}
     timeDisplay={createTimeDisplay(cycle)}
-    activeSettingsPanel={null}
+    todayStats={{ totalCount: 12, todayCount: 3, todayMinutes: 95 }}
+    achievements={[]}
+    pomodoroMinutes={25}
+    pomodoroRounds={4}
+    pomodoroBreakMinutes={5}
+    tasks={[]}
+    habits={[]}
+    leftHidden={false}
+    onToggleLeftRail={vi.fn()}
+    onFullscreen={vi.fn()}
+    onToggleFloating={vi.fn()}
     onOpenAudioPanel={vi.fn()}
     onOpenBackgroundPanel={vi.fn()}
     onOpenDisplayPanel={vi.fn()}
-    onFullscreen={vi.fn()}
-    contentPicker={<div />}
-    growthPanel={<div />}
+    toastMessage={null}
+    onToast={vi.fn()}
   />,
 );
 
@@ -94,6 +131,9 @@ const renderFullscreen = (cycle: FocusCycleState | null) => render(
     controller={createController(cycle)}
     media={media}
     timeDisplay={createTimeDisplay(cycle)}
+    pomodoroMinutes={25}
+    pomodoroRounds={4}
+    pomodoroBreakMinutes={5}
     activeSettingsPanel={null}
     onOpenAudioPanel={vi.fn()}
     onOpenBackgroundPanel={vi.fn()}
@@ -102,46 +142,48 @@ const renderFullscreen = (cycle: FocusCycleState | null) => render(
   />,
 );
 
-describe('番茄钟循环阶段在普通主卡与全屏沉浸窗的展示', () => {
-  it('循环态在主卡显式展示第 N/M 轮与第 K 组，并暴露阶段属性', () => {
-    renderMainCard(shortBreakCycle);
+describe('番茄钟循环阶段在普通画布与沉浸场景的展示（原型 24144-24148 pill）', () => {
+  it('循环态在画布目标 pill 显式展示第 N/M 轮并暴露阶段属性', () => {
+    renderCanvas(shortBreakCycle);
 
-    const tag = screen.getByTestId('focus-main-card-cycle-tag');
-    expect(tag).toHaveTextContent('第 2/4 轮 · 第 1 组');
-    expect(tag).toHaveAttribute('data-focus-phase', 'shortBreak');
-    expect(screen.getByTestId('focus-main-card'))
+    expect(screen.getByTestId('focus-canvas'))
       .toHaveAttribute('data-focus-phase', 'shortBreak');
-    expect(screen.getByText('番茄钟 · 短休息 · 第 2/4 轮后 · 休息中')).toBeInTheDocument();
+    expect(screen.getByTestId('focus-task-pill')).toHaveTextContent('第 2/4 轮');
+    expect(screen.getByTestId('focus-clock-sub')).toHaveTextContent('番茄钟 · 短休息 · 第 2/4 轮后 · 休息中');
   });
 
-  it('非循环单次会话不渲染轮次标签，阶段属性回落到 none', () => {
-    renderMainCard(null);
-
-    expect(screen.queryByTestId('focus-main-card-cycle-tag')).not.toBeInTheDocument();
-    expect(screen.getByTestId('focus-main-card'))
-      .toHaveAttribute('data-focus-phase', 'none');
+  it('休息相位在目标 pill 标注「休息 · 第 N/M 轮」（原型 30477-30480）', () => {
+    renderCanvas(shortBreakCycle);
+    expect(screen.getByTestId('focus-task-pill')).toHaveTextContent('休息 · 第 2/4 轮');
   });
 
-  it('全屏沉浸窗暴露同样的阶段属性并沿用阶段状态文案', () => {
+  it('非循环单次会话不渲染轮次 meta，回落到模式占位', () => {
+    renderCanvas(null);
+
+    expect(screen.getByTestId('focus-task-pill')).toHaveTextContent('第 1/4 轮');
+  });
+
+  it('沉浸场景沿用阶段状态文案与相位 pill（原型沉浸舞台）', () => {
     renderFullscreen(shortBreakCycle);
 
     expect(screen.getByTestId('focus-fullscreen-scene'))
       .toHaveAttribute('data-focus-phase', 'shortBreak');
-    expect(screen.getByText('番茄钟 · 短休息 · 第 2/4 轮后 · 休息中')).toBeInTheDocument();
+    expect(screen.getByTestId('focus-fullscreen-task-pill')).toHaveTextContent('休息 · 第 2/4 轮');
+    expect(screen.getByTestId('focus-fullscreen-digits')).toHaveTextContent('05:00');
   });
 
-  it('单次会话的全屏沉浸窗阶段属性为 none', () => {
+  it('单次会话的沉浸场景阶段属性为 none', () => {
     renderFullscreen(null);
 
     expect(screen.getByTestId('focus-fullscreen-scene'))
       .toHaveAttribute('data-focus-phase', 'none');
   });
 
-  it('主卡与悬浮窗样式表为休息阶段提供独立视觉且不引入暗色基底', async () => {
+  it('画布与沉浸样式表为纸面工作台提供原型基础形态且不引入暗色基底', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
-    const gardenCss = readFileSync(
-      'src/pages/focus-timer/FocusTimerPaperScene.css',
+    const prototypeCss = readFileSync(
+      'src/pages/focus-timer/focus-prototype.css',
       'utf8',
     ) as string;
     const floatingCss = readFileSync(
@@ -149,8 +191,9 @@ describe('番茄钟循环阶段在普通主卡与全屏沉浸窗的展示', () =
       'utf8',
     ) as string;
 
-    expect(gardenCss).toContain(".focus-main-card__cycle-tag[data-focus-phase='shortBreak']");
-    expect(gardenCss).toMatch(/\.focus-main-card__mode-area\s*\{[^}]*flex-wrap:\s*wrap;/s);
+    expect(prototypeCss).toContain('.focus-dock__bar');
+    expect(prototypeCss).toContain('progress.focus-progress-ring');
+    expect(prototypeCss).not.toContain('--greenhouse-');
     expect(floatingCss).toContain('.focus-floating-window[data-focus-phase="shortBreak"]');
     expect(floatingCss).toContain('.focus-floating-window[data-focus-phase="longBreak"]');
     expect(floatingCss).toMatch(

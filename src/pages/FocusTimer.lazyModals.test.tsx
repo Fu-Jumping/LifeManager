@@ -100,6 +100,6 @@ describe('FocusTimer lazy modal loading', () => {
 
     render(<FocusTimer />);
 
-    expect(await screen.findByText('专注时刻')).toBeInTheDocument();
+    expect(await screen.findByTestId('focus-dock-bar')).toBeInTheDocument();
   });
 });

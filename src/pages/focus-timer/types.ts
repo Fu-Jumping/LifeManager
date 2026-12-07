@@ -90,6 +90,9 @@ export interface FocusTaskView {
   id: string;
   title: string;
   timeLabel?: string;
+  /** 原型副行「场景 · 预估 xx 分钟」（原型 30771） */
+  scene?: Task['scene'];
+  estimatedMinutes?: number;
   completed: boolean;
   sourceTask: Task;
 }

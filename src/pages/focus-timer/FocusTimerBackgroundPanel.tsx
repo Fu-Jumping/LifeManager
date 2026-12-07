@@ -1,9 +1,9 @@
 import React from 'react';
-import { Button, InputNumber, Popconfirm, Select } from 'antd';
-import { DeleteOutlined, FolderOpenOutlined, PictureOutlined, UploadOutlined } from '@ant-design/icons';
+import { InputNumber, Popconfirm } from 'antd';
+import { FigmaIcon } from '../../components/design-system';
 import LocalMediaThumbnail from '../../components/media/LocalMediaThumbnail';
-import { PaperTabs, paperFloatingPanelClassNames } from '../../components/paper';
-
+import { paperFloatingPanelClassNames } from '../../components/paper';
+import { FocusIconMinusLine, FocusIconPlusLine } from './prototypeIcons';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 
 type BackgroundItem = {
@@ -22,6 +22,7 @@ type FocusTimerBackgroundPanelProps = {
   onBgTimerIntervalChange: (value: number) => void;
   onImportFiles: () => void;
   onImportFolder: () => void;
+  onNextBackground?: () => void;
   onClearBackground: () => void;
   onSelectBackground: (bgId: string) => void;
   onRemoveBackground: (bgId: string) => void;
@@ -38,12 +39,17 @@ type BackgroundGridItemProps = {
 const BackgroundGridItem: React.FC<BackgroundGridItemProps> = React.memo(({ background, isSelected, onSelect, onRemove }) => {
   return (
     <div
-      className={`focus-background-panel__thumb${isSelected ? ' is-selected' : ''}`}
+      className={`focus-bg-card focus-background-panel__thumb${isSelected ? ' is-selected' : ''}`}
       title={background.name}
       onClick={() => onSelect(background.id)}
       data-focus-background-preset={background.isCustom ? 'false' : 'true'}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') onSelect(background.id);
+      }}
     >
-      <div className="focus-background-panel__thumb-frame">
+      <div className="focus-bg-thumb focus-background-panel__thumb-frame">
         <LocalMediaThumbnail
           source={background.path}
           alt={background.name}
@@ -54,6 +60,7 @@ const BackgroundGridItem: React.FC<BackgroundGridItemProps> = React.memo(({ back
         />
         {isSelected ? <span className="focus-background-panel__thumb-selected" /> : null}
       </div>
+      <span className="focus-bg-name focus-background-panel__thumb-name">{background.name}</span>
       {background.isCustom ? (
         <Popconfirm
           title="移除这张背景图？"
@@ -68,13 +75,15 @@ const BackgroundGridItem: React.FC<BackgroundGridItemProps> = React.memo(({ back
           onCancel={(event) => event?.stopPropagation()}
           classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
         >
-          <Button
-            type="text"
-            size="small"
-            icon={<DeleteOutlined />}
-            onClick={(event) => event.stopPropagation()}
+          <button
+            type="button"
             className="focus-background-panel__thumb-remove"
-          />
+            title="移除这张背景图"
+            aria-label="移除这张背景图"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <FigmaIcon name="trash" size={12} className="i" aria-hidden={true} />
+          </button>
         </Popconfirm>
       ) : null}
     </div>
@@ -89,19 +98,18 @@ type BackgroundGridProps = {
 };
 
 const BackgroundGrid: React.FC<BackgroundGridProps> = React.memo(({ backgrounds, currentBg, onSelect, onRemove }) => {
-  const containerHeight = 300;
   const backgroundScrollbar = useTransientScrollbar();
 
   return (
     <div
       className={`${backgroundScrollbar.scrollbarClassName} focus-background-panel__thumb-scroll`}
       onScroll={backgroundScrollbar.handleScroll}
-      style={{ height: containerHeight }}
+      style={{ maxHeight: 280, overflowY: 'auto' }}
     >
       {backgrounds.length === 0 ? (
-        <div style={{ padding: 24, textAlign: 'center', color: 'var(--color-text-tertiary)', fontSize: 12 }}>暂无背景图，请导入</div>
+        <div className="focus-empty-line">暂无背景图，请导入。</div>
       ) : (
-        <div className="focus-background-panel__thumb-grid">
+        <div className="focus-bg-grid focus-background-panel__thumb-grid">
           {backgrounds.map((background) => (
             <BackgroundGridItem
               key={background.id}
@@ -117,6 +125,19 @@ const BackgroundGrid: React.FC<BackgroundGridProps> = React.memo(({ backgrounds,
   );
 });
 
+const ROTATE_OPTIONS: Array<{ value: number | 'off' | 'custom'; label: string }> = [
+  { value: 'off', label: '关闭' },
+  { value: 0.5, label: '30秒' },
+  { value: 1, label: '1分钟' },
+  { value: 5, label: '5分钟' },
+  { value: 10, label: '10分钟' },
+  { value: 'custom', label: '自定义' },
+];
+
+/**
+ * 专注背景浮层内容（原型 #focus-bg-pop 24300-24336 + 11009-11112）。
+ * 轮播沿用 bgMode 语义映射（static=关闭，random_timer=间隔档）；清除背景回「纸面光影」链路保留。
+ */
 const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
   backgrounds,
   currentBg,
@@ -126,102 +147,45 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
   onBgTimerIntervalChange,
   onImportFiles,
   onImportFolder,
+  onNextBackground,
   onClearBackground,
   onSelectBackground,
   onRemoveBackground,
 }) => {
-  const bgTimerSelectValue =
-    bgTimerInterval === 0.5
-      ? '0.5'
-      : bgTimerInterval === 1
-        ? '1'
-        : bgTimerInterval === 5
-          ? '5'
-          : bgTimerInterval === 10
-            ? '10'
-            : 'custom';
+  const knownIntervals = [0.5, 1, 5, 10];
+  const isCustomRotate = bgMode === 'random_timer' && !knownIntervals.includes(bgTimerInterval);
+
+  const handleRotateChange = (value: number | 'off' | 'custom') => {
+    if (value === 'off') {
+      onBgModeChange('static');
+      return;
+    }
+    if (value === 'custom') {
+      onBgModeChange('random_timer');
+      return;
+    }
+    onBgModeChange('random_timer');
+    onBgTimerIntervalChange(value);
+  };
 
   return (
-    <div
-      className="focus-background-panel"
-      style={{
-        padding: 16,
-        width: 320,
-        color: 'var(--color-text-main)',
-        background: 'var(--color-bg-container)',
-        borderRadius: 12,
-      }}
-    >
-      <div style={{ marginBottom: 16 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
-            <PictureOutlined /> 背景设置
-          </span>
-        </div>
-        <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
-          <Button style={{ flex: 1 }} size="small" icon={<UploadOutlined />} onClick={onImportFiles}>
-            导入文件
-          </Button>
-          <Button style={{ flex: 1 }} size="small" icon={<FolderOpenOutlined />} onClick={onImportFolder}>
-            导入文件夹
-          </Button>
-          <Button style={{ flex: 1 }} size="small" onClick={onClearBackground}>
-            清除背景
-          </Button>
-        </div>
+    <div className="focus-background-panel">
+      <div className="focus-pop__head">
+        <strong>专注背景</strong>
+        <span className="focus-audio-panel__imports">
+          <button type="button" className="focus-link-btn" onClick={onImportFiles} title="导入背景图片">
+            <FigmaIcon name="download" size={11} className="i" aria-hidden={true} />
+            导入
+          </button>
+          <button type="button" className="focus-link-btn" onClick={onImportFolder} title="导入背景文件夹">
+            <FigmaIcon name="folder-open" size={11} className="i" aria-hidden={true} />
+            文件夹
+          </button>
+          <button type="button" className="focus-link-btn" onClick={onClearBackground} title="清除背景">
+            清除
+          </button>
+        </span>
       </div>
-
-      <div style={{ marginBottom: 12 }}>
-        <div style={{ marginBottom: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>切换模式</div>
-        <PaperTabs
-          items={[
-            { value: 'static', label: '固定' },
-            { value: 'random_timer', label: '定时随机' },
-          ]}
-          activeKey={bgMode}
-          onChange={(value) => onBgModeChange(value as 'static' | 'random_timer')}
-          ariaLabel="背景切换模式"
-          className="focus-settings-panel__segmented focus-background-panel__mode"
-          testId="focus-background-mode-switch"
-        />
-      </div>
-
-      {bgMode === 'random_timer' ? (
-        <div style={{ marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: 12 }}>切换间隔：</span>
-          <Select
-            size="small"
-            style={{ width: 120 }}
-            value={bgTimerSelectValue}
-            classNames={{ popup: { root: paperFloatingPanelClassNames.select } }}
-            onChange={(value) => {
-              if (value !== 'custom') {
-                onBgTimerIntervalChange(parseFloat(value));
-              }
-            }}
-            options={[
-              { label: '30s', value: '0.5' },
-              { label: '1 分钟', value: '1' },
-              { label: '5 分钟', value: '5' },
-              { label: '10 分钟', value: '10' },
-              { label: '自定义', value: 'custom' },
-            ]}
-          />
-          {bgTimerSelectValue === 'custom' ? (
-            <InputNumber
-              size="small"
-              min={0.1}
-              max={60}
-              step={0.5}
-              value={bgTimerInterval}
-              onChange={(value) => onBgTimerIntervalChange(value || 1)}
-              style={{ width: 70 }}
-              formatter={(value) => `${value} 分钟`}
-              parser={(value) => parseFloat(value!.replace(' 分钟', ''))}
-            />
-          ) : null}
-        </div>
-      ) : null}
 
       <BackgroundGrid
         backgrounds={backgrounds}
@@ -229,6 +193,72 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
         onSelect={onSelectBackground}
         onRemove={onRemoveBackground}
       />
+
+      <div className="focus-pop__divider" role="presentation" />
+      <div className="focus-bg-rotate-row" data-testid="focus-background-mode-switch">
+        <div className="focus-bg-rotate-head">
+          <span className="focus-field__label">自动轮播</span>
+          {onNextBackground ? (
+            <button type="button" className="focus-mini-btn" id="focus-bg-next-btn" title="立即切换到下一张背景" onClick={onNextBackground}>
+              换一张
+            </button>
+          ) : null}
+        </div>
+        <div className="focus-chip-row focus-chip-row--sm focus-bg-rotate-chips" role="group" aria-label="背景自动轮播间隔">
+          {ROTATE_OPTIONS.map((option) => {
+            const active = option.value === 'off'
+              ? bgMode === 'static'
+              : option.value === 'custom'
+                ? isCustomRotate
+                : bgMode === 'random_timer' && bgTimerInterval === option.value;
+            return (
+              <button
+                key={String(option.value)}
+                type="button"
+                className={`focus-chip${active ? ' is-active' : ''}`}
+                data-bg-rotate={String(option.value)}
+                aria-pressed={active}
+                onClick={() => handleRotateChange(option.value)}
+              >
+                {option.label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="focus-bg-rotate-custom" id="focus-bg-rotate-custom" hidden={!isCustomRotate}>
+          <span className="focus-field__label">切换间隔（分钟）</span>
+          <div className="focus-bg-rotate-custom__ctrl">
+            <div className="focus-stepper focus-stepper--compact">
+              <button
+                type="button"
+                className="focus-step-btn"
+                aria-label="减少轮播间隔"
+                onClick={() => onBgTimerIntervalChange(Math.max(0.1, Math.round((bgTimerInterval - 0.5) * 10) / 10))}
+              >
+                <FocusIconMinusLine />
+              </button>
+              <InputNumber
+                className="focus-bg-rotate-input"
+                min={0.1}
+                max={60}
+                step={0.5}
+                value={bgTimerInterval}
+                aria-label="自定义轮播间隔"
+                controls={false}
+                onChange={(value) => onBgTimerIntervalChange(value || 1)}
+              />
+              <button
+                type="button"
+                className="focus-step-btn"
+                aria-label="增加轮播间隔"
+                onClick={() => onBgTimerIntervalChange(Math.min(60, Math.round((bgTimerInterval + 0.5) * 10) / 10))}
+              >
+                <FocusIconPlusLine />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };

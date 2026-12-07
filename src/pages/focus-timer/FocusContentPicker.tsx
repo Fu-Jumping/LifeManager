@@ -1,6 +1,6 @@
 import React from 'react';
+import { FigmaIcon } from '../../components/design-system';
 import type { FocusSelection } from './types';
-import { PaperTabs } from '../../components/paper';
 
 export interface FocusContentPickerProps {
   selection: FocusSelection;
@@ -8,99 +8,119 @@ export interface FocusContentPickerProps {
   habits: Array<{ id: string; title: string }>;
   disabled: boolean;
   onChange: (selection: FocusSelection) => void;
+  onClose: () => void;
 }
 
-type PickerMode = 'task' | 'habit' | 'custom';
-
-const resolveInitialMode = (selection: FocusSelection): PickerMode => {
-  if (selection?.type === 'habit') return 'habit';
-  if (selection?.type === 'custom') return 'custom';
-  return 'task';
+type PickerOption = {
+  kind: 'task' | 'habit';
+  id: string;
+  label: string;
 };
 
+/**
+ * 原型 #focus-task-pop 内容引擎（原型 24199-24206 + JS 31445-31465，决策 F-12 并入目标 pill 浮层）：
+ * 搜索过滤（前 8 条）、回车精确匹配任务 / 习惯否则设为自由主题、行点击选择、运行锁定。
+ */
 export const FocusContentPicker: React.FC<FocusContentPickerProps> = ({
   selection,
   tasks,
   habits,
   disabled,
   onChange,
+  onClose,
 }) => {
-  const [mode, setMode] = React.useState<PickerMode>(() => resolveInitialMode(selection));
-  const [customLabel, setCustomLabel] = React.useState(selection?.type === 'custom' ? selection.label : '');
+  const [keyword, setKeyword] = React.useState('');
+  const searchRef = React.useRef<HTMLInputElement | null>(null);
 
   React.useEffect(() => {
-    setMode(resolveInitialMode(selection));
-    if (selection?.type === 'custom') {
-      setCustomLabel(selection.label);
-    }
-  }, [selection]);
+    searchRef.current?.focus();
+  }, []);
 
-  const modeButtons: Array<{ key: PickerMode; label: string }> = [
-    { key: 'task', label: '任务' },
-    { key: 'habit', label: '习惯' },
-    { key: 'custom', label: '自定义' },
-  ];
+  const options: PickerOption[] = React.useMemo(() => [
+    ...tasks.map((task) => ({ kind: 'task' as const, id: task.id, label: task.title })),
+    ...habits.map((habit) => ({ kind: 'habit' as const, id: habit.id, label: habit.title })),
+  ], [habits, tasks]);
+
+  const filtered = React.useMemo(() => {
+    const query = keyword.trim().toLowerCase();
+    if (!query) return options.slice(0, 8);
+    return options.filter((option) => option.label.toLowerCase().includes(query)).slice(0, 8);
+  }, [keyword, options]);
+
+  const handleSelect = (option: PickerOption) => {
+    if (disabled) return;
+    onChange(option.kind === 'task'
+      ? { type: 'task', taskId: option.id, label: option.label }
+      : { type: 'habit', habitId: option.id, label: option.label });
+    onClose();
+  };
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    const value = keyword.trim();
+    if (!value) {
+      onClose();
+      return;
+    }
+    if (disabled) {
+      onClose();
+      return;
+    }
+    const exact = options.find((option) => option.label === value);
+    if (exact) {
+      handleSelect(exact);
+      return;
+    }
+    onChange({ type: 'custom', label: value });
+    onClose();
+  };
+
+  const isActiveOption = (option: PickerOption): boolean => {
+    if (!selection) return false;
+    if (selection.type === 'task' && option.kind === 'task') return selection.taskId === option.id;
+    if (selection.type === 'habit' && option.kind === 'habit') return selection.habitId === option.id;
+    return false;
+  };
 
   return (
-    <section className="focus-content-picker" aria-label="选择专注内容">
-      <div className="focus-content-picker__title">选择专注内容</div>
-      <PaperTabs
-        className="focus-content-picker__modes"
-        items={modeButtons.map((item) => ({ value: item.key, label: item.label }))}
-        activeKey={mode}
-        onChange={(value) => setMode(value as PickerMode)}
-        ariaLabel="专注内容类型"
-        disabled={disabled}
-        testId="focus-content-picker-mode-switch"
-      />
-
-      {mode === 'task' && (
-        <div className="focus-content-picker__list transient-scrollbars" role="list">
-          {tasks.map((task) => (
-            <button
-              key={task.id}
-              type="button"
-              className={`focus-content-picker__option${selection?.type === 'task' && selection.taskId === task.id ? ' is-selected' : ''}`}
-              disabled={disabled}
-              onClick={() => onChange({ type: 'task', taskId: task.id, label: task.title })}
-            >
-              {task.title}
-            </button>
-          ))}
-          {tasks.length === 0 && <div className="focus-content-picker__empty">今天暂无可专注任务</div>}
-        </div>
-      )}
-
-      {mode === 'habit' && (
-        <div className="focus-content-picker__list transient-scrollbars" role="list">
-          {habits.map((habit) => (
-            <button
-              key={habit.id}
-              type="button"
-              className={`focus-content-picker__option${selection?.type === 'habit' && selection.habitId === habit.id ? ' is-selected' : ''}`}
-              disabled={disabled}
-              onClick={() => onChange({ type: 'habit', habitId: habit.id, label: habit.title })}
-            >
-              {habit.title}
-            </button>
-          ))}
-          {habits.length === 0 && <div className="focus-content-picker__empty">今天暂无可专注习惯</div>}
-        </div>
-      )}
-
-      {mode === 'custom' && (
+    <>
+      <div className="focus-pop__search">
+        <FigmaIcon name="search" size={14} className="i" aria-hidden={true} />
         <input
-          className="focus-content-picker__custom-input"
-          value={customLabel}
+          ref={searchRef}
+          type="text"
+          placeholder="搜索今日任务，或输入自由专注主题"
+          autoComplete="off"
+          spellCheck={false}
+          aria-label="搜索今日任务或输入自由专注主题"
           disabled={disabled}
-          placeholder="输入你要专注的内容"
-          onChange={(event) => {
-            const nextLabel = event.target.value;
-            setCustomLabel(nextLabel);
-            onChange(nextLabel.trim().length > 0 ? { type: 'custom', label: nextLabel } : null);
-          }}
+          value={keyword}
+          onChange={(event) => setKeyword(event.target.value)}
+          onKeyDown={handleKeyDown}
         />
-      )}
-    </section>
+      </div>
+      <div className="focus-task-pop__list scroll-hint-y" id="focus-task-pop-list" role="listbox" aria-label="专注目标候选">
+        {filtered.map((option) => (
+          <button
+            key={`${option.kind}-${option.id}`}
+            type="button"
+            role="option"
+            aria-selected={isActiveOption(option)}
+            className={`focus-task-option${isActiveOption(option) ? ' is-active' : ''}`}
+            disabled={disabled}
+            onClick={() => handleSelect(option)}
+          >
+            <span className="focus-task-option__dot" style={{ background: 'var(--lm-paper-accent)' }} aria-hidden="true" />
+            <span className="focus-task-option__label">{option.label}</span>
+            <span className="focus-task-option__meta">{option.kind === 'task' ? '任务' : '习惯'}</span>
+          </button>
+        ))}
+        {filtered.length === 0 ? (
+          <div className="focus-pop__hint">没有匹配的目标，回车可将输入设为自由专注主题。</div>
+        ) : null}
+      </div>
+      <div className="focus-pop__hint" id="focus-task-pop-hint">回车：以当前输入作为自由专注主题</div>
+    </>
   );
 };

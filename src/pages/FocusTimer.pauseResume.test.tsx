@@ -144,7 +144,7 @@ describe('FocusTimer pause and resume', () => {
     expect(screen.getByText('00:03')).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(getTimerButtonByTitle('暂停计时'));
+      fireEvent.click(getTimerButtonByTitle('暂停'));
       await Promise.resolve();
     });
 
@@ -164,7 +164,7 @@ describe('FocusTimer pause and resume', () => {
     expect(screen.getByText('00:03')).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(getTimerButtonByTitle('继续专注'));
+      fireEvent.click(getTimerButtonByTitle('继续'));
       await Promise.resolve();
     });
 
@@ -191,25 +191,21 @@ describe('FocusTimer pause and resume', () => {
     (window as any).__focus_session_emit__ = focusSession.emit;
     await flushPromises();
 
+    // 新结构：顶栏三段页签切到倒计时；目标 pill 浮层回车设自由主题
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /计时模式：正计时/ }));
+      fireEvent.click(screen.getByRole('button', { name: '倒计时' }));
       await Promise.resolve();
     });
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('menuitem', { name: '自定义倒计时' }));
+      fireEvent.click(screen.getByTestId('focus-task-pill'));
       await Promise.resolve();
     });
 
     await act(async () => {
-      fireEvent.click(screen.getByText('自定义'));
-      await Promise.resolve();
-    });
-
-    await act(async () => {
-      fireEvent.change(screen.getByPlaceholderText('输入你要专注的内容'), {
-        target: { value: 'Resume Countdown' },
-      });
+      const search = screen.getByPlaceholderText('搜索今日任务，或输入自由专注主题');
+      fireEvent.change(search, { target: { value: 'Resume Countdown' } });
+      fireEvent.keyDown(search, { key: 'Enter' });
       await Promise.resolve();
     });
 
@@ -239,7 +235,7 @@ describe('FocusTimer pause and resume', () => {
     expect(screen.getByText('00:58')).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(getTimerButtonByTitle('暂停计时'));
+      fireEvent.click(getTimerButtonByTitle('暂停'));
       await Promise.resolve();
     });
 
@@ -262,7 +258,7 @@ describe('FocusTimer pause and resume', () => {
     expect(screen.getByText('00:58')).toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(getTimerButtonByTitle('继续专注'));
+      fireEvent.click(getTimerButtonByTitle('继续'));
       await Promise.resolve();
     });
 
@@ -319,7 +315,7 @@ describe('FocusTimer pause and resume', () => {
     expect(screen.queryByText('Resume Task B')).not.toBeInTheDocument();
 
     await act(async () => {
-      fireEvent.click(getTimerButtonByTitle('暂停计时'));
+      fireEvent.click(getTimerButtonByTitle('暂停'));
       await Promise.resolve();
     });
     await emitSnapshot(createFocusSessionSnapshot({
@@ -341,7 +337,7 @@ describe('FocusTimer pause and resume', () => {
     });
 
     await act(async () => {
-      fireEvent.click(getTimerButtonByTitle('继续专注'));
+      fireEvent.click(getTimerButtonByTitle('继续'));
       await Promise.resolve();
     });
 
