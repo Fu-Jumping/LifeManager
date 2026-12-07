@@ -3,13 +3,16 @@ import { App } from 'antd';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import dayjs from 'dayjs';
 import type { DietFavorite, DietRecord } from '../../../types';
 import DietQuickEntryCard from './DietQuickEntryCard';
+import { HealthToastProvider } from '../../HealthRecord/components/HealthToast';
 
 const {
   saveDietRecordMock,
   saveDietFavoriteMock,
   authorizedMediaUrlMock,
+  getDBMock,
 } = vi.hoisted(() => ({
   saveDietRecordMock: vi.fn(async (record: DietRecord) => ({
     record,
@@ -22,6 +25,7 @@ const {
     created: true,
   })),
   authorizedMediaUrlMock: vi.fn(() => undefined),
+  getDBMock: vi.fn(async () => ({ dietFavorites: [] })),
 }));
 
 vi.mock('../../../commands/wellness', () => ({
@@ -29,16 +33,29 @@ vi.mock('../../../commands/wellness', () => ({
   saveDietFavorite: saveDietFavoriteMock,
 }));
 
+vi.mock('../../../services/db', () => ({
+  getDB: getDBMock,
+  DB_UPDATED_EVENT: 'lifemanager:db-updated',
+}));
+
 vi.mock('../../../services/mediaAuthorization', () => ({
   useAuthorizedLocalMediaUrl: authorizedMediaUrlMock,
 }));
 
-describe('DietQuickEntryCard', () => {
+const renderCard = (props: Partial<React.ComponentProps<typeof DietQuickEntryCard>> = {}) => render(
+  <App>
+    <HealthToastProvider>
+      <DietQuickEntryCard date="2026-03-01" {...props} />
+    </HealthToastProvider>
+  </App>,
+);
+
+describe('DietQuickEntryCard（原型 composer 录入条）', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it('loads editing data into the left quick-entry form and submits updates through saveDietRecord', async () => {
+  it('keeps editing data loading and submits updates through saveDietRecord after persistence', async () => {
     const onSaved = vi.fn();
     const editingRecord: DietRecord = {
       id: 'diet-1',
@@ -55,23 +72,24 @@ describe('DietQuickEntryCard', () => {
       deletedAt: null,
     };
 
-    render(
-      <App>
-        <DietQuickEntryCard
-          date="2026-03-01"
-          editingRecord={editingRecord}
-          onSaved={onSaved}
-        />
-      </App>,
-    );
+    renderCard({ editingRecord, onSaved });
 
-    expect(await screen.findByDisplayValue('旧午餐')).toBeInTheDocument();
+    const nameInput = await screen.findByDisplayValue('旧午餐');
+    expect(nameInput).toHaveClass('composer-input');
+
+    // 展开区收纳全部字段（决策 H-7）
+    expect(screen.getByTestId('diet-type-chip-lunch')).toHaveClass('is-on');
+    expect(screen.getByText('餐后感受')).toBeInTheDocument();
+    expect(screen.getByText('标签')).toBeInTheDocument();
+    expect(screen.getByText('花费')).toBeInTheDocument();
+    expect(screen.getByText('餐盘 / 可视化食物')).toBeInTheDocument();
+    expect(screen.getByText('照片')).toBeInTheDocument();
+    expect(screen.getByTestId('diet-submit-btn')).toHaveTextContent('保存修改');
+    expect(screen.getByText('取消编辑')).toBeInTheDocument();
     expect(screen.getByText('编辑中')).toBeInTheDocument();
 
-    const nameInput = screen.getByPlaceholderText('例如：食堂二楼黄焖鸡');
     fireEvent.change(nameInput, { target: { value: '新午餐' } });
-
-    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
+    fireEvent.click(screen.getByTestId('diet-submit-btn'));
 
     await waitFor(() => {
       expect(saveDietRecordMock).toHaveBeenCalledWith(
@@ -88,14 +106,13 @@ describe('DietQuickEntryCard', () => {
     });
 
     expect(onSaved).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: 'diet-1',
-        name: '新午餐',
-      }),
+      expect.objectContaining({ id: 'diet-1', name: '新午餐' }),
     );
+    // 保存成功反馈走页内 toast（真实持久化成功之后）
+    expect(screen.getByTestId('health-toast')).toHaveTextContent('已更新这条饮食记录');
   });
 
-  it('fills the form from an active favorite and can save the meal as a new record', async () => {
+  it('fills the form from an active favorite, quick-submits by Enter, and saves a new record', async () => {
     const onSaved = vi.fn();
     const activeFavorite: DietFavorite = {
       id: 'favorite-1',
@@ -109,20 +126,15 @@ describe('DietQuickEntryCard', () => {
       lastUsedAt: null,
     };
 
-    render(
-      <App>
-        <DietQuickEntryCard
-          date="2026-03-01"
-          activeFavorite={activeFavorite}
-          onSaved={onSaved}
-        />
-      </App>,
-    );
+    renderCard({ activeFavorite, onSaved });
 
     expect(await screen.findByDisplayValue('鸡胸肉沙拉')).toBeInTheDocument();
     expect(screen.getByText('来自常吃')).toBeInTheDocument();
+    expect(screen.getByTestId('diet-feeling-chip-light')).toHaveClass('is-on');
 
-    fireEvent.click(screen.getByRole('button', { name: '保存记录' }));
+    // Enter 快速提交（原型 composer-input 行为）
+    const nameInput = screen.getByDisplayValue('鸡胸肉沙拉');
+    fireEvent.keyDown(nameInput, { key: 'Enter' });
 
     await waitFor(() => {
       expect(saveDietRecordMock).toHaveBeenCalledWith(
@@ -137,24 +149,17 @@ describe('DietQuickEntryCard', () => {
     });
 
     expect(onSaved).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText('录入成功')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '再录入一个' }));
-    expect(screen.queryByText('录入成功')).not.toBeInTheDocument();
+    expect(screen.getByTestId('health-toast').textContent).toMatch(/已记入/);
   });
 
-  it('saves the current form as a favorite from the quick-entry card', async () => {
-    render(
-      <App>
-        <DietQuickEntryCard date="2026-03-01" />
-      </App>,
-    );
+  it('saves the current form as a favorite from the composer detail row', async () => {
+    renderCard();
 
-    fireEvent.change(screen.getByPlaceholderText('例如：食堂二楼黄焖鸡'), {
+    fireEvent.change(screen.getByLabelText('这一餐吃了什么'), {
       target: { value: '常吃燕麦酸奶' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /保存到常吃/ }));
+    fireEvent.click(screen.getByTestId('diet-save-fav'));
 
     await waitFor(() => {
       expect(saveDietFavoriteMock).toHaveBeenCalledWith(
@@ -167,114 +172,78 @@ describe('DietQuickEntryCard', () => {
     });
   });
 
-  it('keeps the quick-entry actions fixed outside the field scroll area', () => {
-    const onFieldScroll = vi.fn();
+  it('keeps the composer shell contract: single row, detail region, fav trigger, and quick actions', () => {
+    renderCard();
 
-    render(
-      <App>
-        <DietQuickEntryCard
-          date="2026-03-01"
-          fieldScrollTestId="health-diet-entry-scroll"
-          fieldScrollClassName="health-diet-entry-scroll transient-scrollbars"
-          onFieldScroll={onFieldScroll}
-        />
-      </App>,
-    );
+    const composer = screen.getByTestId('diet-quick-entry-card');
+    expect(composer).toHaveClass('diet-composer');
+    expect(composer.querySelector('.composer-row')).not.toBeNull();
+    expect(composer.querySelector('.composer-detail')).not.toBeNull();
+    expect(screen.getByTestId('fav-manage-trigger')).toHaveTextContent('常吃 (0)');
+    expect(screen.getByTestId('diet-submit-btn')).toHaveTextContent('记入饮食');
+    expect(screen.getByText('☆ 存为常吃')).toBeInTheDocument();
+    expect(screen.getByText(/清\s*空/)).toBeInTheDocument();
 
-    const card = document.querySelector('.diet-quick-entry-card');
-    const fields = screen.getByTestId('health-diet-entry-scroll');
-    const actions = screen.getByTestId('diet-quick-entry-actions');
-
-    expect(card).not.toBeNull();
-    expect(fields).toHaveClass('diet-quick-entry-fields');
-    expect(fields).toHaveClass('health-diet-entry-scroll');
-    expect(fields).toHaveClass('transient-scrollbars');
-    expect(card).toContainElement(fields);
-    expect(card).toContainElement(actions);
-    expect(fields).not.toContainElement(actions);
-    expect(actions).toHaveTextContent(/保存到常吃/);
-    expect(actions).toHaveTextContent(/清\s*空/);
-    expect(actions).toHaveTextContent(/保存记录/);
+    // 无内容时 composer 收起（原型默认收起态）
+    expect(composer).not.toHaveClass('is-open');
   });
 
-  it('marks the meal name input as a single material field when allowClear is enabled', () => {
-    render(
-      <App>
-        <DietQuickEntryCard date="2026-03-01" />
-      </App>,
-    );
+  it('maps meal chips to their default times', async () => {
+    renderCard();
 
-    const nameInput = screen.getByPlaceholderText('例如：食堂二楼黄焖鸡');
-    const materialRoot = nameInput.closest('.ant-input-affix-wrapper') ?? nameInput;
+    fireEvent.click(await screen.findByTestId('diet-type-chip-breakfast'));
+    fireEvent.change(screen.getByLabelText('这一餐吃了什么'), { target: { value: '早餐套餐' } });
+    fireEvent.click(screen.getByTestId('diet-submit-btn'));
 
-    expect(materialRoot).toHaveClass('diet-quick-entry-name-input');
-  });
-
-  it('applies default time when breakfast lunch and dinner are selected', async () => {
-    const chooseMealType = async (label: '早餐' | '午餐' | '晚餐') => {
-      const mealTypeSelect = document.querySelector('.ant-select.ant-select-single');
-      expect(mealTypeSelect).not.toBeNull();
-      fireEvent.mouseDown(mealTypeSelect as HTMLElement);
-      const option = (await screen.findAllByText(label)).at(-1);
-      expect(option).toBeDefined();
-      fireEvent.click(option as HTMLElement);
-    };
-
-    const assertMealDefaultTime = async (
-      mealName: string,
-      bootstrapLabel: '早餐' | '午餐' | '晚餐',
-      targetLabel: '早餐' | '午餐' | '晚餐',
-      expectedType: 'breakfast' | 'lunch' | 'dinner',
-      expectedTime: string,
-    ) => {
-      saveDietRecordMock.mockClear();
-      const { unmount } = render(
-        <App>
-          <DietQuickEntryCard date="2026-03-01" />
-        </App>,
+    await waitFor(() => {
+      expect(saveDietRecordMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: 'breakfast', time: '08:00' }),
       );
+    });
+  });
 
-      fireEvent.change(screen.getByPlaceholderText('例如：食堂二楼黄焖鸡'), {
-        target: { value: mealName },
-      });
-      await chooseMealType(bootstrapLabel);
-      await chooseMealType(targetLabel);
-      fireEvent.click(screen.getByRole('button', { name: '保存记录' }));
+  it('expands the icon picker inside the composer detail with a transient scrollbar', () => {
+    renderCard();
 
-      await waitFor(() => {
-        expect(saveDietRecordMock).toHaveBeenLastCalledWith(
-          expect.objectContaining({
-            type: expectedType,
-            time: expectedTime,
-          }),
-        );
-      });
+    fireEvent.click(screen.getByTestId('diet-icon-picker-toggle'));
 
-      unmount();
-    };
+    expect(screen.getByTestId('diet-icon-picker-scroll-container')).toHaveClass('transient-scrollbars');
+    expect(screen.getByTestId('diet-icon-picker-scroll-container')).toBeInTheDocument();
+  });
 
-    await assertMealDefaultTime('早餐套餐', '午餐', '早餐', 'breakfast', '08:00');
-    await assertMealDefaultTime('午饭套餐', '早餐', '午餐', 'lunch', '12:00');
-    await assertMealDefaultTime('晚饭套餐', '早餐', '晚餐', 'dinner', '17:00');
-  }, 60000);
-
-  it('uses compact feeling labels, meal default times, and transient scrollbar icon picker', async () => {
-    render(
+  it('pre-fills the missing meal slot from the skeleton row and opens the composer', async () => {
+    const { rerender } = render(
       <App>
-        <DietQuickEntryCard date="2026-03-01" />
+        <HealthToastProvider>
+          <DietQuickEntryCard date="2026-03-01" prefilledSlot={null} />
+        </HealthToastProvider>
       </App>,
     );
 
-    expect(screen.getByText('没饱')).toBeInTheDocument();
-    expect(screen.getByText('吃撑')).toBeInTheDocument();
-    expect(screen.getByText('难吃')).toBeInTheDocument();
-    expect(screen.getByText('好吃')).toBeInTheDocument();
-    expect(screen.queryByRole('img', { name: 'plus' })).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: '展开餐盘选择' }));
-
-    expect(screen.getByTestId('diet-icon-picker-scroll-container')).toHaveClass(
-      'transient-scrollbars',
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <DietQuickEntryCard
+            date="2026-03-01"
+            prefilledSlot={{ mealType: 'dinner', time: '18:30', nonce: 1 }}
+          />
+        </HealthToastProvider>
+      </App>,
     );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('diet-type-chip-dinner')).toHaveClass('is-on');
+    });
+    const timeInput = document.querySelector('.diet-time-picker input') as HTMLInputElement;
+    expect(timeInput?.value).toBe('18:30');
+  });
+
+  it('warns when submitting without a name and keeps the previous state', () => {
+    renderCard();
+
+    fireEvent.click(screen.getByTestId('diet-submit-btn'));
+
+    expect(saveDietRecordMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId('health-toast')).not.toHaveTextContent('已记入');
   });
 });

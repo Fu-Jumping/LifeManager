@@ -59,7 +59,6 @@ describe('DietRecordPage lazy modal loading', () => {
       </AntdApp>,
     );
 
-    expect(screen.getByText('健康记录')).toBeInTheDocument();
     expect(screen.getByTestId('health-record-active-section')).toHaveTextContent('diet');
     expect(screen.getByTestId('water-tracker')).toBeInTheDocument();
     expect(screen.getByTestId('diet-quick-entry-card')).toBeInTheDocument();

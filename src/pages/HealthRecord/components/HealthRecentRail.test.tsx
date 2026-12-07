@@ -1,0 +1,204 @@
+import { App } from 'antd';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DailyWater, DietRecord, SleepRecord } from '../../../types';
+import HealthRecentRail from './HealthRecentRail';
+import { HealthToastProvider } from './HealthToast';
+
+const { getDBMock } = vi.hoisted(() => ({
+  getDBMock: vi.fn(),
+}));
+
+vi.mock('../../../services/db', () => ({
+  getDB: getDBMock,
+  DB_UPDATED_EVENT: 'lifemanager:db-updated',
+}));
+
+const dietRecord = (overrides: Partial<DietRecord> = {}): DietRecord => ({
+  id: overrides.id ?? 'd1',
+  date: overrides.date ?? '2026-05-10',
+  time: overrides.time ?? '08:10',
+  type: overrides.type ?? 'breakfast',
+  name: overrides.name ?? '燕麦碗',
+  icons: [],
+  tags: [],
+  createdAt: '2026-05-10T00:00:00.000Z',
+  updatedAt: '2026-05-10T00:00:00.000Z',
+  deletedAt: overrides.deletedAt ?? null,
+});
+
+const sleepRecord = (overrides: Partial<SleepRecord> = {}): SleepRecord => ({
+  id: overrides.id ?? 's1',
+  date: overrides.date ?? '2026-05-10',
+  bedTime: overrides.bedTime ?? '23:20',
+  wakeTime: overrides.wakeTime ?? '07:00',
+  duration: overrides.duration ?? 460,
+  quality: overrides.quality ?? 4,
+  tags: [],
+  sleepLatencyMinutes: overrides.sleepLatencyMinutes ?? 15,
+  nightAwakenings: overrides.nightAwakenings ?? 1,
+  createdAt: '2026-05-10T00:00:00.000Z',
+  updatedAt: '2026-05-10T07:00:00.000Z',
+  deletedAt: null,
+});
+
+const waterRecord = (overrides: Partial<DailyWater> = {}): DailyWater => ({
+  id: overrides.id ?? 'w1',
+  date: overrides.date ?? '2026-05-10',
+  amount: overrides.amount ?? 2000,
+  goal: overrides.goal ?? 2000,
+  goalUpdatedAt: '2026-05-10T00:00:00.000Z',
+  intakes: [],
+  createdAt: '2026-05-10T00:00:00.000Z',
+  updatedAt: '2026-05-10T00:00:00.000Z',
+  deletedAt: null,
+});
+
+const renderRail = (
+  activeSection: 'diet' | 'sleep',
+  onSelectDate = vi.fn(),
+) => render(
+  <App>
+    <HealthToastProvider>
+      <HealthRecentRail
+        activeSection={activeSection}
+        selectedDateText="2026-05-10"
+        todayText="2026-05-10"
+        onSelectDate={onSelectDate}
+      />
+    </HealthToastProvider>
+  </App>,
+);
+
+describe('HealthRecentRail（左栏最近记录）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('renders the diet week rows with meal icons, water state, and the two foot stats', async () => {
+    getDBMock.mockResolvedValue({
+      dietRecords: [
+        dietRecord({ type: 'breakfast' }),
+        dietRecord({ id: 'd2', type: 'lunch', time: '12:25' }),
+        dietRecord({ id: 'd3', type: 'snack', time: '15:30' }),
+      ],
+      sleepRecords: [],
+      waterRecords: [waterRecord({ amount: 1400 })],
+      settings: { diet: { dailyWaterGoal: 2000 } },
+    });
+
+    renderRail('diet');
+
+    const list = await screen.findByTestId('health-rail-list');
+    const rows = list.querySelectorAll('[data-testid="health-side-row"]');
+    expect(rows).toHaveLength(7);
+
+    // 选中行高亮 + 今天标记
+    const selectedRow = rows[0];
+    expect(selectedRow).toHaveClass('is-selected');
+    expect(selectedRow.textContent).toContain('今天');
+    expect(selectedRow.textContent).toContain('1400 mL');
+
+    // 栏头与栏脚统计（真实派生：7 天里只有今天有数据）
+    expect(list.parentElement?.textContent).toContain('最近饮食与饮水');
+    expect(screen.getByText('7 天')).toBeInTheDocument();
+    expect(screen.getByText('7 天饮水达标')).toBeInTheDocument();
+    expect(screen.getByText('三餐完整天数')).toBeInTheDocument();
+  });
+
+  it('jumps the selected date when a diet rail row is clicked', async () => {
+    getDBMock.mockResolvedValue({
+      dietRecords: [],
+      sleepRecords: [],
+      waterRecords: [],
+      settings: { diet: { dailyWaterGoal: 2000 } },
+    });
+    const onSelectDate = vi.fn();
+
+    renderRail('diet', onSelectDate);
+
+    const rows = await screen.findAllByTestId('health-side-row');
+    fireEvent.click(rows[2]);
+
+    expect(onSelectDate).toHaveBeenCalledTimes(1);
+    expect(onSelectDate.mock.calls[0][0]).toBe('2026-05-08');
+  });
+
+  it('renders sleep rows with stars, duration, and the sleep foot averages', async () => {
+    getDBMock.mockResolvedValue({
+      dietRecords: [],
+      sleepRecords: [
+        sleepRecord({ quality: 4, sleepLatencyMinutes: 15 }),
+        sleepRecord({ id: 's2', date: '2026-05-09', bedTime: '00:10', wakeTime: '07:10', quality: 3, sleepLatencyMinutes: 20 }),
+      ],
+      waterRecords: [],
+      settings: { diet: { dailyWaterGoal: 2000 } },
+    });
+
+    renderRail('sleep');
+
+    const rows = await screen.findAllByTestId('health-side-row');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveClass('is-selected');
+    // 净睡眠 = 在床 460 - 15 = 445 → 7h 25m
+    expect(rows[0].textContent).toContain('7h 25m');
+    expect(rows[0].textContent).toContain('23:20 → 07:00');
+    expect(rows[0].querySelectorAll('.ssr-stars i.is-on')).toHaveLength(4);
+    expect(rows[1].querySelectorAll('.ssr-stars i.is-on')).toHaveLength(3);
+
+    // 默认「近14天」窗口（既有行为回归）：栏头计数显示窗口而非总数
+    expect(screen.getByText('14 天')).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: '睡眠历史显示范围' })).toBeInTheDocument();
+    expect(screen.getByText('7 晚均入睡')).toBeInTheDocument();
+    expect(screen.getByText('7 晚均起床')).toBeInTheDocument();
+    // 两晚入睡均值：(23:20=1400 + 24:10=1450) / 2 = 1425 → 23:45
+    expect(screen.getByText('23:45')).toBeInTheDocument();
+  });
+
+  it('filters the sleep list between the recent-14-days window and all records', async () => {
+    getDBMock.mockResolvedValue({
+      dietRecords: [],
+      sleepRecords: [
+        sleepRecord({ quality: 4 }),
+        sleepRecord({ id: 's2', date: '2026-05-09', bedTime: '00:10', wakeTime: '07:10', quality: 3, sleepLatencyMinutes: 20 }),
+        // 20 天前的旧记录：近14天窗口外，切「全部」才出现
+        sleepRecord({ id: 's3', date: '2026-04-20', bedTime: '22:00', wakeTime: '06:00', quality: 2, sleepLatencyMinutes: 10 }),
+      ],
+      waterRecords: [],
+      settings: { diet: { dailyWaterGoal: 2000 } },
+    });
+
+    renderRail('sleep');
+
+    // 默认近14天：旧记录不显示，计数显示窗口
+    await waitFor(() => {
+      expect(screen.getByText('14 天')).toBeInTheDocument();
+    });
+    expect(screen.getAllByTestId('health-side-row')).toHaveLength(2);
+
+    // 切「全部」：旧记录出现，计数改为总晚数
+    fireEvent.click(screen.getByRole('radio', { name: '全部' }));
+
+    expect(await screen.findAllByTestId('health-side-row')).toHaveLength(3);
+    expect(screen.getByText('3 晚')).toBeInTheDocument();
+
+    // 切回近14天
+    fireEvent.click(screen.getByRole('radio', { name: '近14天' }));
+    expect(screen.getAllByTestId('health-side-row')).toHaveLength(2);
+    expect(screen.getByText('14 天')).toBeInTheDocument();
+  });
+
+  it('shows the empty placeholder when no sleep records exist', async () => {
+    getDBMock.mockResolvedValue({
+      dietRecords: [],
+      sleepRecords: [],
+      waterRecords: [],
+      settings: { diet: { dailyWaterGoal: 2000 } },
+    });
+
+    renderRail('sleep');
+
+    expect(await screen.findByTestId('health-rail-empty')).toHaveTextContent('暂无睡眠记录');
+  });
+});

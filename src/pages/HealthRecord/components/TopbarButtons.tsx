@@ -1,0 +1,181 @@
+import React, { useState } from 'react';
+import { DatePicker } from 'antd';
+import type { Dayjs } from 'dayjs';
+import { FigmaIcon } from '../../../components/design-system';
+import { paperFloatingPanelClassNames } from '../../../components/paper';
+import { useHealthCsvImport } from './HealthCsvContext';
+import type { HealthRecordSection } from './HealthRecordScene';
+
+/* 页面顶栏按钮组（原型 .wb-topbar.health-topbar，24392-24413）。
+   左：左栏折叠钮 + 健康类型页签；右：CSV 钮（仅睡眠板块）+ 日期导航组 + 回到今天。
+   日历图标钮为决策 H-4 新增：保留 AntD DatePicker 任意日跳能力。 */
+
+interface TopbarButtonsProps {
+  activeSection: HealthRecordSection;
+  leftOpen: boolean;
+  isToday: boolean;
+  dateLabel: string;
+  selectedDate: Dayjs;
+  onToggleLeft: () => void;
+  onSectionChange: (section: HealthRecordSection) => void;
+  onMoveDay: (delta: number) => void;
+  onBackToday: () => void;
+  onPickDate: (date: Dayjs) => void;
+}
+
+const TopbarButtons: React.FC<TopbarButtonsProps> = ({
+  activeSection,
+  leftOpen,
+  isToday,
+  dateLabel,
+  selectedDate,
+  onToggleLeft,
+  onSectionChange,
+  onMoveDay,
+  onBackToday,
+  onPickDate,
+}) => {
+  const { openCsvImport } = useHealthCsvImport();
+  const [pickerOpen, setPickerOpen] = useState(false);
+
+  return (
+    <>
+      <div className="wb-topbar__left">
+        <button
+          type="button"
+          className="paper-btn paper-btn--sm paper-btn--icon sidebar-toggle"
+          id="health-toggle-left-btn"
+          data-testid="health-toggle-left-btn"
+          data-side="left"
+          aria-expanded={leftOpen}
+          aria-label="切换最近记录栏"
+          title="切换最近记录栏"
+          onClick={onToggleLeft}
+        >
+          <FigmaIcon name="sidebar-left" size={15} className="i" />
+        </button>
+
+        <div className="tm-tablist" role="group" aria-label="健康记录类型" data-testid="health-section-tabs">
+          <button
+            type="button"
+            className="tm-tab"
+            data-health-section="diet"
+            aria-pressed={activeSection === 'diet'}
+            data-testid="health-tab-diet"
+            onClick={() => {
+              if (activeSection !== 'diet') onSectionChange('diet');
+            }}
+          >
+            <FigmaIcon name="utensils" size={15} className="i" />
+            饮食与饮水
+          </button>
+          <button
+            type="button"
+            className="tm-tab"
+            data-health-section="sleep"
+            aria-pressed={activeSection === 'sleep'}
+            data-testid="health-tab-sleep"
+            onClick={() => {
+              if (activeSection !== 'sleep') onSectionChange('sleep');
+            }}
+          >
+            <FigmaIcon name="moon" size={15} className="i" />
+            睡眠作息
+          </button>
+        </div>
+      </div>
+
+      <div className="wb-topbar__right">
+        <button
+          type="button"
+          className="paper-btn paper-btn--sm health-csv-btn"
+          id="health-csv-btn"
+          data-testid="health-csv-btn"
+          hidden={activeSection !== 'sleep'}
+          onClick={openCsvImport}
+        >
+          <FigmaIcon name="download" size={15} className="i" />
+          <span className="health-csv-btn__text">导入 CSV</span>
+        </button>
+
+        <div className="health-daynav" role="group" aria-label="切换日期" data-testid="health-daynav">
+          <button
+            type="button"
+            className="paper-btn paper-btn--sm paper-btn--icon"
+            id="health-prev-day-btn"
+            data-testid="health-prev-day-btn"
+            aria-label="前一天"
+            onClick={() => onMoveDay(-1)}
+          >
+            <FigmaIcon name="chevron-left" size={14} className="i" />
+          </button>
+          <button
+            type="button"
+            className="paper-btn paper-btn--sm health-daynav__label"
+            id="health-today-btn"
+            data-testid="health-today-btn"
+            aria-label={`回到今天，当前查看 ${dateLabel}`}
+            onClick={onBackToday}
+          >
+            <FigmaIcon name="calendar" size={14} className="i" />
+            <span id="health-date-text" data-testid="health-date-text">{dateLabel}</span>
+          </button>
+          <button
+            type="button"
+            className="paper-btn paper-btn--sm paper-btn--icon"
+            id="health-next-day-btn"
+            data-testid="health-next-day-btn"
+            aria-label="后一天"
+            onClick={() => onMoveDay(1)}
+          >
+            <FigmaIcon name="chevron-right" size={14} className="i" />
+          </button>
+          {/* 决策 H-4：日历图标钮开 DatePicker 浮层保留任意日跳。
+              弹层锚点为紧随其后的隐形 DatePicker 壳（sr-only 尺寸），本体不占顶栏版面（截图对比 #4/#18/#26）。 */}
+          <button
+            type="button"
+            className="paper-btn paper-btn--sm paper-btn--icon"
+            id="health-date-picker-button"
+            data-testid="health-date-picker-button"
+            aria-label="选择日期"
+            aria-haspopup="dialog"
+            aria-expanded={pickerOpen}
+            onClick={() => setPickerOpen((open) => !open)}
+          >
+            <FigmaIcon name="calendar" size={14} className="i" />
+          </button>
+          <span className="health-date-picker-anchor">
+            <DatePicker
+              value={selectedDate}
+              open={pickerOpen}
+              onOpenChange={(open) => setPickerOpen(open)}
+              data-testid="health-date-picker"
+              format="YYYY-MM-DD"
+              allowClear={false}
+              inputReadOnly
+              classNames={{ root: 'health-date-picker-anchor-host', popup: { root: paperFloatingPanelClassNames.datePicker } }}
+              onChange={(value) => {
+                if (value) {
+                  onPickDate(value);
+                  setPickerOpen(false);
+                }
+              }}
+            />
+          </span>
+        </div>
+
+        <button
+          type="button"
+          className="paper-btn paper-btn--sm health-backtoday"
+          id="health-back-today-btn"
+          data-testid="health-back-today-btn"
+          hidden={isToday}
+          onClick={onBackToday}
+        >
+          回到今天
+        </button>
+      </div>
+    </>
+  );
+};
+export default TopbarButtons;

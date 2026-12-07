@@ -5,6 +5,20 @@ import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import HealthRecordScene from './components/HealthRecordScene';
 
+vi.mock('../../services/db', () => ({
+  getDB: vi.fn(async () => ({
+    dietRecords: [],
+    sleepRecords: [],
+    waterRecords: [],
+    settings: { diet: { dailyWaterGoal: 2000 } },
+  })),
+  DB_UPDATED_EVENT: 'lifemanager:db-updated',
+  updateDB: vi.fn(async () => ({})),
+  prewarmDB: vi.fn(async () => ({})),
+  replaceAllData: vi.fn(async () => ({})),
+  applySyncRecords: vi.fn(async () => ({})),
+}));
+
 const readWorkspaceText = (filePath: string): string => {
   const nodeProcess = process as NodeJS.Process & {
     getBuiltinModule?: (name: 'fs') => typeof import('node:fs');
@@ -13,7 +27,9 @@ const readWorkspaceText = (filePath: string): string => {
 };
 
 const healthRecordSceneCss = readWorkspaceText('src/pages/HealthRecord/HealthRecordScene.css');
+const healthPrototypeCss = readWorkspaceText('src/pages/HealthRecord/health-prototype.css');
 const healthRecordSceneSource = readWorkspaceText('src/pages/HealthRecord/components/HealthRecordScene.tsx');
+const sharedPrototypeCss = readWorkspaceText('src/styles/paper-prototype-shared.css');
 
 if (!(globalThis as { ResizeObserver?: unknown }).ResizeObserver) {
   (globalThis as {
@@ -46,7 +62,6 @@ const renderScene = (
     activeSection: 'sleep',
     selectedDate: dayjs('2026-05-10'),
     selectedDateText: '2026-05-10',
-    sectionIntro: '围绕昨夜主睡眠与午睡补记，持续观察作息规律和恢复感。',
     isToday: false,
     onSectionChange: vi.fn(),
     onTodayClick: vi.fn(),
@@ -59,11 +74,12 @@ const renderScene = (
   return { ...view, props };
 };
 
-describe('HealthRecordScene', () => {
-  it('renders the paper workbench contract without greenhouse surface assets', () => {
+describe('HealthRecordScene（原型三段壳合同）', () => {
+  it('renders the prototype health-shell three-band structure without hero copy or greenhouse assets', () => {
     const { container } = renderScene();
 
     const scene = screen.getByTestId('health-record-figma-scene');
+    expect(scene).toHaveClass('health-shell');
     expect(scene).toHaveClass('health-record-figma-scene--sleep');
     expect(scene).toHaveAttribute('data-active-section', 'sleep');
     expect(scene).toHaveAttribute('data-background-source', 'paper');
@@ -71,64 +87,142 @@ describe('HealthRecordScene', () => {
     expect(scene).toHaveAttribute('data-layout', 'workbench');
     expect(scene).not.toHaveAttribute('data-background-asset');
     expect(scene).not.toHaveAttribute('data-health-surface-asset');
-    expect(scene).not.toHaveAttribute('data-generated-ui-assets');
-    expect(screen.queryByTestId('health-record-hero-plant')).not.toBeInTheDocument();
-    expect(screen.getByTestId('health-record-stage')).toContainElement(
-      screen.getByTestId('health-scene-child'),
-    );
-    expect(screen.getByTestId('health-record-stage').closest('.health-record-figma-scene__workspace')).toHaveAttribute(
-      'data-workspace-surface',
-      'paper',
-    );
-    expect(screen.queryByTestId('health-record-ai-chat-entry')).not.toBeInTheDocument();
 
-    expect(healthRecordSceneCss).toContain('background: var(--lm-paper-bg)');
-    expect(healthRecordSceneCss).toContain('width: min(calc(100% - 32px), 1500px)');
-    expect(healthRecordSceneCss).toContain('.health-record-paper-panel');
-    expect(healthRecordSceneCss).toContain('--lm-paper-surface');
-    // 负向守卫：确认已删除的温室素材路径不再出现。
-    expect(healthRecordSceneCss).not.toContain('figma-greenhouse');
-    expect(healthRecordSceneCss).not.toContain('generated-health');
-    expect(healthRecordSceneCss).not.toContain('backdrop-filter: blur');
+    // 顶栏 → 工作台（左栏 + 主舞台）三段结构
+    expect(screen.getByTestId('health-topbar')).toBeInTheDocument();
+    expect(screen.getByTestId('health-workbench')).toBeInTheDocument();
+    expect(screen.getByTestId('health-side')).toBeInTheDocument();
+    const stage = screen.getByTestId('health-body');
+    expect(stage).toHaveClass('health-stage');
+    expect(stage).toContainElement(screen.getByTestId('health-scene-child'));
+
+    // hero 大标题与副标题按原型退役（铁律 9）
+    expect(container.querySelector('h1')).toBeNull();
+    expect(screen.queryByTestId('health-record-hero')).not.toBeInTheDocument();
+
+    // App 合同保留：SR 锚点
+    expect(screen.getByTestId('health-record-restore-selected-date')).toHaveTextContent('2026-05-10');
+    expect(screen.getByTestId('health-record-active-section')).toHaveTextContent('sleep');
+
+    // 不挂拖窗（公共约定 §3.3）
+    expect(healthRecordSceneSource).not.toContain('-webkit-app-region');
+
+    // 样式来源与负向守卫
+    expect(healthPrototypeCss).toContain('Extracted 1:1 from docs/design/2026-11-29-decarding-prototype.html');
+    expect(healthPrototypeCss).toContain('.health-rail');
+    expect(healthPrototypeCss).toContain('--h-bg: var(--lm-paper-surface)');
+    expect(sharedPrototypeCss).toContain('.wb-topbar {');
+    expect(healthRecordSceneCss).toContain('font-family: var(--lm-paper-font)');
+    expect(healthPrototypeCss).not.toContain('figma-greenhouse');
+    expect(healthPrototypeCss).not.toContain('backdrop-filter: blur');
     expect(container.innerHTML).not.toContain('.figma');
   });
 
-  it('renders paper section tabs and routes scene controls', () => {
+  it('routes the prototype topbar tabs and keeps aria-pressed in sync', () => {
     const onSectionChange = vi.fn();
-    const onTodayClick = vi.fn();
 
     renderScene({
       activeSection: 'diet',
-      sectionIntro: '延续原有饮食与饮水工作流，保持低阻力连续记录。',
       onSectionChange,
-      onTodayClick,
     });
 
-    const scene = screen.getByTestId('health-record-figma-scene');
-    expect(scene).toHaveClass('health-record-figma-scene--diet');
-    expect(screen.getByRole('tablist', { name: '健康记录子界面' })).toHaveAttribute(
-      'data-testid',
-      'health-record-section-switch',
-    );
-    expect(screen.getByRole('tab', { name: '饮食/饮水' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    const tablist = screen.getByRole('group', { name: '健康记录类型' });
+    expect(tablist).toHaveAttribute('data-testid', 'health-section-tabs');
+    expect(screen.getByTestId('health-tab-diet')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('health-tab-sleep')).toHaveAttribute('aria-pressed', 'false');
+    expect(tablist).toHaveTextContent('饮食与饮水');
+    expect(tablist).toHaveTextContent('睡眠作息');
 
-    fireEvent.click(screen.getByRole('tab', { name: '睡眠' }));
-    fireEvent.click(screen.getByRole('button', { name: /今天/ }));
-
+    fireEvent.click(screen.getByTestId('health-tab-sleep'));
     expect(onSectionChange).toHaveBeenCalledWith('sleep');
-    expect(onTodayClick).toHaveBeenCalledTimes(1);
   });
 
-  it('marks the health date picker with the paper floating class', () => {
-    const { container } = renderScene();
-    const datePicker = container.querySelector('.health-record-date-picker');
-    expect(datePicker).not.toBeNull();
-    expect(healthRecordSceneSource).toContain('paper-floating');
-    expect(healthRecordSceneSource).not.toContain('figmaGreenhouse');
-    expect(healthRecordSceneSource).not.toContain('GeneratedEmptyState');
-    expect(healthRecordSceneCss).toContain('.health-record-date-picker.ant-picker');
+  it('shows the CSV button only in the sleep section and drives the day navigation', () => {
+    const onMove = vi.fn();
+    const onToday = vi.fn();
+    const onPick = vi.fn();
+
+    const firstView = renderScene({
+      activeSection: 'sleep',
+      isToday: false,
+      onTodayClick: onToday,
+      onSelectedDateChange: onPick,
+    });
+
+    const csvButton = screen.getByTestId('health-csv-btn');
+    expect(csvButton).not.toHaveAttribute('hidden');
+
+    // 前后翻日按钮
+    fireEvent.click(screen.getByTestId('health-prev-day-btn'));
+    fireEvent.click(screen.getByTestId('health-next-day-btn'));
+    expect(onPick).toHaveBeenCalledTimes(2);
+
+    // 非今天显示「回到今天」
+    const backToday = screen.getByTestId('health-back-today-btn');
+    expect(backToday).not.toHaveAttribute('hidden');
+    fireEvent.click(backToday);
+    expect(onToday).toHaveBeenCalledTimes(1);
+
+    // 日期标签显示 MM/DD · 周几（非今天）
+    expect(screen.getByTestId('health-date-text')).toHaveTextContent('05/10');
+    expect(screen.getByTestId('health-date-text')).toHaveTextContent('周日');
+
+    // 日期标签点击 = 回到今天（原型语义）
+    fireEvent.click(screen.getByTestId('health-today-btn'));
+    expect(onToday).toHaveBeenCalledTimes(2);
+
+    // DatePicker 图标钮保留任意日跳
+    expect(screen.getByTestId('health-date-picker-button')).toBeInTheDocument();
+
+    // 切到饮食板块后 CSV 按钮隐藏
+    firstView.unmount();
+    renderScene({
+      activeSection: 'diet',
+      isToday: true,
+    });
+    expect(screen.getByTestId('health-csv-btn')).toHaveAttribute('hidden');
+    expect(screen.getByTestId('health-back-today-btn')).toHaveAttribute('hidden');
+    // 日期标签按真实「今天」计算（场景内部取当天日期；固定测试日期显示为 MM/DD · 周几）
+    expect(screen.getByTestId('health-date-text')).toHaveTextContent('05/10');
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it('toggles the recent-record rail and keeps its hidden state in sync', () => {
+    renderScene();
+
+    const toggle = screen.getByTestId('health-toggle-left-btn');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('health-side')).not.toHaveAttribute('hidden');
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByTestId('health-side')).toHaveAttribute('hidden');
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('health-side')).not.toHaveAttribute('hidden');
+  });
+
+  it('moves the selected date with arrow keys and exempts focused inputs', () => {
+    const onSelectedDateChange = vi.fn();
+
+    const { container } = renderScene({ onSelectedDateChange });
+
+    fireEvent.keyDown(document.body, { key: 'ArrowUp' });
+    expect(onSelectedDateChange).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(document.body, { key: 'ArrowDown' });
+    expect(onSelectedDateChange).toHaveBeenCalledTimes(2);
+
+    // 输入控件聚焦时豁免（原型 JS 33232-33247 守卫）
+    const input = document.createElement('input');
+    container.appendChild(input);
+    input.focus();
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    expect(onSelectedDateChange).toHaveBeenCalledTimes(2);
+
+    // 组合键豁免
+    fireEvent.keyDown(document.body, { key: 'ArrowUp', ctrlKey: true });
+    expect(onSelectedDateChange).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,120 +1,67 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   App,
   Button,
-  Card,
-  Collapse,
   Form,
   Image,
   Input,
   InputNumber,
+  Popover,
   Select,
-  Space,
   TimePicker,
-  Typography,
   theme,
 } from 'antd';
 import type { InputRef } from 'antd';
-import {
-  CameraOutlined,
-  CheckCircleOutlined,
-  DeleteOutlined,
-  StarOutlined,
-} from '@ant-design/icons';
+import { CameraOutlined, DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
-import customParseFormat from 'dayjs/plugin/customParseFormat';
 import { v4 as uuidv4 } from 'uuid';
 import {
   saveDietFavorite,
   saveDietRecord,
 } from '../../../commands/wellness';
 import {
-  FEELING_ICON_NAMES,
-  MEAL_ICON_NAMES,
   MEAL_LABELS,
   TAG_LABELS,
 } from '../../../constants/diet';
 import { DIET_ICON_CATEGORIES } from '../../../data/dietIcons';
-import { PaperTag } from '../../../components/paper';
+import { PaperTag, paperFloatingPanelClassNames } from '../../../components/paper';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { useAuthorizedLocalMediaUrl } from '../../../services/mediaAuthorization';
 import type { DietFavorite, DietFeeling, DietRecord, FoodSource, MealType } from '../../../types';
 import { ICON_MAP } from '../../../utils/icons';
 import { filePathToLifeManagerFileUrl } from '../../../utils/urlUtils';
-import PaperSegmentedControl from '../../../components/PaperSegmentedControl';
-import { GeneratedIcon } from '../../../components/generated-icons/GeneratedIcon';
-import { IconLabel } from '../../../components/generated-icons/IconLabel';
-import type { GeneratedIconName } from '../../../assets/generated-icons/generatedIconManifest';
+import { useHealthToast } from '../../HealthRecord/components/HealthToastContext';
+import { ProtoStarIcon, ProtoUtensilIcon } from '../../HealthRecord/components/healthPrototypeIcons';
+import { FavoritePopoverContent } from './DietFavoriteViews';
+import useDietFavorites, { inferMealTypeByHour } from './useDietFavorites';
 
-const { Text } = Typography;
-dayjs.extend(customParseFormat);
+/* 饮食录入条（原型 .diet-composer / .composer-*，13884-14008 + JS 32265-32411）。
+   单行名称 + Enter 快速提交 + 常吃(N) 浮层触发 + 主提交钮；展开区收纳既有全部字段
+   （餐次 / 时间 / 感受 / 标签 / 花费 / 餐盘图标 / 照片，决策 H-7）。AntD 表单与保存逻辑保留：
+   保存仍走 saveDietRecord，等真实持久化成功后才反馈成功。 */
 
-interface DietQuickEntryCardProps {
-  date: string;
-  editingRecord?: DietRecord | null;
-  activeFavorite?: DietFavorite | null;
-  onSaved?: (record: DietRecord) => void;
-  onFavoriteSaved?: (favorite: DietFavorite) => void;
-  onCancelEdit?: () => void;
-  onClearFavorite?: () => void;
-  fieldScrollClassName?: string;
-  fieldScrollTestId?: string;
-  onFieldScroll?: React.UIEventHandler<HTMLDivElement>;
-}
-
-const requireFeelingIconName = (value: DietFeeling): GeneratedIconName => {
-  const iconName = FEELING_ICON_NAMES[value];
-  if (!iconName) {
-    throw new Error(`Missing generated diet feeling icon: ${value}`);
-  }
-  return iconName;
-};
-
-const FEELING_OPTIONS: { value: DietFeeling; label: string; iconName: GeneratedIconName }[] = [
-  { value: 'hungry', label: '没饱', iconName: requireFeelingIconName('hungry') },
-  { value: 'perfect', label: '正好', iconName: requireFeelingIconName('perfect') },
-  { value: 'full', label: '饱了', iconName: requireFeelingIconName('full') },
-  { value: 'stuffed', label: '吃撑', iconName: requireFeelingIconName('stuffed') },
-  { value: 'greasy', label: '难吃', iconName: requireFeelingIconName('greasy') },
-  { value: 'light', label: '好吃', iconName: requireFeelingIconName('light') },
+/* 感受六档保留既有真实数据档位（决策 H-2）；小图标按原型（截图对比 #8）移除，只留文字。 */
+const FEELING_OPTIONS: { value: DietFeeling; label: string }[] = [
+  { value: 'hungry', label: '没饱' },
+  { value: 'perfect', label: '正好' },
+  { value: 'full', label: '饱了' },
+  { value: 'stuffed', label: '吃撑' },
+  { value: 'greasy', label: '难吃' },
+  { value: 'light', label: '好吃' },
 ];
 
-const MEAL_OPTIONS = Object.entries(MEAL_LABELS).map(([value, label]) => {
-  const mealType = value as MealType;
-  return {
-    value: mealType,
-    label: <IconLabel name={MEAL_ICON_NAMES[mealType]} label={label} size={14} />,
-  };
-});
+const MEAL_TYPE_ORDER: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 
 const TAG_OPTIONS = Object.entries(TAG_LABELS).map(([value, label]) => ({
   value: value as FoodSource,
   label,
 }));
 
-const getDefaultMealType = (): MealType => {
-  const hour = dayjs().hour();
-  if (hour >= 5 && hour < 10) return 'breakfast';
-  if (hour >= 10 && hour < 15) return 'lunch';
-  if (hour >= 15 && hour < 21) return 'dinner';
-  return 'snack';
-};
-
 const DEFAULT_MEAL_TIME_MAP: Partial<Record<MealType, string>> = {
   breakfast: '08:00',
   lunch: '12:00',
   dinner: '17:00',
 };
-
-const buildBaseDraft = () => ({
-  time: dayjs(),
-  type: getDefaultMealType(),
-  name: '',
-  tags: [] as FoodSource[],
-  feeling: 'perfect' as DietFeeling,
-  cost: undefined as number | undefined,
-});
 
 const resolveTimeValue = (value?: string) => {
   if (!value) {
@@ -125,6 +72,70 @@ const resolveTimeValue = (value?: string) => {
   return parsed.isValid() ? parsed : dayjs();
 };
 
+interface DietQuickEntryCardProps {
+  date: string;
+  editingRecord?: DietRecord | null;
+  activeFavorite?: DietFavorite | null;
+  onSaved?: (record: DietRecord) => void;
+  onFavoriteSaved?: (favorite: DietFavorite) => void;
+  onCancelEdit?: () => void;
+  onClearFavorite?: () => void;
+  /** 骨架行预填信号：把缺失餐次与默认时间带回录入条（原型 data-fill-slot 行为）。 */
+  prefilledSlot?: { mealType: MealType; time: string; nonce: number } | null;
+}
+
+/** 餐次四选 chips（Form.Item 受控适配器；onPick 供默认时间联动）。 */
+const TypeChipsField: React.FC<{
+  value?: MealType;
+  onChange?: (value: MealType) => void;
+  onPick?: (value: MealType) => void;
+}> = ({ value, onChange, onPick }) => (
+  <div className="chip-set" data-testid="diet-type-chips">
+    {MEAL_TYPE_ORDER.map((mealType) => {
+      const active = value === mealType;
+      return (
+        <button
+          key={mealType}
+          type="button"
+          className={`chip${active ? ' is-on' : ''}`}
+          aria-pressed={active}
+          data-testid={`diet-type-chip-${mealType}`}
+          onClick={() => {
+            onChange?.(mealType);
+            onPick?.(mealType);
+          }}
+        >
+          {MEAL_LABELS[mealType] || mealType}
+        </button>
+      );
+    })}
+  </div>
+);
+
+/** 感受六选 chips，单选可反选（Form.Item 受控适配器）。 */
+const FeelingChipsField: React.FC<{
+  value?: DietFeeling;
+  onChange?: (value: DietFeeling | undefined) => void;
+}> = ({ value, onChange }) => (
+  <div className="chip-set" data-testid="diet-quick-entry-feeling-switch">
+    {FEELING_OPTIONS.map((option) => {
+      const active = value === option.value;
+      return (
+        <button
+          key={option.value}
+          type="button"
+          className={`chip${active ? ' is-on' : ''}`}
+          aria-pressed={active}
+          data-testid={`diet-feeling-chip-${option.value}`}
+          onClick={() => onChange?.(active ? undefined : option.value)}
+        >
+          {option.label}
+        </button>
+      );
+    })}
+  </div>
+);
+
 const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   date,
   editingRecord,
@@ -133,12 +144,11 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   onFavoriteSaved,
   onCancelEdit,
   onClearFavorite,
-  fieldScrollClassName,
-  fieldScrollTestId,
-  onFieldScroll,
+  prefilledSlot,
 }) => {
   const [form] = Form.useForm();
   const { message } = App.useApp();
+  const { showToast } = useHealthToast();
   const { token } = theme.useToken();
   const inputRef = useRef<InputRef | null>(null);
   const [imagePath, setImagePath] = useState<string | undefined>(undefined);
@@ -146,21 +156,47 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   const [iconPickerExpanded, setIconPickerExpanded] = useState(false);
   const [savingRecord, setSavingRecord] = useState(false);
   const [savingFavorite, setSavingFavorite] = useState(false);
-  const [successVisible, setSuccessVisible] = useState(false);
+  const [favPopoverOpen, setFavPopoverOpen] = useState(false);
   const authorizedImageUrl = useAuthorizedLocalMediaUrl(imagePath);
   const iconPickerScrollbar = useTransientScrollbar();
-  const selectClassNames = { popup: { root: 'paper-floating' } };
-  const timePickerClassNames = { popup: { root: 'paper-floating' } };
+  const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
+  const timePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
+
+  const favoritesApi = useDietFavorites({
+    quickLogDate: date,
+    onApplyFavorite: (favorite) => {
+      setFavPopoverOpen(false);
+      onClearFavorite?.();
+      form.setFieldsValue({
+        name: favorite.name,
+        tags: favorite.tags,
+        feeling: favorite.feeling ?? 'perfect',
+      });
+      setSelectedIcons(favorite.icons ?? []);
+      setImagePath(undefined);
+      setIconPickerExpanded(false);
+      inputRef.current?.focus();
+    },
+    showToast,
+  });
+
+  const nameValue = Form.useWatch('name', form) ?? '';
+  const isComposerOpen = Boolean(String(nameValue).trim()) || Boolean(editingRecord) || Boolean(activeFavorite);
 
   const applyCreateDefaults = () => {
-    form.setFieldsValue(buildBaseDraft());
+    form.setFieldsValue({
+      time: dayjs(),
+      type: inferMealTypeByHour(dayjs().hour()),
+      name: '',
+      tags: [],
+      feeling: 'perfect' as DietFeeling,
+      cost: undefined,
+    });
     setImagePath(undefined);
     setSelectedIcons([]);
   };
 
   useEffect(() => {
-    setSuccessVisible(false);
-
     if (editingRecord) {
       form.setFieldsValue({
         time: resolveTimeValue(editingRecord.time),
@@ -180,12 +216,12 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     }
 
     if (activeFavorite) {
-      const draft = buildBaseDraft();
       form.setFieldsValue({
-        ...draft,
+        time: resolveTimeValue(),
+        type: form.getFieldValue('type') ?? 'dinner',
         name: activeFavorite.name,
         tags: activeFavorite.tags,
-        feeling: activeFavorite.feeling ?? draft.feeling,
+        feeling: activeFavorite.feeling ?? 'perfect',
       });
       setSelectedIcons(activeFavorite.icons);
       setImagePath(undefined);
@@ -194,6 +230,17 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
 
     applyCreateDefaults();
   }, [activeFavorite, date, editingRecord, form]);
+
+  // 骨架行点击：预填缺失餐次与默认时间并聚焦（原型 JS 32413-32425）。
+  useEffect(() => {
+    if (!prefilledSlot) return;
+    form.setFieldsValue({
+      type: prefilledSlot.mealType,
+      time: resolveTimeValue(prefilledSlot.time),
+    });
+    setIconPickerExpanded(false);
+    inputRef.current?.focus();
+  }, [prefilledSlot?.nonce]);
 
   const selectedIconPreview = useMemo(() => (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -211,21 +258,19 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                width: 36,
-                height: 36,
+                width: 30,
+                height: 30,
                 borderRadius: '50%',
                 background: token.colorBgContainer,
                 boxShadow: `0 0 0 1px ${token.colorBorderSecondary}`,
               }}
             >
-              <IconComponent size={20} color={token.colorPrimary} />
+              <IconComponent size={16} color={token.colorPrimary} />
             </div>
           );
         })
       ) : (
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          暂未选择可视化食物
-        </Text>
+        <span className="composer-icon-empty">暂未选择可视化食物</span>
       )}
     </div>
   ), [selectedIcons, token.colorBgContainer, token.colorBorderSecondary, token.colorPrimary]);
@@ -279,11 +324,9 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
 
   const handleMealTypeChange = (mealType: MealType) => {
     const defaultTime = DEFAULT_MEAL_TIME_MAP[mealType];
-    if (!defaultTime) {
-      return;
+    if (defaultTime) {
+      form.setFieldValue('time', dayjs(defaultTime, 'HH:mm'));
     }
-
-    form.setFieldValue('time', dayjs(defaultTime, 'HH:mm'));
   };
 
   const handleSubmit = async (values: {
@@ -297,6 +340,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     const trimmedName = values.name.trim();
     if (!trimmedName) {
       message.warning('请输入这顿饭的名称');
+      inputRef.current?.focus();
       return;
     }
 
@@ -321,8 +365,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       };
 
       const result = await saveDietRecord(record);
-      message.success(editingRecord ? '饮食记录已更新' : '饮食记录已保存');
-      setSuccessVisible(true);
+      showToast(editingRecord ? '已更新这条饮食记录' : `已记入${MEAL_LABELS[values.type] || values.type} · ${record.time}`);
       resetCreateFlow();
       onSaved?.(result.record);
     } catch (error) {
@@ -371,141 +414,194 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     }
   };
 
-  const contextTag = editingRecord
-    ? <PaperTag tone="accent">编辑中</PaperTag>
-    : activeFavorite
-      ? <PaperTag>来自常吃</PaperTag>
-      : null;
-
   return (
-    <Card
-      className="diet-quick-entry-card health-diet-entry-card"
-      styles={{ body: { padding: 14 } }}
-      title={(
-        <Space size={8}>
-          <span>{editingRecord ? '编辑这顿饭' : '快速记一餐'}</span>
-          {contextTag}
-        </Space>
-      )}
-      extra={
-        editingRecord || activeFavorite ? (
-          <Button
-            size="small"
-            type="text"
-            onClick={() => {
-              resetCreateFlow();
-              setSuccessVisible(false);
-            }}
-          >
-            返回新增
-          </Button>
-        ) : null
-      }
+    <section
+      className={`diet-composer${isComposerOpen ? ' is-open' : ''}`}
+      data-testid="diet-quick-entry-card"
+      aria-label={editingRecord ? '编辑这顿饭' : '记录一餐'}
     >
       <Form
         form={form}
         layout="vertical"
         className="diet-quick-entry-form"
-        initialValues={buildBaseDraft()}
         onFinish={(values) => void handleSubmit(values)}
       >
-        <div
-          data-testid={fieldScrollTestId ?? 'diet-quick-entry-fields'}
-          className={[
-            'diet-quick-entry-fields',
-            fieldScrollClassName,
-          ].filter(Boolean).join(' ')}
-          onScroll={onFieldScroll}
-        >
-          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
-            {successVisible ? (
-              <Alert
-                type="success"
-                showIcon
-                icon={<CheckCircleOutlined />}
-                title="录入成功"
-                description="表单已清空，可以继续补记下一餐。"
-                action={(
-                  <Button
-                    size="small"
-                    type="link"
-                    onClick={() => {
-                      setSuccessVisible(false);
-                      inputRef.current?.focus();
-                    }}
-                  >
-                    再录入一个
-                  </Button>
-                )}
-              />
-            ) : null}
-
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-            <Form.Item
-              name="time"
-              label="时间"
-              rules={[{ required: true, message: '请选择时间' }]}
-              style={{ marginBottom: 12 }}
-            >
-              <TimePicker format="HH:mm" style={{ width: '100%' }} classNames={timePickerClassNames} />
-            </Form.Item>
-            <Form.Item
-              name="type"
-              label="餐次"
-              rules={[{ required: true, message: '请选择餐次' }]}
-              style={{ marginBottom: 12 }}
-            >
-              <Select
-                options={MEAL_OPTIONS}
-                onChange={handleMealTypeChange}
-                classNames={selectClassNames}
-              />
-            </Form.Item>
-          </div>
-
-          <Form.Item
-            name="name"
-            label="这顿吃了什么"
-            rules={[{ required: true, message: '请输入这顿饭的名称' }]}
-            style={{ marginBottom: 12 }}
-          >
+        <div className="composer-row">
+          <span className="composer-emoji" aria-hidden="true">
+            <ProtoUtensilIcon />
+          </span>
+          <Form.Item name="name" style={{ flex: '1 1 auto', minWidth: 0, marginBottom: 0 }}>
             <Input
               ref={inputRef}
-              className="diet-quick-entry-name-input"
-              allowClear
-              placeholder="例如：食堂二楼黄焖鸡"
+              className="composer-input diet-quick-entry-name-input"
+              variant="borderless"
+              autoComplete="off"
+              placeholder="记录这一餐吃了什么…（按 Enter 快速记入）"
+              aria-label="这一餐吃了什么"
               maxLength={60}
+              onKeyDown={(event) => {
+                // Enter 快速记入（原型 JS 32365-32371；输入法组合中不触发）。
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  form.submit();
+                }
+              }}
             />
           </Form.Item>
 
-          <Form.Item label="餐盘 / 可视化食物" style={{ marginBottom: 12 }}>
-            <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+          <Popover
+            open={favPopoverOpen}
+            onOpenChange={setFavPopoverOpen}
+            trigger="click"
+            placement="bottomRight"
+            rootClassName={paperFloatingPanelClassNames.dropdown}
+            content={(
+              <FavoritePopoverContent
+                api={favoritesApi}
+                onAfterAction={() => setFavPopoverOpen(false)}
+              />
+            )}
+          >
+            <button
+              type="button"
+              className="composer-fav-trigger"
+              id="fav-manage-trigger"
+              data-testid="fav-manage-trigger"
+              title="从常吃菜谱快速点选或管理"
+              aria-haspopup="dialog"
+              aria-expanded={favPopoverOpen}
+            >
+              <ProtoStarIcon />
+              <span>常吃 ({favoritesApi.favoriteCount})</span>
+            </button>
+          </Popover>
+
+          <Button
+            type="primary"
+            className="health-btn health-btn--primary"
+            id="diet-submit-btn"
+            data-testid="diet-submit-btn"
+            htmlType="submit"
+            loading={savingRecord}
+          >
+            {editingRecord ? '保存修改' : '记入饮食'}
+          </Button>
+        </div>
+
+        <div className="composer-detail" id="diet-composer-detail">
+          <div className="composer-detail__inner">
+            <div className="chip-field">
+              <span className="chip-field__label">餐次</span>
+              <Form.Item name="type" noStyle>
+                <TypeChipsField onPick={handleMealTypeChange} />
+              </Form.Item>
+            </div>
+
+            <div className="chip-field">
+              <span className="chip-field__label">时间</span>
+              <Form.Item name="time" noStyle>
+                <TimePicker
+                  format="HH:mm"
+                  className="diet-time-picker"
+                  classNames={timePickerClassNames}
+                  aria-label="用餐时间"
+                  allowClear={false}
+                />
+              </Form.Item>
+            </div>
+
+            <div className="chip-field">
+              <span className="chip-field__label">餐后感受</span>
+              <Form.Item name="feeling" noStyle>
+                <FeelingChipsField />
+              </Form.Item>
+            </div>
+
+            <div className="chip-field">
+              <span className="chip-field__label">标签</span>
+              <Form.Item name="tags" noStyle>
+                <Select
+                  mode="multiple"
+                  allowClear
+                  placeholder="选择标签"
+                  options={TAG_OPTIONS}
+                  className="composer-ant-select"
+                  classNames={selectClassNames}
+                  aria-label="这顿饭的标签"
+                />
+              </Form.Item>
+            </div>
+
+            <div className="chip-field">
+              <span className="chip-field__label">花费</span>
+              <Form.Item name="cost" noStyle>
+                <InputNumber
+                  min={0}
+                  precision={2}
+                  placeholder="选填"
+                  className="composer-ant-input-number"
+                  aria-label="花费"
+                />
+              </Form.Item>
+            </div>
+
+            <div className="composer-actions">
+              {editingRecord ? (
+                <Button
+                  type="default"
+                  className="health-btn health-btn--quiet health-btn--xs"
+                  onClick={() => {
+                    resetCreateFlow();
+                  }}
+                >
+                  取消编辑
+                </Button>
+              ) : null}
+              <Button
+                type="default"
+                className="health-btn health-btn--quiet health-btn--xs"
+                data-testid="diet-save-fav"
+                onClick={() => void handleSaveFavorite()}
+                loading={savingFavorite}
+              >
+                ☆ {activeFavorite ? '更新常吃' : '存为常吃'}
+              </Button>
+              <Button
+                type="default"
+                className="health-btn health-btn--quiet health-btn--xs"
+                onClick={() => resetCreateFlow()}
+              >
+                清空
+              </Button>
+            </div>
+
+            <div className="composer-extra-section">
+              <div className="composer-extra-section__head">
+                <span>餐盘 / 可视化食物</span>
+                {editingRecord || activeFavorite ? (
+                  <PaperTag tone="accent">{editingRecord ? '编辑中' : '来自常吃'}</PaperTag>
+                ) : null}
+              </div>
               {selectedIconPreview}
               <Button
                 type="dashed"
                 block
                 onClick={() => setIconPickerExpanded((previous) => !previous)}
+                data-testid="diet-icon-picker-toggle"
               >
                 {iconPickerExpanded ? '收起餐盘选择' : '展开餐盘选择'}
               </Button>
               {iconPickerExpanded ? (
                 <div
                   data-testid="diet-icon-picker-scroll-container"
-                  className={`${iconPickerScrollbar.scrollbarClassName} diet-icon-picker-scroll`}
+                  className={`${iconPickerScrollbar.scrollbarClassName} diet-icon-picker-scroll composer-icon-scroll`}
                   onScroll={iconPickerScrollbar.handleScroll}
                 >
                   {DIET_ICON_CATEGORIES.map((category) => (
                     <div key={category.id}>
-                      <Text strong style={{ display: 'block', marginBottom: 6 }}>
-                        {category.name}
-                      </Text>
-                      <div
-                        style={{
-                          display: 'grid',
-                          gridTemplateColumns: 'repeat(auto-fill, minmax(84px, 1fr))',
-                          gap: 6,
-                        }}
-                      >
+                      <span className="composer-icon-category">{category.name}</span>
+                      <div className="composer-icon-grid">
                         {category.icons.map((icon) => {
                           const IconComponent = ICON_MAP[icon.id];
                           if (!IconComponent) {
@@ -514,32 +610,15 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
 
                           const selected = selectedIcons.includes(icon.id);
                           return (
-                            <Button
+                            <button
                               key={icon.id}
-                              type="default"
+                              type="button"
+                              className={`composer-icon-tile${selected ? ' is-on' : ''}`}
                               onClick={() => handleToggleIcon(icon.id)}
-                              style={{
-                                height: 'auto',
-                                padding: 8,
-                                borderRadius: 12,
-                                borderColor: selected ? token.colorPrimary : token.colorBorderSecondary,
-                                background: selected ? token.colorPrimaryBg : token.colorBgContainer,
-                              }}
                             >
-                              <Space orientation="vertical" size={4} style={{ width: '100%' }}>
-                                <IconComponent size={20} color={selected ? token.colorPrimary : token.colorText} />
-                                <span
-                                  style={{
-                                    whiteSpace: 'normal',
-                                    lineHeight: 1.2,
-                                    fontSize: 11,
-                                    color: token.colorTextSecondary,
-                                  }}
-                                >
-                                  {icon.label}
-                                </span>
-                              </Space>
-                            </Button>
+                              <IconComponent size={20} color={selected ? token.colorPrimary : token.colorText} />
+                              <span>{icon.label}</span>
+                            </button>
                           );
                         })}
                       </div>
@@ -547,142 +626,52 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                   ))}
                 </div>
               ) : null}
-            </Space>
-          </Form.Item>
+            </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 132px', gap: 10 }}>
-            <Form.Item name="tags" label="标签" style={{ marginBottom: 12 }}>
-              <Select
-                mode="multiple"
-                allowClear
-                placeholder="选择这顿饭的标签"
-                options={TAG_OPTIONS}
-                classNames={selectClassNames}
-              />
-            </Form.Item>
-
-            <Form.Item name="cost" label="花费" style={{ marginBottom: 12 }}>
-              <InputNumber
-                min={0}
-                precision={2}
-                placeholder="选填"
-                style={{ width: '100%' }}
-              />
-            </Form.Item>
+            <div className="composer-extra-section">
+              <div className="composer-extra-section__head">
+                <span>照片</span>
+              </div>
+              {imagePath ? (
+                <div
+                  style={{
+                    position: 'relative',
+                    borderRadius: 8,
+                    overflow: 'hidden',
+                    border: `1px solid ${token.colorBorderSecondary}`,
+                    maxWidth: 260,
+                  }}
+                >
+                  <Image
+                    src={authorizedImageUrl}
+                    alt="diet-entry"
+                    style={{ width: '100%', maxHeight: 200, objectFit: 'cover', display: 'block' }}
+                  />
+                  <Button
+                    danger
+                    type="primary"
+                    shape="circle"
+                    icon={<DeleteOutlined />}
+                    onClick={() => setImagePath(undefined)}
+                    style={{ position: 'absolute', top: 8, right: 8 }}
+                    aria-label="移除照片"
+                  />
+                </div>
+              ) : (
+                <Button
+                  type="dashed"
+                  icon={<CameraOutlined />}
+                  onClick={() => void handleSelectImage()}
+                  data-testid="diet-photo-select"
+                >
+                  添加照片
+                </Button>
+              )}
+            </div>
           </div>
-
-          <Form.Item name="feeling" label="吃完感觉" style={{ marginBottom: 12 }}>
-            <PaperSegmentedControl
-              options={FEELING_OPTIONS.map((option) => ({
-                value: option.value,
-                label: (
-                  <span className="diet-quick-entry-card__feeling-label">
-                    <GeneratedIcon
-                      name={option.iconName}
-                      size={18}
-                      label={option.label}
-                      decorative
-                    />
-                    <span>{option.label}</span>
-                  </span>
-                ),
-              }))}
-              ariaLabel="吃完感觉"
-              className="diet-quick-entry-card__feeling health-paper-segmented"
-              testId="diet-quick-entry-feeling-switch"
-            />
-          </Form.Item>
-
-          <Collapse
-            ghost
-            items={[
-              {
-                key: 'media',
-                label: '更多信息',
-                children: (
-                  <Space orientation="vertical" size={10} style={{ width: '100%' }}>
-                    {imagePath ? (
-                      <div
-                        style={{
-                          position: 'relative',
-                          borderRadius: 16,
-                          overflow: 'hidden',
-                          border: `1px solid ${token.colorBorderSecondary}`,
-                        }}
-                      >
-                        <Image
-                          src={authorizedImageUrl}
-                          alt="diet-entry"
-                          style={{ width: '100%', maxHeight: 220, objectFit: 'cover' }}
-                        />
-                        <Button
-                          danger
-                          type="primary"
-                          shape="circle"
-                          icon={<DeleteOutlined />}
-                          onClick={() => setImagePath(undefined)}
-                          style={{ position: 'absolute', top: 12, right: 12 }}
-                        />
-                      </div>
-                    ) : (
-                      <Button
-                        type="dashed"
-                        block
-                        icon={<CameraOutlined />}
-                        onClick={() => void handleSelectImage()}
-                      >
-                        添加照片
-                      </Button>
-                    )}
-                  </Space>
-                ),
-              },
-            ]}
-          />
-          </Space>
         </div>
-
-          <div
-            data-testid="diet-quick-entry-actions"
-            className="diet-quick-entry-actions"
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              gap: 12,
-              marginTop: 14,
-              flexWrap: 'wrap',
-            }}
-          >
-            <Space wrap>
-              <Button
-                icon={<StarOutlined />}
-                onClick={() => void handleSaveFavorite()}
-                loading={savingFavorite}
-              >
-                {activeFavorite ? '更新常吃' : '保存到常吃'}
-              </Button>
-            </Space>
-
-            <Space wrap>
-              <Button
-                onClick={() => {
-                  resetCreateFlow();
-                  setSuccessVisible(false);
-                }}
-              >
-                清空
-              </Button>
-              <Button
-                type="primary"
-                htmlType="submit"
-                loading={savingRecord}
-              >
-                {editingRecord ? '保存修改' : '保存记录'}
-              </Button>
-            </Space>
-          </div>
       </Form>
-    </Card>
+    </section>
   );
 };
 

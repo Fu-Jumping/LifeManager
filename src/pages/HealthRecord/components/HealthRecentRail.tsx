@@ -1,0 +1,225 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import dayjs from 'dayjs';
+import type { DailyWater, DietRecord, SleepRecord } from '../../../types';
+import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
+import { isActiveSyncEntity } from '../../../utils/syncFilters';
+import HealthRecordRangeSwitch from './HealthRecordRangeSwitch';
+import {
+  ALL_MEAL_TYPES,
+  computeDietWeekStats,
+  computeSleepKpis,
+  fmtDur,
+  mealPeriodOf,
+  minToHm,
+  resolveSleepWindow,
+  weekdayLabel,
+} from './healthMetrics';
+import { MealPeriodIcon } from './healthPrototypeIcons';
+
+/* 左侧最近记录栏（原型 #health-side 13454-13660 + JS 31883-31923 / 32601-32636）。
+   饮食：最近 7 天行卡（四餐图标态 / 饮水达标勾 / 笔数）+ 栏脚两项统计；
+   睡眠：记录行卡（星级 / 时长 / 时间段）+ 栏脚 7 晚均值统计 + 近14天/全部范围切换
+   （既有功能回归，计划 §5.3/§5.5 第 17 条；默认近 14 天，与旧版历史列表一致）。全部接真实 db。 */
+
+interface HealthRecentRailProps {
+  activeSection: 'diet' | 'sleep';
+  selectedDateText: string;
+  todayText: string;
+  onSelectDate: (dateText: string) => void;
+  listTestId?: string;
+}
+
+const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
+  activeSection,
+  selectedDateText,
+  todayText,
+  onSelectDate,
+  listTestId = 'health-rail-list',
+}) => {
+  const [dietRecords, setDietRecords] = useState<DietRecord[]>([]);
+  const [sleepRecords, setSleepRecords] = useState<SleepRecord[]>([]);
+  const [waterRecords, setWaterRecords] = useState<DailyWater[]>([]);
+  const [waterGoal, setWaterGoal] = useState(2000);
+  const [showAllSleep, setShowAllSleep] = useState(false);
+
+  const fetchData = useCallback(async () => {
+    try {
+      const db = await getDB();
+      setDietRecords((db.dietRecords ?? []).filter(isActiveSyncEntity));
+      setSleepRecords((db.sleepRecords ?? []).filter(isActiveSyncEntity));
+      setWaterRecords((db.waterRecords ?? []).filter(isActiveSyncEntity));
+      setWaterGoal(db.settings?.diet?.dailyWaterGoal || 2000);
+    } catch (error) {
+      console.error('Failed to fetch health rail data:', error);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchData();
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { key?: string } | undefined;
+      if (detail?.key === 'dietRecords' || detail?.key === 'sleepRecords' || detail?.key === 'waterRecords') {
+        void fetchData();
+      }
+    };
+    window.addEventListener(DB_UPDATED_EVENT, handler);
+    return () => window.removeEventListener(DB_UPDATED_EVENT, handler);
+  }, [fetchData]);
+
+  const dietWeek = useMemo(
+    () => computeDietWeekStats(dietRecords, waterRecords, waterGoal, todayText),
+    [dietRecords, waterRecords, waterGoal, todayText],
+  );
+
+  const sortedSleep = useMemo(
+    () => [...sleepRecords].sort((left, right) => right.date.localeCompare(left.date)),
+    [sleepRecords],
+  );
+
+  const sleepWindowStart = useMemo(
+    () => dayjs(todayText).subtract(13, 'day').format('YYYY-MM-DD'),
+    [todayText],
+  );
+
+  const visibleSleep = useMemo(
+    () => (showAllSleep ? sortedSleep : sortedSleep.filter((record) => record.date >= sleepWindowStart)),
+    [showAllSleep, sleepWindowStart, sortedSleep],
+  );
+
+  const sleepKpis = useMemo(
+    () => computeSleepKpis(sleepRecords, todayText),
+    [sleepRecords, todayText],
+  );
+
+  if (activeSection === 'sleep') {
+    return (
+      <>
+        <div className="health-rail__head">
+          <span>最近睡眠</span>
+          <span className="health-rail__count">{showAllSleep ? `${sortedSleep.length} 晚` : '14 天'}</span>
+        </div>
+        <HealthRecordRangeSwitch
+          ariaLabel="睡眠历史显示范围"
+          className="health-rail__range"
+          value={showAllSleep ? 'all' : 'recent'}
+          options={[
+            { value: 'recent', label: '近14天' },
+            { value: 'all', label: '全部' },
+          ]}
+          onChange={(value) => setShowAllSleep(value === 'all')}
+        />
+        <div className="health-rail__list" data-testid={listTestId}>
+          {visibleSleep.length ? visibleSleep.map((record) => {
+            const win = resolveSleepWindow(record);
+            const weekday = record.date === todayText ? '今天' : weekdayLabel(record.date);
+            return (
+              <button
+                key={record.id}
+                type="button"
+                className={`health-side-row${record.date === selectedDateText ? ' is-selected' : ''}`}
+                data-date={record.date}
+                data-testid="health-side-row"
+                onClick={() => onSelectDate(record.date)}
+              >
+                <span className="ssr-top">
+                  <span className="ssr-date">
+                    {record.date.slice(5).replace('-', '/')}
+                    <em>{weekday}</em>
+                  </span>
+                  <span className="ssr-dur">{fmtDur(win.net)}</span>
+                </span>
+                <span className="ssr-bot">
+                  <span className="ssr-range">{record.bedTime} → {record.wakeTime}</span>
+                  <span
+                    className="ssr-stars"
+                    role="img"
+                    aria-label={`睡眠质量 ${record.quality} 分（满分 5）`}
+                  >
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <i key={star} className={star <= record.quality ? 'is-on' : ''} />
+                    ))}
+                  </span>
+                </span>
+              </button>
+            );
+          }) : (
+            <div className="fav-empty-note" data-testid="health-rail-empty">暂无睡眠记录</div>
+          )}
+        </div>
+        <div className="health-rail__foot">
+          <div className="health-rail__stat">
+            <span>7 晚均入睡</span>
+            <strong>{sleepKpis.count ? minToHm(sleepKpis.avgBedMin) : '—'}</strong>
+          </div>
+          <div className="health-rail__stat">
+            <span>7 晚均起床</span>
+            <strong>{sleepKpis.count ? minToHm(sleepKpis.avgWakeMin) : '—'}</strong>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className="health-rail__head">
+        <span>最近饮食与饮水</span>
+        <span className="health-rail__count">7 天</span>
+      </div>
+      <div className="health-rail__list" data-testid={listTestId}>
+        {dietWeek.days.map((day) => {
+          const weekday = day.date === todayText ? '今天' : weekdayLabel(day.date);
+          return (
+            <button
+              key={day.date}
+              type="button"
+              className={`health-side-row${day.date === selectedDateText ? ' is-selected' : ''}`}
+              data-date={day.date}
+              data-testid="health-side-row"
+              onClick={() => onSelectDate(day.date)}
+            >
+              <span className="ssr-top">
+                <span className="ssr-date">
+                  {day.date.slice(5).replace('-', '/')}
+                  <em>{weekday}</em>
+                </span>
+                <span className={`ssr-water${day.waterDone ? ' is-done' : ''}`}>
+                  {day.waterDone ? '✓ ' : ''}{day.water} mL
+                </span>
+              </span>
+              <span className="ssr-bot">
+                <span className="ssr-meal-icons" role="img" aria-label="餐次记录情况">
+                  {ALL_MEAL_TYPES.map((type) => {
+                    const on = day.meals.some((meal) => meal.type === type);
+                    return (
+                      <span
+                        key={type}
+                        className={`ssr-meal-icon${on ? ' is-on' : ''}`}
+                        title={`${type}${on ? ' · 已记录' : ' · 未记录'}`}
+                      >
+                        <MealPeriodIcon period={mealPeriodOf(type)} />
+                      </span>
+                    );
+                  })}
+                </span>
+                <span className="ssr-range">{day.meals.length} 笔</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="health-rail__foot">
+        <div className="health-rail__stat">
+          <span>7 天饮水达标</span>
+          <strong>{dietWeek.waterDoneDays} / 7 天</strong>
+        </div>
+        <div className="health-rail__stat">
+          <span>三餐完整天数</span>
+          <strong>{dietWeek.completeMealDays} / 7 天</strong>
+        </div>
+      </div>
+    </>
+  );
+};
+
+export default HealthRecentRail;

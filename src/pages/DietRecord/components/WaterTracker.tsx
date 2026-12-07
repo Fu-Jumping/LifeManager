@@ -1,19 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import {
-  Button,
-  Card,
-  Col,
-  InputNumber,
-  Progress,
-  Row,
-  Slider,
-  Space,
-  Tooltip,
-  Typography,
-  message,
-  theme,
-} from 'antd';
-import { DeleteOutlined, SettingOutlined } from '@ant-design/icons';
+import { Button, InputNumber, Slider, Row, Col, Space } from 'antd';
 import dayjs from 'dayjs';
 import {
   addWaterIntake,
@@ -23,33 +9,22 @@ import {
 import { normalizeDailyWaterRecord } from '../../../commands/waterModel';
 import { updateUserSettings } from '../../../commands/settings';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
-import type { DailyWater } from '../../../types';
+import type { DailyWater, DietRecord } from '../../../types';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
+import { FEELING_LABELS } from '../../../constants/diet';
 import { PaperModal } from '../../../components/paper';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { useHealthToast } from '../../HealthRecord/components/HealthToastContext';
+import waterCupAsset from '../../../assets/home-v1/cards/imgImageDszeNxMpTIq2ALr6UadbQFi1COdkbG4.png';
 
-const { Text } = Typography;
+/* 饮水面板（原型 .diet-side-surface / .water-*，14285-14490 + JS 32463-32487）。
+   目标循环钮（1500/2000/2500/3000，写真实设置与当日目标）+「自定义」入口保留 PaperModal 任意值
+   （决策 H-5）；水杯网格点击置量；四格快捷（+200/+350/+500/撤回）；逐笔列表与目标弹窗全保留。
+   撤回 = 软删最近一笔真实 intake（决策 H-6：撤销位仅用于饮水撤回场景）。
+   面板底部按原型 32216-32221 条件渲染当日餐后感受摘要（.diet-digest）。 */
 
-const CupIcon: React.FC = () => (
-  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M5 8h11v6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4V8Z" />
-    <path d="M16 9h1.5a2.5 2.5 0 0 1 0 5H16" />
-    <path d="M7 5.5 8 3M11 5.5 12 3" />
-  </svg>
-);
-
-const BottleIcon: React.FC = () => (
-  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M10 3h4v3l1.4 2.2A4 4 0 0 1 16 10.5V19a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2v-8.5a4 4 0 0 1 .6-2.3L10 6V3Z" />
-    <path d="M9 13h6" />
-  </svg>
-);
-
-const DropletIcon: React.FC = () => (
-  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M12 3.5c3 3.6 5.5 6.6 5.5 9.5a5.5 5.5 0 0 1-11 0c0-2.9 2.5-5.9 5.5-9.5Z" />
-  </svg>
-);
+const WATER_CUP_ML = 200;
+const WATER_GOAL_PRESETS = [1500, 2000, 2500, 3000];
 
 interface WaterTrackerProps {
   date: string;
@@ -73,7 +48,9 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
   const [isHydrated, setIsHydrated] = useState(() => waterRecordCacheByDate.has(date));
   const [isGoalModalVisible, setIsGoalModalVisible] = useState(false);
   const [targetGoal, setTargetGoal] = useState(2000);
-  const { token } = theme.useToken();
+  const [pendingCupAdjust, setPendingCupAdjust] = useState(false);
+  const [feelingCounts, setFeelingCounts] = useState<Array<[string, number]>>([]);
+  const { showToast } = useHealthToast();
   const intakeScrollbar = useTransientScrollbar();
 
   const fetchWater = useCallback(async () => {
@@ -90,6 +67,15 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
       waterRecordCacheByDate.set(date, nextRecord);
       setWaterRecord(nextRecord);
       setIsHydrated(true);
+
+      // 当日餐后感受计数（原型 feelingEntries 32261-32266：按首次出现顺序聚合）
+      const counts = new Map<string, number>();
+      (db.dietRecords as DietRecord[] | undefined)?.forEach((record) => {
+        if (record.date !== date || record.deletedAt || !record.feeling) return;
+        const label = FEELING_LABELS[record.feeling] || record.feeling;
+        counts.set(label, (counts.get(label) ?? 0) + 1);
+      });
+      setFeelingCounts(Array.from(counts.entries()));
     } catch (error) {
       console.error('Failed to fetch water record:', error);
       setIsHydrated(true);
@@ -110,7 +96,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
 
     const handleDbUpdate = (event: Event) => {
       const detail = (event as CustomEvent).detail;
-      if (detail.key === 'waterRecords') {
+      if (detail.key === 'waterRecords' || detail.key === 'dietRecords') {
         void fetchWater();
       }
     };
@@ -119,14 +105,31 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
     return () => window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
   }, [date, fetchWater]);
 
-  const addWater = async (amount: number) => {
+  const goal = waterRecord.goal || 2000;
+  const amount = waterRecord.amount || 0;
+  const rawPercent = Math.round((amount / goal) * 100);
+  const reached = amount >= goal;
+  const remainMl = Math.max(0, goal - amount);
+  const remainCups = Math.ceil(remainMl / WATER_CUP_ML);
+  const cupCount = Math.max(1, Math.round(goal / WATER_CUP_ML));
+  const filledCups = Math.min(cupCount, Math.round(amount / WATER_CUP_ML));
+
+  const activeIntakes = [...(waterRecord.intakes || [])]
+    .filter((intake) => !intake.deletedAt)
+    .sort(
+      (left, right) =>
+        right.createdAt.localeCompare(left.createdAt)
+        || right.intakeId.localeCompare(left.intakeId),
+    );
+
+  const addWater = async (nextAmount: number, label?: string) => {
     try {
       const db = await getDB();
       const defaultGoal = waterRecord.goal || db.settings?.diet?.dailyWaterGoal || 2000;
       const { record } = await addWaterIntake(
         {
           date,
-          amount,
+          amount: nextAmount,
           time: dayjs().format('HH:mm'),
         },
         {
@@ -137,24 +140,24 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
       waterRecordCacheByDate.set(date, record);
       setWaterRecord(record);
       setIsHydrated(true);
-      message.success(`已记录 +${amount}ml`);
+      showToast(label ?? `已记录 +${nextAmount} mL`);
 
       if (waterRecord.amount < waterRecord.goal && record.amount >= record.goal) {
-        message.success('恭喜，今天的饮水目标达成了。');
+        showToast('当日饮水已达标 🎉');
       }
     } catch (error) {
       console.error(error);
-      message.error('记录失败');
+      showToast('记录失败');
     }
   };
 
-  const saveGoal = async () => {
+  const applyWaterGoal = async (nextGoal: number, viaPreset: boolean) => {
     try {
       const db = await getDB();
 
       await updateUserSettings({
         diet: {
-          dailyWaterGoal: targetGoal,
+          dailyWaterGoal: nextGoal,
         },
       });
 
@@ -165,10 +168,10 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         const { record } = await setWaterGoal(
           {
             date,
-            goal: targetGoal,
+            goal: nextGoal,
           },
           {
-            defaultGoal: targetGoal,
+            defaultGoal: nextGoal,
           },
         );
         waterRecordCacheByDate.set(date, record);
@@ -178,246 +181,271 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
           const nextRecord = normalizeDailyWaterRecord(
             {
               ...previous,
-              goal: targetGoal,
+              goal: nextGoal,
               goalUpdatedAt: new Date().toISOString(),
             },
-            targetGoal,
+            nextGoal,
           );
           waterRecordCacheByDate.set(date, nextRecord);
           return nextRecord;
         });
       }
 
-      setIsGoalModalVisible(false);
-      message.success('目标已更新');
+      showToast(`每日饮水目标已调整为 ${nextGoal} mL`);
       void fetchWater();
     } catch (error) {
       console.error(error);
-      message.error('更新失败');
+      showToast('更新失败');
+    } finally {
+      if (!viaPreset) {
+        setIsGoalModalVisible(false);
+      }
     }
   };
 
-  const handleDeleteIntake = async (intakeId: string) => {
+  const cycleWaterGoal = () => {
+    const index = WATER_GOAL_PRESETS.indexOf(goal);
+    const nextGoal = WATER_GOAL_PRESETS[(index + 1) % WATER_GOAL_PRESETS.length] ?? WATER_GOAL_PRESETS[0];
+    void applyWaterGoal(nextGoal, true);
+  };
+
+  /** 水杯点击置量（原型 JS 32471-32477）：第 N 杯置到 N×200；已高于该量时逐笔回退软删最近 intake。 */
+  const setCupAmount = async (targetMl: number) => {
+    if (pendingCupAdjust) return;
+    if (amount < targetMl) {
+      await addWater(targetMl - amount, `已置水量到 ${targetMl} mL`);
+      return;
+    }
+    if (amount === targetMl) return;
+
+    setPendingCupAdjust(true);
+    try {
+      let current = waterRecord;
+      let guard = 0;
+      while (current.amount > targetMl && guard < 50) {
+        const newestIntake = [...(current.intakes || [])]
+          .filter((intake) => !intake.deletedAt)
+          .sort(
+            (left, right) =>
+              right.createdAt.localeCompare(left.createdAt)
+              || right.intakeId.localeCompare(left.intakeId),
+          )[0];
+        if (!newestIntake) break;
+        const { changed, record } = await softDeleteWaterIntake({ date, intakeId: newestIntake.intakeId });
+        if (!changed) break;
+        current = record;
+        guard += 1;
+      }
+      waterRecordCacheByDate.set(date, current);
+      setWaterRecord(current);
+      setIsHydrated(true);
+      showToast(`已回退水量到 ${current.amount} mL`);
+    } catch (error) {
+      console.error(error);
+      showToast('撤回失败');
+    } finally {
+      setPendingCupAdjust(false);
+    }
+  };
+
+  /** 撤回最近一笔真实饮水记录（既有 softDeleteWaterIntake 能力）。 */
+  const undoLatestIntake = async () => {
+    const newestIntake = activeIntakes[0];
+    if (!newestIntake) return;
     try {
       const { changed, record } = await softDeleteWaterIntake({
         date,
-        intakeId,
+        intakeId: newestIntake.intakeId,
       });
-
       if (!changed) {
-        message.warning('这条饮水记录已不存在');
+        showToast('这条饮水记录已不存在');
         return;
       }
-
       waterRecordCacheByDate.set(date, record);
       setWaterRecord(record);
       setIsHydrated(true);
-      message.success('已撤销这次饮水记录');
+      showToast(`已撤回 ${newestIntake.amount} mL 饮水记录`);
     } catch (error) {
       console.error(error);
-      message.error('删除失败');
+      showToast('撤回失败');
     }
   };
 
-  const rawPercent = Math.round((waterRecord.amount / (waterRecord.goal || 2000)) * 100);
-  const visualPercent = Math.min(100, Math.max(0, rawPercent));
-  const displayPercentText = `${Math.max(0, rawPercent)}%`;
-  const isOverGoal = rawPercent > 100;
-
-  const activeIntakes = [...(waterRecord.intakes || [])]
-    .filter((intake) => !intake.deletedAt)
-    .sort(
-      (left, right) =>
-        right.createdAt.localeCompare(left.createdAt)
-        || right.intakeId.localeCompare(left.intakeId),
-    );
-  const shouldShowEmptyWaterProp = !isHydrated || activeIntakes.length === 0;
-
   return (
     <>
-      <Card
-        variant="borderless"
-        className={`water-tracker-card health-diet-water-card${isOverGoal ? ' water-tracker-card--over-goal' : ''}`}
+      <aside
+        className={`diet-side-surface${reached ? ' is-reached' : ''}`}
+        data-testid="water-tracker"
+        aria-label="饮水记录"
         data-water-hydrated={isHydrated ? 'true' : 'false'}
         data-water-percent-raw={rawPercent}
-        styles={{ body: { padding: '16px 18px' } }}
       >
-        <div className="water-tracker-card__content">
-          <div className="water-tracker-card__header">
-            <div className="water-tracker-card__ring" data-over-goal={isOverGoal ? 'true' : 'false'}>
-              <Progress
-                type="circle"
-                percent={visualPercent}
-                size={64}
-                strokeColor="var(--lm-paper-accent)"
-                railColor="var(--lm-paper-line)"
-                format={() => (
-                  <span
-                    style={{
-                      color: token.colorText,
-                      fontSize: 12,
-                      fontWeight: 600,
-                    }}
-                  >
-                    {displayPercentText}
-                  </span>
-                )}
-              />
-            </div>
-            <div className="water-tracker-card__summary">
-              <div className="water-tracker-card__title-row">
-                <Text strong className="water-tracker-card__title">
-                  饮水追踪
-                </Text>
-                <Tooltip title="设置每日目标">
-                  <Button
-                    data-testid="water-goal-settings"
-                    type="text"
-                    size="small"
-                    icon={<SettingOutlined aria-hidden="true" />}
-                    onClick={() => {
-                      setTargetGoal(waterRecord.goal || 2000);
-                      setIsGoalModalVisible(true);
-                    }}
-                    className="water-tracker-card__goal-button"
-                  />
-                </Tooltip>
-              </div>
-              <div className="water-tracker-card__amount">
-                {waterRecord.amount || 0} / {waterRecord.goal || 2000} ml
-              </div>
-            </div>
+        <header className="section-head">
+          <div className="section-head__title">
+            <img className="board-glyph" src={waterCupAsset} alt="" />
+            <h3>{date === dayjs().format('YYYY-MM-DD') ? '今日饮水' : '当日饮水'}</h3>
           </div>
-
-          <div className="water-tracker-card__quick-actions">
-            <Tooltip title="喝了一杯水 (200ml)">
-              <Button
-                aria-label="add-water-200"
-                type="primary"
-                className="water-tracker-card__quick-button water-tracker-card__quick-button--cup"
-                icon={<CupIcon />}
-                onClick={() => void addWater(200)}
-              >
-                200 ml
-              </Button>
-            </Tooltip>
-            <Tooltip title="喝了一瓶水 (500ml)">
-              <Button
-                aria-label="add-water-500"
-                className="water-tracker-card__quick-button water-tracker-card__quick-button--bottle"
-                icon={<BottleIcon />}
-                onClick={() => void addWater(500)}
-              >
-                500 ml
-              </Button>
-            </Tooltip>
-          </div>
-
-          <div className="water-tracker-card__records">
-            {shouldShowEmptyWaterProp ? (
-              <div className="water-tracker-card__empty-prop" aria-hidden="true">
-                <DropletIcon />
-              </div>
-            ) : null}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                marginBottom: activeIntakes.length > 0 ? 10 : 0,
+          <div className="water-head-meta">
+            <button
+              type="button"
+              className="water-goal-btn"
+              data-testid="water-goal-cycle"
+              title="点击切换每日饮水目标"
+              onClick={cycleWaterGoal}
+            >
+              目标 {goal} mL ↻
+            </button>
+            <button
+              type="button"
+              className="water-goal-btn"
+              data-testid="water-goal-settings"
+              onClick={() => {
+                setTargetGoal(goal);
+                setIsGoalModalVisible(true);
               }}
             >
-              <Text
-                style={{
-                  fontSize: 12,
-                  color: token.colorTextSecondary,
-                }}
-              >
-                今日饮水记录
-              </Text>
-              {activeIntakes.length > 0 ? (
-                <Text
-                  style={{
-                    fontSize: 12,
-                    color: token.colorTextSecondary,
-                  }}
-                >
-                  共 {activeIntakes.length} 次
-                </Text>
-              ) : null}
-            </div>
-
-            <div
-              data-testid="water-intake-scroll"
-              data-record-count={activeIntakes.length}
-              className={`water-tracker-card__intake-scroll ${intakeScrollbar.scrollbarClassName}`}
-              onScroll={intakeScrollbar.handleScroll}
-            >
-              {!isHydrated ? (
-                <Text
-                  className="water-tracker-card__empty-message"
-                  style={{
-                    display: 'block',
-                    fontSize: 12,
-                    color: token.colorTextSecondary,
-                  }}
-                >
-                  正在同步饮水记录...
-                </Text>
-              ) : activeIntakes.length > 0 ? (
-                <div className="water-tracker-card__intake-list">
-                  {activeIntakes.map((intake) => (
-                    <div
-                      key={intake.intakeId}
-                      className="water-tracker-card__intake-item"
-                    >
-                      <Space size={10}>
-                        <Text
-                          style={{
-                            minWidth: 44,
-                            fontSize: 12,
-                            color: token.colorTextSecondary,
-                          }}
-                        >
-                          {intake.time}
-                        </Text>
-                        <Text strong style={{ color: token.colorText }}>
-                          {intake.amount} ml
-                        </Text>
-                      </Space>
-                      <Button
-                        data-testid={`water-intake-delete-${intake.intakeId}`}
-                        type="text"
-                        danger
-                        size="small"
-                        icon={<DeleteOutlined />}
-                        onClick={() => void handleDeleteIntake(intake.intakeId)}
-                      />
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <Text
-                  className="water-tracker-card__empty-message"
-                  style={{
-                    display: 'block',
-                    fontSize: 12,
-                    color: token.colorTextSecondary,
-                  }}
-                >
-                  今天还没有记录饮水，先喝第一口吧。
-                </Text>
-              )}
-            </div>
+              自定义
+            </button>
+            <span className={`water-pct-inline${reached ? ' is-done' : ''}`} data-testid="water-percent-text">
+              {reached ? '已达标' : `${rawPercent}%`}
+            </span>
           </div>
+        </header>
+
+        <div className="water-figure">
+          <div className="water-figure__main">
+            <strong className="water-figure__now">{amount}</strong>
+            <span className="water-figure__goal">/ {goal} mL</span>
+          </div>
+          <span className="water-figure__cups">{filledCups} / {cupCount} 杯</span>
         </div>
-      </Card>
+
+        <div className="water-bar" role="img" aria-label={`饮水进度 ${rawPercent}%`}>
+          <span style={{ inlineSize: `${Math.min(100, Math.max(0, rawPercent))}%` }} />
+        </div>
+
+        <p className="water-hint">
+          {reached
+            ? `已完成今日补水目标${rawPercent > 100 ? `（${rawPercent}%）` : ''}，保持均匀小口喝水节奏即可。`
+            : `距目标还差 ${remainMl} mL（约 ${remainCups} 杯），点下方水杯或快捷按钮即可补记。`}
+        </p>
+
+        <div className="water-cups" data-testid="water-cups">
+          {Array.from({ length: cupCount }, (_, index) => (
+            <button
+              key={index + 1}
+              type="button"
+              className={`water-cup${index < filledCups ? ' is-filled' : ''}`}
+              data-cup={index + 1}
+              aria-pressed={index < filledCups}
+              aria-label={`第 ${index + 1} 杯，共 ${(index + 1) * WATER_CUP_ML} 毫升`}
+              title={`第 ${index + 1} 杯 · ${(index + 1) * WATER_CUP_ML} mL`}
+              onClick={() => void setCupAmount((index + 1) * WATER_CUP_ML)}
+            >
+              <img src={waterCupAsset} alt="" />
+            </button>
+          ))}
+        </div>
+
+        <div className="water-actions" role="group" aria-label="快速补水">
+          <button type="button" className="water-seg-btn" data-testid="water-quick-200" onClick={() => void addWater(200)}>+200 mL</button>
+          <button type="button" className="water-seg-btn" data-testid="water-quick-350" onClick={() => void addWater(350)}>+350 mL</button>
+          <button type="button" className="water-seg-btn" data-testid="water-quick-500" onClick={() => void addWater(500)}>+500 mL</button>
+          <button
+            type="button"
+            className="water-seg-btn"
+            data-testid="water-undo"
+            disabled={activeIntakes.length === 0}
+            onClick={() => void undoLatestIntake()}
+          >
+            撤回
+          </button>
+        </div>
+
+        {feelingCounts.length > 0 ? (
+          <div className="diet-digest" data-testid="diet-digest">
+            <span className="diet-digest__head">{date === dayjs().format('YYYY-MM-DD') ? '今日餐后感受' : '当日餐后感受'}</span>
+            <p className="diet-digest__summary">
+              {feelingCounts.map(([label, count]) => `${label} ${count} 餐`).join(' · ')}
+            </p>
+          </div>
+        ) : null}
+      </aside>
+
+      {/* 逐笔饮水列表：原型的饮水卡到「餐后感受」为止，所以把列表放到中间栏时间线下方，
+          既不撑高右侧饮水卡（否则会把下方的常吃快记挤出首屏），也保留逐条删除的能力。 */}
+      <section className="water-intake-panel" aria-label="逐笔饮水记录">
+        {!isHydrated ? null : (
+          <header className="section-head water-intake-panel__head">
+            <div className="section-head__title">
+              <h3>{date === dayjs().format('YYYY-MM-DD') ? '今日饮水记录' : '当日饮水记录'}</h3>
+            </div>
+            <div className="section-head__meta">共 {activeIntakes.length} 次</div>
+          </header>
+        )}
+
+        <div
+          data-testid="water-intake-scroll"
+          data-record-count={activeIntakes.length}
+          className={`water-intake-scroll ${intakeScrollbar.scrollbarClassName}`}
+          onScroll={intakeScrollbar.handleScroll}
+        >
+          {!isHydrated ? (
+            <span className="water-intake-note">正在同步饮水记录...</span>
+          ) : activeIntakes.length > 0 ? (
+            <div className="water-intake-list">
+              {activeIntakes.map((intake) => (
+                <div
+                  key={intake.intakeId}
+                  className="water-intake-item"
+                >
+                  <span className="water-intake-item__time">{intake.time}</span>
+                  <strong className="water-intake-item__amount">{intake.amount} mL</strong>
+                  <button
+                    type="button"
+                    className="water-intake-item__delete"
+                    data-testid={`water-intake-delete-${intake.intakeId}`}
+                    aria-label={`删除 ${intake.time} 的 ${intake.amount} mL 记录`}
+                    onClick={() => {
+                      void (async () => {
+                        try {
+                          const { changed, record } = await softDeleteWaterIntake({
+                            date,
+                            intakeId: intake.intakeId,
+                          });
+                          if (!changed) {
+                            showToast('这条饮水记录已不存在');
+                            return;
+                          }
+                          waterRecordCacheByDate.set(date, record);
+                          setWaterRecord(record);
+                          setIsHydrated(true);
+                          showToast('已撤销这次饮水记录');
+                        } catch (error) {
+                          console.error(error);
+                          showToast('删除失败');
+                        }
+                      })();
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <span className="water-intake-note">
+              {isHydrated ? '今天还没有记录饮水，先喝第一口吧。' : ''}
+            </span>
+          )}
+        </div>
+      </section>
 
       <PaperModal
         className="water-goal-paper-modal"
         title="设置每日饮水目标"
         open={isGoalModalVisible}
-        subtitle={`${date} · 当前目标 ${waterRecord.goal || 2000} ml`}
+        subtitle={`${date} · 当前目标 ${goal} ml`}
         onClose={() => setIsGoalModalVisible(false)}
         kind="form"
         size="compact"
@@ -429,49 +457,47 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
           <Button key="cancel" onClick={() => setIsGoalModalVisible(false)}>
             取消
           </Button>,
-          <Button key="save" type="primary" onClick={() => void saveGoal()}>
+          <Button key="save" type="primary" onClick={() => void applyWaterGoal(targetGoal, false)}>
             保存
           </Button>,
         ]}
       >
         <div className="paper-form-stack">
           <section className="paper-section-card">
-          <Row gutter={16} align="middle">
-            <Col span={16}>
-              <Slider
-                min={500}
-                max={5000}
-                step={100}
-                value={targetGoal}
-                onChange={(value) => setTargetGoal(value)}
-                marks={{ 1000: '1L', 2000: '2L', 3000: '3L', 4000: '4L' }}
-              />
-            </Col>
-            <Col span={8}>
-              <Space.Compact style={{ width: '100%' }}>
-                <InputNumber
+            <Row gutter={16} align="middle">
+              <Col span={16}>
+                <Slider
                   min={500}
                   max={5000}
                   step={100}
                   value={targetGoal}
-                  onChange={(value) => {
-                    if (typeof value === 'number') {
-                      setTargetGoal(value);
-                    }
-                  }}
-                  style={{ width: '100%' }}
+                  onChange={(value) => setTargetGoal(value)}
+                  marks={{ 1000: '1L', 2000: '2L', 3000: '3L', 4000: '4L' }}
                 />
-                <Button disabled style={{ pointerEvents: 'none' }}>
-                  ml
-                </Button>
-              </Space.Compact>
-            </Col>
-          </Row>
+              </Col>
+              <Col span={8}>
+                <Space.Compact style={{ width: '100%' }}>
+                  <InputNumber
+                    min={500}
+                    max={5000}
+                    step={100}
+                    value={targetGoal}
+                    onChange={(value) => {
+                      if (typeof value === 'number') {
+                        setTargetGoal(value);
+                      }
+                    }}
+                    style={{ width: '100%' }}
+                  />
+                  <Button disabled style={{ pointerEvents: 'none' }}>
+                    ml
+                  </Button>
+                </Space.Compact>
+              </Col>
+            </Row>
           </section>
           <section className="paper-section-card">
-          <div style={{ color: token.colorTextSecondary, fontSize: 13 }}>
-            <p>建议成年人的每日饮水量在 2000ml 到 2500ml 之间。</p>
-          </div>
+            <p className="water-goal-modal__hint">建议成年人的每日饮水量在 2000ml 到 2500ml 之间。</p>
           </section>
         </div>
       </PaperModal>

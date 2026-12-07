@@ -44,7 +44,8 @@ describe('homeModel', () => {
     expect(model.sleep.duration.text).toBe('14h27min');
     expect(model.sleep.yesterdayDeltaMinutes).toBe(419);
     expect(model.sleep.weekAverageMinutes).toBe(477);
-    expect(model.sleep.qualityLabel).toBe('完美');
+    // 档位 5 的显示文字已按原型改为「很好」（记录仍存数字档位）
+    expect(model.sleep.qualityLabel).toBe('很好');
     expect(model.sleep.warning).toBeNull();
 
     const lowQuality = buildHomeV1FixtureDb();

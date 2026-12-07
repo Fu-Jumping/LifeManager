@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import type {
@@ -19,6 +19,7 @@ interface HealthRecordPageProps {
   restoreState?: AIAssistantHealthRecordSourceState | AIAssistantDietRecordSourceState | null;
   onRestoreStateApplied?: () => void;
   onAIContextStateChange?: (state: AIAssistantHealthRecordSourceState) => void;
+  onNavigateToStatistics?: () => void;
 }
 
 const resolveSectionFromRestoreState = (
@@ -51,6 +52,7 @@ const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
   restoreState,
   onRestoreStateApplied,
   onAIContextStateChange,
+  onNavigateToStatistics,
 }) => {
   const restoredSection = resolveSectionFromRestoreState(restoreState);
   const [activeSection, setActiveSection] = useState<HealthRecordSection>(
@@ -77,14 +79,6 @@ const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
 
   const selectedDateText = selectedDate.format('YYYY-MM-DD');
   const isToday = selectedDate.isSame(dayjs(), 'day');
-  const sectionIntro = useMemo(
-    () => (
-      activeSection === 'sleep'
-        ? '围绕昨夜主睡眠与午睡补记，持续观察作息规律和恢复感。'
-        : '延续原有饮食与饮水工作流，保持低阻力连续记录。'
-    ),
-    [activeSection],
-  );
 
   useEffect(() => {
     onAIContextStateChange?.({
@@ -98,7 +92,6 @@ const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
       activeSection={activeSection}
       selectedDate={selectedDate}
       selectedDateText={selectedDateText}
-      sectionIntro={sectionIntro}
       isToday={isToday}
       onSectionChange={setActiveSection}
       onTodayClick={() => setSelectedDate(dayjs())}
@@ -107,7 +100,7 @@ const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
       {activeSection === 'sleep' ? (
         <SleepHealthSection selectedDate={selectedDate} onSelectDate={setSelectedDate} />
       ) : (
-        <DietHealthSection selectedDate={selectedDate} />
+        <DietHealthSection selectedDate={selectedDate} onNavigateToStatistics={onNavigateToStatistics} />
       )}
     </HealthRecordScene>
   );

@@ -1,17 +1,28 @@
-import React from 'react';
-import { DatePicker } from 'antd';
-import { CalendarOutlined, CoffeeOutlined, MoonOutlined } from '@ant-design/icons';
-import type { Dayjs } from 'dayjs';
-import { PaperButton, PaperTabs } from '../../../components/paper';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dayjs, { type Dayjs } from 'dayjs';
+import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { formatHealthDateLabel } from './healthMetrics';
+import { HealthCsvProvider } from './HealthPageChrome';
+import HealthRecentRail from './HealthRecentRail';
+import { HealthToastProvider } from './HealthToast';
+import TopbarButtons from './TopbarButtons';
+import '../../../styles/paper-prototype-shared.css';
+import '../health-prototype.css';
 import '../HealthRecordScene.css';
 
 export type HealthRecordSection = 'sleep' | 'diet';
+
+/** 页内子区块请求内容区滚回顶部的事件（切页签、进入饮食编辑态共用同一处理）。 */
+export const HEALTH_RECORD_SCROLL_TOP_EVENT = 'lifemanager:health-record-scroll-top';
+
+/* 健康记录场景壳（原型 #page-health / .health-shell，24390-24425）：
+   顶栏（折叠钮 + 页签 + CSV 钮 + 日期导航 + 回到今天）→ 工作台（左最近记录栏 + 主舞台）→ 页内 toast。
+   场景根 testid、data-* 属性、SR 锚点与键盘翻日快捷键保留 App 合同；不挂拖窗（公共约定 §3.3）。 */
 
 interface HealthRecordSceneProps {
   activeSection: HealthRecordSection;
   selectedDate: Dayjs;
   selectedDateText: string;
-  sectionIntro: string;
   isToday: boolean;
   onSectionChange: (section: HealthRecordSection) => void;
   onTodayClick: () => void;
@@ -19,107 +30,132 @@ interface HealthRecordSceneProps {
   children: React.ReactNode;
 }
 
-const paperFloatingClassNames = { popup: { root: 'paper-floating' } };
-
-const sectionTabs = [
-  {
-    value: 'sleep',
-    label: (
-      <span className="health-record-section-tab">
-        <MoonOutlined aria-hidden="true" />
-        <span>睡眠</span>
-      </span>
-    ),
-  },
-  {
-    value: 'diet',
-    label: (
-      <span className="health-record-section-tab">
-        <CoffeeOutlined aria-hidden="true" />
-        <span>饮食/饮水</span>
-      </span>
-    ),
-  },
-];
-
 const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
   activeSection,
   selectedDate,
   selectedDateText,
-  sectionIntro,
   isToday,
   onSectionChange,
   onTodayClick,
   onSelectedDateChange,
   children,
-}) => (
-  <section
-    data-testid="health-record-figma-scene"
-    className={`health-record-page-root health-record-figma-scene health-record-figma-scene--${activeSection}`}
-    data-active-section={activeSection}
-    data-background-source="paper"
-    data-surface="paper-workbench"
-    data-layout="workbench"
-  >
-    <div className="health-record-figma-scene__frame">
-      <div className="health-record-figma-scene__workspace" data-workspace-surface="paper">
-        <header className="health-record-figma-scene__hero" data-testid="health-record-hero">
-          <div className="health-record-figma-scene__hero-copy">
-            <h1>健康记录</h1>
-            <p>{sectionIntro}</p>
-          </div>
+}) => {
+  const [leftOpen, setLeftOpen] = useState(true);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const stageScrollbar = useTransientScrollbar();
+  const todayText = useMemo(() => dayjs().format('YYYY-MM-DD'), []);
 
-          <div className="health-record-figma-scene__hero-controls">
-            <PaperTabs
-              ariaLabel="健康记录子界面"
-              className="health-record-section-tabs"
-              items={sectionTabs}
-              activeKey={activeSection}
-              onChange={(key) => onSectionChange(key as HealthRecordSection)}
-              testId="health-record-section-switch"
-            />
+  const moveDay = useCallback((delta: number) => {
+    onSelectedDateChange(dayjs(selectedDateText).add(delta, 'day'));
+  }, [onSelectedDateChange, selectedDateText]);
 
-            <PaperButton
-              className="health-record-hero-button"
-              icon={<CalendarOutlined aria-hidden="true" />}
-              disabled={isToday}
-              onClick={onTodayClick}
-            >
-              今天
-            </PaperButton>
+  // 页面级快捷键：↑ / ↓ 前后翻日；输入控件聚焦与组合键时豁免（照原型 JS 33232-33247 守卫）。
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as (HTMLElement & { isContentEditable?: boolean }) | null;
+      const tag = (target?.tagName ?? '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        moveDay(-1);
+      }
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        moveDay(1);
+      }
+    };
+    document.addEventListener('keydown', handler);
+    return () => document.removeEventListener('keydown', handler);
+  }, [moveDay]);
 
-            <DatePicker
-              value={selectedDate}
-              classNames={paperFloatingClassNames}
-              onChange={(value) => {
-                if (value) {
-                  onSelectedDateChange(value);
-                }
-              }}
-              allowClear={false}
-              className="health-record-date-picker"
-              suffixIcon={<CalendarOutlined />}
-            />
-          </div>
-        </header>
+  const railVisible = leftOpen;
 
-        <div data-testid="health-record-restore-selected-date" className="health-record-sr-state">
-          {selectedDateText}
-        </div>
-        <div data-testid="health-record-active-section" className="health-record-sr-state">
-          {activeSection}
-        </div>
+  // 切换「饮食与饮水 / 睡眠记录」时内容区回到顶部：滚动容器由两个页签共用，
+  // 不重置的话新页签会停在上一页签留下的滚动位置（实机截图里睡眠页因此从页面中部开始）。
+  // 时间线点「编辑」进入录入条编辑态时同样回顶（快速记录区在页面顶部，
+  // 窄窗口时间线较长时不回顶表单在画面外），经 HEALTH_RECORD_SCROLL_TOP_EVENT 通知。
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (stage && stage.scrollTop !== 0) stage.scrollTop = 0;
+  }, [activeSection]);
 
-        <main
-          key={activeSection}
-          className="health-record-figma-scene__stage"
-          data-testid="health-record-stage"
+  useEffect(() => {
+    const handleScrollTop = () => {
+      const stage = stageRef.current;
+      if (stage) stage.scrollTop = 0;
+    };
+    window.addEventListener(HEALTH_RECORD_SCROLL_TOP_EVENT, handleScrollTop);
+    return () => window.removeEventListener(HEALTH_RECORD_SCROLL_TOP_EVENT, handleScrollTop);
+  }, []);
+
+  return (
+    <HealthToastProvider>
+      <HealthCsvProvider>
+        <section
+          data-testid="health-record-figma-scene"
+          className={`health-record-page-root health-record-figma-scene health-record-figma-scene--${activeSection} health-shell`}
+          data-active-section={activeSection}
+          data-background-source="paper"
+          data-surface="paper-workbench"
+          data-layout="workbench"
         >
-          {children}
-        </main>
-      </div>
-    </div>
-  </section>
-);
+          <header
+            className="wb-topbar health-topbar"
+            data-testid="health-topbar"
+          >
+            <TopbarButtons
+              activeSection={activeSection}
+              leftOpen={leftOpen}
+              isToday={isToday}
+              dateLabel={formatHealthDateLabel(selectedDateText, todayText)}
+              selectedDate={selectedDate}
+              onToggleLeft={() => setLeftOpen((open) => !open)}
+              onSectionChange={onSectionChange}
+              onMoveDay={moveDay}
+              onBackToday={onTodayClick}
+              onPickDate={onSelectedDateChange}
+            />
+          </header>
+
+          <div className="health-workbench" id="health-workbench" data-testid="health-workbench">
+            <aside
+              className="health-rail scroll-hint-y"
+              id="health-side"
+              data-testid="health-side"
+              aria-label="最近健康记录"
+              hidden={!railVisible}
+            >
+              <HealthRecentRail
+                activeSection={activeSection}
+                selectedDateText={selectedDateText}
+                todayText={todayText}
+                onSelectDate={(dateText) => onSelectedDateChange(dayjs(dateText))}
+              />
+            </aside>
+            <div
+              className={`health-stage scroll-hint-y ${stageScrollbar.scrollbarClassName}`}
+              id="health-body"
+              data-testid="health-body"
+              ref={stageRef}
+              onScroll={stageScrollbar.handleScroll}
+            >
+              <div className="health-stage__inner" id="health-main" data-testid="health-main">
+                {children}
+              </div>
+            </div>
+          </div>
+
+          <div data-testid="health-record-restore-selected-date" className="health-record-sr-state sr-only">
+            {selectedDateText}
+          </div>
+          <div data-testid="health-record-active-section" className="health-record-sr-state sr-only">
+            {activeSection}
+          </div>
+        </section>
+      </HealthCsvProvider>
+    </HealthToastProvider>
+  );
+};
 
 export default HealthRecordScene;

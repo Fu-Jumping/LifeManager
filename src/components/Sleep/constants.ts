@@ -48,18 +48,21 @@ export const SLEEP_TAGS: SleepTagOption[] = [
   { label: '香薰', value: 'aromatherapy', type: 'positive', iconName: 'sleep-factor-aromatherapy' },
 ];
 
+/* 档位显示文字对齐原型 #page-health（质量：很差/较差/一般/较好/很好；精力：极差/疲惫/一般/恢复/充沛）。
+   记录持久化的是数字档位（SleepRecord.quality / wakeEnergy：1~5），label 仅是显示名，
+   改文字不影响旧记录与同步。 */
 export const QUALITY_OPTIONS: SleepQualityOption[] = [
-  { value: 1, label: '极差', iconName: 'sleep-quality-1', desc: '整夜辗转反侧' },
+  { value: 1, label: '很差', iconName: 'sleep-quality-1', desc: '整夜辗转反侧' },
   { value: 2, label: '较差', iconName: 'sleep-quality-2', desc: '醒来依然疲惫' },
   { value: 3, label: '一般', iconName: 'sleep-quality-3', desc: '勉强恢复精力' },
-  { value: 4, label: '不错', iconName: 'sleep-quality-4', desc: '精神饱满' },
-  { value: 5, label: '完美', iconName: 'sleep-quality-5', desc: '充满活力' },
+  { value: 4, label: '较好', iconName: 'sleep-quality-4', desc: '精神饱满' },
+  { value: 5, label: '很好', iconName: 'sleep-quality-5', desc: '充满活力' },
 ];
 
 export const WAKE_ENERGY_OPTIONS: WakeEnergyOption[] = [
-  { value: 1, label: '昏沉', iconName: 'wake-energy-1' },
-  { value: 2, label: '偏低', iconName: 'wake-energy-2' },
+  { value: 1, label: '极差', iconName: 'wake-energy-1' },
+  { value: 2, label: '疲惫', iconName: 'wake-energy-2' },
   { value: 3, label: '一般', iconName: 'wake-energy-3' },
-  { value: 4, label: '不错', iconName: 'wake-energy-4' },
+  { value: 4, label: '恢复', iconName: 'wake-energy-4' },
   { value: 5, label: '充沛', iconName: 'wake-energy-5' },
 ];

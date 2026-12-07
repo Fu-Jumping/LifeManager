@@ -1,273 +1,24 @@
-import React from 'react';
-import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { App } from 'antd';
+import dayjs from 'dayjs';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DailyWater, WaterIntake } from '../../../types';
 import WaterTracker from '../components/WaterTracker';
-import waterTrackerSource from '../components/WaterTracker.tsx?raw';
-import { getDB } from '../../../services/db';
-import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { HealthToastProvider } from '../../HealthRecord/components/HealthToast';
 
-const { updateUserSettingsMock } = vi.hoisted(() => ({
-  updateUserSettingsMock: vi.fn(async () => ({
-    settings: {
-      diet: { dailyWaterGoal: 2500 },
-    },
-  })),
-}));
-
-const { addWaterIntakeMock, setWaterGoalMock, softDeleteWaterIntakeMock } = vi.hoisted(() => ({
-  addWaterIntakeMock: vi.fn(async () => ({
-    intake: {
-      intakeId: 'intake-new',
-      time: '10:00',
-      amount: 200,
-      createdAt: '2026-03-01T10:00:00.000Z',
-      updatedAt: '2026-03-01T10:00:00.000Z',
-      deletedAt: null,
-    },
-    record: {
-      id: 'water:2026-03-01',
-      date: '2026-03-01',
-      amount: 1200,
-      goal: 2000,
-      goalUpdatedAt: '2026-03-01T00:00:00.000Z',
-      createdAt: '2026-03-01T00:00:00.000Z',
-      updatedAt: '2026-03-01T10:00:00.000Z',
-      deletedAt: null,
-      intakes: [],
-    },
-    records: [],
-  })),
-  setWaterGoalMock: vi.fn(async () => ({
-    record: {
-      id: 'water:2026-03-01',
-      date: '2026-03-01',
-      amount: 1000,
-      goal: 2500,
-      goalUpdatedAt: '2026-03-01T10:00:00.000Z',
-      createdAt: '2026-03-01T00:00:00.000Z',
-      updatedAt: '2026-03-01T10:00:00.000Z',
-      deletedAt: null,
-      intakes: [],
-    },
-    records: [],
-  })),
-  softDeleteWaterIntakeMock: vi.fn(async () => ({
-    changed: true,
-    intake: {
-      intakeId: 'intake-1',
-      time: '08:00',
-      amount: 300,
-      createdAt: '2026-03-01T08:00:00.000Z',
-      updatedAt: '2026-03-01T11:00:00.000Z',
-      deletedAt: '2026-03-01T11:00:00.000Z',
-    },
-    record: {
-      id: 'water:2026-03-01',
-      date: '2026-03-01',
-      amount: 700,
-      goal: 2000,
-      goalUpdatedAt: '2026-03-01T00:00:00.000Z',
-      createdAt: '2026-03-01T00:00:00.000Z',
-      updatedAt: '2026-03-01T11:00:00.000Z',
-      deletedAt: null,
-      intakes: [],
-    },
-    records: [],
-  })),
-}));
-
-const { messageMock } = vi.hoisted(() => ({
-  messageMock: {
-    success: vi.fn(),
-    error: vi.fn(),
-    warning: vi.fn(),
-    destroy: vi.fn(),
-  },
-}));
-
-vi.mock('antd', async () => {
-  const actual = await vi.importActual<typeof import('antd')>('antd');
-  const MockSpace = ({
-    children,
-    ...props
-  }: React.HTMLAttributes<HTMLDivElement> & { children?: React.ReactNode }) => (
-    <div {...props}>{children}</div>
-  );
-  MockSpace.Compact = ({
-    children,
-    ...props
-  }: React.HTMLAttributes<HTMLDivElement> & { children?: React.ReactNode }) => (
-    <div {...props}>{children}</div>
-  );
-
-  const MockButton = ({
-    children,
-    icon,
-    onClick,
-    disabled,
-    'aria-label': ariaLabel,
-    'data-testid': dataTestId,
-  }: {
-    children?: React.ReactNode;
-    icon?: React.ReactNode;
-    onClick?: () => void;
-    disabled?: boolean;
-    'aria-label'?: string;
-    'data-testid'?: string;
-  }) => (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      aria-label={ariaLabel}
-      data-testid={dataTestId}
-    >
-      {icon}
-      {children}
-    </button>
-  );
-
-  const MockModal = ({
-    open,
-    title,
-    children,
-    onOk,
-    onCancel,
-    okText = 'OK',
-    cancelText = 'Cancel',
-  }: {
-    open?: boolean;
-    title?: React.ReactNode;
-    children?: React.ReactNode;
-    onOk?: () => void;
-    onCancel?: () => void;
-    okText?: React.ReactNode;
-    cancelText?: React.ReactNode;
-  }) => {
-    if (!open) {
-      return null;
-    }
-
-    return (
-      <div role="dialog" aria-modal="true">
-        {title ? <div>{title}</div> : null}
-        <div>{children}</div>
-        <button type="button" onClick={onCancel}>
-          {cancelText}
-        </button>
-        <button type="button" onClick={onOk}>
-          {okText}
-        </button>
-      </div>
-    );
-  };
-
-  const MockInputNumber = ({
-    value,
-    onChange,
-  }: {
-    value?: number | null;
-    onChange?: (value: number | null) => void;
-  }) => (
-    <input
-      type="number"
-      role="spinbutton"
-      value={value ?? ''}
-      onChange={(event) => onChange?.(Number(event.target.value))}
-    />
-  );
-
-  const MockSlider = ({
-    value,
-    onChange,
-    min = 0,
-    max = 100,
-    step = 1,
-  }: {
-    value?: number;
-    onChange?: (value: number) => void;
-    min?: number;
-    max?: number;
-    step?: number;
-  }) => (
-    <input
-      type="range"
-      value={value ?? min}
-      min={min}
-      max={max}
-      step={step}
-      onChange={(event) => onChange?.(Number(event.target.value))}
-    />
-  );
-
-  const MockText = ({
-    children,
-  }: {
-    children?: React.ReactNode;
-    strong?: boolean;
-    delete?: boolean;
-    type?: string;
-    style?: React.CSSProperties;
-  }) => (
-    <span>{children}</span>
-  );
-
-  return {
-    ...actual,
-    Button: MockButton,
-    Card: ({
-      children,
-      className,
-      variant: _variant,
-      styles: _styles,
-      ...props
-    }: React.HTMLAttributes<HTMLDivElement> & {
-      children?: React.ReactNode;
-      variant?: string;
-      styles?: unknown;
-    }) => (
-      <div className={className} {...props}>{children}</div>
-    ),
-    Col: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-    InputNumber: MockInputNumber,
-    Modal: MockModal,
-    Progress: ({
-      percent,
-      format,
-    }: {
-      percent?: number;
-      format?: (percent?: number) => React.ReactNode;
-    }) => (
-      <div data-testid="mock-water-progress" data-percent={percent ?? 0}>
-        {format ? format(percent) : `${percent ?? 0}%`}
-      </div>
-    ),
-    Row: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-    Slider: MockSlider,
-    Space: MockSpace,
-    Tooltip: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-    Typography: {
-      ...actual.Typography,
-      Text: MockText,
-    },
-    message: messageMock,
-    theme: {
-      ...actual.theme,
-      useToken: () => ({
-        token: {
-          colorText: '#111827',
-          colorTextSecondary: '#6b7280',
-          colorInfo: '#1677ff',
-          colorInfoActive: '#0958d9',
-          colorBorderSecondary: '#d1d5db',
-        },
-      }),
-    },
-  };
-});
-
-vi.mock('../../../commands/settings', () => ({
-  updateUserSettings: updateUserSettingsMock,
+const {
+  addWaterIntakeMock,
+  setWaterGoalMock,
+  softDeleteWaterIntakeMock,
+  updateUserSettingsMock,
+  getDBMock,
+} = vi.hoisted(() => ({
+  addWaterIntakeMock: vi.fn(),
+  setWaterGoalMock: vi.fn(),
+  softDeleteWaterIntakeMock: vi.fn(),
+  updateUserSettingsMock: vi.fn(async () => undefined),
+  getDBMock: vi.fn(),
 }));
 
 vi.mock('../../../commands/wellness', () => ({
@@ -276,344 +27,354 @@ vi.mock('../../../commands/wellness', () => ({
   softDeleteWaterIntake: softDeleteWaterIntakeMock,
 }));
 
-// Mock DB
+vi.mock('../../../commands/settings', () => ({
+  updateUserSettings: updateUserSettingsMock,
+}));
+
 vi.mock('../../../services/db', () => ({
-  getDB: vi.fn(),
+  getDB: getDBMock,
   DB_UPDATED_EVENT: 'lifemanager:db-updated',
 }));
 
-describe('WaterTracker', () => {
-  const mockDate = '2026-03-01';
-  const mockWaterRecord = {
-    id: 'water:2026-03-01',
-    date: mockDate,
-    amount: 1000,
-    goal: 2000,
-    goalUpdatedAt: '2026-03-01T00:00:00.000Z',
-    createdAt: '2026-03-01T00:00:00.000Z',
-    updatedAt: '2026-03-01T10:00:00.000Z',
-    deletedAt: null,
-    intakes: [
-      {
-        intakeId: 'intake-1',
-        time: '08:00',
-        amount: 300,
-        createdAt: '2026-03-01T08:00:00.000Z',
-        updatedAt: '2026-03-01T08:00:00.000Z',
-        deletedAt: null,
-      },
-      {
-        intakeId: 'intake-2',
-        time: '10:00',
-        amount: 700,
-        createdAt: '2026-03-01T10:00:00.000Z',
-        updatedAt: '2026-03-01T10:00:00.000Z',
-        deletedAt: null,
-      },
-    ],
-  };
+// 每个用例使用独立日期，避免组件的按日期缓存跨用例污染。
+const dateFor = (offset: number) => dayjs().add(offset, 'day').format('YYYY-MM-DD');
 
+const intake = (overrides: Partial<WaterIntake> = {}): WaterIntake => ({
+  intakeId: overrides.intakeId ?? 'intake-1',
+  time: overrides.time ?? '09:00',
+  amount: overrides.amount ?? 200,
+  createdAt: overrides.createdAt ?? new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
+  deletedAt: null,
+});
+
+const waterRecord = (date: string, overrides: Partial<DailyWater> = {}): DailyWater => ({
+  id: `water-${date}`,
+  date,
+  amount: overrides.amount ?? 0,
+  goal: overrides.goal ?? 2000,
+  goalUpdatedAt: new Date().toISOString(),
+  intakes: overrides.intakes ?? [],
+  createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
+  deletedAt: null,
+});
+
+const renderTracker = (date: string) => render(
+  <App>
+    <HealthToastProvider>
+      <WaterTracker date={date} />
+    </HealthToastProvider>
+  </App>,
+);
+
+const waitForHydrated = async (date: string) => {
+  await waitFor(() => {
+    expect(screen.getByTestId('water-tracker')).toHaveAttribute('data-water-hydrated', 'true');
+  });
+  return screen.getByTestId('water-tracker');
+};
+
+describe('WaterTracker（原型水面板）', () => {
   beforeEach(() => {
-    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
-      waterRecords: [{ ...mockWaterRecord }],
-      settings: {}
-    });
-  });
-
-  const flushUiUpdates = async () => {
-    await act(async () => {
-      await Promise.resolve();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-  };
-
-  afterEach(async () => {
-    await flushUiUpdates();
     vi.clearAllMocks();
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 } },
+      waterRecords: [],
+    });
+    addWaterIntakeMock.mockImplementation(async ({ amount }: { amount: number }) => {
+      const date = dateFor(0);
+      const record = waterRecord(date, { amount, intakes: [intake({ intakeId: `intake-${amount}`, amount })] });
+      return { record, records: [record] };
+    });
+    softDeleteWaterIntakeMock.mockImplementation(async () => {
+      const date = dateFor(0);
+      const record = waterRecord(date, { amount: 0, intakes: [] });
+      return { changed: true, record, removedIntakeId: 'x' };
+    });
+    setWaterGoalMock.mockImplementation(async ({ goal }: { goal: number }) => {
+      const record = waterRecord(dateFor(0), { goal });
+      return { record, records: [record] };
+    });
   });
 
-  const renderWaterTracker = async () => {
-    await act(async () => {
-      render(<WaterTracker date={mockDate} />);
+  it('renders the prototype side surface with goal controls, big figure, bar, cups, and quick actions', async () => {
+    const date = dateFor(0);
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 } },
+      waterRecords: [waterRecord(date, { amount: 1400 })],
     });
-    await flushUiUpdates();
-  };
 
-  it('renders correctly with initial data', async () => {
-    await renderWaterTracker();
-    
-    await waitFor(() => {
-      expect(screen.getByText('饮水追踪')).toBeInTheDocument();
-      expect(screen.getByText('1000 / 2000 ml')).toBeInTheDocument();
-      expect(screen.getByText('08:00')).toBeInTheDocument();
-      expect(screen.getByText('300 ml')).toBeInTheDocument();
-    });
-    expect(screen.getByTestId('water-intake-scroll')).toHaveClass('transient-scrollbars');
-    expect(screen.getByTestId('water-intake-scroll')).toHaveAttribute('data-record-count', '2');
+    renderTracker(date);
+    const panel = await waitForHydrated(date);
+
+    expect(panel).toHaveClass('diet-side-surface');
+    expect(panel.textContent).toContain('今日饮水');
+    expect(panel.textContent).toContain('1400');
+    expect(panel.textContent).toContain('/ 2000 mL');
+    expect(panel.textContent).toContain('7 / 10 杯');
+    expect(screen.getByTestId('water-percent-text')).toHaveTextContent('70%');
+    expect(panel.querySelector('.water-bar span')?.getAttribute('style')).toContain('70%');
+    expect(screen.getAllByTestId('water-cups')[0].querySelectorAll('.water-cup')).toHaveLength(10);
+    expect(screen.getAllByTestId('water-cups')[0].querySelectorAll('.water-cup.is-filled')).toHaveLength(7);
+    expect(screen.getByTestId('water-quick-200')).toHaveTextContent('+200 mL');
+    expect(screen.getByTestId('water-quick-350')).toHaveTextContent('+350 mL');
+    expect(screen.getByTestId('water-quick-500')).toHaveTextContent('+500 mL');
+    // 纯水量记录经归一化会合成一条 00:00 明细 → 撤回可用；完全空账（amount 0）时才禁用
+    expect(screen.getByTestId('water-undo')).toBeEnabled();
+    // 水杯贴图为原型 boardWater 位图
+    expect(panel.querySelectorAll('.water-cup img').length).toBeGreaterThan(0);
   });
 
-  it('keeps many water intake rows inside the card scroll area', async () => {
-    const manyIntakes = Array.from({ length: 9 }, (_, index) => ({
-      intakeId: `intake-many-${index + 1}`,
-      time: `${String(8 + index).padStart(2, '0')}:00`,
-      amount: 200,
-      createdAt: `2026-03-01T${String(8 + index).padStart(2, '0')}:00:00.000Z`,
-      updatedAt: `2026-03-01T${String(8 + index).padStart(2, '0')}:00:00.000Z`,
-      deletedAt: null,
-    }));
-    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      waterRecords: [
-        {
-          ...mockWaterRecord,
-          amount: 1800,
-          intakes: manyIntakes,
-        },
-      ],
-      settings: {},
+  it('adds water through the real intake command and crosses the goal with a celebration toast', async () => {
+    const date = dateFor(1);
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 } },
+      waterRecords: [waterRecord(date, { amount: 1900, intakes: [intake({ intakeId: 'i1', amount: 1900 })] })],
+    });
+    // 真实命令在既有总量上累加：1900 + 200 = 2100
+    addWaterIntakeMock.mockResolvedValue({
+      record: waterRecord(date, { amount: 2100, goal: 2000, intakes: [intake({ intakeId: 'i2', amount: 200 })] }),
+      records: [],
     });
 
-    await renderWaterTracker();
+    renderTracker(date);
+    await waitForHydrated(date);
 
-    const intakeScroll = await screen.findByTestId('water-intake-scroll');
-    await waitFor(() => {
-      expect(intakeScroll).toHaveAttribute('data-record-count', '9');
-    });
-    expect(intakeScroll).toHaveClass('water-tracker-card__intake-scroll');
-    expect(intakeScroll).toHaveClass('transient-scrollbars');
-    expect(intakeScroll.querySelectorAll('[data-testid^="water-intake-delete-"]')).toHaveLength(9);
-    expect(document.querySelector('.water-tracker-card')).toContainElement(intakeScroll);
-  });
-
-  it('adds 200ml water when cup button is clicked', async () => {
-    await renderWaterTracker();
-    
-    await waitFor(() => screen.getByText('1000 / 2000 ml'));
-    
-    await act(async () => {
-      fireEvent.click(screen.getByLabelText('add-water-200'));
-    });
-    
+    fireEvent.click(screen.getByTestId('water-quick-200'));
     await waitFor(() => {
       expect(addWaterIntakeMock).toHaveBeenCalledWith(
-        {
-          date: mockDate,
-          amount: 200,
-          time: expect.any(String),
-        },
-        {
-          defaultGoal: 2000,
-        },
+        expect.objectContaining({ amount: 200 }),
+        expect.objectContaining({ defaultGoal: 2000 }),
+      );
+    });
+
+    // 跨过目标线 → 达标 toast + 达标态
+    await waitFor(() => {
+      expect(screen.getByTestId('health-toast').textContent).toContain('当日饮水已达标');
+    });
+    expect(screen.getByTestId('water-percent-text')).toHaveTextContent('已达标');
+    expect(screen.getByTestId('water-tracker')).toHaveClass('is-reached');
+  });
+
+  it('sets the water amount by clicking a cup: forward adds the delta to reach N×200', async () => {
+    const date = dateFor(2);
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 } },
+      waterRecords: [waterRecord(date, { amount: 400, intakes: [intake({ intakeId: 'i1', amount: 400 })] })],
+    });
+
+    renderTracker(date);
+    await waitForHydrated(date);
+
+    // 点击第 5 杯：400 → 1000，净差 600 一次入账
+    addWaterIntakeMock.mockResolvedValue({
+      record: waterRecord(date, { amount: 1000, intakes: [intake({ intakeId: 'i2', amount: 600 })] }),
+      records: [],
+    });
+    const cups = screen.getAllByTestId('water-cups')[0];
+    fireEvent.click(cups.querySelectorAll('.water-cup')[4]);
+    await waitFor(() => {
+      expect(addWaterIntakeMock).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: 600 }),
+        expect.anything(),
       );
     });
     await waitFor(() => {
-      expect(screen.getByText('1200 / 2000 ml')).toBeInTheDocument();
+      expect(screen.getByTestId('water-tracker').textContent).toContain('1000');
     });
   });
 
-  it('adds 500ml water when bottle button is clicked', async () => {
-    await renderWaterTracker();
-    
-    await waitFor(() => screen.getByText('1000 / 2000 ml'));
-    
-    await act(async () => {
-      fireEvent.click(screen.getByLabelText('add-water-500'));
+  it('undoes the newest intake with the quick undo button and keeps the per-item list working', async () => {
+    const date = dateFor(3);
+    const nowIso = new Date().toISOString();
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 } },
+      waterRecords: [waterRecord(date, {
+        amount: 700,
+        intakes: [
+          intake({ intakeId: 'intake-new', amount: 500, time: '10:00', createdAt: nowIso }),
+          intake({ intakeId: 'intake-old', amount: 200, time: '09:00', createdAt: new Date(Date.now() - 3600_000).toISOString() }),
+        ],
+      })],
     });
-    
-    await waitFor(() => {
-      expect(addWaterIntakeMock).toHaveBeenCalledWith(
-        {
-          date: mockDate,
-          amount: 500,
-          time: expect.any(String),
-        },
-        {
-          defaultGoal: 2000,
-        },
-      );
-    });
-    await waitFor(() => {
-      expect(screen.getByText('1200 / 2000 ml')).toBeInTheDocument();
-    });
-  });
-
-  it('persists daily water goal through settings command', async () => {
-    await renderWaterTracker();
-
-    await waitFor(() => screen.getByText('1000 / 2000 ml'));
-
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('water-goal-settings'));
-    });
-
-    const goalShell = await screen.findByTestId('water-goal-paper-modal');
-    expect(goalShell).toBeInTheDocument();
-    const goalInput = await screen.findByRole('spinbutton');
-    await act(async () => {
-      fireEvent.change(goalInput, { target: { value: '2500' } });
-    });
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
-    });
-
-    await waitFor(() => {
-      expect(updateUserSettingsMock).toHaveBeenCalledWith({
-        diet: {
-          dailyWaterGoal: 2500,
-        },
-      });
-    });
-
-    expect(setWaterGoalMock).toHaveBeenCalledWith(
-      {
-        date: mockDate,
-        goal: 2500,
-      },
-      {
-        defaultGoal: 2500,
-      },
-    );
-  });
-
-  it('treats a deleted daily water record as no active record', async () => {
-    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      waterRecords: [
-        {
-          ...mockWaterRecord,
-          id: 'water:2026-03-01',
-          deletedAt: '2026-03-01T11:00:00.000Z',
-        },
-      ],
-      settings: {
-        diet: { dailyWaterGoal: 2100 },
-      },
-    });
-
-    await renderWaterTracker();
-
-    await waitFor(() => {
-      expect(screen.getByText('0 / 2100 ml')).toBeInTheDocument();
-    });
-  });
-
-  it('deletes a single intake through wellness command', async () => {
-    await renderWaterTracker();
-
-    await waitFor(() => {
-      expect(screen.getByText('08:00')).toBeInTheDocument();
-    });
-
-    await act(async () => {
-      fireEvent.click(screen.getByTestId('water-intake-delete-intake-1'));
-    });
-
-    await waitFor(() => {
-      expect(softDeleteWaterIntakeMock).toHaveBeenCalledWith({
-        date: mockDate,
-        intakeId: 'intake-1',
-      });
-    });
-    await waitFor(() => {
-      expect(screen.getByText('今天还没有记录饮水，先喝第一口吧。')).toBeInTheDocument();
-    });
-  });
-
-  it('shows the true over-goal water percent while keeping the visual ring capped', async () => {
-    (getDB as unknown as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
-      waterRecords: [
-        {
-          ...mockWaterRecord,
-          amount: 4000,
-          goal: 2000,
-          intakes: [
-            {
-              intakeId: 'intake-over-goal',
-              time: '12:00',
-              amount: 4000,
-              createdAt: '2026-03-01T12:00:00.000Z',
-              updatedAt: '2026-03-01T12:00:00.000Z',
-              deletedAt: null,
-            },
-          ],
-        },
-      ],
-      settings: {},
-    });
-
-    await renderWaterTracker();
-
-    await waitFor(() => {
-      expect(screen.getByText('饮水追踪')).toBeInTheDocument();
-    });
-
-    expect(screen.getByTestId('mock-water-progress')).toHaveAttribute('data-percent', '100');
-    expect(screen.getByTestId('mock-water-progress')).toHaveTextContent('200%');
-    expect(screen.getByText('4000 / 2000 ml')).toBeInTheDocument();
-    expect(document.querySelector('.water-tracker-card')).toHaveAttribute('data-water-percent-raw', '200');
-    expect(document.querySelector('.water-tracker-card')).toHaveClass('water-tracker-card--over-goal');
-    expect(document.querySelector('[data-asset-name="ms1ylwks-mjh0q0p.png"]')).toBeNull();
-    expect(document.querySelector('.water-tracker-card__progress-backdrop')).toBeNull();
-  });
-
-  it('keeps a stable water card shell before hydration finishes', async () => {
-    let resolveDb: (value: unknown) => void = () => undefined;
-    (getDB as unknown as ReturnType<typeof vi.fn>).mockReturnValueOnce(
-      new Promise((resolve) => {
-        resolveDb = resolve;
+    softDeleteWaterIntakeMock.mockImplementation(async ({ intakeId }: { intakeId: string }) => ({
+      changed: true,
+      record: waterRecord(date, {
+        amount: 200,
+        intakes: [intake({ intakeId: 'intake-old', amount: 200, time: '09:00', createdAt: new Date(Date.now() - 3600_000).toISOString() })],
       }),
-    );
+      removedIntakeId: intakeId,
+    }));
 
-    await act(async () => {
-      render(<WaterTracker date="2026-03-02" />);
-    });
+    renderTracker(date);
+    await waitForHydrated(date);
 
-    expect(document.querySelector('.water-tracker-card')).toHaveAttribute('data-water-hydrated', 'false');
-    expect(screen.getByText('正在同步饮水记录...')).toBeInTheDocument();
-    const paperWaterEmpty = document.querySelector('.water-tracker-card__empty-prop') as HTMLElement | null;
-    expect(paperWaterEmpty).not.toBeNull();
-    expect(paperWaterEmpty?.querySelector('svg')).not.toBeNull();
-    expect(document.querySelector('.water-tracker-card')).toContainElement(paperWaterEmpty);
-    expect(
-      document.querySelector('img[data-generated-ui-asset-name="prop-health-water-empty-bottle"]'),
-    ).toBeNull();
-
-    await act(async () => {
-      resolveDb({
-        waterRecords: [],
-        settings: {
-          diet: { dailyWaterGoal: 2200 },
-        },
-      });
-      await Promise.resolve();
-    });
-
+    const scroll = screen.getByTestId('water-intake-scroll');
+    expect(scroll).toHaveClass('transient-scrollbars');
     await waitFor(() => {
-      expect(document.querySelector('.water-tracker-card')).toHaveAttribute('data-water-hydrated', 'true');
-      expect(screen.getByText('0 / 2200 ml')).toBeInTheDocument();
+      expect(scroll).toHaveAttribute('data-record-count', '2');
+    });
+    expect(screen.getByTestId('water-intake-delete-intake-new')).toBeInTheDocument();
+    expect(screen.getByTestId('water-intake-delete-intake-old')).toBeInTheDocument();
+
+    // 四格撤回：软删最新一笔
+    fireEvent.click(screen.getByTestId('water-undo'));
+    await waitFor(() => {
+      expect(softDeleteWaterIntakeMock).toHaveBeenCalledWith({ date, intakeId: 'intake-new' });
+    });
+
+    // 逐笔删除按钮仍可用
+    fireEvent.click(screen.getByTestId('water-intake-delete-intake-old'));
+    await waitFor(() => {
+      expect(softDeleteWaterIntakeMock).toHaveBeenLastCalledWith({ date, intakeId: 'intake-old' });
     });
   });
 
-  it('does not render the old fixed brush backdrop inside the progress ring', async () => {
-    await renderWaterTracker();
-
-    await waitFor(() => {
-      expect(screen.getByText('饮水追踪')).toBeInTheDocument();
+  it('cycles the goal through the four presets and writes both settings and record goal', async () => {
+    const date = dateFor(4);
+    // 模拟真实持久化：写入命令落库后，getDB 再读到的就是新目标
+    const persisted = { goal: 2000, dailyWaterGoalSetting: 2000 };
+    getDBMock.mockImplementation(async () => ({
+      settings: { diet: { dailyWaterGoal: persisted.dailyWaterGoalSetting } },
+      waterRecords: [waterRecord(date, { goal: persisted.goal })],
+    }));
+    updateUserSettingsMock.mockImplementation(async ({ diet }: { diet: { dailyWaterGoal: number } }) => {
+      persisted.dailyWaterGoalSetting = diet.dailyWaterGoal;
+    });
+    setWaterGoalMock.mockImplementation(async ({ goal }: { goal: number }) => {
+      persisted.goal = goal;
+      return { record: waterRecord(date, { goal }), records: [] };
     });
 
-    const ring = document.querySelector('.water-tracker-card__ring');
+    renderTracker(date);
+    await waitForHydrated(date);
 
-    expect(ring).not.toBeNull();
-    expect(document.querySelector('[data-asset-name="ms1ylwks-mjh0q0p.png"]')).toBeNull();
-    expect(ring?.querySelector('.water-tracker-card__progress-backdrop')).toBeNull();
+    fireEvent.click(screen.getByTestId('water-goal-cycle'));
+    await waitFor(() => {
+      expect(updateUserSettingsMock).toHaveBeenCalledWith({ diet: { dailyWaterGoal: 2500 } });
+    });
+    await waitFor(() => {
+      expect(setWaterGoalMock).toHaveBeenCalledWith(
+        expect.objectContaining({ goal: 2500 }),
+        expect.objectContaining({ defaultGoal: 2500 }),
+      );
+    });
+
+    // 预置表循环 1500→2000→2500→3000→1500：等面板回显 2500 后再点 → 3000
+    await waitFor(() => {
+      expect(screen.getByTestId('water-goal-cycle').textContent).toContain('目标 2500 mL');
+    });
+    fireEvent.click(screen.getByTestId('water-goal-cycle'));
+    await waitFor(() => {
+      expect(updateUserSettingsMock).toHaveBeenLastCalledWith({ diet: { dailyWaterGoal: 3000 } });
+    });
   });
 
-  it('uses the paper water card contract without greenhouse textures or assets', () => {
-    expect(waterTrackerSource).toContain('health-diet-water-card');
-    expect(waterTrackerSource).toContain('PaperModal');
-    expect(waterTrackerSource).not.toContain('generated-health');
-    // 负向守卫：确认已删除的温室素材引用不再出现。
-    expect(waterTrackerSource).not.toContain('figmaGreenhouse');
-    expect(waterTrackerSource).not.toContain('backdropFilter');
-    expect(waterTrackerSource).not.toContain('GeneratedUiAsset');
+  it('keeps the custom goal modal with slider and number input (decision H-5)', async () => {
+    const date = dateFor(5);
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 } },
+      waterRecords: [waterRecord(date, { goal: 2000 })],
+    });
+
+    renderTracker(date);
+    await waitForHydrated(date);
+
+    fireEvent.click(screen.getByTestId('water-goal-settings'));
+
+    expect(await screen.findByTestId('water-goal-paper-modal')).toBeInTheDocument();
+    expect(screen.getByText('设置每日饮水目标')).toBeInTheDocument();
+
+    // 弹窗处于出场动画准备态时 role 查询不可达；两字按钮文案被 antd 自动加空格
+    fireEvent.click(screen.getByText(/保\s*存/));
+    await waitFor(() => {
+      expect(updateUserSettingsMock).toHaveBeenCalledWith({ diet: { dailyWaterGoal: 2000 } });
+    });
+  });
+
+  it('renders the per-meal feeling digest inside the water panel when the day has feelings', async () => {
+    const date = dateFor(8);
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 } },
+      waterRecords: [waterRecord(date)],
+      dietRecords: [
+        { id: 'r1', date, time: '08:10', type: 'breakfast', name: 'A', icons: [], tags: [], feeling: 'perfect', deletedAt: null },
+        { id: 'r2', date, time: '12:25', type: 'lunch', name: 'B', icons: [], tags: [], feeling: 'perfect', deletedAt: null },
+        { id: 'r3', date, time: '18:40', type: 'dinner', name: 'C', icons: [], tags: [], feeling: 'stuffed', deletedAt: null },
+        { id: 'r4', date: '2000-01-01', time: '12:00', type: 'lunch', name: 'Old', icons: [], tags: [], feeling: 'light', deletedAt: null },
+      ],
+    });
+
+    renderTracker(date);
+    await waitForHydrated(date);
+
+    // 原型 32216-32221：水面板内条件渲染当日感受分布（其他日期不计入；dateFor(8) 非今天 → 「当日」）
+    const digest = screen.getByTestId('diet-digest');
+    expect(digest).toHaveClass('diet-digest');
+    expect(digest.textContent).toContain('当日餐后感受');
+    expect(digest.textContent).toContain('正好 2 餐');
+    expect(digest.textContent).toContain('吃撑 1 餐');
+    expect(digest.textContent).not.toContain('好吃');
+  });
+
+  it('hides the feeling digest when the day has no meal records', async () => {
+    const date = dateFor(9);
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 } },
+      waterRecords: [waterRecord(date)],
+      dietRecords: [],
+    });
+
+    renderTracker(date);
+    await waitForHydrated(date);
+
+    expect(screen.queryByTestId('diet-digest')).not.toBeInTheDocument();
+  });
+
+  it('shows the real percent over 100 in the hint while the bar caps and the badge reads reached', async () => {
+    const date = dateFor(6);
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 } },
+      waterRecords: [waterRecord(date, { amount: 4000, goal: 2000, intakes: [intake({ amount: 4000 })] })],
+    });
+
+    renderTracker(date);
+    const panel = await waitForHydrated(date);
+
+    expect(panel).toHaveAttribute('data-water-percent-raw', '200');
+    // 达标徽标按原型显示「已达标」；真实百分比保留在提示文案与面板数据属性里（既有合同）
+    expect(screen.getByTestId('water-percent-text')).toHaveTextContent('已达标');
+    expect(panel.querySelector('.water-hint')?.textContent).toContain('200%');
+    expect(panel.querySelector('.water-bar span')?.getAttribute('style')).toContain('100%');
+    expect(panel).toHaveClass('is-reached');
+  });
+
+  it('keeps a stable skeleton before hydration and the empty hint after', async () => {
+    const date = dateFor(7);
+    let resolveDb: (value: unknown) => void = () => {};
+    getDBMock.mockReturnValue(new Promise((resolve) => {
+      resolveDb = resolve;
+    }));
+
+    renderTracker(date);
+
+    const panel = screen.getByTestId('water-tracker');
+    // 未完成读取前：保持稳定骨架
+    expect(panel).toHaveAttribute('data-water-hydrated', 'false');
+    expect(screen.getByTestId('water-percent-text')).toHaveTextContent('0%');
+
+    resolveDb({
+      settings: { diet: { dailyWaterGoal: 2000 } },
+      waterRecords: [],
+    });
+
+    await waitFor(() => {
+      expect(panel).toHaveAttribute('data-water-hydrated', 'true');
+    });
+    expect(screen.getByTestId('water-intake-scroll')).toHaveAttribute('data-record-count', '0');
+    expect(screen.getByText('今天还没有记录饮水，先喝第一口吧。')).toBeInTheDocument();
+    // 空账时撤回不可用
+    expect(screen.getByTestId('water-undo')).toBeDisabled();
   });
 });

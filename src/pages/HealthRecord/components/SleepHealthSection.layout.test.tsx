@@ -1,13 +1,21 @@
 import { App } from 'antd';
 import dayjs from 'dayjs';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SleepRecord } from '../../../types';
 import SleepHealthSection from './SleepHealthSection';
+import { HealthToastProvider } from './HealthToast';
+import { HealthCsvProvider } from './HealthPageChrome';
+import { SLEEP_TAGS } from '../../../components/Sleep/constants';
 
-const { getDBMock } = vi.hoisted(() => ({
+const { getDBMock, saveSleepRecordMock } = vi.hoisted(() => ({
   getDBMock: vi.fn(),
+  saveSleepRecordMock: vi.fn(async (record: SleepRecord) => ({
+    record,
+    records: [record],
+    created: false,
+  })),
 }));
 
 vi.mock('../../../services/db', () => ({
@@ -16,11 +24,7 @@ vi.mock('../../../services/db', () => ({
 }));
 
 vi.mock('../../../commands/wellness', () => ({
-  saveSleepRecord: vi.fn(async (record) => ({
-    record,
-    records: [record],
-    created: true,
-  })),
+  saveSleepRecord: saveSleepRecordMock,
 }));
 
 vi.mock('../../../components/Sleep/SleepRecordModal', () => ({
@@ -29,256 +33,281 @@ vi.mock('../../../components/Sleep/SleepRecordModal', () => ({
   ),
 }));
 
+const today = dayjs();
+
 const createSleepRecord = (overrides: Partial<SleepRecord> = {}): SleepRecord => ({
   id: overrides.id ?? 'sleep-1',
-  date: overrides.date ?? '2026-05-10',
-  bedTime: overrides.bedTime ?? '23:00',
+  date: overrides.date ?? today.format('YYYY-MM-DD'),
+  bedTime: overrides.bedTime ?? '23:20',
   wakeTime: overrides.wakeTime ?? '07:00',
-  duration: overrides.duration ?? 480,
+  duration: overrides.duration ?? 460,
   quality: overrides.quality ?? 4,
   tags: overrides.tags ?? [],
-  createdAt: overrides.createdAt ?? '2026-05-10T00:00:00.000Z',
-  updatedAt: overrides.updatedAt ?? '2026-05-10T07:00:00.000Z',
+  memo: overrides.memo,
+  createdAt: '2026-05-10T00:00:00.000Z',
+  updatedAt: '2026-05-10T07:00:00.000Z',
   deletedAt: null,
-  sleepLatencyMinutes: overrides.sleepLatencyMinutes ?? 18,
+  sleepLatencyMinutes: overrides.sleepLatencyMinutes ?? 15,
   nightAwakenings: overrides.nightAwakenings ?? 1,
   wakeEnergy: overrides.wakeEnergy ?? 4,
 });
 
-const threeRecords = () => [
-  createSleepRecord(),
-  createSleepRecord({ id: 'sleep-2', date: '2026-05-09', duration: 450, quality: 3 }),
-  createSleepRecord({ id: 'sleep-3', date: '2026-05-08', duration: 510, quality: 5 }),
-];
+const renderSection = (
+  props: { selectedDate?: dayjs.Dayjs; onSelectDate?: (date: dayjs.Dayjs) => void } = {},
+) => render(
+  <App>
+    <HealthToastProvider>
+      <HealthCsvProvider>
+        <SleepHealthSection
+          selectedDate={props.selectedDate ?? today}
+          onSelectDate={props.onSelectDate}
+        />
+      </HealthCsvProvider>
+    </HealthToastProvider>
+  </App>,
+);
 
-describe('SleepHealthSection layout', () => {
+describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it('renders the sleep paper workspace with main record, import, and right-side trend panels', async () => {
+  it('renders the 4-cell KPI strip computed from the real last-7-nights records', async () => {
     getDBMock.mockResolvedValue({
-      sleepRecords: threeRecords(),
+      sleepRecords: [
+        createSleepRecord({ quality: 4, sleepLatencyMinutes: 15 }),
+        createSleepRecord({
+          id: 'sleep-2',
+          date: today.subtract(1, 'day').format('YYYY-MM-DD'),
+          bedTime: '23:30',
+          wakeTime: '07:30',
+          quality: 5,
+          sleepLatencyMinutes: 10,
+        }),
+        createSleepRecord({
+          id: 'sleep-3',
+          date: today.subtract(2, 'day').format('YYYY-MM-DD'),
+          bedTime: '00:20',
+          wakeTime: '07:20',
+          quality: 3,
+          sleepLatencyMinutes: 20,
+        }),
+      ],
     });
 
-    render(
-      <App>
-        <SleepHealthSection selectedDate={dayjs('2026-05-10')} />
-      </App>,
-    );
+    renderSection();
 
-    expect(await screen.findByTestId('health-sleep-layout')).toBeInTheDocument();
-    expect(screen.getByTestId('health-sleep-history-panel')).toBeInTheDocument();
-    expect(screen.getByTestId('health-sleep-main-panel')).toBeInTheDocument();
-    expect(screen.getByTestId('health-sleep-trend-panel')).toBeInTheDocument();
-    expect(screen.getByTestId('health-sleep-import-panel')).toBeInTheDocument();
-    expect(screen.queryByTestId('health-sleep-tip-panel')).not.toBeInTheDocument();
-    expect(screen.getByTestId('health-sleep-history-scroll')).toHaveClass('transient-scrollbars');
-    expect(screen.getByTestId('health-sleep-import-scroll')).toHaveClass('transient-scrollbars');
-    const mainColumn = document.querySelector('.health-sleep-main-column') as HTMLElement;
-    const sideColumn = document.querySelector('.health-sleep-side-column') as HTMLElement;
-    expect(mainColumn).toContainElement(screen.getByTestId('health-sleep-import-panel'));
-    expect(sideColumn).toContainElement(screen.getByTestId('health-sleep-trend-panel'));
-    expect(screen.getByText('23:00 - 07:00')).toBeInTheDocument();
-    expect(screen.getByText(/平均睡眠时长/)).toBeInTheDocument();
-    expect(screen.getByText('手动导入设备CSV')).toBeInTheDocument();
-    expect(screen.getByTestId('health-sleep-history-panel')).toHaveClass(
-      'health-record-paper-panel',
-    );
-    expect(screen.getByTestId('health-sleep-main-panel')).toHaveClass(
-      'health-record-paper-panel',
-    );
-    expect(screen.getByTestId('health-sleep-import-panel')).toHaveClass(
-      'health-record-paper-panel',
-    );
-    expect(screen.getByTestId('health-sleep-trend-panel')).toHaveClass(
-      'health-record-paper-panel',
-    );
-    expect(
-      screen.getByRole('radiogroup', { name: '睡眠历史显示范围' }),
-    ).toHaveAttribute('data-visual-style', 'paper');
-    const importPanel = screen.getByTestId('health-sleep-import-panel');
-    const confirmRow = importPanel.querySelector('.health-sleep-import-panel__confirm-row');
-    expect(confirmRow).not.toBeNull();
-    expect(confirmRow).toContainElement(screen.getByRole('button', { name: '确认导入' }));
-    expect(importPanel.querySelectorAll('img')).toHaveLength(0);
-    expect(importPanel.querySelector('.health-sleep-import-panel__garden-decor')).toBeNull();
-    expect(importPanel.querySelector('.health-sleep-import-panel__lower-decor')).toBeNull();
+    const strip = await screen.findByTestId('health-kpi-strip');
+    // 近 7 晚均值：净睡眠 (445 + 470 + 400) / 3 = 438 → 7h 18m（00:20 入睡晚于起床阈值前的口径与原型一致）
+    expect(strip.textContent).toContain('7h 18m');
+    expect(strip.textContent).toContain('在床 7h 33m');
+    // 平均质量 (4+5+3)/3 = 4.0
+    expect(strip.textContent).toContain('4.0');
+    // 作息达标率：净睡眠 ≥7h 的两晚 / 3 → 67%
+    expect(strip.textContent).toContain('67%');
+    expect(strip.textContent).toContain('入睡规律度');
+    expect(screen.getByTitle('净睡眠达到 7 小时及以上的天数占比')).toBeInTheDocument();
   });
 
-  it('keeps the edit button inside the main sleep card with the pencil icon', async () => {
+  it('keeps the quick adjust region with the save state bar and the full-edit modal entry', async () => {
     getDBMock.mockResolvedValue({
-      sleepRecords: threeRecords(),
+      sleepRecords: [createSleepRecord()],
     });
 
-    render(
-      <App>
-        <SleepHealthSection selectedDate={dayjs('2026-05-10')} />
-      </App>,
-    );
+    renderSection();
 
-    const editButton = await screen.findByRole('button', { name: /编辑睡眠/ });
-    const mainCard = screen
-      .getByTestId('health-sleep-main-panel')
-      .querySelector('.health-sleep-main-card');
+    await screen.findByTestId('sleep-quick-track');
+    expect(screen.getByTestId('sleep-save-state')).toHaveTextContent('✓ 已自动保存');
+    expect(screen.getByTestId('sleep-full-edit-button')).toBeInTheDocument();
+    expect(screen.getByText('当晚睡眠')).toBeInTheDocument();
+    expect(screen.getByText('主观感受与归因')).toBeInTheDocument();
+    expect(screen.getByText('修改后自动保存')).toBeInTheDocument();
 
-    expect(mainCard).not.toBeNull();
-    expect(mainCard).toHaveClass('health-sleep-main-card--has-record');
-    expect(mainCard).toHaveAttribute('data-has-record', 'true');
-    expect(mainCard).toHaveAttribute('data-density', 'compact-record');
-    expect(mainCard).toContainElement(editButton);
-    expect(editButton).toHaveClass('health-sleep-main-card__edit-button--record');
-    expect(editButton.querySelector('.anticon')).not.toBeNull();
-    expect(editButton.querySelector('img')).toBeNull();
-    expect(mainCard?.textContent).toContain('起床精力 4，夜醒 1 次，入睡耗时 18 分钟');
-  });
-
-  it('keeps the empty-state record button in the main card and opens the editor', async () => {
-    getDBMock.mockResolvedValue({
-      sleepRecords: [],
-    });
-
-    render(
-      <App>
-        <SleepHealthSection selectedDate={dayjs('2026-05-10')} />
-      </App>,
-    );
-
-    const recordButton = await screen.findByRole('button', { name: /记录睡眠/ });
-    const mainCard = screen
-      .getByTestId('health-sleep-main-panel')
-      .querySelector('.health-sleep-main-card');
-
-    expect(mainCard).not.toBeNull();
-    expect(mainCard).toHaveClass('health-sleep-main-card--empty');
-    expect(mainCard).toHaveAttribute('data-has-record', 'false');
-    expect(mainCard).toContainElement(recordButton);
-    expect(recordButton).toHaveClass('health-sleep-main-card__edit-button--empty');
-    expect(screen.getByText('当天还没有睡眠记录')).toBeInTheDocument();
-    expect(mainCard?.querySelector('.health-sleep-main-card__empty-icon')).not.toBeNull();
-    expect(mainCard?.querySelector('img')).toBeNull();
-    expect(
-      mainCard?.querySelector('[data-generated-ui-asset-name="prop-health-sleep-empty-bed"]'),
-    ).toBeNull();
-
-    fireEvent.click(recordButton);
+    fireEvent.click(screen.getByTestId('sleep-full-edit-button'));
     expect(screen.getByTestId('sleep-record-modal')).toBeInTheDocument();
   });
 
-  it('lets users pick a date from history and marks the selected item with a chevron', async () => {
+  it('commits quality, energy, and factor changes through the shared saveSleepRecord path', async () => {
     getDBMock.mockResolvedValue({
-      sleepRecords: threeRecords(),
-    });
-    const onSelectDate = vi.fn();
-
-    render(
-      <App>
-        <SleepHealthSection selectedDate={dayjs('2026-05-10')} onSelectDate={onSelectDate} />
-      </App>,
-    );
-
-    const historyScroll = await screen.findByTestId('health-sleep-history-scroll');
-    const items = Array.from(
-      historyScroll.querySelectorAll<HTMLButtonElement>('.health-sleep-history-item'),
-    );
-    expect(items).toHaveLength(3);
-
-    const selectedItem = items.find((item) => item.classList.contains('is-selected'));
-    expect(selectedItem).toBeDefined();
-    expect(selectedItem?.textContent).toContain('2026-05-10');
-    expect(selectedItem?.querySelector('.health-sleep-history-item__chevron')).not.toBeNull();
-
-    const unselected = items.filter((item) => item !== selectedItem);
-    for (const item of unselected) {
-      expect(item.querySelector('.health-sleep-history-item__chevron')).toBeNull();
-    }
-
-    fireEvent.click(unselected[0]);
-    expect(onSelectDate).toHaveBeenCalledTimes(1);
-    expect(onSelectDate.mock.calls[0][0].format('YYYY-MM-DD')).toBe('2026-05-09');
-  });
-
-  it('renders paper history rows with linear icons instead of greenhouse images', async () => {
-    // 负向守卫：历史行不再渲染已删除的温室图片素材，只保留线性图标（img 数量为 0）。
-    getDBMock.mockResolvedValue({
-      sleepRecords: threeRecords(),
+      sleepRecords: [createSleepRecord({ tags: [] })],
     });
 
-    render(
-      <App>
-        <SleepHealthSection selectedDate={dayjs('2026-05-10')} />
-      </App>,
-    );
+    renderSection();
 
-    const historyScroll = await screen.findByTestId('health-sleep-history-scroll');
-    const items = Array.from(
-      historyScroll.querySelectorAll<HTMLButtonElement>('.health-sleep-history-item'),
-    );
-
-    expect(items).toHaveLength(3);
-    expect(historyScroll.querySelectorAll('img')).toHaveLength(0);
-    for (const item of items) {
-      expect(item.querySelector('.health-sleep-history-item__moon')).not.toBeNull();
-      expect(item.querySelector('.health-sleep-history-item__date')?.textContent).toMatch(
-        /^\d{4}-\d{2}-\d{2}$/,
+    fireEvent.click(await screen.findByTestId('sleep-quality-seg-5'));
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ quality: 5 }),
+        expect.any(String),
       );
-    }
-  });
-
-  it('toggles the history list between recent 14 days and all records', async () => {
-    const manyRecords = Array.from({ length: 16 }, (_, index) => createSleepRecord({
-      id: `sleep-${index}`,
-      date: dayjs('2026-05-10').subtract(index, 'day').format('YYYY-MM-DD'),
-    }));
-    getDBMock.mockResolvedValue({
-      sleepRecords: manyRecords,
     });
 
-    render(
-      <App>
-        <SleepHealthSection selectedDate={dayjs('2026-05-10')} />
-      </App>,
-    );
-
-    const historyScroll = await screen.findByTestId('health-sleep-history-scroll');
-    expect(
-      historyScroll.querySelectorAll('.health-sleep-history-item'),
-    ).toHaveLength(14);
-    expect(screen.getByText('历史记录(最近14天)')).toBeInTheDocument();
-
-    const rangeSwitch = screen.getByRole('radiogroup', { name: '睡眠历史显示范围' });
-    expect(rangeSwitch).toHaveAttribute('data-active-option', 'first');
-
-    fireEvent.click(screen.getByRole('radio', { name: '全部' }));
-
-    expect(
-      historyScroll.querySelectorAll('.health-sleep-history-item'),
-    ).toHaveLength(16);
-    expect(screen.getByText('历史记录(全部)')).toBeInTheDocument();
-    expect(rangeSwitch).toHaveAttribute('data-active-option', 'second');
-
-    fireEvent.click(screen.getByRole('radio', { name: '近14天' }));
-
-    expect(
-      historyScroll.querySelectorAll('.health-sleep-history-item'),
-    ).toHaveLength(14);
-    expect(rangeSwitch).toHaveAttribute('data-active-option', 'first');
-  });
-
-  it('renders trend chart labels in M/D form', async () => {
-    getDBMock.mockResolvedValue({
-      sleepRecords: threeRecords(),
+    fireEvent.click(screen.getByTestId('sleep-energy-seg-2'));
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ wakeEnergy: 2 }),
+        expect.any(String),
+      );
     });
 
-    render(
-      <App>
-        <SleepHealthSection selectedDate={dayjs('2026-05-10')} />
-      </App>,
+    // 全量 20 项 SLEEP_TAGS 归因 chips
+    const chips = screen.getByTestId('sleep-factor-chips');
+    expect(chips.querySelectorAll('.factor-chip')).toHaveLength(SLEEP_TAGS.length);
+
+    fireEvent.click(screen.getByTestId(`sleep-factor-${SLEEP_TAGS[0].value}`));
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ tags: [SLEEP_TAGS[0].value] }),
+        expect.any(String),
+      );
+    });
+  });
+
+  it('saves the one-line memo on blur', async () => {
+    getDBMock.mockResolvedValue({
+      sleepRecords: [createSleepRecord({ memo: undefined })],
+    });
+
+    renderSection();
+
+    const noteInput = await screen.findByTestId('sleep-note-input');
+    fireEvent.change(noteInput, { target: { value: '睡前读了 20 分钟' } });
+    fireEvent.blur(noteInput);
+
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ memo: '睡前读了 20 分钟' }),
+        expect.any(String),
+      );
+    });
+  });
+
+  it('switches the rhythm chart between 7 and 14 days and picks a day by clicking a column', async () => {
+    const onSelectDate = vi.fn();
+    getDBMock.mockResolvedValue({
+      sleepRecords: [
+        createSleepRecord(),
+        createSleepRecord({
+          id: 'sleep-2',
+          date: today.subtract(1, 'day').format('YYYY-MM-DD'),
+        }),
+      ],
+    });
+
+    renderSection({ onSelectDate });
+
+    await screen.findByTestId('health-sleep-chart');
+    expect(screen.getAllByTestId('sleep-chart-col')).toHaveLength(7);
+
+    fireEvent.click(screen.getByTestId('sleep-chart-range-14'));
+    expect(screen.getAllByTestId('sleep-chart-col')).toHaveLength(14);
+
+    // 点选昨天列 → 切日
+    const cols = screen.getAllByTestId('sleep-chart-col');
+    const yesterdayCol = cols.find((col) => col.getAttribute('data-date') === today.subtract(1, 'day').format('YYYY-MM-DD'));
+    expect(yesterdayCol).toBeDefined();
+    fireEvent.click(yesterdayCol as HTMLElement);
+    expect(onSelectDate).toHaveBeenCalledTimes(1);
+    expect(onSelectDate.mock.calls[0][0].format('YYYY-MM-DD')).toBe(
+      today.subtract(1, 'day').format('YYYY-MM-DD'),
     );
+
+    // hover 出 tooltip（选有记录的最后一列 = 今天）
+    fireEvent.pointerEnter(cols[cols.length - 1]);
+    await waitFor(() => {
+      expect(screen.getByTestId('sleep-chart-tip')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('sleep-chart-tip').textContent).toContain('质量 4/5');
+  });
+
+  it('shows the default empty state and quick-records one night through saveSleepRecord', async () => {
+    getDBMock.mockResolvedValue({ sleepRecords: [] });
+
+    renderSection();
+
+    const empty = await screen.findByTestId('sleep-empty');
+    expect(empty.textContent).toContain('还没有睡眠记录');
+    expect(screen.getByTestId('sleep-quick-record')).toHaveTextContent('快速记一晚');
+    // 空态可直接进全字段弹窗新增（保留清单 15/16：SleepRecordModal 新增通道不经落库即可达）
+    const recordButton = screen.getByTestId('sleep-empty-record');
+    expect(recordButton).toHaveTextContent('记录睡眠');
+    expect(screen.getByTestId('sleep-empty-csv')).toBeInTheDocument();
+
+    fireEvent.click(recordButton);
+    expect(screen.getByTestId('sleep-record-modal')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('sleep-quick-record'));
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenCalledTimes(1);
+    });
+    expect(saveSleepRecordMock.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        date: today.format('YYYY-MM-DD'),
+        bedTime: '23:00',
+        wakeTime: '07:00',
+        quality: 4,
+      }),
+    );
+  });
+
+  it('renders the seven-night sleep trend insight with real aggregates', async () => {
+    getDBMock.mockResolvedValue({
+      sleepRecords: [
+        createSleepRecord({ wakeEnergy: 4, sleepLatencyMinutes: 15 }),
+        createSleepRecord({
+          id: 'sleep-2',
+          date: today.subtract(1, 'day').format('YYYY-MM-DD'),
+          bedTime: '23:30',
+          wakeTime: '07:30',
+          quality: 5,
+          sleepLatencyMinutes: 10,
+          wakeEnergy: 5,
+        }),
+        createSleepRecord({
+          id: 'sleep-3',
+          date: today.subtract(2, 'day').format('YYYY-MM-DD'),
+          bedTime: '23:40',
+          wakeTime: '07:20',
+          quality: 4,
+          sleepLatencyMinutes: 20,
+          wakeEnergy: 3,
+        }),
+      ],
+    });
+
+    renderSection();
 
     const trendPanel = await screen.findByTestId('health-sleep-trend-panel');
-    expect(trendPanel.textContent).toContain('5/10');
-    expect(trendPanel.textContent).toContain('5/9');
-    expect(trendPanel.textContent).not.toContain('05/10');
+    // 近七天窗口（activeDate -6 ~ activeDate）；fixture 未覆写 duration → 三条均 460 → 平均 7h 40m
+    expect(trendPanel.textContent).toContain('睡眠趋势洞察');
+    expect(trendPanel.textContent).toContain('近七天');
+    expect(screen.getByTestId('sleep-trend-duration').textContent).toContain('7h 40m');
+    expect(trendPanel.textContent).toContain('规律性波动：入睡 ±');
+    expect(trendPanel.textContent).toContain('恢复感均值 4.0 / 5');
+    expect(trendPanel.textContent).toContain('结构总览：夜间');
+    expect(screen.getByTestId('sleep-trend-advice').textContent).toContain('建议：');
+  });
+
+  it('shows the trend advice line even without any sleep records', async () => {
+    getDBMock.mockResolvedValue({ sleepRecords: [] });
+
+    renderSection();
+
+    const trendPanel = await screen.findByTestId('health-sleep-trend-panel');
+    expect(trendPanel.textContent).toContain('平均睡眠时长 -');
+    expect(screen.getByTestId('sleep-trend-advice').textContent).toContain('建议先补齐几天睡眠记录');
+  });
+
+  it('switches the empty state to the average-based copy when history exists', async () => {
+    getDBMock.mockResolvedValue({
+      sleepRecords: [createSleepRecord()],
+    });
+
+    renderSection({ selectedDate: today.subtract(3, 'day') });
+
+    const empty = await screen.findByTestId('sleep-empty');
+    expect(empty.textContent).toContain('还没有睡眠记录');
+    expect(empty.textContent).toMatch(/近 \d+ 晚平均/);
+    expect(screen.getByTestId('sleep-quick-record')).toHaveTextContent('按均值快速记录');
   });
 });

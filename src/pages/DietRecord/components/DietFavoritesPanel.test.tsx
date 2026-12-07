@@ -1,19 +1,35 @@
-import React from 'react';
 import { App } from 'antd';
+import dayjs from 'dayjs';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DietFavorite } from '../../../types';
 import DietFavoritesPanel from './DietFavoritesPanel';
+import { HealthToastProvider } from '../../HealthRecord/components/HealthToast';
 
 const {
   getDBMock,
-  markDietFavoriteUsedMock,
+  saveDietFavoriteMock,
   softDeleteDietFavoriteMock,
+  markDietFavoriteUsedMock,
+  saveDietRecordMock,
 } = vi.hoisted(() => ({
   getDBMock: vi.fn(),
-  markDietFavoriteUsedMock: vi.fn(async () => ({ changed: true })),
+  saveDietFavoriteMock: vi.fn(async (favorite: DietFavorite) => ({
+    record: favorite,
+    records: [favorite],
+    created: true,
+  })),
   softDeleteDietFavoriteMock: vi.fn(async () => ({ changed: true })),
+  markDietFavoriteUsedMock: vi.fn(async () => undefined),
+  saveDietRecordMock: vi.fn(async (record: unknown) => ({ record, created: true })),
+}));
+
+vi.mock('../../../commands/wellness', () => ({
+  saveDietFavorite: saveDietFavoriteMock,
+  softDeleteDietFavorite: softDeleteDietFavoriteMock,
+  markDietFavoriteUsed: markDietFavoriteUsedMock,
+  saveDietRecord: saveDietRecordMock,
 }));
 
 vi.mock('../../../services/db', () => ({
@@ -21,74 +37,187 @@ vi.mock('../../../services/db', () => ({
   DB_UPDATED_EVENT: 'lifemanager:db-updated',
 }));
 
-vi.mock('../../../commands/wellness', () => ({
-  markDietFavoriteUsed: markDietFavoriteUsedMock,
-  softDeleteDietFavorite: softDeleteDietFavoriteMock,
-  saveDietFavorite: vi.fn(),
-}));
+const favorite = (overrides: Partial<DietFavorite> = {}): DietFavorite => ({
+  id: overrides.id ?? 'fav-1',
+  name: overrides.name ?? '燕麦酸奶蓝莓碗',
+  icons: overrides.icons ?? [],
+  tags: overrides.tags ?? (['homemade'] as DietFavorite['tags']),
+  feeling: overrides.feeling ?? 'light',
+  createdAt: '2026-03-01T00:00:00.000Z',
+  updatedAt: '2026-03-01T00:00:00.000Z',
+  deletedAt: null,
+  lastUsedAt: overrides.lastUsedAt ?? null,
+});
 
-describe('DietFavoritesPanel', () => {
-  const favorite: DietFavorite = {
-    id: 'favorite-1',
-    name: '鸡胸肉沙拉',
-    icons: ['FaLeaf'],
-    tags: ['healthy', 'homemade'],
-    feeling: 'light',
-    createdAt: '2026-03-01T00:00:00.000Z',
-    updatedAt: '2026-03-01T00:00:00.000Z',
-    deletedAt: null,
-    lastUsedAt: '2026-03-02T08:00:00.000Z',
-  };
+const renderPanel = (onApplyFavorite = vi.fn()) => {
+  const todayText = dayjs().format('YYYY-MM-DD');
+  render(
+    <App>
+      <HealthToastProvider>
+        <DietFavoritesPanel date={todayText} activeFavoriteId={null} onApplyFavorite={onApplyFavorite} />
+      </HealthToastProvider>
+    </App>,
+  );
+  return { onApplyFavorite, todayText };
+};
 
+describe('DietFavoritesPanel（常吃快记带 + 管理 popover）', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getDBMock.mockResolvedValue({
-      dietFavorites: [favorite],
+      dietFavorites: [favorite({ lastUsedAt: '2026-03-02T00:00:00.000Z' }), favorite({ id: 'fav-2', name: '鸡胸肉杂粮便当', feeling: 'perfect' })],
     });
   });
 
-  it('renders favorites and applies one into the quick-entry flow', async () => {
+  it('renders the band rows with meta and the recent-used marker', async () => {
+    renderPanel();
+
+    const rows = await screen.findByTestId('diet-fav-band-rows');
+    expect(rows.querySelectorAll('.diet-fav-item')).toHaveLength(2);
+    expect(rows.textContent).toContain('燕麦酸奶蓝莓碗');
+    // meta：来源标签 · 感受 + 最近用过
+    expect(rows.textContent).toContain('自制/家常');
+    expect(rows.textContent).toContain('好吃');
+    expect(rows.textContent).toContain('最近用过');
+    expect(screen.getByTestId('fav-inline-manage')).toHaveTextContent('管理');
+  });
+
+  it('fills the composer via apply and marks the favorite used', async () => {
     const onApplyFavorite = vi.fn();
+    renderPanel(onApplyFavorite);
 
-    render(
-      <App>
-        <DietFavoritesPanel onApplyFavorite={onApplyFavorite} />
-      </App>,
-    );
-
-    expect(await screen.findByText('鸡胸肉沙拉')).toBeInTheDocument();
-    expect(screen.getByText('最近用过')).toBeInTheDocument();
-    expect(screen.getByTestId('diet-favorites-panel-title')).toHaveClass(
-      'diet-favorites-panel-card__title',
-    );
-    expect(screen.queryByText('长期复用')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: /填\s*入/ }));
+    const rows = await screen.findByTestId('diet-fav-band-rows');
+    fireEvent.click(rows.querySelector('.diet-fav-item__fill') as HTMLElement);
 
     expect(onApplyFavorite).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: 'favorite-1',
-        name: '鸡胸肉沙拉',
-      }),
+      expect.objectContaining({ id: 'fav-1' }),
     );
     await waitFor(() => {
-      expect(markDietFavoriteUsedMock).toHaveBeenCalledWith('favorite-1');
+      expect(markDietFavoriteUsedMock).toHaveBeenCalledWith('fav-1');
     });
   });
 
-  it('soft deletes a favorite from the panel actions', async () => {
-    render(
-      <App>
-        <DietFavoritesPanel onApplyFavorite={vi.fn()} />
-      </App>,
-    );
+  it('quick-logs a real diet record through the band row button', async () => {
+    renderPanel();
 
-    await screen.findByText('鸡胸肉沙拉');
-
-    fireEvent.click(screen.getByRole('button', { name: '删除常吃' }));
+    const rows = await screen.findByTestId('diet-fav-band-rows');
+    fireEvent.click(screen.getByTestId('diet-fav-band-log-fav-1'));
 
     await waitFor(() => {
-      expect(softDeleteDietFavoriteMock).toHaveBeenCalledWith('favorite-1');
+      expect(saveDietRecordMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: '燕麦酸奶蓝莓碗',
+          date: dayjs().format('YYYY-MM-DD'),
+        }),
+      );
     });
+    await waitFor(() => {
+      expect(markDietFavoriteUsedMock).toHaveBeenCalledWith('fav-1');
+    });
+  });
+
+  it('shows the rename action on hover and renames through saveDietFavorite (decision H-8)', async () => {
+    renderPanel();
+
+    await screen.findByTestId('diet-fav-band-rows');
+    fireEvent.click(screen.getByTestId('fav-inline-manage'));
+
+    const renameButton = await screen.findByTestId('fav-rename-fav-1');
+    fireEvent.click(renameButton);
+
+    // 另一行同标签的重命名按钮仍在，用当前值定位行内编辑框
+    const renameInput = await screen.findByDisplayValue('燕麦酸奶蓝莓碗');
+    fireEvent.change(renameInput, { target: { value: '燕麦碗（改名）' } });
+    fireEvent.keyDown(renameInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(saveDietFavoriteMock).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'fav-1', name: '燕麦碗（改名）' }),
+      );
+    });
+  });
+
+  it('requires the confirm modal before removing a favorite (decision H-6)', async () => {
+    renderPanel();
+
+    await screen.findByTestId('diet-fav-band-rows');
+    fireEvent.click(screen.getByTestId('fav-inline-manage'));
+
+    fireEvent.click(await screen.findByTestId('fav-remove-fav-1'));
+
+    // 二次确认出现，且尚未删除
+    expect(softDeleteDietFavoriteMock).not.toHaveBeenCalled();
+    const confirmButton = document.querySelector('.ant-modal-confirm-btns .ant-btn-dangerous');
+    expect(confirmButton).not.toBeNull();
+    expect(document.querySelector('.ant-modal-confirm-body')?.textContent).toContain('确定要移出常吃「燕麦酸奶蓝莓碗」吗？');
+
+    // 取消不删除
+    const cancelButton = document.querySelector('.ant-modal-confirm-btns .ant-btn:not(.ant-btn-dangerous)');
+    fireEvent.click(cancelButton as HTMLElement);
+    expect(softDeleteDietFavoriteMock).not.toHaveBeenCalled();
+
+    // 再确认 → 删除
+    fireEvent.click(screen.getByTestId('fav-remove-fav-1'));
+    fireEvent.click(document.querySelector('.ant-modal-confirm-btns .ant-btn-dangerous') as HTMLElement);
+    await waitFor(() => {
+      expect(softDeleteDietFavoriteMock).toHaveBeenCalledWith('fav-1');
+    });
+  });
+
+  it('derives each favorite meal-period icon and meta from the latest real diet record', async () => {
+    // DietFavorite 无餐次字段：从最近同名真实饮食记录派生（不加同步字段）
+    getDBMock.mockResolvedValue({
+      dietFavorites: [favorite({ name: '燕麦酸奶蓝莓碗' })],
+      dietRecords: [
+        { id: 'r1', date: '2026-03-05', time: '08:05', type: 'breakfast', name: '燕麦酸奶蓝莓碗', icons: [], tags: [], feeling: 'light', deletedAt: null },
+        { id: 'r2', date: '2026-03-01', time: '12:30', type: 'lunch', name: '燕麦酸奶蓝莓碗', icons: [], tags: [], feeling: 'full', deletedAt: null },
+      ],
+    });
+
+    renderPanel();
+
+    const rows = await screen.findByTestId('diet-fav-band-rows');
+    // 最近一条同名记录是 03-05 早餐 → meta 按原型顺序显示 餐次 · 感受 · 来源
+    expect(rows.textContent).toContain('早餐 · 好吃 · 自制/家常');
+    // period 图标 title 为派生餐次
+    expect(rows.querySelector('.fav-period-icon')).toHaveAttribute('title', '早餐');
+
+    fireEvent.click(screen.getByTestId('fav-inline-manage'));
+    await waitFor(() => {
+      expect(document.querySelector('.fav-manage-popover')?.textContent).toContain('早餐');
+    });
+  });
+
+  it('adds a favorite from the popover form and rejects duplicates with a toast', async () => {
+    renderPanel();
+
+    await screen.findByTestId('diet-fav-band-rows');
+    fireEvent.click(screen.getByTestId('fav-inline-manage'));
+
+    const addInput = await screen.findByLabelText('新增常吃菜名');
+    fireEvent.change(addInput, { target: { value: '番茄鸡蛋面' } });
+    fireEvent.keyDown(addInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(saveDietFavoriteMock).toHaveBeenCalledWith(
+        expect.objectContaining({ name: '番茄鸡蛋面' }),
+      );
+    });
+    expect(screen.getByTestId('health-toast').textContent).toContain('已加入常吃菜谱');
+
+    // 重名拦截
+    fireEvent.change(addInput, { target: { value: '燕麦酸奶蓝莓碗' } });
+    fireEvent.keyDown(addInput, { key: 'Enter' });
+    await waitFor(() => {
+      expect(screen.getByTestId('health-toast').textContent).toContain('这道菜已经在常吃列表里了');
+    });
+    // 单条 toast 槽位被重名提示覆盖（页内只有一条 toast 位）
+  });
+
+  it('shows the empty hint when there is no favorite yet', async () => {
+    getDBMock.mockResolvedValue({ dietFavorites: [] });
+    renderPanel();
+
+    expect(await screen.findByTestId('diet-fav-band-empty')).toHaveTextContent('还没有常吃菜谱');
   });
 });

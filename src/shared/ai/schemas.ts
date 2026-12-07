@@ -953,6 +953,12 @@ const normalizeSleepQuality = (value: unknown): SleepQuality | undefined => {
     一般: 3,
     不错: 4,
     很好: 5,
+    // 新档位显示名（Sleep constants：质量 较好；精力 极差/疲惫/恢复/充沛），别名保留原有词条不删。
+    较好: 4,
+    极差: 1,
+    疲惫: 2,
+    恢复: 4,
+    充沛: 5,
     poor: 2,
     good: 4,
     excellent: 5,

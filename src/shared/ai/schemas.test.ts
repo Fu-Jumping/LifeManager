@@ -1745,3 +1745,42 @@ describe('2026-11-12 D9：越界日期收口', () => {
     expect(invalidDates[0]?.message).toContain('2026-02-30');
   });
 });
+
+describe('睡眠质量与晨间精力新档位别名', () => {
+  it('新档位显示文字换算为对应数字档（旧别名不受影响）', () => {
+    const normalized = normalizeAIAssistantParsePayload({
+      sleepCandidate: {
+        date: '2026/5/8',
+        quality: '较好',
+        wakeEnergy: '充沛',
+      },
+    });
+    expect(normalized.sleepCandidate?.quality).toBe(4);
+    expect(normalized.sleepCandidate?.wakeEnergy).toBe(5);
+
+    const energyLabels = normalizeAIAssistantParsePayload({
+      sleepCandidate: {
+        date: '2026/5/8',
+        quality: '很好',
+        wakeEnergy: '疲惫',
+      },
+    });
+    expect(energyLabels.sleepCandidate?.wakeEnergy).toBe(2);
+
+    const lowEnergy = normalizeAIAssistantParsePayload({
+      sleepCandidate: {
+        date: '2026/5/8',
+        wakeEnergy: '极差',
+      },
+    });
+    expect(lowEnergy.sleepCandidate?.wakeEnergy).toBe(1);
+
+    const midEnergy = normalizeAIAssistantParsePayload({
+      sleepCandidate: {
+        date: '2026/5/8',
+        wakeEnergy: '恢复',
+      },
+    });
+    expect(midEnergy.sleepCandidate?.wakeEnergy).toBe(4);
+  });
+});

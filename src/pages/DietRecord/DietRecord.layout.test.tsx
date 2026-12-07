@@ -73,15 +73,15 @@ describe('DietRecordPage layout', () => {
     localStorage.setItem('health-record:last-section', 'diet');
   });
 
-  it('renders the diet paper three-column workspace', () => {
+  it('renders the diet prototype workspace inside the health-shell scene', () => {
     render(
       <AntdApp>
         <DietRecordPage />
       </AntdApp>,
     );
 
-    expect(screen.getByText('健康记录')).toBeInTheDocument();
     const scene = screen.getByTestId('health-record-figma-scene');
+    expect(scene).toHaveClass('health-shell');
     expect(scene).toHaveClass('health-record-figma-scene--diet');
     expect(scene).toHaveAttribute('data-background-source', 'paper');
     expect(scene).toHaveAttribute('data-surface', 'paper-workbench');
@@ -90,22 +90,19 @@ describe('DietRecordPage layout', () => {
     expect(screen.getByTestId('health-record-active-section')).toHaveTextContent('diet');
     expect(screen.queryByRole('button', { name: /添加饮食记录/ })).not.toBeInTheDocument();
 
-    const timelineColumn = screen.getByTestId('health-diet-timeline-column');
-    const entryColumn = screen.getByTestId('health-diet-entry-column');
-    const sideColumn = screen.getByTestId('health-diet-side-column');
+    // 原型三段骨架：顶栏 / 左栏 / 主舞台
+    expect(screen.getByTestId('health-topbar')).toBeInTheDocument();
+    expect(screen.getByTestId('health-side')).toBeInTheDocument();
+    const stage = screen.getByTestId('health-body');
+    expect(stage).toHaveClass('health-stage');
+    expect(stage).toHaveClass('transient-scrollbars');
 
-    expect(screen.getByTestId('health-diet-layout')).toBeInTheDocument();
-    expect(timelineColumn).toContainElement(screen.getByTestId('diet-timeline'));
-    expect(entryColumn).toContainElement(screen.getByTestId('diet-quick-entry-card'));
-    expect(sideColumn).toContainElement(screen.getByTestId('water-tracker'));
-    expect(sideColumn).toContainElement(screen.getByTestId('diet-favorites-panel'));
-    expect(screen.getByTestId('health-diet-timeline-scroll')).toHaveClass('transient-scrollbars');
-    expect(screen.getByTestId('health-diet-entry-scroll')).toHaveClass('transient-scrollbars');
-    expect(sideColumn).toHaveClass('transient-scrollbars');
-    expect(entryColumn).toContainElement(screen.getByTestId('diet-quick-entry-actions'));
-    expect(screen.getByTestId('health-diet-entry-scroll')).not.toContainElement(
-      screen.getByTestId('diet-quick-entry-actions'),
-    );
+    const workspace = screen.getByTestId('health-diet-workspace');
+    expect(workspace).toContainElement(screen.getByTestId('diet-timeline'));
+    expect(workspace).toContainElement(screen.getByTestId('diet-quick-entry-card'));
+    expect(workspace).toContainElement(screen.getByTestId('water-tracker'));
+    expect(screen.getByTestId('health-kpi-strip')).toBeInTheDocument();
+    expect(screen.getByTestId('health-goto-stat-diet')).toBeInTheDocument();
     expect(screen.queryByTestId('health-record-scroll-container')).not.toBeInTheDocument();
   });
 });

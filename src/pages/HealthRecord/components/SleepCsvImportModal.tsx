@@ -1,0 +1,361 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Alert, App, Button, Select, Space, Table } from 'antd';
+import { saveSleepRecord } from '../../../commands/wellness';
+import { PaperModal } from '../../../components/paper';
+import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
+import {
+  mergeSleepImportBatch,
+  parseCsvTable,
+  parseMappedSleepCsv,
+  parseVendorSleepCsv,
+  type ParsedCsvTable,
+  type SleepImportColumnMapping,
+} from '../../../services/sleepImport';
+import type {
+  SleepImportRowDraft,
+  SleepImportVendor,
+  SleepRecord,
+} from '../../../types';
+import { isActiveSyncEntity } from '../../../utils/syncFilters';
+import { FigmaIcon } from '../../../components/design-system';
+
+/* 睡眠 CSV 导入弹窗（原型 #health-csv-dialog 壳 24720-24745 + 现状真实解析导入流程全量迁入）。
+   三来源：华为 / 小米 / 通用表格手动映射（7 列映射 + 预览）；合并写入与冲突统计保留；
+   不引入原型演示假数据（铁律 3）。 */
+
+const getColumnOptions = (headers: string[]) =>
+  headers.map((header) => ({ label: header, value: header }));
+
+const buildInitialMapping = (headers: string[]): SleepImportColumnMapping => ({
+  date: headers.find((item) => /日期|date/i.test(item)) ?? '',
+  bedTime: headers.find((item) => /入睡|开始|bed|start/i.test(item)) ?? '',
+  wakeTime: headers.find((item) => /起床|醒|结束|wake|end/i.test(item)) ?? '',
+  quality: headers.find((item) => /质量|评分|score|quality/i.test(item)),
+  memo: headers.find((item) => /备注|memo|note/i.test(item)),
+  sleepLatencyMinutes: headers.find((item) => /入睡耗时|latency/i.test(item)),
+  nightAwakenings: headers.find((item) => /夜醒|清醒|awaken/i.test(item)),
+  wakeEnergy: headers.find((item) => /精力|energy/i.test(item)),
+});
+
+interface SleepCsvImportModalProps {
+  open: boolean;
+  onClose: () => void;
+}
+
+const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose }) => {
+  const { message } = App.useApp();
+  const [records, setRecords] = useState<SleepRecord[]>([]);
+  const [importVendor, setImportVendor] = useState<SleepImportVendor>('huawei');
+  const [parsedTable, setParsedTable] = useState<ParsedCsvTable | null>(null);
+  const [pendingDrafts, setPendingDrafts] = useState<SleepImportRowDraft[]>([]);
+  const [mappingMode, setMappingMode] = useState(false);
+  const [columnMapping, setColumnMapping] = useState<SleepImportColumnMapping>({
+    date: '',
+    bedTime: '',
+    wakeTime: '',
+  });
+  const [importing, setImporting] = useState(false);
+  const [importReport, setImportReport] = useState<string>('');
+  const [pickedFileName, setPickedFileName] = useState<string>('');
+  const mappingScrollbar = useTransientScrollbar();
+  const previewScrollbar = useTransientScrollbar();
+  const selectClassNames = { popup: { root: 'paper-floating' } };
+
+  const fetchRecords = useCallback(async () => {
+    try {
+      const db = await getDB();
+      setRecords((db.sleepRecords ?? []).filter(isActiveSyncEntity));
+    } catch (error) {
+      console.error('Failed to fetch sleep records', error);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    void fetchRecords();
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { key?: string } | undefined;
+      if (detail?.key === 'sleepRecords') {
+        void fetchRecords();
+      }
+    };
+    window.addEventListener(DB_UPDATED_EVENT, handler);
+    return () => window.removeEventListener(DB_UPDATED_EVENT, handler);
+  }, [fetchRecords, open]);
+
+  const clearImportSession = () => {
+    setParsedTable(null);
+    setPendingDrafts([]);
+    setMappingMode(false);
+    setImportReport('');
+    setPickedFileName('');
+  };
+
+  const handleClose = () => {
+    clearImportSession();
+    onClose();
+  };
+
+  const handleFileLoad = async (file: File) => {
+    const text = await file.text();
+    const table = parseCsvTable(text);
+    if (table.headers.length === 0 || table.rows.length === 0) {
+      message.error('CSV 内容为空或格式无效');
+      clearImportSession();
+      return;
+    }
+
+    setParsedTable(table);
+    setColumnMapping(buildInitialMapping(table.headers));
+    const vendorDrafts = importVendor === 'mapped'
+      ? []
+      : parseVendorSleepCsv(importVendor, table);
+    if (vendorDrafts && vendorDrafts.length > 0) {
+      setPendingDrafts(vendorDrafts);
+      setMappingMode(false);
+      setImportReport(`已按 ${importVendor === 'huawei' ? '华为' : '小米'}固定解析识别 ${vendorDrafts.length} 条记录。`);
+      return;
+    }
+
+    setPendingDrafts([]);
+    setMappingMode(true);
+    setImportReport('固定解析失败，请手动映射列后生成预览。');
+  };
+
+  const buildMappedPreview = () => {
+    if (!parsedTable) {
+      return;
+    }
+
+    if (!columnMapping.date || !columnMapping.bedTime || !columnMapping.wakeTime) {
+      message.warning('请先完成日期、入睡时间、起床时间列映射');
+      return;
+    }
+
+    const drafts = parseMappedSleepCsv(parsedTable, columnMapping);
+    if (drafts.length === 0) {
+      message.warning('映射后没有识别到有效睡眠记录');
+      return;
+    }
+
+    setPendingDrafts(drafts);
+    setMappingMode(true);
+    setImportReport(`已通过映射生成 ${drafts.length} 条预览记录。`);
+  };
+
+  const handleConfirmImport = async () => {
+    if (pendingDrafts.length === 0) {
+      message.warning('请先生成可导入的记录预览');
+      return;
+    }
+
+    try {
+      setImporting(true);
+      const nowIso = new Date().toISOString();
+      const { records: toSave, result } = mergeSleepImportBatch(records, pendingDrafts, nowIso);
+
+      if (toSave.length === 0) {
+        message.warning('没有可写入的记录');
+        return;
+      }
+
+      await Promise.all(toSave.map((record) => saveSleepRecord(record, nowIso)));
+      const conflictNote = result.conflicts.length > 0 ? `（冲突合并 ${result.conflicts.length} 条）` : '';
+      message.success(`导入完成：新增 ${result.created}，更新 ${result.updated}${conflictNote}`);
+      clearImportSession();
+      await fetchRecords();
+      onClose();
+    } catch (error) {
+      console.error('Failed to import sleep csv', error);
+      message.error('导入失败');
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  return (
+    <PaperModal
+      className="sleep-csv-paper-modal"
+      title="导入手表 / 手环睡眠 CSV"
+      open={open}
+      onClose={handleClose}
+      kind="form"
+      size="compact"
+      width={520}
+      closeLabel="关闭 CSV 导入"
+      dataTestId="sleep-csv-import-paper-modal"
+      fixedFooter
+      footer={[
+        <Button key="cancel" onClick={handleClose}>
+          取消
+        </Button>,
+        <Button
+          key="confirm"
+          type="primary"
+          icon={<FigmaIcon name="refresh" size={14} />}
+          disabled={pendingDrafts.length === 0}
+          loading={importing}
+          onClick={() => void handleConfirmImport()}
+          data-testid="sleep-csv-import-confirm"
+        >
+          {pendingDrafts.length > 0 ? `导入 ${pendingDrafts.length} 条记录` : '确认导入'}
+        </Button>,
+      ]}
+    >
+      <div className="paper-form-stack">
+        <section className="paper-section-card sleep-csv-fields">
+          <Space orientation="vertical" size={12} style={{ width: '100%' }}>
+            <div className="sleep-csv-field">
+              <label className="sleep-csv-field__label" htmlFor="sleep-csv-vendor">设备来源</label>
+              <Select<SleepImportVendor>
+                id="sleep-csv-vendor"
+                value={importVendor}
+                classNames={selectClassNames}
+                style={{ width: '100%' }}
+                onChange={(value) => {
+                  setImportVendor(value);
+                  clearImportSession();
+                }}
+                options={[
+                  { label: '华为运动健康', value: 'huawei' },
+                  { label: '小米运动健康', value: 'xiaomi' },
+                  { label: '通用表格手动映射', value: 'mapped' },
+                ]}
+              />
+            </div>
+            <div className="sleep-csv-field">
+              <span className="sleep-csv-field__label" id="sleep-csv-file-label">选择 CSV 文件</span>
+              {/* 原型 24735-24737 是原生文件选择控件（「选择文件｜未选择任何文件」组合样式）。
+                  这里用可视组合控件 + 隐藏原生 input 复刻：原生控件按钮文案跟随浏览器语言，
+                  Electron 下可能渲染成英文，为保中文界面文字改为自制组合样式。 */}
+              <label className="sleep-csv-filepick" htmlFor="sleep-csv-file-input">
+                <span className="sleep-csv-filepick__btn">选择文件</span>
+                <span className="sleep-csv-filepick__name">{pickedFileName || '未选择任何文件'}</span>
+                <input
+                  id="sleep-csv-file-input"
+                  className="sleep-csv-filepick__input"
+                  type="file"
+                  accept=".csv,text/csv"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) {
+                      setPickedFileName(file.name);
+                      void handleFileLoad(file);
+                    }
+                    // 允许重复选择同一文件：清掉 value 让 change 事件可再次触发。
+                    event.target.value = '';
+                  }}
+                />
+              </label>
+            </div>
+
+            {importReport ? <Alert type="info" showIcon title={importReport} /> : null}
+
+            {mappingMode && parsedTable ? (
+              <div
+                className={`sleep-csv-mapping ${mappingScrollbar.scrollbarClassName}`}
+                onScroll={mappingScrollbar.handleScroll}
+              >
+                <div className="sleep-csv-mapping-grid">
+                  <Select
+                    placeholder="日期列"
+                    value={columnMapping.date || undefined}
+                    options={getColumnOptions(parsedTable.headers)}
+                    classNames={selectClassNames}
+                    onChange={(value) => setColumnMapping((current) => ({ ...current, date: value }))}
+                  />
+                  <Select
+                    placeholder="入睡时间列"
+                    value={columnMapping.bedTime || undefined}
+                    options={getColumnOptions(parsedTable.headers)}
+                    classNames={selectClassNames}
+                    onChange={(value) => setColumnMapping((current) => ({ ...current, bedTime: value }))}
+                  />
+                  <Select
+                    placeholder="起床时间列"
+                    value={columnMapping.wakeTime || undefined}
+                    options={getColumnOptions(parsedTable.headers)}
+                    classNames={selectClassNames}
+                    onChange={(value) => setColumnMapping((current) => ({ ...current, wakeTime: value }))}
+                  />
+                  <Select
+                    allowClear
+                    placeholder="质量列"
+                    value={columnMapping.quality}
+                    options={getColumnOptions(parsedTable.headers)}
+                    classNames={selectClassNames}
+                    onChange={(value) => setColumnMapping((current) => ({ ...current, quality: value }))}
+                  />
+                  <Select
+                    allowClear
+                    placeholder="精力列"
+                    value={columnMapping.wakeEnergy}
+                    options={getColumnOptions(parsedTable.headers)}
+                    classNames={selectClassNames}
+                    onChange={(value) => setColumnMapping((current) => ({ ...current, wakeEnergy: value }))}
+                  />
+                  <Select
+                    allowClear
+                    placeholder="入睡耗时"
+                    value={columnMapping.sleepLatencyMinutes}
+                    options={getColumnOptions(parsedTable.headers)}
+                    classNames={selectClassNames}
+                    onChange={(value) => setColumnMapping((current) => ({ ...current, sleepLatencyMinutes: value }))}
+                  />
+                  <Select
+                    allowClear
+                    placeholder="夜醒次数"
+                    value={columnMapping.nightAwakenings}
+                    options={getColumnOptions(parsedTable.headers)}
+                    classNames={selectClassNames}
+                    onChange={(value) => setColumnMapping((current) => ({ ...current, nightAwakenings: value }))}
+                  />
+                </div>
+                <Button onClick={buildMappedPreview} data-testid="sleep-csv-build-preview">
+                  生成预览
+                </Button>
+              </div>
+            ) : null}
+
+            {pendingDrafts.length > 0 ? (
+              <div
+                data-testid="sleep-csv-import-preview"
+                className={`sleep-csv-preview ${previewScrollbar.scrollbarClassName}`}
+                onScroll={previewScrollbar.handleScroll}
+              >
+                <Table<SleepImportRowDraft>
+                  size="small"
+                  rowKey={(item) => `${item.date}:${item.bedTime}:${item.wakeTime}:${item.memo ?? ''}`}
+                  pagination={false}
+                  dataSource={pendingDrafts}
+                  columns={[
+                    { title: '日期', dataIndex: 'date', width: 110 },
+                    { title: '入睡', dataIndex: 'bedTime', width: 82 },
+                    { title: '起床', dataIndex: 'wakeTime', width: 82 },
+                    {
+                      title: '质量',
+                      dataIndex: 'quality',
+                      width: 70,
+                      render: (value: SleepImportRowDraft['quality']) => value ?? '-',
+                    },
+                    {
+                      title: '精力',
+                      dataIndex: 'wakeEnergy',
+                      width: 70,
+                      render: (value: SleepImportRowDraft['wakeEnergy']) => value ?? '-',
+                    },
+                  ]}
+                />
+              </div>
+            ) : null}
+          </Space>
+        </section>
+      </div>
+    </PaperModal>
+  );
+};
+
+export default SleepCsvImportModal;

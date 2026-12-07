@@ -1,289 +1,64 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import {
-  App,
-  Button,
-  Card,
-  Empty,
-  Input,
-  Space,
-  Tooltip,
-  Typography,
-  theme,
-} from 'antd';
-import {
-  DeleteOutlined,
-  EditOutlined,
-  CheckOutlined,
-  CloseOutlined,
-  StarOutlined,
-} from '@ant-design/icons';
-import {
-  markDietFavoriteUsed,
-  saveDietFavorite,
-  softDeleteDietFavorite,
-} from '../../../commands/wellness';
-import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
-import { PaperTag } from '../../../components/paper';
-import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
-import type { DietFavorite } from '../../../types';
-import { ICON_MAP } from '../../../utils/icons';
-import { isActiveSyncEntity } from '../../../utils/syncFilters';
-import { FEELING_LABELS, TAG_LABELS } from '../../../constants/diet';
+import React from 'react';
+import { App, Popover } from 'antd';
+import { paperFloatingPanelClassNames } from '../../../components/paper';
+import { useDietFavorites } from './useDietFavorites';
+import { DietFavoriteBandRows, DietFavStarGlyph, FavoritePopoverContent } from './DietFavoriteViews';
+import { useHealthToast } from '../../HealthRecord/components/HealthToastContext';
 
-const { Text } = Typography;
+/* 常吃快记带（原型 .diet-lower-band > .diet-fav-strip，14676-14752 + 32226-32252）。
+   「管理」按钮打开与录入条同内容的常吃管理浮层（决策 H-8：重命名 hover 显现；
+   决策 H-6：移除带二次确认）。 */
 
 interface DietFavoritesPanelProps {
-  date?: string;
+  date: string;
   activeFavoriteId?: string | null;
-  onApplyFavorite: (favorite: DietFavorite) => void;
+  onApplyFavorite: (favorite: import('../../../types').DietFavorite) => void;
 }
 
-const sortFavorites = (favorites: DietFavorite[]) =>
-  [...favorites].sort((left, right) => {
-    const leftUsedAt = left.lastUsedAt ?? '';
-    const rightUsedAt = right.lastUsedAt ?? '';
-
-    if (leftUsedAt !== rightUsedAt) {
-      return rightUsedAt.localeCompare(leftUsedAt);
-    }
-
-    if (left.updatedAt !== right.updatedAt) {
-      return right.updatedAt.localeCompare(left.updatedAt);
-    }
-
-    return left.name.localeCompare(right.name, 'zh-CN');
-  });
-
 const DietFavoritesPanel: React.FC<DietFavoritesPanelProps> = ({
-  activeFavoriteId,
+  date,
   onApplyFavorite,
 }) => {
-  const { message } = App.useApp();
-  const { token } = theme.useToken();
-  const [favorites, setFavorites] = useState<DietFavorite[]>([]);
-  const [editingFavoriteId, setEditingFavoriteId] = useState<string | null>(null);
-  const [renameValue, setRenameValue] = useState('');
-  const [renaming, setRenaming] = useState(false);
-  const favoritesScrollbar = useTransientScrollbar();
-
-  const fetchFavorites = async () => {
-    try {
-      const db = await getDB();
-      setFavorites(sortFavorites((db.dietFavorites ?? []).filter(isActiveSyncEntity)));
-    } catch (error) {
-      console.error('Failed to fetch diet favorites:', error);
-    }
-  };
-
-  useEffect(() => {
-    void fetchFavorites();
-
-    const handleDbUpdate = (event: Event) => {
-      const detail = (event as CustomEvent).detail;
-      if (detail.key === 'dietFavorites') {
-        void fetchFavorites();
-      }
-    };
-
-    window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);
-    return () => window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
-  }, []);
-
-  const beginRename = (favorite: DietFavorite) => {
-    setEditingFavoriteId(favorite.id);
-    setRenameValue(favorite.name);
-  };
-
-  const handleApplyFavorite = (favorite: DietFavorite) => {
-    onApplyFavorite(favorite);
-    void markDietFavoriteUsed(favorite.id).catch((error) => {
-      console.error('Failed to mark diet favorite used:', error);
-    });
-  };
-
-  const handleRenameFavorite = async (favorite: DietFavorite) => {
-    const nextName = renameValue.trim();
-    if (!nextName) {
-      message.warning('请输入常吃名称');
-      return;
-    }
-
-    try {
-      setRenaming(true);
-      await saveDietFavorite({
-        ...favorite,
-        name: nextName,
-      });
-      message.success('常吃已重命名');
-      setEditingFavoriteId(null);
-      setRenameValue('');
-    } catch (error) {
-      console.error('Failed to rename diet favorite:', error);
-      message.error('重命名失败');
-    } finally {
-      setRenaming(false);
-    }
-  };
-
-  const iconPreviewStyle = useMemo(() => ({
-    background: token.colorBgContainer,
-    borderRadius: '50%',
-    padding: 4,
-    boxShadow: `0 0 0 1px ${token.colorBorderSecondary}`,
-  }), [token.colorBgContainer, token.colorBorderSecondary]);
+  const { showToast } = useHealthToast();
+  const api = useDietFavorites({
+    quickLogDate: date,
+    onApplyFavorite,
+    showToast,
+  });
+  const [manageOpen, setManageOpen] = React.useState(false);
 
   return (
-    <Card
-      className="diet-favorites-panel-card health-diet-favorites-card"
-      styles={{ body: { padding: 14 } }}
-      title={(
-        <Space size={8} className="diet-favorites-panel-card__title" data-testid="diet-favorites-panel-title">
-          <StarOutlined />
-          <span>常吃列表</span>
-        </Space>
-      )}
-    >
-      {favorites.length === 0 ? (
-        <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="还没有常吃，先收藏一顿喜欢的吧。"
-        />
-      ) : (
-        <div
-          data-testid="diet-favorites-scroll"
-          className={`diet-favorites-panel-list ${favoritesScrollbar.scrollbarClassName}`}
-          onScroll={favoritesScrollbar.handleScroll}
-        >
-          {favorites.map((favorite) => {
-            const isActive = activeFavoriteId === favorite.id;
-            return (
-              <div
-                key={favorite.id}
-                className={`diet-favorite-item${isActive ? ' is-active' : ''}`}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    {editingFavoriteId === favorite.id ? (
-                      <Space.Compact style={{ width: '100%' }}>
-                        <Input
-                          value={renameValue}
-                          maxLength={40}
-                          onChange={(event) => setRenameValue(event.target.value)}
-                          onPressEnter={() => void handleRenameFavorite(favorite)}
-                        />
-                        <Button
-                          icon={<CheckOutlined />}
-                          loading={renaming}
-                          onClick={() => void handleRenameFavorite(favorite)}
-                        />
-                        <Button
-                          icon={<CloseOutlined />}
-                          onClick={() => {
-                            setEditingFavoriteId(null);
-                            setRenameValue('');
-                          }}
-                        />
-                      </Space.Compact>
-                    ) : (
-                      <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-                        <Space size={8} wrap>
-                          <Text strong style={{ fontSize: 16 }}>
-                            {favorite.name}
-                          </Text>
-                          {favorite.lastUsedAt ? (
-                            <PaperTag tone="accent">最近用过</PaperTag>
-                          ) : null}
-                        </Space>
-
-                        {favorite.icons.length > 0 ? (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                            {favorite.icons.map((iconName, index) => {
-                              const IconComponent = ICON_MAP[iconName];
-                              if (!IconComponent) {
-                                return null;
-                              }
-
-                              return (
-                                <div
-                                  key={`${favorite.id}-${iconName}-${index}`}
-                                  style={iconPreviewStyle}
-                                >
-                                  <IconComponent size={18} color={token.colorPrimary} />
-                                </div>
-                              );
-                            })}
-                          </div>
-                        ) : null}
-
-                        {favorite.tags.length > 0 ? (
-                          <Space size={[4, 4]} wrap>
-                            {favorite.tags.map((tag) => (
-                              <PaperTag key={`${favorite.id}-${tag}`}>
-                                {TAG_LABELS[tag] ?? tag}
-                              </PaperTag>
-                            ))}
-                          </Space>
-                        ) : null}
-
-                        {favorite.feeling ? (
-                          <Text type="secondary" style={{ fontSize: 12 }}>
-                            {FEELING_LABELS[favorite.feeling] ?? favorite.feeling}
-                          </Text>
-                        ) : null}
-                      </Space>
-                    )}
-                  </div>
-
-                  {editingFavoriteId !== favorite.id ? (
-                    <Space orientation="vertical" size={4}>
-                      <Button
-                        type={isActive ? 'primary' : 'default'}
-                        size="small"
-                        onClick={() => handleApplyFavorite(favorite)}
-                      >
-                        填入
-                      </Button>
-                      <Space size={4}>
-                        <Tooltip title="重命名">
-                          <Button
-                            aria-label="重命名常吃"
-                            size="small"
-                            type="text"
-                            icon={<EditOutlined />}
-                            onClick={() => beginRename(favorite)}
-                          />
-                        </Tooltip>
-                        <Tooltip title="删除常吃">
-                          <Button
-                            aria-label="删除常吃"
-                            size="small"
-                            type="text"
-                            danger
-                            icon={<DeleteOutlined />}
-                            onClick={() => {
-                              void softDeleteDietFavorite(favorite.id)
-                                .then((result) => {
-                                  if (result.changed) {
-                                    message.success('已移出常吃');
-                                  }
-                                })
-                                .catch((error) => {
-                                  console.error('Failed to delete diet favorite:', error);
-                                  message.error('删除常吃失败');
-                                });
-                            }}
-                          />
-                        </Tooltip>
-                      </Space>
-                    </Space>
-                  ) : null}
-                </div>
-              </div>
-            );
-          })}
+    <section className="diet-fav-strip" aria-label="常吃快记" data-testid="diet-favorites-panel">
+      <header className="section-head">
+        <div className="section-head__title">
+          <span className="composer-emoji" aria-hidden="true">
+            <DietFavStarGlyph />
+          </span>
+          <h3>常吃快记</h3>
         </div>
-      )}
-    </Card>
+        <Popover
+          open={manageOpen}
+          onOpenChange={setManageOpen}
+          trigger="click"
+          placement="bottomRight"
+          rootClassName={paperFloatingPanelClassNames.dropdown}
+          content={(
+            <FavoritePopoverContent api={api} onAfterAction={() => setManageOpen(false)} />
+          )}
+        >
+          <button
+            type="button"
+            className="health-btn health-btn--quiet health-btn--xs"
+            data-testid="fav-inline-manage"
+            aria-haspopup="dialog"
+            aria-expanded={manageOpen}
+          >
+            管理
+          </button>
+        </Popover>
+      </header>
+      <DietFavoriteBandRows api={api} />
+    </section>
   );
 };
 

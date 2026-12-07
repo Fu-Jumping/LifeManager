@@ -414,7 +414,8 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                         padding: '4px 12px',
                       }}
                     >
-                      <IconLabel name={tag.iconName} label={tag.label} size={14} />
+                      {/* 原型 #page-health 的因素标签不带小图标（截图对比 #8），只保留文字 */}
+                      {tag.label}
                     </Tag.CheckableTag>
                   ))}
                 </div>
@@ -437,7 +438,8 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                         padding: '4px 12px',
                       }}
                     >
-                      <IconLabel name={tag.iconName} label={tag.label} size={14} />
+                      {/* 原型 #page-health 的因素标签不带小图标（截图对比 #8），只保留文字 */}
+                      {tag.label}
                     </Tag.CheckableTag>
                   ))}
                 </div>

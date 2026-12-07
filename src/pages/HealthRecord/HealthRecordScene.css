@@ -1,10 +1,7 @@
-@font-face {
-  font-family: 'HealthPaperDisplay';
-  src: url('../../assets/home-v1/fonts/ChillJinshuSong_CompactRegular.otf') format('opentype');
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
+/* 健康记录场景壳样式。
+   原型专属样式已整体抽取到 health-prototype.css（来源 docs/design/2026-11-29-decarding-prototype.html
+   PAGE 5 + #page-health，1:1）；本文件只保留页面根合同（字体继承、进场动画、SR 锚点隐藏）
+   与真实 AntD 控件在新壳内的最小桥接。 */
 
 .health-record-page-root {
   height: 100%;
@@ -19,7 +16,7 @@
   min-height: 0;
   overflow: hidden;
   color: var(--lm-paper-text);
-  background: var(--lm-paper-bg);
+  background: var(--lm-paper-surface);
   font-family: var(--lm-paper-font);
   animation: health-record-paper-enter var(--lm-paper-motion-base) var(--lm-paper-ease);
 }
@@ -31,10 +28,29 @@
   font-family: var(--lm-paper-font);
 }
 
-.health-record-figma-scene .ant-btn-primary:not(.ant-btn-dangerous),
-.diet-entry-paper-modal .ant-btn-primary:not(.ant-btn-dangerous),
-.diet-icon-picker-paper-modal .ant-btn-primary:not(.ant-btn-dangerous),
-.water-goal-paper-modal .ant-btn-primary:not(.ant-btn-dangerous) {
+@keyframes health-record-paper-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* 屏幕阅读器状态锚点（App AI 合同，视觉隐藏）。 */
+.health-record-sr-state.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- AntD 桥接：新壳内真实控件的最小适配 ---- */
+
+/* 饮水目标 / CSV 弹窗内主按钮沿用全站主题 token（paper-modal 兼容皮肤之外的兜底）。 */
+.water-goal-paper-modal .ant-btn-primary:not(.ant-btn-dangerous),
+.sleep-csv-paper-modal .ant-btn-primary:not(.ant-btn-dangerous) {
   min-height: var(--lm-ds-size-md, 32px);
   border-color: var(--lm-ds-theme-base, var(--lm-paper-accent));
   border-radius: var(--lm-ds-radius-md, 8px);
@@ -43,1424 +59,283 @@
   box-shadow: var(--lm-ds-shadow-comp-sm, none);
 }
 
-.health-record-figma-scene .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):hover,
-.health-record-figma-scene .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):focus-visible,
-.diet-entry-paper-modal .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):hover,
-.water-goal-paper-modal .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):hover {
+.water-goal-paper-modal .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):hover,
+.sleep-csv-paper-modal .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):hover {
   border-color: var(--lm-ds-theme-base-hover, var(--lm-paper-accent-hover));
   background: var(--lm-ds-theme-base-hover, var(--lm-paper-accent-hover));
   color: var(--lm-ds-theme-on-base, var(--lm-paper-text-inverse));
 }
 
-@keyframes health-record-paper-enter {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-.health-record-figma-scene__frame {
-  position: absolute;
-  inset: 0;
-  left: 50%;
+/* CSV 弹窗两段式字段（原型 24726-24738：设备来源 / 选择 CSV 文件 各自带小标签）。 */
+.sleep-csv-field {
   display: flex;
-  width: min(calc(100% - 32px), 1500px);
-  min-height: 0;
-  align-items: stretch;
-  padding: 16px 0;
-  box-sizing: border-box;
-  transform: translateX(-50%);
-  overflow: hidden;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
 }
 
-.health-record-figma-scene__workspace {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 12px;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-
-/* ---------------- Hero ---------------- */
-
-.health-record-figma-scene__hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 16px;
-  min-width: 0;
-  min-height: 72px;
-  padding: 12px 16px;
-  border: 1px solid var(--lm-paper-line);
-  border-radius: 12px;
-  box-sizing: border-box;
-  background: var(--lm-paper-surface);
-  box-shadow: var(--lm-paper-shadow-card);
-}
-
-.health-record-figma-scene__hero-copy {
-  min-width: 0;
-}
-
-.health-record-figma-scene__hero-text h1,
-.health-record-figma-scene__hero-copy h1 {
-  margin: 0;
-  color: var(--lm-paper-text);
-  font-family: 'HealthPaperDisplay', var(--lm-home-title-font, 'Songti SC', 'Noto Serif SC', serif);
-  font-size: 24px;
-  font-weight: 400;
-  line-height: 1.2;
-  letter-spacing: 0;
-}
-
-.health-record-figma-scene__hero-text p,
-.health-record-figma-scene__hero-copy p {
-  margin: 4px 0 0;
-  overflow: hidden;
-  color: var(--lm-paper-text-secondary);
+.sleep-csv-field__label {
   font-size: 12px;
-  line-height: 1.45;
+  color: var(--lm-paper-text-secondary);
+}
+
+.sleep-csv-field .ant-upload,
+.sleep-csv-field .ant-upload button {
+  inline-size: 100%;
+}
+
+/* CSV 弹窗文件选择控件（原型 24735-24737 原生 <input type="file"> 的渲染形态）：
+   左「选择文件」右「已选 / 未选择任何文件」的组合框；原生控件按钮文案跟随浏览器语言，
+   Electron 下可能是英文，故自制组合样式，input 仅作打开文件对话框用（视觉隐藏）。 */
+.sleep-csv-filepick {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  inline-size: 100%;
+  overflow: hidden;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 6px;
+  background: var(--lm-paper-surface);
+  font-size: 12.5px;
+  color: var(--lm-paper-text-secondary);
+  cursor: pointer;
+}
+
+.sleep-csv-filepick:hover {
+  border-color: color-mix(in srgb, var(--lm-paper-accent) 34%, var(--lm-paper-line));
+}
+
+.sleep-csv-filepick__btn {
+  flex: 0 0 auto;
+  padding: 5px 11px;
+  border-inline-end: 1px solid var(--lm-paper-line);
+  color: var(--lm-paper-text);
+  background: var(--lm-paper-surface-subtle);
+  white-space: nowrap;
+}
+
+.sleep-csv-filepick__name {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  padding: 5px 11px;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.health-record-figma-scene__hero-controls {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-width: 0;
-  flex-wrap: nowrap;
-}
-
-.health-record-section-tabs.paper-tabs {
-  flex: 0 0 auto;
-  padding: 3px;
-  border-radius: 8px;
-  background: var(--lm-paper-fill);
-}
-
-.health-record-section-tabs .paper-tab {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 34px;
-  padding: 0 12px;
-  border-radius: 6px;
-  font-size: 13px;
-  line-height: 1;
-}
-
-.health-record-section-tabs .paper-tab .anticon {
-  font-size: 15px;
-}
-
-.health-record-section-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-.health-record-hero-button.ant-btn,
-.health-record-date-picker.ant-picker {
-  height: 40px;
-  border: 1px solid var(--lm-paper-line);
-  border-radius: 8px;
-  background: var(--lm-paper-surface);
-  box-shadow: none;
-  font-size: 13px;
-}
-
-.health-record-hero-button.ant-btn {
-  padding-inline: 14px;
-  color: var(--lm-paper-text);
-}
-
-.health-record-hero-button.ant-btn:not(:disabled):hover,
-.health-record-hero-button.ant-btn:not(:disabled):focus-visible {
-  border-color: var(--lm-paper-accent);
-  color: var(--lm-paper-accent);
-  background: var(--lm-paper-accent-soft);
-}
-
-.health-record-date-picker.ant-picker {
-  width: 142px;
-  padding-inline: 11px;
-}
-
-.health-record-date-picker.ant-picker:hover,
-.health-record-date-picker.ant-picker-focused {
-  border-color: var(--lm-paper-accent);
-  box-shadow: 0 0 0 2px var(--lm-paper-accent-soft);
-}
-
-.health-record-date-picker .ant-picker-input > input {
-  color: var(--lm-paper-text);
-  font-size: 13px;
-}
-
-.health-record-date-picker .ant-picker-suffix {
-  color: var(--lm-paper-text-tertiary);
-}
-
-.health-record-sr-state {
+.sleep-csv-filepick__input {
   position: absolute;
   width: 1px;
   height: 1px;
+  padding: 0;
+  margin: -1px;
   overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
+  clip-path: inset(50%);
+  border: 0;
 }
 
-/* ---------------- Range switch ---------------- */
-
-.health-record-range-switch {
-  --health-record-range-thumb-x: 0%;
-  position: relative;
+/* CSV 弹窗映射区与预览表在弹窗体内的滚动。 */
+.sleep-csv-mapping-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 30px;
-  padding: 3px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .sleep-csv-mapping-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.sleep-csv-preview .ant-table-wrapper,
+.sleep-csv-preview table {
+  font-family: var(--lm-paper-font);
+  font-size: 12px;
+}
+
+/* ---- 睡眠记录弹窗（SleepRecordModal，经 portal 渲染在 body，样式在此全局生效）。
+   quality-grid / metric-grid / nap 等布局类此前从未有过 CSS 定义（存量塌陷缺陷，
+   2026-12-06 截图对比 #2/#9/#10/#24/#27），本段按页面分段条同一纸面语言补齐。 ---- */
+
+.sleep-csv-paper-modal .paper-form-stack,
+.sleep-record-paper-modal .paper-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sleep-csv-paper-modal .paper-section-card,
+.sleep-record-paper-modal .paper-section-card {
+  padding: 12px 14px;
   border: 1px solid var(--lm-paper-line);
-  border-radius: 8px;
+  border-radius: 10px;
+  background: var(--lm-paper-surface-subtle);
+}
+
+/* 健康页各弹窗的内容区设为定位容器：通用弹窗（PaperModal）量「内容自然高度」时按子元素 offsetTop 计，
+   而内容区自身没有定位，offsetTop 会从弹窗外框算起，把标题区高度重复算进内容区，
+   表单不长时下拉框和底部按钮之间就多出约一个标题高的空白（睡眠 CSV 导入弹窗实机可见）。
+   同一问题在项目陪跑「新建项目」、统计导出、专注补录弹窗里各自按弹窗范围修正。 */
+.paper-modal-root .paper-modal.sleep-csv-paper-modal .paper-modal__body,
+.paper-modal-root .paper-modal.sleep-record-paper-modal .paper-modal__body,
+.paper-modal-root .paper-modal.diet-entry-paper-modal .paper-modal__body,
+.paper-modal-root .paper-modal.water-goal-paper-modal .paper-modal__body,
+.paper-modal-root .paper-modal.diet-icon-picker-paper-modal .paper-modal__body {
+  position: relative;
+}
+
+/* 健康页各弹窗经 portal 挂在 body 下，不在任何全局盒模型重置范围内：外框 / 标题区 / 按钮区
+   按 content-box 计算，min-height 不含内边距，标题区被撑到约 101px（应为 68）、按钮区约 94px
+   （应为 64），内容结束后到底部按钮之间出现约 50~60px 空白带（2026-12-07 探针实测：
+   .sleep-csv-paper-modal header offsetHeight=101 / footer=94）。按弹窗范围补 border-box，
+   不动通用弹窗文件（PaperModal.css 是全站弹窗共用）。 */
+.paper-modal-root :is(.sleep-csv-paper-modal, .sleep-record-paper-modal, .diet-entry-paper-modal, .water-goal-paper-modal, .diet-icon-picker-paper-modal) :is(.paper-modal__shell, .paper-modal__header, .paper-modal__footer) {
   box-sizing: border-box;
-  background: var(--lm-paper-fill);
-  overflow: hidden;
 }
 
-.health-record-range-switch[data-active-option="second"] {
-  --health-record-range-thumb-x: 100%;
+/* 睡眠记录弹窗内容区自身承担滚动（此前 overflow 交给通用弹窗内容区，内容被外层裁切时
+   标签行会贴着按钮区被切半截）。底部渐隐条常驻：提示「下方还有内容可滚」，避免半截文字
+   硬贴分隔线。 */
+.sleep-record-paper-scroll {
+  max-height: min(58vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
-.health-record-range-switch__thumb {
-  position: absolute;
-  inset: 3px auto 3px 3px;
-  z-index: 0;
-  width: calc((100% - 6px) / 2);
-  border: 1px solid var(--lm-paper-line);
-  border-radius: 6px;
-  background: var(--lm-paper-surface);
-  box-shadow: 0 1px 2px rgba(43, 37, 30, 0.08);
-  transform: translateX(var(--health-record-range-thumb-x));
-  transition: transform var(--lm-paper-motion-fast) var(--lm-paper-ease);
+.sleep-record-paper-scroll::after {
+  content: "";
+  position: sticky;
+  inset-block-end: 0;
+  display: block;
+  block-size: 28px;
+  margin-block-start: -28px;
+  background: linear-gradient(to bottom, transparent, var(--paper-modal-surface, #fff));
   pointer-events: none;
 }
 
-.health-record-range-switch__item {
-  position: relative;
-  z-index: 1;
-  min-width: 0;
-  border: 0;
-  border-radius: 6px;
-  color: var(--lm-paper-text-secondary);
-  background: transparent;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: color var(--lm-paper-motion-fast) var(--lm-paper-ease);
+.sleep-record-paper-scroll .sleep-record-paper-form {
+  padding-block-end: 26px;
 }
 
-.health-record-range-switch__item.is-active {
-  color: var(--lm-paper-text);
-  font-weight: 600;
+/* 「入睡耗时 / 夜醒次数 / 起床精力」一行与「影响因素」段落之间的段距收到与弹窗其它段落一致
+   （约 16px）；此前沿用表单项默认 24px 外距再叠加分组内边距，视觉空档约 80px。 */
+.sleep-record-paper-form__metric-grid > .ant-form-item {
+  margin-block-end: 16px;
 }
 
-.health-record-range-switch__item:not(.is-active):hover {
-  color: var(--lm-paper-text);
-}
-
-.health-record-range-switch__item:focus-visible {
-  outline: 2px solid var(--lm-paper-accent);
-  outline-offset: 1px;
-}
-
-/* ---------------- Stage and panels ---------------- */
-
-.health-record-figma-scene__stage {
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  animation: health-record-paper-enter var(--lm-paper-motion-base) var(--lm-paper-ease);
-}
-
-.health-record-paper-panel {
-  position: relative;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 10px;
-  min-width: 0;
-  min-height: 0;
-  padding: 14px;
-  border: 1px solid var(--lm-paper-line);
-  border-radius: 12px;
-  box-sizing: border-box;
-  background: var(--lm-paper-surface);
-  box-shadow: var(--lm-paper-shadow-card);
-  overflow: hidden;
-}
-
-.health-record-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.sleep-record-paper-form__time-row {
+  display: inline-flex;
+  align-items: baseline;
   gap: 8px;
-  min-width: 0;
-  min-height: 24px;
+  flex-wrap: wrap;
 }
 
-.health-record-panel-title {
+.sleep-record-paper-form__duration {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
-  color: var(--lm-paper-text);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-.health-record-panel-title > .anticon {
-  flex: 0 0 auto;
-  color: var(--lm-paper-text-tertiary);
-  font-size: 16px;
-}
-
-.health-record-panel-title span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* ---------------- Sleep ---------------- */
-
-.health-sleep-layout {
-  display: grid;
-  grid-template-columns: minmax(236px, 0.76fr) minmax(360px, 1.42fr) minmax(272px, 1fr);
-  gap: 12px;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.health-sleep-main-column,
-.health-sleep-side-column {
-  display: grid;
-  gap: 12px;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.health-sleep-main-column {
-  grid-template-rows: minmax(250px, 0.95fr) minmax(250px, 1.05fr);
-}
-
-.health-sleep-side-column {
-  grid-template-rows: minmax(0, 1fr);
-}
-
-.health-sleep-history-panel {
-  grid-template-rows: auto minmax(0, 1fr) auto;
-}
-
-.health-sleep-history-list {
-  display: flex;
-  min-height: 0;
-  flex-direction: column;
   gap: 6px;
-  padding-right: 3px;
-  overflow-y: auto;
-}
-
-.health-sleep-history-list .ant-empty {
-  margin: auto 0;
-  color: var(--lm-paper-text-secondary);
-}
-
-.health-sleep-history-item {
-  position: relative;
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) auto 14px;
-  align-items: center;
-  gap: 8px;
-  min-height: 42px;
-  padding: 7px 9px;
-  border: 1px solid transparent;
+  margin-block: 8px 4px;
+  padding: 4px 10px;
+  border: 1px solid var(--lm-paper-line);
   border-radius: 8px;
-  color: var(--lm-paper-text);
-  background: transparent;
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color var(--lm-paper-motion-fast) var(--lm-paper-ease),
-    background-color var(--lm-paper-motion-fast) var(--lm-paper-ease);
-}
-
-.health-sleep-history-item:hover {
-  background: var(--lm-paper-surface-hover);
-}
-
-.health-sleep-history-item:focus-visible {
-  outline: 2px solid var(--lm-paper-accent);
-  outline-offset: 1px;
-}
-
-.health-sleep-history-item.is-selected {
-  border-color: color-mix(in srgb, var(--lm-paper-accent) 26%, transparent);
   background: var(--lm-paper-accent-soft);
-}
-
-.health-sleep-history-item__moon {
-  color: var(--lm-paper-text-tertiary);
-  font-size: 14px;
-}
-
-.health-sleep-history-item.is-selected .health-sleep-history-item__moon {
-  color: var(--lm-paper-accent);
-}
-
-.health-sleep-history-item__date {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--lm-paper-text);
-  font-size: 12px;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.health-sleep-history-item__weekday {
-  color: var(--lm-paper-text-tertiary);
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-.health-sleep-history-item__chevron {
-  color: var(--lm-paper-accent);
-  font-size: 10px;
-}
-
-.health-sleep-history-footer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.health-sleep-main-panel {
-  grid-template-rows: auto minmax(0, 1fr);
-}
-
-.health-sleep-main-card {
-  display: flex;
-  min-height: 0;
-  flex-direction: column;
-  border: 1px solid var(--lm-paper-line);
-  border-radius: 10px;
-  box-sizing: border-box;
-  background: var(--lm-paper-surface-subtle);
-  overflow: hidden;
-}
-
-.health-sleep-main-card--has-record {
-  background: var(--lm-paper-surface-subtle);
-}
-
-.health-sleep-main-card--empty {
-  align-items: center;
-  justify-content: center;
-}
-
-.health-sleep-main-card__content {
-  display: flex;
-  min-height: 0;
-  flex: 1 1 auto;
-  flex-direction: column;
-  justify-content: center;
-  gap: 8px;
-  padding: 22px 20px 10px;
-}
-
-.health-sleep-main-card__content > strong {
-  color: var(--lm-paper-text);
-  font-family: 'HealthPaperDisplay', var(--lm-home-title-font, 'Songti SC', 'Noto Serif SC', serif);
-  font-size: clamp(28px, 2.15vw, 36px);
-  font-weight: 400;
-  line-height: 1.1;
-}
-
-.health-sleep-main-card__metrics {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  flex-wrap: wrap;
+  font-size: 12.5px;
   color: var(--lm-paper-text-secondary);
-  font-size: 13px;
 }
 
-.health-sleep-main-card__metrics b {
-  color: var(--lm-paper-text);
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.health-sleep-main-card__metrics .health-sleep-quality {
+.sleep-record-paper-form__duration .ant-typography-strong {
   color: var(--lm-paper-accent);
 }
 
-.health-sleep-main-card__content p {
-  margin: 0;
-  color: var(--lm-paper-text-secondary);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.health-sleep-main-card__empty-state {
-  display: flex;
-  width: min(100%, 320px);
-  flex: 1 1 auto;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  padding: 18px;
-  text-align: center;
-}
-
-.health-sleep-main-card__empty-icon {
-  display: inline-grid;
-  width: 46px;
-  height: 46px;
-  margin-bottom: 2px;
-  border-radius: 50%;
-  place-items: center;
-  color: var(--lm-paper-accent);
-  background: var(--lm-paper-accent-soft);
-  font-size: 20px;
-}
-
-.health-sleep-main-card__empty-state strong {
-  color: var(--lm-paper-text);
-  font-family: 'HealthPaperDisplay', var(--lm-home-title-font, 'Songti SC', 'Noto Serif SC', serif);
-  font-size: 17px;
-  font-weight: 400;
-}
-
-.health-sleep-main-card__empty-state p {
-  margin: 0;
-  color: var(--lm-paper-text-secondary);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.health-sleep-main-card__actions {
-  display: flex;
-  flex: 0 0 auto;
-  justify-content: flex-end;
-  padding: 0 16px 14px;
-}
-
-.health-sleep-main-card--empty .health-sleep-main-card__actions {
-  justify-content: center;
-  padding-top: 10px;
-}
-
-.health-sleep-main-card__edit-button.ant-btn {
-  border-radius: 8px;
-  box-shadow: none;
-}
-
-.health-sleep-main-card__edit-button.ant-btn .anticon {
-  font-size: 14px;
-}
-
-.health-sleep-import-panel {
-  grid-template-rows: auto minmax(0, 1fr);
-  padding-bottom: 12px;
-}
-
-.health-sleep-import-scroll {
-  min-height: 0;
-  overflow-y: auto;
-  padding-right: 3px;
-}
-
-.health-sleep-import-panel__content {
-  width: 100%;
-  min-height: 0;
-}
-
-.health-sleep-import-panel__controls {
-  display: grid !important;
-  grid-template-columns: minmax(104px, 0.9fr) minmax(136px, 1fr);
-  gap: 8px;
-  width: 100%;
-}
-
-.health-sleep-import-panel__controls .ant-select,
-.health-sleep-import-panel__controls .ant-btn {
-  width: 100%;
-}
-
-.health-sleep-import-panel__controls .ant-select-selector,
-.health-sleep-import-panel__controls .ant-btn {
-  border-radius: 8px;
-}
-
-.health-sleep-import-panel__confirm-row {
-  min-width: 0;
-}
-
-.health-sleep-import-confirm.ant-btn {
-  height: 32px;
-  border-radius: 8px;
-  box-shadow: none;
-}
-
-.health-sleep-import-panel .ant-alert {
-  padding: 7px 10px;
-  border: 1px solid var(--lm-paper-line);
-  border-radius: 8px;
-  background: var(--lm-paper-surface-subtle);
-}
-
-.health-sleep-import-panel .ant-alert .ant-alert-icon {
-  color: var(--lm-paper-accent);
-}
-
-.health-sleep-import-panel .ant-alert .ant-alert-title,
-.health-sleep-import-panel .ant-alert .ant-alert-message {
-  color: var(--lm-paper-text-secondary);
-  font-size: 12px;
-}
-
-.health-sleep-import-mapping,
-.health-sleep-import-preview {
-  max-height: 150px;
-  border: 1px solid var(--lm-paper-line);
-  border-radius: 8px;
-  background: var(--lm-paper-surface-subtle);
-  overflow: auto;
-}
-
-.health-sleep-import-mapping {
-  padding: 8px;
-}
-
-.health-sleep-import-mapping__grid {
+.sleep-record-paper-form__quality-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.health-sleep-import-mapping .ant-select-selector {
-  border-radius: 6px;
-}
-
-.health-sleep-import-preview .ant-table {
-  background: transparent;
-  font-size: 12px;
-}
-
-.health-sleep-import-preview .ant-table-cell {
-  padding: 6px 8px;
-}
-
-.health-sleep-import-preview .ant-table-thead > tr > th {
-  color: var(--lm-paper-text-secondary);
-  background: var(--lm-paper-fill);
-  font-size: 11px;
-  font-weight: 500;
-}
-
-.health-sleep-trend-panel {
-  grid-template-rows: auto minmax(0, 1fr);
-}
-
-.health-sleep-trend-body {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  align-content: stretch;
-  gap: 14px;
-  min-width: 0;
-  min-height: 0;
-}
-
-.health-sleep-trend-copy {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 6px;
 }
 
-.health-sleep-trend-copy .ant-typography {
-  margin: 0;
-  color: var(--lm-paper-text-secondary);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.health-sleep-trend-copy p.ant-typography {
-  color: var(--lm-paper-text-tertiary);
-}
-
-.health-sleep-trend-chart {
-  position: relative;
-  min-width: 0;
-  min-height: 190px;
-  padding: 14px 6px 22px 30px;
-  border-left: 1px solid var(--lm-paper-line);
-  border-bottom: 1px solid var(--lm-paper-line);
-  box-sizing: border-box;
-  background-image: linear-gradient(to top, var(--lm-paper-line) 1px, transparent 1px);
-  background-size: 100% 33.333%;
-  background-position: 0 100%;
-}
-
-.health-sleep-trend-chart__tick {
-  position: absolute;
-  left: 0;
-  color: var(--lm-paper-text-tertiary);
-  font-size: 10px;
-}
-
-.health-sleep-trend-chart__tick--12 { top: 8px; }
-.health-sleep-trend-chart__tick--8 { top: 34%; }
-.health-sleep-trend-chart__tick--4 { top: 62%; }
-.health-sleep-trend-chart__tick--0 { bottom: 18px; }
-
-.health-sleep-trend-chart__bars {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  align-items: end;
-  gap: clamp(4px, 0.8vw, 14px);
-  height: 100%;
-  min-height: 150px;
-}
-
-.health-sleep-trend-chart__bar-cell {
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 6px;
-  height: 100%;
-  min-width: 0;
-}
-
-.health-sleep-trend-chart__bar {
-  display: block;
-  width: 100%;
-  max-width: 16px;
-  margin: 0 auto;
-  border: 1px solid color-mix(in srgb, var(--lm-paper-accent) 24%, transparent);
-  border-radius: 4px 4px 2px 2px;
-  background: color-mix(in srgb, var(--lm-paper-accent) 22%, var(--lm-paper-surface));
-}
-
-.health-sleep-trend-chart__bar-cell small {
-  color: var(--lm-paper-text-tertiary);
-  font-size: 10px;
-  text-align: center;
-  white-space: nowrap;
-}
-
-/* ---------------- Diet ---------------- */
-
-.health-diet-layout {
-  display: grid;
-  grid-template-columns: minmax(252px, 0.86fr) minmax(360px, 1.18fr) minmax(272px, 0.96fr);
-  gap: 12px;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.health-diet-timeline-column,
-.health-diet-entry-column {
-  grid-template-rows: auto minmax(0, 1fr);
-}
-
-.health-diet-timeline-column {
-  grid-template-rows: auto minmax(0, 1fr) auto;
-}
-
-.health-diet-timeline-scroll,
-.health-diet-entry-scroll {
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding-right: 3px;
-}
-
-.health-diet-timeline-scroll .ant-empty {
-  margin: 42px 0;
-  color: var(--lm-paper-text-secondary);
-}
-
-.health-diet-timeline-day > h4 {
-  margin: 12px 0 4px 2px;
-  color: var(--lm-paper-text-tertiary);
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.health-diet-timeline-day:first-child > h4 {
-  margin-top: 2px;
-}
-
-.health-diet-timeline-footer {
+.sleep-record-paper-form__quality-option {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.health-diet-timeline-card.ant-card {
-  border: 1px solid var(--lm-paper-line);
-  border-radius: 10px;
-  background: var(--lm-paper-surface);
-  box-shadow: none;
-  overflow: hidden;
-}
-
-.health-diet-timeline-card.ant-card .ant-card-body {
-  min-width: 0;
-}
-
-.health-diet-timeline-card .health-diet-timeline-card__name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--lm-paper-text);
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.25;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.health-diet-timeline-card .health-diet-timeline-card__time {
-  flex: 0 0 auto;
-  padding: 2px 7px;
-  border-radius: 5px;
-  color: var(--lm-paper-text-secondary);
-  background: var(--lm-paper-fill);
-  font-size: 12px;
-}
-
-.health-diet-timeline-card .health-diet-timeline-card__cost {
-  color: var(--lm-paper-text-secondary);
-  font-size: 12px;
-}
-
-.health-diet-timeline-card .ant-space {
-  flex-wrap: wrap;
-  row-gap: 3px;
-}
-
-.health-diet-timeline-card .ant-space-item,
-.health-diet-timeline-card .ant-typography {
-  white-space: nowrap;
-}
-
-.health-diet-entry-shell {
-  min-height: 0;
-  height: 100%;
-  overflow: hidden;
-}
-
-.health-diet-entry-column .diet-quick-entry-card.ant-card {
-  display: grid;
-  height: 100%;
-  min-height: 0;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.health-diet-entry-column .diet-quick-entry-card .ant-card-head {
-  display: none;
-}
-
-.health-diet-entry-column .diet-quick-entry-card .ant-card-body {
-  height: 100%;
-  min-height: 0;
-  padding: 0 !important;
-}
-
-.health-diet-entry-column .diet-quick-entry-form {
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
-  gap: 10px;
-  height: 100%;
-  min-height: 0;
-}
-
-.health-diet-entry-column .diet-quick-entry-fields {
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding-right: 3px;
-}
-
-.health-diet-entry-column .ant-form-item {
-  margin-bottom: 10px;
-}
-
-.health-diet-entry-column .ant-form-item-label {
-  padding-bottom: 3px;
-}
-
-.health-diet-entry-column .ant-form-item-label > label {
-  height: 20px;
-  color: var(--lm-paper-text-secondary);
-  font-size: 12px;
-}
-
-.health-diet-entry-column .ant-input,
-.health-diet-entry-column .ant-input-affix-wrapper,
-.health-diet-entry-column .ant-input-number,
-.health-diet-entry-column .ant-input-number-input,
-.health-diet-entry-column .ant-picker,
-.health-diet-entry-column .ant-select-selector {
-  border-color: var(--lm-paper-line-strong);
-  border-radius: 8px;
-  background: var(--lm-paper-surface);
-  box-shadow: none;
-}
-
-.health-diet-entry-column .ant-input:focus,
-.health-diet-entry-column .ant-input-affix-wrapper:focus-within,
-.health-diet-entry-column .ant-input-number-focused,
-.health-diet-entry-column .ant-picker-focused,
-.health-diet-entry-column .ant-select-focused .ant-select-selector {
-  border-color: var(--lm-paper-accent);
-  box-shadow: 0 0 0 2px var(--lm-paper-accent-soft);
-}
-
-.health-diet-entry-column .ant-btn {
-  border-radius: 8px;
-}
-
-.health-diet-entry-column .diet-quick-entry-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--lm-paper-line);
-}
-
-.diet-icon-picker-scroll {
-  display: flex;
-  max-height: 276px;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px;
-  border: 1px solid var(--lm-paper-line);
-  border-radius: 10px;
-  background: var(--lm-paper-surface-subtle);
-  overflow-y: auto;
-}
-
-.health-diet-side-column {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 12px;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.water-tracker-card.ant-card {
-  border: 1px solid var(--lm-paper-line);
-  border-radius: 12px;
-  background: var(--lm-paper-surface);
-  box-shadow: var(--lm-paper-shadow-card);
-}
-
-.water-tracker-card.ant-card .ant-card-body {
-  padding: 16px 18px;
-}
-
-.water-tracker-card__content {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.water-tracker-card__header {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-
-.water-tracker-card__ring {
-  flex: 0 0 auto;
-}
-
-.water-tracker-card__ring .ant-progress-text {
-  color: var(--lm-paper-text) !important;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.water-tracker-card__ring[data-over-goal="true"] .ant-progress-text {
-  color: var(--lm-paper-accent) !important;
-}
-
-.water-tracker-card__summary {
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.water-tracker-card__title-row {
-  display: flex;
   align-items: center;
   gap: 4px;
-  min-width: 0;
-}
-
-.water-tracker-card .water-tracker-card__title {
-  overflow: hidden;
-  color: var(--lm-paper-text);
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.3;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.water-tracker-card .water-tracker-card__goal-button.ant-btn {
-  width: 26px;
-  height: 26px;
-  flex: 0 0 auto;
-  color: var(--lm-paper-text-tertiary);
-}
-
-.water-tracker-card .water-tracker-card__amount {
-  margin-top: 2px;
+  padding: 8px 4px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 8px;
+  background: var(--lm-paper-surface);
   color: var(--lm-paper-text-secondary);
   font-size: 12px;
-  line-height: 1.4;
-  white-space: nowrap;
+  text-align: center;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 140ms var(--lm-ease), background-color 140ms var(--lm-ease), color 140ms var(--lm-ease);
 }
 
-.water-tracker-card__quick-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.water-tracker-card__records {
-  position: relative;
-  min-width: 0;
-}
-
-.water-tracker-card__empty-prop {
-  display: inline-grid;
-  width: 40px;
-  height: 40px;
-  margin-bottom: 8px;
-  border-radius: 50%;
-  place-items: center;
-  color: var(--lm-paper-accent);
-  background: var(--lm-paper-accent-soft);
-}
-
-.water-tracker-card__empty-message {
-  display: block;
-  color: var(--lm-paper-text-secondary) !important;
-  font-size: 12px;
-}
-
-.water-tracker-card__intake-scroll {
-  max-height: 118px;
-  min-height: 0;
-  overflow-y: auto;
-  padding-right: 3px;
-}
-
-.water-tracker-card__intake-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.water-tracker-card__intake-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px 9px;
-  border-radius: 8px;
-  background: var(--lm-paper-surface-subtle);
-}
-
-.water-tracker-card__quick-button.ant-btn {
-  display: inline-flex;
-  width: 100%;
-  height: 32px;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  border-radius: 8px;
-  box-shadow: none;
-  font-size: 12px;
-}
-
-.water-tracker-card__quick-button--bottle.ant-btn {
-  color: var(--lm-paper-text);
-  border-color: var(--lm-paper-line-strong);
-  background: var(--lm-paper-surface);
-}
-
-.health-diet-favorites-card.ant-card {
-  display: flex;
-  min-height: 0;
-  flex-direction: column;
-  border: 1px solid var(--lm-paper-line);
-  border-radius: 12px;
-  background: var(--lm-paper-surface);
-  box-shadow: var(--lm-paper-shadow-card);
-  overflow: hidden;
-}
-
-.health-diet-favorites-card.ant-card .ant-card-head {
-  min-height: 42px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--lm-paper-line);
-  background: transparent;
-}
-
-.health-diet-favorites-card.ant-card .ant-card-head-title {
-  padding: 10px 0;
-  color: var(--lm-paper-text);
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.health-diet-favorites-card.ant-card .ant-card-body {
-  display: flex;
-  min-height: 0;
-  flex: 1 1 auto;
-  flex-direction: column;
-  padding: 12px 14px;
-}
-
-.diet-favorites-panel-list {
-  display: flex;
-  min-height: 0;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 8px;
-  padding-right: 3px;
-  overflow-y: auto;
-}
-
-.diet-favorite-item {
-  padding: 10px;
-  border: 1px solid var(--lm-paper-line);
-  border-radius: 10px;
-  background: var(--lm-paper-surface-subtle);
-}
-
-.diet-favorite-item.is-active {
+.sleep-record-paper-form__quality-option:hover,
+.sleep-record-paper-form__quality-option.is-selected {
   border-color: color-mix(in srgb, var(--lm-paper-accent) 34%, transparent);
   background: var(--lm-paper-accent-soft);
+  color: var(--lm-paper-text);
 }
 
-.diet-favorites-panel-card__title {
-  min-width: 0;
-}
-
-/* ---------------- Paper segmented control (page scoped) ---------------- */
-
-.health-record-figma-scene .health-paper-segmented.paper-segmented-control {
-  padding: 3px;
-  border: 1px solid var(--lm-paper-line) !important;
-  border-radius: 8px !important;
-  background: var(--lm-paper-fill) !important;
-  box-shadow: none !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
-
-.health-record-figma-scene .health-paper-segmented .paper-segmented-control__thumb {
-  border: 1px solid var(--lm-paper-line) !important;
-  border-radius: 6px !important;
-  background: var(--lm-paper-surface) !important;
-  box-shadow: 0 1px 2px rgba(43, 37, 30, 0.08) !important;
-}
-
-.health-record-figma-scene .health-paper-segmented .paper-segmented-control__button {
-  color: var(--lm-paper-text-secondary) !important;
-  text-shadow: none !important;
-}
-
-.health-record-figma-scene .health-paper-segmented .paper-segmented-control__button.is-active {
-  color: var(--lm-paper-text) !important;
+.sleep-record-paper-form__quality-option.is-selected {
   font-weight: 600;
 }
 
-.health-record-figma-scene .health-paper-segmented .paper-segmented-control__button:not(.is-active):hover {
-  color: var(--lm-paper-text) !important;
-}
-
-/* ---------------- Paper modal interiors ---------------- */
-
-.diet-entry-paper-modal .paper-modal-section-card,
-.diet-entry-paper-modal .paper-section-card,
-.diet-icon-picker-paper-modal .paper-modal-section-card,
-.diet-icon-picker-paper-modal .paper-section-card,
-.water-goal-paper-modal .paper-section-card {
-  padding: 12px;
-  border: 1px solid var(--lm-paper-line);
-  border-radius: 10px;
-  background: var(--lm-paper-surface-subtle);
-  box-shadow: none;
-}
-
-.diet-entry-paper-modal .paper-modal-form-stack,
-.diet-entry-paper-modal .paper-form-stack,
-.diet-icon-picker-paper-modal .paper-modal-form-stack,
-.diet-icon-picker-paper-modal .paper-form-stack,
-.water-goal-paper-modal .paper-form-stack {
-  display: flex;
-  flex-direction: column;
+.sleep-record-paper-form__metric-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 
-.diet-entry-paper-modal .paper-modal-form-row,
-.diet-entry-paper-modal .paper-form-row {
+@media (max-width: 640px) {
+  .sleep-record-paper-form__metric-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.sleep-record-paper-form__tag-group {
+  padding: 10px 12px;
+}
+
+.sleep-record-paper-form__tag-group + .sleep-record-paper-form__tag-group {
+  margin-block-start: 8px;
+}
+
+.sleep-record-paper-form__tag-label {
+  display: block;
+  margin-block-end: 8px;
+  font-size: 11.5px;
+  color: var(--lm-paper-text-secondary);
+}
+
+.sleep-record-paper-form__tag-list {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
-/* ---------------- Shared sleep modal on the health page ---------------- */
-
-body:has(.health-record-figma-scene) .sleep-record-paper-modal .paper-section-card,
-body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__night-time,
-body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__quality,
-body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__tag-group,
-body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__nap-card,
-body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__memo {
-  border-color: var(--lm-paper-line) !important;
-  border-radius: 10px;
-  background: var(--lm-paper-surface-subtle) !important;
-  box-shadow: none !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+.sleep-record-paper-form__nap-list {
+  width: 100%;
 }
 
-body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__duration {
-  border-color: var(--lm-paper-line);
-  border-radius: 8px;
-  color: var(--lm-paper-text-secondary);
-  background: var(--lm-paper-accent-soft);
-  box-shadow: none;
+.sleep-record-paper-form__nap-card {
+  padding: 10px 12px;
 }
 
-body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__duration .ant-typography-strong {
-  color: var(--lm-paper-accent);
+.sleep-record-paper-form__nap-grid {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(110px, 1fr) minmax(0, 1.4fr) auto;
+  gap: 8px;
+  align-items: end;
 }
 
-body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__quality-option {
-  border-color: var(--lm-paper-line);
-  border-radius: 8px;
-  color: var(--lm-paper-text-secondary);
-  background: var(--lm-paper-surface);
-  box-shadow: none;
-}
-
-body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__quality-option:hover,
-body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__quality-option.is-selected {
-  border-color: color-mix(in srgb, var(--lm-paper-accent) 34%, transparent);
-  color: var(--lm-paper-text);
-  background: var(--lm-paper-accent-soft);
-  box-shadow: none;
-}
-
-body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form .ant-form-item-label > label,
-body:has(.health-record-figma-scene) .sleep-record-paper-modal .sleep-record-paper-form__tag-label {
-  color: var(--lm-paper-text-secondary);
-}
-
-/* ---------------- Responsive ---------------- */
-
-@media (max-width: 1420px) {
-  .health-sleep-layout {
-    grid-template-columns: minmax(220px, 0.74fr) minmax(340px, 1.42fr) minmax(250px, 0.98fr);
-    gap: 10px;
-  }
-
-  .health-diet-layout {
-    grid-template-columns: minmax(238px, 0.84fr) minmax(340px, 1.16fr) minmax(252px, 0.94fr);
-    gap: 10px;
-  }
-
-  .health-sleep-main-column,
-  .health-sleep-side-column,
-  .health-diet-side-column {
-    gap: 10px;
-  }
-}
-
-@media (max-width: 1180px) {
-  .health-record-figma-scene__workspace {
-    gap: 10px;
-  }
-
-  .health-record-figma-scene__hero {
-    min-height: 66px;
-    padding: 10px 12px;
-    gap: 12px;
-  }
-
-  .health-record-figma-scene__hero-copy h1 {
-    font-size: 22px;
-  }
-
-  .health-record-section-tabs .paper-tab {
-    min-height: 32px;
-    padding-inline: 10px;
-    font-size: 12px;
-  }
-
-  .health-record-hero-button.ant-btn,
-  .health-record-date-picker.ant-picker {
-    height: 38px;
-  }
-
-  .health-record-date-picker.ant-picker {
-    width: 132px;
-  }
-
-  .health-record-paper-panel {
-    padding: 12px;
-  }
-
-  .health-sleep-layout {
-    grid-template-columns: minmax(206px, 0.72fr) minmax(330px, 1.42fr) minmax(238px, 0.98fr);
-  }
-
-  .health-diet-layout {
-    grid-template-columns: minmax(224px, 0.82fr) minmax(330px, 1.16fr) minmax(240px, 0.94fr);
-  }
-
-  .health-sleep-main-card__content {
-    gap: 6px;
-    padding: 18px 16px 8px;
-  }
-
-  .health-sleep-main-card__content > strong {
-    font-size: 26px;
-  }
-
-  .health-sleep-main-card__actions {
-    padding: 0 12px 12px;
-  }
-
-  .health-sleep-history-item {
-    grid-template-columns: 16px minmax(0, 1fr) auto 12px;
-    gap: 6px;
-    padding: 6px 8px;
-  }
-
-  .health-sleep-history-item.is-selected {
-    padding-right: 8px;
-  }
-
-  .health-sleep-trend-chart {
-    min-height: 170px;
-  }
-
-  .health-diet-entry-column .ant-form-item {
-    margin-bottom: 8px;
-  }
-
-  .water-tracker-card__intake-scroll {
-    max-height: 100px;
-  }
-}
-
-@media (max-width: 1080px) {
-  .health-record-figma-scene__hero {
+@media (max-width: 640px) {
+  .sleep-record-paper-form__nap-grid {
     grid-template-columns: minmax(0, 1fr);
-    align-items: start;
-  }
-
-  .health-record-figma-scene__hero-controls {
-    justify-content: flex-start;
-    flex-wrap: wrap;
-  }
-
-  .health-sleep-layout {
-    grid-template-columns: minmax(200px, 0.7fr) minmax(320px, 1.3fr) minmax(230px, 0.92fr);
-  }
-
-  .health-diet-layout {
-    grid-template-columns: minmax(216px, 0.78fr) minmax(320px, 1.18fr) minmax(232px, 0.92fr);
   }
 }
 
-@media (max-width: 980px) {
-  .health-record-figma-scene__stage {
-    overflow-y: auto;
-  }
-
-  .health-sleep-layout,
-  .health-diet-layout {
-    grid-template-columns: minmax(0, 1fr);
-    height: auto;
-    min-height: 100%;
-    overflow: visible;
-  }
-
-  .health-sleep-history-panel,
-  .health-sleep-main-panel,
-  .health-sleep-trend-panel,
-  .health-sleep-import-panel,
-  .health-diet-timeline-column,
-  .health-diet-entry-column,
-  .health-diet-side-column {
-    min-height: 320px;
-  }
-
-  .health-sleep-main-column {
-    grid-template-rows: minmax(300px, auto) minmax(220px, auto);
-  }
-
-  .health-diet-side-column {
-    grid-template-rows: auto minmax(280px, auto);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .health-record-figma-scene,
-  .health-record-figma-scene__stage,
-  .health-record-section-tabs .paper-tab,
-  .health-record-range-switch__thumb,
-  .health-record-range-switch__item,
-  .health-sleep-history-item {
-    animation: none;
-    transition: none;
-  }
+.sleep-record-paper-form__memo textarea {
+  font-family: var(--lm-paper-font);
+  font-size: 12.5px;
 }

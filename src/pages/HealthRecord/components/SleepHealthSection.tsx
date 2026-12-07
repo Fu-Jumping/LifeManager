@@ -1,100 +1,65 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  Alert,
-  App,
-  Button,
-  Empty,
-  Select,
-  Space,
-  Table,
-  Typography,
-  Upload,
-} from 'antd';
-import {
-  ClockCircleOutlined,
-  HistoryOutlined,
-  LineChartOutlined,
-  MoonOutlined,
-  RightOutlined,
-  UploadOutlined,
-} from '@ant-design/icons';
-import dayjs from 'dayjs';
-import type { Dayjs } from 'dayjs';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { App } from 'antd';
+import dayjs, { type Dayjs } from 'dayjs';
 import { saveSleepRecord } from '../../../commands/wellness';
-import { PaperButton } from '../../../components/paper';
-import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { FigmaIcon } from '../../../components/design-system';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
-import {
-  mergeSleepImportBatch,
-  parseCsvTable,
-  parseMappedSleepCsv,
-  parseVendorSleepCsv,
-  type ParsedCsvTable,
-  type SleepImportColumnMapping,
-} from '../../../services/sleepImport';
 import { summarizeSleepTrend } from '../../../services/wellnessTrends';
-import type {
-  SleepImportRowDraft,
-  SleepImportVendor,
-  SleepRecord,
-} from '../../../types';
-import { isActiveSyncEntity } from '../../../utils/syncFilters';
+import { QUALITY_OPTIONS, WAKE_ENERGY_OPTIONS, SLEEP_TAGS } from '../../../components/Sleep/constants';
 import SleepRecordModal from '../../../components/Sleep/SleepRecordModal';
-import HealthRecordRangeSwitch from './HealthRecordRangeSwitch';
+import type { SleepRecord } from '../../../types';
+import { isActiveSyncEntity } from '../../../utils/syncFilters';
+import {
+  computeSleepKpis,
+  fmtDur,
+  minToHm,
+  resolveSleepWindow,
+  sleepChartPct,
+  weekdayLabel,
+} from './healthMetrics';
+import boardSleepAsset from '../../../assets/home-v1/cards/imgImageDszeNxMpTIq2ALr6UadbQFi1COdkbG1.png';
+import boardMoodAsset from '../../../assets/home-v1/cards/img1F970SmilingFaceWithHearts1024Px01021.png';
+import boardSleepChartAsset from '../../../assets/decarding/sleep.png';
+import SleepQuickAdjust, { type SleepQuickAdjustPatch } from './SleepQuickAdjust';
+import { useHealthToast } from './HealthToastContext';
+import { useHealthCsvImport } from './HealthCsvContext';
 
-const { Text, Paragraph } = Typography;
-const paperFloatingSelectClassNames = { popup: { root: 'paper-floating' } };
+/* 睡眠作息主舞台（原型 .health-kpi-strip + .sleep-core + .sleep-chart + .sleep-empty，
+   32601-33194）。KPI 4 格 + 当晚睡眠快速调节（决策 H-1 双通道之一，另一通道为完整编辑弹窗）
+   + 主观感受（五档滑块 / 全量 20 项归因 / 一句话备注）+ 节律图（7/14 天 + tooltip + 点选切日）
+   + 空态两套文案。全部写真实 saveSleepRecord。 */
 
 interface SleepHealthSectionProps {
   selectedDate: Dayjs;
   onSelectDate?: (date: Dayjs) => void;
 }
 
-const formatDuration = (minutes: number): string => {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `${h}h ${m}m`;
-};
+const CHART_Y_LINES: Array<[number, string]> = [
+  [0, '21:00'],
+  [25, '00:00'],
+  [50, '03:00'],
+  [75, '06:00'],
+  [100, '09:00'],
+];
 
-const getColumnOptions = (headers: string[]) =>
-  headers.map((header) => ({ label: header, value: header }));
-
-const buildInitialMapping = (headers: string[]): SleepImportColumnMapping => ({
-  date: headers.find((item) => /日期|date/i.test(item)) ?? '',
-  bedTime: headers.find((item) => /入睡|开始|bed|start/i.test(item)) ?? '',
-  wakeTime: headers.find((item) => /起床|醒|结束|wake|end/i.test(item)) ?? '',
-  quality: headers.find((item) => /质量|评分|score|quality/i.test(item)),
-  memo: headers.find((item) => /备注|memo|note/i.test(item)),
-  sleepLatencyMinutes: headers.find((item) => /入睡耗时|latency/i.test(item)),
-  nightAwakenings: headers.find((item) => /夜醒|清醒|awaken/i.test(item)),
-  wakeEnergy: headers.find((item) => /精力|energy/i.test(item)),
-});
+const formatDuration = (minutes: number): string => fmtDur(minutes);
 
 const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   selectedDate,
   onSelectDate,
 }) => {
-  const selectedDateText = selectedDate.format('YYYY-MM-DD');
   const { message } = App.useApp();
+  const { showToast } = useHealthToast();
+  const { openCsvImport } = useHealthCsvImport();
+  const selectedDateText = selectedDate.format('YYYY-MM-DD');
   const [records, setRecords] = useState<SleepRecord[]>([]);
   const [editorVisible, setEditorVisible] = useState(false);
-  const [showAllHistory, setShowAllHistory] = useState(false);
-  const [importVendor, setImportVendor] = useState<SleepImportVendor>('huawei');
-  const [parsedTable, setParsedTable] = useState<ParsedCsvTable | null>(null);
-  const [pendingDrafts, setPendingDrafts] = useState<SleepImportRowDraft[]>([]);
-  const [mappingMode, setMappingMode] = useState(false);
-  const [columnMapping, setColumnMapping] = useState<SleepImportColumnMapping>({
-    date: '',
-    bedTime: '',
-    wakeTime: '',
-  });
-  const [importing, setImporting] = useState(false);
-  const [importReport, setImportReport] = useState<string>('');
-  const historyScrollbar = useTransientScrollbar();
-  const importPanelScrollbar = useTransientScrollbar();
-  const importMappingScrollbar = useTransientScrollbar();
-  const importPreviewScrollbar = useTransientScrollbar();
-  const selectClassNames = paperFloatingSelectClassNames;
+  const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
+  const [chartRange, setChartRange] = useState<7 | 14>(7);
+  const [chartTip, setChartTip] = useState<{ date: string } | null>(null);
+  const [memoDraft, setMemoDraft] = useState<string | null>(null);
+  const saveTimerRef = useRef<number>(0);
+  const memoTimerRef = useRef<number>(0);
 
   const fetchSleepRecords = useCallback(async () => {
     try {
@@ -126,426 +91,483 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler);
   }, [fetchSleepRecords]);
 
+  useEffect(() => () => {
+    window.clearTimeout(saveTimerRef.current);
+    window.clearTimeout(memoTimerRef.current);
+  }, []);
+
   const selectedRecord = useMemo(
     () => records.find((item) => item.date === selectedDateText) ?? null,
     [records, selectedDateText],
   );
 
+  useEffect(() => {
+    setMemoDraft(null);
+  }, [selectedDateText, selectedRecord?.id]);
+
+  const kpis = useMemo(() => computeSleepKpis(records, dayjs().format('YYYY-MM-DD')), [records]);
+  const regular = kpis.reg;
+
+  // 近七天睡眠趋势洞察（既有功能回归：计划 §5.5 保留清单第 19 条；窗口口径走 wellnessTrends 既有实现）
   const trend = useMemo(
-    () => summarizeSleepTrend(records, selectedDateText, selectedDateText),
+    () => summarizeSleepTrend(records, selectedDateText),
     [records, selectedDateText],
   );
 
-  const historyRecords = useMemo(() => {
-    const sorted = records
-      .slice()
-      .sort((left, right) => right.date.localeCompare(left.date));
-    return showAllHistory ? sorted : sorted.slice(0, 14);
-  }, [records, showAllHistory]);
+  const previousRecord = useMemo(
+    () => records.find((item) => item.date === dayjs(selectedDateText).subtract(1, 'day').format('YYYY-MM-DD')) ?? null,
+    [records, selectedDateText],
+  );
+  const previousNet = previousRecord ? resolveSleepWindow(previousRecord).net : null;
 
-  const trendRecords = useMemo(() => records
-    .filter((item) => item.date <= selectedDateText)
-    .slice()
-    .sort((left, right) => left.date.localeCompare(right.date))
-    .slice(-7), [records, selectedDateText]);
-
-  const clearImportSession = () => {
-    setParsedTable(null);
-    setPendingDrafts([]);
-    setMappingMode(false);
-    setImportReport('');
-  };
-
-  const handleFileLoad = async (file: File) => {
-    const text = await file.text();
-    const table = parseCsvTable(text);
-    if (table.headers.length === 0 || table.rows.length === 0) {
-      message.error('CSV 内容为空或格式无效');
-      clearImportSession();
-      return;
-    }
-
-    setParsedTable(table);
-    setColumnMapping(buildInitialMapping(table.headers));
-    const vendorDrafts = importVendor === 'mapped'
-      ? []
-      : parseVendorSleepCsv(importVendor, table);
-    if (vendorDrafts && vendorDrafts.length > 0) {
-      setPendingDrafts(vendorDrafts);
-      setMappingMode(false);
-      setImportReport(`已按 ${importVendor} 固定解析识别 ${vendorDrafts.length} 条记录。`);
-      return;
-    }
-
-    setPendingDrafts([]);
-    setMappingMode(true);
-    setImportReport('固定解析失败，请手动映射列后生成预览。');
-  };
-
-  const buildMappedPreview = () => {
-    if (!parsedTable) {
-      return;
-    }
-
-    if (!columnMapping.date || !columnMapping.bedTime || !columnMapping.wakeTime) {
-      message.warning('请先完成日期、入睡时间、起床时间列映射');
-      return;
-    }
-
-    const drafts = parseMappedSleepCsv(parsedTable, columnMapping);
-    if (drafts.length === 0) {
-      message.warning('映射后没有识别到有效睡眠记录');
-      return;
-    }
-
-    setPendingDrafts(drafts);
-    setImportReport(`已通过映射生成 ${drafts.length} 条预览记录。`);
-  };
-
-  const handleConfirmImport = async () => {
-    if (pendingDrafts.length === 0) {
-      message.warning('请先生成可导入的记录预览');
-      return;
-    }
-
+  /** 统一保存通道：合并补丁 → saveSleepRecord → 400ms 后置「已自动保存」（原型 queueSleepSave 节奏）。 */
+  const commitSleepPatch = useCallback(async (patch: Partial<SleepRecord> & { duration?: number }) => {
+    if (!selectedRecord) return;
+    const nowIso = new Date().toISOString();
+    const nextRecord: SleepRecord = {
+      ...selectedRecord,
+      ...patch,
+      source: selectedRecord.source ?? 'manual',
+      sourceUpdatedAt: nowIso,
+      updatedAt: nowIso,
+    };
+    setSaveState('saving');
     try {
-      setImporting(true);
-      const nowIso = new Date().toISOString();
-      const { records: toSave, result } = mergeSleepImportBatch(records, pendingDrafts, nowIso);
-
-      if (toSave.length === 0) {
-        message.warning('没有可写入的记录');
-        return;
-      }
-
-      await Promise.all(toSave.map((record) => saveSleepRecord(record, nowIso)));
-      const conflictNote = result.conflicts.length > 0 ? `（冲突合并 ${result.conflicts.length} 条）` : '';
-      message.success(`导入完成：新增 ${result.created}，更新 ${result.updated}${conflictNote}`);
-      clearImportSession();
-      await fetchSleepRecords();
+      await saveSleepRecord(nextRecord, nowIso);
     } catch (error) {
-      console.error('Failed to import sleep csv', error);
-      message.error('导入失败');
+      console.error('Failed to save sleep record', error);
+      message.error('保存失败');
     } finally {
-      setImporting(false);
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => setSaveState('saved'), 400);
     }
+  }, [message, selectedRecord]);
+
+  const handleQuickAdjustCommit = useCallback((patch: SleepQuickAdjustPatch) => {
+    void commitSleepPatch(patch);
+  }, [commitSleepPatch]);
+
+  /** 备注：600ms 防抖自动保存（原型 input 直写 + 队列保存的等价表达）。 */
+  const commitMemo = useCallback((value: string) => {
+    void commitSleepPatch({ memo: value.trim() || undefined });
+  }, [commitSleepPatch]);
+
+  const handleMemoChange = (value: string) => {
+    setMemoDraft(value);
+    window.clearTimeout(memoTimerRef.current);
+    memoTimerRef.current = window.setTimeout(() => commitMemo(value), 600);
   };
+
+  /** 空态快速补记（原型 quickRecordSleep 33151-33172，按近期均值或默认作息写真实记录）。 */
+  const quickRecordSleep = useCallback(async () => {
+    const hasHistory = kpis.count > 0;
+    const net = hasHistory ? Math.max(60, Math.round(kpis.avgNet / 5) * 5) : 465;
+    const latencyMinutes = 15;
+    const bedMin = hasHistory ? Math.round(kpis.avgBedMin / 5) * 5 : 23 * 60;
+    const nowIso = new Date().toISOString();
+    const record: SleepRecord = {
+      id: `sleep-${Date.now()}`,
+      date: selectedDateText,
+      bedTime: minToHm(bedMin),
+      wakeTime: minToHm(bedMin + latencyMinutes + net),
+      duration: net + latencyMinutes,
+      quality: (hasHistory ? Math.max(1, Math.min(5, Math.round(kpis.avgQuality) || 3)) : 4) as SleepRecord['quality'],
+      tags: [],
+      memo: undefined,
+      sleepLatencyMinutes: latencyMinutes,
+      nightAwakenings: 0,
+      wakeEnergy: (hasHistory ? Math.max(1, Math.min(5, Math.round(kpis.avgQuality) || 3)) : 4) as SleepRecord['wakeEnergy'],
+      naps: [],
+      source: 'manual',
+      sourceUpdatedAt: nowIso,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      deletedAt: null,
+    };
+    setSaveState('saving');
+    try {
+      await saveSleepRecord(record, nowIso);
+      showToast(hasHistory ? '已按近期均值补记这一晚' : '已补记一晚默认睡眠，可拖动滑块微调');
+    } catch (error) {
+      console.error('Failed to quick record sleep', error);
+      message.error('保存失败');
+    } finally {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => setSaveState('saved'), 400);
+    }
+  }, [kpis, message, selectedDateText, showToast]);
+
+  const chartDays = useMemo(() => {
+    const today = dayjs();
+    const days: Array<{ date: string; record: SleepRecord | null }> = [];
+    for (let index = chartRange - 1; index >= 0; index -= 1) {
+      const date = today.subtract(index, 'day').format('YYYY-MM-DD');
+      days.push({ date, record: records.find((item) => item.date === date) ?? null });
+    }
+    return days;
+  }, [chartRange, records]);
+
+  // 节律图 tooltip 定位用列中心百分比 + CSS translate(-50%,-118%)，随容器缩放保持对齐。
+  const record = selectedRecord;
 
   return (
     <>
-      <section className="health-sleep-layout" data-testid="health-sleep-layout" data-surface="paper">
-      <aside
-        className="health-record-paper-panel health-sleep-history-panel"
-        data-testid="health-sleep-history-panel"
-      >
-        <div className="health-record-panel-header">
-          <div className="health-record-panel-title">
-            <HistoryOutlined aria-hidden="true" />
-            <span>{showAllHistory ? '历史记录(全部)' : '历史记录(最近14天)'}</span>
-          </div>
-        </div>
-        <div
-          data-testid="health-sleep-history-scroll"
-          className={`health-sleep-history-list ${historyScrollbar.scrollbarClassName}`}
-          onScroll={historyScrollbar.handleScroll}
-        >
-          {historyRecords.length === 0 ? (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无睡眠历史记录" />
+      <div className="health-kpi-strip" data-testid="health-kpi-strip" aria-label="近期睡眠概况">
+        <div className="health-kpi-cell">
+          <span>近 7 晚均值</span>
+          {kpis.count ? (
+            <strong>{formatDuration(kpis.avgNet)}</strong>
           ) : (
-            historyRecords.map((record) => {
-              const isSelected = record.date === selectedDateText;
-              return (
-                <button
-                  key={record.id}
-                  type="button"
-                  className={`health-sleep-history-item${isSelected ? ' is-selected' : ''}`}
-                  onClick={() => onSelectDate?.(dayjs(record.date))}
-                >
-                  <MoonOutlined className="health-sleep-history-item__moon" aria-hidden="true" />
-                  <span className="health-sleep-history-item__date">{record.date}</span>
-                  <span className="health-sleep-history-item__weekday">
-                    {dayjs(record.date).locale('zh-cn').format('ddd')}
-                  </span>
-                  {isSelected ? (
-                    <RightOutlined className="health-sleep-history-item__chevron" aria-hidden="true" />
-                  ) : null}
-                </button>
-              );
-            })
+            <span className="health-kpi-cell__empty">—</span>
+          )}
+          <small>{kpis.count ? `在床 ${formatDuration(kpis.avgInBed)}` : '暂无记录'}</small>
+        </div>
+        <div className="health-kpi-cell">
+          <span>入睡规律度</span>
+          {kpis.count ? (
+            <strong>{regular.label}</strong>
+          ) : (
+            <span className="health-kpi-cell__empty">暂无数据</span>
+          )}
+          <small>{kpis.count ? `波动 ±${regular.sd} 分` : '—'}</small>
+        </div>
+        <div className="health-kpi-cell">
+          <span>平均睡眠质量</span>
+          {kpis.avgQuality ? (
+            <strong>{kpis.avgQuality.toFixed(1)} <em>/ 5</em></strong>
+          ) : (
+            <span className="health-kpi-cell__empty">— / 5</span>
           )}
         </div>
-        <div className="health-sleep-history-footer">
-          <HealthRecordRangeSwitch
-            ariaLabel="睡眠历史显示范围"
-            className="health-sleep-history-range"
-            value={showAllHistory ? 'all' : 'recent'}
-            options={[
-              { value: 'recent', label: '近14天' },
-              { value: 'all', label: '全部' },
-            ]}
-            onChange={(value) => setShowAllHistory(value === 'all')}
-          />
+        <div className="health-kpi-cell" title="净睡眠达到 7 小时及以上的天数占比">
+          <span>作息达标率</span>
+          {kpis.count ? (
+            <strong>{`${kpis.goal}%`}</strong>
+          ) : (
+            <span className="health-kpi-cell__empty">—</span>
+          )}
         </div>
-      </aside>
-
-      <div className="health-sleep-main-column">
-        <section
-          className="health-record-paper-panel health-sleep-main-panel"
-          data-testid="health-sleep-main-panel"
-        >
-          <div className="health-record-panel-header">
-            <div className="health-record-panel-title">
-              <ClockCircleOutlined aria-hidden="true" />
-              <span>睡眠主记录</span>
-            </div>
-          </div>
-          <div
-            className={`health-sleep-main-card ${
-              selectedRecord
-                ? 'health-sleep-main-card--has-record'
-                : 'health-sleep-main-card--empty'
-            }`}
-            data-has-record={selectedRecord ? 'true' : 'false'}
-            data-density="compact-record"
-          >
-            {selectedRecord ? (
-              <div className="health-sleep-main-card__content">
-                <strong>{`${selectedRecord.bedTime} - ${selectedRecord.wakeTime}`}</strong>
-                <div className="health-sleep-main-card__metrics">
-                  <span>时长</span>
-                  <b>{formatDuration(selectedRecord.duration)}</b>
-                  <span>/ 质量</span>
-                  <b className="health-sleep-quality">{selectedRecord.quality}</b>
-                </div>
-                <p>
-                  {`起床精力 ${selectedRecord.wakeEnergy ?? '-'}，夜醒 ${selectedRecord.nightAwakenings ?? '-'} 次，入睡耗时 ${selectedRecord.sleepLatencyMinutes ?? '-'} 分钟`}
-                </p>
-                {(selectedRecord.naps ?? []).length > 0 ? (
-                  <p>{`午睡 ${(selectedRecord.naps ?? []).length} 次`}</p>
-                ) : null}
-              </div>
-            ) : (
-              <div className="health-sleep-main-card__empty-state" data-state="paper-empty">
-                <span className="health-sleep-main-card__empty-icon" aria-hidden="true">
-                  <MoonOutlined />
-                </span>
-                <strong>当天还没有睡眠记录</strong>
-                <p>补记入睡和起床时间，保持作息观察连续。</p>
-              </div>
-            )}
-            <div className="health-sleep-main-card__actions">
-              <PaperButton
-                type="primary"
-                icon={<ClockCircleOutlined aria-hidden="true" />}
-                className={`health-sleep-main-card__edit-button ${
-                  selectedRecord
-                    ? 'health-sleep-main-card__edit-button--record'
-                    : 'health-sleep-main-card__edit-button--empty'
-                }`}
-                onClick={() => setEditorVisible(true)}
-              >
-                {selectedRecord ? '编辑睡眠' : '记录睡眠'}
-              </PaperButton>
-            </div>
-          </div>
-        </section>
-
-        <section
-          className="health-record-paper-panel health-sleep-import-panel"
-          data-testid="health-sleep-import-panel"
-        >
-          <div className="health-record-panel-header">
-            <div className="health-record-panel-title">
-              <UploadOutlined aria-hidden="true" />
-              <span>手动导入设备CSV</span>
-            </div>
-          </div>
-          <div
-            data-testid="health-sleep-import-scroll"
-            className={`health-sleep-import-scroll ${importPanelScrollbar.scrollbarClassName}`}
-            onScroll={importPanelScrollbar.handleScroll}
-          >
-          <Space orientation="vertical" size={12} className="health-sleep-import-panel__content">
-            <Space.Compact className="health-sleep-import-panel__controls">
-              <Select<SleepImportVendor>
-                value={importVendor}
-                classNames={selectClassNames}
-                onChange={(value) => {
-                  setImportVendor(value);
-                  clearImportSession();
-                }}
-                options={[
-                  { label: '华为', value: 'huawei' },
-                  { label: '小米', value: 'xiaomi' },
-                ]}
-              />
-              <Upload
-                showUploadList={false}
-                accept=".csv,text/csv"
-                beforeUpload={(file) => {
-                  void handleFileLoad(file);
-                  return false;
-                }}
-              >
-                <Button icon={<UploadOutlined />}>选择 CSV</Button>
-              </Upload>
-            </Space.Compact>
-            <div className="health-sleep-import-panel__confirm-row">
-              <Button
-                type="primary"
-                block
-                className="health-sleep-import-confirm"
-                disabled={pendingDrafts.length === 0}
-                loading={importing}
-                onClick={() => void handleConfirmImport()}
-              >
-                确认导入
-              </Button>
-            </div>
-
-            {importReport ? <Alert type="info" showIcon title={importReport} /> : null}
-
-            {mappingMode && parsedTable ? (
-              <div
-                className={`health-sleep-import-mapping ${importMappingScrollbar.scrollbarClassName}`}
-                onScroll={importMappingScrollbar.handleScroll}
-              >
-                <div className="health-sleep-import-mapping__grid">
-                  <Select
-                    placeholder="日期列"
-                    value={columnMapping.date || undefined}
-                    options={getColumnOptions(parsedTable.headers)}
-                    classNames={selectClassNames}
-                    onChange={(value) => setColumnMapping((current) => ({ ...current, date: value }))}
-                  />
-                  <Select
-                    placeholder="入睡时间列"
-                    value={columnMapping.bedTime || undefined}
-                    options={getColumnOptions(parsedTable.headers)}
-                    classNames={selectClassNames}
-                    onChange={(value) => setColumnMapping((current) => ({ ...current, bedTime: value }))}
-                  />
-                  <Select
-                    placeholder="起床时间列"
-                    value={columnMapping.wakeTime || undefined}
-                    options={getColumnOptions(parsedTable.headers)}
-                    classNames={selectClassNames}
-                    onChange={(value) => setColumnMapping((current) => ({ ...current, wakeTime: value }))}
-                  />
-                  <Select
-                    allowClear
-                    placeholder="质量列"
-                    value={columnMapping.quality}
-                    options={getColumnOptions(parsedTable.headers)}
-                    classNames={selectClassNames}
-                    onChange={(value) => setColumnMapping((current) => ({ ...current, quality: value }))}
-                  />
-                  <Select
-                    allowClear
-                    placeholder="精力列"
-                    value={columnMapping.wakeEnergy}
-                    options={getColumnOptions(parsedTable.headers)}
-                    classNames={selectClassNames}
-                    onChange={(value) => setColumnMapping((current) => ({ ...current, wakeEnergy: value }))}
-                  />
-                  <Select
-                    allowClear
-                    placeholder="入睡耗时"
-                    value={columnMapping.sleepLatencyMinutes}
-                    options={getColumnOptions(parsedTable.headers)}
-                    classNames={selectClassNames}
-                    onChange={(value) => setColumnMapping((current) => ({ ...current, sleepLatencyMinutes: value }))}
-                  />
-                  <Select
-                    allowClear
-                    placeholder="夜醒次数"
-                    value={columnMapping.nightAwakenings}
-                    options={getColumnOptions(parsedTable.headers)}
-                    classNames={selectClassNames}
-                    onChange={(value) => setColumnMapping((current) => ({ ...current, nightAwakenings: value }))}
-                  />
-                </div>
-                <Button onClick={buildMappedPreview}>生成预览</Button>
-              </div>
-            ) : null}
-
-            {pendingDrafts.length > 0 ? (
-              <div
-                data-testid="health-sleep-import-preview-scroll"
-                className={`health-sleep-import-preview ${importPreviewScrollbar.scrollbarClassName}`}
-                onScroll={importPreviewScrollbar.handleScroll}
-              >
-                <Table<SleepImportRowDraft>
-                  size="small"
-                  rowKey={(item) => `${item.date}:${item.bedTime}:${item.wakeTime}:${item.memo ?? ''}`}
-                  pagination={false}
-                  dataSource={pendingDrafts}
-                  columns={[
-                    { title: '日期', dataIndex: 'date', width: 110 },
-                    { title: '入睡', dataIndex: 'bedTime', width: 82 },
-                    { title: '起床', dataIndex: 'wakeTime', width: 82 },
-                    {
-                      title: '质量',
-                      dataIndex: 'quality',
-                      width: 70,
-                      render: (value: SleepImportRowDraft['quality']) => value ?? '-',
-                    },
-                    {
-                      title: '精力',
-                      dataIndex: 'wakeEnergy',
-                      width: 70,
-                      render: (value: SleepImportRowDraft['wakeEnergy']) => value ?? '-',
-                    },
-                  ]}
-                />
-              </div>
-            ) : null}
-          </Space>
-          </div>
-        </section>
       </div>
 
-      <aside className="health-sleep-side-column">
-        <section
-          className="health-record-paper-panel health-sleep-trend-panel"
-          data-testid="health-sleep-trend-panel"
-        >
-          <div className="health-record-panel-header">
-            <div className="health-record-panel-title">
-              <LineChartOutlined aria-hidden="true" />
-              <span>睡眠趋势洞察（近七天）</span>
-            </div>
-          </div>
-          <div className="health-sleep-trend-body">
-            <div className="health-sleep-trend-copy">
-              <Text>{`平均睡眠时长：${trend.averageDurationMinutes !== null ? formatDuration(Math.round(trend.averageDurationMinutes)) : '-'}`}</Text>
-              <Text>{`规律性波动：入睡 ±${trend.bedTimeRegularityDeltaMinutes !== null ? Math.round(trend.bedTimeRegularityDeltaMinutes) : '-'} 分钟，起床 ±${trend.wakeTimeRegularityDeltaMinutes !== null ? Math.round(trend.wakeTimeRegularityDeltaMinutes) : '-'} 分钟`}</Text>
-              <Text>{`恢复感均值：${trend.wakeEnergyAverage !== null ? trend.wakeEnergyAverage.toFixed(1) : '-'} / 5`}</Text>
-              <Text>{`结构总览：夜间 ${(trend.totalNightMinutes / 60).toFixed(1)}h，午睡 ${(trend.totalNapMinutes / 60).toFixed(1)}h`}</Text>
-              <Paragraph type="secondary">{`建议：${trend.suggestion}`}</Paragraph>
-            </div>
-            <div className="health-sleep-trend-chart" aria-label="近七天睡眠时长">
-              {[12, 8, 4, 0].map((tick) => (
-                <span key={tick} className={`health-sleep-trend-chart__tick health-sleep-trend-chart__tick--${tick}`}>
-                  {tick}h
+      {record ? (
+        <div className="sleep-core" data-testid="health-sleep-workspace">
+          <section className="sleep-pane-left" aria-label="当晚睡眠时间与直接调节">
+            <header className="section-head">
+              <div className="section-head__title">
+                <img className="board-glyph" src={boardSleepAsset} alt="" />
+                <h3>当晚睡眠</h3>
+              </div>
+              <div className="section-head__meta sleep-head-tools">
+                <button
+                  type="button"
+                  className="health-btn health-btn--quiet health-btn--xs"
+                  data-testid="sleep-full-edit-button"
+                  onClick={() => setEditorVisible(true)}
+                >
+                  完整编辑
+                </button>
+                <span
+                  className={`sleep-save${saveState === 'saving' ? ' is-saving' : ''}`}
+                  data-testid="sleep-save-state"
+                >
+                  {saveState === 'saving' ? '保存中…' : '✓ 已自动保存'}
                 </span>
-              ))}
-              <div className="health-sleep-trend-chart__bars">
-                {trendRecords.map((record) => (
-                  <div key={record.id} className="health-sleep-trend-chart__bar-cell">
-                    <span
-                      className="health-sleep-trend-chart__bar"
-                      style={{ height: `${Math.min(100, Math.max(10, (record.duration / 720) * 100))}%` }}
-                    />
-                    <small>{dayjs(record.date).format('M/D')}</small>
-                  </div>
+              </div>
+            </header>
+
+            <SleepQuickAdjust
+              record={record}
+              previousNet={previousNet}
+              onCommit={handleQuickAdjustCommit}
+            />
+          </section>
+
+          <section className="sleep-pane-right" aria-label="主观感受与影响归因">
+            <header className="section-head">
+              <div className="section-head__title">
+                <img className="board-glyph" src={boardMoodAsset} alt="" />
+                <h3>主观感受与归因</h3>
+              </div>
+              <span className="section-head__meta">修改后自动保存</span>
+            </header>
+
+            <div className="seg-field">
+              <div className="sleep-quality-head">
+                <span className="seg-field__label">睡眠质量</span>
+                <span className={`sleep-quality-mood${record.quality <= 2 ? ' is-muted' : ''}`}>
+                  <img src={boardMoodAsset} alt="" />
+                  <span>{QUALITY_OPTIONS[Math.max(0, Math.min(4, record.quality - 1))]?.label}</span>
+                </span>
+              </div>
+              <div className="seg" data-seg="quality" style={{ '--i': Math.max(0, record.quality - 1) } as React.CSSProperties} role="group" aria-label="睡眠质量">
+                <span className="seg__thumb" aria-hidden="true" />
+                {QUALITY_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className={`seg__item${record.quality === option.value ? ' is-on' : ''}`}
+                    aria-pressed={record.quality === option.value}
+                    data-testid={`sleep-quality-seg-${option.value}`}
+                    onClick={() => {
+                      if (record.quality !== option.value) void commitSleepPatch({ quality: option.value });
+                    }}
+                  >
+                    <b>{option.value}</b>
+                    <span>{option.label}</span>
+                  </button>
                 ))}
               </div>
             </div>
+
+            <div className="seg-field">
+              <span className="seg-field__label">晨间精力</span>
+              <div className="seg" data-seg="energy" style={{ '--i': Math.max(0, (record.wakeEnergy ?? 3) - 1) } as React.CSSProperties} role="group" aria-label="晨间精力">
+                <span className="seg__thumb" aria-hidden="true" />
+                {WAKE_ENERGY_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className={`seg__item${(record.wakeEnergy ?? 3) === option.value ? ' is-on' : ''}`}
+                    aria-pressed={(record.wakeEnergy ?? 3) === option.value}
+                    data-testid={`sleep-energy-seg-${option.value}`}
+                    onClick={() => {
+                      if ((record.wakeEnergy ?? 3) !== option.value) void commitSleepPatch({ wakeEnergy: option.value });
+                    }}
+                  >
+                    <b>{option.value}</b>
+                    <span>{option.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="factor-block">
+              <div className="factor-block__head">
+                <span>影响归因</span>
+                <span>点选当晚发生的情况</span>
+              </div>
+              <div className="factor-chips" data-testid="sleep-factor-chips">
+                {SLEEP_TAGS.map((tag) => {
+                  const on = (record.tags ?? []).includes(tag.value);
+                  return (
+                    <button
+                      key={tag.value}
+                      type="button"
+                      className={`factor-chip${on ? ' is-on' : ''}`}
+                      aria-pressed={on}
+                      data-testid={`sleep-factor-${tag.value}`}
+                      onClick={() => {
+                        const tags = on
+                          ? (record.tags ?? []).filter((value) => value !== tag.value)
+                          : [...(record.tags ?? []), tag.value];
+                        void commitSleepPatch({ tags });
+                      }}
+                    >
+                      {tag.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <label className="sleep-note">
+              <span>睡前 / 梦境一句话</span>
+              <input
+                type="text"
+                data-testid="sleep-note-input"
+                value={memoDraft ?? (record.memo ?? '')}
+                placeholder="例如：睡前读了 20 分钟书，睡得比较沉"
+                onChange={(event) => handleMemoChange(event.target.value)}
+                onBlur={() => {
+                  if (memoDraft != null) {
+                    window.clearTimeout(memoTimerRef.current);
+                    commitMemo(memoDraft);
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing) return;
+                  if (event.key === 'Enter') {
+                    window.clearTimeout(memoTimerRef.current);
+                    commitMemo(memoDraft ?? '');
+                  }
+                }}
+              />
+            </label>
+          </section>
+        </div>
+      ) : (
+        <section className="sleep-empty" data-testid="sleep-empty">
+          <FigmaIcon name="moon" size={36} className="sleep-empty__icon" />
+          <h3>{selectedDateText.slice(5).replace('-', '/')} 还没有睡眠记录</h3>
+          <p>
+            {kpis.count
+              ? `近 ${kpis.count} 晚平均 ${fmtDur(kpis.avgNet)}，约 ${minToHm(kpis.avgBedMin)} 上床、${minToHm(kpis.avgBedMin + 15 + kpis.avgNet)} 起床。可以按均值补一笔，或导入手表 / 手环数据。`
+              : '还没有历史睡眠数据。点击下方按钮先按常见作息（23:00 入睡 · 07:00 起床）补记一晚，之后拖动滑块即可调整，或导入手表 / 手环数据。'}
+          </p>
+          <div className="sleep-empty__actions">
+            <button
+              type="button"
+              className="health-btn health-btn--primary"
+              data-testid="sleep-quick-record"
+              onClick={() => void quickRecordSleep()}
+            >
+              {kpis.count ? '按均值快速记录' : '快速记一晚'}
+            </button>
+            <button
+              type="button"
+              className="health-btn health-btn--quiet"
+              data-testid="sleep-empty-record"
+              onClick={() => setEditorVisible(true)}
+            >
+              记录睡眠
+            </button>
+            <button
+              type="button"
+              className="health-btn health-btn--quiet"
+              data-testid="sleep-empty-csv"
+              onClick={openCsvImport}
+            >
+              导入 CSV
+            </button>
           </div>
         </section>
-      </aside>
-    </section>
+      )}
+
+      <section className="sleep-chart" aria-label="作息节律图表" data-testid="health-sleep-chart">
+        <header className="section-head">
+          <div className="section-head__title">
+            <img className="board-glyph" src={boardSleepChartAsset} alt="" />
+            <h3>作息节律</h3>
+          </div>
+          <div className="range-switch" role="group" aria-label="图表时间范围">
+            <button
+              type="button"
+              className={`range-switch__btn${chartRange === 7 ? ' is-on' : ''}`}
+              data-testid="sleep-chart-range-7"
+              onClick={() => setChartRange(7)}
+            >
+              7 天
+            </button>
+            <button
+              type="button"
+              className={`range-switch__btn${chartRange === 14 ? ' is-on' : ''}`}
+              data-testid="sleep-chart-range-14"
+              onClick={() => setChartRange(14)}
+            >
+              14 天
+            </button>
+          </div>
+        </header>
+
+        <div
+          className={`chart-body${chartRange === 14 ? ' is-dense' : ''}`}
+          onPointerLeave={() => setChartTip(null)}
+        >
+          <div className="chart-yaxis" aria-hidden="true">
+            {CHART_Y_LINES.map(([top, label]) => (
+              <span key={label} style={{ insetBlockStart: `${top}%` }}>{label}</span>
+            ))}
+          </div>
+          <div className="chart-stage">
+            <div className="chart-lines" aria-hidden="true">
+              {CHART_Y_LINES.map(([top]) => (
+                <span key={top} style={{ insetBlockStart: `${top}%` }} />
+              ))}
+            </div>
+            <div className="chart-targets" aria-hidden="true">
+              <span style={{ insetBlockStart: `${sleepChartPct(23 * 60)}%` }}><em>23:00</em></span>
+              <span style={{ insetBlockStart: `${sleepChartPct(7 * 60)}%` }}><em>07:00</em></span>
+            </div>
+            <div className="chart-cols">
+              {chartDays.map((day) => {
+                const win = day.record ? resolveSleepWindow(day.record) : null;
+                const top = win ? sleepChartPct(win.bed) : 0;
+                const bottom = win ? sleepChartPct(win.wake) : 0;
+                const dayLabel = day.date.slice(5).replace('-', '/');
+                const weekday = day.date === dayjs().format('YYYY-MM-DD') ? '今天' : weekdayLabel(day.date);
+                return (
+                  <div
+                    key={day.date}
+                    className={`chart-col${day.date === selectedDateText ? ' is-selected' : ''}`}
+                    data-date={day.date}
+                    data-testid="sleep-chart-col"
+                    onPointerEnter={() => {
+                      if (day.record) setChartTip({ date: day.date });
+                    }}
+                    onPointerLeave={() => setChartTip(null)}
+                    onClick={() => onSelectDate?.(dayjs(day.date))}
+                  >
+                    <div className="chart-slot">
+                      {win ? (
+                        <div
+                          className="chart-bar"
+                          style={{ insetBlockStart: `${top}%`, blockSize: `${Math.max(3, bottom - top)}%` }}
+                        />
+                      ) : (
+                        <span className="chart-missing" />
+                      )}
+                    </div>
+                    <span className="chart-x">
+                      <b>{dayLabel}</b>
+                      <em>{weekday}</em>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+            {chartTip ? (() => {
+              const tipRecord = records.find((item) => item.date === chartTip.date);
+              if (!tipRecord) return null;
+              const tipWin = resolveSleepWindow(tipRecord);
+              const colIndex = chartDays.findIndex((day) => day.date === chartTip.date);
+              const colCount = chartDays.length || 1;
+              const tipTop = sleepChartPct(tipWin.bed);
+              return (
+                <div
+                  className="chart-tip"
+                  data-testid="sleep-chart-tip"
+                  style={{
+                    insetInlineStart: `${((colIndex + 0.5) / colCount) * 100}%`,
+                    insetBlockStart: `${Math.max(0, tipTop)}%`,
+                  }}
+                >
+                  <b>{chartTip.date.slice(5).replace('-', '/')} {weekdayLabel(chartTip.date)}</b>
+                  <br />
+                  {tipRecord.bedTime} → {tipRecord.wakeTime} · <b>{fmtDur(tipWin.net)}</b>
+                  <br />
+                  <em>质量 {tipRecord.quality}/5 · 精力 {tipRecord.wakeEnergy ?? '-'}/5</em>
+                </div>
+              );
+            })() : null}
+          </div>
+        </div>
+      </section>
+
+      <section className="sleep-trend" aria-label="近七天睡眠趋势洞察" data-testid="health-sleep-trend-panel">
+        <header className="section-head">
+          <div className="section-head__title">
+            <h3>睡眠趋势洞察</h3>
+          </div>
+          <span className="section-head__meta">近七天</span>
+        </header>
+        <div className="sleep-trend__body">
+          <span className="sleep-trend-line" data-testid="sleep-trend-duration">
+            {`平均睡眠时长 ${trend.averageDurationMinutes !== null ? formatDuration(Math.round(trend.averageDurationMinutes)) : '-'}`}
+          </span>
+          <span className="sleep-trend-line">
+            {`规律性波动：入睡 ±${trend.bedTimeRegularityDeltaMinutes !== null ? Math.round(trend.bedTimeRegularityDeltaMinutes) : '-'} 分钟，起床 ±${trend.wakeTimeRegularityDeltaMinutes !== null ? Math.round(trend.wakeTimeRegularityDeltaMinutes) : '-'} 分钟`}
+          </span>
+          <span className="sleep-trend-line">
+            {`恢复感均值 ${trend.wakeEnergyAverage !== null ? trend.wakeEnergyAverage.toFixed(1) : '-'} / 5`}
+          </span>
+          <span className="sleep-trend-line">
+            {`结构总览：夜间 ${(trend.totalNightMinutes / 60).toFixed(1)}h，午睡 ${(trend.totalNapMinutes / 60).toFixed(1)}h`}
+          </span>
+          <span className="sleep-trend-line sleep-trend-line--advice" data-testid="sleep-trend-advice">
+            {`建议：${trend.suggestion}`}
+          </span>
+        </div>
+      </section>
 
       <SleepRecordModal
         visible={editorVisible}
