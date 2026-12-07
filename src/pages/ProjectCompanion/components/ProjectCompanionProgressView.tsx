@@ -1,24 +1,24 @@
-import React, { useMemo } from 'react';
-import { Button, Progress, Typography } from 'antd';
-import { PlusOutlined, RightOutlined } from '@ant-design/icons';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Popconfirm } from 'antd';
 import dayjs from 'dayjs';
+import { FigmaIcon } from '../../../components/design-system';
 import type { ProgressRecord, Task } from '../../../types';
-import { PaperTag } from '../../../components/paper';
-import ProgressTaskItem from '../../../components/ProgressTaskItem';
 import PaperEmptyState from './PaperEmptyState';
-import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { paperFloatingPanelClassNames } from '../../../components/paper';
+import { applyTaskProgress } from '../../../commands/taskProgress';
+import { softDeleteTask } from '../../../commands/tasks';
 import {
-  getProjectDateSummary,
-  getProjectKind,
   getProjectStatus,
   isProjectTask,
-  PROJECT_KIND_META,
-  PROJECT_STATUS_META,
 } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
 import { fromMinutes } from '../../../utils/progressTime';
+import { useProjectCompanionToast } from '../pcToastContext';
+import { PcAllGlyph, PcFeedRow, PcRailEmptyLine, PcRailGroup, PcRailItem } from './ProjectCompanionLeftRail';
+import projectGlyph from '../../../assets/decarding/project.png';
 
-const { Text } = Typography;
+type ProgressFilter = 'all' | 'in_progress' | 'completed';
 
 type ProjectCompanionProgressViewProps = {
   tasks: Task[];
@@ -26,13 +26,31 @@ type ProjectCompanionProgressViewProps = {
   onTaskRefresh: () => void;
   onView: (task: Task) => void;
   onCreateProject: () => void;
+  onEditProject: (task: Task) => void;
+  stepOverrides?: Record<string, number>;
+  railNode?: HTMLElement | null;
+  railVisible?: boolean;
   progressSource?: NonNullable<ProgressRecord['source']>;
 };
 
 const formatDate = (value?: string): string => {
-  if (!value) return '未设置日期';
+  if (!value) return '';
   const parsed = dayjs(value);
   return parsed.isValid() ? parsed.format('YYYY.MM.DD') : value;
+};
+
+/** 原型行徽标：推进方式（原型行 24921-24923、33478：计数推进/时长累计/天数坚持）。 */
+const advanceKindLabel = (task: Task): string => {
+  const config = task.progressConfig;
+  if (!config) return '计数推进';
+  if (config.type === 'time') return '时长累计';
+  if (config.unit === '天') return '天数坚持';
+  return '计数推进';
+};
+
+const formatRecordDate = (value: string): string => {
+  const parsed = dayjs(value);
+  return parsed.isValid() ? parsed.format('MM.DD') : value;
 };
 
 const formatRecordValue = (record: ProgressRecord, task?: Task): { value: number; unit: string } => {
@@ -47,93 +65,195 @@ const formatRecordValue = (record: ProgressRecord, task?: Task): { value: number
   };
 };
 
+const formatDeltaText = (record: ProgressRecord, task?: Task): string => {
+  const { value, unit } = formatRecordValue(record, task);
+  return `${value > 0 ? '+' : ''}${value} ${unit}`;
+};
+
+/** 行内步进器默认步长（原型行 33468：分钟型 30，其余 1）。 */
+const defaultStepFor = (task: Task): number => (task.progressConfig?.unit === '分钟' ? 30 : 1);
+
+/** 步进器加减幅度（原型行 33507：分钟型 ±15，其余 ±1）。 */
+const stepDeltaFor = (task: Task): number => (task.progressConfig?.unit === '分钟' ? 15 : 1);
+
 const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> = ({
   tasks,
   progressRecords,
   onTaskRefresh,
   onView,
   onCreateProject,
+  onEditProject,
+  stepOverrides,
+  railNode = null,
+  railVisible = false,
   progressSource = 'manager',
 }) => {
-  const projectTasks = useMemo(() => tasks.filter(isProjectTask), [tasks]);
-  const projectTaskIds = useMemo(() => new Set(projectTasks.map((task) => task.id)), [projectTasks]);
+  const showPcToast = useProjectCompanionToast();
+  const [filter, setFilter] = useState<ProgressFilter>('all');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // 行内步长与详情面板备注步长为组件态（不落库；原型 step 字段即会话内记忆，原型行 33513）。
+  const [stepValues, setStepValues] = useState<Record<string, number>>({});
+  const [noteValue, setNoteValue] = useState('');
   const today = dayjs().format('YYYY-MM-DD');
+
+  const projectTasks = useMemo(
+    () => tasks.filter((task) => !task.deletedAt && isProjectTask(task)),
+    [tasks],
+  );
+  const projectTaskIds = useMemo(() => new Set(projectTasks.map((task) => task.id)), [projectTasks]);
   const sortedRecords = useMemo(() => progressRecords
     .filter((record) => !record.deletedAt && projectTaskIds.has(record.taskId))
     .slice()
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)), [progressRecords, projectTaskIds]);
-  const projectRecordsByTask = useMemo(() => {
-    const records = new Map<string, ProgressRecord[]>();
-    sortedRecords.forEach((record) => {
-      const current = records.get(record.taskId) || [];
-      if (current.length < 3) current.push(record);
-      records.set(record.taskId, current);
-    });
-    return records;
-  }, [sortedRecords]);
-  const projectsScrollbar = useTransientScrollbar();
-  const recordsScrollbar = useTransientScrollbar();
+
+  const filteredTasks = useMemo(
+    () => projectTasks.filter((task) => filter === 'all' || getProjectStatus(task, today) === filter),
+    [projectTasks, filter, today],
+  );
 
   const summary = useMemo(() => {
-    let totalBase = 0;
-    let currentBase = 0;
-    projectTasks.forEach((task) => {
-      const metrics = resolveTaskProgressMetrics(task, today);
-      if (!metrics) return;
-      totalBase += metrics.totalBase;
-      currentBase += Math.min(metrics.currentBase, metrics.totalBase);
-    });
     const activeCount = projectTasks.filter((task) => getProjectStatus(task, today) === 'in_progress').length;
     const completedCount = projectTasks.filter((task) => getProjectStatus(task, today) === 'completed').length;
-    const todayCount = sortedRecords.filter((record) => record.date === today).length;
-    return {
-      activeCount,
-      completedCount,
-      todayCount,
-      percent: totalBase > 0 ? Math.round((currentBase / totalBase) * 100) : 0,
-    };
+    // 原型 KPI 2：按各项目完成率均值（原型行 33387-33389）。
+    const percentValues = projectTasks
+      .map((task) => resolveTaskProgressMetrics(task, today)?.percent ?? 0);
+    const avgPercent = percentValues.length
+      ? Math.round(percentValues.reduce((acc, value) => acc + value, 0) / percentValues.length)
+      : 0;
+    return { activeCount, completedCount, recordCount: sortedRecords.length, avgPercent };
   }, [projectTasks, sortedRecords, today]);
+
+  const selectedTask = useMemo(() => (
+    filteredTasks.find((task) => task.id === selectedId) || filteredTasks[0] || null
+  ), [filteredTasks, selectedId]);
+
+  // 选中行随筛选失效时回落到列表第一项（原型行 33534）。
+  useEffect(() => {
+    if (selectedTask && selectedTask.id !== selectedId) setSelectedId(selectedTask.id);
+    if (!selectedTask && selectedId) setSelectedId(null);
+  }, [selectedTask, selectedId]);
+
+  useEffect(() => {
+    setNoteValue('');
+  }, [selectedId]);
+
+  const getStep = (task: Task) => {
+    const total = task.progressConfig?.total || 1;
+    const current = stepValues[task.id] ?? stepOverrides?.[task.id] ?? defaultStepFor(task);
+    return Math.min(Math.max(1, total), Math.max(1, current));
+  };
+
+  const setStep = (task: Task, next: number) => {
+    const total = task.progressConfig?.total || 1;
+    const clamped = Math.min(Math.max(1, total), Math.max(1, next));
+    setStepValues((previous) => ({ ...previous, [task.id]: clamped }));
+  };
+
+  const handleAdvance = async (task: Task) => {
+    const done = getProjectStatus(task, today) === 'completed';
+    if (done) return;
+    const step = getStep(task);
+    const result = await applyTaskProgress({
+      taskId: task.id,
+      date: today,
+      mode: 'delta',
+      value: step,
+      source: progressSource,
+      deltaNote: '快捷推进',
+    });
+    if (!result.changed) return;
+    setSelectedId(task.id);
+    showPcToast(`${task.title} 已推进 +${step} ${task.progressConfig?.unit || '次'}`);
+    onTaskRefresh();
+  };
+
+  const handleNoteSubmit = async (task: Task) => {
+    const done = getProjectStatus(task, today) === 'completed';
+    const note = noteValue.trim();
+    // 原型：无备注或已完成则忽略（原型行 33613-33614）。
+    if (!note || done) return;
+    const step = getStep(task);
+    const result = await applyTaskProgress({
+      taskId: task.id,
+      date: today,
+      mode: 'delta',
+      value: step,
+      source: progressSource,
+      deltaNote: note,
+    });
+    if (!result.changed) return;
+    setNoteValue('');
+    showPcToast(`已记录推进 +${step} ${task.progressConfig?.unit || '次'}`);
+    onTaskRefresh();
+  };
+
+  const handleDelete = async (task: Task) => {
+    await softDeleteTask(task.id);
+    if (selectedId === task.id) setSelectedId(null);
+    showPcToast(`已删除「${task.title}」`);
+    onTaskRefresh();
+  };
+
+  const renderRail = () => {
+    if (!railNode || !railVisible) return null;
+    const totalProj = projectTasks.length;
+    const activeProj = summary.activeCount;
+    const doneProj = summary.completedCount;
+    return createPortal(
+      <>
+        <PcRailGroup label="项目状态" count={`${totalProj} 项`} ariaLabel="项目状态筛选">
+          <PcRailItem icon="pc-all" label="全部项目" count={totalProj} pressed={filter === 'all'} onSelect={() => setFilter('all')} />
+          <PcRailItem icon="bolt" label="进行中" count={activeProj} pressed={filter === 'in_progress'} onSelect={() => setFilter('in_progress')} />
+          <PcRailItem icon="check" label="已完成" count={doneProj} pressed={filter === 'completed'} onSelect={() => setFilter('completed')} />
+        </PcRailGroup>
+        <PcRailGroup label="近期推进流水" count={`${sortedRecords.length} 条`}>
+          <div className="pc-rail__feed" data-testid="project-companion-progress-feed">
+            {sortedRecords.length === 0 ? (
+              <PcRailEmptyLine text="暂无推进记录" />
+            ) : sortedRecords.slice(0, 7).map((record) => {
+              const task = projectTasks.find((item) => item.id === record.taskId);
+              if (!task) return null;
+              return (
+                <PcFeedRow
+                  key={record.id}
+                  date={formatRecordDate(record.date)}
+                  title={task.title}
+                  value={formatDeltaText(record, task)}
+                  selected={selectedTask?.id === task.id}
+                  onSelect={() => setSelectedId(task.id)}
+                />
+              );
+            })}
+          </div>
+        </PcRailGroup>
+      </>,
+      railNode,
+    );
+  };
+
+  const selectedRecords = selectedTask
+    ? sortedRecords.filter((record) => record.taskId === selectedTask.id)
+    : [];
+  const selectedMetrics = selectedTask ? resolveTaskProgressMetrics(selectedTask, today) : null;
+  const selectedDone = selectedTask ? getProjectStatus(selectedTask, today) === 'completed' : false;
+  // 无截止日期时不显示「截止」段（原型格式「截止 X · 已完成 a / b 单位」）。
+  const selectedDuePrefix = selectedTask?.endDate ? `截止 ${formatDate(selectedTask.endDate)} · ` : '';
 
   return (
     <section
       id="project-companion-panel-progress"
       className="project-companion-progress-panel"
       role="tabpanel"
-      aria-label="进度任务"
+      aria-label="进度项目"
       data-testid="project-companion-progress-view"
       data-material="paper"
     >
-      <div className="project-companion-progress-view__overview">
-        <div className="project-companion-progress-view__heading">
-          <span className="project-companion-progress-view__eyebrow">PROJECT TRACK</span>
-          <h2>进度任务</h2>
-          <p>把阶段目标拆成可记录的每一步，今天的推进也值得被看见。</p>
+      <div className="pc-stage-head">
+        <div className="pc-stage-head__title">
+          <img className="board-glyph" src={projectGlyph} alt="" draggable={false} />
+          <h2>进度项目</h2>
         </div>
-        <Button type="primary" icon={<PlusOutlined />} onClick={onCreateProject}>
-          新建项目
-        </Button>
-      </div>
-
-      <div className="project-companion-progress-view__summary" aria-label="项目进度摘要">
-        <div className="project-companion-progress-view__summary-item">
-          <span>进行中项目</span>
-          <strong data-testid="project-companion-progress-active-count">{summary.activeCount}</strong>
-        </div>
-        <div className="project-companion-progress-view__summary-item project-companion-progress-view__summary-item--wide">
-          <span>总体推进率</span>
-          <div className="project-companion-progress-view__summary-progress">
-            <Progress percent={summary.percent} showInfo={false} strokeColor="var(--lm-paper-accent)" />
-            <strong>{summary.percent}%</strong>
-          </div>
-        </div>
-        <div className="project-companion-progress-view__summary-item">
-          <span>今日记录</span>
-          <strong data-testid="project-companion-progress-today-count">{summary.todayCount}</strong>
-        </div>
-        <div className="project-companion-progress-view__summary-item">
-          <span>已完成</span>
-          <strong>{summary.completedCount}</strong>
-        </div>
+        <span className="pc-stage-head__meta">当前展示 {filteredTasks.length} / {projectTasks.length} 项</span>
       </div>
 
       {projectTasks.length === 0 ? (
@@ -145,117 +265,260 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
           title="还没有项目型任务"
           description="创建第一个项目后，这里会展示总体推进率和最近记录。"
           action={(
-            <Button type="primary" icon={<PlusOutlined />} onClick={onCreateProject}>创建第一个项目</Button>
+            <button type="button" className="paper-btn paper-btn--primary" onClick={onCreateProject}>
+              <FigmaIcon name="plus" size={14} aria-hidden />
+              创建第一个项目
+            </button>
           )}
         />
       ) : (
-        <div className="project-companion-progress-view__body">
-          <div
-            className={`project-companion-progress-view__projects ${projectsScrollbar.scrollbarClassName}`}
-            data-testid="project-companion-progress-projects"
-            onScroll={projectsScrollbar.handleScroll}
-          >
-            <div className="project-companion-progress-view__section-label">
-              <span>我的项目</span>
-              <Text type="secondary">{projectTasks.length} 个项目</Text>
+        <>
+          <div className="pc-kpi-strip" style={{ '--kpi-cols': '4' } as React.CSSProperties} aria-label="进度项目核心指标">
+            <div className="pc-kpi-cell is-accent">
+              <span>进行中</span>
+              <strong data-testid="project-companion-progress-active-count">{summary.activeCount}<em>项</em></strong>
+              <small>共 {projectTasks.length} 个阶段项目</small>
             </div>
-            {projectTasks.map((task) => {
+            <div className="pc-kpi-cell">
+              <span>总体推进</span>
+              <strong data-testid="project-companion-progress-avg-percent">{summary.avgPercent}<em>%</em></strong>
+              <small>按各项目完成率均值</small>
+            </div>
+            <div className="pc-kpi-cell">
+              <span>推进记录</span>
+              <strong data-testid="project-companion-progress-record-count">{summary.recordCount}<em>条</em></strong>
+              <small>近期持续更新</small>
+            </div>
+            <div className="pc-kpi-cell">
+              <span>已完成</span>
+              <strong data-testid="project-companion-progress-completed-count">{summary.completedCount}<em>项</em></strong>
+              <small>{summary.completedCount ? '已收口达标' : '继续推进中'}</small>
+            </div>
+          </div>
+
+          <div className="pc-subhead">
+            <span className="pc-subhead__title"><FigmaIcon name="list-unordered" size={14} aria-hidden />阶段项目清单</span>
+            <span className="pc-subhead__meta">{filteredTasks.length} 项</span>
+          </div>
+
+          <div className="pc-proj-list" data-testid="project-companion-progress-projects">
+            {filteredTasks.length === 0 ? (
+              <div className="pc-empty">当前筛选下没有项目，点击右上角「新建项目」开始吧</div>
+            ) : filteredTasks.map((task) => {
               const metrics = resolveTaskProgressMetrics(task, today);
               const status = getProjectStatus(task, today);
-              const kind = getProjectKind(task);
-              const taskRecords = projectRecordsByTask.get(task.id) || [];
+              const done = status === 'completed';
+              const step = getStep(task);
+              const stepDelta = stepDeltaFor(task);
+              const dueText = task.endDate ? ` · 截止 ${formatDate(task.endDate)}` : '';
               return (
-                <article className="project-companion-progress-card" key={task.id} data-testid="project-companion-progress-card">
-                  <div className="project-companion-progress-card__header">
-                    <div className="project-companion-progress-card__title-block">
-                      <button type="button" className="project-companion-progress-card__title" onClick={() => onView(task)}>
-                        {task.title}
-                        <RightOutlined aria-hidden="true" />
-                      </button>
-                      <div className="project-companion-progress-card__tags">
-                        <PaperTag>{PROJECT_KIND_META[kind].label}</PaperTag>
-                        <PaperTag tone={status === 'completed' ? 'accent' : 'neutral'}>{PROJECT_STATUS_META[status].label}</PaperTag>
+                <div
+                  className={`pc-proj-row${selectedTask?.id === task.id ? ' is-selected' : ''}`}
+                  key={task.id}
+                  data-testid="project-companion-progress-row"
+                  data-proj-id={task.id}
+                  onClick={(event) => {
+                    const target = event.target as HTMLElement;
+                    if (target.closest('button, input')) return;
+                    setSelectedId(task.id);
+                  }}
+                >
+                  <span className="pc-proj-row__bar" style={{ background: task.color || 'var(--p-accent)' }} />
+                  <div className="pc-proj-row__main">
+                    <div className="pc-proj-row__top">
+                      <div className="pc-proj-row__title-wrap">
+                        <span className="pc-proj-row__title">{task.title}</span>
+                        <span className={`pc-proj-row__badge${done ? ' is-done' : ''}`}>{done ? '已完成' : advanceKindLabel(task)}</span>
                       </div>
+                      <span className="pc-proj-row__meta">{metrics?.currentDisplay ?? 0} / {metrics?.totalDisplay ?? 0} {metrics?.unit || '次'}{dueText}</span>
                     </div>
-                    <span className="project-companion-progress-card__date">{formatDate(getProjectDateSummary(task, today).split(' ~ ')[0])}</span>
-                  </div>
-
-                  <div className="project-companion-progress-card__metric">
-                    <div className="project-companion-progress-card__metric-label">
-                      <span>当前进度</span>
-                      <strong>{metrics?.currentDisplay ?? 0} / {metrics?.totalDisplay ?? 0} {metrics?.unit || '次'}</strong>
+                    <div className="pc-proj-row__progress">
+                      <div className="pc-proj-row__track">
+                        <span
+                          className="pc-proj-row__fill"
+                          style={{ inlineSize: `${metrics?.percent ?? 0}%`, background: task.color || 'var(--p-accent)' }}
+                        />
+                      </div>
+                      <span className="pc-proj-row__pct">{metrics?.percent ?? 0}%</span>
                     </div>
-                    <Progress percent={metrics?.percent ?? 0} showInfo={false} strokeColor="var(--lm-paper-accent)" />
                   </div>
-
-                  {taskRecords.length > 0 ? (
-                    <div className="project-companion-progress-card__recent">
-                      <span>最近推进</span>
-                      {taskRecords.map((record) => {
-                        const recordValue = formatRecordValue(record, task);
-                        return (
-                          <span key={record.id} className="project-companion-progress-card__recent-item">
-                            {formatDate(record.date)} <b className={recordValue.value >= 0 ? 'is-positive' : 'is-negative'}>{recordValue.value > 0 ? '+' : ''}{recordValue.value} {recordValue.unit}</b>
-                          </span>
-                        );
-                      })}
+                  <div className="pc-proj-row__actions">
+                    <div
+                      className={`pc-stepper${done ? ' is-disabled' : ''}`}
+                      title={done ? '该项目已完成' : '调整本次推进步长'}
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        className="pc-stepper__btn"
+                        aria-label="减少步长"
+                        disabled={done}
+                        onClick={() => setStep(task, step - stepDelta)}
+                      >
+                        <FigmaIcon name="minus" size={12} aria-hidden />
+                      </button>
+                      <input
+                        type="number"
+                        className="pc-stepper__input"
+                        min={1}
+                        max={Math.max(1, task.progressConfig?.total || 1)}
+                        value={step}
+                        disabled={done}
+                        aria-label={`本次推进数量 ${task.title}`}
+                        onChange={(event) => setStep(task, Number.parseInt(event.target.value, 10) || step)}
+                      />
+                      <button
+                        type="button"
+                        className="pc-stepper__btn"
+                        aria-label="增加步长"
+                        disabled={done}
+                        onClick={() => setStep(task, step + stepDelta)}
+                      >
+                        <FigmaIcon name="plus" size={12} aria-hidden />
+                      </button>
                     </div>
-                  ) : (
-                    <div className="project-companion-progress-card__recent project-companion-progress-card__recent--empty">还没有进度记录</div>
-                  )}
-
-                  <div className="project-companion-progress-card__actions" onClick={(event) => event.stopPropagation()}>
-                    <ProgressTaskItem
-                      task={task}
-                      compact
-                      appearance="paper"
-                      onUpdate={onTaskRefresh}
-                      progressSource={progressSource}
-                      onStartFocus={(target) => window.dispatchEvent(new CustomEvent('start-focus-task', { detail: target }))}
-                    />
-                    <Button type="text" size="small" onClick={() => onView(task)}>查看详情</Button>
+                    <button
+                      type="button"
+                      className={`paper-btn paper-btn--sm pc-proj-advance-btn ${done ? 'is-done' : 'paper-btn--primary'}`}
+                      disabled={done}
+                      onClick={() => void handleAdvance(task)}
+                    >
+                      {done ? '已完成' : '推进'}
+                    </button>
+                    <button
+                      type="button"
+                      className="paper-btn paper-btn--sm"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        window.dispatchEvent(new CustomEvent('start-focus-task', { detail: task }));
+                      }}
+                    >
+                      <FigmaIcon name="bolt" size={13} aria-hidden />
+                      去专注
+                    </button>
+                    <button
+                      type="button"
+                      className="pc-icon-btn"
+                      title="编辑项目"
+                      aria-label={`编辑 ${task.title}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onEditProject(task);
+                      }}
+                    >
+                      <FigmaIcon name="edit" size={13} aria-hidden />
+                    </button>
+                    <Popconfirm
+                      title="删除项目"
+                      description="项目会移入回收站，推进记录保留。"
+                      okText="删除"
+                      cancelText="取消"
+                      okButtonProps={{ danger: true }}
+                      classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
+                      onConfirm={() => void handleDelete(task)}
+                    >
+                      <button
+                        type="button"
+                        className="pc-icon-btn pc-icon-btn--danger"
+                        title="删除项目"
+                        aria-label={`删除 ${task.title}`}
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <FigmaIcon name="trash" size={13} aria-hidden />
+                      </button>
+                    </Popconfirm>
                   </div>
-                </article>
+                </div>
               );
             })}
           </div>
 
-          <aside className="project-companion-progress-view__records" data-testid="project-companion-progress-record-flow">
-            <div className="project-companion-progress-view__section-label">
-              <span>最近记录</span>
-              <Text type="secondary">按时间排列</Text>
-            </div>
-            <div
-              className={`project-companion-progress-view__record-list ${recordsScrollbar.scrollbarClassName}`}
-              data-testid="project-companion-progress-record-scroll"
-              onScroll={recordsScrollbar.handleScroll}
-            >
-              {sortedRecords.slice(0, 80).map((record) => {
-                const task = projectTasks.find((item) => item.id === record.taskId);
-                const recordValue = formatRecordValue(record, task);
-                return (
-                  <button type="button" className="project-companion-progress-record" key={record.id} onClick={() => task && onView(task)}>
-                    <span className="project-companion-progress-record__date">{formatDate(record.date)}</span>
-                    <span className="project-companion-progress-record__content">
-                      <strong>{task?.title || '未知项目'}</strong>
-                      <em className={recordValue.value >= 0 ? 'is-positive' : 'is-negative'}>{recordValue.value > 0 ? '+' : ''}{recordValue.value} {recordValue.unit}</em>
-                    </span>
+          {selectedTask ? (
+            <section className="pc-detail-panel" aria-label="当前项目推进与记录" data-testid="project-companion-progress-detail">
+              <div className="pc-detail-panel__head">
+                <div className="pc-detail-panel__title-group">
+                  <h3>{selectedTask.title}</h3>
+                  <span>{selectedDuePrefix}已完成 {selectedMetrics?.currentDisplay ?? 0} / {selectedMetrics?.totalDisplay ?? 0} {selectedMetrics?.unit || '次'}</span>
+                </div>
+                {/* 打开项目详情弹窗（含补录 / 完整编辑 / 删除头操作）；原型编辑弹窗由行内编辑钮承担。 */}
+                <button type="button" className="paper-btn paper-btn--sm" onClick={() => onView(selectedTask)}>
+                  <FigmaIcon name="edit" size={13} aria-hidden />
+                  编辑项目
+                </button>
+              </div>
+              <form
+                className="pc-note-bar"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void handleNoteSubmit(selectedTask);
+                }}
+              >
+                <div className="pc-stepper">
+                  <button
+                    type="button"
+                    className="pc-stepper__btn"
+                    aria-label="减少步长"
+                    onClick={() => setStep(selectedTask, getStep(selectedTask) - stepDeltaFor(selectedTask))}
+                  >
+                    <FigmaIcon name="minus" size={12} aria-hidden />
                   </button>
-                );
-              })}
-              {sortedRecords.length === 0 ? (
-                <PaperEmptyState
-                  icon="metricTasks"
-                  density="inline"
-                  className="project-companion-progress-view__record-empty"
-                  title="暂无推进记录"
-                  description="完成一次推进后，记录会出现在这里。"
+                  <input
+                    type="number"
+                    className="pc-stepper__input"
+                    min={1}
+                    max={Math.max(1, selectedTask.progressConfig?.total || 1)}
+                    value={getStep(selectedTask)}
+                    aria-label="备注推进数量"
+                    onChange={(event) => setStep(selectedTask, Number.parseInt(event.target.value, 10) || getStep(selectedTask))}
+                  />
+                  <button
+                    type="button"
+                    className="pc-stepper__btn"
+                    aria-label="增加步长"
+                    onClick={() => setStep(selectedTask, getStep(selectedTask) + stepDeltaFor(selectedTask))}
+                  >
+                    <FigmaIcon name="plus" size={12} aria-hidden />
+                  </button>
+                  <span className="pc-stepper__unit">{selectedMetrics?.unit || '次'}</span>
+                </div>
+                <input
+                  className="pc-note-bar__input"
+                  type="text"
+                  value={noteValue}
+                  required
+                  placeholder="写一句本次推进备注，例如：完成第 7 套完形与阅读"
+                  onChange={(event) => setNoteValue(event.target.value)}
                 />
-              ) : null}
-            </div>
-          </aside>
-        </div>
+                <button
+                  type="submit"
+                  className="paper-btn paper-btn--sm paper-btn--primary"
+                  disabled={selectedDone}
+                >
+                  <FigmaIcon name="plus" size={13} aria-hidden />
+                  记一次推进
+                </button>
+              </form>
+
+              <div className="pc-subhead">
+                <span className="pc-subhead__title"><FigmaIcon name="clock" size={14} aria-hidden />本项目推进记录</span>
+                <span className="pc-subhead__meta">{selectedRecords.length} 条</span>
+              </div>
+              <div className="pc-log-list">
+                {selectedRecords.length ? selectedRecords.map((record) => (
+                  <div className="pc-log-row" key={record.id} data-testid="project-companion-progress-log-row">
+                    <span className="pc-log-row__date">{formatRecordDate(record.date)}</span>
+                    <span className={`pc-log-row__delta${record.delta < 0 ? ' is-negative' : ''}`}>{formatDeltaText(record, selectedTask)}</span>
+                    <span className="pc-log-row__note">{record.note || ''}</span>
+                  </div>
+                )) : (
+                  <div className="pc-detail-empty-line">暂无推进记录</div>
+                )}
+              </div>
+            </section>
+          ) : null}
+        </>
       )}
+      {renderRail()}
     </section>
   );
 };

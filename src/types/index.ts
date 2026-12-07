@@ -179,6 +179,8 @@ export interface Countdown {
   targetDate: string;
   category: string;
   color?: string;
+  /** 一句话备忘（决策 P-2）：仅本地存储，不进同步域（SYNC_DOMAINS 不含 countdowns）。 */
+  motto?: string;
   createdAt: string;
 }
 

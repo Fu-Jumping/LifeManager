@@ -163,7 +163,8 @@ describe('TaskEditModal project mode', () => {
       />,
     );
 
-    expect(screen.getByText(/翠叶绿|#10b981/)).toBeInTheDocument();
+    // 决策 P-5 弹窗桥接：颜色由下拉改为原型 pc-dlg-swatch 色板，编辑态回显为选中方块。
+    expect(screen.getByTestId('pc-color-swatch-10b981')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('场景')).toBeInTheDocument();
   });
 });

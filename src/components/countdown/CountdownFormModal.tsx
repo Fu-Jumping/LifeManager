@@ -53,6 +53,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
         isAllDay: nextIsAllDay,
         category: isStandardCategory ? countdown.category : 'Other',
         customCategory: isStandardCategory ? '' : countdown.category,
+        motto: countdown.motto ?? '',
         color: countdown.color,
       });
       return;
@@ -92,6 +93,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
         title: values.title,
         targetDate: targetDate.format('YYYY-MM-DD HH:mm:ss'),
         category: finalCategory,
+        motto: values.motto?.trim() || undefined,
       };
       if (typeof values.color === 'string' && values.color.length > 0) {
         input.color = values.color;
@@ -106,7 +108,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
 
   return (
     <PaperModal
-      title={countdown ? '编辑倒计时' : '新建倒计时'}
+      title={countdown ? '编辑重要日子' : '新建重要日子'}
       open={open}
       onClose={onClose}
       kind="form"
@@ -126,12 +128,12 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
         </Form.Item>
 
         <Form.Item label="目标时间" required className="paper-section-card">
-          <div style={{ display: 'flex', gap: 12, marginBottom: 12 }}>
+          <div className="pc-dlg-grid" style={{ marginBottom: 12 }}>
             <Form.Item name="date" noStyle rules={[{ required: true, message: '请选择日期' }]}>
-              <DatePicker classNames={datePickerClassNames} style={{ flex: 1 }} />
+              <DatePicker classNames={datePickerClassNames} />
             </Form.Item>
             <Form.Item name="time" noStyle rules={[{ required: !isAllDay, message: '请选择时间' }]}>
-              <TimePicker classNames={datePickerClassNames} style={{ flex: 1 }} disabled={isAllDay} />
+              <TimePicker classNames={datePickerClassNames} disabled={isAllDay} />
             </Form.Item>
           </div>
           <Form.Item name="isAllDay" valuePropName="checked" noStyle>
@@ -158,6 +160,10 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
               </Form.Item>
             ) : null}
           </Form.Item>
+        </Form.Item>
+
+        <Form.Item name="motto" label="一句话备忘">
+          <Input placeholder="例如：稳步每天一套题" maxLength={60} />
         </Form.Item>
       </Form>
     </PaperModal>

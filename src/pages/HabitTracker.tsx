@@ -11,16 +11,20 @@ import PageLoadingState from '../components/PageLoadingState';
 import { paperModalCompatClassNames } from '../components/paper';
 import PaperEmptyState from './ProjectCompanion/components/PaperEmptyState';
 import HabitTrackerScene from './HabitTracker/HabitTrackerScene';
+import { PROJECT_COMPANION_CREATE_EVENT, useProjectCompanionToast } from './ProjectCompanion/pcToastContext';
 
 const { Title, Text } = Typography;
 
 interface HabitTrackerProps {
   onNavigate?: (key: string) => void;
   embedded?: boolean;
+  railNode?: HTMLElement | null;
+  railVisible?: boolean;
 }
 
-const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false }) => {
+const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false, railNode = null, railVisible = false }) => {
   const { message } = App.useApp();
+  const showPcToast = useProjectCompanionToast();
   const [habits, setHabits] = useState<Habit[]>([]);
   const [records, setRecords] = useState<HabitRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -61,6 +65,19 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false }) => {
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
   }, []);
 
+  // 顶栏「新建习惯」请求（决策 P-5：弹窗沿用应用统一外壳）。
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { section?: string } | undefined;
+      if (detail?.section === 'habits') {
+        setEditingHabit(null);
+        setIsFormVisible(true);
+      }
+    };
+    window.addEventListener(PROJECT_COMPANION_CREATE_EVENT, handler as EventListener);
+    return () => window.removeEventListener(PROJECT_COMPANION_CREATE_EVENT, handler as EventListener);
+  }, []);
+
   const isHabitDue = (habit: Habit, date: Dayjs) => {
     if (!habit?.frequency || !isActiveHabit(habit)) return false;
     const { type, days, interval } = habit.frequency;
@@ -86,13 +103,15 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false }) => {
     return streak;
   };
 
-  const handleCheckIn = async (habit: Habit, value?: number) => {
-    const existingRecord = getRecord(habit.id, selectedDate);
+  const handleCheckIn = async (habit: Habit, value?: number, date?: Dayjs) => {
+    // 七天点阵可点本周期任意一天（过去/今天）；缺省仍写选中日。
+    const targetDate = date ?? selectedDate;
+    const existingRecord = getRecord(habit.id, targetDate);
     const nextValue = value ?? (existingRecord?.completed ? 0 : habit.goal);
     const result = await upsertHabitRecord({
       id: existingRecord?.id,
       habitId: habit.id,
-      date: selectedDate.format('YYYY-MM-DD'),
+      date: targetDate.format('YYYY-MM-DD'),
       value: nextValue,
     });
     setRecords(result.records);
@@ -101,7 +120,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false }) => {
   const handleDeleteHabit = async (habit: Habit) => {
     const result = await archiveHabit(habit.id);
     if (result.habits) setHabits(result.habits);
-    message.success('习惯已删除');
+    showPcToast(`已删除习惯「${habit.title}」`);
   };
 
   const handleSaveHabit = async (habitData: Partial<Habit> & { id?: string }) => {
@@ -121,7 +140,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false }) => {
     setHabits(result.habits);
     setIsFormVisible(false);
     setEditingHabit(null);
-    message.success('保存成功');
+    showPcToast(existingHabit ? '已更新习惯' : '已添加习惯');
   };
 
   if (loading) {
@@ -161,6 +180,8 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false }) => {
         calculateStreak={calculateStreak}
         isHabitDue={isHabitDue}
         focusActive={localStorage.getItem('focus_active') === '1'}
+        railNode={railNode}
+        railVisible={railVisible}
       />
 
       <HabitForm

@@ -14,6 +14,7 @@ import { useTheme } from '../context/ThemeContext';
 import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
 import { PaperModal } from './paper/Paper';
 import { IconLabel } from './generated-icons/IconLabel';
+import PcColorSwatchField from './PcDialogControls';
 
 const { Option } = Select;
 const { RangePicker } = DatePicker;
@@ -271,7 +272,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
             </section>
 
             <section className="task-edit-paper-form__section task-edit-paper-form__side" aria-label="任务属性">
-              <div className="task-edit-paper-form__compact-row">
+              <div className="task-edit-paper-form__compact-row pc-dlg-grid">
                 <Form.Item name="status" label="任务状态">
                   <Select>
                     {Object.entries(TASK_STATUSES).map(([key, { label, iconName }]) => (
@@ -296,7 +297,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                 </Form.Item>
               </div>
 
-              <div className="task-edit-paper-form__compact-row">
+              <div className="task-edit-paper-form__compact-row pc-dlg-grid">
                 <Form.Item name="scene" label="场景">
                   <Select allowClear>
                     {Object.entries(TASK_SCENES).map(([key, { label, iconName, color }]) => (
@@ -309,16 +310,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                   </Select>
                 </Form.Item>
                 <Form.Item name="color" label="颜色">
-                  <Select popupMatchSelectWidth={false}>
-                    {PRESET_COLORS.map(({ color, name }) => (
-                      <Option key={color} value={color}>
-                        <div className="task-edit-paper-form__color-option">
-                          <div className="task-edit-paper-form__color-swatch" style={{ background: color }} />
-                          <span>{name}</span>
-                        </div>
-                      </Option>
-                    ))}
-                  </Select>
+                  <PcColorSwatchField options={PRESET_COLORS} ariaLabel="任务颜色标记" />
                 </Form.Item>
               </div>
 

@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DBData, Habit, Countdown, Task } from '../../types';
@@ -59,7 +59,6 @@ vi.mock('../../services/db', () => ({
 
 vi.mock('../../components/TaskEditModal', () => ({ default: () => null }));
 vi.mock('../../components/ProgressTaskInfoModal', () => ({ default: () => null }));
-vi.mock('../../hooks/useAphorism', () => ({ useDailyQuote: () => '测试每日格言' }));
 
 describe('ProjectCompanion paper migration contract', () => {
   beforeEach(() => {
@@ -96,17 +95,19 @@ describe('ProjectCompanion paper migration contract', () => {
     for (const testId of PROJECT_COMPANION_NON_SCROLL_SHELL_TEST_IDS) {
       expect(document.querySelector(`[data-testid="${testId}"]`)).toBeInTheDocument();
     }
-    for (const testId of [
-      'project-companion-progress-projects',
-      'project-companion-progress-record-scroll',
-      'habit-tracker-scene-habit-list',
-      'countdown-timer-scene-records',
-    ]) {
+    // 决策 P-8：白名单 = 左栏 rail / 中舞台 stage + 三个保留业务容器。
+    // habit-tracker-scene-manage 在习惯管理二级页签激活时渲染，先切过去再断言。
+    for (const testId of PROJECT_COMPANION_SCROLL_TEST_IDS) {
+      if (testId === 'habit-tracker-scene-manage') continue;
       const element = document.querySelector(`[data-testid="${testId}"]`);
       expect(element).toBeInTheDocument();
       expect(element).toHaveClass('transient-scrollbars');
     }
-    expect(PROJECT_COMPANION_SCROLL_TEST_IDS).toContain('habit-tracker-scene-manage');
+
+    fireEvent.click(screen.getByTestId('project-companion-tab-habits'));
+    fireEvent.click(screen.getByRole('tab', { name: /习惯管理/ }));
+    const manage = await screen.findByTestId('habit-tracker-scene-manage');
+    expect(manage).toHaveClass('transient-scrollbars');
   });
 
   it('keeps paper-only source boundaries and the shared component appearances', () => {
@@ -117,7 +118,10 @@ describe('ProjectCompanion paper migration contract', () => {
     const app = read('src/App.tsx');
 
     expect(companion).toContain('variant="workbench"');
-    expect(progress).toContain('appearance="paper"');
+    // 原型详情面板无快捷补录按钮行（原型行 33578-33604）；补录唯一入口收敛到项目详情弹窗，
+    // 详情面板 head 保留「编辑项目」按钮作为该弹窗入口（原型行 33576）。
+    expect(progress).toContain('编辑项目');
+    expect(progress).toContain('onEditProject');
     expect(progress).not.toContain('GeneratedEmptyState');
     // 负向守卫：确认已删除的温室分段控件与生成态素材引用不再出现。
     for (const source of [companion, progress, habit, countdown]) {
@@ -129,15 +133,14 @@ describe('ProjectCompanion paper migration contract', () => {
     expect(app).toContain("const FULL_BLEED_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '11', '12'])");
   });
 
-  it('has no greenhouse material or generated texture left in the three scene stylesheets', () => {
+  it('has no greenhouse material or generated texture left in the page stylesheets', () => {
     for (const path of [
+      'src/pages/ProjectCompanion/pc-prototype.css',
       'src/pages/ProjectCompanion/ProjectCompanion.css',
-      'src/pages/HabitTracker/HabitTrackerScene.css',
-      'src/pages/CountdownTimer/CountdownTimerScene.css',
     ]) {
       const css = read(path);
       expect(css).not.toContain('backdrop-filter');
-      // 负向守卫：确认三个场景样式表中已删除的温室装饰不再出现。
+      // 负向守卫：确认页面样式表中已删除的温室装饰不再出现。
       expect(css).not.toContain('greenhouse');
       expect(css).not.toContain('linear-gradient');
       expect(css).not.toContain('radial-gradient');

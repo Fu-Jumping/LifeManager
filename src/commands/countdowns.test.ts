@@ -93,6 +93,33 @@ describe('countdown commands', () => {
     expect(repository.writeAll).not.toHaveBeenCalled();
   });
 
+  // 决策 P-2：一句话备忘（motto）仅本地存储，保存往返不丢；清空后从条目移除。
+  it('keeps the local motto through a save round trip and drops it when cleared', async () => {
+    const repository = createFakeRepository();
+    const commands = createCountdownCommands({ countdownRepo: repository });
+
+    const created = await commands.saveCountdown({
+      title: '英语六级全国统考',
+      targetDate: '2026-12-12 00:00:00',
+      category: 'Exam',
+      motto: '稳步每天一套题',
+    });
+
+    expect(created.countdown.motto).toBe('稳步每天一套题');
+    expect(created.countdowns).toEqual([created.countdown]);
+
+    const updated = await commands.saveCountdown({
+      id: created.countdown.id,
+      title: created.countdown.title,
+      targetDate: created.countdown.targetDate,
+      category: created.countdown.category,
+      motto: '',
+    });
+
+    expect(updated.countdown.motto).toBeUndefined();
+    expect(JSON.parse(JSON.stringify(updated.countdown)).motto).toBeUndefined();
+  });
+
   it('writes through the app repository so DB_UPDATED_EVENT is emitted', async () => {
     const originalApi = window.electronAPI;
     const db = { countdowns: [] as Countdown[] };

@@ -1,0 +1,1589 @@
+/* Extracted 1:1 from docs/design/2026-11-29-decarding-prototype.html (#page-project).
+   Do not hand-tune without comparing to prototype. */
+/* 来源段落：PAGE 6 现行样式段（原型行 15636-17034）。
+   作用域换算：原型 `#page-project` → 本页 `.pc-shell`。
+   弹窗桥接段（原型行 16847-16961，.pc-dlg-*）已移至 src/styles/paper-overlays.css：
+   弹窗经 portal 挂 body，任何页面打开三弹窗都需这些类生效，不能依赖本页 chunk 加载。
+   图标类换算：原型 `.i`（svg）→ FigmaIcon 输出的 `svg.lm-ds-icon`，尺寸数值 1:1 保留。
+   danger 色偏离声明（决策 P-9）：原型写死 rgba(217,46,34,…) 派生色一律改为
+   color-mix(in srgb, var(--lm-paper-danger) …)，为对原型数值的唯一偏离点。
+   原型基础变量 --lm-paper-ink-faint / --lm-rail-backdrop / --lm-shadow-sm / --lm-shadow-float /
+   --lm-radius-sm 已由 src/styles/paper.css 全局补定义（Batch C §3.1），本文件不重复定义。 */
+
+/* ==================== 页面级变量别名（原型 15638-15652） ==================== */
+.pc-shell {
+  --p-bg: var(--lm-paper-surface);
+  --p-subtle: var(--lm-paper-bg);
+  --p-fill: var(--lm-paper-surface-subtle);
+  --p-line: var(--lm-paper-line);
+  --p-line-strong: var(--lm-paper-line-strong);
+  --p-text: var(--lm-paper-text);
+  --p-text-2: var(--lm-paper-text-secondary);
+  --p-text-3: var(--lm-paper-text-tertiary);
+  --p-accent: var(--lm-paper-accent);
+  --p-accent-strong: var(--lm-paper-accent-strong);
+  --p-accent-soft: var(--lm-paper-accent-soft);
+  --p-accent-line: var(--lm-paper-accent-line);
+  background: var(--p-bg);
+}
+
+.pc-shell.pc-shell {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  block-size: 100%;
+  min-block-size: 0;
+  inline-size: 100%;
+  background: var(--p-bg);
+  container: pc-stage / inline-size;
+}
+
+/* ==================== 顶部工具栏（原型 15665-15704，对齐 health-topbar 高度与克制小圆角） ==================== */
+.pc-shell .pc-topbar {
+  background: var(--p-bg);
+  border-block-end: 1px solid var(--p-line);
+  padding: 11px var(--lm-win-controls-inset) 10px 20px;
+}
+
+.pc-shell .pc-topbar .tm-tablist {
+  border-radius: 9px !important;
+  padding: 2px;
+  gap: 2px;
+  background: var(--p-subtle);
+  border: 1px solid var(--p-line);
+}
+
+.pc-shell .pc-topbar .tm-tablist > .seg-thumb {
+  border-radius: 7px !important;
+}
+
+/* tm-tab 按钮本体（原型 3766-3788 全局段 + 7189-7206 tablist 段 + 15684-15690 页覆盖，取页覆盖后的最终生效值） */
+.pc-shell .tm-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-block-size: 28px;
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--p-text-2);
+  font-family: var(--lm-paper-font);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pc-shell .tm-tab:hover {
+  color: var(--p-text);
+}
+
+.pc-shell .tm-tab[aria-selected='true'],
+.pc-shell .tm-tab[aria-pressed='true'] {
+  background: transparent;
+  box-shadow: none;
+  color: var(--p-accent-strong);
+  font-weight: 600;
+}
+
+.pc-shell .pc-topbar .tm-tablist .tm-tab .lm-ds-icon {
+  inline-size: 14px;
+  block-size: 14px;
+  flex: none;
+}
+
+.pc-shell .pc-topbar .tm-tablist .tm-tab .lm-ds-icon {
+  color: var(--p-text-3);
+}
+
+.pc-shell .pc-topbar .tm-tablist .tm-tab[aria-pressed='true'] .lm-ds-icon {
+  color: var(--p-accent-strong);
+}
+
+.pc-shell .pc-topbar #pc-new-btn {
+  min-block-size: 32px;
+  padding: 5px 13px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+/* ==================== 统一两栏工作台（原型 15706-15746） ==================== */
+.pc-shell .pc-workbench {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  min-block-size: 0;
+  min-inline-size: 0;
+  block-size: 100%;
+  background: var(--p-bg);
+  overflow: hidden;
+}
+
+.pc-shell .pc-rail-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 18;
+  background: var(--lm-rail-backdrop);
+  transition: opacity 160ms ease;
+}
+
+.pc-shell .pc-rail-backdrop[hidden] {
+  display: none;
+}
+
+.pc-shell .pc-rail {
+  inline-size: 248px;
+  min-block-size: 0;
+  padding: 14px 12px 16px;
+  background: var(--p-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lm-paper-line-strong) transparent;
+}
+
+.pc-shell .pc-rail[hidden] {
+  display: none;
+}
+
+/* ==================== 左栏公共构件（原型 15748-15923） ==================== */
+.pc-shell .pc-rail__group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pc-shell .pc-rail__group + .pc-rail__group {
+  padding-block-start: 16px;
+}
+
+.pc-shell .pc-rail__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 8px 6px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--p-text-3);
+  letter-spacing: 0.03em;
+}
+
+.pc-shell .pc-rail__item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  inline-size: 100%;
+  min-block-size: 34px;
+  padding: 6px 10px 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--p-text-2);
+  font-family: var(--lm-paper-font);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.pc-shell .pc-rail__item::before {
+  content: '';
+  position: absolute;
+  inset-block: 7px;
+  inset-inline-start: 4px;
+  inline-size: 3px;
+  border-radius: 999px;
+  background: transparent;
+  transition: background-color 140ms ease;
+}
+
+.pc-shell .pc-rail__item:hover {
+  background: var(--lm-paper-ink-faint);
+  color: var(--p-text);
+}
+
+.pc-shell .pc-rail__item[aria-pressed='true'],
+.pc-shell .pc-rail__item.is-selected {
+  background: var(--lm-rail-selected-bg);
+  border-color: var(--p-line);
+  color: var(--p-text);
+  font-weight: 620;
+}
+
+.pc-shell .pc-rail__item[aria-pressed='true']::before,
+.pc-shell .pc-rail__item.is-selected::before {
+  background: var(--p-accent);
+}
+
+.pc-shell .pc-rail__item .lm-ds-icon,
+.pc-shell .pc-rail__item > svg.i {
+  inline-size: 14px;
+  block-size: 14px;
+  flex: none;
+  color: var(--p-text-3);
+}
+
+.pc-shell .pc-rail__item[aria-pressed='true'] .lm-ds-icon,
+.pc-shell .pc-rail__item.is-selected .lm-ds-icon {
+  color: var(--p-accent-strong);
+}
+
+.pc-shell .pc-rail__label {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
+
+.pc-shell .pc-rail__count {
+  flex: none;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--p-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-shell .pc-rail__item[aria-pressed='true'] .pc-rail__count,
+.pc-shell .pc-rail__item.is-selected .pc-rail__count {
+  color: var(--p-accent-strong);
+  font-weight: 650;
+}
+
+/* 左栏流水 / 排行 / 节点速览行（原型 15853-15923） */
+.pc-shell .pc-rail__feed {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pc-shell .pc-feed-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  inline-size: 100%;
+  padding: 7px 9px 7px 11px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--p-text-2);
+  font-family: var(--lm-paper-font);
+  font-size: 12px;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.pc-shell .pc-feed-row::before {
+  content: '';
+  position: absolute;
+  inset-block: 7px;
+  inset-inline-start: 4px;
+  inline-size: 3px;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.pc-shell .pc-feed-row:hover {
+  background: var(--lm-paper-ink-faint);
+}
+
+.pc-shell .pc-feed-row.is-selected {
+  background: var(--p-bg);
+  border-color: var(--p-line);
+}
+
+.pc-shell .pc-feed-row.is-selected::before {
+  background: var(--p-accent);
+}
+
+.pc-shell .pc-feed-row__date {
+  flex: none;
+  font-size: 11px;
+  color: var(--p-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-shell .pc-feed-row__title {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--p-text);
+  font-weight: 550;
+}
+
+.pc-shell .pc-feed-row__val {
+  flex: none;
+  font-size: 11.5px;
+  font-weight: 620;
+  color: var(--p-accent-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-shell .pc-rail__empty-line {
+  padding: 8px;
+  font-size: 12px;
+  color: var(--p-text-3);
+}
+
+/* ==================== 右侧主舞台（原型 15925-15979） ==================== */
+.pc-shell .pc-stage {
+  min-inline-size: 0;
+  min-block-size: 0;
+  background: var(--p-bg);
+  /* 底部留白加大：全局 AI 悬浮球（right/bottom 32）为既有功能入口（key 12 显示），
+     滚动到底时末行内容不得进入其可点区（偏离原型 padding-block-end 32 的桥接偏差）。 */
+  padding: 18px 26px 88px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lm-paper-line-strong) transparent;
+}
+
+.pc-shell .pc-stage__inner {
+  inline-size: 100%;
+  max-inline-size: 1040px;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* 板块核心主标题（原型 15946-15979） */
+.pc-shell .pc-stage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-block-size: 28px;
+}
+
+.pc-shell .pc-stage-head__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.pc-shell .pc-stage-head__title .board-glyph {
+  inline-size: 22px;
+  block-size: 22px;
+  flex: none;
+}
+
+.pc-shell .pc-stage-head h2 {
+  font-size: 16px;
+  font-weight: 680;
+  letter-spacing: -0.015em;
+  color: var(--p-text);
+}
+
+.pc-shell .pc-stage-head__meta {
+  font-size: 12px;
+  color: var(--p-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==================== 扁平指标带（原型 15981-16036，零卡片框） ==================== */
+.pc-shell .pc-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(var(--kpi-cols, 4), minmax(0, 1fr));
+  gap: 16px 24px;
+  padding-block: 4px;
+  background: transparent;
+}
+
+.pc-shell .pc-kpi-cell {
+  padding: 4px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-inline-size: 0;
+}
+
+.pc-shell .pc-kpi-cell:first-child {
+  padding-inline-start: 0;
+}
+
+.pc-shell .pc-kpi-cell:last-child {
+  padding-inline-end: 0;
+}
+
+.pc-shell .pc-kpi-cell > span {
+  font-size: 11.5px;
+  color: var(--p-text-3);
+}
+
+.pc-shell .pc-kpi-cell > strong {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--p-text);
+  line-height: 1.2;
+}
+
+.pc-shell .pc-kpi-cell.is-accent > strong {
+  color: var(--p-accent-strong);
+}
+
+.pc-shell .pc-kpi-cell > strong em {
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--p-text-3);
+  margin-inline-start: 3px;
+}
+
+.pc-shell .pc-kpi-cell > small {
+  font-size: 11px;
+  color: var(--p-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==================== 小节标题（原型 16038-16066） ==================== */
+.pc-shell .pc-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-block-size: 24px;
+}
+
+.pc-shell .pc-subhead__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--p-text);
+}
+
+.pc-shell .pc-subhead__title .lm-ds-icon,
+.pc-shell .pc-subhead__title > svg.i {
+  inline-size: 14px;
+  block-size: 14px;
+  color: var(--p-text-3);
+}
+
+.pc-shell .pc-subhead__meta {
+  font-size: 11.5px;
+  color: var(--p-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==================== 紧凑数字步进器（原型 16068-16144） ==================== */
+.pc-stepper {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--p-line-strong, var(--lm-paper-line-strong));
+  border-radius: 7px;
+  background: var(--lm-paper-surface);
+  overflow: hidden;
+  block-size: 30px;
+}
+
+.pc-stepper.is-disabled {
+  border-color: var(--p-line, var(--lm-paper-line));
+  background: var(--p-subtle, var(--lm-paper-bg));
+  opacity: 0.52;
+}
+
+.pc-stepper__input:disabled {
+  color: var(--p-text-3, var(--lm-paper-text-tertiary));
+  cursor: not-allowed;
+}
+
+.pc-stepper__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 26px;
+  block-size: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--lm-paper-text-secondary);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.pc-stepper__btn:hover:not(:disabled) {
+  background: var(--lm-paper-surface-hover);
+  color: var(--lm-paper-text);
+}
+
+.pc-stepper__btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
+
+.pc-stepper__btn .lm-ds-icon,
+.pc-stepper__btn > svg.i {
+  inline-size: 12px;
+  block-size: 12px;
+}
+
+.pc-stepper__input {
+  inline-size: 42px;
+  block-size: 100%;
+  border: 0;
+  border-inline: 1px solid var(--lm-paper-line);
+  background: transparent;
+  color: var(--lm-paper-text);
+  font-family: var(--lm-paper-font);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  padding: 0 2px;
+  -moz-appearance: textfield;
+}
+
+.pc-stepper__input::-webkit-inner-spin-button,
+.pc-stepper__input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.pc-stepper__unit {
+  padding-inline: 5px 7px;
+  font-size: 11px;
+  color: var(--lm-paper-text-tertiary);
+  white-space: nowrap;
+}
+
+/* ==================== 通用轻操作图标按钮（原型 16146-16176） ==================== */
+.pc-shell .pc-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 28px;
+  block-size: 28px;
+  border: 1px solid var(--p-line);
+  border-radius: 7px;
+  background: var(--p-bg);
+  color: var(--p-text-2);
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.pc-shell .pc-icon-btn:hover {
+  border-color: var(--p-line-strong);
+  background: var(--p-fill);
+  color: var(--p-text);
+}
+
+/* danger 派生色偏离声明见文件头（决策 P-9） */
+.pc-shell .pc-icon-btn--danger:hover {
+  border-color: color-mix(in srgb, var(--lm-paper-danger) 32%, transparent);
+  background: color-mix(in srgb, var(--lm-paper-danger) 8%, transparent);
+  color: var(--lm-paper-danger);
+}
+
+.pc-shell .pc-icon-btn .lm-ds-icon,
+.pc-shell .pc-icon-btn > svg.i {
+  inline-size: 13px;
+  block-size: 13px;
+}
+
+/* ==================== 子页 1：进度项目（原型 16178-16416） ==================== */
+.pc-shell .pc-proj-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pc-shell .pc-proj-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 3px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 13px 12px 13px 10px;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 130ms ease;
+}
+
+.pc-shell .pc-proj-row:hover {
+  background: var(--lm-paper-ink-faint);
+}
+
+.pc-shell .pc-proj-row.is-selected {
+  background: color-mix(in srgb, var(--p-accent-soft) 52%, var(--p-bg));
+}
+
+.pc-shell .pc-proj-row__bar {
+  inline-size: 3px;
+  align-self: stretch;
+  border-radius: 999px;
+}
+
+.pc-shell .pc-proj-row__main {
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.pc-shell .pc-proj-row__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pc-shell .pc-proj-row__title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.pc-shell .pc-proj-row__title {
+  font-size: 14.5px;
+  font-weight: 640;
+  color: var(--p-text);
+}
+
+.pc-shell .pc-proj-row__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid var(--p-line);
+  border-radius: 6px;
+  background: var(--p-subtle);
+  font-size: 11px;
+  color: var(--p-text-2);
+  white-space: nowrap;
+}
+
+.pc-shell .pc-proj-row__badge.is-done {
+  border-color: var(--p-accent-line);
+  background: var(--p-accent-soft);
+  color: var(--p-accent-strong);
+  font-weight: 600;
+}
+
+.pc-shell .pc-proj-row__meta {
+  font-size: 12px;
+  color: var(--p-text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  /* 标题长文换行后计数仍右对齐（原型语义：计数恒在进度条右端上方）。 */
+  margin-inline-start: auto;
+}
+
+.pc-shell .pc-proj-row__progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pc-shell .pc-proj-row__track {
+  flex: 1 1 auto;
+  block-size: 6px;
+  border-radius: 999px;
+  background: var(--p-fill);
+  overflow: hidden;
+}
+
+.pc-shell .pc-proj-row__fill {
+  display: block;
+  block-size: 100%;
+  border-radius: 999px;
+  transition: inline-size 220ms ease;
+}
+
+.pc-shell .pc-proj-row__pct {
+  flex: none;
+  min-inline-size: 36px;
+  text-align: end;
+  font-size: 12.5px;
+  font-weight: 660;
+  color: var(--p-accent-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-shell .pc-proj-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.pc-shell .pc-proj-advance-btn {
+  min-block-size: 30px;
+  padding: 4px 11px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pc-shell .pc-proj-advance-btn.is-done {
+  border: 1px solid var(--p-line);
+  background: var(--p-subtle);
+  color: var(--p-text-3);
+  cursor: default;
+}
+
+/* 选中项目内联详情与推进记录区（原型 16320-16416） */
+.pc-shell .pc-detail-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px;
+  border: 1px solid var(--p-line);
+  border-radius: 10px;
+  background: var(--p-subtle);
+}
+
+.pc-shell .pc-detail-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pc-shell .pc-detail-panel__title-group {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+}
+
+.pc-shell .pc-detail-panel__title-group h3 {
+  font-size: 15px;
+  font-weight: 660;
+  color: var(--p-text);
+}
+
+.pc-shell .pc-detail-panel__title-group span {
+  font-size: 12px;
+  color: var(--p-text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 编辑项目按钮在标题换行折行后仍保持右上角位（原型 detail head 右端）。 */
+.pc-shell .pc-detail-panel__head > .paper-btn {
+  margin-inline-start: auto;
+}
+
+.pc-shell .pc-note-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pc-shell .pc-note-bar__input {
+  flex: 1 1 220px;
+  min-inline-size: 0;
+  min-block-size: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--p-line-strong);
+  border-radius: 7px;
+  background: var(--p-bg);
+  color: var(--p-text);
+  font-family: var(--lm-paper-font);
+  font-size: 12.5px;
+}
+
+.pc-shell .pc-note-bar__input:focus-visible {
+  outline: 2px solid var(--p-accent);
+  outline-offset: 1px;
+}
+
+.pc-shell .pc-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pc-shell .pc-log-row {
+  display: grid;
+  grid-template-columns: 48px auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+  padding: 7px 8px;
+  margin-inline: -8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  transition: background-color 120ms ease;
+}
+
+.pc-shell .pc-log-row:hover {
+  background: var(--lm-paper-ink-faint);
+}
+
+.pc-shell .pc-log-row__date {
+  color: var(--p-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-shell .pc-log-row__delta {
+  color: var(--p-accent-strong);
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pc-shell .pc-log-row__delta.is-negative {
+  color: var(--lm-paper-danger);
+}
+
+.pc-shell .pc-log-row__note {
+  color: var(--p-text-2);
+  min-inline-size: 0;
+}
+
+.pc-shell .pc-detail-empty-line {
+  padding: 10px 0;
+  font-size: 12px;
+  color: var(--p-text-3);
+}
+
+/* ==================== 子页 2：习惯打卡（原型 16418-16600） ==================== */
+.pc-shell .pc-habit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pc-shell .pc-habit-row {
+  display: grid;
+  grid-template-columns: 3px minmax(200px, 1fr) auto auto;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 10px;
+  border-radius: 8px;
+  background: transparent;
+  transition: background-color 130ms ease;
+}
+
+.pc-shell .pc-habit-row:hover {
+  background: var(--lm-paper-ink-faint);
+}
+
+.pc-shell .pc-habit-row__bar {
+  inline-size: 3px;
+  align-self: stretch;
+  border-radius: 999px;
+}
+
+.pc-shell .pc-habit-row__info {
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pc-shell .pc-habit-row__title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pc-shell .pc-habit-row__title {
+  font-size: 14.5px;
+  font-weight: 640;
+  color: var(--p-text);
+}
+
+.pc-shell .pc-habit-row__tag {
+  padding: 1px 7px;
+  border: 1px solid var(--p-line);
+  border-radius: 6px;
+  background: var(--p-subtle);
+  font-size: 11px;
+  color: var(--p-text-2);
+}
+
+.pc-shell .pc-habit-row__meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--p-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-shell .pc-habit-row__meta strong {
+  color: var(--p-accent-strong);
+  font-weight: 660;
+}
+
+.pc-shell .pc-habit-days {
+  display: grid;
+  grid-template-columns: repeat(7, 30px);
+  gap: 5px;
+}
+
+.pc-shell .pc-habit-daycol {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.pc-shell .pc-habit-daycol__dow {
+  font-size: 10px;
+  line-height: 1;
+  color: var(--p-text-3);
+}
+
+.pc-shell .pc-habit-daycol__dow.is-today {
+  color: var(--p-accent-strong);
+  font-weight: 700;
+}
+
+.pc-shell .pc-habit-dot {
+  inline-size: 28px;
+  block-size: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--p-line);
+  border-radius: 6px;
+  background: var(--p-subtle);
+  color: var(--lm-paper-on-accent);
+  cursor: pointer;
+  font-family: var(--lm-paper-font);
+  transition: background-color 130ms ease, border-color 130ms ease, transform 120ms ease;
+}
+
+.pc-shell .pc-habit-dot .lm-ds-icon {
+  inline-size: 14px;
+  block-size: 14px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.pc-shell .pc-habit-dot:hover {
+  border-color: var(--p-accent-line);
+  background: var(--p-accent-soft);
+}
+
+.pc-shell .pc-habit-dot:active {
+  transform: scale(0.94);
+}
+
+.pc-shell .pc-habit-dot.is-partial {
+  border-color: var(--p-accent-line);
+  background: color-mix(in srgb, var(--p-accent-soft) 60%, var(--p-bg));
+}
+
+.pc-shell .pc-habit-dot[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.pc-shell .pc-habit-dot[aria-disabled='true']:hover {
+  border-color: var(--p-line);
+  background: var(--p-subtle);
+}
+
+.pc-shell .pc-habit-dot.is-today:not(.is-done) {
+  border-color: var(--p-accent);
+}
+
+.pc-shell .pc-habit-dot.is-done {
+  border-color: var(--p-accent);
+  background: var(--p-accent);
+}
+
+.pc-shell .pc-habit-dot.is-done .lm-ds-icon {
+  opacity: 1;
+}
+
+.pc-shell .pc-habit-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pc-shell .pc-habit-check-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-inline-size: 86px;
+  min-block-size: 32px;
+  padding: 4px 11px;
+  border: 1px solid var(--p-line-strong);
+  border-radius: 7px;
+  background: var(--p-bg);
+  color: var(--p-text);
+  font-family: var(--lm-paper-font);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease;
+}
+
+.pc-shell .pc-habit-check-btn .lm-ds-icon {
+  inline-size: 13px;
+  block-size: 13px;
+  color: var(--p-text-3);
+}
+
+.pc-shell .pc-habit-check-btn:hover {
+  border-color: var(--p-accent);
+  color: var(--p-accent-strong);
+}
+
+.pc-shell .pc-habit-check-btn.is-done {
+  border-color: var(--p-accent-line);
+  background: var(--p-accent-soft);
+  color: var(--p-accent-strong);
+}
+
+.pc-shell .pc-habit-check-btn.is-done .lm-ds-icon {
+  color: var(--p-accent-strong);
+}
+
+/* ==================== 子页 3：重要日子（原型 16602-16812） ==================== */
+.pc-shell .pc-cd-focus {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 24px;
+  padding: 18px 20px;
+  border-radius: 10px;
+  background: var(--p-subtle);
+}
+
+.pc-shell .pc-cd-focus__main {
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.pc-shell .pc-cd-focus__tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pc-shell .pc-cd-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--p-line);
+  border-radius: 6px;
+  background: var(--p-bg);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--p-text-2);
+}
+
+.pc-shell .pc-cd-tag.is-accent {
+  border-color: var(--p-accent-line);
+  background: var(--p-accent-soft);
+  color: var(--p-accent-strong);
+}
+
+.pc-shell .pc-cd-focus__title {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--p-text);
+  line-height: 1.25;
+}
+
+.pc-shell .pc-cd-focus__meta {
+  font-size: 12.5px;
+  color: var(--p-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-shell .pc-cd-focus__bar {
+  margin-block-start: 4px;
+  max-inline-size: 360px;
+  block-size: 5px;
+  border-radius: 999px;
+  background: var(--p-line);
+  overflow: hidden;
+}
+
+.pc-shell .pc-cd-focus__bar span {
+  display: block;
+  block-size: 100%;
+  border-radius: 999px;
+  background: var(--p-accent);
+  transition: inline-size 220ms ease;
+}
+
+.pc-shell .pc-cd-focus__right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  padding-inline-start: 24px;
+}
+
+.pc-shell .pc-cd-focus__num {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-shell .pc-cd-focus__num strong {
+  font-size: 48px;
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  color: var(--p-accent-strong);
+}
+
+.pc-shell .pc-cd-focus__num span {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--p-text-2);
+}
+
+.pc-shell .pc-cd-focus__sub {
+  font-size: 11.5px;
+  color: var(--p-text-3);
+}
+
+.pc-shell .pc-cd-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pc-shell .pc-cd-row {
+  display: grid;
+  grid-template-columns: 3px minmax(0, 1fr) 140px auto auto;
+  align-items: center;
+  gap: 14px;
+  padding: 13px 12px 13px 10px;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 130ms ease;
+}
+
+.pc-shell .pc-cd-row:hover {
+  background: var(--lm-paper-ink-faint);
+}
+
+.pc-shell .pc-cd-row.is-selected {
+  background: color-mix(in srgb, var(--p-accent-soft) 52%, var(--p-bg));
+}
+
+.pc-shell .pc-cd-row__bar {
+  inline-size: 3px;
+  align-self: stretch;
+  border-radius: 999px;
+}
+
+.pc-shell .pc-cd-row__info {
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pc-shell .pc-cd-row__top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pc-shell .pc-cd-row__title {
+  font-size: 14.5px;
+  font-weight: 640;
+  color: var(--p-text);
+}
+
+.pc-shell .pc-cd-row__motto {
+  font-size: 12px;
+  color: var(--p-text-2);
+}
+
+.pc-shell .pc-cd-row__prog {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--p-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-shell .pc-cd-row__track {
+  display: block;
+  block-size: 5px;
+  border-radius: 999px;
+  background: var(--p-fill);
+  overflow: hidden;
+}
+
+.pc-shell .pc-cd-row__track span {
+  display: block;
+  block-size: 100%;
+  border-radius: 999px;
+  background: var(--p-accent);
+  transition: inline-size 220ms ease;
+}
+
+.pc-shell .pc-cd-row__days {
+  text-align: end;
+  min-inline-size: 76px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-shell .pc-cd-row__days strong {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--p-accent-strong);
+  letter-spacing: -0.02em;
+}
+
+.pc-shell .pc-cd-row__days span {
+  font-size: 11.5px;
+  color: var(--p-text-3);
+  margin-inline-start: 3px;
+}
+
+.pc-shell .pc-cd-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ==================== 空状态（原型 16814-16820） ==================== */
+.pc-shell .pc-empty {
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--p-text-3);
+}
+
+/* ==================== Toast 轻提示（原型 16822-16845） ==================== */
+.pc-shell .pc-toast {
+  position: absolute;
+  inset-inline-end: 20px;
+  inset-block-end: 18px;
+  z-index: 30;
+  padding: 8px 14px;
+  border: 1px solid var(--p-line-strong);
+  border-radius: 8px;
+  background: var(--p-bg);
+  color: var(--p-text);
+  font-size: 12.5px;
+  font-weight: 550;
+  box-shadow: 0 8px 22px var(--lm-paper-line-strong);
+  opacity: 0;
+  transform: translateY(6px);
+  pointer-events: none;
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+
+.pc-shell .pc-toast.is-show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+
+/* ==================== 容器自适应（原型 16963-17034） ==================== */
+@container pc-stage (inline-size < 980px) {
+  .pc-shell .pc-workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pc-shell .pc-rail {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    z-index: 20;
+    inline-size: min(264px, 82vw);
+    box-shadow: var(--lm-shadow-float);
+  }
+
+  .pc-shell .pc-stage {
+    padding: 16px 18px 28px;
+  }
+
+  .pc-shell .pc-habit-row {
+    grid-template-columns: 3px minmax(0, 1fr);
+    row-gap: 10px;
+  }
+
+  .pc-shell .pc-habit-days {
+    grid-column: 2;
+  }
+
+  .pc-shell .pc-habit-row__actions {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+
+  .pc-shell .pc-cd-row {
+    grid-template-columns: 3px minmax(0, 1fr) auto;
+    row-gap: 8px;
+  }
+
+  .pc-shell .pc-cd-row__prog {
+    grid-column: 2;
+  }
+
+  .pc-shell .pc-cd-row__actions {
+    grid-column: 3;
+  }
+}
+
+@container pc-stage (inline-size < 720px) {
+  .pc-shell .pc-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pc-shell .pc-proj-row {
+    grid-template-columns: 3px minmax(0, 1fr);
+  }
+
+  .pc-shell .pc-proj-row__actions {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+
+  .pc-shell .pc-cd-focus {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .pc-shell .pc-cd-focus__right {
+    align-items: flex-start;
+    padding-inline-start: 0;
+    padding-block-start: 6px;
+  }
+}
+
+/* ==================== 桥接段：保留功能的次级区块（打卡月历 / 本周概览 / 习惯管理行），
+   样式语言与原型 pc 体系一致（token 化、无卡片框），不来自原型单一行号 ==================== */
+.pc-shell .pc-habit-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pc-shell .pc-habit-toolbar__date {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 打卡日历标题行右端避让右下角的 AI 悬浮球（全站约定：右下角不放常驻可点内容）。
+   这一行滚动到窗口底部时，「下个月」按钮才不会被悬浮球压住。 */
+.pc-shell .pc-subhead .pc-habit-toolbar__date {
+  padding-inline-end: 60px;
+}
+
+.pc-shell .pc-habit-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: 20px repeat(6, minmax(24px, auto));
+  align-items: center;
+  gap: 2px 4px;
+  text-align: center;
+}
+
+.pc-shell .pc-habit-cal-grid .pc-habit-cal-weekday {
+  padding: 4px 0;
+  color: var(--p-text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pc-shell .pc-habit-cal-grid .pc-habit-cal-day {
+  inline-size: 28px;
+  block-size: 28px;
+  justify-self: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--p-text);
+  cursor: pointer;
+  font-family: var(--lm-paper-font);
+  font-size: 12px;
+  padding: 0;
+}
+
+.pc-shell .pc-habit-cal-grid .pc-habit-cal-day.is-partial {
+  box-shadow: inset 0 0 0 1px var(--p-accent-line);
+}
+
+.pc-shell .pc-habit-cal-grid .pc-habit-cal-day.has-record {
+  box-shadow: inset 0 0 0 1px var(--p-line-strong);
+}
+
+.pc-shell .pc-habit-cal-grid .pc-habit-cal-day.has-record.is-partial {
+  box-shadow: inset 0 0 0 1px var(--p-accent-line);
+}
+
+.pc-shell .pc-habit-cal-grid .pc-habit-cal-day.is-active {
+  background: var(--p-accent);
+  color: var(--lm-paper-on-accent);
+}
+
+.pc-shell .pc-habit-cal-legend {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px 8px;
+  color: var(--p-text-3);
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.pc-shell .pc-manage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 10px;
+  border-radius: 8px;
+  transition: background-color 130ms ease;
+}
+
+.pc-shell .pc-manage-row:hover {
+  background: var(--lm-paper-ink-faint);
+}
+
+.pc-shell .pc-manage-row__info {
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pc-shell .pc-manage-row__info strong {
+  color: var(--p-text);
+  font-size: 14.5px;
+  font-weight: 640;
+}
+
+.pc-shell .pc-manage-row__info span {
+  color: var(--p-text-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-shell .pc-manage-row__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pc-shell .pc-manage-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* 纸面空态（保留功能：PaperEmptyState 3D 图标合同）在 pc-shell 内的落位 */
+.pc-shell .project-companion-paper-empty {
+  border-color: var(--p-line);
+  background: transparent;
+  box-shadow: none;
+}
+
+.pc-shell .project-companion-paper-empty--full {
+  min-height: 220px;
+}
+
+/* 字体继承两条规则（铁律 8；ProjectCompanion.css 已有页根规则，此处补 pc-shell 级兜底） */
+.pc-shell,
+.pc-shell button,
+.pc-shell input,
+.pc-shell textarea,
+.pc-shell select {
+  font-family: var(--lm-paper-font);
+}
+
+/* ==================== 桥接段：三个子页场景根与保留功能容器（对齐 stage__inner 的 18px 节奏） ==================== */
+.pc-shell .habit-tracker-scene,
+.pc-shell .countdown-timer-scene,
+.pc-shell .project-companion-progress-panel {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.pc-shell .habit-tracker-scene__tabs-wrap {
+  min-inline-size: 0;
+}
+
+.pc-shell .habit-tracker-scene__manage {
+  min-inline-size: 0;
+}
+
+.pc-shell .habit-tracker-scene__empty-state {
+  display: grid;
+  min-height: 220px;
+  place-items: center;
+  padding: 8px 0 0;
+}
+
+.pc-shell .habit-tracker-scene__empty-state .project-companion-paper-empty {
+  width: min(100%, 360px);
+}
+
+.pc-shell .countdown-timer-scene__empty-state {
+  display: grid;
+  min-height: 200px;
+  place-items: center;
+}
+
+.pc-shell .project-companion-progress-view__empty {
+  min-height: 260px;
+}
+
+.pc-shell .habit-tracker-scene__date-picker.ant-picker {
+  background: var(--p-bg);
+  border-color: var(--p-line-strong);
+  border-radius: 7px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pc-shell .tm-tablist > .seg-thumb,
+  .pc-shell .pc-proj-row__fill,
+  .pc-shell .pc-cd-focus__bar span,
+  .pc-shell .pc-cd-row__track span,
+  .pc-shell .pc-toast,
+  .pc-shell .pc-rail-backdrop {
+    transition: none;
+  }
+}

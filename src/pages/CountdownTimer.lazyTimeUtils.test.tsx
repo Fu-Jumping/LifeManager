@@ -41,7 +41,7 @@ describe('CountdownTimer lightweight date formatting bootstrap', () => {
     );
 
     expect(
-      await screen.findByRole('button', { name: /新建倒计时/ }),
+      await screen.findByRole('button', { name: /新建重要日子/ }),
     ).toBeInTheDocument();
   });
 });

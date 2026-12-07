@@ -42,11 +42,16 @@ export const createCountdownCommands = (
       const existingCountdown = input.id
         ? countdowns.find((countdown) => countdown.id === input.id)
         : undefined;
+      const normalizedInput: CountdownSaveInput = {
+        ...input,
+        // 决策 P-2：一句话备忘为本地可选字段，空串统一归一为缺省，避免落库残留空值。
+        motto: input.motto?.trim() || undefined,
+      };
       const normalizedCountdown: Countdown = {
         ...(existingCountdown ?? {}),
-        ...input,
-        id: existingCountdown?.id ?? input.id ?? uuidv4(),
-        createdAt: existingCountdown?.createdAt ?? input.createdAt ?? nowIso,
+        ...normalizedInput,
+        id: existingCountdown?.id ?? normalizedInput.id ?? uuidv4(),
+        createdAt: existingCountdown?.createdAt ?? normalizedInput.createdAt ?? nowIso,
       };
       const nextCountdowns = existingCountdown
         ? countdowns.map((countdown) => (

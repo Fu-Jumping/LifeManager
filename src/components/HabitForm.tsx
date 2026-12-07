@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { Button, Form, Input, InputNumber, Select } from 'antd';
 import type { Habit } from '../types';
 import PaperSegmentedControl from './PaperSegmentedControl';
+import PcColorSwatchField from './PcDialogControls';
 
 import { PaperModal, paperFloatingPanelClassNames } from './paper';
 
@@ -93,7 +94,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
             }
         >
             <Form form={form} layout="vertical" className="paper-form-stack">
-                <div className="paper-form-row">
+                <div className="pc-dlg-grid">
                     <div>
                         <Form.Item name="title" label="习惯名称" rules={[{ required: true, message: '请输入名称' }]}>
                             <Input placeholder="例如：早起、阅读、喝水" />
@@ -101,21 +102,12 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                     </div>
                     <div>
                          <Form.Item name="color" label="颜色标记">
-                            <Select classNames={selectClassNames}>
-                                {PRESET_COLORS.map(({ color, name }) => (
-                                    <Option key={color} value={color}>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                            <div style={{ width: 16, height: 16, borderRadius: 4, background: color }} />
-                                            {name}
-                                        </div>
-                                    </Option>
-                                ))}
-                            </Select>
+                            <PcColorSwatchField options={PRESET_COLORS} ariaLabel="习惯颜色标记" />
                         </Form.Item>
                     </div>
                 </div>
 
-                <div className="paper-form-row">
+                <div className="pc-dlg-grid">
                     <div>
                         <Form.Item name="type" label="打卡类型">
                             <Select classNames={selectClassNames} onChange={(value) => {
@@ -134,7 +126,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                         </Form.Item>
                     </div>
                     <div>
-                        <Form.Item shouldUpdate={(prev, curr) => prev.type !== curr.type}>
+                         <Form.Item shouldUpdate={(prev, curr) => prev.type !== curr.type}>
                             {() => (
                                 <Form.Item name="goal" label="目标数值">
                                     <InputNumber min={1} style={{ width: '100%' }} disabled={form.getFieldValue('type') === 'boolean'} />
@@ -155,11 +147,11 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
 
                 <div className="paper-section-card">
                     <Form.Item label="频率设置" style={{ marginBottom: 0 }}>
-                        <div className="paper-form-row">
+                        <div className="pc-dlg-grid">
                             <div>
                             <Form.Item name="frequencyType">
                                 <Select classNames={selectClassNames}>
-                                    <Option value="daily">每天</Option>
+                                    <Option value="daily">每日</Option>
                                     <Option value="weekly">每周</Option>
                                     <Option value="monthly">每月</Option>
                                     <Option value="custom">自定义间隔</Option>

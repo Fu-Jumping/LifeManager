@@ -1,10 +1,10 @@
 /**
- * 项目陪跑纸面工作台滚动白名单。
- * 页面根与工作台外壳不滚动，只有下列业务容器允许内部滚动。
+ * 项目陪跑纸面工作台滚动白名单（决策 P-8：原型骨架下 stage 即滚动容器）。
+ * 页面根与工作台外壳不滚动，只有下列容器允许内部滚动。
  */
 export const PROJECT_COMPANION_SCROLL_TEST_IDS = [
-  'project-companion-progress-projects',
-  'project-companion-progress-record-scroll',
+  'project-companion-left-rail',
+  'project-companion-center-stage',
   'habit-tracker-scene-habit-list',
   'habit-tracker-scene-manage',
   'countdown-timer-scene-records',

@@ -1,14 +1,12 @@
-/* 项目陪跑纸面工作台：暖白满铺、16px gutter、最大 1500、页面不滚、业务区内部滚动。 */
+/* 项目陪跑纸面工作台：页面根保留 scenic 合同语义（paper-page--workbench + 字体两规则 + 进场动画），
+   骨架与全部业务样式来自 pc-prototype.css（原型 1:1 搬运）。 */
 .paper-page--workbench.project-companion-page {
-  display: flex;
-  flex-direction: column;
-  gap: var(--lm-paper-space-3);
   height: 100%;
   min-height: 0;
-  padding: var(--lm-paper-space-3) 0 0;
+  padding: 0;
   overflow: hidden;
   color: var(--lm-paper-text);
-  background: var(--lm-paper-bg);
+  background: var(--lm-paper-surface);
   font-family: var(--lm-paper-font);
   animation: project-companion-paper-enter var(--lm-paper-motion-base) var(--lm-paper-ease) both;
 }
@@ -25,94 +23,7 @@
   font-family: var(--lm-paper-font);
 }
 
-.project-companion-scene-header {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  box-sizing: border-box;
-  min-height: 88px;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--lm-paper-space-4);
-  width: min(calc(100% - 32px), 1500px);
-  margin: 0 auto;
-  padding: var(--lm-paper-space-3) var(--lm-paper-space-4);
-  border: 1px solid var(--lm-paper-line);
-  border-radius: var(--lm-paper-radius-md);
-  background: var(--lm-paper-surface);
-  box-shadow: var(--lm-paper-shadow-card);
-}
-
-.project-companion-scene-header__copy {
-  min-width: 0;
-}
-
-.project-companion-scene-header__title-row {
-  display: flex;
-  align-items: baseline;
-  gap: var(--lm-paper-space-3);
-}
-
-.project-companion-scene-header h1 {
-  margin: 0;
-  color: var(--lm-paper-text);
-  font-size: 26px;
-  font-weight: 600;
-  line-height: 1.25;
-}
-
-.project-companion-scene-header__title-row span {
-  color: var(--lm-paper-text-secondary);
-  font-size: 15px;
-  white-space: nowrap;
-}
-
-.project-companion-scene-header p {
-  display: -webkit-box;
-  max-width: 560px;
-  min-height: 20px;
-  overflow: hidden;
-  margin: 6px 0 0;
-  color: var(--lm-paper-text-tertiary);
-  font-size: 13px;
-  line-height: 1.5;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.project-companion-section-switch-wrap {
-  flex: 0 1 520px;
-  min-width: 320px;
-}
-
-.project-companion-section-switch {
-  justify-content: flex-end;
-}
-
-.project-companion-section-switch .paper-tab {
-  min-height: 34px;
-  font-size: 14px;
-}
-
-.project-companion-page__content,
-.project-companion-progress-panel,
-.project-companion-embedded-panel {
-  position: relative;
-  min-height: 0;
-  flex: 1;
-}
-
-.project-companion-page__content {
-  display: flex;
-  box-sizing: border-box;
-  min-width: 0;
-  flex-direction: column;
-  width: min(calc(100% - 32px), 1500px);
-  margin-inline: auto;
-  padding-bottom: var(--lm-paper-space-4);
-}
-
+/* 三面板保活：hidden 切换 + 方向性淡入（LOCATIONS 4.0.3 合同，不回退 lazy）。 */
 .project-companion-page__section-stack {
   display: flex;
   min-width: 0;
@@ -144,333 +55,22 @@
 
 .project-companion-progress-panel,
 .project-companion-embedded-panel {
-  overflow: hidden;
+  overflow: visible;
   border: 0;
   padding: 0;
   background: transparent;
   box-shadow: none;
 }
 
-.project-companion-progress-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--lm-paper-space-3);
-}
-
-.project-companion-progress-view__overview {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--lm-paper-space-4);
-  padding: 2px 2px 0;
-}
-
-.project-companion-progress-view__heading {
-  min-width: 0;
-}
-
-.project-companion-progress-view__eyebrow {
-  display: block;
-  color: var(--lm-paper-text-tertiary);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.16em;
-}
-
-.project-companion-progress-view__heading h2 {
-  margin: 4px 0 0;
-  color: var(--lm-paper-text);
-  font-size: 22px;
-  line-height: 1.25;
-}
-
-.project-companion-progress-view__heading p {
-  margin: 5px 0 0;
-  color: var(--lm-paper-text-secondary);
-  font-size: 13px;
-}
-
-.project-companion-progress-view__summary {
+.project-companion-panel__loading,
+.project-companion-panel__empty {
   display: grid;
-  grid-template-columns: minmax(130px, 0.8fr) minmax(260px, 1.7fr) repeat(2, minmax(120px, 0.7fr));
-  gap: var(--lm-paper-space-2);
-}
-
-.project-companion-progress-view__summary-item {
-  min-width: 0;
-  padding: 10px 14px;
-  border: 1px solid var(--lm-paper-line);
-  border-radius: var(--lm-paper-radius-md);
-  background: var(--lm-paper-surface);
-  box-shadow: var(--lm-paper-shadow-card);
-}
-
-.project-companion-progress-view__summary-item > span {
-  display: block;
+  min-height: 240px;
+  place-items: center;
   color: var(--lm-paper-text-secondary);
-  font-size: 12px;
 }
 
-.project-companion-progress-view__summary-item > strong {
-  display: block;
-  margin-top: 4px;
-  color: var(--lm-paper-text);
-  font-size: 20px;
-  line-height: 1.1;
-}
-
-.project-companion-progress-view__summary-progress {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 6px;
-}
-
-.project-companion-progress-view__summary-progress .ant-progress {
-  flex: 1;
-  min-width: 0;
-}
-
-.project-companion-progress-view__summary-progress strong {
-  color: var(--lm-paper-accent);
-  font-size: 16px;
-}
-
-.project-companion-progress-view__body {
-  display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(260px, 0.75fr);
-  gap: var(--lm-paper-space-3);
-  min-height: 0;
-  flex: 1;
-}
-
-.project-companion-progress-view__projects,
-.project-companion-progress-view__records {
-  position: relative;
-  min-height: 0;
-  overflow: hidden;
-  border: 1px solid var(--lm-paper-line);
-  border-radius: var(--lm-paper-radius-md);
-  background: var(--lm-paper-surface);
-  box-shadow: var(--lm-paper-shadow-card);
-}
-
-.project-companion-progress-view__projects {
-  overflow-y: auto;
-  padding: var(--lm-paper-space-3);
-}
-
-.project-companion-progress-view__records {
-  display: flex;
-  flex-direction: column;
-  padding: var(--lm-paper-space-3);
-}
-
-.project-companion-progress-view__section-label {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--lm-paper-space-2);
-  margin-bottom: var(--lm-paper-space-2);
-  color: var(--lm-paper-text);
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.project-companion-progress-view__section-label .ant-typography {
-  font-size: 12px;
-  font-weight: 400;
-}
-
-.project-companion-progress-card {
-  position: relative;
-  padding: 12px 14px;
-  border: 1px solid var(--lm-paper-line);
-  border-radius: var(--lm-paper-radius-md);
-  background: var(--lm-paper-surface);
-  box-shadow: none;
-}
-
-.project-companion-progress-card + .project-companion-progress-card {
-  margin-top: var(--lm-paper-space-2);
-}
-
-.project-companion-progress-card__header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.project-companion-progress-card__title-block {
-  min-width: 0;
-}
-
-.project-companion-progress-card__title {
-  display: inline-flex;
-  max-width: 100%;
-  align-items: center;
-  gap: 6px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--lm-paper-text);
-  cursor: pointer;
-  font: inherit;
-  font-size: 15px;
-  font-weight: 600;
-  text-align: left;
-}
-
-.project-companion-progress-card__title span {
-  flex-shrink: 0;
-  font-size: 11px;
-}
-
-.project-companion-progress-card__title:hover {
-  color: var(--lm-paper-accent);
-}
-
-.project-companion-progress-card__tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 6px;
-}
-
-.project-companion-progress-card__tags .ant-tag,
-.project-companion-progress-card__tags .paper-tag {
-  margin: 0;
-  font-size: 11px;
-  line-height: 18px;
-}
-
-.project-companion-progress-card__date {
-  flex-shrink: 0;
-  color: var(--lm-paper-text-tertiary);
-  font-size: 11px;
-}
-
-.project-companion-progress-card__metric {
-  margin-top: 10px;
-}
-
-.project-companion-progress-card__metric-label {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--lm-paper-space-2);
-  color: var(--lm-paper-text-secondary);
-  font-size: 12px;
-}
-
-.project-companion-progress-card__metric-label strong {
-  color: var(--lm-paper-text);
-  font-size: 12px;
-}
-
-.project-companion-progress-card__metric .ant-progress {
-  margin-top: 4px;
-}
-
-.project-companion-progress-card__recent {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px 10px;
-  margin-top: 8px;
-  color: var(--lm-paper-text-tertiary);
-  font-size: 11px;
-}
-
-.project-companion-progress-card__recent-item b {
-  margin-left: 2px;
-  font-weight: 600;
-}
-
-.project-companion-progress-card__recent--empty {
-  color: var(--lm-paper-text-tertiary);
-}
-
-.project-companion-progress-card__actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--lm-paper-line);
-}
-
-.project-companion-progress-card__actions .progress-task-item--compact {
-  flex: 0 1 auto;
-}
-
-.project-companion-progress-card__actions > .ant-btn {
-  color: var(--lm-paper-accent);
-  font-size: 12px;
-  height: 28px;
-  padding-inline: 8px;
-  border-radius: var(--lm-paper-radius-sm);
-}
-
-.project-companion-progress-view__record-list {
-  min-height: 0;
-  flex: 1;
-  overflow-y: auto;
-}
-
-.project-companion-progress-record {
-  display: block;
-  width: 100%;
-  padding: 10px 8px;
-  border: 0;
-  border-bottom: 1px solid var(--lm-paper-line);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-
-.project-companion-progress-record:hover {
-  background: var(--lm-paper-fill);
-}
-
-.project-companion-progress-record__date {
-  display: block;
-  color: var(--lm-paper-text-tertiary);
-  font-size: 11px;
-}
-
-.project-companion-progress-record__content {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--lm-paper-space-2);
-  margin-top: 3px;
-}
-
-.project-companion-progress-record__content strong {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--lm-paper-text);
-  font-size: 12px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.project-companion-progress-record__content em {
-  flex-shrink: 0;
-  font-size: 12px;
-  font-style: normal;
-  font-weight: 600;
-}
-
-.is-positive { color: var(--lm-paper-accent); }
-.is-negative { color: var(--lm-paper-danger); }
-
-/* 纸面空态（三子页共用） */
+/* 纸面空态（三子页共用，保留功能：3D 图标合同）。 */
 .project-companion-paper-empty {
   display: grid;
   box-sizing: border-box;
@@ -526,142 +126,21 @@
   line-height: 1.5;
 }
 
-.project-companion-progress-view__empty {
-  flex: 1;
-  min-height: 260px;
+.habit-tracker-page__stats-empty.project-companion-paper-empty {
+  width: 100%;
+  min-height: 126px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
 }
 
-.project-companion-progress-view__record-empty {
-  min-height: 180px;
-}
-
-.project-companion-page .ant-btn {
-  min-height: var(--lm-ds-size-md, 32px);
-  border-color: var(--lm-ds-border, var(--lm-paper-line-strong));
-  border-radius: var(--lm-ds-radius-md, var(--lm-paper-radius-sm));
-  background: var(--lm-ds-bg-secondary, var(--lm-paper-surface));
-  color: var(--lm-ds-label-primary, var(--lm-paper-text));
-  box-shadow: var(--lm-ds-shadow-comp-sm, none);
-}
-
-.project-companion-page .ant-btn-primary {
-  border-color: var(--lm-ds-theme-base, var(--lm-paper-accent));
-  background: var(--lm-ds-theme-base, var(--lm-paper-accent));
-  color: var(--lm-ds-theme-on-base, var(--lm-paper-text-inverse));
-}
-
-.project-companion-page .ant-btn-primary:hover,
-.project-companion-page .ant-btn-primary:focus-visible {
-  border-color: var(--lm-ds-theme-base-hover, var(--lm-paper-accent-hover));
-  background: var(--lm-ds-theme-base-hover, var(--lm-paper-accent-hover));
-  color: var(--lm-ds-theme-on-base, var(--lm-paper-text-inverse));
-}
-
-.project-companion-panel__header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--lm-paper-space-4);
-  margin: 0 0 var(--lm-paper-space-3);
-  padding: 2px 4px;
-}
-
-.project-companion-panel__header h2 {
-  margin: 0;
-  color: var(--lm-paper-text);
-  font-size: 20px;
-}
-
-.project-companion-panel__header p {
-  margin: 6px 0 0;
-  color: var(--lm-paper-text-secondary);
-}
-
-.project-companion-panel__loading,
-.project-companion-panel__empty {
-  display: grid;
-  min-height: 240px;
-  place-items: center;
-  color: var(--lm-paper-text-secondary);
-}
-
-.project-companion-progress-panel .task-manager-progress {
-  min-height: 420px;
-  height: calc(100% - 56px);
-}
-
-.project-companion-embedded-panel > .countdown-timer-page,
-.project-companion-embedded-panel > .ant-layout {
-  min-height: 0;
-}
-
-@media (max-width: 900px) {
-  .project-companion-scene-header {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .project-companion-section-switch-wrap {
-    width: 100%;
-    min-width: 0;
-    flex-basis: auto;
-  }
-
-  .project-companion-page__content {
-    width: calc(100% - 32px);
-  }
-
-  .project-companion-progress-view__summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .project-companion-progress-view__body {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .project-companion-progress-view__records {
-    min-height: 190px;
-  }
-}
-
-@media (max-width: 640px) {
-  .project-companion-scene-header {
-    width: calc(100% - 24px);
-    padding-inline: 14px;
-  }
-
-  .project-companion-page__content {
-    width: calc(100% - 24px);
-  }
-
-  .project-companion-section-switch .paper-tab {
-    min-height: 32px;
-    font-size: 13px;
-  }
-
-  .project-companion-progress-view__overview {
-    align-items: stretch;
-    flex-direction: column;
-    gap: var(--lm-paper-space-2);
-  }
-
-  .project-companion-progress-view__overview > .ant-btn {
-    align-self: flex-start;
-  }
-
-  .project-companion-progress-view__summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .project-companion-progress-card__header {
-    flex-direction: column;
-    gap: 4px;
-  }
+.habit-tracker-page__stats-empty .project-companion-paper-empty__icon {
+  width: 56px;
+  height: 56px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .project-companion-page,
+  .paper-page--workbench.project-companion-page,
   .project-companion-page__section-motion--active {
     animation: none;
   }

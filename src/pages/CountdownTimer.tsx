@@ -7,16 +7,25 @@ import { countdownRepository } from '../repositories/countdownRepository';
 import { deleteCountdown, saveCountdown, type CountdownSaveInput } from '../commands/countdowns';
 import CountdownFormModal, { COUNTDOWN_CATEGORIES } from '../components/countdown/CountdownFormModal';
 import CountdownTimerScene from './CountdownTimer/CountdownTimerScene';
+import { PROJECT_COMPANION_CREATE_EVENT, useProjectCompanionToast } from './ProjectCompanion/pcToastContext';
 
 interface CountdownTimerProps {
   embedded?: boolean;
   active?: boolean;
+  railNode?: HTMLElement | null;
+  railVisible?: boolean;
 }
 
 const sortCountdowns = (items: Countdown[]) => [...items].sort((left, right) => dayjs(left.targetDate).diff(dayjs(right.targetDate)));
 
-const CountdownTimer: React.FC<CountdownTimerProps> = ({ embedded = false, active = true }) => {
+const CountdownTimer: React.FC<CountdownTimerProps> = ({
+  embedded = false,
+  active = true,
+  railNode = null,
+  railVisible = false,
+}) => {
   const { message } = App.useApp();
+  const showPcToast = useProjectCompanionToast();
   const [countdowns, setCountdowns] = useState<Countdown[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [isModalVisible, setIsModalVisible] = useState(false);
@@ -51,6 +60,19 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({ embedded = false, activ
     return () => window.clearInterval(timer);
   }, [active]);
 
+  // 顶栏「新建重要日子」请求（决策 P-5：弹窗沿用应用统一外壳）。
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { section?: string } | undefined;
+      if (detail?.section === 'countdowns') {
+        setEditingCountdown(null);
+        setIsModalVisible(true);
+      }
+    };
+    window.addEventListener(PROJECT_COMPANION_CREATE_EVENT, handler as EventListener);
+    return () => window.removeEventListener(PROJECT_COMPANION_CREATE_EVENT, handler as EventListener);
+  }, []);
+
   const filteredCountdowns = useMemo(() => countdowns.filter((item) => {
     if (selectedCategory === 'All') return true;
     if (selectedCategory === 'Other') return !COUNTDOWN_CATEGORIES.some((category) => category.value === item.category);
@@ -62,7 +84,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({ embedded = false, activ
       const result = await deleteCountdown(id);
       if (!result.changed) return;
       setCountdowns(sortCountdowns(result.countdowns));
-      message.success('已删除');
+      if (result.countdown) showPcToast(`已删除「${result.countdown.title}」`);
     } catch (error) {
       console.error('Delete countdown failed:', error);
       message.error('删除失败');
@@ -75,7 +97,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({ embedded = false, activ
       setCountdowns(sortCountdowns(result.countdowns));
       setIsModalVisible(false);
       setEditingCountdown(null);
-      message.success(result.created ? '已添加' : '已更新');
+      showPcToast(result.created ? '已添加重要日子' : '已更新重要日子');
     } catch (error) {
       console.error('Save countdown failed:', error);
       message.error('保存失败');
@@ -93,6 +115,8 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({ embedded = false, activ
         onAdd={() => { setEditingCountdown(null); setIsModalVisible(true); }}
         onEdit={(item) => { setEditingCountdown(item); setIsModalVisible(true); }}
         onDelete={handleDelete}
+        railNode={railNode}
+        railVisible={railVisible}
       />
       <CountdownFormModal
         open={isModalVisible}

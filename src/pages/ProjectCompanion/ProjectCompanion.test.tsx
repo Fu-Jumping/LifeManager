@@ -76,16 +76,21 @@ describe('ProjectCompanion', () => {
       </AntdApp>,
     );
 
-    expect(screen.getByRole('tab', { name: '进度任务' })).toHaveAttribute('aria-selected', 'true');
+    // 原型顶栏 tm-tablist：三段 tm-tab 以 aria-pressed 单选（原型行 24434-24438）。
+    expect(screen.getByTestId('project-companion-tab-progress')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('project-companion-tab-habits')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('project-companion-tab-countdowns')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('group', { name: '项目陪跑板块' })).toBeInTheDocument();
     expect((await screen.findAllByText('整理作品集', {}, { timeout: 5000 })).length).toBeGreaterThan(0);
     expect(screen.getByTestId('project-companion-habit-panel')).toHaveAttribute('data-embedded', 'true');
     expect(screen.getByTestId('project-companion-countdown-panel')).toHaveAttribute('data-embedded', 'true');
     expect(screen.getByTestId('project-companion-countdown-panel')).toHaveAttribute('data-active', 'false');
 
-    fireEvent.click(screen.getByRole('tab', { name: '习惯打卡' }));
+    fireEvent.click(screen.getByTestId('project-companion-tab-habits'));
+    expect(screen.getByTestId('project-companion-tab-habits')).toHaveAttribute('aria-pressed', 'true');
     expect(await screen.findByTestId('project-companion-habit-panel')).toHaveAttribute('data-embedded', 'true');
 
-    fireEvent.click(screen.getByRole('tab', { name: '重要日子' }));
+    fireEvent.click(screen.getByTestId('project-companion-tab-countdowns'));
     expect(await screen.findByTestId('project-companion-countdown-panel')).toHaveAttribute('data-embedded', 'true');
     expect(screen.getByTestId('project-companion-countdown-panel')).toHaveAttribute('data-active', 'true');
   });
