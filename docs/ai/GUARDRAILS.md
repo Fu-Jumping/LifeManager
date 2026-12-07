@@ -57,6 +57,7 @@
 
 - 同一概念在跨页面、跨功能、导出图、设置项中必须统一命名。
 - 命名冲突时，优先沿用当前线上界面已存在名称。
+- 用户明确要求 1:1 复刻原型时，界面叫法以原型原文为准；只有涉及真实数据含义不同时才保留应用自己的叫法（2026-12-07 新口径，详见同日台账）。
 
 ### 2.3 文档更新 Gate
 
@@ -141,12 +142,12 @@
 
 - 触发条件：改动数据统计 `.figma/45_569` 高拟真 UI、统计 scenic 容器、横向分页、统计导出、滚动边界或视觉 QA。
 - ~~运行时素材必须位于 `src/assets/figma-greenhouse/statistics/*`，并通过 `src/assets/figma-greenhouse/figmaAssetManifest.ts` 引用；运行时代码不得直接引用 `.figma/*`，不得改名丢失原始素材文件名。~~（已拆除：`src/assets/figma-greenhouse/` 已整体删除，数据统计不再使用温室素材。）
-- 数据统计必须使用沉浸式内容容器和 `statistics-figma-scene` 场景根。背景、顶部胶囊、分类胶囊、指标植物、木质托盘、图表藤蔓和热力图装饰必须来自运行时 Figma 素材；不得退回普通内容页白边、AntD Card 换色、透明卡片拼装或纯 CSS 近似。
-- 统计页不是上下长页。页面根、工作区、固定顶部控制栏、横向舞台和单屏容器必须 `height/min-height` 明确并 `overflow: hidden`；内容通过分类按钮、左右箭头和左右方向键横向分页，且不循环。
-- 输入框 / 日期选择器聚焦时不得拦截左右方向键。分类短文案必须是 `全部 / 专注 / 项目 / 睡眠 / 饮食`，完整名必须通过按钮可访问名称、提示或分页说明保留。
-- 不得把业务滚动“一刀切禁掉”。允许滚动以 `src/pages/Statistics/statisticsScrollContracts.ts` 为准，只包括项目明细、进度记录、热力图、长图例和影响因素等卡内容器；所有白名单容器必须使用 `useTransientScrollbar` 的 `transient-scrollbars` 类。
-- 统计导出不是当前横向页面截图。今日导出继续遵守每日总结导出合同；周/月/自定义导出必须保留原有统计数据映射，后续若新增完整复盘长图，也必须固定 `1600px` 宽、内容驱动高度，并不得出现横向分页页码。
-- 交付前必须跑统计视觉 QA，至少覆盖 `1180x860`、`1920x1080`、`2048x1216`，并检查 `artifacts/visual-qa/figma-greenhouse/metadata.json` 中的背景资产、顶部栏溢出、横向舞台滚动边界、分页点、导出按钮文字和卡内滚动白名单。
+- 数据统计必须使用沉浸式内容容器和 `statistics-figma-scene` 场景根（决策 S-7 保留该场景根命名）；页面视觉唯一来源是 `docs/design/2026-11-29-decarding-prototype.html` 的 `#page-statistics`（PAGE 7 + 第十四轮段），样式抽取在 `src/pages/Statistics/stat-prototype.css`，不得退回普通内容页白边、AntD Card 换色、半透明卡片拼装或纯 CSS 近似。
+- （2026-12-06 修订，决策 S-1：横向分页舞台已按原型退役）统计页不是上下长页。页面根、`.stat-shell` 工作台、顶栏与主画布必须 `height/min-height` 明确并 `overflow: hidden`（主画布自身滚动）；内容通过左维度目录（`tm-rail-item` 七项：全部总览 / 专注投入 / 任务完成 / 项目与热力图 / 习惯坚持 / 睡眠记录 / 饮食与饮水，决策 S-4）在**同一页**切换展示，同页多图纵向滚动，无横向翻页箭头与翻页方向键，旧的分类短文案合同（`全部 / 专注 / 项目 / 睡眠 / 饮食`）随之退役。
+- 输入框 / 日期选择器聚焦豁免守卫的旧消费者（方向键翻页）已随翻页舞台退役；若后续为统计页新增键盘交互，必须保留表单聚焦豁免。
+- 不得把业务滚动“一刀切禁掉”。允许滚动以 `src/pages/Statistics/statisticsScrollContracts.ts` 为准：主画布 `wb-center-stage` 挂原型 `scroll-hint-y` 自滚；白名单只剩热力图「近半年 / 近一年」长条形态容器 `statistics-heatmap-scroll`（决策 S-5），必须使用 `useTransientScrollbar` 的 `transient-scrollbars` 类。
+- 统计导出经导出弹窗（`StatExportModal`，决策 S-3：下拉仅真实存在的 PNG 通道）触发，不是当前横向页面截图。今日导出继续遵守每日总结导出合同；周/月/本年/自定义导出必须保留原有统计数据映射（本年走 range 模板，决策 S-2），后续若新增完整复盘长图，也必须固定 `1600px` 宽、内容驱动高度，并不得出现横向分页页码。
+- 交付前必须跑统计测试与类型检查（`npx vitest run src/pages/Statistics`、`npx tsc -b`），并用隔离数据目录的 Electron 实机核对：顶栏左右对称、7 维目录徽标随区间变化、热力图默认近 60 天原型形态 + 点选读数条 + 三档窗口切换、读数气泡、导出弹窗开/关、浅深两态无乱码。
 
 ## 3. 台账机制（统一台账）
 
@@ -1116,7 +1117,7 @@
 - 日期：2026-05-28
 - 错误现象：FocusTimer 温室重做后的首轮验收仍出现两个主卡整体偏下、右侧专注窗口没有圆角、右侧选择/成长/成就面板没有嵌入专注窗口而是顶到页面底部、默认未计时时进度条像已走过、全屏按钮使用 `音/景/显/退/下一首/结束` 文字缩写、模式下拉点击体验无效、设置面板不贴近触发按钮且打开后不会自然消失。
 - 错误方向：把“关键元素存在、资产文件名正确、左右底边相等、小贴士已去除”误当成设计结构成立；visual QA 没有阻断 Figma 坐标范围、右卡圆角裁切、右侧面板父子包含关系、动态进度语义、全屏图标按钮一致性、模式菜单真实交互、设置浮层锚定和关闭行为。
-- 正确做法：FocusTimer 普通页主卡布局必须用 `top + height` 与背景石墙上沿共同校准，不再用高屏 `bottom` clamp 把卡片压低；`.focus-main-card` 必须承担 Figma 右侧专注窗口的圆角和 `overflow: hidden`；右侧选择/成长/成就区域必须完全位于右主卡内部并保留底部安全间距；计时环必须由中性底环和动态 SVG 弧线渲染，正计时 idle 进度为 0；全屏态按钮必须复用普通态图标资产或 lucide 图标并只用 `title/aria-label` 提供可访问名称；模式切换使用真实可点击的拟真胶囊菜单；设置面板使用单一 `activePanel` 和按钮锚点，支持同键切换、跨键切换、外部点击和 Esc 关闭。
+- 正确做法：FocusTimer 普通页主卡布局必须用 `top + height` 与背景石墙上沿共同校准，不再用高屏 `bottom` clamp 把卡片压低；`.focus-main-card` 必须承担 Figma 右侧专注窗口的圆角和 `overflow: hidden`；右侧选择/成长/成就区域必须完全位于右主卡内部并保留底部安全间距；计时环必须由中性底环和动态弧线渲染，正计时 idle 进度为 0（2026-12-06 去卡片化原型裁定收窄：倒计时/番茄钟静止态按剩余比例显示满环、正计时静止仍为 0，见 `focusTimerProgress.ts`；其余条目随温室拆除由现行原型结构承接）；全屏态按钮必须复用普通态图标资产或 lucide 图标并只用 `title/aria-label` 提供可访问名称；模式切换使用真实可点击的拟真胶囊菜单；设置面板使用单一 `activePanel` 和按钮锚点，支持同键切换、跨键切换、外部点击和 Esc 关闭。
 - 触发条件：调整 FocusTimer 主卡坐标、右卡背景/圆角、右侧嵌入面板、计时环、全屏工具按钮、计时模式控件、音频/背景/显示设置面板宿主时。
 - 防复犯检查项：组件测试必须覆盖模式胶囊菜单打开与选择、idle progress `0`、设置面板单例切换/外部关闭/Esc 关闭、全屏按钮无可见文字缩写；visual QA metadata 必须检查 `leftTop/rightTop` 上限、`rightBorderRadius >= 16`、`sidePanelContained=true`、`sidePanelBottomGap` 保持安全值、`idleProgressValue='0'`、`settingsAnchorChecks.hasPopover=true` 且浮层在视口内并贴近触发按钮。交付前必须人工打开 `focus-1920x1080.png`、`focus-2048x1216.png`、`focus-1180x860.png` 对照 `.figma/image/screenshot_37_210.png`。
 - 关联模块：FocusTimer / FocusTimerPaperScene.css / FocusMainCard / FocusFullscreenScene / Focus settings popover / visual QA
@@ -2230,6 +2231,41 @@
   4. ~~大纲顶部安全带最小 `52px`；顶栏右侧必须保留窗口按钮安全区。~~（已被文末 `2026-12-05` L 型一体外壳正式替代：窗口按钮上移至全局 `38px` 顶栏，大纲顶部改回 `14px`、各页顶栏左右对称。）
   5. 每次改动必须同时验证浅色与深色暖炭，并覆盖 `soil` 沃土等 6 套主题的 token 路径。
 - 关联模块：Calendar / WeekView / Notes / JournalLibrary / PrototypeFileTree / NotesOutlineRail / calendar-prototype.css / notes-prototype.css / decarding-batch-b-electron-check
+
+- 日期：2026-12-07
+- 对话类型：关键约束 / Batch C 四页去卡片化收尾轮（严格 1:1 命名口径，取代决策 P-10 / S-8）
+- 对话摘要：用户在实机截图对比收尾时明确要求专注时钟、健康记录、项目陪跑、数据统计四个页面严格照原型 1:1，界面叫法以原型原文为准；计划 `docs/plans/2026-12-05-batch-c-four-pages-decarding-plan.md` §12.1 的 P-10（沿用「进度任务」「新建倒计时」）与 S-8（沿用「导出统计图」）因此被取代。
+- 落地动作：项目陪跑页签 / 标题改为「进度项目 / 习惯打卡 / 重要日子」，右上新建按钮「新建项目 / 新建习惯 / 新建重要日子」，弹窗标题「新建 / 编辑重要日子」，习惯频率标签「每日」，空态提示同步；重要日子主卡与列表行日期改为中文长日期（`formatSceneLongDate`，仅该场景使用，未动公共 `formatDate`）；数据统计顶栏按钮改「导出报告」、睡眠分类页 KPI 改「平均睡眠」、速览改「喝水达标」；相关测试断言随改。
+- 后续约束：
+  1. 命名新口径：用户明确要求 1:1 复刻时，界面叫法以原型原文为准；只有涉及真实数据含义不同时才保留应用自己的叫法（已回填 §2.2 命名一致 Gate）。
+  2. 仍然保留的决策：H-2（餐后感受保持 6 档、睡眠影响因素保持全部标签——是存进记录并参与同步的真实数据）、F-4（专注页默认纸面背景）、S-5（热力图三档窗口切换）、S-9（不编造目标值、不画基准线）。
+- 关联模块：ProjectCompanionSceneHeader / CountdownFormModal / CountdownTimerScene / StatisticsScene / statisticsRange / GUARDRAILS §2.2 / batch-c 计划文档 §12.1
+
+- 日期：2026-12-07
+- 对话类型：防复犯 / 通用弹窗 PaperModal 的最小高度与内容区高度在弹窗范围内被多算
+- 错误现象：健康页短表单弹窗（睡眠 CSV 导入、睡眠记录、饮食录入、饮水目标、餐盘图标）标题区被撑到约 101px（应为 68）、按钮区约 94px（应为 64），表单结束后到按钮之间多出约 50~60px 空白带；下拉框与底部按钮之间也出现多余空白。
+- 原因：通用弹窗 `PaperModal` 经 portal 挂在页面根节点之外的 body 下，不在任何全局盒模型重置范围内，外框 / 标题区 / 按钮区按 content-box 计算，写好的最小高度 68 / 64 按「不含内边距」理解，实际渲染成含内边距的 101 / 94；另外内容区自身没有定位，弹窗量「内容自然高度」按子元素 offsetTop 计算，会把标题区高度重复算进内容区。
+- 正确做法：本轮只在各弹窗范围内修——`HealthRecordScene.css` 给五个弹窗补 `box-sizing: border-box` 与内容区 `position: relative`；项目陪跑「新建项目」（`pc-quick-modal`）、专注补录（`focus-log-paper-modal`）、统计导出弹窗也各自按弹窗范围修。通用文件 `src/components/paper/PaperModal.tsx` 与 `PaperModal.css` 未动，是否全站统一修待用户拍板；在此之前新弹窗出现同类空白带，先按弹窗范围补同样两条样式，不要顺手改通用文件。
+- 防复犯检查项：新增弹窗后必须在隔离数据目录实机截图核对标题区 / 按钮区高度与底部空白带；改动内容高度测量相关逻辑时，确认内容区是定位容器。
+- 关联模块：PaperModal / HealthRecordScene.css / SleepCsvImportModal / SleepRecordModal / focus-log-paper-modal / pc-quick-modal / StatExportModal
+
+- 日期：2026-12-07
+- 对话类型：防复犯 / 原型响应式分界数值不能直接照抄到应用
+- 错误现象：健康页照抄原型 880px 容器查询分界后，窄窗口下左「最近记录」栏过早折成页顶横排；统计页照抄原型 980px 分界后窄版排法同样提前触发。
+- 原因：原型 `2026-11-29-decarding-prototype.html` 的分界数值是在它自己的宽导航栏（约 298px）之外量的；应用左侧是窄图标栏（约 74~75px），同一窗口宽度下页面外壳比原型宽约 220px，照抄分界等于提前进入窄版。
+- 正确做法：分界按应用实际页面外壳宽度换算——健康页 880 调到 1100（`health-prototype.css` 容器查询），统计页 980 调到 1100（`stat-prototype.css` 与 `StatisticsScene.tsx` 的 `STAT_NARROW_SHELL_WIDTH`）。后续移植原型分界数值时，先确认原型的量法基准，再与自己的外壳宽度做差换算，不得直接照抄。
+- 关联模块：health-prototype.css / stat-prototype.css / StatisticsScene / HealthRecordScene / decarding-batch-c-electron-check
+
+- 日期：2026-12-06
+- 对话类型：关键约束 / Batch C 数据统计 1:1 原型复刻（决策 S-1 / S-4 / S-5 / S-7 / S-8 落地）
+- 对话摘要：用户确认数据统计页按 `docs/design/2026-11-29-decarding-prototype.html` 的 `#page-statistics` 1:1 重建，同时全部真实统计能力 100% 保留；旧「横向分页舞台 + 分类短文案胶囊」与原型「左维度目录 + 同页多图」骨架互斥，经用户拍板（决策 S-1）按原型废除翻页；热力图数据窗口拍板为「默认近 60 天原型形态 + 近 60 天 / 近半年 / 近一年三档切换」（决策 S-5）；本节条款与测试合同已随此修订。
+- 落地动作：`stat-prototype.css` 按原型 PAGE 7 / 第二轮 / 时段堆叠 / 无右栏 / 第十四轮段原样抽取（`#page-statistics` 前缀换算为 `.stat-shell` 作用域）；`StatisticsScene.tsx` 重建为 `stat-shell > wb-topbar + wb-workbench + stat-tooltip` 骨架，左维度目录 7 项全名 + 实时徽标；顶栏四页签 today/week/month/year + 日历图标钮开 RangePicker（自定义区间保留，决策 S-2）；导出改走 `StatExportModal`（仅 PNG 通道，决策 S-3）；`buildProgressHeatmapCells` 窗口参数化（60/184/366 天、锚今天、上限 400 防御）；旧分区组件（Focus/Progress/Sleep/Diet/CustomPieLabel/progressChart/GitHubHeatmap）与死测试删除，`SLEEP_FACTOR_META` 迁至 `src/constants/sleepFactors.ts`；滚动白名单收窄为 `statistics-heatmap-scroll`。
+- 后续约束：
+  1. 统计页 1:1 复刻已定稿：不得恢复横向翻页舞台、分类短文案胶囊与旧 `statistics-workspace` 卡片语言；样式差异必须定位到 `stat-prototype.css` 的原型来源行段。
+  2. KPI 与图卡读数一律由 `statisticsMetrics.ts` 派生真实数据，不得写死演示数值（决策 S-9）；无目标字段时不得虚构目标值，改为真实可得指标（任务完成率 / 作息达标率 / 喝水达标）。
+  3. 热力图三档窗口（近 60 天 / 近半年 / 近一年）锚定「今天」、末格为今天；一年前的活动不在本期窗口范围，若需更长窗口由用户另行扩展。
+  4. 导出按钮文案照原型为「导出报告」（2026-12-07 严格 1:1 收尾轮取代 S-8 的「沿用导出统计图」）；弹窗下拉只保留真实存在的 PNG 通道，不得放假的 Markdown 入口。
+- 关联模块：StatisticsScene / stat-prototype.css / statisticsMetrics / statisticsPageModel / StatExportModal / statisticsScrollContracts / decarding-batch-c-electron-check
 
 - 日期：2026-12-05
 - 对话类型：关键约束 / 正式架构升级（**方案 21：L 型一体外壳 + 四角圆角独立主画布**，**正式替代 `2026-12-04` 去 L 型左右通高外壳、悬浮窗控留白及 `2026-12-05 Batch B` 第 4 条安全带约束**）

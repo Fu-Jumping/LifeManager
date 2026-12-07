@@ -162,15 +162,17 @@
 
 看：
 
-- 共享入口与切换：`src/pages/ProjectCompanion/index.tsx`、`src/pages/ProjectCompanion/ProjectCompanion.css`、`src/pages/ProjectCompanion/components/ProjectCompanionSceneHeader.tsx`
-- 项目陪跑共享切换控件：`src/components/PaperSegmentedControl.tsx`、`src/components/PaperSegmentedControl.css`（原 `GreenhouseSegmentedControl` 已拆除）
+- 共享入口与切换：`src/pages/ProjectCompanion/index.tsx`、`src/pages/ProjectCompanion/ProjectCompanion.css`、`src/pages/ProjectCompanion/pc-prototype.css`（2026-12-06 Batch C 起原型 `#page-project` 1:1 样式都在此，习惯 / 重要日子子页同源；`ProjectCompanionSectionSwitch.tsx` 与两个场景独立 css 已删除）
+- 顶栏三段页签与动态新建按钮：`src/pages/ProjectCompanion/components/ProjectCompanionSceneHeader.tsx`（原型同款 tm-tablist，滑块随选中移动；`PaperSegmentedControl` 在本页退役）
 - 项目陪跑 section 配置：`src/pages/ProjectCompanion/components/ProjectCompanionSections.ts`
+- 左栏筛选与速览：`src/pages/ProjectCompanion/components/ProjectCompanionLeftRail.tsx`
 - 进度任务：`src/pages/ProjectCompanion/components/ProjectCompanionProgressPanel.tsx`、`src/pages/ProjectCompanion/components/ProjectCompanionProgressView.tsx`
+- 项目快编弹窗与页内 toast：`src/pages/ProjectCompanion/components/ProjectQuickEditModal.tsx`、`src/pages/ProjectCompanion/pcToastContext.ts`
 - 进度任务紧凑卡：`src/components/ProgressTaskItem.tsx`、`src/components/ProgressTaskItem.css`
 - 习惯数据壳：`src/pages/HabitTracker.tsx`
-- 习惯场景：`src/pages/HabitTracker/HabitTrackerScene.tsx`、`src/pages/HabitTracker/HabitTrackerScene.css`
+- 习惯场景：`src/pages/HabitTracker/HabitTrackerScene.tsx`
 - 倒计时数据壳：`src/pages/CountdownTimer.tsx`
-- 倒计时场景：`src/pages/CountdownTimer/CountdownTimerScene.tsx`、`src/pages/CountdownTimer/CountdownTimerScene.css`
+- 倒计时场景：`src/pages/CountdownTimer/CountdownTimerScene.tsx`（中文长日期 `formatSceneLongDate` 仅此场景使用）
 - 正式运行时素材：已拆除（`src/assets/figma-greenhouse/project-companion/*` 随温室素材整体删除）
 - 页面级生成空态：已拆除（`src/assets/generated-ui-assets/` 已删除，空态改用首页同款纸面 3D 图标）
 - 共享背景与页面切换：`src/App.tsx`、`src/index.css`
@@ -181,6 +183,8 @@
 - `project-companion-habits`
 - `project-companion-countdowns`
 - `project-companion-progress`
+- `pc-prototype`
+- `tm-tablist`
 - `habit-tracker-figma-scene`
 - `countdown-timer-figma-scene`
 - `paperFloatingPanelClassNames.datePicker`
@@ -188,6 +192,7 @@
 注意：
 
 - 整页为暖白纸面满铺；历史共享背景 `daily-summary-garden/garden-ground.png` 已删除，不得引用。
+- 页签、页面标题与新建按钮叫法照原型原文（`进度项目 / 习惯打卡 / 重要日子`，`新建项目 / 新建习惯 / 新建重要日子`；2026-12-07 严格 1:1 起取代决策 P-10 的沿用旧名口径）。
 - `project-companion-page` 进入后必须同时挂载进度、习惯、倒计时三个子页；切换只改变可见性，不要恢复 lazy 首次挂载等待。
 - `project-companion-page`、嵌入面板和两个场景根都必须保持 `height: 100% / min-height: 0 / overflow: hidden`，业务滚动只留在进度项目列表/记录流、习惯列表和倒计时记录列表内部。
 - 倒计时页隐藏时通过 `CountdownTimer active={false}` 暂停秒级 tick；不要卸载倒计时页来省 tick。
@@ -197,34 +202,43 @@
 - 进度任务、习惯、倒计时继续使用各自 command / repository / 主进程存储层边界，不要为了统一视觉合并数据模型。
 - 进度任务只在项目陪跑内使用摘要、项目卡和记录流；任务管理页不再暴露旧 `进度` 视图入口，历史 `progress` activeView 会回退到列表。
 
-## 4.1 我想改数据统计纸面工作台、横向分页或统计导出
+## 4.1 我想改数据统计纸面工作台、维度目录或统计导出
 
 看：
 
 - `src/pages/Statistics/index.tsx`
 - `src/pages/Statistics/StatisticsScene.tsx`
-- `src/pages/Statistics/StatisticsScene.css`
-- `src/pages/Statistics/statisticsMetrics.ts`
-- `src/pages/Statistics/statisticsPageModel.ts`
+- `src/pages/Statistics/stat-prototype.css`（原型 PAGE 7 / 第二轮 / 时段堆叠 / 无右栏 / 第十四轮段 1:1 抽取，2026-12-06 Batch C 起）
+- `src/pages/Statistics/statisticsMetrics.ts`（区间派生 + 热力图窗口 `buildProgressHeatmapCells`）
+- `src/pages/Statistics/statisticsPageModel.ts`（7 维目录 all/focus/tasks/progress/habits/sleep/diet）
 - `src/pages/Statistics/statisticsRange.ts`
 - `src/pages/Statistics/statisticsScrollContracts.ts`
-- `src/pages/Statistics/exportLogic.ts`
+- `src/pages/Statistics/exportLogic.ts`（today/week/month/year/custom 导出目标）
+- `src/pages/Statistics/components/StatExportModal.tsx`（导出弹窗，仅 PNG 通道）
+- `src/constants/sleepFactors.ts`（睡眠影响因素常量，导出链与派生共用）
 - 视觉 QA：`scripts/visual-qa/statistics-paper-parity.mjs`（温室素材已拆除，不再有 Figma 资产清单）
 
 搜索：
 
 - `statistics-figma-scene`
-- `statistics-horizontal-stage`
-- `statistics-category-nav`
-- `statistics-section-pager`
+- `stat-shell`
+- `stat-topbar`
+- `stat-left-rail`
+- `stat-center-stage`
+- `stat-heatmap-grid`
+- `stat-heat-window`
+- `stat-tooltip`
+- `stat-export-modal`
 - `STATISTICS_SCROLL_TEST_IDS`
 - `lmVisualPage=statistics`
 
 注意：
 
-- 2026-06-20 后数据统计纳入沉浸式工作台（历史为温室稿；2026-11-27 温室拆除后为纸面稿）；页面入口仍是 `src/pages/Statistics/index.tsx`，场景、横向分页、指标派生和滚动合同也放在同一 `src/pages/Statistics/*` 目录，避免 Windows 下大小写目录冲突。
+- 2026-12-06 Batch C 起统计页按原型重建为 `stat-shell > wb-topbar + wb-workbench(左维度目录 + 主画布) + stat-tooltip`：横向分页舞台、分类短文案胶囊、旧 `statistics-workspace` 卡片语言与 `StatisticsScene.css` 均已退役，不得恢复。
+- 热力图双形态（决策 S-5）：默认近 60 天原型网格（`stat-heatmap-grid`，20 列 60 格、末格今天、点选读数条）；近半年 / 近一年为横滚长条（`statistics-heatmap-scroll` + `stat-heatmap-grid--long`，瞬态滚动条白名单容器）。
+- 主画布挂原型 `scroll-hint-y` 自滚；`statisticsScrollContracts.ts` 白名单只剩 `statistics-heatmap-scroll`。
 - 统计页不再使用温室素材（`src/assets/figma-greenhouse/` 已整体删除），也不得从运行时代码引用 `.figma/*`。
-- 页面根、工作区、顶部控制栏、横向舞台和单屏容器不得作为业务滚动容器；只允许 `statisticsScrollContracts.ts` 中的卡内明细容器滚动。
+- 页面根与工作台不得作为业务滚动容器；只允许 `statisticsScrollContracts.ts` 中的白名单容器滚动。
 
 ## 5. 我想改周历竖线对齐、全天栏和网格滚动行为
 
@@ -267,10 +281,14 @@
 - `src/pages/focus-timer/useFocusTimerMedia.ts`
 - `src/pages/focus-timer/useFocusTargets.ts`
 - `src/pages/focus-timer/useFocusRecords.ts`
-- `src/pages/focus-timer/FocusTimerPaperScene.tsx`
+- `src/pages/focus-timer/useSegmentedThumb.ts`（分段选中滑块尺寸计算，顶部模式切换条与左栏页签共用）
+- `src/pages/focus-timer/FocusTimerPaperScene.tsx`（场景壳：`focus-shell > focus-left-rail + focus-canvas`）
+- `src/pages/focus-timer/FocusCanvas.tsx`（中央舞台与顶部模式切换条；原 `FocusMainCard` / `FocusGoalCard` / `FocusModePill` 已删除）
+- `src/pages/focus-timer/FocusLeftRail.tsx`（左栏「今日任务 / 习惯打卡」页签）
+- `src/pages/focus-timer/FocusDock.tsx`（底部控制坞）
+- `src/pages/focus-timer/focus-prototype.css`（原型 `#page-focus` 1:1 样式；原 `FocusTimerPaperScene.css` 已删除）
+- `src/pages/focus-timer/prototypeIcons.tsx`（原型内联 SVG 图标，含进入全屏 / 退出全屏 / 沉浸页退出三态）
 - `src/pages/focus-timer/FocusFullscreenScene.tsx`
-- `src/pages/focus-timer/FocusMainCard.tsx`
-- `src/pages/focus-timer/FocusGoalCard.tsx`
 - `src/pages/focus-timer/FocusGrowthPanel.tsx`
 - `src/pages/focus-timer/FocusContentPicker.tsx`
 - `src/pages/focus-timer/FocusTimerBackgroundPanel.tsx`
@@ -293,7 +311,10 @@
 - `focusFloating`
 - `focus-floating-window`
 - `focus-paper-scene`
-- `focus-main-card`
+- `focus-canvas`
+- `focus-left-rail`
+- `focus-log-paper-modal`
+- `focus-prototype`
 - `focus-control-buttons`
 - `focus-fullscreen-scene`
 - `useFocusTimerController`
@@ -302,7 +323,7 @@
 
 注意：
 
-- 普通页是纸面执行台（历史称温室执行台；2026-11-27 温室拆除），全屏态是独立沉浸窗；唯一内置背景预设为「纸面光影」（`focus-paper-background.png`）。
+- 普通页是纸面执行台（历史称温室执行台；2026-11-27 温室拆除；2026-12-06 去卡片化起按原型重建为左栏 + 中央画布 + 底部控制坞，样式在 `focus-prototype.css`），全屏态是独立沉浸窗；唯一内置背景预设为「纸面光影」（`focus-paper-background.png`）。
 - 2026-06-05 后专注会话运行态不再属于 renderer 页面本地 hook；主进程 `focusSessionRuntime` 是唯一 source of truth，主页面和悬浮窗都只能订阅 snapshot 并通过 IPC 发起 start/pause/resume/stop。
 - 悬浮窗 renderer 是 `src/focus-floating/FocusFloatingWindowApp.tsx`，由 `src/main.tsx` 的 `focusFloating=1` 分流加载；`notes-export=1` 必须继续优先于 `focusFloating=1`。
 - 专注记录保存必须经过 `electron/focusSessionCommandAdapter.ts` 复用 `src/commands/focus.ts`，不要把跨午夜拆分、dailyStats、任务耗时、习惯记录或 progress 派生重新写回 renderer。
@@ -341,8 +362,11 @@
 看：
 
 - `src/pages/HealthRecord/index.tsx`
-- `src/pages/HealthRecord/components/HealthRecordScene.tsx`
-- `src/pages/HealthRecord/HealthRecordScene.css`
+- `src/pages/HealthRecord/components/HealthRecordScene.tsx`（场景壳：顶栏「折叠钮 + 饮食与饮水 / 睡眠记录 页签 + CSV 钮 + 日期导航 + 回到今天」→ 工作台「左最近记录栏 + 主舞台」→ 页内 toast；切页签或进入时间线编辑态经 `HEALTH_RECORD_SCROLL_TOP_EVENT` 滚回顶部）
+- `src/pages/HealthRecord/HealthRecordScene.css`（含五个弹窗范围内的 `box-sizing: border-box` 与内容区 `position: relative` 修正）
+- `src/pages/HealthRecord/health-prototype.css`（原型 `#page-health` 1:1 样式；窄窗口容器查询分界 `< 1100px`，左最近记录栏变页顶横向卡片）
+- `src/pages/HealthRecord/components/HealthRecentRail.tsx`、`HealthPageChrome.tsx`、`TopbarButtons.tsx`、`HealthToast.tsx`
+- `src/pages/HealthRecord/components/SleepCsvImportModal.tsx`、`SleepQuickAdjust.tsx`、`healthMetrics.ts`、`healthPrototypeIcons.tsx`
 - `src/pages/HealthRecord/components/SleepHealthSection.tsx`
 - `src/pages/HealthRecord/components/DietHealthSection.tsx`
 - `src/pages/DietRecord/components/DietQuickEntryCard.tsx`
@@ -358,12 +382,15 @@
 - `health-diet-layout`
 - `health-sleep-history-scroll`
 - `health-diet-timeline-scroll`
+- `water-intake-panel`
+- `sleep-csv-paper-modal`
 - `lmVisualPage=health-sleep`
 - `lmVisualPage=health-diet`
 
 注意：
 
 - 健康记录页是 scenic/full-bleed 页面，整页与局部均为纸面视觉（历史 health Figma 背景已随温室素材拆除）。
+- 原型 `#page-health` 的窄窗口分界 880px 是在原型自身宽导航栏之外量的；应用左侧是窄图标栏，分界统一换算为 1100px，不得直接照抄 880。
 - 页面根、scene 壳、hero、主舞台外壳不得成为业务滚动容器；历史列表、导入预览、饮食时间线、录入表单、右栏和常吃列表等业务滚动必须使用 `useTransientScrollbar`。
 - 饮食、饮水、睡眠写入继续走 `src/commands/wellness.ts` 和 `src/commands/settings.ts`，不要把主进程存储层（SQLite）写入逻辑散回页面层。
 

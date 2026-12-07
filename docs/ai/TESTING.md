@@ -137,6 +137,8 @@ node scripts/visual-qa/task-manager-paper-parity.mjs --base-url http://127.0.0.1
 - `src/pages/ProjectCompanion/ProjectCompanion.test.tsx`
 - `src/pages/ProjectCompanion/ProjectCompanion.figmaScene.test.tsx`
 - `src/pages/ProjectCompanion/ProjectCompanion.paperContract.test.tsx`
+- `src/pages/ProjectCompanion/components/ProjectCompanionLeftRail.test.tsx`
+- `src/pages/ProjectCompanion/components/ProjectQuickEditModal.test.tsx`
 - `src/pages/ProjectCompanion/components/ProjectCompanionProgressView.test.tsx`
 - `src/App.projectCompanionNavigation.test.tsx`
 - `src/components/ProgressTaskItem.test.tsx`
@@ -160,7 +162,7 @@ npx vite --host 127.0.0.1 --port 5180 --strictPort
 node scripts/visual-qa/project-companion-paper-parity.mjs --base-url http://127.0.0.1:5180
 ```
 
-视觉验收必须覆盖 `1920x1080`、`2048x1216` 与 `1180x860`，并检查三个子页（进度任务、习惯打卡、重要日子）均为暖白纸面满铺（`#FBF9F6` 底、白卡、无玻璃模糊）、scenic 容器无共享温室背景、无温室运行时素材请求、纸面头部白卡、最大 `1500px` 居中轨道、页面本身不滚动且业务滚动只出现在进度项目列表/记录流、习惯列表/习惯管理或倒计时记录列表内部、瞬态滚动条生效、accent 跟随当前主题而中性色不变、进入项目陪跑后三个子页均已挂载且切换无首次加载等待、倒计时隐藏态不跑秒级 tick、进度页摘要/项目卡/记录流真实可见、习惯 DatePicker 使用纸面浮层且没有原生日期输入、习惯近 7 天点位来自真实 `HabitRecord`、习惯日历整月日期全部可见且高于本周概览、习惯页不再渲染“习惯构成”、纸面空态 3D 图标生效且无 `generated-ui-assets` 生成贴图、侧边栏不再出现旧 `习惯打卡` / `未来倒计时` 入口、任务管理顶部不再出现旧 `进度` 视图入口。运行时 `img` 与 CSS URL 均不得指向 `.figma/*` 或已删除的温室素材目录。
+视觉验收必须覆盖 `1920x1080`、`2048x1216` 与 `1180x860`，并检查三个子页（进度项目、习惯打卡、重要日子）均为暖白纸面满铺（`#FBF9F6` 底、白卡、无玻璃模糊）、scenic 容器无共享温室背景、无温室运行时素材请求、原型顶栏三段页签与右侧动态新建按钮正常、页面本身不滚动且业务滚动只出现在进度项目列表/记录流、习惯列表/习惯管理或倒计时记录列表内部、瞬态滚动条生效、accent 跟随当前主题而中性色不变、进入项目陪跑后三个子页均已挂载且切换无首次加载等待、倒计时隐藏态不跑秒级 tick、进度页摘要/项目卡/记录流真实可见、习惯 DatePicker 使用纸面浮层且没有原生日期输入、习惯近 7 天点位来自真实 `HabitRecord`、习惯日历整月日期全部可见且高于本周概览、习惯页不再渲染“习惯构成”、纸面空态 3D 图标生效且无 `generated-ui-assets` 生成贴图、侧边栏不再出现旧 `习惯打卡` / `未来倒计时` 入口、任务管理顶部不再出现旧 `进度` 视图入口。运行时 `img` 与 CSS URL 均不得指向 `.figma/*` 或已删除的温室素材目录。
 
 ### 3.3.2 Startup / Splash / 启动预热
 
@@ -218,6 +220,7 @@ node scripts/verify-startup-build.mjs
 优先看：
 
 - `src/pages/Statistics/StatisticsScene.test.tsx`
+- `src/pages/Statistics/StatisticsScene.categories.test.tsx`
 - `src/pages/Statistics/Statistics.lazySections.test.tsx`
 - `src/pages/Statistics/Statistics.defaultExportFlow.test.tsx`
 - `src/pages/Statistics/Statistics.customExport.test.tsx`
@@ -226,17 +229,29 @@ node scripts/verify-startup-build.mjs
 - `src/pages/Statistics/Statistics.dailyStatsFallback.test.tsx`
 - `src/pages/Statistics/Statistics.recurringTasks.test.ts`
 - `src/pages/Statistics/Statistics.mediaAuthorization.test.tsx`
+- `src/pages/Statistics/statisticsMetrics.extended.test.ts`
+- `src/pages/Statistics/exportLogic.test.ts`
+- `src/pages/Statistics/components/StatExportModal.test.tsx`
 - `src/App.scenicPageLayout.test.tsx`
 
 数据统计纸面工作台推荐定向命令：
 
 ```powershell
 npx vitest run src/App.scenicPageLayout.test.tsx --reporter=verbose
-npx vitest run src/pages/Statistics/StatisticsScene.test.tsx src/pages/Statistics/Statistics.lazySections.test.tsx src/pages/Statistics/Statistics.defaultExportFlow.test.tsx src/pages/Statistics/Statistics.customExport.test.tsx src/pages/Statistics/Statistics.exportPath.test.tsx src/pages/Statistics/Statistics.dailySummarySectionVisibility.test.tsx src/pages/Statistics/Statistics.dailyStatsFallback.test.tsx src/pages/Statistics/Statistics.recurringTasks.test.ts src/pages/Statistics/Statistics.mediaAuthorization.test.tsx --reporter=verbose
-npx vitest run src/pages/Statistics/components/Progress/ProgressStatistics.matrixLayout.test.tsx src/pages/Statistics/components/Sleep/SleepStatistics.test.tsx src/pages/Statistics/components/Diet/DietStatistics.test.tsx --reporter=verbose
+npx vitest run src/pages/Statistics --reporter=verbose
 ```
 
+> 2026-12-06 Batch C：旧分区组件测试（`progressChart.test.ts`、三个 `ProgressStatistics.*`、`SleepStatistics`、`DietStatistics`）已随旧分区组件删除；`StatisticsScene.test.tsx` 按原型 `stat-shell` 骨架重写（顶栏四页签、7 维目录、热力图双形态与窗口切换、读数气泡、导出弹窗合同）；导出链测试改为「页签按钮 → 导出按钮开弹窗 → 弹窗确认」交互。
+
 数据统计视觉 QA：
+
+```powershell
+node scripts/visual-qa/statistics-decarding-electron-check.mjs
+```
+
+隔离数据目录的 Electron 实机验收（2026-12-06 Batch C 新增）：自动注入真实数据并核对 31 项——7 维目录与徽标、四页签时段分布非空（本周/本月/本年）、热力图 60 天默认形态与三档窗口切换、点选读数条、入睡分布区间口径、顶栏对称实测、左栏收起、读数气泡、导出弹窗确认后 PNG 真实落盘到隔离目录（`LifeManager_Statistics_today_*` 命名合同）、AI 悬浮球共存、1180×860 窄屏抽屉与遮罩、无横向溢出、乱码守卫、深色渲染、无控制台错误。报告与截图落 `artifacts/visual-qa/statistics-decarding-check/`。
+
+网页视觉对照脚本（需 dev 渲染实例，选择器待适配后复跑）：
 
 ```powershell
 $env:LM_RENDERER_ONLY='1'
@@ -244,7 +259,7 @@ npx vite --host 127.0.0.1 --port 5180 --strictPort
 node scripts/visual-qa/statistics-paper-parity.mjs --base-url http://127.0.0.1:5180
 ```
 
-脚本输出到 `artifacts/visual-qa/statistics-paper/`。metadata 需要记录统计场景根、纸面背景 `#FBF9F6`、白卡无玻璃模糊、无温室装饰与温室素材请求、顶部控制栏是否溢出、横向舞台是否隐藏纵向滚动、分类按钮短文案与完整名、分页点是否只显示当前分类内子页、导出按钮文字、卡内滚动白名单和旧主滚动容器是否消失。
+脚本输出到 `artifacts/visual-qa/statistics-paper/`。metadata 需要记录统计场景根 `statistics-figma-scene`、纸面白面背景、左栏暖白分层、无玻璃模糊浮盒、无温室装饰与温室素材请求、顶栏左右对称、7 维目录徽标随区间变化、热力图默认近 60 天原型形态（20 列 60 格、末格今天、点选读数条）与三档窗口切换、读数气泡显隐、导出弹窗开/关、白名单滚动容器瞬态滚动条。
 
 ### 3.4.1 HealthRecord / 健康记录
 
@@ -254,6 +269,10 @@ node scripts/visual-qa/statistics-paper-parity.mjs --base-url http://127.0.0.1:5
 - `src/pages/HealthRecord/HealthRecordScene.test.tsx`
 - `src/pages/HealthRecord/components/SleepHealthSection.test.tsx`
 - `src/pages/HealthRecord/components/SleepHealthSection.layout.test.tsx`
+- `src/pages/HealthRecord/components/SleepCsvImportModal.test.tsx`
+- `src/pages/HealthRecord/components/SleepQuickAdjust.test.tsx`
+- `src/pages/HealthRecord/components/HealthRecentRail.test.tsx`
+- `src/pages/HealthRecord/components/HealthToast.test.tsx`
 - `src/pages/HealthRecord/components/DietHealthSection.layout.test.tsx`
 - `src/pages/DietRecord/DietRecord.layout.test.tsx`
 - `src/pages/DietRecord/DietRecord.aiEntry.test.tsx`
@@ -278,7 +297,21 @@ npx vite --host 127.0.0.1 --port 5180 --strictPort
 node scripts/visual-qa/health-paper-parity.mjs --base-url http://127.0.0.1:5180
 ```
 
-脚本输出到 `artifacts/visual-qa/health-paper/`。metadata 需要记录健康场景根、active section、纸面背景与白卡无玻璃、无温室图片请求、hero、主舞台、三栏盒子、业务滚动白名单和异常外层滚动。健康页 key `8` 是 scenic 页面，整页与局部均为纸面视觉；睡眠记录等弹窗使用 `PaperModal`（测试 id 为 `sleep-record-paper-modal`）。
+脚本输出到 `artifacts/visual-qa/health-paper/`。metadata 需要记录健康场景根、active section（`饮食与饮水 / 睡眠记录`）、纸面背景与白卡无玻璃、无温室图片请求、顶栏页签、左最近记录栏、主舞台、业务滚动白名单和异常外层滚动。健康页 key `8` 是 scenic 页面，整页与局部均为纸面视觉；睡眠记录等弹窗使用 `PaperModal`（测试 id 为 `sleep-record-paper-modal`）。
+
+### 3.4.2 Batch C 四页去卡片化 Electron 实机检查（focus / health / project / statistics）
+
+隔离数据目录的 Electron 实机验收（2026-12-06 Batch C 新增，2026-12-07 收尾轮加固）：
+
+```powershell
+node scripts/visual-qa/decarding-batch-c-electron-check.mjs
+```
+
+- 全量输出到 `artifacts/visual-qa/decarding-batch-c/`（报告随写，不攒到最后一次性落盘）。
+- 迭代时只跑一部分：`LM_BATCH_PAGES=focus,health,project,statistics`、`LM_BATCH_MODES=light,dark`、`LM_BATCH_SIZES=1440x900,1180x860,1920x1080`，任设一个即按部分运行，输出改放 `decarding-batch-c-partial`，不覆盖全量结果。
+- 防卡死看门狗：`LM_BATCH_STALL_MINUTES`（默认 6 分钟）内无任何进展就记录失败、落盘报告、关闭自启应用并退出（退出码 3）。
+- 应用启动失败自动重试一次；补录时间按运行当时的时间计算；每次切页面后把滚动位置归零并把鼠标挪离导航，避免悬停提示气泡留在截图里。
+- 退出码：全部通过 `0`；有检查未通过 `1`；脚本自身异常 `2`；看门狗结束 `3`。
 
 ### 3.5 FocusTimer / 专注悬浮窗
 
@@ -305,6 +338,10 @@ node scripts/visual-qa/health-paper-parity.mjs --base-url http://127.0.0.1:5180
 - `src/pages/focus-timer/useFocusSessionBridge.test.tsx`
 - `src/pages/focus-timer/useFocusTimerController.test.tsx`
 - `src/pages/focus-timer/FocusTimerPaperScene.test.tsx`
+- `src/pages/focus-timer/FocusLeftRail.test.tsx`
+- `src/pages/focus-timer/useFocusTodayStats.test.tsx`
+- `src/pages/focus-timer/useFocusZenAndShortcuts.test.tsx`
+- `src/pages/focus-timer/focusTimerProgress.test.ts`
 - `src/focus-floating/FocusFloatingWindowApp.test.tsx`
 - `src/pages/FocusTimer.pauseResume.test.tsx`
 - `src/pages/FocusTimer.notificationSync.test.tsx`
