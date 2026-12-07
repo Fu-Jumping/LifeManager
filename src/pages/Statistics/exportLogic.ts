@@ -4,7 +4,7 @@ import type { ProgressRecord } from '../../types';
 
 dayjs.extend(isoWeek);
 
-export type StatisticsRangeType = 'today' | 'week' | 'month' | 'custom';
+export type StatisticsRangeType = 'today' | 'week' | 'month' | 'year' | 'custom';
 export type StatisticsExportTemplate = 'daily' | 'weekly' | 'monthly' | 'range';
 
 export type StatisticsRange = {
@@ -122,6 +122,21 @@ export const resolveStatisticsExportTarget = ({
 
   if (rangeType === 'custom') {
     const effectiveRange = normalizeRange(dateRange);
+
+    return {
+      effectiveRange,
+      exportTemplate: 'range',
+      fileNameToken: formatRangeToken(effectiveRange),
+    };
+  }
+
+  if (rangeType === 'year') {
+    // 决策 S-2：本年区间取所选年份的 1 月 1 日至 12 月 31 日，复用自定义区间模板与文件名口径。
+    const year = dateRange.start.year();
+    const effectiveRange = normalizeRange({
+      start: dayjs(`${year}-01-01`),
+      end: dayjs(`${year}-12-31`),
+    });
 
     return {
       effectiveRange,

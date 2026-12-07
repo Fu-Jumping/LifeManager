@@ -23,7 +23,7 @@ describe('UI visible copy stays in Chinese', () => {
     const dataSettingsSource = readSource('../src/components/settings/DataSettings.tsx');
     const userOptionsModalContentSource = readSource('../src/components/UserOptionsModalContent.tsx');
     const dailySummarySource = readSource('../src/pages/DailySummary.tsx');
-    const heatmapSource = readSource('../src/components/Heatmap/GitHubHeatmap.tsx');
+    const heatmapSource = readSource('../src/pages/Statistics/StatisticsScene.tsx');
 
     const englishResidue = [
       [focusTimerSource, 'Focus log saved'],

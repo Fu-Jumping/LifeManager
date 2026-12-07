@@ -1,87 +1,34 @@
-export type StatisticsCategoryKey = 'all' | 'focus' | 'progress' | 'sleep' | 'diet';
+// 数据统计维度模型：按原型 PAGE 7 的左维度目录 7 项 1:1（决策 S-1 / S-4）。
+// 旧「分类短文案 + 横向翻页」合同随翻页舞台退役（决策 S-1），目录直接使用全名。
+export type StatisticsCategoryKey = 'all' | 'focus' | 'tasks' | 'progress' | 'habits' | 'sleep' | 'diet';
 
-export type StatisticsScreenId =
-  | 'overview'
-  | 'focus-summary'
-  | 'focus-detail'
-  | 'progress-summary'
-  | 'progress-detail'
-  | 'progress-heatmap'
-  | 'sleep-summary'
-  | 'sleep-detail'
-  | 'diet-summary'
-  | 'diet-detail';
+export type StatisticsCategoryIconKey = (typeof STATISTICS_CATEGORY_ICON_KEYS)[StatisticsCategoryKey];
 
 export type StatisticsCategory = {
   key: StatisticsCategoryKey;
-  shortLabel: string;
   fullLabel: string;
-  iconKey: keyof typeof STATISTICS_CATEGORY_ICON_KEYS;
-  screens: StatisticsScreenId[];
+  iconKey: StatisticsCategoryIconKey;
 };
 
 export const STATISTICS_CATEGORY_ICON_KEYS = {
-  all: 'all',
-  focus: 'focus',
-  progress: 'progress',
-  sleep: 'sleep',
-  diet: 'diet',
+  all: 'table',
+  focus: 'bolt',
+  tasks: 'checklist',
+  progress: 'fire',
+  habits: 'star',
+  sleep: 'moon',
+  diet: 'utensils',
 } as const;
 
 export const STATISTICS_CATEGORIES: StatisticsCategory[] = [
-  {
-    key: 'all',
-    shortLabel: '全部',
-    fullLabel: '全部总览',
-    iconKey: 'all',
-    screens: ['overview'],
-  },
-  {
-    key: 'focus',
-    shortLabel: '专注',
-    fullLabel: '专注与习惯',
-    iconKey: 'focus',
-    screens: ['focus-summary', 'focus-detail'],
-  },
-  {
-    key: 'progress',
-    shortLabel: '项目',
-    fullLabel: '进度追踪',
-    iconKey: 'progress',
-    screens: ['progress-summary', 'progress-detail', 'progress-heatmap'],
-  },
-  {
-    key: 'sleep',
-    shortLabel: '睡眠',
-    fullLabel: '睡眠分析',
-    iconKey: 'sleep',
-    screens: ['sleep-summary', 'sleep-detail'],
-  },
-  {
-    key: 'diet',
-    shortLabel: '饮食',
-    fullLabel: '饮食健康',
-    iconKey: 'diet',
-    screens: ['diet-summary', 'diet-detail'],
-  },
+  { key: 'all', fullLabel: '全部总览', iconKey: STATISTICS_CATEGORY_ICON_KEYS.all },
+  { key: 'focus', fullLabel: '专注投入', iconKey: STATISTICS_CATEGORY_ICON_KEYS.focus },
+  { key: 'tasks', fullLabel: '任务完成', iconKey: STATISTICS_CATEGORY_ICON_KEYS.tasks },
+  { key: 'progress', fullLabel: '项目与热力图', iconKey: STATISTICS_CATEGORY_ICON_KEYS.progress },
+  { key: 'habits', fullLabel: '习惯坚持', iconKey: STATISTICS_CATEGORY_ICON_KEYS.habits },
+  { key: 'sleep', fullLabel: '睡眠记录', iconKey: STATISTICS_CATEGORY_ICON_KEYS.sleep },
+  { key: 'diet', fullLabel: '饮食与饮水', iconKey: STATISTICS_CATEGORY_ICON_KEYS.diet },
 ];
 
 export const getStatisticsCategory = (key: StatisticsCategoryKey): StatisticsCategory =>
   STATISTICS_CATEGORIES.find((category) => category.key === key) ?? STATISTICS_CATEGORIES[0];
-
-export const getStatisticsScreenLabel = (screenId: StatisticsScreenId): string => {
-  const labels: Record<StatisticsScreenId, string> = {
-    overview: '核心总览',
-    'focus-summary': '摘要趋势',
-    'focus-detail': '明细分布',
-    'progress-summary': '项目摘要',
-    'progress-detail': '项目明细',
-    'progress-heatmap': '贡献热力',
-    'sleep-summary': '睡眠趋势',
-    'sleep-detail': '影响分析',
-    'diet-summary': '饮水趋势',
-    'diet-detail': '饮食分布',
-  };
-
-  return labels[screenId];
-};

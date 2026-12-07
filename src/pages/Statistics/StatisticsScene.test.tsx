@@ -1,8 +1,7 @@
 import dayjs from 'dayjs';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
-import type { ReactNode } from 'react';
 
 import type { DBData } from '../../types';
 import StatisticsScene from './StatisticsScene';
@@ -15,30 +14,10 @@ const nodeFs = (
     };
   }
 ).getBuiltinModule('fs');
-const statisticsCss = nodeFs.readFileSync('src/pages/Statistics/StatisticsScene.css', 'utf8');
+const statCss = nodeFs.readFileSync('src/pages/Statistics/stat-prototype.css', 'utf8');
 const statisticsSource = nodeFs.readFileSync('src/pages/Statistics/StatisticsScene.tsx', 'utf8');
 
-const getCssBlock = (cssText: string, selectorPattern: RegExp) => {
-  const match = cssText.match(selectorPattern);
-  expect(match).not.toBeNull();
-  return match?.[1] ?? '';
-};
-
-vi.mock('recharts', () => ({
-  ResponsiveContainer: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  PieChart: ({ children }: { children: ReactNode }) => <svg>{children}</svg>,
-  Pie: ({ children }: { children: ReactNode }) => <g>{children}</g>,
-  Cell: () => <g />,
-  Tooltip: () => null,
-  Legend: () => null,
-  LineChart: ({ children }: { children: ReactNode }) => <svg>{children}</svg>,
-  Line: () => <g />,
-  XAxis: () => <g />,
-  YAxis: () => <g />,
-  CartesianGrid: () => <g />,
-  BarChart: ({ children }: { children: ReactNode }) => <svg>{children}</svg>,
-  Bar: () => <g />,
-}));
+const today = dayjs();
 
 const createDb = (): DBData => ({
   tasks: [
@@ -49,6 +28,7 @@ const createDb = (): DBData => ({
       isDailyPlan: false,
       timeSpent: 0,
       scene: 'project',
+      dateMode: 'progress',
       progressConfig: { type: 'count', target: 10, unit: '次' },
       createdAt: '2026-06-01T08:00:00.000Z',
       updatedAt: '2026-06-01T08:00:00.000Z',
@@ -57,17 +37,38 @@ const createDb = (): DBData => ({
   taskOccurrences: [],
   habits: [],
   habitRecords: [],
-  focusLogs: [],
+  focusLogs: [
+    {
+      id: 'focus-1',
+      taskId: 'task-1',
+      date: today.format('YYYY-MM-DD'),
+      startTime: '09:00',
+      endTime: '10:00',
+      duration: 60,
+      tag: '学习',
+      createdAt: today.format('YYYY-MM-DDT08:00:00.000Z'),
+      updatedAt: today.format('YYYY-MM-DDT08:00:00.000Z'),
+    },
+  ],
   progressRecords: [
     {
       id: 'progress-1',
       taskId: 'project-1',
-      date: '2026-06-18',
-      delta: 1,
+      date: today.format('YYYY-MM-DD'),
+      delta: 8,
       unitType: 'count',
       note: '推进项目',
-      createdAt: '2026-06-18T08:00:00.000Z',
-      updatedAt: '2026-06-18T08:00:00.000Z',
+      createdAt: today.format('YYYY-MM-DDT08:00:00.000Z'),
+      updatedAt: today.format('YYYY-MM-DDT08:00:00.000Z'),
+    },
+    {
+      id: 'progress-2',
+      taskId: 'project-1',
+      date: today.subtract(1, 'day').format('YYYY-MM-DD'),
+      delta: 2,
+      unitType: 'count',
+      createdAt: today.subtract(1, 'day').format('YYYY-MM-DDT08:00:00.000Z'),
+      updatedAt: today.subtract(1, 'day').format('YYYY-MM-DDT08:00:00.000Z'),
     },
   ],
   countdowns: [],
@@ -92,17 +93,18 @@ const createDb = (): DBData => ({
 
 const renderScene = (overrides: Partial<React.ComponentProps<typeof StatisticsScene>> = {}) => render(
   <StatisticsScene
-    data={createDb()}
+    data={overrides.data ?? createDb()}
     rangeType={overrides.rangeType ?? 'week'}
-    dateRange={overrides.dateRange ?? [dayjs('2026-06-15'), dayjs('2026-06-21')]}
-    onRangeTypeChange={vi.fn()}
+    dateRange={overrides.dateRange ?? [dayjs().startOf('week'), dayjs().endOf('week')]}
+    onRangeTypeChange={overrides.onRangeTypeChange ?? vi.fn()}
     onDateRangeChange={overrides.onDateRangeChange ?? vi.fn()}
-    onExport={vi.fn()}
+    onExport={overrides.onExport ?? vi.fn()}
     startOfWeek={overrides.startOfWeek ?? 1}
+    initialCategoryKey={overrides.initialCategoryKey}
   />,
 );
 
-describe('StatisticsScene paper contracts', () => {
+describe('StatisticsScene paper contracts（原型 stat-shell 骨架）', () => {
   it('renders a full-bleed paper workbench without any greenhouse background contract', () => {
     renderScene();
 
@@ -112,175 +114,176 @@ describe('StatisticsScene paper contracts', () => {
     expect(scene).not.toHaveAttribute('data-background-asset');
     expect(scene).toHaveClass('paper-page--workbench');
     expect(document.querySelector('.statistics-figma-scene__lower-bg')).not.toBeInTheDocument();
-    expect(screen.getByTestId('statistics-workspace')).toBeInTheDocument();
-    expect(screen.getByTestId('statistics-export-button')).toHaveTextContent('导出统计图');
-    expect(screen.getByTestId('statistics-export-button')).toHaveClass('paper-button');
-    expect(screen.getByTestId('statistics-export-button').querySelector('img')).not.toBeInTheDocument();
+    expect(screen.getByTestId('stat-shell')).toBeInTheDocument();
+    expect(screen.getByTestId('statistics-export-button')).toHaveTextContent('导出报告');
     expect(document.body.innerHTML).not.toContain('.figma');
     expect(document.body.innerHTML).not.toContain('data-asset-name=');
   });
 
-  it('keeps short category labels and full accessible names', () => {
+  it('builds the prototype topbar with sidebar toggle, range tablist and export button', () => {
     renderScene();
 
-    expect(screen.getByRole('tab', { name: '全部总览' })).toHaveTextContent('全部');
-    expect(screen.getByRole('tab', { name: '专注与习惯' })).toHaveTextContent('专注');
-    expect(screen.getByRole('tab', { name: '进度追踪' })).toHaveTextContent('项目');
-    expect(screen.getByRole('tab', { name: '睡眠分析' })).toHaveTextContent('睡眠');
-    expect(screen.getByRole('tab', { name: '饮食健康' })).toHaveTextContent('饮食');
-    expect(screen.getByTestId('statistics-category-nav')).toHaveAttribute('aria-label', '统计分类');
+    const toggle = screen.getByTestId('stat-toggle-left-btn');
+    expect(toggle).toHaveClass('sidebar-toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    const tablist = screen.getByTestId('stat-range-tabs');
+    expect(tablist).toHaveClass('tm-tablist');
+    expect(tablist.querySelector('.seg-thumb')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '今日' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: '本周' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '本月' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: '本年' })).toHaveAttribute('aria-pressed', 'false');
+
+    expect(screen.getByTestId('stat-range-label')).toBeInTheDocument();
+    expect(screen.getByTestId('stat-custom-range-button')).toHaveAttribute('aria-label', '选择自定义区间');
+    expect(screen.queryByTestId('statistics-horizontal-stage')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('statistics-section-pager')).not.toBeInTheDocument();
   });
 
-  it('uses only paper tokens and paper chart accents in CSS and source', () => {
-    const sceneBlock = getCssBlock(statisticsCss, /\.statistics-figma-scene\s*\{([\s\S]*?)\n\}/);
-    expect(sceneBlock).toContain('background: var(--lm-paper-bg)');
-    expect(sceneBlock).toContain('animation: statistics-paper-enter var(--lm-paper-motion-base)');
-    expect(sceneBlock).not.toContain('backdrop-filter');
+  it('switches ranges through the prototype tablist and reports back to the page', () => {
+    const onRangeTypeChange = vi.fn();
+    const { rerender } = renderScene({ onRangeTypeChange });
 
-    const workspaceBlock = getCssBlock(statisticsCss, /\.statistics-workspace\s*\{([\s\S]*?)\n\}/);
-    expect(workspaceBlock).toContain('width: min(calc(100% - 32px), 1500px)');
-    expect(workspaceBlock).toContain('transform: translateX(-50%)');
-    expect(workspaceBlock).not.toContain('var(--greenhouse-');
-    expect(workspaceBlock).not.toContain('box-shadow');
-
-    const cardBlock = getCssBlock(
-      statisticsCss,
-      /\.statistics-metric-card,\s*\.statistics-chart-card,\s*\.statistics-detail-card,\s*\.statistics-progress-kpi\s*\{([\s\S]*?)\n\}/,
-    );
-    expect(cardBlock).toContain('border-radius: var(--lm-paper-radius-md, 12px)');
-    expect(cardBlock).toContain('background: var(--lm-paper-surface, #fff)');
-    expect(cardBlock).toContain('box-shadow: none');
-
-    expect(statisticsCss).not.toContain('condensation');
-    expect(statisticsCss).not.toContain('backdrop-filter');
-    // 负向守卫：确认已删除的温室素材路径与变量不再出现。
-    expect(statisticsCss).not.toContain('figma-greenhouse');
-    expect(statisticsCss).not.toContain('--greenhouse-');
-    expect(statisticsCss).not.toContain('--statistics-glass-');
-    expect(statisticsCss).not.toContain('linear-gradient');
-    expect(statisticsCss).toContain('var(--lm-paper-accent');
-
-    expect(statisticsSource).not.toContain('figmaGreenhouseAssets');
-    expect(statisticsSource).not.toContain('figmaGreenhouseAssetGroups');
-    expect(statisticsSource).not.toContain('GreenhouseSegmentedControl');
-    // 负向守卫：确认已删除的温室浮动面板引用不再出现。
-    expect(statisticsSource).not.toContain('greenhouseModalFloatingPanelClassNames');
-    expect(statisticsSource).not.toContain('data-background-source');
-    expect(statisticsSource).toContain("getPropertyValue('--lm-paper-accent')");
-  });
-
-  it('pages horizontally with arrows and keyboard without cycling', () => {
-    renderScene();
-
-    fireEvent.click(screen.getByRole('tab', { name: '进度追踪' }));
-    expect(screen.getByTestId('statistics-section-pager')).toHaveTextContent('项目摘要');
-    expect(screen.getByRole('tab', { name: '进度追踪' })).toHaveAttribute('aria-selected', 'true');
-
-    fireEvent.click(screen.getByRole('button', { name: '下一屏' }));
-    expect(screen.getByTestId('statistics-section-pager')).toHaveTextContent('项目明细');
-
-    fireEvent.keyDown(window, { key: 'ArrowRight' });
-    expect(screen.getByTestId('statistics-section-pager')).toHaveTextContent('贡献热力');
-
-    fireEvent.keyDown(window, { key: 'ArrowRight' });
-    expect(screen.getByTestId('statistics-section-pager')).toHaveTextContent('贡献热力');
-    expect(screen.getByRole('button', { name: '下一屏' })).toBeDisabled();
-
-    fireEvent.keyDown(window, { key: 'ArrowLeft' });
-    expect(screen.getByTestId('statistics-section-pager')).toHaveTextContent('项目明细');
-
-    expect(screen.getByTestId('statistics-horizontal-stage')).toHaveAttribute('data-active-category', 'progress');
-  });
-
-  it('does not intercept arrow keys while the date picker input is focused', () => {
-    renderScene();
-
-    fireEvent.click(screen.getByRole('tab', { name: '进度追踪' }));
-    const weekInput = screen.getByPlaceholderText('Select week');
-    act(() => {
-      weekInput.focus();
-      fireEvent.keyDown(weekInput, { key: 'ArrowRight' });
-    });
-
-    expect(screen.getByTestId('statistics-section-pager')).toHaveTextContent('项目摘要');
-  });
-
-  it('keeps week and month range selectors from rendering duplicate range labels', () => {
-    const { rerender } = renderScene();
-
-    const weekPicker = screen.getByTestId('statistics-range-picker');
-    expect(weekPicker).toHaveClass('statistics-range-picker--week');
-    expect(weekPicker.querySelector('[data-testid="statistics-range-label"]')).not.toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Select week')).toHaveValue('2026 第 25 周');
-    expect(screen.getByPlaceholderText('Select week')).not.toHaveValue(expect.stringMatching(/(?:st|nd|rd|th)/i));
+    fireEvent.click(screen.getByRole('button', { name: '本月' }));
+    expect(onRangeTypeChange).toHaveBeenCalledWith('month');
 
     rerender(
       <StatisticsScene
         data={createDb()}
         rangeType="month"
-        dateRange={[dayjs('2026-06-01'), dayjs('2026-06-30')]}
-        onRangeTypeChange={vi.fn()}
+        dateRange={[dayjs().startOf('month'), dayjs().endOf('month')]}
+        onRangeTypeChange={onRangeTypeChange}
         onDateRangeChange={vi.fn()}
         onExport={vi.fn()}
         startOfWeek={1}
       />,
     );
-
-    const monthPicker = screen.getByTestId('statistics-range-picker');
-    expect(monthPicker).toHaveClass('statistics-range-picker--month');
-    expect(monthPicker.querySelector('[data-testid="statistics-range-label"]')).not.toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Select month')).toHaveValue('2026 年 06 月');
+    expect(screen.getByRole('button', { name: '本月' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '本周' })).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('uses a single readable label for today and only the range picker for custom ranges', () => {
-    const { rerender } = renderScene({
-      rangeType: 'today',
-      dateRange: [dayjs('2026-06-18'), dayjs('2026-06-18').endOf('day')],
-    });
+  it('renders the seven-item dimension rail with live badges and range highlights', () => {
+    renderScene();
 
-    expect(screen.getByTestId('statistics-range-picker')).toHaveClass('statistics-range-picker--today');
-    expect(screen.getByTestId('statistics-range-label')).toHaveTextContent('2026-06-18');
-    expect(screen.queryByPlaceholderText('Select week')).not.toBeInTheDocument();
-
-    rerender(
-      <StatisticsScene
-        data={createDb()}
-        rangeType="custom"
-        dateRange={[dayjs('2026-06-01'), dayjs('2026-06-21')]}
-        onRangeTypeChange={vi.fn()}
-        onDateRangeChange={vi.fn()}
-        onExport={vi.fn()}
-        startOfWeek={1}
-      />,
-    );
-
-    const customPicker = screen.getByTestId('statistics-range-picker');
-    expect(customPicker).toHaveClass('statistics-range-picker--custom');
-    expect(customPicker.querySelector('[data-testid="statistics-range-label"]')).not.toBeInTheDocument();
-    expect(screen.getAllByPlaceholderText(/Start date|End date/)).toHaveLength(2);
+    expect(screen.getByTestId('stat-left-rail')).toHaveClass('wb-left-rail');
+    expect(screen.getByTestId('stat-badge-all')).toHaveTextContent('总表');
+    expect(screen.getByTestId('stat-badge-focus')).toHaveTextContent('1.0h');
+    expect(screen.getByTestId('stat-rail-highlights-title')).toHaveTextContent('本周速览');
+    expect(screen.getByTestId('stat-rail-highlights')).toHaveTextContent('任务完成率');
+    expect(screen.queryByTestId('statistics-category-nav')).not.toBeInTheDocument();
   });
 
-  it('keeps scroll containers restricted to the explicit card-level whitelist', () => {
-    expect(STATISTICS_SCROLL_TEST_IDS).toContain('statistics-project-list-scroll');
-    expect(isAllowedStatisticsScrollTestId('statistics-project-list-scroll')).toBe(true);
+  it('switches categories through the rail and resets the canvas scroll target', () => {
+    renderScene();
+
+    const progressItem = screen.getByRole('button', { name: /项目与热力图/ });
+    expect(progressItem).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(progressItem);
+
+    expect(screen.getByTestId('statistics-figma-scene')).toHaveAttribute('data-category', 'progress');
+    expect(progressItem).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('stat-center-stage')).toHaveTextContent('项目推进总览');
+  });
+
+  it('shows the prototype heatmap with a 60-cell grid ending today and a live readout', () => {
+    renderScene({ rangeType: 'week', dateRange: [dayjs().startOf('week'), dayjs().endOf('week')] });
+
+    fireEvent.click(screen.getByRole('button', { name: /项目与热力图/ }));
+
+    const grid = screen.getByTestId('stat-heatmap-grid');
+    expect(grid.children).toHaveLength(60);
+
+    const lastCell = grid.children[59] as HTMLElement;
+    expect(lastCell).toHaveClass('is-selected');
+    expect(lastCell).toHaveAttribute('data-lvl', '4');
+    expect(lastCell.getAttribute('aria-label')).toContain('推进 8 次');
+
+    const readout = screen.getByTestId('stat-heat-readout');
+    expect(readout).toHaveTextContent('当日推进 +8 次');
+
+    fireEvent.click(grid.children[58] as HTMLElement);
+    expect(grid.children[58]).toHaveClass('is-selected');
+    expect(lastCell).not.toHaveClass('is-selected');
+    expect(screen.getByTestId('stat-heat-readout')).toHaveTextContent('当日推进 +2 次');
+
+    expect(screen.getByTestId('stat-heat-window')).toBeInTheDocument();
+    expect(screen.getByTestId('stat-heat-footer')).toBeInTheDocument();
+  });
+
+  it('switches the heatmap window to the long horizontal form and keeps the transient scrollbar contract', () => {
+    renderScene();
+
+    fireEvent.click(screen.getByRole('button', { name: /项目与热力图/ }));
+    expect(screen.queryByTestId('statistics-heatmap-scroll')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: '近半年' }));
+
+    const longScroll = screen.getByTestId('statistics-heatmap-scroll');
+    expect(longScroll).toHaveClass('transient-scrollbars');
+    expect(screen.getByTestId('stat-heatmap-grid--long')).toBeInTheDocument();
+    expect(screen.queryByTestId('stat-heatmap-grid')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: '近 60 天' }));
+    expect(screen.queryByTestId('statistics-heatmap-scroll')).not.toBeInTheDocument();
+    expect(screen.getByTestId('stat-heatmap-grid')).toBeInTheDocument();
+  });
+
+  it('shows the unified reading tooltip on bar hover and hides it again', () => {
+    renderScene({ rangeType: 'week', dateRange: [dayjs().startOf('week'), dayjs().endOf('week')] });
+
+    const barCols = document.querySelectorAll('.stat-bar-col');
+    expect(barCols.length).toBeGreaterThan(0);
+    fireEvent.mouseEnter(barCols[0]);
+    const tooltip = screen.getByTestId('stat-tooltip');
+    expect(tooltip).toHaveClass('is-visible');
+    expect(tooltip.getAttribute('aria-hidden')).toBe('false');
+
+    fireEvent.mouseLeave(barCols[0]);
+    expect(screen.getByTestId('stat-tooltip')).not.toHaveClass('is-visible');
+  });
+
+  it('renders the dimension empty card for a blank workspace', () => {
+    const emptyDb = createDb();
+    emptyDb.focusLogs = [];
+    emptyDb.tasks = [];
+    emptyDb.progressRecords = [];
+
+    renderScene({ data: emptyDb, rangeType: 'week', dateRange: [dayjs().startOf('week'), dayjs().endOf('week')] });
+
+    expect(screen.getByTestId('stat-center-stage')).toHaveTextContent('当前还没有统计数据');
+  });
+
+  it('keeps the scroll whitelist restricted to the long heatmap container', () => {
+    expect(STATISTICS_SCROLL_TEST_IDS).toEqual(['statistics-heatmap-scroll', 'statistics-legend-scroll']);
+    expect(isAllowedStatisticsScrollTestId('statistics-heatmap-scroll')).toBe(true);
     expect(isAllowedStatisticsScrollTestId('statistics-horizontal-stage')).toBe(false);
-    expect(isAllowedStatisticsScrollTestId('statistics-scroll-container')).toBe(false);
-
-    renderScene();
-    fireEvent.click(screen.getByRole('tab', { name: '进度追踪' }));
-    fireEvent.click(screen.getByRole('button', { name: '分页：进度追踪第 2 屏' }));
-
-    expect(screen.getByTestId('statistics-project-list-scroll')).toHaveClass('transient-scrollbars');
-    expect(screen.getByTestId('statistics-progress-records-scroll')).toHaveClass('transient-scrollbars');
+    expect(isAllowedStatisticsScrollTestId('statistics-project-list-scroll')).toBe(false);
   });
 
-  it('keeps category and pager button accessible names distinct', () => {
-    renderScene();
+  it('uses only paper tokens and keeps the prototype negative guards in CSS and source', () => {
+    const shellBlock = getCssBlock(statCss, /\.statistics-figma-scene\s*\{([\s\S]*?)\n\}/);
+    expect(shellBlock).toContain('background: var(--lm-paper-surface)');
+    expect(shellBlock).toContain('animation: statistics-paper-enter var(--lm-paper-motion-base)');
+    expect(shellBlock).toContain('font-family: var(--lm-paper-font)');
 
-    fireEvent.click(screen.getByRole('tab', { name: '进度追踪' }));
+    // 负向守卫：温室素材路径、变量与旧玻璃语言不得回归。
+    expect(statCss).not.toContain('figma-greenhouse');
+    expect(statCss).not.toContain('--greenhouse-');
+    expect(statCss).not.toContain('--statistics-glass-');
+    expect(statCss).not.toContain('condensation');
+    expect(statCss).toContain('var(--lm-paper-accent');
 
-    expect(screen.getByTestId('statistics-category-nav').querySelector('[aria-label="进度追踪"]')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '分页：进度追踪第 1 屏' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '进度追踪第 1 屏' })).not.toBeInTheDocument();
+    expect(statisticsSource).not.toContain('figmaGreenhouseAssets');
+    expect(statisticsSource).not.toContain('data-background-source');
+    // 主题色不写死：强调色全部走 token（usePaperAccent 由 token 渲染图表色）。
+    expect(statCss).not.toMatch(/#[0-9a-fA-F]{6}\s*;?\s*\/\*\s*accent/);
+    expect(statisticsSource).not.toMatch(/#[0-9a-fA-F]{6}/);
   });
 });
+
+function getCssBlock(cssText: string, selectorPattern: RegExp) {
+  const match = cssText.match(selectorPattern);
+  expect(match).not.toBeNull();
+  return match?.[1] ?? '';
+}

@@ -533,6 +533,7 @@ const AppInner: React.FC = () => {
   const [healthRecordAIContextState, setHealthRecordAIContextState] = useState<
     AIAssistantHealthRecordSourceState | null
   >(null);
+  const [statisticsInitialCategory, setStatisticsInitialCategory] = useState<'diet' | null>(null);
   const [notesEntryMode, setNotesEntryMode] = useState<'notes' | 'journals' | undefined>(() => (
     resolveInitialNotesEntryMode(visualPage)
   ));
@@ -1148,6 +1149,18 @@ const AppInner: React.FC = () => {
           restoreState={healthRecordRestoreState}
           onAIContextStateChange={setHealthRecordAIContextState}
           onRestoreStateApplied={() => setHealthRecordRestoreState(null)}
+          onNavigateToStatistics={() => {
+            setStatisticsInitialCategory('diet');
+            handleNavigate('4');
+          }}
+        />
+      );
+    }
+    if (pageKey === '4') {
+      return (
+        <Statistics
+          initialCategoryKey={statisticsInitialCategory}
+          onInitialCategoryConsumed={() => setStatisticsInitialCategory(null)}
         />
       );
     }

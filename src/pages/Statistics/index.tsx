@@ -18,8 +18,10 @@ import { buildNonProjectTaskRangeSummary } from '../../services/recurringTaskRan
 import { resolveDailyStatsForDisplay } from '../../commands/focusDerived';
 import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../utils/syncFilters';
 import { useTheme } from '../../context/ThemeContext';
+import { SLEEP_FACTOR_META } from '../../constants/sleepFactors';
 import type { DBData } from '../../types';
 import StatisticsScene from './StatisticsScene';
+import StatExportModal from './components/StatExportModal';
 import {
   resolveInitialStatisticsRange,
   resolveStatisticsRangeForType,
@@ -32,8 +34,6 @@ import {
   type StatisticsRange,
   type StatisticsRangeType,
 } from './exportLogic';
-import { SLEEP_FACTORS } from './components/Sleep/constants';
-
 type DailySummaryExportComponentType = (typeof import('../../components/DailySummaryExport'))['default'];
 type WeeklySummaryExportComponentType = (typeof import('../../components/WeeklySummaryExport'))['default'];
 type MonthlySummaryExportComponentType = (typeof import('../../components/MonthlySummaryExport'))['default'];
@@ -53,7 +53,12 @@ const buildStatisticsExportFileName = (rangeType: StatisticsRangeType, fileNameT
   return `LifeManager_Statistics_${rangeType}_${fileNameToken}.png`;
 };
 
-const Statistics: React.FC = () => {
+interface StatisticsPageProps {
+  initialCategoryKey?: 'diet' | null;
+  onInitialCategoryConsumed?: () => void;
+}
+
+const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onInitialCategoryConsumed }) => {
   const { currentTheme } = useTheme();
   const { message, modal } = App.useApp();
   const [data, setData] = useState<DBData | null>(null);
@@ -66,6 +71,7 @@ const Statistics: React.FC = () => {
   const monthlySummaryExportComponentRef = useRef<MonthlySummaryExportComponentType | null>(null);
   const rangeSummaryExportComponentRef = useRef<RangeSummaryExportComponentType | null>(null);
   const [activeExportRequest, setActiveExportRequest] = useState<ExportRenderRequest | null>(null);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
   const startOfWeek = (data?.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
   const dayStartHour = data?.settings?.schedule?.dayStartHour ?? 0;
 
@@ -98,6 +104,10 @@ const Statistics: React.FC = () => {
       }
     })();
 
+    if (initialCategoryKey) {
+      onInitialCategoryConsumed?.();
+    }
+
     const handleDbUpdate = () => {
       void loadData();
     };
@@ -107,7 +117,7 @@ const Statistics: React.FC = () => {
       cancelled = true;
       window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
     };
-  }, [loadData, message]);
+  }, [initialCategoryKey, loadData, message, onInitialCategoryConsumed]);
 
   useEffect(() => {
     setDateRange((currentRange) => resolveStatisticsRangeForType({
@@ -244,6 +254,7 @@ const Statistics: React.FC = () => {
       flushSync(() => {
         setActiveExportRequest(null);
       });
+      setExportModalOpen(false);
     }
   }, [data, dateRange, dayStartHour, ensureExportTargetReady, message, modal, rangeType, startOfWeek]);
 
@@ -255,15 +266,16 @@ const Statistics: React.FC = () => {
         aria-busy="true"
         data-surface="paper"
       >
-        <section className="statistics-workspace statistics-workspace--loading" aria-hidden="true">
-          <header className="statistics-topbar statistics-topbar--loading" />
-          <main className="statistics-stage statistics-stage--loading">
-            <div className="statistics-loading-card" />
-            <div className="statistics-loading-card" />
-            <div className="statistics-loading-card statistics-loading-card--wide" />
-          </main>
-          <footer className="statistics-section-pager statistics-section-pager--loading" />
-        </section>
+        <div className="stat-shell">
+          <section className="stat-loading-shell" aria-hidden="true">
+            <div className="stat-loading-topbar" />
+            <div className="stat-loading-grid">
+              <div className="stat-loading-card" />
+              <div className="stat-loading-card" />
+              <div className="stat-loading-card stat-loading-card--wide" />
+            </div>
+          </section>
+        </div>
       </div>
     );
   }
@@ -276,8 +288,16 @@ const Statistics: React.FC = () => {
         dateRange={dateRange}
         onRangeTypeChange={handleRangeTypeChange}
         onDateRangeChange={setDateRange}
-        onExport={handleExport}
+        onExport={() => setExportModalOpen(true)}
+        exportLoading={activeExportRequest !== null}
         startOfWeek={startOfWeek}
+        initialCategoryKey={initialCategoryKey}
+      />
+      <StatExportModal
+        open={exportModalOpen}
+        exporting={activeExportRequest !== null}
+        onConfirm={handleExport}
+        onClose={() => setExportModalOpen(false)}
       />
       <HiddenExportArea
         activeExportRequest={activeExportRequest}
@@ -388,7 +408,7 @@ const HiddenExportArea: React.FC<{
         });
       });
 
-      const factors = SLEEP_FACTORS.map((factor) => {
+      const factors = SLEEP_FACTOR_META.map((factor) => {
         const stat = factorStats[factor.id];
         if (!stat || stat.count < 2) return null;
         const average = stat.totalQuality / stat.count;

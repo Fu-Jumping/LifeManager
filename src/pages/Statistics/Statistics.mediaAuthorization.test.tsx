@@ -176,11 +176,12 @@ describe('Statistics export media authorization', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getAllByRole('tab').length).toBeGreaterThan(0);
+      expect(screen.getByTestId('stat-topbar')).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('tab', { name: /今日/ }));
+    fireEvent.click(screen.getByRole('button', { name: /今日/ }));
     fireEvent.click(screen.getByTestId('statistics-export-button'));
+    fireEvent.click(await screen.findByTestId('stat-export-confirm'));
 
     await waitFor(() => {
       expect(authorizeLocalMarkdownMediaMock).toHaveBeenCalledWith(
@@ -212,11 +213,12 @@ describe('Statistics export media authorization', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getAllByRole('tab').length).toBeGreaterThan(0);
+      expect(screen.getByTestId('stat-topbar')).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('tab', { name: /今日/ }));
+    fireEvent.click(screen.getByRole('button', { name: /今日/ }));
     fireEvent.click(screen.getByTestId('statistics-export-button'));
+    fireEvent.click(await screen.findByTestId('stat-export-confirm'));
 
     await waitFor(() => {
       expect(authorizeLocalMarkdownMediaMock).toHaveBeenCalledWith(

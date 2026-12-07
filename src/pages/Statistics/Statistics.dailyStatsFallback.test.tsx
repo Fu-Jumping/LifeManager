@@ -111,7 +111,7 @@ describe("Statistics dailyStats fallback", () => {
 
     await waitFor(() => {
       expect(screen.getByTestId("statistics-figma-scene")).toBeInTheDocument();
-      expect(screen.getByText("专注总时长")).toBeInTheDocument();
+      expect(screen.getByText("累计专注时长")).toBeInTheDocument();
     });
 
     expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalledWith(

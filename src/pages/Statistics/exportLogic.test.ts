@@ -158,6 +158,26 @@ describe('statistics export logic', () => {
     expect(result.fileNameToken).toBe('2026-04-01_2026-04-10');
   });
 
+  it('exports the selected calendar year through the range template', () => {
+    const result = resolveStatisticsExportTarget({
+      rangeType: 'year',
+      dateRange: {
+        start: dayjs('2025-01-01'),
+        end: dayjs('2025-12-31'),
+      },
+      now: dayjs('2026-04-14T10:00:00'),
+      startOfWeek: 1,
+    });
+
+    expect(formatRange(result.effectiveRange)).toEqual({
+      start: '2025-01-01',
+      end: '2025-12-31',
+    });
+    expect(result.warningMessage).toBeUndefined();
+    expect(result.exportTemplate).toBe('range');
+    expect(result.fileNameToken).toBe('2025-01-01_2025-12-31');
+  });
+
   it('ignores deleted progress records when building export trends for count-based projects', () => {
     const trend = buildCountProgressTrend({
       taskId: 'project-1',

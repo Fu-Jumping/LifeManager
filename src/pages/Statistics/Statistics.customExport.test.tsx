@@ -144,7 +144,7 @@ describe('Statistics custom export', () => {
     };
   });
 
-  it('uses the dedicated range export component and a start-end filename for custom exports', async () => {
+  it('exports year ranges through the dedicated range component with a start-end filename', async () => {
     render(
       <App>
         <Statistics />
@@ -152,16 +152,20 @@ describe('Statistics custom export', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getAllByRole('tab').length).toBeGreaterThan(0);
+      expect(screen.getByTestId('statistics-figma-scene')).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('tab', { name: /自定义/ }));
+    // 决策 S-2：本年页签与自定义区间（日历钮）都走 range 模板；
+    // 自定义区间的解析口径由 exportLogic.test.ts 单测覆盖，这里回归 range 组件渲染链。
+    fireEvent.click(screen.getByRole('button', { name: /本年/ }));
     fireEvent.click(screen.getByTestId('statistics-export-button'));
+    fireEvent.click(await screen.findByTestId('stat-export-confirm'));
 
+    const year = new Date().getFullYear();
     await waitFor(() => {
       expect(runExportWithDefaultPathMock).toHaveBeenCalledWith(
         expect.objectContaining({
-          fileName: expect.stringMatching(/^LifeManager_Statistics_custom_\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}\.png$/),
+          fileName: `LifeManager_Statistics_year_${year}-01-01_${year}-12-31.png`,
         }),
       );
       const capturedElement = captureElementToPngDataUrlMock.mock.calls[0]?.[0];
@@ -169,5 +173,24 @@ describe('Statistics custom export', () => {
     }, { timeout: 10000 });
 
     expect(screen.queryByText('本周总结')).not.toBeInTheDocument();
+  });
+
+  it('keeps the custom range entry behind the topbar calendar button', async () => {
+    render(
+      <App>
+        <Statistics />
+      </App>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('statistics-figma-scene')).toBeInTheDocument();
+    });
+
+    expect(screen.queryByRole('tab', { name: /自定义/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('stat-custom-range-button'));
+
+    await waitFor(() => {
+      expect(document.querySelector('.ant-picker-dropdown:not(.ant-picker-dropdown-hidden)')).toBeInTheDocument();
+    });
   });
 });

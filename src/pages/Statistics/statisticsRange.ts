@@ -37,6 +37,10 @@ export const resolveStatisticsRangeForType = ({
     return [dayjs().startOf('month'), dayjs().endOf('month')];
   }
 
+  if (rangeType === 'year') {
+    return [dayjs().startOf('year'), dayjs().endOf('year')];
+  }
+
   return currentRange;
 };
 
@@ -55,18 +59,31 @@ export const enumerateDatesInRange = (dateRange: StatisticsDateRange): string[] 
   return dates;
 };
 
+const formatDotDate = (date: dayjs.Dayjs) => date.format('YYYY.MM.DD');
+
+/**
+ * 区间文案，格式照原型（原型行 34216-34221）：
+ * 今天 2026.11.29（今天）／本周 2026.11.23 - 11.29／本月 2026 年 11 月／本年 2026 全年；
+ * 自定义区间沿用「起点 - 终点」，跨年时两端都带年份。
+ */
 export const formatStatisticsRangeLabel = (rangeType: StatisticsRangeType, dateRange: StatisticsDateRange): string => {
   if (rangeType === 'today') {
-    return dateRange[0].format('YYYY-MM-DD');
+    return `${formatDotDate(dateRange[0])}（今天）`;
   }
 
-  if (rangeType === 'week') {
-    return `${dateRange[0].format('YYYY')} 第 ${dateRange[0].isoWeek()} 周`;
+  if (rangeType === 'week' || rangeType === 'custom') {
+    const [start, end] = dateRange;
+    const sameYear = start.year() === end.year();
+    return `${formatDotDate(start)} - ${sameYear ? end.format('MM.DD') : formatDotDate(end)}`;
   }
 
   if (rangeType === 'month') {
-    return dateRange[0].format('YYYY-MM');
+    return `${dateRange[0].format('YYYY')} 年 ${dateRange[0].month() + 1} 月`;
   }
 
-  return `${dateRange[0].format('YYYY-MM-DD')} ~ ${dateRange[1].format('YYYY-MM-DD')}`;
+  if (rangeType === 'year') {
+    return `${dateRange[0].format('YYYY')} 全年`;
+  }
+
+  return `${formatDotDate(dateRange[0])} - ${formatDotDate(dateRange[1])}`;
 };

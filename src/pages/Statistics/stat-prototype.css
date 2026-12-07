@@ -1,0 +1,1157 @@
+/* Extracted 1:1 from docs/design/2026-11-29-decarding-prototype.html. Do not hand-tune without comparing to prototype. */
+/* 来源段落（原型 docs/design/2026-11-29-decarding-prototype.html）：
+   - PAGE 7 基础段：原型 6529-6723
+   - 统计第二轮（rank/quadrant/habit/mini/progress/insight + sidebar-toggle）：原型 7116-7162
+   - 统计时段热力与构成条（hour-strip/stack）：原型 7961-8009
+   - 「无右栏」调整段（wb-section-heading 覆盖 + stat-insight-band）：原型 7734-7784
+   - 第十四轮重构段（当前生效主样式）：原型 17036-17630
+   - 共享类页作用域（wb-workbench/wb-left-rail/wb-center-stage/wb-section-heading 原型 5777-5838；
+     tm-rail-* 原型 3142-3223；tm-progress-meter 原型 3802-3815）
+   - 深色贴图滤镜：原型 758-763
+   #page-statistics 前缀选择器按公共约定换算为 .stat-shell 作用域。
+   文件末尾为真实控件桥接段（AntD DatePicker、transient-scrollbars、加载壳、字体与动画保留项）。 */
+
+/* ===== 场景根（保留 statistics-figma-scene 命名，决策 S-7；full-bleed 自管滚动） ===== */
+.statistics-figma-scene.paper-page--workbench {
+  display: block;
+  gap: 0;
+  padding: 0;
+}
+
+.statistics-figma-scene {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  isolation: isolate;
+  color: var(--lm-paper-text);
+  background: var(--lm-paper-surface);
+  font-family: var(--lm-paper-font);
+  animation: statistics-paper-enter var(--lm-paper-motion-base) var(--lm-paper-ease);
+}
+
+.statistics-figma-scene button,
+.statistics-figma-scene input,
+.statistics-figma-scene textarea,
+.statistics-figma-scene select {
+  font-family: var(--lm-paper-font);
+}
+
+@keyframes statistics-paper-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ===== 页面根（原型 17039-17047） ===== */
+.stat-shell {
+  --stat-c1: var(--chart-c1);
+  --stat-c2: var(--chart-c2);
+  --stat-c3: var(--chart-c3);
+  --stat-c4: var(--chart-c4);
+  --stat-c5: var(--chart-c5);
+  --stat-c6: var(--chart-c6);
+  background: var(--lm-paper-surface);
+}
+
+.stat-shell {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  block-size: 100%;
+  min-block-size: 0;
+  inline-size: 100%;
+  background: var(--lm-paper-surface);
+  container-name: stat-stage;
+  container-type: inline-size;
+}
+
+/* ===== 共享工作台类（页作用域；原型 5777-5838 + 十四轮覆盖） ===== */
+.stat-shell .wb-workbench {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  min-block-size: 0;
+  min-inline-size: 0;
+  block-size: 100%;
+  position: relative;
+  background: var(--lm-paper-surface);
+}
+
+.stat-shell .wb-left-rail {
+  inline-size: 248px;
+  min-block-size: 0;
+  padding: 14px 12px 16px;
+  background: var(--lm-paper-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.stat-shell .wb-left-rail[hidden] { display: none; }
+
+.stat-shell .wb-center-stage {
+  min-inline-size: 0;
+  min-block-size: 0;
+  background: var(--lm-paper-surface);
+  /* 底部内距比原型多出一段，为全站 AI 悬浮球（right/bottom 32px）预留区域，
+     避免滚动到底时热力图末行与图例被压住。 */
+  padding: 18px 26px 84px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* 顶栏时间页签的非选中态（原型 7175-7220：无边框幽灵样式，选中态由共享规则着主题色） */
+.stat-shell .tm-tablist .tm-tab {
+  border: 0;
+  background: transparent;
+  color: var(--lm-paper-text-tertiary);
+  cursor: pointer;
+  font-family: var(--lm-paper-font);
+}
+.stat-shell .tm-tablist .tm-tab:hover {
+  background: transparent;
+  color: var(--lm-paper-text);
+}
+
+/* 柱区自适应：卡片被同行更高卡片拉伸时柱区吃满剩余高度，对齐原型「柱区几乎充满卡片」。 */
+.stat-shell .stat-bars-wrap {
+  flex: 1 1 auto;
+  min-block-size: 158px;
+  display: flex;
+  flex-direction: column;
+}
+.stat-shell .stat-bars-wrap .stat-bars {
+  flex: 1 1 auto;
+  block-size: auto;
+  min-block-size: 158px;
+}
+
+/* 环形图图例：真实数据可到 6 行以上，超过环形图高度时内部滚动（瞬态滚动条）。 */
+.stat-shell .stat-pie-legend {
+  max-block-size: 176px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+.stat-shell .stat-pie-legend::-webkit-scrollbar {
+  inline-size: 0;
+  block-size: 0;
+}
+
+/* 环形图中心长项目名：单行省略，避免三行小字压到环内缘。
+   宽度按圆孔下半部的弦宽收窄（圆孔直径 64px，说明行在圆心下方约 9px 处），避免文字左右两端压到环上。 */
+.stat-shell .stat-pie__hole small {
+  max-inline-size: 52px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stat-shell .wb-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--lm-paper-text-tertiary);
+  letter-spacing: 0.03em;
+}
+
+.stat-shell .wb-topbar {
+  background: var(--lm-paper-surface);
+  border-block-end: 1px solid var(--lm-paper-line);
+  padding: 11px var(--lm-win-controls-inset) 10px 20px;
+}
+
+/* ===== 顶栏时间页签覆盖（原型 17067-17099） ===== */
+.stat-shell .wb-topbar .tm-tablist {
+  border-radius: 9px !important;
+  padding: 2px;
+  gap: 2px;
+  background: var(--lm-paper-bg);
+  border: 1px solid var(--lm-paper-line);
+}
+.stat-shell .wb-topbar .tm-tablist > .seg-thumb {
+  border-radius: 7px !important;
+}
+.stat-shell .wb-topbar .tm-tablist .tm-tab {
+  border-radius: 7px !important;
+  padding: 5px 11px;
+  min-block-size: 28px;
+  font-size: 12.5px;
+  gap: 6px;
+}
+.stat-shell .wb-topbar .tm-tablist .tm-tab .i {
+  inline-size: 14px;
+  block-size: 14px;
+  flex: none;
+}
+.stat-shell .wb-topbar__right .paper-btn--primary {
+  min-block-size: 32px;
+  padding: 5px 13px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+/* ===== 左侧维度目录（原型 3142-3223 + 十四轮覆盖 17112-17199） ===== */
+.stat-shell .tm-rail-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.stat-shell .tm-rail-heading {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--lm-paper-text-tertiary);
+  padding: 2px 8px 4px;
+  letter-spacing: 0.02em;
+}
+.stat-shell .tm-rail-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  inline-size: 100%;
+  min-block-size: 32px;
+  padding: 7px 10px 7px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--lm-paper-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  transition: background-color 160ms cubic-bezier(0.2, 0, 0, 1), border-color 160ms cubic-bezier(0.2, 0, 0, 1), color 160ms cubic-bezier(0.2, 0, 0, 1);
+}
+.stat-shell .tm-rail-item::before {
+  content: "";
+  position: absolute;
+  inset-block: 7px;
+  inset-inline-start: 4px;
+  inline-size: 3px;
+  border-radius: 999px;
+  background: transparent;
+  transition: background-color 140ms ease;
+}
+.stat-shell .tm-rail-item:hover {
+  background: var(--lm-ink-faint);
+  color: var(--lm-paper-text);
+}
+.stat-shell .tm-rail-item[aria-pressed="true"] {
+  background: var(--lm-rail-selected-bg);
+  border-color: var(--lm-paper-line);
+  color: var(--lm-paper-text);
+  font-weight: 600;
+}
+.stat-shell .tm-rail-item[aria-pressed="true"]::before {
+  background: var(--lm-paper-accent);
+}
+.stat-shell .tm-rail-item .i {
+  inline-size: 15px;
+  block-size: 15px;
+  flex: none;
+}
+.stat-shell .tm-rail-item__left {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stat-shell .tm-rail-count {
+  flex: none;
+  margin-inline-start: auto;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--lm-paper-text-tertiary);
+}
+.stat-shell .tm-rail-count.is-danger {
+  color: var(--lm-paper-danger);
+  font-weight: 600;
+}
+.stat-shell .tm-rail-item[aria-pressed="true"] .tm-rail-count {
+  color: var(--lm-paper-accent-strong);
+  font-weight: 600;
+}
+
+/* 左栏速览（原型 17171-17199） */
+.stat-shell .stat-rail-highlights {
+  padding-block-start: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.stat-shell .stat-rail-highlights__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-inline: 8px;
+  font-size: 12px;
+  color: var(--lm-paper-text-secondary);
+  line-height: 1.5;
+}
+.stat-shell .stat-rail-highlights__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.stat-shell .stat-rail-highlights__row strong {
+  color: var(--lm-paper-accent-strong);
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+/* 窄屏抽屉遮罩（原型 17201-17215） */
+.stat-shell .stat-rail-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  background: var(--lm-rail-backdrop);
+  backdrop-filter: blur(1px);
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.stat-shell .stat-rail-backdrop[hidden] {
+  display: none !important;
+}
+
+/* ===== 维度主标题（原型 17224-17258） ===== */
+.stat-shell .stat-stage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.stat-shell .stat-stage-head__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.stat-shell .stat-stage-head__glyph {
+  inline-size: 26px;
+  block-size: 26px;
+  object-fit: contain;
+  flex: none;
+}
+.stat-shell .stat-stage-head__title h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--lm-paper-text);
+  letter-spacing: -0.01em;
+}
+.stat-shell .stat-stage-head__meta {
+  font-size: 12px;
+  color: var(--lm-paper-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ===== KPI 带（PAGE 7 6531-6562 + 十四轮 17260-17281） ===== */
+.stat-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px 24px;
+  padding-block: 4px;
+  background: transparent;
+}
+.stat-kpi-cell {
+  padding: 6px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.stat-kpi-cell span {
+  font-size: 12px;
+  color: var(--lm-paper-text-tertiary);
+}
+.stat-kpi-cell strong {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  color: var(--lm-paper-text);
+}
+.stat-kpi-cell strong small {
+  font-size: 13px;
+  font-weight: 500;
+}
+.stat-kpi-cell em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--lm-paper-accent-strong);
+}
+.stat-kpi-cell em:empty {
+  display: none;
+}
+.stat-shell .stat-kpi-cell:first-child {
+  padding-inline-start: 0;
+}
+
+/* ===== 图表网格与分区（PAGE 7 6564-6582 + 十四轮 17283-17313） ===== */
+.stat-chart-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+.stat-chart-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 10px;
+  background: var(--lm-paper-surface);
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+.stat-chart-section.is-wide {
+  grid-column: 1 / -1;
+}
+.stat-shell .stat-chart-grid {
+  gap: 16px;
+}
+.stat-shell .stat-chart-section {
+  border: 0;
+  box-shadow: none;
+  border-radius: 8px;
+  background: var(--lm-paper-bg);
+  padding: 16px 18px 18px;
+  gap: 14px;
+}
+.stat-shell .stat-chart-section .wb-section-heading {
+  justify-content: space-between;
+  color: var(--lm-paper-text);
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+.stat-shell .stat-chart-section .wb-section-heading > span:last-child {
+  margin-inline-start: auto;
+  color: var(--lm-paper-text-tertiary);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ===== 柱状图（PAGE 7 6584-6625 + 十四轮 17315-17418） ===== */
+.stat-bars {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  align-items: end;
+  gap: 10px;
+  block-size: 150px;
+  padding-block-start: 16px;
+  border-block-end: 1px solid var(--lm-paper-line);
+}
+.stat-shell .stat-bars-wrap {
+  position: relative;
+}
+.stat-shell .stat-bars {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 7), minmax(0, 1fr));
+  align-items: end;
+  gap: 8px;
+  block-size: 158px;
+  padding-block-start: 22px;
+  border-block-end: 1px solid var(--lm-paper-line);
+}
+.stat-shell .stat-target-line {
+  position: absolute;
+  inset-inline: 0;
+  border-block-start: 1px dashed color-mix(in oklab, var(--lm-paper-accent) 55%, transparent);
+  pointer-events: none;
+  z-index: 1;
+}
+.stat-shell .stat-target-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--lm-paper-accent-strong);
+  font-size: 11px;
+  font-weight: 500;
+  margin-inline-end: 8px;
+}
+.stat-shell .stat-target-badge::before {
+  content: '';
+  inline-size: 12px;
+  border-block-start: 1.5px dashed var(--lm-paper-accent);
+}
+.stat-bar-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  block-size: 100%;
+  justify-content: flex-end;
+}
+.stat-shell .stat-bar-col {
+  position: relative;
+  z-index: 2;
+  gap: 5px;
+  cursor: pointer;
+  border-radius: 6px;
+  padding-inline: 2px;
+  transition: background-color 140ms ease;
+}
+.stat-shell .stat-bar-track {
+  inline-size: 100%;
+  flex: 1 1 auto;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.stat-shell .stat-bar-col:hover {
+  background: color-mix(in oklab, var(--lm-paper-accent) 8%, transparent);
+}
+.stat-bar-fill {
+  inline-size: 100%;
+  max-inline-size: 32px;
+  border-radius: 5px 5px 0 0;
+  background: var(--lm-paper-accent);
+  transition: block-size 200ms ease;
+}
+.stat-bar-fill.is-muted {
+  background: color-mix(in oklab, var(--lm-paper-accent) 42%, var(--lm-paper-bg));
+}
+.stat-shell .stat-bar-fill {
+  max-inline-size: 28px;
+  transition: block-size 220ms ease, filter 140ms ease;
+}
+.stat-shell .stat-bar-fill.is-muted {
+  background: color-mix(in oklab, var(--lm-paper-accent) 44%, var(--lm-paper-surface));
+}
+.stat-shell .stat-bar-col:hover .stat-bar-fill {
+  filter: brightness(0.92);
+}
+.stat-bar-val {
+  font-size: 11px;
+  color: var(--lm-paper-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.stat-shell .stat-bar-val {
+  position: relative;
+  z-index: 3;
+  padding-inline: 3px;
+  border-radius: 3px;
+  background: var(--lm-paper-bg);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+.stat-bar-label {
+  font-size: 11px;
+  color: var(--lm-paper-text-tertiary);
+  padding-block-start: 4px;
+}
+.stat-shell .stat-bar-label {
+  padding-block: 4px 2px;
+  white-space: nowrap;
+}
+
+/* ===== 环图与图例（PAGE 7 6627-6681 + 十四轮 17420-17449） ===== */
+.stat-pie-wrap {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 20px;
+}
+.stat-pie {
+  inline-size: 112px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  position: relative;
+}
+.stat-pie__hole {
+  position: absolute;
+  inset: 24px;
+  border-radius: 50%;
+  background: var(--lm-paper-surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.stat-shell .stat-pie-wrap {
+  gap: 22px;
+  padding-block: 4px;
+}
+.stat-shell .stat-pie__hole {
+  background: var(--lm-paper-bg);
+  flex-direction: column;
+  gap: 1px;
+  font-size: 14px;
+  color: var(--lm-paper-text);
+}
+.stat-shell .stat-pie__hole small {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--lm-paper-text-tertiary);
+}
+.stat-pie-legend {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.stat-pie-legend-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.stat-pie-legend-row dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--lm-paper-text-secondary);
+}
+.stat-pie-legend-row dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.stat-shell .stat-pie-legend-row {
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.stat-shell .stat-pie-legend-row:hover {
+  background: color-mix(in oklab, var(--lm-paper-accent) 8%, transparent);
+}
+
+/* ===== 排行条（第二轮 7116-7122 + 十四轮 17451-17460） ===== */
+.stat-rank-list { display: flex; flex-direction: column; gap: 10px; }
+.stat-rank-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; font-size: 12px; align-items: baseline; }
+.stat-rank-row > span:first-child { color: var(--lm-paper-text-secondary); }
+.stat-rank-row > span:nth-child(2) { color: var(--lm-paper-text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.stat-rank-row__bar { grid-column: 1 / -1; block-size: 5px; border-radius: 999px; background: var(--lm-paper-line); overflow: hidden; }
+.stat-rank-row__bar span { display: block; block-size: 100%; border-radius: 999px; background: var(--lm-paper-accent); }
+.stat-shell .stat-rank-row__bar {
+  block-size: 6px;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--lm-paper-line) 75%, var(--lm-paper-surface));
+}
+.stat-shell .stat-rank-row__bar span {
+  border-radius: 4px;
+}
+
+/* ===== 四象限（第二轮 7123-7126 + 十四轮 17479-17485） ===== */
+.stat-quadrant-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.stat-quadrant-cell { padding: 10px 12px; border: 1px solid var(--lm-paper-line); border-radius: 8px; background: var(--lm-paper-surface-subtle); }
+.stat-quadrant-cell strong { display: block; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--lm-paper-text); }
+.stat-quadrant-cell span { font-size: 11px; color: var(--lm-paper-text-tertiary); }
+.stat-shell .stat-quadrant-cell {
+  border: 0;
+  border-radius: 8px;
+  background: var(--lm-paper-surface);
+  padding: 12px 14px;
+}
+
+/* ===== 打卡矩阵（第二轮 7127-7132） ===== */
+.stat-habit-block { display: flex; flex-direction: column; gap: 8px; }
+.stat-habit-row { display: grid; grid-template-columns: 92px repeat(7, minmax(0, 1fr)); gap: 5px; align-items: center; font-size: 11px; }
+.stat-habit-row > span:first-child { color: var(--lm-paper-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stat-habit-cell { aspect-ratio: 1; border-radius: 4px; background: var(--lm-paper-line); }
+.stat-habit-cell.is-on { background: var(--lm-paper-accent); }
+.stat-habit-legend { display: flex; justify-content: space-between; font-size: 11px; color: var(--lm-paper-text-tertiary); }
+
+/* ===== 迷你列表（第二轮 7133-7137） ===== */
+.stat-mini-list { display: flex; flex-direction: column; gap: 2px; }
+.stat-mini-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 7px 8px; margin-inline: -8px; border-radius: 7px; font-size: 12px; transition: background-color 120ms ease; }
+.stat-mini-row:hover { background: var(--lm-paper-surface-hover); }
+.stat-mini-row strong { font-weight: 550; }
+.stat-mini-row span { color: var(--lm-paper-text-tertiary); font-variant-numeric: tabular-nums; text-align: end; }
+
+/* ===== 进度条列表（第二轮 7138-7141 + tm-progress-meter 3802-3815） ===== */
+.stat-progress-list { display: flex; flex-direction: column; gap: 12px; }
+.stat-progress-row { display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
+.stat-progress-row__top { display: flex; justify-content: space-between; gap: 10px; }
+.stat-progress-row__top span { color: var(--lm-paper-text-tertiary); font-variant-numeric: tabular-nums; }
+.tm-progress-meter {
+  inline-size: 68px;
+  block-size: 4px;
+  border-radius: 999px;
+  background: var(--lm-paper-line-strong);
+  overflow: hidden;
+}
+.tm-progress-meter > span {
+  display: block;
+  block-size: 100%;
+  background: var(--lm-paper-accent);
+  border-radius: 999px;
+}
+
+/* ===== 洞察带（无右栏段 7749-7784） ===== */
+.stat-insight-list { display: flex; flex-direction: column; gap: 10px; }
+.stat-insight-item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: start; padding-block-end: 6px; }
+.stat-insight-item:last-child { padding-block-end: 0; }
+.stat-insight-index { font-size: 11px; font-weight: 700; color: var(--lm-paper-accent); font-variant-numeric: tabular-nums; padding-block-start: 1px; }
+.stat-insight-item strong { display: block; font-size: 12px; margin-block-end: 2px; }
+.stat-insight-item p { font-size: 12px; line-height: 1.6; color: var(--lm-paper-text-secondary); }
+.stat-insight-advice { padding: 10px 12px; border-inline-start: 2px solid var(--lm-paper-accent); background: var(--lm-paper-accent-soft); border-radius: 0 6px 6px 0; }
+.stat-insight-advice strong { display: block; font-size: 12px; margin-block-end: 3px; }
+.stat-insight-advice p { font-size: 12px; line-height: 1.6; color: var(--lm-paper-text-secondary); }
+.stat-footnote { font-size: 11px; line-height: 1.6; color: var(--lm-paper-text-tertiary); }
+.stat-insight-band {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 14px 22px;
+  padding: 16px 18px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 12px;
+  background: var(--lm-paper-surface);
+}
+.stat-insight-band > .wb-section-heading {
+  grid-column: 1 / -1;
+  justify-content: flex-start;
+  color: var(--lm-paper-text);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+.stat-insight-band .cal-review-box { grid-column: 1; }
+.stat-insight-band .stat-insight-list {
+  grid-column: 2;
+  grid-row: 2 / span 2;
+  flex-direction: column;
+  gap: 10px;
+}
+.stat-insight-band .stat-insight-item { padding-block-end: 6px; }
+.stat-insight-band .stat-insight-item:last-child { padding-block-end: 0; }
+.stat-insight-band .stat-insight-advice { grid-column: 1; align-self: start; }
+.stat-insight-band .stat-footnote { grid-column: 1 / -1; }
+
+/* ===== 时段分布与堆叠条（7961-8009 + 十四轮 17462-17502） ===== */
+.stat-hour-strip {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+.stat-hour-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  border-radius: 8px;
+  background: var(--lm-paper-surface-subtle);
+  font-size: 10px;
+  color: var(--lm-paper-text-tertiary);
+}
+.stat-hour-cell strong { font-size: 12px; color: var(--lm-paper-text); font-variant-numeric: tabular-nums; }
+.stat-hour-bar {
+  display: flex;
+  align-items: flex-end;
+  inline-size: 100%;
+  block-size: 34px;
+  border-radius: 4px;
+  background: var(--lm-paper-line);
+  overflow: hidden;
+}
+.stat-hour-bar span {
+  inline-size: 100%;
+  border-radius: 4px 4px 0 0;
+  background: var(--lm-paper-accent);
+}
+.stat-shell .stat-hour-cell {
+  border-radius: 6px;
+  background: var(--lm-paper-surface);
+  padding: 8px 4px;
+  cursor: pointer;
+  transition: background-color 140ms ease;
+}
+.stat-shell .stat-hour-cell:hover {
+  background: color-mix(in oklab, var(--lm-paper-accent) 9%, var(--lm-paper-surface));
+}
+.stat-shell .stat-hour-bar {
+  block-size: 40px;
+  background: var(--lm-paper-bg);
+}
+.stat-stack {
+  display: flex;
+  block-size: 18px;
+  border-radius: 999px;
+  background: var(--lm-paper-line);
+  overflow: hidden;
+}
+.stat-stack span { block-size: 100%; }
+.stat-stack-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--lm-paper-text-secondary);
+}
+.stat-stack-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.stat-stack-legend i { inline-size: 8px; block-size: 8px; border-radius: 50%; }
+.stat-shell .stat-stack {
+  block-size: 14px;
+  border-radius: 6px;
+  gap: 2px;
+  background: transparent;
+}
+.stat-shell .stat-stack span {
+  border-radius: 4px;
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+.stat-shell .stat-stack span:hover {
+  opacity: 0.85;
+}
+
+/* ===== 热力图（PAGE 7 6683-6706 + 十四轮 17504-17569） ===== */
+/* 格子行右缘避让 AI 悬浮球带（全站约定：右下角不放常驻可点内容），
+   否则默认滚动位下「今天」格与悬浮球相交。 */
+.stat-shell .stat-heatmap-grid,
+.stat-shell .stat-heatmap-grid--long {
+  padding-inline-end: 44px;
+}
+/* 底部图例（少 → 多 / 当日读数）与格子右缘对齐，同样避让悬浮球带。 */
+.stat-shell .stat-heat-footer {
+  padding-inline-end: 44px;
+}
+
+.stat-heatmap-grid {
+  display: grid;
+  grid-template-columns: repeat(20, minmax(0, 1fr));
+  gap: 4px;
+}
+.stat-heat-cell {
+  aspect-ratio: 1;
+  border: 0;
+  border-radius: 3px;
+  background: var(--lm-paper-fill);
+  padding: 0;
+}
+.stat-heat-cell[data-lvl="1"] { background: color-mix(in oklab, var(--lm-paper-accent) 22%, var(--lm-paper-bg)); }
+.stat-heat-cell[data-lvl="2"] { background: color-mix(in oklab, var(--lm-paper-accent) 46%, var(--lm-paper-bg)); }
+.stat-heat-cell[data-lvl="3"] { background: color-mix(in oklab, var(--lm-paper-accent) 72%, var(--lm-paper-bg)); }
+.stat-heat-cell[data-lvl="4"] { background: var(--lm-paper-accent); }
+.stat-shell .stat-heat-readout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--lm-paper-surface);
+  font-size: 12px;
+  color: var(--lm-paper-text-secondary);
+}
+.stat-shell .stat-heat-readout strong {
+  color: var(--lm-paper-text);
+  font-weight: 650;
+}
+.stat-shell .stat-heat-readout__tag {
+  color: var(--lm-paper-accent-strong);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.stat-shell .stat-heat-cell {
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--lm-paper-line) 55%, var(--lm-paper-surface));
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+.stat-shell .stat-heat-cell[data-lvl="1"] { background: color-mix(in oklab, var(--lm-paper-accent) 24%, var(--lm-paper-surface)); }
+.stat-shell .stat-heat-cell[data-lvl="2"] { background: color-mix(in oklab, var(--lm-paper-accent) 48%, var(--lm-paper-surface)); }
+.stat-shell .stat-heat-cell[data-lvl="3"] { background: color-mix(in oklab, var(--lm-paper-accent) 74%, var(--lm-paper-surface)); }
+.stat-shell .stat-heat-cell[data-lvl="4"] { background: var(--lm-paper-accent); }
+.stat-shell .stat-heat-cell:hover,
+.stat-shell .stat-heat-cell.is-selected {
+  outline: 2px solid var(--lm-paper-accent-strong);
+  outline-offset: 1px;
+  transform: scale(1.06);
+  z-index: 2;
+}
+.stat-shell .stat-heat-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--lm-paper-text-tertiary);
+}
+.stat-shell .stat-heat-scale {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.stat-shell .stat-heat-scale i {
+  display: inline-block;
+  inline-size: 10px;
+  block-size: 10px;
+  border-radius: 2px;
+}
+
+/* ===== 读数气泡（十四轮 17571-17599） ===== */
+.stat-shell .stat-tooltip {
+  position: fixed;
+  z-index: 40;
+  pointer-events: none;
+  max-inline-size: 240px;
+  padding: 7px 10px;
+  border: 1px solid var(--lm-toast-border);
+  border-radius: 7px;
+  background: var(--lm-toast-bg);
+  color: var(--lm-toast-text);
+  font-size: 11.5px;
+  line-height: 1.45;
+  box-shadow: var(--lm-shadow-md);
+  opacity: 0;
+  transform: translate(-50%, calc(-100% - 10px));
+  transition: opacity 120ms ease;
+}
+.stat-shell .stat-tooltip.is-visible {
+  opacity: 1;
+}
+.stat-shell .stat-tooltip strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  margin-block-end: 2px;
+}
+
+/* ===== 空态卡内文（原型 emptyChartCard 内联样式落为类） ===== */
+.stat-shell .stat-empty-body {
+  padding: 26px 14px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--lm-paper-text-tertiary);
+  line-height: 1.6;
+}
+
+/* ===== 热力图长条形态（决策 S-5：近半年 / 近一年沿用横滚网格；瞬态滚动条保留） ===== */
+.statistics-heatmap-scroll {
+  position: relative;
+  min-block-size: 0;
+  overflow: auto;
+  scrollbar-width: none;
+}
+.statistics-heatmap-scroll::-webkit-scrollbar { width: 0; height: 0; }
+.statistics-heatmap-scroll::-webkit-scrollbar-track,
+.statistics-heatmap-scroll::-webkit-scrollbar-corner,
+.statistics-heatmap-scroll::-webkit-scrollbar-thumb { background: transparent; }
+.statistics-heatmap-scroll::after,
+.statistics-heatmap-scroll::before {
+  content: '';
+  position: absolute;
+  z-index: 12;
+  border-radius: 999px;
+  background: transparent;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease, background-color 160ms ease;
+}
+.statistics-heatmap-scroll::after {
+  top: var(--lm-scrollbar-thumb-top, 0);
+  left: var(--lm-scrollbar-thumb-right, calc(100% - 7px));
+  width: 4px;
+  height: var(--lm-scrollbar-thumb-height, 0);
+}
+.statistics-heatmap-scroll::before {
+  top: var(--lm-scrollbar-thumb-bottom, calc(100% - 7px));
+  left: var(--lm-scrollbar-thumb-left, 0);
+  width: var(--lm-scrollbar-thumb-width, 0);
+  height: 4px;
+}
+.statistics-heatmap-scroll.is-scrolling::after,
+.statistics-heatmap-scroll.is-scrolling::before {
+  background: var(--lm-paper-line-strong, rgba(27, 28, 26, 0.18));
+  opacity: 1;
+}
+.stat-heatmap-grid--long {
+  display: grid;
+  grid-template-rows: repeat(7, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(20px, 1fr);
+  gap: 5px;
+  min-width: 820px;
+  padding: 12px 12px 8px;
+}
+.stat-heatmap-grid--long span {
+  aspect-ratio: auto;
+  min-height: 20px;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--lm-paper-line) 55%, var(--lm-paper-surface));
+}
+.stat-heatmap-grid--long span[data-level='1'] { background: color-mix(in srgb, var(--lm-paper-accent) 24%, var(--lm-paper-surface)); }
+.stat-heatmap-grid--long span[data-level='2'] { background: color-mix(in srgb, var(--lm-paper-accent) 48%, var(--lm-paper-surface)); }
+.stat-heatmap-grid--long span[data-level='3'] { background: color-mix(in srgb, var(--lm-paper-accent) 74%, var(--lm-paper-surface)); }
+.stat-heatmap-grid--long span[data-level='4'] { background: var(--lm-paper-accent); }
+
+/* ===== 容器响应式（原型 17606-17630） ===== */
+/* 分界由原型的 980 上移到 1100：原型的 980 是在它自己的宽导航栏之外量的，应用左侧是窄图标栏，
+   同一窗口下统计区比原型宽约 220px；上移后 1180 宽窗口与原型同尺寸截图一样切窄版、1440 保持宽版。
+   StatisticsScene.tsx 的 STAT_NARROW_SHELL_WIDTH 须同步。 */
+@container stat-stage (inline-size < 1100px) {
+  .stat-shell .wb-workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .stat-shell .wb-left-rail:not([hidden]) {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    z-index: 8;
+    box-shadow: var(--lm-shadow-float);
+  }
+  .stat-shell .stat-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stat-shell .stat-kpi-cell:nth-child(odd) {
+    padding-inline-start: 0;
+  }
+  .stat-shell .stat-chart-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ===== 深色贴图滤镜（原型 758-763） ===== */
+[data-color-mode="dark"] .stat-stage-head__glyph {
+  filter: brightness(1.06) contrast(1.03) drop-shadow(0 2px 6px rgba(0, 0, 0, 0.42));
+}
+
+/* ================================================================
+   桥接段：真实控件与保留合同（非原型内容，均为最小桥接）
+   ================================================================ */
+
+/* 自定义区间日历钮（决策 S-2）：原型顶栏无此元素，用纸面图标钮形态 */
+.stat-shell .stat-range-picker-btn.ant-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.stat-shell .stat-range-picker-host {
+  inline-size: 0;
+  block-size: 0;
+  overflow: hidden;
+  display: flex;
+  position: absolute;
+  pointer-events: none;
+  opacity: 0;
+}
+
+/* AntD RangePicker 浮层纸面化（挂 paper-floating-panel，宽度兜底） */
+.stat-shell .stat-range-picker-host .ant-picker {
+  min-inline-size: 260px;
+}
+
+/* 导出弹窗桥接（原型 dialog 结构 4558-4623 → PaperModal kind=form）：
+   原型弹窗紧凑（总高约 208px），收紧 PaperModal 的头/体/脚内距与标题字号，
+   关闭钮为无边框纯 ×（原型形态），遮罩按原型加深。 */
+.paper-modal.stat-export-modal .paper-modal__header {
+  min-height: 0;
+  padding: 14px 18px 12px;
+}
+.paper-modal.stat-export-modal .paper-modal__title {
+  font-size: 15px;
+}
+.paper-modal.stat-export-modal .paper-modal__body {
+  /* 内容区设为定位容器：通用弹窗量「内容自然高度」时按子元素 offsetTop 计，
+     不设的话会把标题区高度重复算进内容区，下拉框和按钮之间多出约一个标题高的空白。 */
+  position: relative;
+  padding: 12px 18px 16px;
+}
+.paper-modal.stat-export-modal .paper-modal__footer {
+  padding: 12px 18px;
+}
+.paper-modal.stat-export-modal .paper-modal__header-action--close {
+  border-color: transparent;
+  background: transparent;
+}
+.paper-modal.stat-export-modal .paper-modal__header-action--close:hover {
+  border-color: transparent;
+  background: var(--lm-paper-surface-hover);
+}
+.paper-modal-root:has(.stat-export-modal) .ant-modal-mask {
+  background: rgba(15, 14, 12, 0.55);
+}
+.paper-modal.stat-export-modal .stat-export-modal__footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.paper-modal.stat-export-modal .stat-export-modal__field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.paper-modal.stat-export-modal .stat-export-modal__field > label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--lm-paper-text-secondary);
+}
+.paper-modal.stat-export-modal .stat-export-modal__field .ant-select {
+  min-block-size: 36px;
+}
+.paper-modal.stat-export-modal .stat-export-modal__footer .paper-btn--primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 加载壳（statistics-loading-shell 合同保留：aria-busy / data-surface） */
+.statistics-figma-scene--loading {
+  pointer-events: none;
+}
+.stat-loading-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  block-size: 100%;
+  padding: 18px 26px 28px;
+}
+.stat-loading-topbar {
+  block-size: 42px;
+  border-radius: var(--lm-radius-sm, 6px);
+  background: var(--lm-paper-fill, rgba(48, 49, 47, 0.05));
+}
+.stat-loading-grid {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: minmax(112px, 0.32fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.stat-loading-card {
+  min-block-size: 0;
+  border-radius: 8px;
+  background: var(--lm-paper-bg);
+}
+.stat-loading-card--wide {
+  grid-column: 1 / -1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .statistics-figma-scene {
+    animation: none;
+  }
+  .stat-shell .tm-tablist > .seg-thumb,
+  .stat-shell .stat-bar-fill,
+  .stat-shell .stat-heat-cell {
+    transition: none;
+  }
+}

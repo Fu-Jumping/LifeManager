@@ -1,12 +1,14 @@
 import dayjs from 'dayjs';
-import type { DBData, DietRecord, FocusLog, Habit, HabitRecord, ProgressRecord, SleepRecord, Task } from '../../types';
-import { buildNonProjectTaskRangeSummary } from '../../services/recurringTaskRangeSummary';
+import type { DBData, DailyWater, DietRecord, FocusLog, Habit, HabitRecord, ProgressRecord, SleepRecord, Task } from '../../types';
+import { buildNonProjectTaskRangeSummary, getTaskDateRangeViews } from '../../services/recurringTaskRangeSummary';
 import { getProjectTasksForStats } from '../../services/projectCollections';
-import { getProjectKind, getProjectStatus, PROJECT_KIND_META, PROJECT_STATUS_META } from '../../services/projectRules';
+import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_KIND_META, PROJECT_STATUS_META } from '../../services/projectRules';
+import { getQuadrantLabel } from '../../utils/constants';
 import { resolveTaskProgressMetrics } from '../../services/taskProgressMetrics';
 import { calculateSleepTrendMetricsFromRecords } from '../../services/wellnessTrends';
 import { TAG_LABELS, FEELING_LABELS } from '../../constants/diet';
 import { DIET_ICON_CATEGORIES } from '../../data/dietIcons';
+import { SLEEP_FACTOR_LABELS } from '../../constants/sleepFactors';
 import {
   findActiveHabitRecord,
   isActiveFocusLog,
@@ -16,6 +18,7 @@ import {
 } from '../../utils/syncFilters';
 import type { StatisticsDateRange } from './statisticsRange';
 import { enumerateDatesInRange } from './statisticsRange';
+import type { StatisticsRangeType } from './exportLogic';
 
 export type TrendPoint = {
   date: string;
@@ -60,6 +63,8 @@ export type HeatmapCell = {
   date: string;
   value: number;
   level: number;
+  label?: string;
+  projects?: string;
 };
 
 export type SleepFactorImpact = {
@@ -68,9 +73,34 @@ export type SleepFactorImpact = {
   count: number;
 };
 
+export type ProgressRecentRecord = {
+  id: string;
+  date: string;
+  title: string;
+  deltaText: string;
+};
+
+export type HabitMatrixRow = {
+  name: string;
+  week: boolean[];
+};
+
+export type TaskOverdueItem = {
+  title: string;
+  meta: string;
+};
+
+export type DietFavoriteRow = {
+  name: string;
+  meta: string;
+};
+
 export type StatisticsViewModel = {
   dates: string[];
   rangeLabel: string;
+  rangeType: StatisticsRangeType;
+  buckets: StatBucket[];
+  dayBuckets: StatBucket[];
   overviewMetrics: StatisticsMetric[];
   focusMetrics: StatisticsMetric[];
   focusTrend: TrendPoint[];
@@ -89,6 +119,55 @@ export type StatisticsViewModel = {
   foodSourceDistribution: DistributionPoint[];
   ingredientDistribution: DistributionPoint[];
   feelingDistribution: DistributionPoint[];
+  // 原型同页多图所需的派生读数（全部真实聚合，决策 S-9）
+  focusTotalMinutes: number;
+  focusSessionCount: number;
+  focusLongestSession: number;
+  focusPeakDay: { label: string; minutes: number };
+  focusBucketSeries: number[];
+  focusHourDistribution: Array<{ label: string; minutes: number }>;
+  focusTaskRanking: Array<{ name: string; minutes: number }>;
+  focusPrevMinutes: number;
+  taskSummary: { total: number; completed: number; skipped: number };
+  taskCompletionRate: number;
+  taskOverdueCount: number;
+  taskBucketCompleted: number[];
+  taskQuadrants: Array<{ name: string; value: number }>;
+  taskTypePie: DistributionPoint[];
+  taskOverdueItems: TaskOverdueItem[];
+  progressPushCount: number;
+  progressMinutes: number;
+  progressCompletedCount: number;
+  progressTotalCount: number;
+  progressActiveCount: number;
+  recentProgressRecords: ProgressRecentRecord[];
+  habitStats: { checkinCount: number; longestStreak: number; perHabit: HabitRangeStat[] };
+  habitRangeDays: number;
+  habitBucketSeries: number[];
+  habitRanking: Array<{ name: string; percent: number }>;
+  habitMatrix: HabitMatrixRow[];
+  sleepBucketSeries: number[];
+  sleepBedDistribution: Array<{ label: string; value: number }>;
+  sleepTagFrequency: Array<{ name: string; count: number }>;
+  sleepQualityDistribution: Array<{ name: string; value: number }>;
+  sleepRegularity: { sd: number; label: string };
+  sleepGoalRate: number;
+  sleepAvgDurationMinutes: number;
+  sleepAvgBedTimeText: string;
+  sleepAvgNightAwakenings: number | null;
+  sleepRecordedNights: number;
+  heatRecentStreakDays: number;
+  waterBucketSeries: number[];
+  waterGoalStats: { goalDays: number; recordedDays: number; totalMl: number };
+  waterGoal: number;
+  mealCountDistribution: Array<{ name: string; count: number }>;
+  dietFavorites: DietFavoriteRow[];
+  takeoutRate: number;
+  takeoutSplit: Array<{ name: string; value: number }>;
+  dietCostTotal: number;
+  dietRecordCount: number;
+  avgWaterPerDay: number;
+  projPercentAverage: number;
 };
 
 const formatMinutes = (minutes: number): string => {
@@ -193,7 +272,7 @@ const buildHeatmapCells = (records: ProgressRecord[], start: dayjs.Dayjs, end: d
   let current = start.startOf('day');
   let guard = 0;
 
-  while ((current.isBefore(end, 'day') || current.isSame(end, 'day')) && guard < 190) {
+  while ((current.isBefore(end, 'day') || current.isSame(end, 'day')) && guard < 400) {
     const date = current.format('YYYY-MM-DD');
     const value = valuesByDate.get(date) ?? 0;
     const level = value === 0 || maxValue === 0 ? 0 : Math.max(1, Math.ceil((value / maxValue) * 4));
@@ -203,6 +282,385 @@ const buildHeatmapCells = (records: ProgressRecord[], start: dayjs.Dayjs, end: d
   }
 
   return cells;
+};
+
+export type StatHeatWindow = '60' | 'half' | 'year';
+
+const HEAT_WINDOW_DAYS: Record<StatHeatWindow, number> = { '60': 60, half: 184, year: 366 };
+
+// 决策 S-5：热力图窗口三档（近 60 天 / 近半年 / 近一年），统一以「今天」为锚、末格为今天。
+// label 为「M月DD日」短文案、projects 为当天推进的项目名清单（读数条用）。
+export const buildProgressHeatmapCells = (
+  records: ProgressRecord[],
+  heatWindow: StatHeatWindow,
+  today: dayjs.Dayjs,
+  titlesById?: Map<string, string>,
+): HeatmapCell[] => {
+  const days = HEAT_WINDOW_DAYS[heatWindow];
+  const end = today.endOf('day');
+  const start = today.subtract(days - 1, 'day');
+  const cells = buildHeatmapCells(records, start, end);
+
+  const projectsByDate = new Map<string, Set<string>>();
+  records.forEach((record) => {
+    if (record.deletedAt) return;
+    const set = projectsByDate.get(record.date) ?? new Set<string>();
+    set.add(titlesById?.get(record.taskId) || '项目推进');
+    projectsByDate.set(record.date, set);
+  });
+
+  return cells.map((cell) => ({
+    ...cell,
+    label: dayjs(cell.date).format('M月DD日'),
+    projects: projectsByDate.get(cell.date)
+      ? Array.from(projectsByDate.get(cell.date)!).join('、')
+      : '当天未记录推进',
+  }));
+};
+
+// ===== 区间桶（柱状图系列按原型桶粒度切分：今日 2 小时段 / 周·天 / 月·周 / 年·月） =====
+export type StatBucket = {
+  label: string;
+  dates?: string[];
+  hourFrom?: number;
+  hourTo?: number;
+};
+
+const WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+
+// 今日分档（原型行 34230：08时 … 20时，共 7 根）：固定以 08:00–22:00、每 2 小时一档为核心窗口；
+// 当天在核心窗口之外也有记录时，按 2 小时为步长向两侧扩展到覆盖最早 / 最晚记录，保证记录不丢。
+const TODAY_SLOT_HOURS = 2;
+const TODAY_CORE_FROM = 8;
+const TODAY_CORE_TO = 22;
+
+const buildTodayBuckets = (hourHints: number[]): StatBucket[] => {
+  const validHours = hourHints.filter((hour) => Number.isInteger(hour) && hour >= 0 && hour < 24);
+  const from = Math.min(TODAY_CORE_FROM, ...validHours.map((hour) => hour - (hour % TODAY_SLOT_HOURS)));
+  const to = Math.max(TODAY_CORE_TO, ...validHours.map((hour) => hour - (hour % TODAY_SLOT_HOURS) + TODAY_SLOT_HOURS));
+  const buckets: StatBucket[] = [];
+  for (let hour = Math.max(0, from); hour < Math.min(24, to); hour += TODAY_SLOT_HOURS) {
+    buckets.push({ label: `${String(hour).padStart(2, '0')}时`, hourFrom: hour, hourTo: hour + TODAY_SLOT_HOURS });
+  }
+  return buckets;
+};
+
+export const buildStatBuckets = (
+  rangeType: StatisticsRangeType,
+  dateRange: StatisticsDateRange,
+  hourHints: number[] = [],
+): StatBucket[] => {
+  const [start, end] = dateRange;
+
+  if (rangeType === 'today') {
+    return buildTodayBuckets(hourHints);
+  }
+
+  if (rangeType === 'year') {
+    const year = start.year();
+    return Array.from({ length: 12 }, (_, index) => {
+      const monthStart = dayjs(`${year}-${String(index + 1).padStart(2, '0')}-01`);
+      return {
+        label: `${index + 1}月`,
+        dates: enumerateDatesInRange([monthStart.startOf('month'), monthStart.endOf('month')]),
+      };
+    });
+  }
+
+  const dates = enumerateDatesInRange(dateRange);
+  if (rangeType === 'week') {
+    return dates.map((date, index) => ({ label: WEEKDAY_LABELS[index] ?? '', dates: [date] }));
+  }
+
+  const totalDays = dates.length;
+  const groupByDays = rangeType === 'month' || totalDays > 31;
+  const buckets: StatBucket[] = [];
+  let cursor = 0;
+  while (cursor < totalDays) {
+    const slice = dates.slice(cursor, cursor + (groupByDays ? 7 : 1));
+    buckets.push(groupByDays
+      ? { label: `第 ${buckets.length + 1} 周`, dates: slice }
+      : { label: dayjs(slice[0]).format('MM.DD'), dates: slice });
+    cursor += groupByDays ? 7 : 1;
+  }
+  return buckets;
+};
+
+// 按「日期桶」聚合：桶内日期直接求和；today 的 2 小时桶按小时分布取值。
+export const sumByStatBuckets = (
+  buckets: StatBucket[],
+  byDate: Map<string, number>,
+  byHour?: Map<number, number>,
+): number[] =>
+  buckets.map((bucket) => {
+    if (byHour && bucket.hourFrom !== undefined) {
+      let sum = 0;
+      for (let hour = bucket.hourFrom; hour < (bucket.hourTo ?? bucket.hourFrom + 1); hour += 1) {
+        sum += byHour.get(hour) ?? 0;
+      }
+      return sum;
+    }
+    if (bucket.dates) {
+      return bucket.dates.reduce((sum, date) => sum + (byDate.get(date) ?? 0), 0);
+    }
+    return 0;
+  });
+
+// 按天粒度桶（任务 / 习惯 / 睡眠等只有日期的序列）：今日退单桶，其余与 slot 版一致。
+export const buildDayBuckets = (rangeType: StatisticsRangeType, dateRange: StatisticsDateRange): StatBucket[] => {
+  if (rangeType === 'today') {
+    return [{ label: dateRange[0].format('MM.DD'), dates: [dateRange[0].format('YYYY-MM-DD')] }];
+  }
+
+  const [start, end] = dateRange;
+  if (rangeType === 'year') {
+    const year = start.year();
+    return Array.from({ length: 12 }, (_, index) => {
+      const monthStart = dayjs(`${year}-${String(index + 1).padStart(2, '0')}-01`);
+      return {
+        label: `${index + 1}月`,
+        dates: enumerateDatesInRange([monthStart.startOf('month'), monthStart.endOf('month')]),
+      };
+    });
+  }
+
+  const dates = enumerateDatesInRange(dateRange);
+  if (rangeType === 'week') {
+    return dates.map((date, index) => ({ label: WEEKDAY_LABELS[index] ?? '', dates: [date] }));
+  }
+
+  const totalDays = dates.length;
+  const groupByDays = rangeType === 'month' || totalDays > 31;
+  const buckets: StatBucket[] = [];
+  let cursor = 0;
+  while (cursor < totalDays) {
+    const slice = dates.slice(cursor, cursor + (groupByDays ? 7 : 1));
+    buckets.push(groupByDays
+      ? { label: `第 ${buckets.length + 1} 周`, dates: slice }
+      : { label: dayjs(slice[0]).format('MM.DD'), dates: slice });
+    cursor += groupByDays ? 7 : 1;
+  }
+  return buckets;
+};
+
+// ===== 专注派生 =====
+export const buildFocusTagDistribution = (logs: FocusLog[]): DistributionPoint[] =>
+  buildWeightedDistribution(logs.filter(isActiveFocusLog).map((log) => ({ name: log.tag || '无标签', value: log.duration })));
+
+export const buildFocusHourDistribution = (logs: FocusLog[]): Array<{ hour: number; minutes: number }> => {
+  const byHour = new Map<number, number>();
+  logs.filter(isActiveFocusLog).forEach((log) => {
+    const hour = dayjs(`${log.date}T${log.startTime || '00:00'}`).hour();
+    byHour.set(hour, (byHour.get(hour) ?? 0) + log.duration);
+  });
+  return Array.from(byHour.entries())
+    .map(([hour, minutes]) => ({ hour, minutes }))
+    .sort((a, b) => a.hour - b.hour);
+};
+
+// 「24 小时专注分布 / 时段效率排行」的固定 6 个 4 小时时段桶：
+// 时段分布按专注记录的发生小时落桶，与顶栏区间桶粒度无关（week/month/year 同样可用）。
+const FOCUS_HOUR_SLOT_DEFS: Array<{ label: string; from: number; to: number }> = [
+  { label: '00:00–04:00', from: 0, to: 4 },
+  { label: '04:00–08:00', from: 4, to: 8 },
+  { label: '08:00–12:00', from: 8, to: 12 },
+  { label: '12:00–16:00', from: 12, to: 16 },
+  { label: '16:00–20:00', from: 16, to: 20 },
+  { label: '20:00–24:00', from: 20, to: 24 },
+];
+
+export const buildFocusHourSlotDistribution = (logs: FocusLog[]): Array<{ label: string; minutes: number }> => {
+  const byHour = new Map<number, number>();
+  logs.filter(isActiveFocusLog).forEach((log) => {
+    const hour = dayjs(`${log.date}T${log.startTime || '00:00'}`).hour();
+    byHour.set(hour, (byHour.get(hour) ?? 0) + log.duration);
+  });
+
+  return FOCUS_HOUR_SLOT_DEFS.map((slot) => {
+    let minutes = 0;
+    for (let hour = slot.from; hour < slot.to; hour += 1) {
+      minutes += byHour.get(hour) ?? 0;
+    }
+    return { label: slot.label, minutes };
+  });
+};
+
+const shiftRangeForCompare = (rangeType: StatisticsRangeType, dateRange: StatisticsDateRange): StatisticsDateRange => {
+  const [start, end] = dateRange;
+  if (rangeType === 'today') {
+    const shifted = start.subtract(1, 'day');
+    return [shifted.startOf('day'), shifted.endOf('day')];
+  }
+  if (rangeType === 'week') {
+    return [start.subtract(7, 'day'), end.subtract(7, 'day')];
+  }
+  if (rangeType === 'month') {
+    return [start.subtract(1, 'month'), end.subtract(1, 'month')];
+  }
+  if (rangeType === 'year') {
+    return [start.subtract(1, 'year'), end.subtract(1, 'year')];
+  }
+  const days = Math.max(1, end.diff(start, 'day') + 1);
+  return [start.subtract(days, 'day'), end.subtract(days, 'day')];
+};
+
+export const buildPrevRangeFocusMinutes = ({
+  data,
+  rangeType,
+  dateRange,
+}: {
+  data: Pick<DBData, 'focusLogs'>;
+  rangeType: StatisticsRangeType;
+  dateRange: StatisticsDateRange;
+}): { focusMinutes: number; range: StatisticsDateRange } => {
+  const [prevStart, prevEnd] = shiftRangeForCompare(rangeType, dateRange);
+  const startStr = prevStart.format('YYYY-MM-DD');
+  const endStr = prevEnd.format('YYYY-MM-DD');
+  const focusMinutes = (data.focusLogs || [])
+    .filter((log) => isActiveFocusLog(log) && inRange(log.date, startStr, endStr))
+    .reduce((sum, log) => sum + log.duration, 0);
+  return { focusMinutes, range: [prevStart, prevEnd] };
+};
+
+// ===== 睡眠派生 =====
+const bedTimeMinutes = (bedTime: string): number => {
+  const [hours, minutes] = bedTime.split(':').map((part) => Number.parseInt(part, 10));
+  const total = (Number.isFinite(hours) ? hours : 0) * 60 + (Number.isFinite(minutes) ? minutes : 0);
+  // 健康页同口径：凌晨 0-12 点视为次日凌晨，统一挪到当天 24 点之后。
+  return total < 720 ? total + 1440 : total;
+};
+
+// 入睡时间分三档（原型行 34827）：23:00 前 / 23:00–24:00 / 00:00 后。
+// 三档固定返回（没有记录的档计 0），卡片结构不随数据变化；凌晨 0–12 点按「次日凌晨」归入 00:00 后。
+export const SLEEP_BED_TIME_BUCKETS = ['23:00 前', '23:00–24:00', '00:00 后'] as const;
+
+export const buildBedTimeDistribution = (records: SleepRecord[]): Array<{ label: string; value: number }> => {
+  const counts = [0, 0, 0];
+  records.filter(isActiveSyncEntity).forEach((record) => {
+    const minutes = bedTimeMinutes(record.bedTime);
+    const index = minutes < 23 * 60 ? 0 : minutes < 24 * 60 ? 1 : 2;
+    counts[index] += 1;
+  });
+
+  return SLEEP_BED_TIME_BUCKETS.map((label, index) => ({ label, value: counts[index] }));
+};
+
+export const buildSleepTagFrequency = (records: SleepRecord[]): Array<{ name: string; count: number }> => {
+  const byTag = new Map<string, number>();
+  records.filter(isActiveSyncEntity).forEach((record) => {
+    (record.tags || []).forEach((tag) => {
+      byTag.set(tag, (byTag.get(tag) ?? 0) + 1);
+    });
+  });
+
+  return Array.from(byTag.entries())
+    .map(([tag, count]) => ({ name: SLEEP_FACTOR_LABELS[tag] || tag, count }))
+    .sort((a, b) => b.count - a.count);
+};
+
+export const buildSleepRegularity = (records: SleepRecord[]): { sd: number; label: string } => {
+  const beds = records
+    .filter(isActiveSyncEntity)
+    .map((record) => bedTimeMinutes(record.bedTime));
+  if (beds.length < 2) return { sd: 0, label: '样本不足' };
+
+  const mean = beds.reduce((sum, value) => sum + value, 0) / beds.length;
+  const variance = beds.reduce((sum, value) => sum + (value - mean) ** 2, 0) / beds.length;
+  const sd = Math.round(Math.sqrt(variance));
+  const label = sd <= 20 ? '很稳定' : sd <= 35 ? '较稳定' : sd <= 55 ? '略波动' : '波动大';
+  return { sd, label };
+};
+
+export const buildSleepQualityDistribution = (records: SleepRecord[]): Array<{ name: string; value: number }> => {
+  const byQuality = new Map<number, number>();
+  records.filter(isActiveSyncEntity).forEach((record) => {
+    byQuality.set(record.quality, (byQuality.get(record.quality) ?? 0) + 1);
+  });
+
+  return Array.from(byQuality.entries())
+    .sort((a, b) => b[0] - a[0])
+    .map(([quality, value]) => ({ name: `${quality} 分`, value }));
+};
+
+// 饮水达标口径：当日 amount 达到当日 goal（记录缺 goal 时回退设置值）。
+export const buildWaterGoalStats = (
+  records: DailyWater[],
+  dates: string[],
+  fallbackGoal: number,
+): { goalDays: number; recordedDays: number; totalMl: number } => {
+  const dateSet = new Set(dates);
+  let goalDays = 0;
+  let recordedDays = 0;
+  let totalMl = 0;
+
+  records.filter(isActiveSyncEntity).forEach((record) => {
+    if (!dateSet.has(record.date)) return;
+    recordedDays += 1;
+    totalMl += record.amount;
+    const goal = record.goal > 0 ? record.goal : fallbackGoal;
+    if (goal > 0 && record.amount >= goal) goalDays += 1;
+  });
+
+  return { goalDays, recordedDays, totalMl };
+};
+
+// 外食比例口径：与导出链一致，仅统计含来源标签（食堂/外卖/自煮/餐馆）的正餐记录。
+const TAKEOUT_BASE_TAGS = ['canteen', 'takeout', 'homemade', 'restaurant'];
+
+export const buildTakeoutRate = (records: DietRecord[]): number => {
+  const active = records.filter(isActiveSyncEntity);
+  const baseMeals = active.filter((record) => record.tags?.some((tag) => TAKEOUT_BASE_TAGS.includes(tag)));
+  if (!baseMeals.length) return 0;
+  const takeoutCount = baseMeals.filter((record) => record.tags?.includes('takeout')).length;
+  return Math.round((takeoutCount / baseMeals.length) * 100);
+};
+
+// ===== 习惯派生 =====
+export type HabitRangeStat = {
+  habitId: string;
+  title: string;
+  completedDays: number;
+  longestStreak: number;
+};
+
+export const buildHabitRangeStats = (
+  habits: Habit[],
+  habitRecords: HabitRecord[],
+  dates: string[],
+): { checkinCount: number; longestStreak: number; perHabit: HabitRangeStat[] } => {
+  const dateSet = new Set(dates);
+  const dateIndex = new Map(dates.map((date, index) => [date, index]));
+  const activeHabits = habits.filter(isActiveHabit);
+  const perHabit: HabitRangeStat[] = [];
+  let checkinCount = 0;
+  let longestStreak = 0;
+
+  activeHabits.forEach((habit) => {
+    const doneFlags = dates.map(() => false);
+    habitRecords.filter(isActiveHabitRecord).forEach((record) => {
+      if (record.habitId !== habit.id || !record.completed || !dateSet.has(record.date)) return;
+      const index = dateIndex.get(record.date);
+      if (index !== undefined) doneFlags[index] = true;
+    });
+
+    let streak = 0;
+    let habitStreak = 0;
+    doneFlags.forEach((done) => {
+      if (done) {
+        streak += 1;
+        habitStreak = Math.max(habitStreak, streak);
+      } else {
+        streak = 0;
+      }
+    });
+
+    const completedDays = doneFlags.filter(Boolean).length;
+    checkinCount += completedDays;
+    longestStreak = Math.max(longestStreak, habitStreak);
+    perHabit.push({ habitId: habit.id, title: habit.title, completedDays, longestStreak: habitStreak });
+  });
+
+  return { checkinCount, longestStreak, perHabit };
 };
 
 const getIconLabelMap = (): Map<string, string> => {
@@ -219,11 +677,19 @@ export const buildStatisticsViewModel = ({
   data,
   dateRange,
   rangeLabel,
+  rangeType,
+  heatWindow = '60',
+  today,
 }: {
   data: DBData;
   dateRange: StatisticsDateRange;
   rangeLabel: string;
+  rangeType: StatisticsRangeType;
+  heatWindow?: StatHeatWindow;
+  today?: dayjs.Dayjs;
 }): StatisticsViewModel => {
+  const todayRef = (today ?? dayjs()).startOf('day');
+  const todayStr = todayRef.format('YYYY-MM-DD');
   const startStr = dateRange[0].format('YYYY-MM-DD');
   const endStr = dateRange[1].format('YYYY-MM-DD');
   const dates = enumerateDatesInRange(dateRange);
@@ -241,13 +707,231 @@ export const buildStatisticsViewModel = ({
   const habitRate = getAverageHabitRate(activeHabits, activeHabitRecords, dates);
   const projectTasks = getProjectTasksForStats(data.tasks || []);
   const activeProgressRecords = (data.progressRecords || []).filter((record) => !record.deletedAt && inRange(record.date, startStr, endStr));
+  const allProgressRecords = (data.progressRecords || []).filter((record) => !record.deletedAt);
   const activeSleepRecords = getActiveSleepRecords(data.sleepRecords || [], startStr, endStr);
   const sleepMetrics = calculateSleepTrendMetricsFromRecords(activeSleepRecords);
   const activeDietRecords = getActiveDietRecords(data.dietRecords || [], startStr, endStr);
   const activeWaterRecords = (data.waterRecords || []).filter((record) => isActiveSyncEntity(record) && inRange(record.date, startStr, endStr));
   const totalWater = activeWaterRecords.reduce((sum, record) => sum + record.amount, 0);
   const avgWater = Math.round(totalWater / daysCount);
+  const waterGoalSetting = data.settings?.diet?.dailyWaterGoal ?? 2000;
 
+  // 今日分档需要知道当天记录落在哪些小时，据此决定核心窗口（08–22 时）要不要向两侧扩展。
+  const todayHourHints = rangeType === 'today'
+    ? [
+        ...activeFocusLogs.map((log) => dayjs(`${log.date}T${log.startTime || '00:00'}`).hour()),
+        ...activeWaterRecords.flatMap((record) => (record.intakes || []).map((intake) => Number.parseInt(intake.time?.slice(0, 2) ?? '', 10))),
+      ]
+    : [];
+  const buckets = buildStatBuckets(rangeType, dateRange, todayHourHints);
+  const dayBuckets = buildDayBuckets(rangeType, dateRange);
+
+  // ---- 专注 ----
+  const focusByDate = new Map<string, number>();
+  const focusByHour = new Map<number, number>();
+  activeFocusLogs.forEach((log) => {
+    focusByDate.set(log.date, (focusByDate.get(log.date) ?? 0) + log.duration);
+    const hour = dayjs(`${log.date}T${log.startTime || '00:00'}`).hour();
+    focusByHour.set(hour, (focusByHour.get(hour) ?? 0) + log.duration);
+  });
+  const focusBucketSeries = rangeType === 'today'
+    ? sumByStatBuckets(buckets, focusByDate, focusByHour)
+    : sumByStatBuckets(buckets, focusByDate);
+  const focusSessionCount = activeFocusLogs.length;
+  const focusLongestSession = activeFocusLogs.reduce((max, log) => Math.max(max, log.duration), 0);
+  const peakDayMinutes = Math.max(0, ...Array.from(focusByDate.values()));
+  const peakDayDate = Array.from(focusByDate.entries()).find(([, value]) => value === peakDayMinutes)?.[0];
+  // 时段分布与排行：区间内记录按发生小时落入固定 6 时段桶（不依赖顶栏区间桶粒度）。
+  const focusHourDistribution = buildFocusHourSlotDistribution(activeFocusLogs);
+  const focusByTask = new Map<string, number>();
+  activeFocusLogs.forEach((log) => {
+    const key = log.taskId || log.habitId || '自由专注';
+    focusByTask.set(key, (focusByTask.get(key) ?? 0) + log.duration);
+  });
+  const taskTitleById = new Map((data.tasks || []).map((task) => [task.id, task.title]));
+  const habitTitleById = new Map((data.habits || []).map((habit) => [habit.id, habit.title]));
+  const focusTaskRanking = Array.from(focusByTask.entries())
+    .map(([id, minutes]) => ({
+      name: taskTitleById.get(id) || habitTitleById.get(id) || '自由专注',
+      minutes,
+    }))
+    .sort((a, b) => b.minutes - a.minutes)
+    .slice(0, 6);
+  const prevFocus = buildPrevRangeFocusMinutes({ data, rangeType, dateRange });
+
+  // ---- 任务 ----
+  const rangeTaskViews = getTaskDateRangeViews(data, { startDate: startStr, endDate: endStr })
+    .filter((task) => !isProjectTask(task));
+  const taskCompletedByDate = new Map<string, number>();
+  const taskQuadrantCounts = new Map<string, number>();
+  const taskTypeCounts = new Map<string, number>();
+  const overdueItems: TaskOverdueItem[] = [];
+  rangeTaskViews.forEach((task) => {
+    const taskDate = task.startDate || task.planDate || '';
+    if (!taskDate) return;
+    if (task.status === 'completed') {
+      taskCompletedByDate.set(taskDate, (taskCompletedByDate.get(taskDate) ?? 0) + 1);
+    } else if (taskDate < todayStr) {
+      const overdueDays = Math.max(1, todayRef.diff(dayjs(taskDate), 'day'));
+      overdueItems.push({ title: task.title, meta: `已逾期 ${overdueDays} 天` });
+    }
+    const quadrantLabel = getQuadrantLabel(task.quadrant);
+    taskQuadrantCounts.set(quadrantLabel, (taskQuadrantCounts.get(quadrantLabel) ?? 0) + 1);
+    const typeLabel = task.dateMode === 'recurring' || task.recurringRule ? '重复任务' : '常规任务';
+    taskTypeCounts.set(typeLabel, (taskTypeCounts.get(typeLabel) ?? 0) + 1);
+  });
+  const taskBucketCompleted = sumByStatBuckets(dayBuckets, taskCompletedByDate);
+  const taskQuadrants = Array.from(taskQuadrantCounts.entries())
+    .map(([name, value]) => ({ name, value }))
+    .sort((a, b) => b.value - a.value);
+  const taskTypePie: DistributionPoint[] = Array.from(taskTypeCounts.entries())
+    .map(([name, value]) => ({ name, value }))
+    .sort((a, b) => b.value - a.value);
+  const upcomingItems: TaskOverdueItem[] = rangeTaskViews
+    .filter((task) => task.status !== 'completed' && (task.startDate || task.planDate || '') >= todayStr)
+    .slice(0, 3)
+    .map((task) => ({ title: task.title, meta: task.startDate || task.planDate || '未排期' }));
+  const taskOverdueItems = [...overdueItems.slice(0, 3), ...upcomingItems].slice(0, 4);
+
+  // ---- 项目推进 ----
+  const progressTotals = activeProgressRecords.reduce(
+    (result, record) => {
+      if (record.unitType === 'minute') result.minutes += record.delta;
+      else if (record.unitType === 'day') result.days += record.delta;
+      else result.count += record.delta;
+      return result;
+    },
+    { count: 0, minutes: 0, days: 0 },
+  );
+  const progressTitleById = new Map(projectTasks.map((task) => [task.id, task.title]));
+  const recentProgressRecords: ProgressRecentRecord[] = allProgressRecords
+    .slice()
+    .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''))
+    .slice(0, 5)
+    .map((record) => ({
+      id: record.id,
+      date: record.date,
+      title: progressTitleById.get(record.taskId) || '项目推进',
+      deltaText: `+${record.delta} ${record.unitType === 'minute' ? '分钟' : record.unitType === 'day' ? '天' : '次'}`,
+    }));
+  const progressCompletedCount = projectTasks.filter((task) => getProjectStatus(task, endStr) === 'completed').length;
+  // 进行中 / 总数用全量项目口径（列表卡 Top 8 截断不影响 KPI 与徽标读数）。
+  const progressTotalCount = projectTasks.length;
+  const progressActiveCount = Math.max(0, progressTotalCount - progressCompletedCount);
+
+  // ---- 习惯 ----
+  const habitStats = buildHabitRangeStats(activeHabits, activeHabitRecords, dates);
+  const habitRangeDays = Math.max(1, daysCount);
+  const habitByDate = new Map<string, number>();
+  dates.forEach((date) => {
+    const done = activeHabits.reduce((sum, habit) => {
+      const record = findActiveHabitRecord(activeHabitRecords, habit.id, date);
+      return sum + (record?.completed ? 1 : 0);
+    }, 0);
+    habitByDate.set(date, activeHabits.length ? Math.round((done / activeHabits.length) * 100) : 0);
+  });
+  const habitBucketSeries = sumByStatBuckets(dayBuckets, habitByDate);
+  const habitRanking = habitStats.perHabit
+    .map((row) => ({ name: row.title, percent: Math.round((row.completedDays / habitRangeDays) * 100) }))
+    .sort((a, b) => b.percent - a.percent);
+  const matrixDates = Array.from({ length: 7 }, (_, index) =>
+    todayRef.subtract(6 - index, 'day').format('YYYY-MM-DD'));
+  const habitMatrix: HabitMatrixRow[] = activeHabits.slice(0, 8).map((habit) => ({
+    name: habit.title,
+    week: matrixDates.map((date) => Boolean(findActiveHabitRecord(activeHabitRecords, habit.id, date)?.completed)),
+  }));
+
+  // ---- 睡眠 ----
+  const sleepBucketByDate = new Map<string, number>();
+  activeSleepRecords.forEach((record) => {
+    sleepBucketByDate.set(record.date, Number((record.duration / 60).toFixed(1)));
+  });
+  // 桶内求和后再取整到一位小数，避免 0.1 步进累加出 41.800000000000004 这类浮点尾数。
+  const sleepBucketSeries = sumByStatBuckets(dayBuckets, sleepBucketByDate)
+    .map((value) => Number(value.toFixed(1)));
+  const sleepGoalRate = activeSleepRecords.length
+    ? Math.round((activeSleepRecords.filter((record) => record.duration >= 420).length / activeSleepRecords.length) * 100)
+    : 0;
+  const sleepRegularity = buildSleepRegularity(activeSleepRecords);
+  // 原型 KPI 口径：平均入睡（跨午夜归一后取均值）与平均夜醒次数。
+  const bedMinutesList = activeSleepRecords.map((record) => bedTimeMinutes(record.bedTime));
+  const avgBedMinutes = bedMinutesList.length
+    ? Math.round(bedMinutesList.reduce((sum, value) => sum + value, 0) / bedMinutesList.length) % 1440
+    : null;
+  const avgBedTimeText = avgBedMinutes === null
+    ? '—'
+    : `${String(Math.floor(avgBedMinutes / 60)).padStart(2, '0')}:${String(avgBedMinutes % 60).padStart(2, '0')}`;
+  const nightAwakeningSamples = activeSleepRecords
+    .filter((record) => typeof record.nightAwakenings === 'number');
+  const avgNightAwakenings = nightAwakeningSamples.length
+    ? Number((nightAwakeningSamples.reduce((sum, record) => sum + (record.nightAwakenings ?? 0), 0) / nightAwakeningSamples.length).toFixed(1))
+    : null;
+  // 入睡分布与标签频次与同页其余卡同口径：只统计所选区间内的睡眠记录。
+  const sleepBedDistribution = buildBedTimeDistribution(activeSleepRecords);
+  const sleepTagFrequency = buildSleepTagFrequency(activeSleepRecords);
+  const sleepQualityDistribution = buildSleepQualityDistribution(activeSleepRecords);
+
+  // ---- 饮水与饮食 ----
+  const waterByDate = new Map<string, number>();
+  const waterByHour = new Map<number, number>();
+  activeWaterRecords.forEach((record) => {
+    waterByDate.set(record.date, (waterByDate.get(record.date) ?? 0) + record.amount);
+    if (rangeType === 'today') {
+      (record.intakes || []).forEach((intake) => {
+        const hour = Number.parseInt(intake.time?.slice(0, 2) ?? '', 10);
+        if (Number.isFinite(hour)) {
+          waterByHour.set(hour, (waterByHour.get(hour) ?? 0) + intake.amount);
+        }
+      });
+    }
+  });
+  const waterBucketSeries = rangeType === 'today'
+    ? sumByStatBuckets(buckets, waterByDate, waterByHour)
+    : sumByStatBuckets(buckets, waterByDate);
+  const waterGoalStats = buildWaterGoalStats(activeWaterRecords, dates, waterGoalSetting);
+  const mealCountLabels: Record<string, string> = {
+    breakfast: '早餐',
+    lunch: '午餐',
+    dinner: '晚餐',
+    snack: '加餐',
+  };
+  const mealCountMap = new Map<string, number>();
+  activeDietRecords.forEach((record) => {
+    const label = mealCountLabels[record.type] || record.type;
+    mealCountMap.set(label, (mealCountMap.get(label) ?? 0) + 1);
+  });
+  const mealOrder = ['早餐', '午餐', '晚餐', '加餐'];
+  const mealCountDistribution = mealOrder
+    .map((name) => ({ name, count: mealCountMap.get(name) ?? 0 }))
+    .filter((row) => row.count > 0);
+  const takeoutRate = buildTakeoutRate(activeDietRecords);
+  const homemadeCount = activeDietRecords.filter((record) => (
+    record.tags?.some((tag) => ['canteen', 'homemade', 'restaurant'].includes(tag))
+  )).length;
+  const takeoutCount = activeDietRecords.filter((record) => record.tags?.includes('takeout')).length;
+  const takeoutTotal = homemadeCount + takeoutCount;
+  const takeoutSplit = takeoutTotal > 0
+    ? [
+        { name: '自煮', value: Math.round((homemadeCount / takeoutTotal) * 100) },
+        { name: '外食', value: Math.round((takeoutCount / takeoutTotal) * 100) },
+      ]
+    : [];
+  const dietCostTotal = activeDietRecords.reduce((sum, record) => sum + (record.cost || 0), 0);
+  const favoriteSource = (data.dietFavorites || []).filter((item) => !item.deletedAt);
+  const favoriteUseCount = new Map<string, number>();
+  activeDietRecords.forEach((record) => {
+    favoriteUseCount.set(record.name, (favoriteUseCount.get(record.name) ?? 0) + 1);
+  });
+  const dietFavorites: DietFavoriteRow[] = favoriteSource
+    .slice()
+    .sort((a, b) => (b.lastUsedAt || '').localeCompare(a.lastUsedAt || ''))
+    .slice(0, 6)
+    .map((item) => ({
+      name: item.name,
+      meta: favoriteUseCount.get(item.name) ? `记录 ${favoriteUseCount.get(item.name)} 次` : '常吃清单',
+    }));
+
+  // ---- 基础趋势 ----
   const focusTrend = buildFocusTrend(activeFocusLogs, dates);
   const habitTrend = buildHabitTrend(activeHabits, activeHabitRecords, dates);
   const sleepTrend = dates.map((date) => {
@@ -267,16 +951,6 @@ export const buildStatisticsViewModel = ({
       value: record?.amount ?? 0,
     };
   });
-
-  const progressTotals = activeProgressRecords.reduce(
-    (result, record) => {
-      if (record.unitType === 'minute') result.minutes += record.delta;
-      else if (record.unitType === 'day') result.days += record.delta;
-      else result.count += record.delta;
-      return result;
-    },
-    { count: 0, minutes: 0, days: 0 },
-  );
 
   const projectSummaryItems = projectTasks.slice(0, 8).map<ProjectSummaryItem>((task) => {
     const metrics = resolveTaskProgressMetrics(task, endStr);
@@ -325,14 +999,8 @@ export const buildStatisticsViewModel = ({
   const feelingDistribution = buildDistribution(
     activeDietRecords.flatMap((record) => (record.feeling ? [FEELING_LABELS[record.feeling] || record.feeling] : [])),
   );
-  const totalDietCost = activeDietRecords.reduce((sum, record) => sum + (record.cost || 0), 0);
 
-  const focusDistribution = buildWeightedDistribution(
-    activeFocusLogs.map((log) => ({
-      name: log.tag || '无标签',
-      value: log.duration,
-    })),
-  );
+  const focusDistribution = buildFocusTagDistribution(activeFocusLogs);
   const taskDistribution: DistributionPoint[] = [
     { name: '已完成', value: taskSummary.completed },
     { name: '待办', value: Math.max(0, taskSummary.total - taskSummary.completed) },
@@ -348,9 +1016,34 @@ export const buildStatisticsViewModel = ({
     { id: 'avg-water', label: '日均饮水量', value: String(avgWater), unit: 'ml', icon: 'dailyFocus', tone: 'pink' },
   ];
 
+  const projPercentAverage = projectTasks.length
+    ? Math.round(
+      projectTasks.reduce((sum, task) => {
+        const metrics = resolveTaskProgressMetrics(task, endStr);
+        return sum + Math.min(100, metrics?.percent ?? 0);
+      }, 0) / projectTasks.length,
+    )
+    : 0;
+
+  const heatmapCells = buildProgressHeatmapCells(
+    allProgressRecords,
+    heatWindow,
+    todayRef,
+    new Map(projectTasks.map((task) => [task.id, task.title])),
+  );
+  // 「连续保持 N 天」：从今天往前数热力图连续活跃（有推进）的天数。
+  let heatRecentStreakDays = 0;
+  for (let index = heatmapCells.length - 1; index >= 0; index -= 1) {
+    if ((heatmapCells[index]?.value ?? 0) > 0) heatRecentStreakDays += 1;
+    else break;
+  }
+
   return {
     dates,
     rangeLabel,
+    rangeType,
+    buckets,
+    dayBuckets,
     overviewMetrics,
     focusMetrics: [
       { id: 'focus-total', label: '区间专注时长', value: formatMinutes(totalFocusMinutes), unit: totalFocusMinutes >= 60 ? '' : '分钟', icon: 'focusDuration', tone: 'green' },
@@ -369,7 +1062,7 @@ export const buildStatisticsViewModel = ({
     ],
     progressProjects: projectSummaryItems,
     progressRecords: activeProgressRecords.slice(0, 18),
-    heatmapCells: buildHeatmapCells(activeProgressRecords, dateRange[1].subtract(6, 'month'), dateRange[1]),
+    heatmapCells,
     sleepMetrics: [
       { id: 'sleep-duration', label: '平均睡眠时长', value: formatDuration(Math.round(sleepMetrics.averageDurationMinutes ?? 0)), icon: 'progressDuration', tone: 'blue' },
       { id: 'sleep-quality', label: '平均睡眠质量', value: averageSleepQuality.toFixed(1), unit: '/5', icon: 'habitRate', tone: 'yellow' },
@@ -381,11 +1074,59 @@ export const buildStatisticsViewModel = ({
       { id: 'water-total', label: '区间总饮水', value: String(totalWater), unit: 'ml', icon: 'dailyFocus', tone: 'blue' },
       { id: 'water-avg', label: '日均饮水', value: String(avgWater), unit: 'ml', icon: 'focusDuration', tone: 'green' },
       { id: 'meal-count', label: '饮食记录数', value: String(activeDietRecords.length), unit: '次', icon: 'completedTasks', tone: 'pink' },
-      { id: 'diet-cost', label: '饮食总支出', value: String(totalDietCost), unit: '元', icon: 'habitRate', tone: 'yellow' },
+      { id: 'diet-cost', label: '饮食总支出', value: String(dietCostTotal), unit: '元', icon: 'habitRate', tone: 'yellow' },
     ],
     waterTrend,
     foodSourceDistribution,
     ingredientDistribution,
     feelingDistribution,
+    focusTotalMinutes: totalFocusMinutes,
+    focusSessionCount,
+    focusLongestSession,
+    focusPeakDay: { label: peakDayDate ? dayjs(peakDayDate).format('MM.DD') : '—', minutes: peakDayMinutes },
+    focusBucketSeries,
+    focusHourDistribution,
+    focusTaskRanking,
+    focusPrevMinutes: prevFocus.focusMinutes,
+    taskSummary,
+    taskCompletionRate: completionRate,
+    taskOverdueCount: overdueItems.length,
+    taskBucketCompleted,
+    taskQuadrants,
+    taskTypePie,
+    taskOverdueItems,
+    progressPushCount: activeProgressRecords.length,
+    progressMinutes: progressTotals.minutes,
+    progressCompletedCount,
+    progressTotalCount,
+    progressActiveCount,
+    recentProgressRecords,
+    habitStats,
+    habitRangeDays,
+    habitBucketSeries,
+    habitRanking,
+    habitMatrix,
+    sleepBucketSeries,
+    sleepBedDistribution,
+    sleepTagFrequency,
+    sleepQualityDistribution,
+    sleepRegularity,
+    sleepGoalRate,
+    sleepAvgDurationMinutes: Math.round(sleepMetrics.averageDurationMinutes ?? 0),
+    sleepAvgBedTimeText: avgBedTimeText,
+    sleepAvgNightAwakenings: avgNightAwakenings,
+    sleepRecordedNights: activeSleepRecords.length,
+    heatRecentStreakDays,
+    waterBucketSeries,
+    waterGoalStats,
+    waterGoal: waterGoalSetting,
+    mealCountDistribution,
+    dietFavorites,
+    takeoutRate,
+    takeoutSplit,
+    dietCostTotal,
+    dietRecordCount: activeDietRecords.length,
+    avgWaterPerDay: avgWater,
+    projPercentAverage,
   };
 };

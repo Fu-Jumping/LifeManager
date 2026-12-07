@@ -2,7 +2,9 @@ import { App } from 'antd';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ReactNode } from 'react';
+
+import dayjs from 'dayjs';
+import type { DBData } from '../../types';
 
 if (!(globalThis as { ResizeObserver?: unknown }).ResizeObserver) {
   (globalThis as { ResizeObserver: new () => { observe: () => void; unobserve: () => void; disconnect: () => void } }).ResizeObserver = class {
@@ -26,72 +28,60 @@ Object.defineProperty(window, 'matchMedia', {
   })),
 });
 
-vi.mock('recharts', () => ({
-  ResponsiveContainer: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-  PieChart: ({ children }: { children: ReactNode }) => <svg>{children}</svg>,
-  Pie: ({ children }: { children: ReactNode }) => <g>{children}</g>,
-  Cell: () => <g />,
-  Tooltip: () => null,
-  Legend: () => null,
-  LineChart: ({ children }: { children: ReactNode }) => <svg>{children}</svg>,
-  Line: () => <g />,
-  XAxis: () => <g />,
-  YAxis: () => <g />,
-  CartesianGrid: () => <g />,
-  BarChart: ({ children }: { children: ReactNode }) => <svg>{children}</svg>,
-  Bar: () => <g />,
-}));
+const buildTestDb = (): DBData => ({
+  tasks: [
+    {
+      id: 'project-1',
+      title: '项目统计',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      scene: 'project',
+      dateMode: 'progress',
+      progressConfig: { type: 'count', target: 10, unit: '次' },
+      createdAt: '2026-05-01T08:00:00.000Z',
+      updatedAt: '2026-05-01T08:00:00.000Z',
+    },
+  ],
+  taskOccurrences: [],
+  habits: [],
+  habitRecords: [],
+  focusLogs: [],
+  progressRecords: [
+    {
+      id: 'progress-1',
+      taskId: 'project-1',
+      date: dayjs().format('YYYY-MM-DD'),
+      delta: 1,
+      unitType: 'count',
+      note: '推进项目',
+      createdAt: dayjs().format('YYYY-MM-DDT08:00:00.000Z'),
+      updatedAt: dayjs().format('YYYY-MM-DDT08:00:00.000Z'),
+    },
+  ],
+  countdowns: [],
+  journals: {},
+  dailyStats: [],
+  courses: [],
+  courseExceptions: [],
+  semesters: [],
+  weeklyReviews: [],
+  sleepRecords: [],
+  dietRecords: [],
+  waterRecords: [],
+  settings: {
+    general: {},
+    schedule: { startOfWeek: 1 },
+    focus: {},
+    notifications: {},
+    interface: {},
+    diet: {},
+  },
+});
 
 describe('Statistics Figma scene sections', () => {
   beforeEach(() => {
-    const db = {
-      tasks: [
-        {
-          id: 'project-1',
-          title: '项目统计',
-          status: 'todo',
-          isDailyPlan: false,
-          timeSpent: 0,
-          scene: 'project',
-          progressConfig: { type: 'count', target: 10, unit: '次' },
-          createdAt: '2026-05-01T08:00:00.000Z',
-          updatedAt: '2026-05-01T08:00:00.000Z',
-        },
-      ],
-      habits: [],
-      habitRecords: [],
-      focusLogs: [],
-      progressRecords: [
-        {
-          id: 'progress-1',
-          taskId: 'project-1',
-          date: '2026-06-18',
-          delta: 1,
-          unitType: 'count',
-          note: '推进项目',
-          createdAt: '2026-06-18T08:00:00.000Z',
-          updatedAt: '2026-06-18T08:00:00.000Z',
-        },
-      ],
-      countdowns: [],
-      journals: {},
-      dailyStats: [],
-      courses: [],
-      courseExceptions: [],
-      semesters: [],
-      weeklyReviews: [],
-      sleepRecords: [],
-      dietRecords: [],
-      waterRecords: [],
-      settings: {
-        general: {},
-        schedule: { startOfWeek: 1 },
-        focus: {},
-        notifications: {},
-        interface: {},
-        diet: {},
-      },
-    };
+    const db = buildTestDb();
 
     (window as typeof window & { __test_db__?: unknown; electronAPI?: unknown }).__test_db__ = db;
     (window as typeof window & { electronAPI?: unknown }).electronAPI = {
@@ -130,20 +120,7 @@ describe('Statistics Figma scene sections', () => {
     expect(screen.queryByTestId('page-loading-state')).not.toBeInTheDocument();
   });
 
-  it('renders the paper workbench shell without importing the old section components', async () => {
-    vi.doMock('./components/Focus/FocusStatistics', () => {
-      throw new Error('旧 FocusStatistics 不应参与新统计场景首屏');
-    });
-    vi.doMock('./components/Progress/ProgressStatistics', () => {
-      throw new Error('旧 ProgressStatistics 不应参与新统计场景首屏');
-    });
-    vi.doMock('./components/Sleep/SleepStatistics', () => {
-      throw new Error('旧 SleepStatistics 不应参与新统计场景首屏');
-    });
-    vi.doMock('./components/Diet/DietStatistics', () => {
-      throw new Error('旧 DietStatistics 不应参与新统计场景首屏');
-    });
-
+  it('renders the prototype workbench shell with topbar, dimension rail and export button', async () => {
     const { default: Statistics } = await import('./index');
 
     render(
@@ -157,14 +134,16 @@ describe('Statistics Figma scene sections', () => {
     expect(scene).not.toHaveAttribute('data-background-source');
     expect(scene).toHaveClass('paper-page--workbench');
     expect(document.querySelector('.statistics-figma-scene__lower-bg')).not.toBeInTheDocument();
-    expect(screen.getByTestId('statistics-horizontal-stage')).toBeInTheDocument();
-    expect(screen.getByTestId('statistics-topbar')).toBeInTheDocument();
-    expect(screen.getByTestId('statistics-category-nav')).toBeInTheDocument();
-    expect(screen.getByTestId('statistics-export-button')).toHaveTextContent('导出统计图');
+    expect(screen.getByTestId('stat-shell')).toBeInTheDocument();
+    expect(screen.getByTestId('stat-topbar')).toBeInTheDocument();
+    expect(screen.getByTestId('stat-left-rail')).toBeInTheDocument();
+    expect(screen.getByTestId('stat-center-stage')).toBeInTheDocument();
+    expect(screen.getByTestId('statistics-export-button')).toHaveTextContent('导出报告');
+    expect(screen.queryByTestId('statistics-horizontal-stage')).not.toBeInTheDocument();
     expect(document.body.innerHTML).not.toContain('.figma');
   });
 
-  it('switches categories through the paper category buttons and keeps page dots category-local', async () => {
+  it('switches categories through the prototype dimension rail', async () => {
     const { default: Statistics } = await import('./index');
 
     render(
@@ -175,14 +154,13 @@ describe('Statistics Figma scene sections', () => {
 
     await screen.findByTestId('statistics-figma-scene');
 
-    fireEvent.click(screen.getByRole('tab', { name: '进度追踪' }));
+    fireEvent.click(screen.getByRole('button', { name: /项目与热力图/ }));
 
     await waitFor(() => {
-      expect(screen.getByTestId('statistics-section-pager')).toHaveTextContent('进度追踪');
-      expect(screen.getByTestId('statistics-horizontal-stage')).toHaveAttribute('data-active-category', 'progress');
+      expect(screen.getByTestId('statistics-figma-scene')).toHaveAttribute('data-category', 'progress');
+      expect(screen.getByTestId('stat-center-stage')).toHaveTextContent('项目推进总览');
     });
 
-    expect(screen.getAllByRole('button', { name: /分页：进度追踪第 \d 屏/ })).toHaveLength(3);
     expect(screen.queryByTestId('progress-statistics')).not.toBeInTheDocument();
   });
 
@@ -196,10 +174,10 @@ describe('Statistics Figma scene sections', () => {
     );
 
     await screen.findByTestId('statistics-figma-scene');
-    fireEvent.click(screen.getByRole('tab', { name: '进度追踪' }));
-    fireEvent.click(screen.getByRole('button', { name: '分页：进度追踪第 2 屏' }));
+    fireEvent.click(screen.getByRole('button', { name: /项目与热力图/ }));
+    fireEvent.click(screen.getByRole('tab', { name: '近半年' }));
 
-    const scrollContainer = await screen.findByTestId('statistics-project-list-scroll');
+    const scrollContainer = await screen.findByTestId('statistics-heatmap-scroll');
     expect(scrollContainer).toHaveClass('transient-scrollbars');
     expect(scrollContainer).not.toHaveClass('is-scrolling');
     expect(screen.queryByTestId('statistics-scroll-container')).not.toBeInTheDocument();

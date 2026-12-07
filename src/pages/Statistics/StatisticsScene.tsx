@@ -1,38 +1,30 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { DatePicker, Tooltip } from 'antd';
-import { DownloadOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { DatePicker } from 'antd';
 import dayjs from 'dayjs';
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Line,
-  LineChart,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip as RechartsTooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 
 import type { DBData } from '../../types';
-import type { StatisticsExportTemplate, StatisticsRangeType } from './exportLogic';
-import { PaperButton, PaperPage } from '../../components/paper';
+import type { StatisticsRangeType } from './exportLogic';
+import { PaperPage, paperFloatingPanelClassNames } from '../../components/paper';
+import { DSSegmented, FigmaIcon } from '../../components/design-system';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import { buildStatisticsViewModel } from './statisticsMetrics';
-import type { StatisticsViewModel, DistributionPoint, TrendPoint } from './statisticsMetrics';
+import type { StatisticsViewModel, DistributionPoint, HeatmapCell, StatHeatWindow, StatBucket } from './statisticsMetrics';
 import {
   getStatisticsCategory,
-  getStatisticsScreenLabel,
   STATISTICS_CATEGORIES,
   type StatisticsCategoryKey,
-  type StatisticsScreenId,
 } from './statisticsPageModel';
 import type { StatisticsDateRange } from './statisticsRange';
 import { formatStatisticsRangeLabel } from './statisticsRange';
-import './StatisticsScene.css';
+import './stat-prototype.css';
+
+import statsGlyph from '../../assets/decarding/stats.png';
+import focusGlyph from '../../assets/decarding/focus.png';
+import taskGlyph from '../../assets/decarding/task.png';
+import projectGlyph from '../../assets/decarding/project.png';
+import calendarGlyph from '../../assets/decarding/calendar.png';
+import sleepGlyph from '../../assets/decarding/sleep.png';
+import dietGlyph from '../../assets/decarding/diet.png';
 
 const { RangePicker } = DatePicker;
 
@@ -43,481 +35,1003 @@ type StatisticsSceneProps = {
   onRangeTypeChange: (rangeType: StatisticsRangeType) => void;
   onDateRangeChange: (dateRange: StatisticsDateRange) => void;
   onExport: () => void;
-  exportTemplate?: StatisticsExportTemplate | null;
+  exportLoading?: boolean;
   startOfWeek: 0 | 1;
+  initialCategoryKey?: StatisticsCategoryKey | null;
 };
 
-// 纸面图表的中性色；强调色始终来自 --lm-paper-accent，不随主题复制第二套色板。
-const PAPER_ACCENT_FALLBACK = '#2A8851';
-const NEUTRAL_CHART_COLORS = ['#8A8F85', '#B4B9B0', '#D4D8D1', '#9DA395', '#C6CBC3', '#E0E3DE'];
-const AXIS_LABEL_COLOR = '#6F736C';
-const GRID_LINE_COLOR = '#E3E1DC';
+const datePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
 
-const readPaperAccent = (): string => {
-  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
-    return PAPER_ACCENT_FALLBACK;
+const RANGE_TABS: Array<{ key: StatisticsRangeType; label: string; icon: 'clock' | 'calendar-week-icon' | 'calendar' | 'trend-up' }> = [
+  { key: 'today', label: '今日', icon: 'clock' },
+  { key: 'week', label: '本周', icon: 'calendar-week-icon' },
+  { key: 'month', label: '本月', icon: 'calendar' },
+  { key: 'year', label: '本年', icon: 'trend-up' },
+];
+
+const RANGE_SHORT_NAMES: Record<StatisticsRangeType, { short: string; prev: string }> = {
+  today: { short: '今日', prev: '昨日' },
+  week: { short: '本周', prev: '上周' },
+  month: { short: '本月', prev: '上月' },
+  year: { short: '本年', prev: '去年' },
+  custom: { short: '区间', prev: '上期' },
+};
+
+const HEAT_WINDOW_OPTIONS: Array<{ value: StatHeatWindow; label: string }> = [
+  { value: '60', label: '近 60 天' },
+  { value: 'half', label: '近半年' },
+  { value: 'year', label: '近一年' },
+];
+
+// 环形/堆叠分段色板：全部从主题强调色派生（原型的「主色 + 同系辅助」观感），
+// 不用跨主题固定色板，避免橙色主题下出现蓝/紫等主题外颜色。
+const PIE_TONES = [
+  'var(--lm-paper-accent)',
+  'color-mix(in srgb, var(--lm-paper-accent) 62%, var(--lm-paper-surface))',
+  'color-mix(in srgb, var(--lm-paper-accent) 34%, var(--lm-paper-text))',
+  'color-mix(in srgb, var(--lm-paper-accent) 18%, var(--lm-paper-surface))',
+  'color-mix(in srgb, var(--lm-paper-text-secondary) 55%, var(--lm-paper-surface))',
+  'color-mix(in srgb, var(--lm-paper-text-tertiary) 40%, var(--lm-paper-surface))',
+];
+// 环形图图例最多 5 行（再多会超出环形图高度，卡片底边裁掉半行）。
+const PIE_MAX_LEGEND_ROWS = 5;
+// 统计区窄版分界（容器宽度，单位 px）；须与 stat-prototype.css 里 `@container stat-stage` 的分界一致。
+const STAT_NARROW_SHELL_WIDTH = 1100;
+
+// 原型统一读数气泡：mouseenter / focus 显示，mouseleave / blur 隐藏，切维度或区间时先隐藏。
+type StatTipState = { title: string; body: string; left: number; top: number } | null;
+
+type StatTipHandlers = {
+  onTip: (element: HTMLElement, title: string, body: string) => void;
+  offTip: () => void;
+};
+
+const KpiUnit: React.FC<{ children: string }> = ({ children }) => <small>{children}</small>;
+
+type KpiCellSpec = {
+  label: string;
+  value: React.ReactNode;
+  note?: string;
+};
+
+const KpiStrip: React.FC<{ cells: KpiCellSpec[] }> = ({ cells }) => (
+  <div className="stat-kpi-strip" aria-label="核心指标" data-testid="stat-kpi-strip">
+    {cells.map((cell) => (
+      <div className="stat-kpi-cell" key={cell.label}>
+        <span>{cell.label}</span>
+        <strong>{cell.value}</strong>
+        {cell.note ? <em>{cell.note}</em> : <em />}
+      </div>
+    ))}
+  </div>
+);
+
+const SectionHeading: React.FC<{ title: string; note?: React.ReactNode }> = ({ title, note }) => (
+  <div className="wb-section-heading">
+    <span>{title}</span>
+    {note !== undefined ? <span>{note}</span> : null}
+  </div>
+);
+
+const ChartSection: React.FC<{
+  title: string;
+  note?: React.ReactNode;
+  wide?: boolean;
+  children: React.ReactNode;
+  headingRight?: React.ReactNode;
+}> = ({ title, note, wide, children, headingRight }) => (
+  <section className={`stat-chart-section${wide ? ' is-wide' : ''}`}>
+    {headingRight ? (
+      <div className="wb-section-heading">
+        <span>{title}</span>
+        <span>
+          {headingRight}
+          {note !== undefined && note !== null ? <span style={{ marginInlineStart: 8 }}>{note}</span> : null}
+        </span>
+      </div>
+    ) : (
+      <SectionHeading title={title} note={note} />
+    )}
+    {children}
+  </section>
+);
+
+const EmptyChartSection: React.FC<{ title: string; message: string; note?: string; wide?: boolean }> = ({
+  title,
+  message,
+  note = '暂无数据',
+  wide,
+}) => (
+  <ChartSection title={title} note={note} wide={wide}>
+    <div className="stat-empty-body">{message}</div>
+  </ChartSection>
+);
+
+const BarChartSection: React.FC<{
+  title: string;
+  vals: number[];
+  labels: string[];
+  note: string;
+  unit?: string;
+  target?: number | null;
+  targetLabel?: string;
+  wide?: boolean;
+  tip: StatTipHandlers;
+}> = ({ title, vals, labels, note, unit = '', target = null, targetLabel, wide, tip }) => {
+  if (!vals.length || vals.every((value) => value <= 0)) {
+    return <EmptyChartSection title={title} message="暂无数据，记录后将自动统计" note={note} wide={wide} />;
   }
-  const value = window.getComputedStyle(document.documentElement)
-    .getPropertyValue('--lm-paper-accent')
-    .trim();
-  return value || PAPER_ACCENT_FALLBACK;
+
+  const maxVal = Math.max(...vals, target ?? 0, 1);
+  const yMax = maxVal * 1.1;
+  const targetRatio = target !== null ? Math.min(0.95, Math.max(0.08, target / yMax)) : null;
+  const highlightIdx = vals.reduce((best, value, idx, arr) => (value >= arr[best] ? idx : best), 0);
+  const rightMeta = target !== null && targetLabel
+    ? (
+      <span>
+        <span className="stat-target-badge">{targetLabel}</span>
+        {note}
+      </span>
+    )
+    : <span>{note}</span>;
+
+  return (
+    <ChartSection title={title} note={rightMeta} wide={wide}>
+      <div className="stat-bars-wrap">
+        <div className="stat-bars" style={{ ['--cols' as string]: String(vals.length) }}>
+          {targetRatio !== null ? (
+            <div className="stat-target-line" style={{ insetBlockEnd: `calc(25px + ${Math.round(targetRatio * 102)}px)` }} />
+          ) : null}
+          {vals.map((value, index) => {
+            const label = labels[index] ?? '';
+            const barPx = Math.max(6, Math.round((value / yMax) * 102));
+            const tipBody = target !== null
+              ? `数值：${value}${unit}（${value >= target ? '已达目标' : `距目标差 ${(target - value).toFixed(unit === 'h' ? 1 : 0)}${unit}`}）`
+              : `数值：${value}${unit}`;
+            return (
+              <div
+                className="stat-bar-col"
+                key={`${title}-${label}-${index}`}
+                tabIndex={0}
+                onMouseEnter={(event) => tip.onTip(event.currentTarget, `${title} · ${label}`, tipBody)}
+                onFocus={(event) => tip.onTip(event.currentTarget, `${title} · ${label}`, tipBody)}
+                onMouseLeave={tip.offTip}
+                onBlur={tip.offTip}
+              >
+                <div className="stat-bar-track">
+                  <span className="stat-bar-val">{value}{unit}</span>
+                  <div
+                    className={`stat-bar-fill${index === highlightIdx ? '' : ' is-muted'}`}
+                    style={{ blockSize: barPx } as React.CSSProperties}
+                  />
+                </div>
+                <span className="stat-bar-label">{label}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </ChartSection>
+  );
 };
 
-// 主题通过 documentElement 的 data-theme 切换；属性变化时重读一次 token。
-const usePaperAccent = (): string => {
-  const [accent, setAccent] = useState(readPaperAccent);
+const RankChartSection: React.FC<{
+  title: string;
+  rows: Array<{ name: string; value: number; suffix?: string }>;
+  note: string;
+  max?: number;
+  tip: StatTipHandlers;
+}> = ({ title, rows, note, max, tip }) => {
+  if (!rows.length) {
+    return <EmptyChartSection title={title} message="暂无数据，记录后将自动统计" note={note} />;
+  }
+
+  const allPercent = rows.every((row) => (row.suffix ?? '%') === '%');
+  const maxVal = max ?? (allPercent ? 100 : Math.max(...rows.map((row) => row.value), 1));
+
+  return (
+    <ChartSection title={title} note={note}>
+      <div className="stat-rank-list">
+        {rows.map((row, index) => {
+          const widthPct = Math.min(100, Math.max(4, Math.round((row.value / maxVal) * 100)));
+          return (
+            <div
+              className="stat-rank-row"
+              key={`${title}-${row.name}-${index}`}
+              tabIndex={0}
+              onMouseEnter={(event) => tip.onTip(event.currentTarget, row.name, `${title}：${row.value}${row.suffix ?? '%'}（占比基准 ${widthPct}%）`)}
+              onFocus={(event) => tip.onTip(event.currentTarget, row.name, `${title}：${row.value}${row.suffix ?? '%'}（占比基准 ${widthPct}%）`)}
+              onMouseLeave={tip.offTip}
+              onBlur={tip.offTip}
+            >
+              <span>{row.name}</span>
+              <span>{row.value}{row.suffix ?? '%'}</span>
+              <div className="stat-rank-row__bar"><span style={{ width: `${widthPct}%` }} /></div>
+            </div>
+          );
+        })}
+      </div>
+    </ChartSection>
+  );
+};
+
+const PieChartSection: React.FC<{
+  title: string;
+  data: DistributionPoint[];
+  totalNote: string;
+  tip: StatTipHandlers;
+}> = ({ title, data, totalNote, tip }) => {
+  const [activeIndex, setActiveIndex] = useState(0);
+  const legendScrollbar = useTransientScrollbar();
+  const rows = useMemo(() => {
+    const total = data.reduce((sum, item) => sum + item.value, 0);
+    if (total <= 0) return [];
+    // 图例最多 5 行：前 4 项单列，其余合并为「其他」。
+    // 合并后环上每一段的弧长与标注百分比一致（原先末项弧长含全部尾巴、标注却只写自己），
+    // 图例也不会再多出一行被卡片底边裁掉。
+    const head = data.length > PIE_MAX_LEGEND_ROWS ? data.slice(0, PIE_MAX_LEGEND_ROWS - 1) : data;
+    const tail = data.length > PIE_MAX_LEGEND_ROWS ? data.slice(PIE_MAX_LEGEND_ROWS - 1) : [];
+    const merged: DistributionPoint[] = head.map((item) => ({ name: item.name, value: item.value }));
+    if (tail.length === 1) merged.push({ name: tail[0].name, value: tail[0].value });
+    else if (tail.length > 1) merged.push({ name: '其他', value: tail.reduce((sum, item) => sum + item.value, 0) });
+    return merged.map((item) => ({
+      name: item.name,
+      pct: Math.max(1, Math.round((item.value / total) * 100)),
+    }));
+  }, [data]);
+
+  if (!rows.length) {
+    return <EmptyChartSection title={title} message="暂无分布数据" note={totalNote} />;
+  }
+
+  const active = rows[Math.min(activeIndex, rows.length - 1)] ?? rows[0];
+  const slices = rows.map((row, index) => {
+    const start = rows.slice(0, index).reduce((sum, item) => sum + item.pct, 0);
+    const end = index === rows.length - 1 ? 100 : Math.min(100, start + row.pct);
+    return `${PIE_TONES[index % PIE_TONES.length]} ${start}% ${end}%`;
+  }).join(', ');
+
+  return (
+    <ChartSection title={title} note={totalNote}>
+      <div className="stat-pie-wrap">
+        <div
+          className="stat-pie"
+          role="img"
+          aria-label={`${title}：${rows.map((row) => `${row.name} ${row.pct}%`).join('，')}`}
+          style={{ background: `conic-gradient(${slices})` }}
+        >
+          <div className="stat-pie__hole" data-pie-hole>
+            <span>{active.pct}%</span>
+            <small>{active.name}</small>
+          </div>
+        </div>
+        <dl
+          className={`stat-pie-legend ${legendScrollbar.scrollbarClassName}`}
+          data-testid="statistics-legend-scroll"
+          onScroll={legendScrollbar.handleScroll}
+        >
+          {rows.map((row, index) => (
+            <div
+              className="stat-pie-legend-row"
+              key={`${title}-${row.name}`}
+              tabIndex={0}
+              onMouseEnter={(event) => {
+                setActiveIndex(index);
+                tip.onTip(event.currentTarget, row.name, `占 ${row.pct}%（${totalNote}）`);
+              }}
+              onFocus={(event) => {
+                setActiveIndex(index);
+                tip.onTip(event.currentTarget, row.name, `占 ${row.pct}%（${totalNote}）`);
+              }}
+              onMouseLeave={() => {
+                setActiveIndex(0);
+                tip.offTip();
+              }}
+              onBlur={() => {
+                setActiveIndex(0);
+                tip.offTip();
+              }}
+            >
+              <dt><span className="status-dot" style={{ background: PIE_TONES[index % PIE_TONES.length] }} />{row.name}</dt>
+              <dd>{row.pct}%</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </ChartSection>
+  );
+};
+
+const QuadrantSection: React.FC<{ title: string; cells: Array<{ name: string; value: number }>; totalNote: string }> = ({
+  title,
+  cells,
+  totalNote,
+}) => {
+  if (!cells.length) {
+    return <EmptyChartSection title={title} message="暂无数据，记录后将自动统计" note={totalNote} />;
+  }
+
+  return (
+    <ChartSection title={title} note={totalNote}>
+      <div className="stat-quadrant-grid">
+        {cells.map((cell) => (
+          <div className="stat-quadrant-cell" key={`${title}-${cell.name}`}>
+            <strong>{cell.value}</strong>
+            <span>{cell.name}</span>
+          </div>
+        ))}
+      </div>
+    </ChartSection>
+  );
+};
+
+const HabitMatrixSection: React.FC<{ title: string; rows: Array<{ name: string; week: boolean[] }>; note: string; tip: StatTipHandlers }> = ({
+  title,
+  rows,
+  note,
+  tip,
+}) => {
+  if (!rows.length) {
+    return <EmptyChartSection title={title} message="暂无习惯，添加习惯后将自动统计" note={note} wide />;
+  }
+
+  return (
+    <ChartSection title={title} note={note} wide>
+      <div className="stat-habit-block">
+        {rows.map((row) => (
+          <div className="stat-habit-row" key={`${title}-${row.name}`}>
+            <span>{row.name}</span>
+            {row.week.map((done, idx) => (
+              <span
+                className={`stat-habit-cell${done ? ' is-on' : ''}`}
+                key={`${title}-${row.name}-${idx}`}
+                tabIndex={0}
+                onMouseEnter={(event) => tip.onTip(event.currentTarget, `${row.name} · 第 ${idx + 1} 天`, done ? '已完成打卡' : '未打卡')}
+                onFocus={(event) => tip.onTip(event.currentTarget, `${row.name} · 第 ${idx + 1} 天`, done ? '已完成打卡' : '未打卡')}
+                onMouseLeave={tip.offTip}
+                onBlur={tip.offTip}
+              />
+            ))}
+          </div>
+        ))}
+        <div className="stat-habit-legend"><span>7 天前</span><span>今天</span></div>
+      </div>
+    </ChartSection>
+  );
+};
+
+const MiniListSection: React.FC<{
+  title: string;
+  rows: Array<{ name: string; meta: string }>;
+  note: string;
+  wide?: boolean;
+}> = ({ title, rows, note, wide }) => {
+  if (!rows.length) {
+    return <EmptyChartSection title={title} message="暂无数据，记录后将自动统计" note={note} wide={wide} />;
+  }
+
+  return (
+    <ChartSection title={title} note={note} wide={wide}>
+      <div className="stat-mini-list">
+        {rows.map((row, index) => (
+          <div className="stat-mini-row" key={`${title}-${row.name}-${index}`}>
+            <strong>{row.name}</strong>
+            <span>{row.meta}</span>
+          </div>
+        ))}
+      </div>
+    </ChartSection>
+  );
+};
+
+const ProgressListSection: React.FC<{
+  title: string;
+  rows: Array<{ name: string; percent: number; meta: string }>;
+  note: string;
+}> = ({ title, rows, note }) => {
+  if (!rows.length) {
+    return <EmptyChartSection title={title} message="暂无进度项目，新建项目后将自动统计" note={note} wide />;
+  }
+
+  return (
+    <ChartSection title={title} note={note} wide>
+      <div className="stat-progress-list">
+        {rows.map((row) => (
+          <div className="stat-progress-row" key={`${title}-${row.name}`}>
+            <div className="stat-progress-row__top"><strong>{row.name}</strong><span>{row.meta}</span></div>
+            <div className="tm-progress-meter" style={{ width: '100%', height: 6, borderRadius: 4 }}>
+              <span style={{ width: `${Math.min(100, Math.max(0, row.percent))}%`, borderRadius: 4 }} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </ChartSection>
+  );
+};
+
+const HourStripSection: React.FC<{
+  title: string;
+  slots: Array<{ label: string; minutes: number }>;
+  note: string;
+  wide?: boolean;
+  tip: StatTipHandlers;
+}> = ({ title, slots, note, wide, tip }) => {
+  const activeSlots = slots.filter((slot) => slot.minutes > 0);
+  if (!activeSlots.length) {
+    return <EmptyChartSection title={title} message="暂无专注记录，记录后将自动统计" note={note} wide={wide} />;
+  }
+
+  const maxMinutes = Math.max(...slots.map((slot) => slot.minutes), 1);
+
+  return (
+    <ChartSection title={title} note={note} wide={wide}>
+      <div className="stat-hour-strip">
+        {slots.map((slot) => (
+          <div
+            className="stat-hour-cell"
+            key={`${title}-${slot.label}`}
+            tabIndex={0}
+            onMouseEnter={(event) => tip.onTip(event.currentTarget, `时段 ${slot.label}`, `累计专注 ${slot.minutes} 分钟`)}
+            onFocus={(event) => tip.onTip(event.currentTarget, `时段 ${slot.label}`, `累计专注 ${slot.minutes} 分钟`)}
+            onMouseLeave={tip.offTip}
+            onBlur={tip.offTip}
+          >
+            <span>{slot.label}</span>
+            <div className="stat-hour-bar">
+              <span style={{ height: `${Math.max(8, Math.round((slot.minutes / maxMinutes) * 100))}%` }} />
+            </div>
+            <strong>{slot.minutes}</strong>
+          </div>
+        ))}
+      </div>
+    </ChartSection>
+  );
+};
+
+const StackSection: React.FC<{
+  title: string;
+  rows: Array<{ name: string; value: number }>;
+  note: string;
+  wide?: boolean;
+  tip: StatTipHandlers;
+}> = ({ title, rows, note, wide, tip }) => {
+  const activeRows = rows.filter((row) => row.value > 0);
+  if (!activeRows.length) {
+    return <EmptyChartSection title={title} message="暂无数据，记录后将自动统计" note={note} wide={wide} />;
+  }
+
+  return (
+    <ChartSection title={title} note={note} wide={wide}>
+      <div className="stat-stack">
+        {activeRows.map((row, index) => (
+          <span
+            key={`${title}-${row.name}`}
+            style={{ width: `${row.value}%`, background: PIE_TONES[index % PIE_TONES.length] }}
+            tabIndex={0}
+            onMouseEnter={(event) => tip.onTip(event.currentTarget, row.name, `${title}占比 ${row.value}%`)}
+            onFocus={(event) => tip.onTip(event.currentTarget, row.name, `${title}占比 ${row.value}%`)}
+            onMouseLeave={tip.offTip}
+            onBlur={tip.offTip}
+          />
+        ))}
+      </div>
+      <div className="stat-stack-legend">
+        {activeRows.map((row, index) => (
+          <span key={`${title}-legend-${row.name}`}>
+            <i style={{ background: PIE_TONES[index % PIE_TONES.length] }} />
+            {row.name} {row.value}%
+          </span>
+        ))}
+      </div>
+    </ChartSection>
+  );
+};
+
+const HeatmapPrototypeSection: React.FC<{
+  title: string;
+  cells: HeatmapCell[];
+  note: string;
+  window: StatHeatWindow;
+  onWindowChange: (value: StatHeatWindow) => void;
+  tip: StatTipHandlers;
+}> = ({ title, cells, note, window: heatWindow, onWindowChange, tip }) => {
+  const [selectedIdx, setSelectedIdx] = useState(() => Math.max(0, cells.length - 1));
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   useEffect(() => {
-    const sync = () => setAccent(readPaperAccent());
-    const observer = typeof MutationObserver === 'undefined'
-      ? null
-      : new MutationObserver(sync);
-    observer?.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['data-theme', 'style'],
-    });
-    window.addEventListener('resize', sync);
-    sync();
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener('resize', sync);
-    };
-  }, []);
+    setSelectedIdx(Math.max(0, cells.length - 1));
+    setHoverIdx(null);
+  }, [cells]);
 
-  return accent;
-};
+  const activeCell = cells[(hoverIdx ?? selectedIdx) as number] ?? cells[cells.length - 1] ?? null;
 
-type PaperSegmentOption<T extends string> = {
-  value: T;
-  label: React.ReactNode;
-  ariaLabel: string;
-};
+  if (!cells.length) {
+    return (
+      <ChartSection title={title} note={note} wide>
+        <div className="stat-empty-body">暂无推进记录，在「项目陪跑」推进一次后将自动统计</div>
+      </ChartSection>
+    );
+  }
 
-function PaperSegmentedControl<T extends string>({
-  options,
-  value,
-  onChange,
-  ariaLabel,
-  className = '',
-  testId,
-}: {
-  options: PaperSegmentOption<T>[];
-  value: T;
-  onChange: (value: T) => void;
-  ariaLabel: string;
-  className?: string;
-  testId?: string;
-}) {
   return (
-    <div
-      className={`statistics-segmented ${className}`.trim()}
-      role="tablist"
-      aria-label={ariaLabel}
-      data-testid={testId}
+    <ChartSection
+      title={title}
+      note={note}
+      wide
+      headingRight={(
+        <DSSegmented
+          size="sm"
+          shape="rounded"
+          options={HEAT_WINDOW_OPTIONS}
+          value={heatWindow}
+          onChange={(value) => onWindowChange(value as StatHeatWindow)}
+          aria-label="热力图时间窗口"
+          data-testid="stat-heat-window"
+        />
+      )}
     >
-      {options.map((option) => {
-        const selected = option.value === value;
-        return (
+      <div className="stat-heat-readout" data-testid="stat-heat-readout">
+        <span>
+          已选 <strong>{activeCell?.label ?? ''}</strong> · {activeCell?.projects || '当天未记录推进'}
+        </span>
+        <span className="stat-heat-readout__tag">
+          {activeCell && activeCell.value > 0 ? `当日推进 +${activeCell.value} 次` : '当日无推进记录'}
+        </span>
+      </div>
+      <div className="stat-heatmap-grid" data-testid="stat-heatmap-grid">
+        {cells.map((cell, idx) => (
           <button
-            key={option.value}
             type="button"
-            role="tab"
-            aria-selected={selected}
-            aria-label={option.ariaLabel}
-            className={`statistics-segmented__button${selected ? ' is-active' : ''}`}
-            onClick={() => onChange(option.value)}
-          >
-            {option.label}
-          </button>
-        );
-      })}
-    </div>
+            className={`stat-heat-cell${idx === selectedIdx ? ' is-selected' : ''}`}
+            key={cell.date}
+            data-heat-idx={idx}
+            data-lvl={cell.level}
+            aria-label={`${cell.label} 推进 ${cell.value} 次`}
+            onMouseEnter={(event) => {
+              setHoverIdx(idx);
+              tip.onTip(event.currentTarget, cell.label ?? cell.date, cell.projects || '当天未记录推进');
+            }}
+            onMouseLeave={() => {
+              setHoverIdx(null);
+              tip.offTip();
+            }}
+            onFocus={(event) => tip.onTip(event.currentTarget, cell.label ?? cell.date, cell.projects || '当天未记录推进')}
+            onBlur={() => {
+              setHoverIdx(null);
+              tip.offTip();
+            }}
+            onClick={() => setSelectedIdx(idx)}
+          />
+        ))}
+      </div>
+      <div className="stat-heat-footer" data-testid="stat-heat-footer">
+        <span>{cells[0]?.label ?? ''}</span>
+        <span>{cells[Math.floor(cells.length / 2)]?.label ?? ''}</span>
+        <span className="stat-heat-scale">
+          少
+          <i style={{ background: 'color-mix(in oklab, var(--lm-paper-line) 55%, var(--lm-paper-surface))' }} />
+          <i style={{ background: 'color-mix(in oklab, var(--lm-paper-accent) 24%, var(--lm-paper-surface))' }} />
+          <i style={{ background: 'color-mix(in oklab, var(--lm-paper-accent) 48%, var(--lm-paper-surface))' }} />
+          <i style={{ background: 'color-mix(in oklab, var(--lm-paper-accent) 74%, var(--lm-paper-surface))' }} />
+          <i style={{ background: 'var(--lm-paper-accent)' }} />
+          多 · 今天 {cells[cells.length - 1]?.label ?? ''}
+        </span>
+      </div>
+    </ChartSection>
   );
-}
+};
 
-const StatisticsScrollArea: React.FC<{
-  children: React.ReactNode;
-  className?: string;
-  testId: string;
-}> = ({ children, className, testId }) => {
+const HeatmapLongSection: React.FC<{
+  title: string;
+  cells: HeatmapCell[];
+  note: string;
+  window: StatHeatWindow;
+  onWindowChange: (value: StatHeatWindow) => void;
+}> = ({ title, cells, note, window: heatWindow, onWindowChange }) => {
   const scrollbar = useTransientScrollbar();
 
   return (
-    <div
-      className={`statistics-scroll-area ${scrollbar.scrollbarClassName}${className ? ` ${className}` : ''}`}
-      data-testid={testId}
-      onScroll={scrollbar.handleScroll}
-    >
-      {children}
-    </div>
-  );
-};
-
-const StatisticsMetricCard: React.FC<{
-  label: string;
-  value: string;
-  unit?: string;
-  metricId: string;
-}> = ({ label, value, unit, metricId }) => (
-  <article className="statistics-metric-card" data-metric-id={metricId}>
-    <div className="statistics-metric-card__inner">
-      <p>{label}</p>
-      <div className="statistics-metric-card__value">
-        <strong>{value}</strong>
-        {unit ? <span>{unit}</span> : null}
-      </div>
-    </div>
-  </article>
-);
-
-const StatisticsChartCard: React.FC<{
-  title: string;
-  unit?: string;
-  children: React.ReactNode;
-  className?: string;
-}> = ({ title, unit, children, className }) => (
-  <article
-    className={`statistics-chart-card${className ? ` ${className}` : ''}`}
-    data-chart-title={title}
-  >
-    <div className="statistics-chart-card__inner">
-      <div className="statistics-chart-card__title">
-        <strong>{title}</strong>
-        {unit ? <span>{unit}</span> : null}
-      </div>
-      <div className="statistics-chart-card__plot">{children}</div>
-    </div>
-  </article>
-);
-
-const EmptyChartState: React.FC<{ text: string }> = ({ text }) => (
-  <div className="statistics-empty-state">{text}</div>
-);
-
-const TrendBarChart: React.FC<{
-  data: TrendPoint[];
-  name: string;
-  unit?: string;
-  color?: string;
-  emptyText?: string;
-}> = ({
-  data,
-  name,
-  unit,
-  color = PAPER_ACCENT_FALLBACK,
-  emptyText = '暂无趋势数据',
-}) => {
-  const hasData = data.some((item) => item.value > 0);
-  if (!hasData) return <EmptyChartState text={emptyText} />;
-
-  return (
-    <ResponsiveContainer width="100%" height="100%">
-      <BarChart data={data} margin={{ top: 10, right: 18, bottom: 0, left: -10 }}>
-        <CartesianGrid vertical={false} stroke={GRID_LINE_COLOR} strokeDasharray="4 6" />
-        <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: AXIS_LABEL_COLOR, fontSize: 12 }} />
-        <YAxis tickLine={false} axisLine={false} tick={{ fill: AXIS_LABEL_COLOR, fontSize: 12 }} />
-        <RechartsTooltip formatter={(value) => [`${value}${unit ?? ''}`, name]} />
-        <Bar dataKey="value" name={name} fill={color} radius={[6, 6, 2, 2]} barSize={28} isAnimationActive={false} />
-      </BarChart>
-    </ResponsiveContainer>
-  );
-};
-
-const TrendLineChart: React.FC<{
-  data: TrendPoint[];
-  name: string;
-  unit?: string;
-  color?: string;
-  emptyText?: string;
-}> = ({
-  data,
-  name,
-  unit,
-  color = PAPER_ACCENT_FALLBACK,
-  emptyText = '暂无趋势数据',
-}) => {
-  const hasData = data.some((item) => item.value > 0);
-  if (!hasData) return <EmptyChartState text={emptyText} />;
-
-  return (
-    <ResponsiveContainer width="100%" height="100%">
-      <LineChart data={data} margin={{ top: 12, right: 18, bottom: 0, left: -8 }}>
-        <CartesianGrid vertical={false} stroke={GRID_LINE_COLOR} strokeDasharray="4 6" />
-        <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: AXIS_LABEL_COLOR, fontSize: 12 }} />
-        <YAxis tickLine={false} axisLine={false} tick={{ fill: AXIS_LABEL_COLOR, fontSize: 12 }} />
-        <RechartsTooltip formatter={(value) => [`${value}${unit ?? ''}`, name]} />
-        <Line dataKey="value" name={name} stroke={color} strokeWidth={3} dot={{ r: 4, fill: color }} isAnimationActive={false} />
-      </LineChart>
-    </ResponsiveContainer>
-  );
-};
-
-const DistributionPie: React.FC<{
-  data: DistributionPoint[];
-  unit?: string;
-  accent: string;
-}> = ({ data, unit = '', accent }) => {
-  if (!data.length) return <EmptyChartState text="暂无分布数据" />;
-
-  const colors = [accent, ...NEUTRAL_CHART_COLORS];
-
-  return (
-    <div className="statistics-pie-layout">
-      <ResponsiveContainer width="52%" height="100%">
-        <PieChart>
-          <Pie data={data} dataKey="value" nameKey="name" innerRadius="54%" outerRadius="78%" paddingAngle={2} isAnimationActive={false}>
-            {data.map((entry, index) => (
-              <Cell key={entry.name} fill={colors[index % colors.length]} />
-            ))}
-          </Pie>
-          <RechartsTooltip formatter={(value) => [`${value}${unit}`, '数量']} />
-        </PieChart>
-      </ResponsiveContainer>
-      <StatisticsScrollArea className="statistics-pie-legend" testId="statistics-legend-scroll">
-        {data.map((item, index) => (
-          <span key={item.name}>
-            <i style={{ background: colors[index % colors.length] }} />
-            <b>{item.name}</b>
-            <em>{item.value}{unit}</em>
-          </span>
-        ))}
-      </StatisticsScrollArea>
-    </div>
-  );
-};
-
-const Heatmap: React.FC<{ model: StatisticsViewModel }> = ({ model }) => (
-  <StatisticsScrollArea className="statistics-heatmap-scroll" testId="statistics-heatmap-scroll">
-    <div className="statistics-heatmap-grid" data-testid="statistics-heatmap-grid">
-      {model.heatmapCells.map((cell) => (
-        <span
-          key={cell.date}
-          title={`${cell.date}: ${cell.value}`}
-          data-level={cell.level}
-          aria-label={`${cell.date} ${cell.value}`}
+    <ChartSection
+      title={title}
+      note={note}
+      wide
+      headingRight={(
+        <DSSegmented
+          size="sm"
+          shape="rounded"
+          options={HEAT_WINDOW_OPTIONS}
+          value={heatWindow}
+          onChange={(value) => onWindowChange(value as StatHeatWindow)}
+          aria-label="热力图时间窗口"
+          data-testid="stat-heat-window"
         />
-      ))}
-    </div>
-  </StatisticsScrollArea>
-);
-
-const OverviewScreen: React.FC<{ model: StatisticsViewModel; accent: string }> = ({ model, accent }) => (
-  <div className="statistics-screen-grid statistics-screen-grid--overview">
-    <div className="statistics-summary-band">
-      <div className="statistics-summary-band__cards">
-        {model.overviewMetrics.slice(0, 4).map((metric) => (
-          <StatisticsMetricCard key={metric.id} metricId={metric.id} label={metric.label} value={metric.value} unit={metric.unit} />
-        ))}
+      )}
+    >
+      <div
+        className={`statistics-heatmap-scroll ${scrollbar.scrollbarClassName}`}
+        data-testid="statistics-heatmap-scroll"
+        onScroll={scrollbar.handleScroll}
+      >
+        <div className="stat-heatmap-grid--long" data-testid="stat-heatmap-grid--long">
+          {cells.map((cell) => (
+            <span
+              key={cell.date}
+              title={`${cell.label ?? cell.date}: ${cell.value}`}
+              data-level={cell.level}
+              aria-label={`${cell.label ?? cell.date} ${cell.value}`}
+            />
+          ))}
+        </div>
       </div>
-    </div>
-    <StatisticsChartCard title="专注趋势" unit="分钟">
-      <TrendBarChart data={model.focusTrend} name="专注" unit="分钟" color={accent} emptyText="暂无专注记录" />
-    </StatisticsChartCard>
-    <StatisticsChartCard title="习惯趋势" unit="%">
-      <TrendLineChart data={model.habitTrend} name="习惯完成率" unit="%" color={accent} emptyText="暂无习惯打卡" />
-    </StatisticsChartCard>
-    <div className="statistics-overview-side">
-      {model.overviewMetrics.slice(4, 6).map((metric) => (
-        <StatisticsMetricCard key={metric.id} metricId={metric.id} label={metric.label} value={metric.value} unit={metric.unit} />
-      ))}
-      <StatisticsChartCard title="睡眠趋势" unit="小时" className="statistics-chart-card--compact-trend">
-        <TrendLineChart data={model.sleepTrend} name="睡眠时长" unit="小时" color={NEUTRAL_CHART_COLORS[0]} emptyText="暂无睡眠记录" />
-      </StatisticsChartCard>
-    </div>
-  </div>
-);
+    </ChartSection>
+  );
+};
 
-const FocusSummaryScreen: React.FC<{ model: StatisticsViewModel; accent: string }> = ({ model, accent }) => (
-  <div className="statistics-screen-grid statistics-screen-grid--focus">
-    <div className="statistics-summary-band">
-      <div className="statistics-summary-band__cards statistics-summary-band__cards--four">
-        {model.focusMetrics.map((metric) => (
-          <StatisticsMetricCard key={metric.id} metricId={metric.id} label={metric.label} value={metric.value} unit={metric.unit} />
-        ))}
-      </div>
-    </div>
-    <StatisticsChartCard title="专注时长趋势" unit="（分钟）">
-      <TrendBarChart data={model.focusTrend} name="专注时长" unit="分钟" color={accent} emptyText="暂无专注记录" />
-    </StatisticsChartCard>
-    <StatisticsChartCard title="习惯打卡完成率趋势" unit="（%）">
-      <TrendLineChart data={model.habitTrend} name="完成率" unit="%" color={accent} emptyText="暂无习惯打卡" />
-    </StatisticsChartCard>
-  </div>
-);
+const buildDimensionCharts = (
+  categoryKey: StatisticsCategoryKey,
+  model: StatisticsViewModel,
+  tip: StatTipHandlers,
+  heatWindow: StatHeatWindow,
+  onHeatWindowChange: (value: StatHeatWindow) => void,
+): React.ReactNode[] => {
+  const buckets = model.buckets;
+  const bucketLabels = buckets.map((bucket: StatBucket) => bucket.label);
+  const dayBucketLabels = model.dayBuckets.map((bucket) => bucket.label);
 
-const FocusDetailScreen: React.FC<{ model: StatisticsViewModel; accent: string }> = ({ model, accent }) => (
-  <div className="statistics-screen-grid statistics-screen-grid--two">
-    <StatisticsChartCard title="专注内容分布" className="statistics-chart-card--large">
-      <DistributionPie data={model.focusDistribution} unit="分钟" accent={accent} />
-    </StatisticsChartCard>
-    <StatisticsChartCard title="任务完成情况">
-      <DistributionPie data={model.taskDistribution} accent={accent} />
-    </StatisticsChartCard>
-    <StatisticsChartCard title="习惯打卡趋势" unit="（%）">
-      <TrendLineChart data={model.habitTrend} name="完成率" unit="%" color={accent} emptyText="暂无习惯打卡" />
-    </StatisticsChartCard>
-  </div>
-);
-
-const ProgressSummaryScreen: React.FC<{ model: StatisticsViewModel; accent: string }> = ({ model, accent }) => (
-  <div className="statistics-screen-grid statistics-screen-grid--progress">
-    <section className="statistics-progress-kpis">
-      <div className="statistics-section-title">
-        <h2>进度追踪</h2>
-      </div>
-      {model.progressMetrics.map((metric) => (
-        <article className={`statistics-progress-kpi statistics-progress-kpi--${metric.tone}`} key={metric.id}>
-          <div>
-            <span>{metric.title}</span>
-            <strong>{metric.value}</strong>
-          </div>
-        </article>
-      ))}
-    </section>
-    <StatisticsChartCard title="贡献热力图(最近半年)" className="statistics-chart-card--heatmap">
-      <Heatmap model={model} />
-    </StatisticsChartCard>
-  </div>
-);
-
-const ProgressDetailScreen: React.FC<{ model: StatisticsViewModel; accent: string }> = ({ model, accent }) => (
-  <div className="statistics-screen-grid statistics-screen-grid--two">
-    <article className="statistics-detail-card">
-      <h3>项目明细</h3>
-      <StatisticsScrollArea testId="statistics-project-list-scroll">
-        {model.progressProjects.length ? model.progressProjects.map((project) => (
-          <div className="statistics-project-row" key={project.id}>
-            <div>
-              <strong style={{ color: project.color || undefined }}>{project.title}</strong>
-              <span>{project.kindLabel} · {project.statusLabel}</span>
-            </div>
-            <em>{project.progressText}</em>
-            <i><b style={{ width: `${Math.min(100, project.percent)}%`, background: project.color || accent }} /></i>
-          </div>
-        )) : <EmptyChartState text="暂无项目数据" />}
-      </StatisticsScrollArea>
-    </article>
-    <article className="statistics-detail-card">
-      <h3>进度记录</h3>
-      <StatisticsScrollArea testId="statistics-progress-records-scroll">
-        {model.progressRecords.length ? model.progressRecords.map((record) => (
-          <div className="statistics-record-row" key={record.id}>
-            <strong>{record.date}</strong>
-            <span>{record.delta} {record.unitType === 'minute' ? '分钟' : record.unitType === 'day' ? '天' : '次'}</span>
-            <em>{record.note || '无备注'}</em>
-          </div>
-        )) : <EmptyChartState text="暂无进度记录" />}
-      </StatisticsScrollArea>
-    </article>
-  </div>
-);
-
-const SleepSummaryScreen: React.FC<{ model: StatisticsViewModel; accent: string }> = ({ model, accent }) => (
-  <div className="statistics-screen-grid statistics-screen-grid--sleep">
-    <div className="statistics-metric-column">
-      {model.sleepMetrics.map((metric) => (
-        <StatisticsMetricCard key={metric.id} metricId={metric.id} label={metric.label} value={metric.value} unit={metric.unit} />
-      ))}
-    </div>
-    <StatisticsChartCard title="睡眠趋势与质量" className="statistics-chart-card--large">
-      <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={model.sleepTrend} margin={{ top: 12, right: 18, bottom: 0, left: -8 }}>
-          <CartesianGrid vertical={false} stroke={GRID_LINE_COLOR} strokeDasharray="4 6" />
-          <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fill: AXIS_LABEL_COLOR, fontSize: 12 }} />
-          <YAxis yAxisId="left" tickLine={false} axisLine={false} tick={{ fill: AXIS_LABEL_COLOR, fontSize: 12 }} />
-          <YAxis yAxisId="right" orientation="right" domain={[0, 5]} tickLine={false} axisLine={false} tick={{ fill: AXIS_LABEL_COLOR, fontSize: 12 }} />
-          <RechartsTooltip />
-          <Line yAxisId="left" dataKey="value" name="时长(h)" stroke={accent} strokeWidth={3} dot={{ r: 4 }} isAnimationActive={false} />
-          <Line yAxisId="right" dataKey="quality" name="质量" stroke={NEUTRAL_CHART_COLORS[0]} strokeWidth={3} dot={{ r: 4 }} isAnimationActive={false} />
-        </LineChart>
-      </ResponsiveContainer>
-    </StatisticsChartCard>
-  </div>
-);
-
-const SleepDetailScreen: React.FC<{ model: StatisticsViewModel; accent: string }> = ({ model, accent }) => (
-  <div className="statistics-screen-grid statistics-screen-grid--two">
-    <StatisticsChartCard title="睡眠质量走势">
-      <TrendLineChart data={model.sleepTrend.map((item) => ({ ...item, value: item.quality }))} name="质量" color={accent} emptyText="暂无睡眠记录" />
-    </StatisticsChartCard>
-    <article className="statistics-detail-card">
-      <h3>影响因素</h3>
-      <StatisticsScrollArea testId="statistics-factor-list-scroll">
-        {model.sleepFactors.length ? model.sleepFactors.map((factor) => (
-          <div className="statistics-factor-row" key={factor.name}>
-            <strong>{factor.name}</strong>
-            <span>{factor.diff > 0 ? '+' : ''}{factor.diff}</span>
-            <em>{factor.count} 次</em>
-          </div>
-        )) : <EmptyChartState text="暂无足够影响因素" />}
-      </StatisticsScrollArea>
-    </article>
-  </div>
-);
-
-const DietSummaryScreen: React.FC<{ model: StatisticsViewModel; accent: string }> = ({ model, accent }) => (
-  <div className="statistics-screen-grid statistics-screen-grid--diet">
-    <div className="statistics-summary-band statistics-summary-band--compact">
-      <div className="statistics-summary-band__cards statistics-summary-band__cards--four">
-        {model.dietMetrics.map((metric) => (
-          <StatisticsMetricCard key={metric.id} metricId={metric.id} label={metric.label} value={metric.value} unit={metric.unit} />
-        ))}
-      </div>
-    </div>
-    <StatisticsChartCard title="饮水趋势" unit="ml" className="statistics-chart-card--large">
-      <TrendBarChart data={model.waterTrend} name="饮水量" unit="ml" color={accent} emptyText="暂无饮水记录" />
-    </StatisticsChartCard>
-  </div>
-);
-
-const DietDetailScreen: React.FC<{ model: StatisticsViewModel; accent: string }> = ({ model, accent }) => (
-  <div className="statistics-screen-grid statistics-screen-grid--three">
-    <StatisticsChartCard title="食材类型">
-      <DistributionPie data={model.ingredientDistribution} accent={accent} />
-    </StatisticsChartCard>
-    <StatisticsChartCard title="饮食来源">
-      <DistributionPie data={model.foodSourceDistribution} accent={accent} />
-    </StatisticsChartCard>
-    <StatisticsChartCard title="用餐感受">
-      <DistributionPie data={model.feelingDistribution} accent={accent} />
-    </StatisticsChartCard>
-  </div>
-);
-
-const renderScreen = (screenId: StatisticsScreenId, model: StatisticsViewModel, accent: string) => {
-  switch (screenId) {
-    case 'overview':
-      return <OverviewScreen model={model} accent={accent} />;
-    case 'focus-summary':
-      return <FocusSummaryScreen model={model} accent={accent} />;
-    case 'focus-detail':
-      return <FocusDetailScreen model={model} accent={accent} />;
-    case 'progress-summary':
-      return <ProgressSummaryScreen model={model} accent={accent} />;
-    case 'progress-detail':
-      return <ProgressDetailScreen model={model} accent={accent} />;
-    case 'progress-heatmap':
-      return (
-        <StatisticsChartCard title="贡献热力图(最近半年)" className="statistics-chart-card--fullscreen-heatmap">
-          <Heatmap model={model} />
-        </StatisticsChartCard>
+  switch (categoryKey) {
+    case 'focus': {
+      const hourRows = model.focusHourDistribution
+        .filter((slot) => slot.minutes > 0)
+        .sort((a, b) => b.minutes - a.minutes)
+        .map((slot) => ({ name: slot.label, value: slot.minutes, suffix: ' 分' }));
+      return [
+        <BarChartSection
+          key="focus-trend"
+          title={`${RANGE_SHORT_NAMES[model.rangeType].short}专注时长（分钟）`}
+          vals={model.focusBucketSeries}
+          labels={bucketLabels}
+          note={`峰值 ${Math.max(0, ...model.focusBucketSeries)} 分`}
+          unit="分"
+          wide={model.rangeType === 'year'}
+          tip={tip}
+        />,
+        <RankChartSection key="hour-rank" title="时段效率排行" rows={hourRows} note="按累计分钟" tip={tip} />,
+        <RankChartSection
+          key="task-rank"
+          title="专注任务排行"
+          rows={model.focusTaskRanking.map((row) => ({ name: row.name, value: row.minutes, suffix: ' 分' }))}
+          note="按累计分钟"
+          tip={tip}
+        />,
+        <HourStripSection
+          key="hour-strip"
+          title="24 小时专注分布（分钟）"
+          slots={model.focusHourDistribution}
+          note={`峰值 ${Math.max(0, ...model.focusHourDistribution.map((slot) => slot.minutes))} 分`}
+          wide={model.rangeType === 'year'}
+          tip={tip}
+        />,
+      ];
+    }
+    case 'tasks':
+      return [
+        <BarChartSection
+          key="task-trend"
+          title={`${RANGE_SHORT_NAMES[model.rangeType].short}任务完成数`}
+          vals={model.taskBucketCompleted}
+          labels={dayBucketLabels}
+          note={`共 ${model.taskSummary.completed} 项`}
+          unit="项"
+          wide={model.rangeType === 'year'}
+          tip={tip}
+        />,
+        <QuadrantSection key="quadrant" title="四象限分布" cells={model.taskQuadrants} totalNote={`共 ${model.taskSummary.total} 项`} />,
+        <MiniListSection
+          key="overdue"
+          title="逾期与临期任务"
+          rows={model.taskOverdueItems.map((item) => ({ name: item.title, meta: item.meta }))}
+          note={`${model.taskOverdueCount} 项逾期`}
+        />,
+        <PieChartSection key="task-type" title="任务类型占比" data={model.taskTypePie} totalNote={`共 ${model.taskSummary.total} 项`} tip={tip} />,
+      ];
+    case 'progress':
+      return [
+        <ProgressListSection
+          key="progress-overview"
+          title="项目推进总览"
+          rows={model.progressProjects.map((project) => ({ name: project.title, percent: project.percent, meta: project.progressText }))}
+          note={`共 ${model.progressTotalCount} 个项目`}
+        />,
+        heatWindow === '60' ? (
+          <HeatmapPrototypeSection
+            key="heatmap"
+            title="近 60 天项目推进热力分布"
+            cells={model.heatmapCells}
+            note={`连续保持 ${model.heatRecentStreakDays} 天`}
+            window={heatWindow}
+            onWindowChange={onHeatWindowChange}
+            tip={tip}
+          />
+        ) : (
+          <HeatmapLongSection
+            key="heatmap-long"
+            title="项目推进热力分布（长视图）"
+            cells={model.heatmapCells}
+            note={HEAT_WINDOW_OPTIONS.find((option) => option.value === heatWindow)?.label ?? ''}
+            window={heatWindow}
+            onWindowChange={onHeatWindowChange}
+          />
+        ),
+        <MiniListSection
+          key="recent-progress"
+          title="最近推进记录"
+          rows={model.recentProgressRecords.map((record) => ({
+            name: `${record.date.slice(5).replace('-', '.')} ${record.title}`,
+            meta: record.deltaText,
+          }))}
+          note="最近 5 条"
+          wide
+        />,
+      ];
+    case 'habits':
+      return [
+        <RankChartSection
+          key="habit-rank"
+          title="习惯完成率"
+          rows={model.habitRanking.map((row) => ({ name: row.name, value: row.percent }))}
+          note={RANGE_SHORT_NAMES[model.rangeType].short}
+          tip={tip}
+        />,
+        <HabitMatrixSection key="habit-matrix" title="最近 7 天打卡矩阵" rows={model.habitMatrix} note="最近 7 天" tip={tip} />,
+        <MiniListSection
+          key="habit-streak"
+          title="连续记录"
+          rows={model.habitStats.perHabit
+            .filter((row) => row.longestStreak > 0)
+            .sort((a, b) => b.longestStreak - a.longestStreak)
+            .slice(0, 5)
+            .map((row) => ({ name: row.title, meta: `连续 ${row.longestStreak} 天` }))}
+          note={`最长 ${model.habitStats.longestStreak} 天`}
+        />,
+        <BarChartSection
+          key="habit-trend"
+          title={`${RANGE_SHORT_NAMES[model.rangeType].short}习惯完成率（%）`}
+          vals={model.habitBucketSeries}
+          labels={dayBucketLabels}
+          note={`${RANGE_SHORT_NAMES[model.rangeType].short} ${model.habitStats.checkinCount} 次打卡`}
+          unit="%"
+          wide={model.rangeType === 'year'}
+          tip={tip}
+        />,
+      ];
+    case 'sleep': {
+      const bedTotal = model.sleepBedDistribution.reduce((sum, row) => sum + row.value, 0);
+      const bedRows = bedTotal > 0
+        ? model.sleepBedDistribution.map((row) => ({ name: row.label, value: Math.round((row.value / bedTotal) * 100) }))
+        : [];
+      const qualityTotal = model.sleepQualityDistribution.reduce((sum, row) => sum + row.value, 0);
+      const qualityRows = qualityTotal > 0
+        ? model.sleepQualityDistribution.map((row) => ({ name: row.name, value: Math.max(1, Math.round((row.value / qualityTotal) * 100)) }))
+        : [];
+      return [
+        <BarChartSection
+          key="sleep-trend"
+          title={`${RANGE_SHORT_NAMES[model.rangeType].short}睡眠时长（小时）`}
+          vals={model.sleepBucketSeries}
+          labels={dayBucketLabels}
+          note={`平均 ${(model.sleepAvgDurationMinutes / 60).toFixed(1)}h`}
+          unit="h"
+          // 作息达标口径（净睡眠 ≥ 7h）作为真实目标线，对应原型的「目标 7.5h」虚线。
+          target={7}
+          targetLabel="目标 7h"
+          wide={model.rangeType === 'year'}
+          tip={tip}
+        />,
+        <RankChartSection key="bed-rank" title="入睡时间分布" rows={bedRows} note={RANGE_SHORT_NAMES[model.rangeType].short} tip={tip} />,
+        <MiniListSection
+          key="sleep-tags"
+          title="睡前标签频次"
+          rows={model.sleepTagFrequency.map((row) => ({ name: row.name, meta: `记录 ${row.count} 晚` }))}
+          note={`共 ${model.sleepQualityDistribution.reduce((sum, row) => sum + row.value, 0)} 晚`}
+        />,
+        <StackSection key="sleep-quality" title="睡眠质量分布" rows={qualityRows} note={`平均 ${(model.sleepMetrics.find((metric) => metric.id === 'sleep-quality')?.value ?? '0')}`} wide={model.rangeType === 'year'} tip={tip} />,
+      ];
+    }
+    case 'diet': {
+      const mealTotal = model.mealCountDistribution.reduce((sum, row) => sum + row.count, 0);
+      const mealRows = mealTotal > 0
+        ? model.mealCountDistribution.map((row) => ({ name: row.name, value: Math.round((row.count / mealTotal) * 100) }))
+        : [];
+      return [
+        <BarChartSection
+          key="water-trend"
+          title={`${RANGE_SHORT_NAMES[model.rangeType].short}饮水分布（mL）`}
+          vals={model.waterBucketSeries}
+          labels={bucketLabels}
+          note={`平均 ${model.avgWaterPerDay} mL`}
+          unit="mL"
+          // 饮水目标来自健康页真实设置（settings.diet.dailyWaterGoal），对应原型「达标线」虚线。
+          target={model.waterGoal}
+          targetLabel={`达标线 ${model.waterGoal} mL`}
+          wide={model.rangeType === 'year'}
+          tip={tip}
+        />,
+        <RankChartSection key="meal-rank" title="餐次记录分布" rows={mealRows} note={RANGE_SHORT_NAMES[model.rangeType].short} tip={tip} />,
+        <MiniListSection
+          key="favorites"
+          title="常吃清单"
+          rows={model.dietFavorites}
+          note={`共 ${model.dietFavorites.length} 道`}
+        />,
+        <StackSection key="takeout" title="自煮与外食比例" rows={model.takeoutSplit} note={RANGE_SHORT_NAMES[model.rangeType].short} wide={model.rangeType === 'year'} tip={tip} />,
+      ];
+    }
+    default: {
+      const goalRows = [
+        { name: '任务计划完成', value: model.taskCompletionRate },
+        { name: '睡眠时长达标', value: model.sleepGoalRate },
+        { name: '每日饮水达标', value: model.waterGoalStats.recordedDays
+          ? Math.round((model.waterGoalStats.goalDays / model.waterGoalStats.recordedDays) * 100)
+          : 0 },
+      ];
+      const isYear = model.rangeType === 'year';
+      const trendChart = (
+        <BarChartSection
+          key="all-focus"
+          title={`专注投入分布趋势（${RANGE_SHORT_NAMES[model.rangeType].short}）`}
+          vals={model.focusBucketSeries}
+          labels={bucketLabels}
+          note={`峰值 ${Math.max(0, ...model.focusBucketSeries)} 分`}
+          unit="分"
+          wide={isYear}
+          tip={tip}
+        />
       );
-    case 'sleep-summary':
-      return <SleepSummaryScreen model={model} accent={accent} />;
-    case 'sleep-detail':
-      return <SleepDetailScreen model={model} accent={accent} />;
-    case 'diet-summary':
-      return <DietSummaryScreen model={model} accent={accent} />;
-    case 'diet-detail':
-      return <DietDetailScreen model={model} accent={accent} />;
-    default:
-      return <OverviewScreen model={model} accent={accent} />;
+      const heatChart = heatWindow === '60' ? (
+        <HeatmapPrototypeSection
+          key="heatmap"
+          title="近 60 天项目推进热力分布"
+          cells={model.heatmapCells}
+          note={`连续保持 ${model.heatRecentStreakDays} 天`}
+          window={heatWindow}
+          onWindowChange={onHeatWindowChange}
+          tip={tip}
+        />
+      ) : (
+        <HeatmapLongSection
+          key="heatmap-long"
+          title="项目推进热力分布（长视图）"
+          cells={model.heatmapCells}
+          note={HEAT_WINDOW_OPTIONS.find((option) => option.value === heatWindow)?.label ?? ''}
+          window={heatWindow}
+          onWindowChange={onHeatWindowChange}
+        />
+      );
+      const pieChart = <PieChartSection key="all-pie" title="时间与精力去向占比" data={model.focusDistribution} totalNote={`总计 ${model.focusTotalMinutes} 分钟`} tip={tip} />;
+      const goalChart = <RankChartSection key="all-goal" title="各维度目标达成" rows={goalRows} note={RANGE_SHORT_NAMES[model.rangeType].short} tip={tip} />;
+      const miniChart = (
+        <MiniListSection
+          key="all-mini"
+          title={`${RANGE_SHORT_NAMES[model.rangeType].short}极值与达成`}
+          rows={[
+            { name: `专注较${RANGE_SHORT_NAMES[model.rangeType].prev}`, meta: `${model.focusTotalMinutes - model.focusPrevMinutes >= 0 ? '+' : ''}${model.focusTotalMinutes - model.focusPrevMinutes} 分` },
+            { name: '喝水达标', meta: `${model.waterGoalStats.goalDays} / ${model.waterGoalStats.recordedDays} 天` },
+            { name: '任务完成率', meta: `${model.taskCompletionRate}%` },
+            { name: '最长单次专注', meta: `${model.focusLongestSession} 分钟` },
+          ]}
+          note="客观汇总"
+          wide={isYear}
+        />
+      );
+      // 卡片顺序照原型（原型行 34868-34882）：
+      // 年视图 = 趋势（整行）→ 热力图 → 去向占比 | 各维度目标达成 → 极值与达成（整行）；
+      // 其余区间 = 趋势 | 去向占比 → 热力图 → 极值与达成 | 各维度目标达成。
+      // 整行卡必须排在成对卡之后或整行卡之后，否则会留下半行空白。
+      return isYear
+        ? [trendChart, heatChart, pieChart, goalChart, miniChart]
+        : [trendChart, pieChart, heatChart, miniChart, goalChart];
+    }
   }
 };
 
-const isFormFieldTarget = (target: EventTarget | null) => {
-  if (!(target instanceof HTMLElement)) return false;
-  return Boolean(target.closest('input, textarea, select, [contenteditable="true"], .ant-picker, .ant-select'));
+const buildKpiCells = (categoryKey: StatisticsCategoryKey, model: StatisticsViewModel): KpiCellSpec[] => {
+  const { short, prev } = RANGE_SHORT_NAMES[model.rangeType];
+  const focusDelta = model.focusTotalMinutes - model.focusPrevMinutes;
+  const overduePct = model.taskSummary.total > 0
+    ? Math.round((model.taskOverdueCount / model.taskSummary.total) * 100)
+    : 0;
+  const habitSlots = model.habitStats.perHabit.length * model.habitRangeDays;
+  const nightAwakeningNote = model.sleepAvgNightAwakenings === null
+    ? '暂无夜醒记录'
+    : `${model.sleepRecordedNights} 晚记录样本`;
+
+  switch (categoryKey) {
+    case 'focus':
+      return [
+        { label: '累计专注时长', value: <>{model.focusTotalMinutes}<KpiUnit>分</KpiUnit></>, note: `日均 ${Math.round(model.focusTotalMinutes / model.dates.length)} 分钟` },
+        { label: '完成番茄数', value: <>{model.focusSessionCount}<KpiUnit>个</KpiUnit></>, note: `较${prev} ${focusDelta >= 0 ? '+' : ''}${focusDelta} 分` },
+        { label: '最长单次专注', value: <>{model.focusLongestSession}<KpiUnit>分</KpiUnit></>, note: model.focusSessionCount ? `场均 ${Math.round(model.focusTotalMinutes / model.focusSessionCount)} 分钟` : '暂无记录' },
+        { label: '峰值日专注', value: <>{model.focusPeakDay.minutes}<KpiUnit>分</KpiUnit></>, note: model.focusPeakDay.label },
+      ];
+    case 'tasks':
+      return [
+        { label: '任务完成率', value: `${model.taskCompletionRate}%`, note: `完成 ${model.taskSummary.completed} 项` },
+        { label: '已逾期', value: <>{model.taskOverdueCount}<KpiUnit>项</KpiUnit></>, note: overduePct > 0 ? `占总计 ${overduePct}%` : '0 项逾期' },
+        { label: '区间任务', value: <>{model.taskSummary.total}<KpiUnit>项</KpiUnit></>, note: `跳过 ${model.taskSummary.skipped} 次` },
+        { label: '待办任务', value: <>{Math.max(0, model.taskSummary.total - model.taskSummary.completed)}<KpiUnit>项</KpiUnit></>, note: `${short}待收尾` },
+      ];
+    case 'progress': {
+      const activeHeatDays = model.heatmapCells.filter((cell) => cell.level > 0).length;
+      return [
+        { label: '进行中项目', value: <>{model.progressActiveCount}<KpiUnit>项</KpiUnit></>, note: `总体进度 ${model.projPercentAverage}%` },
+        { label: `${short}推进次数`, value: <>{model.progressPushCount}<KpiUnit>次</KpiUnit></>, note: `推进 ${model.progressMinutes} 分钟` },
+        { label: '连续推进天数', value: <>{activeHeatDays}<KpiUnit>天</KpiUnit></>, note: '近 60 天活跃' },
+        { label: '已完成项目', value: <>{model.progressCompletedCount}<KpiUnit>项</KpiUnit></>, note: `共 ${model.progressTotalCount} 个项目` },
+      ];
+    }
+    case 'habits':
+      return [
+        { label: `${short}打卡`, value: <>{model.habitStats.checkinCount}<KpiUnit>次</KpiUnit></>, note: `完成率 ${model.habitStats.perHabit.length && habitSlots ? Math.round((model.habitStats.checkinCount / habitSlots) * 100) : 0}%` },
+        { label: '日均打卡率', value: `${model.habitTrend.length ? Math.round(model.habitTrend.reduce((sum, point) => sum + point.value, 0) / model.habitTrend.length) : 0}%`, note: '按日均值' },
+        { label: '最长连续', value: <>{model.habitStats.longestStreak}<KpiUnit>天</KpiUnit></>, note: model.habitStats.perHabit.length ? `习惯 ${model.habitStats.perHabit.length} 项` : '暂无习惯' },
+        { label: '未打卡次数', value: <>{Math.max(0, habitSlots - model.habitStats.checkinCount)}<KpiUnit>次</KpiUnit></>, note: `应打卡 ${habitSlots} 次` },
+      ];
+    case 'sleep':
+      return [
+        { label: '平均睡眠', value: `${(model.sleepAvgDurationMinutes / 60).toFixed(1)}h`, note: `目标 7h` },
+        { label: '平均入睡', value: model.sleepAvgBedTimeText, note: `规律度 ${model.sleepRegularity.label}` },
+        { label: '平均夜醒', value: <>{model.sleepAvgNightAwakenings ?? '—'}<KpiUnit>次</KpiUnit></>, note: nightAwakeningNote },
+        { label: '睡眠评分', value: <>{(model.sleepMetrics.find((metric) => metric.id === 'sleep-quality')?.value ?? '0.0')}<KpiUnit>/ 5</KpiUnit></>, note: '主观评分均值' },
+      ];
+    case 'diet': {
+      const snackCount = model.mealCountDistribution.find((row) => row.name === '加餐')?.count ?? 0;
+      const mealCount = model.mealCountDistribution.reduce((sum, row) => sum + row.count, 0);
+      return [
+        { label: '日均饮水', value: <>{model.avgWaterPerDay}<KpiUnit>mL</KpiUnit></>, note: `达标 ${model.waterGoalStats.goalDays} / ${model.dates.length} 天` },
+        { label: '日均餐次', value: <>{Math.round((mealCount / model.dates.length) * 10) / 10}<KpiUnit>餐</KpiUnit></>, note: `加餐 ${snackCount} 次` },
+        { label: '外食比例', value: `${model.takeoutRate}%`, note: `记录 ${model.dietRecordCount} 餐` },
+        { label: '饮食支出', value: <>{model.dietCostTotal}<KpiUnit>元</KpiUnit></>, note: `${short}合计` },
+      ];
+    }
+    default:
+      return [
+        { label: '累计专注时长', value: <>{model.focusTotalMinutes}<KpiUnit>分</KpiUnit></>, note: `较${prev} ${focusDelta >= 0 ? '+' : ''}${focusDelta} 分` },
+        { label: '计划任务完成率', value: `${model.taskCompletionRate}%`, note: `已完成 ${model.taskSummary.completed} 项` },
+        { label: '平均睡眠时长', value: `${(model.sleepAvgDurationMinutes / 60).toFixed(1)}h`, note: `作息达标 ${model.sleepGoalRate}%` },
+        { label: '日均饮水达成', value: <>{model.avgWaterPerDay}<KpiUnit>mL</KpiUnit></>, note: `达标 ${model.waterGoalStats.goalDays} / ${model.waterGoalStats.recordedDays} 天` },
+      ];
+  }
+};
+
+const DIMENSION_EMPTY: Record<StatisticsCategoryKey, { title: string; message: string; note: string }> = {
+  all: { title: '当前还没有统计数据', message: '你在「每日总结」「任务管理」「专注时钟」「健康记录」「项目陪跑」中新建任意记录后，这里会立刻汇总展示真实统计。', note: '全空白状态' },
+  focus: { title: '专注投入明细', message: '暂无专注记录，前往「专注时钟」开始或补录一次专注后将自动统计', note: '0 条记录' },
+  tasks: { title: '任务分布与清单', message: '暂无任务记录，前往「任务管理」或「每日总结」新建任务后将自动统计', note: '0 项任务' },
+  progress: { title: '项目推进总览', message: '暂无进度项目，前往「项目陪跑」新建项目后将自动统计', note: '0 个项目' },
+  habits: { title: '习惯打卡情况', message: '暂无习惯条目，前往「项目陪跑 → 习惯打卡」添加习惯后将自动统计', note: '0 项习惯' },
+  sleep: { title: '睡眠趋势与记录', message: '暂无睡眠记录，前往「健康记录 → 睡眠作息」补记一晚后将自动统计', note: '0 晚记录' },
+  diet: { title: '饮食与饮水记录', message: '暂无饮食与饮水记录，前往「每日总结」或「健康记录」记一笔后将自动汇总', note: '暂无记录' },
+};
+
+const hasDimensionData = (categoryKey: StatisticsCategoryKey, model: StatisticsViewModel): boolean => {
+  switch (categoryKey) {
+    case 'focus':
+      return model.focusSessionCount > 0;
+    case 'tasks':
+      return model.taskSummary.total > 0;
+    case 'progress':
+      return model.progressProjects.length > 0 || model.progressPushCount > 0;
+    case 'habits':
+      return model.habitStats.perHabit.length > 0;
+    case 'sleep':
+      return model.sleepMetrics.find((metric) => metric.id === 'sleep-records')?.value !== '0';
+    case 'diet':
+      return model.dietRecordCount > 0 || model.waterGoalStats.totalMl > 0;
+    default:
+      return hasDimensionData('focus', model) || hasDimensionData('tasks', model)
+        || hasDimensionData('progress', model) || hasDimensionData('habits', model)
+        || hasDimensionData('sleep', model) || hasDimensionData('diet', model);
+  }
 };
 
 const StatisticsScene: React.FC<StatisticsSceneProps> = ({
@@ -527,98 +1041,174 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
   onRangeTypeChange,
   onDateRangeChange,
   onExport,
-  startOfWeek,
+  exportLoading = false,
+  initialCategoryKey,
 }) => {
-  const [activeCategoryKey, setActiveCategoryKey] = useState<StatisticsCategoryKey>('all');
-  const [pageIndex, setPageIndex] = useState(0);
-  const accent = usePaperAccent();
-  const rangeTypes: Array<[StatisticsRangeType, string]> = [
-    ['today', '今日'],
-    ['week', '本周'],
-    ['month', '本月'],
-    ['custom', '自定义'],
-  ];
+  const [activeCategoryKey, setActiveCategoryKey] = useState<StatisticsCategoryKey>(initialCategoryKey ?? 'all');
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [isNarrow, setIsNarrow] = useState(false);
+  const [heatWindow, setHeatWindow] = useState<StatHeatWindow>('60');
+  const [rangePickerOpen, setRangePickerOpen] = useState(false);
+  const [tip, setTip] = useState<StatTipState>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const tablistRef = useRef<HTMLDivElement>(null);
+
   const activeCategory = getStatisticsCategory(activeCategoryKey);
-  const activeScreens = activeCategory.screens;
-  const activeScreenId = activeScreens[Math.min(pageIndex, activeScreens.length - 1)] ?? 'overview';
+  const rangeMeta = RANGE_SHORT_NAMES[rangeType];
   const rangeLabel = useMemo(() => formatStatisticsRangeLabel(rangeType, dateRange), [dateRange, rangeType]);
-  const model = useMemo(() => buildStatisticsViewModel({ data, dateRange, rangeLabel }), [data, dateRange, rangeLabel]);
+  const model = useMemo(
+    () => buildStatisticsViewModel({ data, dateRange, rangeLabel, rangeType, heatWindow }),
+    [data, dateRange, heatWindow, rangeLabel, rangeType],
+  );
+
+  // 统一读数气泡（原型 showStatTooltip：水平钳制 110 ~ vw-110，顶部钳制 ≥52px）
+  const tipHandlers = useMemo<StatTipHandlers>(() => ({
+    onTip: (element, title, body) => {
+      const rect = element.getBoundingClientRect();
+      const left = Math.max(110, Math.min(window.innerWidth - 110, rect.left + rect.width / 2));
+      const top = Math.max(52, rect.top);
+      setTip({ title, body, left, top });
+    },
+    offTip: () => setTip(null),
+  }), []);
+
+  // 顶栏时间页签滑块（原型 syncSegmented：thumb 宽 = 活动项宽、位移 = offsetLeft - 4，document click + ResizeObserver 跟随）
+  const syncThumb = useCallback(() => {
+    const list = tablistRef.current;
+    if (!list) return;
+    const thumb = list.querySelector<HTMLElement>(':scope > .seg-thumb');
+    const active = list.querySelector<HTMLElement>('.tm-tab[aria-pressed="true"]');
+    if (!thumb || !active || !active.offsetWidth) return;
+    thumb.style.inlineSize = `${active.offsetWidth}px`;
+    thumb.style.transform = `translateX(${active.offsetLeft - 4}px)`;
+  }, []);
+
+  useLayoutEffect(() => {
+    syncThumb();
+  });
+
+  useEffect(() => {
+    syncThumb();
+    const observer = typeof ResizeObserver === 'undefined'
+      ? null
+      : new ResizeObserver(() => syncThumb());
+    if (observer && tablistRef.current) observer.observe(tablistRef.current);
+    document.addEventListener('click', syncThumb);
+    return () => {
+      observer?.disconnect();
+      document.removeEventListener('click', syncThumb);
+    };
+  }, [rangeType, syncThumb]);
+
+  // 窄屏容器断点（原型 isStatNarrow：<980 折单列、左栏变抽屉；宽窄切换时自动开合）。
+  // 原型分界 980 是在它自己的宽导航栏（约 298px）之外量的；应用左侧是窄图标栏（约 75px），
+  // 同一窗口下统计区比原型宽约 220px。分界同步上移到 STAT_NARROW_SHELL_WIDTH（与 stat-prototype.css 的容器查询一致），
+  // 保证 1180 宽窗口和原型同尺寸截图一样切到窄版、1440 宽窗口保持宽版。
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+    const syncNarrow = () => {
+      const nowNarrow = shell.clientWidth > 0 && shell.clientWidth < STAT_NARROW_SHELL_WIDTH;
+      setIsNarrow((previous) => {
+        if (previous !== nowNarrow) {
+          setLeftOpen(!nowNarrow);
+        }
+        return nowNarrow;
+      });
+      if (!shell.clientWidth) setIsNarrow(false);
+    };
+    syncNarrow();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(syncNarrow);
+    if (observer) observer.observe(shell);
+    return () => observer?.disconnect();
+  }, []);
+
+  // Esc 隐藏气泡
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setTip(null);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  // 切维度 / 区间：隐藏气泡；切维度滚动归顶（原型 resetScroll）
+  useEffect(() => {
+    setTip(null);
+  }, [activeCategoryKey, rangeType, dateRange]);
+
+  useEffect(() => {
+    if (stageRef.current) stageRef.current.scrollTop = 0;
+  }, [activeCategoryKey]);
 
   const switchCategory = useCallback((categoryKey: StatisticsCategoryKey) => {
     setActiveCategoryKey(categoryKey);
-    setPageIndex(0);
-  }, []);
+    if (isNarrow) setLeftOpen(false);
+  }, [isNarrow]);
 
-  const goPrev = useCallback(() => {
-    setPageIndex((current) => Math.max(0, current - 1));
-  }, []);
-
-  const goNext = useCallback(() => {
-    setPageIndex((current) => Math.min(activeScreens.length - 1, current + 1));
-  }, [activeScreens.length]);
-
-  const renderRangePicker = () => {
-    if (rangeType === 'today') {
-      return <span data-testid="statistics-range-label">{rangeLabel}</span>;
+  const handleCustomRange = (value: [dayjs.Dayjs | null, dayjs.Dayjs | null] | null) => {
+    if (value?.[0] && value?.[1]) {
+      onDateRangeChange([value[0].startOf('day'), value[1].endOf('day')]);
+      onRangeTypeChange('custom');
     }
-
-    if (rangeType === 'week') {
-      return (
-        <DatePicker
-          picker="week"
-          value={dateRange[0]}
-          format={(value) => (value ? `${value.format('YYYY')} 第 ${value.isoWeek()} 周` : '')}
-          onChange={(value) => {
-            if (!value) return;
-            const start = startOfWeek === 1
-              ? value.startOf('isoWeek')
-              : value.startOf('day').subtract(value.day(), 'day');
-            onDateRangeChange([start, start.add(6, 'day').endOf('day')]);
-          }}
-          allowClear={false}
-        />
-      );
-    }
-
-    if (rangeType === 'month') {
-      return (
-        <DatePicker
-          picker="month"
-          value={dateRange[0]}
-          format="YYYY 年 MM 月"
-          onChange={(value) => {
-            if (value) onDateRangeChange([value.startOf('month'), value.endOf('month')]);
-          }}
-          allowClear={false}
-        />
-      );
-    }
-
-    return (
-      <RangePicker
-        value={dateRange}
-        format="YYYY-MM-DD"
-        onChange={(value) => {
-          if (value?.[0] && value[1]) onDateRangeChange([value[0].startOf('day'), value[1].endOf('day')]);
-        }}
-        allowClear={false}
-      />
-    );
+    setRangePickerOpen(false);
   };
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (isFormFieldTarget(event.target)) return;
-      if (event.key === 'ArrowLeft') {
-        goPrev();
-      } else if (event.key === 'ArrowRight') {
-        goNext();
-      }
-    };
+  const dimBadges = useMemo(() => ({
+    all: '总表',
+    focus: `${(model.focusTotalMinutes / 60).toFixed(1)}h`,
+    tasks: `${model.taskCompletionRate}%`,
+    progress: `${model.projPercentAverage}%`,
+    habits: `${model.habitStats.checkinCount} / ${model.habitStats.perHabit.length * model.habitRangeDays}`,
+    sleep: `${(model.sleepAvgDurationMinutes / 60).toFixed(1)}h`,
+    diet: `${(model.waterGoalStats.totalMl / 1000).toFixed(1)}L`,
+  }), [model]);
 
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [goNext, goPrev]);
+  const highlights = useMemo(() => ([
+    { label: `专注较${rangeMeta.prev}`, value: `${model.focusTotalMinutes - model.focusPrevMinutes >= 0 ? '+' : ''}${model.focusTotalMinutes - model.focusPrevMinutes} 分` },
+    { label: '喝水达标', value: `${model.waterGoalStats.goalDays} / ${model.dates.length} 天` },
+    { label: '任务完成率', value: `${model.taskCompletionRate}%` },
+  ]), [model, rangeMeta.prev]);
+
+  const dimensionEmpty = !hasDimensionData(activeCategoryKey, model);
+  const charts = dimensionEmpty
+    ? [
+      <EmptyChartSection
+        key="dimension-empty"
+        title={DIMENSION_EMPTY[activeCategoryKey].title}
+        message={DIMENSION_EMPTY[activeCategoryKey].message}
+        note={DIMENSION_EMPTY[activeCategoryKey].note}
+        wide
+      />,
+      ...(activeCategoryKey === 'all' ? [(
+        <MiniListSection
+          key="module-counts"
+          title="各模块当前记录数"
+          rows={[
+            { name: '专注记录', meta: `${model.focusSessionCount} 条` },
+            { name: '区间任务', meta: `${model.taskSummary.total} 项` },
+            { name: '项目', meta: `${model.progressProjects.length} 个` },
+            { name: '习惯', meta: `${model.habitStats.perHabit.length} 项` },
+            { name: '睡眠记录', meta: `${model.sleepMetrics.find((metric) => metric.id === 'sleep-records')?.value ?? 0} 晚` },
+            { name: '饮食记录', meta: `${model.dietRecordCount} 条` },
+          ]}
+          note="实时汇总"
+          wide
+        />
+      )] : []),
+    ]
+    : buildDimensionCharts(activeCategoryKey, model, tipHandlers, heatWindow, setHeatWindow);
+
+  const stageHeadGlyphs: Record<StatisticsCategoryKey, string> = {
+    all: statsGlyph,
+    focus: focusGlyph,
+    tasks: taskGlyph,
+    progress: projectGlyph,
+    habits: calendarGlyph,
+    sleep: sleepGlyph,
+    diet: dietGlyph,
+  };
 
   return (
     <PaperPage
@@ -628,90 +1218,160 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
       data-surface="paper"
       data-category={activeCategoryKey}
     >
-      <div className="statistics-workspace" data-testid="statistics-workspace">
-        <header className="statistics-topbar" data-testid="statistics-topbar">
-          <div className="statistics-topbar__range">
-            <PaperSegmentedControl
-              className="statistics-range-tabs"
-              options={rangeTypes.map(([value, label]) => ({ value, label, ariaLabel: label }))}
-              value={rangeType}
-              onChange={(value) => onRangeTypeChange(value as StatisticsRangeType)}
-              ariaLabel="统计区间"
-              testId="statistics-range-tabs"
-            />
-            <div
-              className={`statistics-range-picker statistics-range-picker--${rangeType}`}
-              data-testid="statistics-range-picker"
+      <div className="stat-shell" ref={shellRef} data-testid="stat-shell">
+        <header className="wb-topbar" data-testid="stat-topbar">
+          <div className="wb-topbar__left">
+            <button
+              type="button"
+              className="paper-btn paper-btn--sm paper-btn--icon sidebar-toggle"
+              data-testid="stat-toggle-left-btn"
+              data-side="left"
+              aria-expanded={leftOpen}
+              aria-label="切换统计维度栏"
+              title="切换统计维度栏"
+              onClick={() => setLeftOpen((open) => !open)}
             >
-              {renderRangePicker()}
+              <FigmaIcon name="sidebar-left" size={16} className="i" aria-hidden />
+            </button>
+
+            <div className="tm-tablist" role="group" aria-label="统计时间范围" ref={tablistRef} data-testid="stat-range-tabs">
+              <span className="seg-thumb" aria-hidden />
+              {RANGE_TABS.map((tab) => (
+                <button
+                  type="button"
+                  className="tm-tab"
+                  key={tab.key}
+                  data-stat-range={tab.key}
+                  aria-pressed={rangeType === tab.key}
+                  onClick={() => onRangeTypeChange(tab.key as StatisticsRangeType)}
+                >
+                  <FigmaIcon name={tab.icon} size={14} className="i" aria-hidden />
+                  {tab.label}
+                </button>
+              ))}
             </div>
+
+            <span className="cal-semester-note" id="stat-range-label" data-testid="stat-range-label">{rangeLabel}</span>
           </div>
-          <PaperSegmentedControl
-            className="statistics-category-nav"
-            options={STATISTICS_CATEGORIES.map((category) => ({
-              value: category.key,
-              label: (
-                <Tooltip title={category.fullLabel}>
-                  <span data-short-label={category.shortLabel}>{category.shortLabel}</span>
-                </Tooltip>
-              ),
-              ariaLabel: category.fullLabel,
-            }))}
-            value={activeCategoryKey}
-            onChange={switchCategory}
-            ariaLabel="统计分类"
-            testId="statistics-category-nav"
-          />
-          <PaperButton
-            type="primary"
-            icon={<DownloadOutlined />}
-            className="statistics-export-button"
-            data-testid="statistics-export-button"
-            onClick={onExport}
-          >
-            导出统计图
-          </PaperButton>
+
+          <div className="wb-topbar__right">
+            <button
+              type="button"
+              className={`paper-btn paper-btn--sm paper-btn--icon${rangeType === 'custom' ? ' is-active' : ''}`}
+              data-testid="stat-custom-range-button"
+              aria-label="选择自定义区间"
+              title="选择自定义区间"
+              onClick={() => setRangePickerOpen(true)}
+            >
+              <FigmaIcon name="calendar" size={15} className="i" aria-hidden />
+            </button>
+            <div className="stat-range-picker-host">
+              <RangePicker
+                open={rangePickerOpen}
+                defaultValue={dateRange}
+                format="YYYY-MM-DD"
+                onChange={(value) => handleCustomRange(value as [dayjs.Dayjs | null, dayjs.Dayjs | null] | null)}
+                onOpenChange={(open) => {
+                  if (!open) setRangePickerOpen(false);
+                }}
+                allowClear={false}
+                classNames={datePickerClassNames}
+              />
+            </div>
+            {/* 顶栏主按钮文案照原型原文「导出报告」（原型行 24476），不再沿用旧叫法「导出统计图」。 */}
+            <button
+              type="button"
+              className="paper-btn paper-btn--primary"
+              data-testid="statistics-export-button"
+              onClick={onExport}
+              disabled={exportLoading}
+            >
+              <FigmaIcon name="download" size={15} className="i" aria-hidden />
+              导出报告
+            </button>
+          </div>
         </header>
 
-        <main
-          className="statistics-stage"
-          data-testid="statistics-horizontal-stage"
-          data-active-category={activeCategoryKey}
-        >
-          <button className="statistics-stage__arrow statistics-stage__arrow--left" type="button" onClick={goPrev} disabled={pageIndex === 0} aria-label="上一屏">
-            <LeftOutlined />
-          </button>
-          <div
-            className="statistics-stage__track"
-            style={{ transform: `translateX(-${pageIndex * 100}%)` }}
-            data-active-category={activeCategoryKey}
+        <div className="wb-workbench" data-testid="stat-workbench">
+          <button
+            type="button"
+            className="stat-rail-backdrop"
+            data-testid="stat-rail-backdrop"
+            aria-label="收起统计维度栏"
+            hidden={!isNarrow || !leftOpen}
+            onClick={() => setLeftOpen(false)}
+          />
+          <aside
+            className="wb-left-rail scroll-hint-y"
+            data-testid="stat-left-rail"
+            aria-label="统计维度导航"
+            hidden={!leftOpen}
           >
-            {activeScreens.map((screenId) => (
-              <section className="statistics-page-shell" data-testid="statistics-page-shell" data-screen-id={screenId} key={screenId}>
-                {renderScreen(screenId, model, accent)}
-              </section>
-            ))}
-          </div>
-          <button className="statistics-stage__arrow statistics-stage__arrow--right" type="button" onClick={goNext} disabled={pageIndex >= activeScreens.length - 1} aria-label="下一屏">
-            <RightOutlined />
-          </button>
-        </main>
+            <nav aria-label="统计类别" className="tm-rail-group">
+              <div className="tm-rail-heading">数据板块</div>
+              {STATISTICS_CATEGORIES.map((category) => (
+                <button
+                  type="button"
+                  className="tm-rail-item"
+                  key={category.key}
+                  data-stat-cat={category.key}
+                  aria-pressed={activeCategoryKey === category.key}
+                  onClick={() => switchCategory(category.key)}
+                >
+                  <FigmaIcon name={category.iconKey} size={15} className="i" aria-hidden />
+                  <span className="tm-rail-item__left">{category.fullLabel}</span>
+                  <span className="tm-rail-count" data-testid={`stat-badge-${category.key}`}>{dimBadges[category.key]}</span>
+                </button>
+              ))}
+            </nav>
 
-        <footer className="statistics-section-pager" data-testid="statistics-section-pager">
-          <span>{activeCategory.fullLabel}</span>
-          <strong>{getStatisticsScreenLabel(activeScreenId)}</strong>
-          <div>
-            {activeScreens.map((screenId, index) => (
-              <button
-                type="button"
-                aria-label={`分页：${activeCategory.fullLabel}第 ${index + 1} 屏`}
-                className={index === pageIndex ? 'is-active' : ''}
-                onClick={() => setPageIndex(index)}
-                key={screenId}
-              />
-            ))}
+            <div className="stat-rail-highlights">
+              <div className="tm-rail-heading" data-testid="stat-rail-highlights-title">{rangeMeta.short}速览</div>
+              <div className="stat-rail-highlights__list" data-testid="stat-rail-highlights">
+                {highlights.map((row) => (
+                  <div className="stat-rail-highlights__row" key={row.label}>
+                    <span>{row.label}</span>
+                    <strong>{row.value}</strong>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </aside>
+
+          <div
+            className="wb-center-stage scroll-hint-y"
+            id="stat-center-stage"
+            ref={stageRef}
+            data-testid="stat-center-stage"
+          >
+            <div className="stat-stage-head">
+              <div className="stat-stage-head__title">
+                <img className="stat-stage-head__glyph" src={stageHeadGlyphs[activeCategoryKey]} alt="" />
+                <h2>{activeCategory.fullLabel}</h2>
+              </div>
+              <span className="stat-stage-head__meta">{rangeMeta.short}数据 · {rangeLabel}</span>
+            </div>
+
+            <KpiStrip cells={buildKpiCells(activeCategoryKey, model)} />
+
+            <div className="stat-chart-grid" data-testid="stat-chart-grid">{charts}</div>
           </div>
-        </footer>
+        </div>
+
+        <div
+          className={`stat-tooltip${tip ? ' is-visible' : ''}`}
+          data-testid="stat-tooltip"
+          role="tooltip"
+          aria-hidden={!tip}
+          style={tip ? { left: tip.left, top: tip.top } : undefined}
+        >
+          {tip ? (
+            <>
+              <strong>{tip.title}</strong>
+              <span>{tip.body}</span>
+            </>
+          ) : null}
+        </div>
       </div>
     </PaperPage>
   );

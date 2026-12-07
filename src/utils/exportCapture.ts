@@ -11,6 +11,60 @@ const EXPORT_CAPTURE_HOST_ATTR = 'data-export-capture-host';
 const EXPORT_CAPTURE_HOST_ACTIVE_ATTR = 'data-export-capture-host-active';
 const EXPORT_CAPTURE_TARGET_ATTR = 'data-export-capture-target';
 
+// Chrome 会把 color-mix() 的计算值序列化为 CSS Color 4 的 color(srgb …)；
+// html2canvas 的颜色解析器只认 rgba/hsl 等经典函数，遇到 color(…) 直接抛错。
+// 导出前把克隆子树内联样式里的 color(srgb …) 换算回 rgba，渲染结果不变。
+const CSS_COLOR_SRGB_PATTERN = /color\(\s*srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\s*\)/g;
+
+const neutralizeCssColorFunctions = (cssText: string): string => cssText.replace(
+  CSS_COLOR_SRGB_PATTERN,
+  (_match, red: string, green: string, blue: string, alpha?: string) => (
+    `rgba(${Math.round(Number(red) * 255)}, ${Math.round(Number(green) * 255)}, ${Math.round(Number(blue) * 255)}, ${alpha ?? '1'})`
+  ),
+);
+
+const neutralizeElementInlineColors = (element: HTMLElement) => {
+  if (element.style?.cssText?.includes('color(')) {
+    element.style.cssText = neutralizeCssColorFunctions(element.style.cssText);
+  }
+  element.querySelectorAll<HTMLElement>('*').forEach((node) => {
+    if (node.style?.cssText?.includes('color(')) {
+      node.style.cssText = neutralizeCssColorFunctions(node.style.cssText);
+    }
+  });
+};
+
+const neutralizeCssColorFunctionsInRoot = (root: HTMLElement | null | undefined) => {
+  if (root?.style?.cssText?.includes('color(')) {
+    root.style.cssText = neutralizeCssColorFunctions(root.style.cssText);
+  }
+};
+
+// html2canvas 在渲染前无条件解析原文档 html/body 的计算背景色（bQ）；
+// 外壳底色（--lm-sidebar-bg 等 CSS Color 4 变量）的计算值是 color(srgb …)，
+// 它解析不了会中断整次导出。截图期间把两处内联背景烘焙为同色 rgba（视觉不变），结束即恢复。
+const freezeDocumentBackground = (): (() => void) => {
+  const roots: Array<HTMLElement> = [document.documentElement, document.body];
+  const restores: Array<() => void> = [];
+
+  roots.forEach((root) => {
+    if (!root) return;
+    const previousInline = root.style.background;
+    const previousTransition = root.style.transition;
+    const computedBackground = getComputedStyle(root).backgroundColor;
+    // body 有 background-color 过渡（index.css 0.3s）：写内联后 computed 会停在
+    // 过渡插值帧（仍是 color(srgb …) 形式），必须同时关掉过渡让 computed 立即落纯色。
+    root.style.transition = 'none';
+    root.style.backgroundColor = neutralizeCssColorFunctions(computedBackground);
+    restores.push(() => {
+      root.style.background = previousInline;
+      root.style.transition = previousTransition;
+    });
+  });
+
+  return () => restores.forEach((restore) => restore());
+};
+
 // Leave headroom under Chromium's ~2^28 pixel canvas area cap.
 const MAX_EXPORT_PIXELS = 2 ** 26;
 
@@ -134,6 +188,34 @@ export const captureElementToPngDataUrl = async (
           );
 
           if (clonedHost) {
+            // 把导出宿主摘到克隆文档 body 顶层，并移除应用壳等其余节点：
+            // html2canvas 解析克隆文档元素的计算样式，页面与外壳使用的
+            // color-mix() 等新式颜色函数它无法解析，会中断整次导出；
+            // 截图目标只是宿主子树，移除其余节点不改变渲染结果。
+            clonedDocument.body.appendChild(clonedHost);
+            Array.from(clonedDocument.body.children).forEach((child) => {
+              if (child !== clonedHost) child.remove();
+            });
+            // html/body 自身的计算背景（如 --lm-sidebar-bg 的 color-mix）同样会被
+            // html2canvas 当作画布底色解析，显式改成纯白底并摘掉主题类。
+            clonedDocument.documentElement.className = '';
+            clonedDocument.body.className = '';
+            // 克隆 iframe 会复制原文档的动态样式表（antd cssinjs 等 66 张），
+            // 其中 html/body 级别规则的计算背景是 color-mix 的求值形式 color(srgb …)，
+            // 普通 background 简写写不过它们；html2canvas 渲染前无条件解析这两处背景，
+            // 必须用内联 !important（级联最高优先级）锁成它能解析的纯色。
+            clonedDocument.documentElement.style.setProperty('background-color', '#ffffff', 'important');
+            clonedDocument.documentElement.style.setProperty('transition', 'none', 'important');
+            clonedDocument.body.style.setProperty('background-color', 'transparent', 'important');
+            clonedDocument.body.style.setProperty('transition', 'none', 'important');
+            // html/body 根的内联样式里还有从原文档复制来的自定义属性
+            // （如 --lm-sidebar-bg 的计算值 color(srgb …)），渲染器做 var 替换时同样会解析它。
+            neutralizeCssColorFunctionsInRoot(clonedDocument.documentElement);
+            neutralizeCssColorFunctionsInRoot(clonedDocument.body);
+            if (clonedElement) {
+              neutralizeElementInlineColors(clonedElement as HTMLElement);
+            }
+
             clonedHost.style.position = 'fixed';
             clonedHost.style.top = '0';
             clonedHost.style.left = '0';
@@ -156,11 +238,14 @@ export const captureElementToPngDataUrl = async (
 
   await waitForExportCaptureReady(element, frameCount);
 
+  const restoreDocumentBackground = freezeDocumentBackground();
+
   try {
     const { default: html2canvas } = await import('html2canvas');
     const canvas = await html2canvas(element, nextHtml2canvasOptions);
     return canvas.toDataURL('image/png');
   } finally {
+    restoreDocumentBackground();
     if (captureId) {
       element.removeAttribute(EXPORT_CAPTURE_TARGET_ATTR);
       exportHost?.removeAttribute(EXPORT_CAPTURE_HOST_ACTIVE_ATTR);
@@ -178,7 +263,9 @@ export const buildExportHtml2CanvasOptions = (
   return {
     useCORS: true,
     scale: options.scale ?? 2,
-    backgroundColor: options.backgroundColor ?? null,
+    // 导出长图为白底内容；显式给底色，避免 html2canvas 回退去解析
+    // html/body 的计算背景（--lm-sidebar-bg 是 color-mix，它无法解析）。
+    backgroundColor: options.backgroundColor ?? '#ffffff',
     width,
     height,
     windowWidth: width,
