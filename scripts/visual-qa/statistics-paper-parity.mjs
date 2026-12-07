@@ -14,12 +14,16 @@ const viewports = [
   { width: 1180, height: 860 },
   { width: 1920, height: 1080 },
 ];
+// 2026-12-06 Batch C：sky 主题强调色按当前 paper.css 实值刷新（#1688BE → #3E96E8），补 soil 沃土档。
+// 注意：统计页已按原型重建为「左维度目录 + 同页多图」（决策 S-1），本脚本内的横向舞台 / 分类 tab /
+// 明细滚动容器选择器需要后续适配后才能复跑；当前仅保留主题表与截图骨架。
 const themes = [
   { key: 'emerald', label: '翠叶', accent: '#2A8851' },
   { key: 'sunrise', label: '朝阳', accent: '#D98B16' },
   { key: 'sunset', label: '暮光', accent: '#7950C9' },
   { key: 'mist', label: '晨雾', accent: '#5E6C7D' },
-  { key: 'sky', label: '晴空', accent: '#1688BE' },
+  { key: 'sky', label: '晴空', accent: '#3E96E8' },
+  { key: 'soil', label: '沃土', accent: '#8C5A3C' },
 ];
 const categories = [
   { key: 'all', tab: '全部总览', short: '全部', file: 'overview' },

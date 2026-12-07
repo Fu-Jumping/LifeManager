@@ -58,11 +58,11 @@ await page.waitForTimeout(700);
 
 const sleepState = await page.evaluate(() => {
   const scene = document.querySelector('[data-testid="health-record-figma-scene"]');
-  const frame = document.querySelector('.health-record-figma-scene__frame');
+  const stageInner = document.querySelector('#health-main');
   const viewport = document.querySelector('[data-testid="lm-page-viewport"]');
   const style = scene ? getComputedStyle(scene) : null;
   const bodyStyle = getComputedStyle(document.body);
-  const frameRect = frame?.getBoundingClientRect();
+  const innerRect = stageInner?.getBoundingClientRect();
   const viewportRect = viewport?.getBoundingClientRect();
   return {
     hasScene: Boolean(scene),
@@ -75,22 +75,23 @@ const sleepState = await page.evaluate(() => {
     animationDuration: style?.animationDuration,
     background: style?.backgroundColor,
     fontFamily: bodyStyle.fontFamily,
-    chineseText: document.body.innerText.includes('健康记录') && !document.body.innerText.includes('\uFFFD'),
-    frameWidth: frameRect?.width ?? null,
-    frameLeftInset: frameRect && viewportRect ? Math.round(frameRect.left - viewportRect.left) : null,
+    chineseText: document.body.innerText.includes('饮食与饮水') && document.body.innerText.includes('睡眠作息') && !document.body.innerText.includes('\uFFFD'),
+    stageInnerWidth: innerRect?.width ?? null,
+    stageLeftInset: innerRect && viewportRect ? Math.round(innerRect.left - viewportRect.left) : null,
     sceneImages: Array.from(scene?.querySelectorAll('img') ?? []).map((image) => image.getAttribute('src') ?? ''),
   };
 });
 await capture(page, 'electron-health-sleep-1220x800');
 
 check('health scene enters through key 8', sleepState.activeSection === 'sleep', sleepState);
-check('paper background source', sleepState.backgroundSource === 'paper' && sleepState.background === 'rgb(251, 249, 246)', sleepState);
+check('paper background source', sleepState.backgroundSource === 'paper' && sleepState.background === 'rgb(255, 255, 255)', sleepState);
 check(
   'full-bleed scenic without shared greenhouse background',
   sleepState.viewportScenic
     && !sleepState.viewportShared
     && sleepState.sharedBackgroundCount === 0
-    && sleepState.frameWidth <= 1500,
+    && sleepState.stageInnerWidth !== null
+    && sleepState.stageInnerWidth <= 1081,
   sleepState,
 );
 check(
@@ -105,42 +106,45 @@ check(
   sleepState.sceneImages,
 );
 
-await page.getByRole('tab', { name: '饮食/饮水' }).click();
+await page.locator('[data-testid="health-tab-diet"]').click();
 await page.waitForTimeout(500);
 const dietState = await page.evaluate(() => {
   const scene = document.querySelector('[data-testid="health-record-figma-scene"]');
-  const water = document.querySelector('.water-tracker-card');
-  const timeline = document.querySelector('.health-diet-timeline-scroll');
+  const water = document.querySelector('[data-testid="water-tracker"]');
+  const stage = document.querySelector('[data-testid="health-body"]');
   return {
     activeSection: scene?.getAttribute('data-active-section'),
     waterBackground: water ? getComputedStyle(water).backgroundColor : null,
     waterRadius: water ? getComputedStyle(water).borderRadius : null,
-    timelineOverflowY: timeline ? getComputedStyle(timeline).overflowY : null,
-    hasQuickEntry: Boolean(document.querySelector('.diet-quick-entry-card')),
-    hasFavorites: Boolean(document.querySelector('.diet-favorites-panel-card')),
+    stageOverflowY: stage ? getComputedStyle(stage).overflowY : null,
+    hasQuickEntry: Boolean(document.querySelector('.diet-composer')),
+    hasFavorites: Boolean(document.querySelector('[data-testid="diet-favorites-panel"]')),
+    hasKpiStrip: Boolean(document.querySelector('[data-testid="health-kpi-strip"]')),
   };
 });
 await capture(page, 'electron-health-diet-1220x800');
 check(
-  'diet paper cards and internal scroll',
+  'diet paper surface, KPI strip, and stage scroll',
   dietState.activeSection === 'diet'
-    && dietState.waterBackground === 'rgb(255, 255, 255)'
+    && dietState.waterBackground === 'rgb(251, 249, 246)'
     && dietState.waterRadius === '12px'
-    && dietState.timelineOverflowY === 'auto'
+    && dietState.stageOverflowY === 'auto'
     && dietState.hasQuickEntry
-    && dietState.hasFavorites,
+    && dietState.hasFavorites
+    && dietState.hasKpiStrip,
   dietState,
 );
 
-await page.getByRole('tab', { name: '睡眠' }).click();
+await page.locator('[data-testid="health-tab-sleep"]').click();
 await page.waitForTimeout(400);
-await page.locator('.health-sleep-main-card__edit-button').click();
+await page.locator('[data-testid="sleep-full-edit-button"]').click();
 await page.waitForSelector('[data-testid="sleep-record-paper-modal"]', { timeout: 20_000 });
 await page.waitForTimeout(500);
 await capture(page, 'electron-health-sleep-modal');
 await page.keyboard.press('Escape');
 await page.waitForTimeout(300);
 
+// 决策 H-9：位图贴图放行；负向守卫只拦温室路径与已拆除生成素材。
 const imageRequests = report.healthAssetRequests.filter((request) => request.resourceType === 'image');
 check('no health greenhouse image requests', imageRequests.length === 0, {
   imageRequests,
