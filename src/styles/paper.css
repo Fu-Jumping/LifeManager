@@ -53,6 +53,22 @@
   --lm-paper-motion-fast: 120ms;
   --lm-paper-motion-base: 180ms;
   --lm-paper-ease: cubic-bezier(0.2, 0, 0, 1);
+  /* 原型基础变量（Batch C 补定义；值取自原型 :root 行 170-190，均为纸面中性值，非主题色） */
+  --lm-paper-ink-faint: rgba(27, 28, 26, 0.035);
+  --lm-paper-ink-mid: rgba(27, 28, 26, 0.16);
+  --lm-paper-ink-strong: rgba(27, 28, 26, 0.28);
+  --lm-ink-faint: rgba(27, 28, 26, 0.035);
+  --lm-dialog-backdrop: rgba(27, 28, 26, 0.28);
+  --lm-rail-backdrop: rgba(27, 28, 26, 0.16);
+  --lm-toast-bg: rgba(24, 28, 25, 0.94);
+  --lm-toast-text: #ffffff;
+  --lm-toast-border: rgba(27, 28, 26, 0.16);
+  --lm-sticky-glass: rgba(255, 255, 255, 0.94);
+  --lm-shadow-sm: 0 1px 2px rgba(43, 37, 30, 0.08);
+  --lm-shadow-float: 0 14px 34px rgba(34, 30, 24, 0.12), 0 2px 6px rgba(34, 30, 24, 0.06);
+  --lm-radius-sm: 6px;
+  --lm-radius-md: 10px;
+  --lm-radius-lg: 12px;
 }
 
 [data-theme='sunrise'] {
@@ -170,6 +186,19 @@ html[data-color-mode='dark'] {
   --lm-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.48);
   --lm-cal-grid-hour: rgba(244, 240, 234, 0.075);
   --lm-cal-grid-half: rgba(244, 240, 234, 0.03);
+  /* 原型基础变量（深色，值照原型行 295-309） */
+  --lm-paper-ink-faint: rgba(244, 240, 234, 0.04);
+  --lm-paper-ink-mid: rgba(244, 240, 234, 0.22);
+  --lm-paper-ink-strong: rgba(244, 240, 234, 0.34);
+  --lm-ink-faint: rgba(244, 240, 234, 0.04);
+  --lm-dialog-backdrop: rgba(6, 5, 4, 0.64);
+  --lm-rail-backdrop: rgba(6, 5, 4, 0.56);
+  --lm-toast-bg: #2f2c27;
+  --lm-toast-text: #ede9e2;
+  --lm-toast-border: rgba(244, 240, 234, 0.18);
+  --lm-sticky-glass: rgba(30, 28, 26, 0.94);
+  --lm-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.36);
+  --lm-shadow-float: 0 18px 42px rgba(0, 0, 0, 0.58), 0 2px 8px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 250, 242, 0.05);
 }
 
 html[data-color-mode='dark'][data-theme='sunrise'] {

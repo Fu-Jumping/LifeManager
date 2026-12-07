@@ -551,3 +551,195 @@ body:has(.task-manager-page-root) .ant-message-error .anticon {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* 弹窗内控件字体继承（铁律 8）：AntD Modal 不设字体，裸 button/input 会回退浏览器默认。 */
+.paper-modal button,
+.paper-modal input,
+.paper-modal textarea,
+.paper-modal select {
+  font-family: var(--lm-paper-font);
+}
+
+/* ==================== 原型弹窗桥接类（决策 P-5：三弹窗字段不裁剪，内部按原型弹窗观感桥接） ====================
+   来源：docs/design/2026-11-29-decarding-prototype.html 原型行 16847-16961（#new-project-dialog）。
+   放置于全站浮层样式文件：弹窗经 AntD portal 挂 body，任何页面打开 TaskEditModal / HabitForm /
+   CountdownFormModal 都需要这些类生效，不能依赖某个页面 chunk 是否已加载。
+   使用方：TaskEditModal（pc-dlg-grid 两列 + PcColorSwatchField 色板）、HabitForm（pc-dlg-grid + 色板）、
+   CountdownFormModal（目标时间 pc-dlg-grid 两列）。其余 pc-dlg-fields / pc-dlg-seg / pc-dlg-del-btn /
+   pc-dlg-stepper 为原型弹窗语言完整搬运备用（原型行 16852-16961）。
+   danger 派生色偏离声明（决策 P-9）：原型写死 rgba(217,46,34,…) 改为 color-mix(var(--lm-paper-danger))。 */
+
+/* ==================== 弹窗桥接类（原型 16847-16961，#new-project-dialog → .pc-dlg-*） ==================== */
+.pc-dlg-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pc-dlg-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pc-dlg-fields[hidden] {
+  display: none;
+}
+
+.pc-dlg-swatches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 4px;
+}
+
+.pc-dlg-swatch {
+  inline-size: 22px;
+  block-size: 22px;
+  border-radius: 6px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+  transition: transform 120ms ease, border-color 120ms ease;
+}
+
+.pc-dlg-swatch[aria-pressed='true'] {
+  border-color: var(--lm-paper-text);
+  transform: scale(1.08);
+}
+
+.pc-dlg-seg {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 8px;
+  background: var(--lm-paper-bg);
+}
+
+.pc-dlg-seg button {
+  flex: 1 1 0;
+  min-block-size: 28px;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--lm-paper-text-secondary);
+  font-family: var(--lm-paper-font);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.pc-dlg-seg button[aria-pressed='true'] {
+  background: var(--lm-paper-surface);
+  color: var(--lm-paper-accent-strong);
+  font-weight: 650;
+  box-shadow: 0 1px 2px var(--lm-paper-ink-soft);
+}
+
+/* 原型弹窗底部（原型行 16937-16947）：左删除、右取消/保存，两端对齐。 */
+.pc-dlg-foot {
+  display: flex;
+  align-items: center;
+  inline-size: 100%;
+}
+
+.pc-dlg-foot__right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+
+.pc-dlg-del-btn {
+  border-color: color-mix(in srgb, var(--lm-paper-danger) 28%, transparent);
+  color: var(--lm-paper-danger);
+  background: transparent;
+}
+
+.pc-dlg-del-btn:hover {
+  background: color-mix(in srgb, var(--lm-paper-danger) 8%, transparent);
+}
+
+.pc-dlg-del-btn[hidden] {
+  display: none;
+}
+
+/* 弹窗内放大版步进器（原型 16852-16868） */
+.pc-dlg-stepper.pc-stepper {
+  inline-size: 100%;
+  block-size: 36px;
+  border-radius: var(--lm-radius-sm);
+}
+
+.pc-dlg-stepper.pc-stepper .pc-stepper__btn {
+  inline-size: 34px;
+  flex: none;
+}
+
+.pc-dlg-stepper.pc-stepper .pc-stepper__input {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  inline-size: auto;
+  font-size: 13px;
+}
+
+/* ==================== 原型紧凑弹窗度量（原型行 4558-4617 的 dialog.paper-dialog + 4589-4608 的 .field） ====================
+   用在以通用纸面弹窗 + AntD 表单承载的原型弹窗（项目陪跑「新建 / 编辑项目」）。
+   通用弹窗默认是 20px 标题、22px 内边距、24px 字段间距，比原生的原型弹窗高出一大截；
+   这里只在这个弹窗范围内改回原型度量：标题 15px、头 14/18、正文 16/18、底 12/18、
+   标签 12px/600、字段间距 12px；控件高度沿用全站 32px，不改 AntD 的尺寸变量
+   （改了会让下拉框变成 40px、输入框仍是 32px，同一行高低不齐）。 */
+.pc-quick-modal .paper-modal__header {
+  min-height: 0;
+  padding: 14px 18px;
+  border-block-end: 1px solid var(--lm-paper-line);
+}
+
+.pc-quick-modal .paper-modal__title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.pc-quick-modal .paper-modal__body {
+  /* 内容区设为定位容器：通用弹窗量「内容自然高度」时按子元素 offsetTop 计，
+     不设的话 offsetTop 从弹窗外框算起，会把标题区高度重复算进内容区，底部多出一段空白。 */
+  position: relative;
+  padding: 16px 18px;
+}
+
+.pc-quick-modal .paper-modal__footer {
+  min-height: 0;
+  padding: 12px 18px;
+  background: var(--lm-paper-bg);
+}
+
+.pc-dlg-fields.ant-form {
+  gap: 12px;
+}
+
+.pc-dlg-fields.ant-form .ant-form-item {
+  margin-block-end: 0;
+}
+
+.pc-dlg-fields.ant-form .ant-form-item-label {
+  padding: 0 0 5px;
+}
+
+.pc-dlg-fields.ant-form .ant-form-item-label > label {
+  height: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--lm-paper-text-secondary);
+}
+
+/* 同一行控件等高（沿用全站 32px，与输入框、日期框一致）：
+   AntD 下拉框自带上下各 4px 内边距，比输入框高 8px；步进器放大版是 36px 内容 + 边框。 */
+.paper-modal.pc-quick-modal .ant-select.ant-select-outlined:not(.ant-select-customize-input) {
+  padding-block: 0;
+}
+.pc-quick-modal .pc-dlg-stepper.pc-stepper {
+  box-sizing: border-box;
+  block-size: 32px;
+}
