@@ -1,0 +1,344 @@
+import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import {
+  readAIChatActiveSessionId,
+  readAIChatSidebarCollapsed,
+  writeAIChatActiveSessionId,
+  writeAIChatSidebarCollapsed,
+} from '../../../components/AIAssistant/conversationSidebarUtils';
+import type { UseAIChatControllerResult } from '../../../components/AIAssistant/useAIChatController';
+import { aiChatRepository } from '../../../repositories/aiChatRepository';
+import type {
+  AIAssistantDefaultToolState,
+  AIAssistantParseResult,
+  AIActionExecution,
+  AIChatSession,
+  AIClarificationState,
+  AIModelReasoningEffort,
+  AIModelRuntimeSettings,
+} from '../../../types/ai';
+import {
+  createEphemeralAIChatSessionId,
+  createTransientAIChatSession,
+  EMPTY_CANDIDATE_UI_META,
+  normalizeChatRuntimeSettings,
+  normalizeChatToolState,
+  selectActiveChatSession,
+  type CandidateUiMeta,
+} from '../utils/aiAssistantPageHelpers';
+
+export interface UseAIAssistantSessionLifecycleOptions {
+  normalizedModel: string;
+  effectiveActiveDate: string;
+  chatTopicKeys: string[];
+  chatTopicKey: string;
+  chatRuntimeSettings: AIModelRuntimeSettings;
+  chatToolState: AIAssistantDefaultToolState;
+  chatModel: string;
+  setChatModel: Dispatch<SetStateAction<string>>;
+  setChatReasoningEffort: Dispatch<SetStateAction<AIModelReasoningEffort>>;
+  setChatToolState: Dispatch<SetStateAction<AIAssistantDefaultToolState>>;
+  setActiveChatSession: Dispatch<SetStateAction<AIChatSession | null>>;
+  chatSession: AIChatSession;
+  setChatSessions: Dispatch<SetStateAction<AIChatSession[]>>;
+  chatController: Pick<
+    UseAIChatControllerResult,
+    'activeSession' | 'messages' | 'chatBusy' | 'hydrate' | 'setComposerText'
+  >;
+  persistChatSessionPatch: (
+    patch: Partial<AIChatSession>,
+    options?: { baseSession?: AIChatSession | null },
+  ) => Promise<AIChatSession>;
+  applyChatClarifications: (nextStates: AIClarificationState[]) => void;
+  startWeeklyReflectionConversation: () => Promise<void>;
+  setPersistedChatExecutions: Dispatch<SetStateAction<AIActionExecution[]>>;
+  setInput: Dispatch<SetStateAction<string>>;
+  setParseResult: Dispatch<SetStateAction<AIAssistantParseResult | null>>;
+  setCandidateUiMeta: Dispatch<SetStateAction<CandidateUiMeta>>;
+}
+
+export function useAIAssistantSessionLifecycle({
+  normalizedModel,
+  effectiveActiveDate,
+  chatTopicKeys,
+  chatTopicKey,
+  chatRuntimeSettings,
+  chatToolState,
+  chatModel,
+  setChatModel,
+  setChatReasoningEffort,
+  setChatToolState,
+  setActiveChatSession,
+  chatSession,
+  setChatSessions,
+  chatController,
+  persistChatSessionPatch,
+  applyChatClarifications,
+  startWeeklyReflectionConversation,
+  setPersistedChatExecutions,
+  setInput,
+  setParseResult,
+  setCandidateUiMeta,
+}: UseAIAssistantSessionLifecycleOptions) {
+  const [sidebarOpen, setSidebarOpen] = useState(() => !readAIChatSidebarCollapsed());
+  // 聚焦信号：快捷入口预填 / 引用回填后把焦点送回输入框。
+  const [composerFocusSignal, setComposerFocusSignal] = useState(0);
+
+  useEffect(() => {
+    if (!chatModel && normalizedModel) {
+      setChatModel(normalizedModel);
+    }
+  }, [chatModel, normalizedModel, setChatModel]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const hydrateChatState = async () => {
+      try {
+        const sessions = await aiChatRepository.readActiveSessions();
+        // 上次使用的会话指针优先（按 scope 记忆）；未命中再走「scope 内最近更新」回退。
+        const pointerSessionId = readAIChatActiveSessionId(chatTopicKey);
+        const pointerSession = pointerSessionId
+          ? sessions.find((session) => session.id === pointerSessionId && !session.archivedAt)
+          : null;
+        const selectedSession = pointerSession
+          ?? selectActiveChatSession(sessions, chatTopicKeys)
+          ?? createTransientAIChatSession({
+            topicKey: chatTopicKey,
+            activeDate: effectiveActiveDate,
+            runtimeSettings: chatRuntimeSettings,
+            toolState: chatToolState,
+          });
+        const [messages, proposals, executions] = await Promise.all([
+          aiChatRepository.readMessages(selectedSession.id),
+          aiChatRepository.readProposals(selectedSession.id),
+          aiChatRepository.readExecutions(selectedSession.id),
+        ]);
+
+        if (cancelled) {
+          return;
+        }
+
+        setActiveChatSession(selectedSession);
+        applyChatClarifications(selectedSession.clarifications ?? []);
+        const nextRuntimeSettings = normalizeChatRuntimeSettings(
+          selectedSession.runtimeSettings,
+          chatRuntimeSettings,
+        );
+        const nextToolState = normalizeChatToolState(selectedSession.toolState);
+        setChatModel(nextRuntimeSettings.model);
+        setChatReasoningEffort(nextRuntimeSettings.reasoningEffort ?? 'default');
+        setChatToolState(nextToolState);
+        chatController.hydrate({
+          session: selectedSession,
+          messages,
+          proposals,
+          executions,
+        });
+      } catch {
+        if (!cancelled) {
+          applyChatClarifications([]);
+          chatController.hydrate({
+            session: chatSession,
+          });
+        }
+      }
+    };
+
+    void hydrateChatState();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [chatTopicKey, effectiveActiveDate]);
+
+  // 对话列表数据：挂载加载 + 每个回合落库后刷新（含失败回合）。
+  useEffect(() => {
+    if (chatController.chatBusy) {
+      return;
+    }
+    let cancelled = false;
+    aiChatRepository.readActiveSessions()
+      .then((sessions) => {
+        if (!cancelled) {
+          setChatSessions(sessions);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setChatSessions([]);
+        }
+      });
+    // 侧边栏#3：持久化执行记录随回合落库刷新（历史页签合并数据源）。
+    aiChatRepository.readAllExecutions()
+      .then((executions) => {
+        if (!cancelled) {
+          setPersistedChatExecutions(executions);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPersistedChatExecutions([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [chatController.chatBusy, chatTopicKey, effectiveActiveDate, setChatSessions, setPersistedChatExecutions]);
+
+  const handleToggleSidebar = () => {
+    const nextOpen = !sidebarOpen;
+    setSidebarOpen(nextOpen);
+    writeAIChatSidebarCollapsed(!nextOpen);
+  };
+
+  // 切换会话：历史内容整组替换；上下文注入仍跟随当前页面（计划 §2.2）。
+  const handleSelectConversation = async (session: AIChatSession) => {
+    if (chatController.chatBusy || session.id === chatController.activeSession?.id) {
+      return;
+    }
+
+    try {
+      const [messages, proposals, executions] = await Promise.all([
+        aiChatRepository.readMessages(session.id),
+        aiChatRepository.readProposals(session.id),
+        aiChatRepository.readExecutions(session.id),
+      ]);
+
+      setActiveChatSession(session);
+      applyChatClarifications(session.clarifications ?? []);
+      const nextRuntimeSettings = normalizeChatRuntimeSettings(
+        session.runtimeSettings,
+        chatRuntimeSettings,
+      );
+      setChatModel(nextRuntimeSettings.model);
+      setChatReasoningEffort(nextRuntimeSettings.reasoningEffort ?? 'default');
+      setChatToolState(normalizeChatToolState(session.toolState));
+      chatController.hydrate({
+        session,
+        messages,
+        proposals,
+        executions,
+        composerText: '',
+        inspectorSelection: null,
+      });
+      setParseResult(null);
+      setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
+      writeAIChatActiveSessionId(chatTopicKey, session.id);
+    } catch {
+      // 读取失败时保持当前会话不动，避免半切换状态。
+    }
+  };
+
+  const handleNewConversation = () => {
+    if (chatController.chatBusy || chatController.messages.length === 0) {
+      return;
+    }
+
+    const nextSession = createTransientAIChatSession({
+      id: createEphemeralAIChatSessionId(chatTopicKey),
+      topicKey: chatTopicKey,
+      activeDate: effectiveActiveDate,
+      runtimeSettings: chatRuntimeSettings,
+      toolState: chatToolState,
+    });
+    setActiveChatSession(nextSession);
+    applyChatClarifications([]);
+    chatController.hydrate({
+      session: nextSession,
+      messages: [],
+      proposals: [],
+      executions: [],
+      composerText: '',
+      inspectorSelection: null,
+    });
+    setParseResult(null);
+    setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
+    // 瞬态会话未持久化也能先记指针；首条消息落库后指针自然命中。
+    writeAIChatActiveSessionId(chatTopicKey, nextSession.id);
+  };
+
+  // 流式#1/#2 渲染收敛：传给 ComposerBar / ChatMessageList / InspectorPanel 的回调
+  // 全部 useCallback 化（controller 命令方法引用经 latest-ref 保持稳定），
+  // 流式 flush 与无关状态变化引发的整页重渲染不再击穿子组件 memo。
+  const handleChatComposerChange = useCallback((value: string) => {
+    chatController.setComposerText(value);
+    setInput(value);
+  }, [chatController.setComposerText, setInput]);
+
+  const handleChatModelChange = useCallback((model: string) => {
+    setChatModel(model);
+    void persistChatSessionPatch({
+      runtimeSettings: {
+        ...chatRuntimeSettings,
+        model,
+      },
+      toolState: chatToolState,
+    });
+  }, [chatRuntimeSettings, chatToolState, persistChatSessionPatch, setChatModel]);
+
+  const handleChatReasoningEffortChange = useCallback((effort: AIModelReasoningEffort) => {
+    setChatReasoningEffort(effort);
+    void persistChatSessionPatch({
+      runtimeSettings: {
+        ...chatRuntimeSettings,
+        reasoningEffort: effort,
+      },
+      toolState: chatToolState,
+    });
+  }, [chatRuntimeSettings, chatToolState, persistChatSessionPatch, setChatReasoningEffort]);
+
+  const handleChatToolStateChange = useCallback((toolState: AIAssistantDefaultToolState) => {
+    setChatToolState(toolState);
+    void persistChatSessionPatch({
+      runtimeSettings: chatRuntimeSettings,
+      toolState,
+    });
+  }, [chatRuntimeSettings, persistChatSessionPatch, setChatToolState]);
+
+  const handleQuickPhrase = useCallback((phrase: string) => {
+    const prefillComposer = (text: string) => {
+      chatController.setComposerText(text);
+      setInput(text);
+      // 预填后聚焦输入框，减少一次点击。
+      setComposerFocusSignal((current) => current + 1);
+    };
+    if (phrase === '本周复盘') {
+      void startWeeklyReflectionConversation();
+      return;
+    }
+    if (phrase === '学业陪跑') {
+      prefillComposer('帮我拆解学习任务：');
+      return;
+    }
+    if (phrase === '快速记录') {
+      prefillComposer('记录一下今天：');
+      return;
+    }
+    if (phrase === '本地回看') {
+      prefillComposer('我上周的任务完成得怎么样？');
+      return;
+    }
+    prefillComposer(phrase);
+  }, [chatController.setComposerText, setInput, startWeeklyReflectionConversation]);
+
+  /** 引用用户消息回填输入框并聚焦（不自动发送，保留编辑余地）。 */
+  const handleEditUserMessage = useCallback((text: string) => {
+    chatController.setComposerText(text);
+    setInput(text);
+    setComposerFocusSignal((current) => current + 1);
+  }, [chatController.setComposerText, setInput]);
+
+  return {
+    sidebarOpen,
+    composerFocusSignal,
+    handleToggleSidebar,
+    handleSelectConversation,
+    handleNewConversation,
+    handleChatComposerChange,
+    handleChatModelChange,
+    handleChatReasoningEffortChange,
+    handleChatToolStateChange,
+    handleQuickPhrase,
+    handleEditUserMessage,
+  };
+}

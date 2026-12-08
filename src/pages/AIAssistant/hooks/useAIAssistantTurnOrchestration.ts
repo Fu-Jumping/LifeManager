@@ -1,0 +1,851 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import {
+  useAIChatController,
+  type AIChatTurnStreamHandle,
+  type AIInspectorSelection,
+} from '../../../components/AIAssistant/useAIChatController';
+import type { ChatClarificationStatusByQuestionId } from '../../../components/AIAssistant/chatCards';
+import { deriveConversationTitle } from '../../../components/AIAssistant/conversationSidebarUtils';
+import { listActiveReflectionLetters, saveReflectionLetter } from '../../../commands/reflectionLetters';
+import { aiChatRepository } from '../../../repositories/aiChatRepository';
+import { executeAIActionProposal, undoAIActionExecution } from '../../../services/aiActionExecutor';
+import type {
+  AIAssistantAutoActionExecutionHistoryItem,
+  AIAssistantUndoableAutoAction,
+} from '../../../services/aiAssistantAutoActions';
+import {
+  buildPendingCandidateRefs,
+  mergePendingCandidateRefs,
+} from '../../../services/aiChat/pendingCandidateCarryOver';
+import {
+  runAIChatTurn,
+  WEB_SEARCH_CONSENT_CLARIFICATION_ID,
+  WEEKLY_REFLECTION_COMMAND_TEXT,
+} from '../../../services/aiChatOrchestrator';
+import { getDB } from '../../../services/db';
+import {
+  applyReflectionProposalConfirmed,
+  applyReflectionProposalRejected,
+  applyReflectionProposalUndone,
+  isReflectionProposalId,
+  parseReflectionLetterId,
+} from '../../../services/reflectionActionBridge';
+import { resolveReflectionWindow } from '../../../services/reflectionWindow';
+import { buildWeeklyReflectionPack } from '../../../services/weeklyReflectionPack';
+import type {
+  AIConnectionValidationResult,
+  AIProviderPreset,
+  AISecretStatus,
+} from '../../../shared/ai/providerTypes';
+import type { AppSettings, ReflectionLetter } from '../../../types';
+import type {
+  AIAssistantDefaultToolState,
+  AIAssistantEntryContext,
+  AIAssistantParsePayload,
+  AIAssistantParseResult,
+  AIActionExecution,
+  AIActionProposal,
+  AIChatPendingCandidateRef,
+  AIChatSession,
+  AIClarificationState,
+  AIModelRuntimeSettings,
+  WeeklyReflectionPack,
+} from '../../../types/ai';
+import {
+  buildChatClarificationStatusByQuestionId,
+  buildChatHistoryEntries,
+  createFailedChatTurn,
+  DEFAULT_CHAT_ENTRY_CONTEXT,
+  EMPTY_CANDIDATE_UI_META,
+  mergeChatClarificationStates,
+  normalizeParseResult,
+  readWebSearchConsent,
+  replacePendingProposalMessageId,
+  shouldDeriveConversationTitle,
+  type CandidateUiMeta,
+  type ChatPersistTurnBundle,
+} from '../utils/aiAssistantPageHelpers';
+
+export interface UseAIAssistantTurnOrchestrationOptions {
+  settings: AppSettings | null;
+  secretStatus: AISecretStatus | null;
+  providerPresetId: AIProviderPreset;
+  normalizedBaseUrl: string;
+  lastValidation: AIConnectionValidationResult | null;
+  streamingEnabled: boolean;
+  activeEntryContext: AIAssistantEntryContext | null;
+  effectiveActiveDate: string;
+  effectiveWeekRange: { start: string; end: string };
+  activeChatModel: string;
+  chatRuntimeSettings: AIModelRuntimeSettings;
+  chatToolState: AIAssistantDefaultToolState;
+  chatTopicKey: string;
+  activeChatSession: AIChatSession | null;
+  setActiveChatSession: Dispatch<SetStateAction<AIChatSession | null>>;
+  chatSession: AIChatSession;
+  setChatSessions: Dispatch<SetStateAction<AIChatSession[]>>;
+  setInput: Dispatch<SetStateAction<string>>;
+  setParseResult: Dispatch<SetStateAction<AIAssistantParseResult | null>>;
+  setCandidateUiMeta: Dispatch<SetStateAction<CandidateUiMeta>>;
+  createCandidateUiMeta: (payload: AIAssistantParsePayload) => CandidateUiMeta;
+  setWriteFeedback: Dispatch<SetStateAction<{ type: 'success' | 'error'; text: string } | null>>;
+}
+
+export function useAIAssistantTurnOrchestration({
+  settings,
+  secretStatus,
+  providerPresetId,
+  normalizedBaseUrl,
+  lastValidation,
+  streamingEnabled,
+  activeEntryContext,
+  effectiveActiveDate,
+  effectiveWeekRange,
+  activeChatModel,
+  chatRuntimeSettings,
+  chatToolState,
+  chatTopicKey,
+  activeChatSession,
+  setActiveChatSession,
+  chatSession,
+  setChatSessions,
+  setInput,
+  setParseResult,
+  setCandidateUiMeta,
+  createCandidateUiMeta,
+  setWriteFeedback,
+}: UseAIAssistantTurnOrchestrationOptions) {
+  // 会话级澄清状态留存：与 AIChatSession.clarifications 同步，跨会话切换/回答后不丢。
+  const [chatClarifications, setChatClarifications] = useState<AIClarificationState[]>([]);
+  const [autoActionHistory, setAutoActionHistory] = useState<AIAssistantAutoActionExecutionHistoryItem[]>([]);
+  // 侧边栏#3：持久化执行记录（aiActionExecutions 集合），刷新后历史页签仍有数据。
+  const [persistedChatExecutions, setPersistedChatExecutions] = useState<AIActionExecution[]>([]);
+  const [latestUndoableAction, setLatestUndoableAction] = useState<AIAssistantUndoableAutoAction | null>(null);
+  // 周复盘对话化：信件数据源（消息块渲染 + 确认链路回写后刷新）与一次性外发确认状态。
+  const [reflectionLetters, setReflectionLetters] = useState<ReflectionLetter[]>([]);
+  const [reflectionConsent, setReflectionConsent] = useState<{
+    confirmed: boolean;
+    includeJournalExcerpts: boolean;
+  } | null>(null);
+  const [reflectionConsentOpen, setReflectionConsentOpen] = useState(false);
+  const [reflectionConsentPack, setReflectionConsentPack] = useState<WeeklyReflectionPack | null>(null);
+  const [reflectionBusy, setReflectionBusy] = useState(false);
+  // 澄清状态的同步镜像：回答点击与回合落库在同一条异步链上分两次保存会话，
+  // 闭包里的 useState 值会滞后；ref 保证 merge 恒读到最新集合。
+  const chatClarificationsRef = useRef<AIClarificationState[]>([]);
+  // 会话级候选池镜像（P4-S5）：回合落库时随会话保存恢复快照；state 由 controller 持有，
+  // effect 同步到 ref 供异步落库链读取。
+  const chatPendingCandidatesRef = useRef<AIChatPendingCandidateRef[]>([]);
+  // 阶段 1（根治 H1）：落库失败的重试载荷；notice 条的重试保存入口消费。
+  const chatPersistRetryRef = useRef<ChatPersistTurnBundle | null>(null);
+  const [chatPersistWarning, setChatPersistWarning] = useState(false);
+  // 阶段 1（T6）：同一提案的确认执行在途互斥——状态守卫与执行记录查重都是
+  // 「事后」防线，挡不住在途窗口内的第二次点击（并发双击会双重写库）。
+  const inFlightConfirmProposalIdsRef = useRef<Set<string>>(new Set());
+
+  const refreshReflectionLetters = useCallback(async () => {
+    try {
+      setReflectionLetters(await listActiveReflectionLetters());
+    } catch {
+      setReflectionLetters([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshReflectionLetters();
+  }, [refreshReflectionLetters]);
+
+  // 澄清状态表（questionId → pending/answered + 答案摘要）：驱动流内澄清卡静态化，
+  // dock 是唯一回答入口；answerLabel = 已选选项 label 以「、」连接，否则取自由文本。
+  const chatClarificationStatusByQuestionId = useMemo<ChatClarificationStatusByQuestionId>(
+    () => buildChatClarificationStatusByQuestionId(chatClarifications),
+    [chatClarifications],
+  );
+  // 输入框上方提问卡数据源：只挂 pending，answered 后由静态卡呈现答案。
+  const chatPendingClarifications = useMemo(
+    () => chatClarifications.filter((state) => state.status === 'pending'),
+    [chatClarifications],
+  );
+
+  const persistChatSessionPatch = useCallback(async (
+    patch: Partial<AIChatSession>,
+    options?: { baseSession?: AIChatSession | null },
+  ): Promise<AIChatSession> => {
+    const nowIso = new Date().toISOString();
+    const baseSession = options?.baseSession ?? activeChatSession ?? chatSession;
+    const currentSessionId = (activeChatSession ?? chatSession).id;
+    const nextSession: AIChatSession = {
+      ...baseSession,
+      topicKey: baseSession.topicKey ?? chatTopicKey,
+      activeDate: baseSession.activeDate ?? effectiveActiveDate,
+      runtimeSettings: patch.runtimeSettings ?? baseSession.runtimeSettings ?? chatRuntimeSettings,
+      toolState: patch.toolState ?? baseSession.toolState ?? chatToolState,
+      ...patch,
+      updatedAt: nowIso,
+      archivedAt: patch.archivedAt ?? baseSession.archivedAt ?? null,
+    };
+
+    if (nextSession.id === currentSessionId) {
+      setActiveChatSession(nextSession);
+    }
+    await aiChatRepository.saveSession(nextSession);
+    return nextSession;
+  }, [
+    activeChatSession,
+    chatRuntimeSettings,
+    chatSession,
+    chatToolState,
+    chatTopicKey,
+    effectiveActiveDate,
+    setActiveChatSession,
+  ]);
+
+  const persistChatTurnResult = async (result: ChatPersistTurnBundle) => {
+    // 首条用户消息自动生成会话标题（仅覆盖默认标题，不覆盖用户语义的历史标题）。
+    const baseSession = result.session ?? activeChatSession ?? chatSession;
+    const autoTitle = shouldDeriveConversationTitle(baseSession)
+      ? deriveConversationTitle(result.userMessage.text ?? '')
+      : undefined;
+    // H1（阶段 1）落库时序合同：executions 最先落盘 → proposals → messages →
+    // session。sessionId 不依赖补丁结果（upsert 以 base 会话 id 为键），前置取定；
+    // 任何后续段失败都不再丢「已发生写入的可撤销性」。全程分段容错：任一段失败
+    // 不中断后续段，失败段汇总冒泡（控制器合同：上屏保留 + 可见警告 + 可重试）。
+    const persistFailures: string[] = [];
+    const describeError = (error: unknown): string =>
+      error instanceof Error && error.message.trim() ? error.message : '未知原因';
+
+    const userMessage = {
+      ...result.userMessage,
+      sessionId: baseSession.id,
+    };
+    const assistantMessage = {
+      ...result.assistantMessage,
+      sessionId: baseSession.id,
+    };
+    const proposals = replacePendingProposalMessageId(
+      (result.proposals ?? []).map((proposal) => ({
+        ...proposal,
+        sessionId: baseSession.id,
+      })),
+      assistantMessage.id,
+    );
+    const executions = result.executions ?? [];
+
+    for (const execution of executions) {
+      try {
+        await aiChatRepository.saveExecution(execution);
+      } catch (error) {
+        persistFailures.push(`执行记录「${execution.resultSummary}」保存失败：${describeError(error)}`);
+      }
+    }
+    if (proposals.length > 0) {
+      try {
+        await aiChatRepository.saveProposals(proposals);
+      } catch (error) {
+        persistFailures.push(`动作提案保存失败：${describeError(error)}`);
+      }
+    }
+    try {
+      await aiChatRepository.appendMessage(userMessage);
+      await aiChatRepository.appendMessage(assistantMessage);
+    } catch (error) {
+      persistFailures.push(`对话消息保存失败：${describeError(error)}`);
+    }
+    try {
+      // P4-S5：候选池恢复快照随回合落库——含本轮新入池候选（controller 的 state
+      // 在本函数返回后才更新，这里从回合结果同源重算，快照与内存态一致）。
+      const turnCandidateRefs = result.assistantMessage.blocks.flatMap(
+        (block) => (block.kind === 'candidate-set'
+          ? buildPendingCandidateRefs(block.payload, new Date().toISOString())
+          : []),
+      );
+      const pendingSnapshot = turnCandidateRefs.length > 0
+        ? mergePendingCandidateRefs(chatPendingCandidatesRef.current, turnCandidateRefs)
+        : chatPendingCandidatesRef.current;
+      await persistChatSessionPatch({
+        ...(autoTitle ? { title: autoTitle } : {}),
+        runtimeSettings: chatRuntimeSettings,
+        toolState: chatToolState,
+        // 包3 G7：会话上次活跃日期随每回合更新——下一回合据此感知隔天。
+        activeDate: effectiveActiveDate,
+        lastPendingCandidates: pendingSnapshot,
+        ...(result.clarifications && result.clarifications.length > 0
+          ? { clarifications: result.clarifications }
+          : {}),
+      }, { baseSession });
+    } catch (error) {
+      persistFailures.push(`会话状态保存失败：${describeError(error)}`);
+    }
+
+    if (persistFailures.length > 0) {
+      // 失败分型（控制器合同联动）：落库失败不回滚上屏——正式消息保留显示，
+      // 附可见警告块与顶部重试入口；重试载荷留存（各段 upsert 幂等，可重复执行）。
+      chatPersistRetryRef.current = {
+        userMessage,
+        assistantMessage,
+        proposals,
+        executions,
+        ...(result.session ? { session: result.session } : {}),
+        ...(result.clarifications && result.clarifications.length > 0
+          ? { clarifications: result.clarifications }
+          : {}),
+      };
+      setChatPersistWarning(true);
+      return {
+        userMessage,
+        assistantMessage: {
+          ...assistantMessage,
+          blocks: [
+            ...assistantMessage.blocks,
+            {
+              kind: 'warning' as const,
+              warnings: ['本轮内容已生成，但保存到本地记录时部分失败（已执行动作的撤销凭据已优先保存）。可点击顶部通知条的「重试保存」。'],
+            },
+          ],
+        },
+        proposals,
+        executions,
+        persistFailures,
+      };
+    }
+
+    chatPersistRetryRef.current = null;
+    setChatPersistWarning(false);
+    return {
+      userMessage,
+      assistantMessage,
+      proposals,
+      executions,
+    };
+  };
+
+  const retryChatPersist = async () => {
+    const bundle = chatPersistRetryRef.current;
+    if (!bundle) {
+      setChatPersistWarning(false);
+      return;
+    }
+    await persistChatTurnResult(bundle);
+  };
+
+  // 澄清状态只在此处集中写入：同步刷新 ref 镜像，再触发渲染与持久化由调用方负责。
+  const applyChatClarifications = useCallback((nextStates: AIClarificationState[]) => {
+    chatClarificationsRef.current = nextStates;
+    setChatClarifications(nextStates);
+  }, []);
+
+  // 回答澄清时叠加生命周期：命中会话澄清集合的 pending 状态标记 answered 并随会话留存，
+  // 回答语义（选项 label/自由文本作为新消息重发）由 onAnswerClarification 保持不变。
+  // 返回命中的 state（供回答闭环读取 kind/关联提案/原轮输入），未命中返回 null。
+  const markChatClarificationAnswered = async (input: {
+    questionId: string;
+    optionId?: string;
+    text?: string;
+  }): Promise<AIClarificationState | null> => {
+    const answeredAt = new Date().toISOString();
+    let matched: AIClarificationState | null = null;
+    const nextStates = chatClarificationsRef.current.map((state) => {
+      if (state.question.id !== input.questionId || state.status !== 'pending') {
+        return state;
+      }
+      matched = state;
+      return {
+        ...state,
+        status: 'answered' as const,
+        ...(input.optionId ? { selectedOptionIds: [input.optionId] } : {}),
+        ...(input.text && input.text.trim() ? { freeformAnswer: input.text.trim() } : {}),
+        answeredAt,
+      };
+    });
+
+    if (!matched) {
+      return null;
+    }
+
+    applyChatClarifications(nextStates);
+    await persistChatSessionPatch({ clarifications: nextStates });
+    return matched;
+  };
+
+  // 回合发送入口（第 4 批将在此处接通 turnContext / lastRouteId 多轮意图上下文）。
+  const handleSendChatMessage = async (text: string, stream?: AIChatTurnStreamHandle) => {
+    // 会话切换后所有写入都必须落在当前活跃会话，不能用 scope fallback 会话。
+    const activeChatId = chatController.activeSession?.id ?? chatSession.id;
+    if (!settings || !secretStatus) {
+      // 配置未就绪的失败轮次同样复用预指定 id：失败消息原地替换流式占位，
+      // 非流式轮次 stream 为空，行为与现状一致。
+      return persistChatTurnResult(createFailedChatTurn(
+        activeChatId,
+        text,
+        'AI 助手配置尚未加载完成，请稍候重试。',
+        stream?.assistantMessageId,
+      ));
+    }
+
+    // 流式#7：快照获取与上下文构建并行——先发起 getDB，再在等待期间构建会话历史。
+    const snapshotPromise = getDB();
+    // 自由对话兜底用：最近会话文本历史；排除乐观消息（当前输入会作为 input 单独发送）。
+    // 流式占位不再需要前缀过滤：占位与正式消息共用同一 id 且 status 为 'streaming'，
+    // 已被上方 status 过滤覆盖。乐观前缀过滤保留（乐观用户消息 status 就是 complete）。
+    // 「清空上下文」（H2，2026-10-28 拍板语义）：被排除的历史不再进入模型上下文，
+    // 但消息仍保留显示——过滤只发生在装配点，readMessages 不滤（界面仍渲染）。
+    const chatHistory = buildChatHistoryEntries(chatController.messages);
+    const snapshot = await snapshotPromise;
+    if (stream?.isCancelled?.()) {
+      return;
+    }
+    // 外搜确认闭环：会话内已回答过确认澄清时注入会话级授权，联网搜索提及
+    // 本地记录不再重复询问（'allow-local-context' 才携带摘要外发）。
+    const webSearchConsent = readWebSearchConsent(chatClarificationsRef.current);
+    const result = await runAIChatTurn({
+      sessionId: activeChatId,
+      text,
+      entry: activeEntryContext ?? DEFAULT_CHAT_ENTRY_CONTEXT,
+      snapshot,
+      provider: {
+        providerPreset: providerPresetId,
+        baseUrl: normalizedBaseUrl,
+        model: activeChatModel,
+        enableStreaming: streamingEnabled,
+      },
+      runtimeSettings: chatRuntimeSettings,
+      toolState: chatToolState,
+      activeDate: effectiveActiveDate,
+      weekRange: effectiveWeekRange,
+      ...(stream ? {
+        runId: stream.runId,
+        isCancelled: stream.isCancelled,
+        ...(stream.onDelta ? { onDelta: stream.onDelta } : {}),
+      } : {}),
+      // 占位与正式 assistant 消息共用同一 id（收口原地替换不重挂载）：
+      // 预指定 id 经编排器 createAssistantMessage 消费（complete 与失败结果均透传）。
+      ...(stream?.assistantMessageId ? { assistantMessageId: stream.assistantMessageId } : {}),
+      chatHistory,
+      // P4-S3/S4：候选池注入——提示词渲染上一轮未确认候选 + 本地空字段确定性沿用。
+      ...(chatController.pendingCandidates.length > 0
+        ? { recentCandidates: chatController.pendingCandidates }
+        : {}),
+      // 包3 G7 跨天对话：会话上次活跃日期（每回合落库更新到会话实体），
+      // 与当前锚点不同时提示词渲染「会话隔了几天」块。
+      ...((activeChatSession ?? chatSession).activeDate
+        ? { sessionLastActiveDate: (activeChatSession ?? chatSession).activeDate }
+        : {}),
+      ...(webSearchConsent ? { webSearchConsent } : {}),
+      ...(reflectionConsent
+        ? {
+          reflectionOptions: {
+            includeJournalExcerpts: reflectionConsent.includeJournalExcerpts,
+          },
+        }
+        : {}),
+    });
+
+    // 若本回合已在停止操作后晚到返回，彻底忽略后续写信、提案与入库动作。
+    if (stream?.isCancelled?.() || result.cancelled) {
+      return;
+    }
+
+    // 结构化留存不可断：复盘结论先落信件实体（对账锚点），聊天只是形式。
+    if (result.reflectionLetter) {
+      try {
+        await saveReflectionLetter(result.reflectionLetter);
+        await refreshReflectionLetters();
+      } catch (error) {
+        setWriteFeedback({
+          type: 'error',
+          text: error instanceof Error && error.message.trim()
+            ? `复盘信保存失败：${error.message}`
+            : '复盘信保存失败',
+        });
+      }
+    }
+
+    const candidateBlock = result.assistantMessage.blocks.find(
+      (block) => block.kind === 'candidate-set',
+    );
+
+    if (candidateBlock?.kind === 'candidate-set') {
+      setParseResult(normalizeParseResult({
+        ok: true,
+        providerPreset: providerPresetId,
+        providerKind: lastValidation?.providerKind ?? 'openai-compatible',
+        normalizedBaseUrl,
+        normalizedModel: activeChatModel,
+        surface: lastValidation?.surface ?? 'responses',
+        readiness: lastValidation?.readiness ?? 'green',
+        parsedAt: new Date().toISOString(),
+        latencyMs: 0,
+        message: 'chat-candidate-set',
+        warnings: [],
+        parsed: candidateBlock.payload,
+        error: null,
+      }, settings));
+      setCandidateUiMeta(createCandidateUiMeta(candidateBlock.payload));
+    } else {
+      // 右栏候选以最新一轮为唯一数据源：本轮无候选时强制清空，
+      // 避免上一轮编辑值残留后被批量确认重复写库。
+      setParseResult(null);
+      setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
+    }
+
+    setInput('');
+
+    // 本轮澄清状态并入会话集合（去重、保留已 answered），随回合一起落库留存。
+    const nextClarifications = mergeChatClarificationStates(
+      chatClarificationsRef.current,
+      result.clarifications,
+    );
+    applyChatClarifications(nextClarifications);
+
+    return persistChatTurnResult({
+      ...result,
+      ...(nextClarifications.length > 0 ? { clarifications: nextClarifications } : {}),
+    });
+  };
+
+  // 阶段 1（T6）：提案确认执行体——状态守卫 → 幂等查重（先于一切校验）→ 执行落库。
+  // 在途互斥由 onConfirmProposal 的 inFlight 守卫承担（并发双击防线）。
+  const confirmChatProposal = async (proposalId: string) => {
+    const proposal = chatController.proposals.find((item) => item.id === proposalId);
+    if (
+      !proposal
+      || proposal.status === 'executed'
+      || proposal.status === 'rejected'
+      || proposal.executionMode === 'blocked'
+      || proposal.riskLevel === 'blocked'
+    ) {
+      return;
+    }
+
+    // 幂等键：同一提案已存在执行记录时直接返回——重复确认（执行后状态更新失败 /
+    // 刷新复活）不得二次写库。内存态先查（常态路径零开销），未命中再查库
+    // （覆盖刷新/切会话后内存丢失的窗口）。
+    const existingExecution = chatController.executions.find(
+      (execution) => execution.proposalId === proposalId,
+    ) ?? (await aiChatRepository.readAllExecutions()).find(
+      (execution) => execution.proposalId === proposalId,
+    );
+    if (existingExecution) {
+      chatController.hydrate({
+        proposals: chatController.proposals.map((item) => (
+          item.id === proposalId ? { ...item, status: 'executed' as const } : item)),
+        ...(chatController.executions.some((execution) => execution.id === existingExecution.id)
+          ? {}
+          : { executions: [...chatController.executions, existingExecution] }),
+      });
+      setWriteFeedback({
+        type: 'success',
+        text: '该操作此前已执行，未重复写入。',
+      });
+      return;
+    }
+
+    try {
+      const result = await executeAIActionProposal({
+        proposal,
+        activeDate: effectiveActiveDate,
+        weekRange: effectiveWeekRange,
+        executor: 'user-confirmed',
+        nowIso: new Date().toISOString(),
+      });
+      await aiChatRepository.saveProposals([result.proposal]);
+      await aiChatRepository.saveExecution(result.execution);
+      if (isReflectionProposalId(proposalId)) {
+        const letterId = parseReflectionLetterId(proposalId);
+        if (letterId) {
+          await applyReflectionProposalConfirmed({ letterId, execution: result.execution });
+          await refreshReflectionLetters();
+        }
+      }
+      chatController.hydrate({
+        proposals: chatController.proposals.map((item) => (
+          item.id === proposalId ? result.proposal : item)),
+        executions: [...chatController.executions, result.execution],
+      });
+      setWriteFeedback({
+        type: 'success',
+        text: result.execution.resultSummary,
+      });
+    } catch (error) {
+      const failureText = error instanceof Error ? error.message : '动作执行失败';
+      await aiChatRepository.updateProposalStatus(proposalId, {
+        status: 'failed',
+        failureMessage: failureText,
+      });
+      chatController.hydrate({
+        proposals: chatController.proposals.map((item) => (
+          item.id === proposalId
+            ? { ...item, status: 'failed', failureMessage: failureText }
+            : item)),
+      });
+      setWriteFeedback({ type: 'error', text: failureText });
+    }
+  };
+
+  const chatController = useAIChatController({
+    initialSession: chatSession,
+    runtimeSettings: chatRuntimeSettings,
+    toolState: chatToolState,
+    streamingEnabled,
+    onSendMessage: handleSendChatMessage,
+    onCancelTurn: async (settled) => {
+      await persistChatTurnResult({
+        userMessage: settled.userMessage,
+        assistantMessage: settled.assistantMessage,
+        session: settled.session,
+      });
+      try {
+        const sessions = await aiChatRepository.readActiveSessions();
+        setChatSessions(sessions);
+      } catch {
+        // 刷新列表失败不阻断已停止态保留。
+      }
+    },
+    onClearMessages: async () => {
+      await aiChatRepository.clearSessionMessages(
+        chatController.activeSession?.id ?? chatSession.id,
+        new Date().toISOString(),
+      );
+      setParseResult(null);
+      setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
+    },
+    onClearContext: async () => {
+      const clearedAt = new Date().toISOString();
+      await aiChatRepository.markContextCleared(
+        chatController.activeSession?.id ?? chatSession.id,
+        clearedAt,
+      );
+      setActiveChatSession((current) => (
+        current
+          ? {
+              ...current,
+              contextClearedAt: clearedAt,
+              updatedAt: clearedAt,
+            }
+          : current
+      ));
+      setWriteFeedback(null);
+    },
+    onConfirmProposal: async (proposalId) => {
+      // 在途互斥（并发双击防线）：同一提案确认在途时后续点击直接返回。
+      if (inFlightConfirmProposalIdsRef.current.has(proposalId)) {
+        return;
+      }
+      inFlightConfirmProposalIdsRef.current.add(proposalId);
+      try {
+        await confirmChatProposal(proposalId);
+      } finally {
+        inFlightConfirmProposalIdsRef.current.delete(proposalId);
+      }
+    },
+    onRejectProposal: async (proposalId) => {
+      const proposal = chatController.proposals.find((item) => item.id === proposalId);
+      if (!proposal || proposal.status === 'executed' || proposal.status === 'rejected') {
+        return;
+      }
+
+      await aiChatRepository.updateProposalStatus(proposalId, { status: 'rejected' });
+      if (isReflectionProposalId(proposalId)) {
+        const letterId = parseReflectionLetterId(proposalId);
+        if (letterId) {
+          await applyReflectionProposalRejected(letterId);
+          await refreshReflectionLetters();
+        }
+      }
+      chatController.hydrate({
+        proposals: chatController.proposals.map((item) => (
+          item.id === proposalId
+            ? { ...item, status: 'rejected' }
+            : item)),
+      });
+    },
+    onUndoExecution: async (executionId) => {
+      const execution = chatController.executions.find((item) => item.id === executionId);
+      if (!execution || execution.undoneAt) {
+        return;
+      }
+
+      try {
+        const undone = await undoAIActionExecution(execution);
+        await aiChatRepository.saveExecution(undone);
+        await aiChatRepository.updateProposalStatus(execution.proposalId, {
+          status: 'undone',
+        });
+        if (isReflectionProposalId(execution.proposalId)) {
+          const letterId = parseReflectionLetterId(execution.proposalId);
+          if (letterId) {
+            await applyReflectionProposalUndone(letterId);
+            await refreshReflectionLetters();
+          }
+        }
+        chatController.hydrate({
+          proposals: chatController.proposals.map((item) => (
+            item.id === execution.proposalId
+              ? { ...item, status: 'undone' }
+              : item)),
+          executions: chatController.executions.map((item) => (
+            item.id === executionId ? undone : item)),
+        });
+        setWriteFeedback({ type: 'success', text: '已撤销该动作' });
+      } catch (error) {
+        const failureText = error instanceof Error ? error.message : '撤销失败';
+        setWriteFeedback({ type: 'error', text: failureText });
+      }
+    },
+    onAnswerClarification: async (input) => {
+      // 状态生命周期：命中会话澄清集合的 pending 状态标记 answered 并随会话留存。
+      const answeredState = await markChatClarificationAnswered(input);
+
+      // 外搜确认闭环（选项回答）：授权已随 answered 留存，自动重发原查询——
+      // 重发的轮次由 readWebSearchConsent 注入会话级授权，编排器直接执行搜索。
+      if (
+        answeredState?.id === WEB_SEARCH_CONSENT_CLARIFICATION_ID
+        && input.optionId
+        && answeredState.originTurnText?.trim()
+      ) {
+        await chatController.sendMessage(answeredState.originTurnText.trim());
+        return;
+      }
+
+      // risk-confirm 闭环：「取消操作」直接拒绝关联提案（不发消息）；「解释风险」
+      // 带上提案标题与摘要发送，让模型有据可解释（该分支提案无流内动作卡）。
+      if (answeredState?.kind === 'risk-confirm' && input.optionId) {
+        if (input.optionId === 'reject') {
+          for (const proposalId of answeredState.relatedProposalIds) {
+            await chatController.rejectProposal(proposalId);
+          }
+          setWriteFeedback({ type: 'success', text: '已取消该操作' });
+          return;
+        }
+        if (input.optionId === 'explain') {
+          const relatedProposals = chatController.proposals.filter((proposal) =>
+            answeredState.relatedProposalIds.includes(proposal.id));
+          const explainText = relatedProposals.length > 0
+            ? `请解释这个操作的风险：${relatedProposals
+              .map((proposal) => `「${proposal.title}」（${proposal.summary}）`)
+              .join('；')}`
+            : '请解释刚才那个操作的风险。';
+          await chatController.sendMessage(explainText);
+          return;
+        }
+      }
+
+      // 对话式澄清：选项/补充作为新的对话消息发送，走既有 runAIChatTurn 重新解析。
+      if (input.text && input.text.trim()) {
+        await chatController.sendMessage(input.text.trim());
+        return;
+      }
+      if (input.optionId) {
+        // 选项 label 优先取自澄清 state 自身的 options（消息可能已被清空，
+        // 且跨消息同 optionId 时翻消息流可能找错）。
+        const optionLabel = answeredState?.question.options
+          .find((option) => option.id === input.optionId)?.label;
+        await chatController.sendMessage(optionLabel ?? input.optionId);
+      }
+    },
+  });
+
+  // P4-S5：候选池 state → ref 镜像（回合落库链读取）。
+  useEffect(() => {
+    chatPendingCandidatesRef.current = chatController.pendingCandidates;
+  }, [chatController.pendingCandidates]);
+
+  // P4-S5：确认成功后从池中移除同实体候选（任务建/任务改共用）。
+  const removePoolCandidatesByEntity = useCallback((
+    kind: 'tasks' | 'taskUpdates',
+    entityTitle: string,
+  ) => {
+    const name = entityTitle.trim().replace(/\s+/g, ' ').toLowerCase();
+    if (!name) {
+      return;
+    }
+    chatController.removePendingCandidates((ref) => {
+      if (ref.kind !== kind) {
+        return false;
+      }
+      const payload = ref.payload as Record<string, unknown> | null;
+      const target = kind === 'tasks'
+        ? payload?.title
+        : (payload?.targetHint ?? payload?.targetTitle ?? payload?.taskTitle ?? payload?.title);
+      return typeof target === 'string'
+        && target.trim().replace(/\s+/g, ' ').toLowerCase() === name;
+    });
+  }, [chatController.removePendingCandidates]);
+
+  // 发起一次复盘对话：已确认过外发范围则直接发送，否则打开一次性确认弹层。
+  const startWeeklyReflectionConversation = useCallback(async () => {
+    if (reflectionBusy) {
+      return;
+    }
+
+    if (reflectionConsent?.confirmed) {
+      chatController.sendMessage(WEEKLY_REFLECTION_COMMAND_TEXT);
+      return;
+    }
+
+    setReflectionBusy(true);
+    try {
+      const snapshot = await getDB();
+      const window = resolveReflectionWindow(effectiveActiveDate);
+      const pack = buildWeeklyReflectionPack(snapshot, {
+        weekStart: window.weekStart,
+        weekEnd: window.weekEnd,
+      });
+      setReflectionConsentPack(pack);
+      setReflectionConsentOpen(true);
+    } finally {
+      setReflectionBusy(false);
+    }
+  }, [chatController, effectiveActiveDate, reflectionBusy, reflectionConsent?.confirmed]);
+
+  const handleReflectionConsentConfirm = (includeJournalExcerpts: boolean) => {
+    setReflectionConsent({ confirmed: true, includeJournalExcerpts });
+    setReflectionConsentOpen(false);
+    chatController.sendMessage(WEEKLY_REFLECTION_COMMAND_TEXT);
+  };
+
+  /** 失败重试：把上一条用户消息原样重发（流式#1 回调稳定化）。 */
+  const handleRetryChatMessage = useCallback((text: string) => {
+    void chatController.sendMessage(text);
+  }, [chatController.sendMessage]);
+
+  /** 发送即清空旧解析输入镜像，与 composer 乐观清空保持一致。 */
+  const handleSendComposerMessage = useCallback((text: string) => {
+    setInput('');
+    void chatController.sendMessage(text);
+  }, [chatController.sendMessage, setInput]);
+
+  /** 右栏页签切换：清空旧定位字段，避免残留上一轮提案 / 依据 / 候选快照。 */
+  const handleInspectorTabSelect = useCallback((tab: AIInspectorSelection['tab']) => {
+    chatController.selectTab(tab);
+  }, [chatController.selectTab]);
+
+  return {
+    chatController,
+    persistChatSessionPatch,
+    persistChatTurnResult,
+    retryChatPersist,
+    chatPersistWarning,
+    applyChatClarifications,
+    chatClarificationStatusByQuestionId,
+    chatPendingClarifications,
+    removePoolCandidatesByEntity,
+    reflectionLetters,
+    refreshReflectionLetters,
+    reflectionConsentOpen,
+    setReflectionConsentOpen,
+    reflectionConsentPack,
+    reflectionBusy,
+    startWeeklyReflectionConversation,
+    handleReflectionConsentConfirm,
+    handleRetryChatMessage,
+    handleSendComposerMessage,
+    handleInspectorTabSelect,
+    autoActionHistory,
+    setAutoActionHistory,
+    persistedChatExecutions,
+    setPersistedChatExecutions,
+    latestUndoableAction,
+    setLatestUndoableAction,
+  };
+}
