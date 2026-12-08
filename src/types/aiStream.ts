@@ -1,4 +1,4 @@
-import type { AIAssistantCitation } from './ai';
+import type { AIAssistantCitation, AIAssistantParseErrorCode } from './ai';
 
 // 渲染进程流事件合同（与主进程 electron/ai/streamBridge.ts 的 AIStreamDeltaPayload 同形）。
 // 主进程 → 渲染进程经 'ai:stream-delta' 通道按 runId 关联推送；事件丢失只影响
@@ -30,10 +30,15 @@ export interface AIWebSearchSettingsConfig {
 /** 联网搜索 IPC 结果（与 electron/ai/webSearch.ts 的 AIWebSearchRunResult 同形）。 */
 export interface AIWebSearchIpcResult {
   ok: boolean;
-  status: 'searched' | 'disabled' | 'unavailable' | 'error';
+  status: 'searched' | 'disabled' | 'unavailable' | 'error' | 'cancelled';
   message?: string;
   answer: string;
   citations: AIAssistantCitation[];
+  error?: {
+    code: AIAssistantParseErrorCode;
+    retryable: boolean;
+    message: string;
+  } | null;
 }
 
 /**
@@ -59,7 +64,7 @@ type AIInvokeResultOf = {
 };
 
 export interface ElectronAPIWithAIStream
-  extends Omit<ElectronAPIBase, keyof AIInvokeOf> {
+  extends Omit<ElectronAPIBase, keyof AIInvokeOf | 'aiCancelRun' | 'aiWebSearch'> {
   aiParseInput?: (input: AIInvokeOf['aiParseInput'], runId?: string) => AIInvokeResultOf['aiParseInput'];
   aiCoach?: (input: AIInvokeOf['aiCoach'], runId?: string) => AIInvokeResultOf['aiCoach'];
   aiFreeformChat?: (input: AIInvokeOf['aiFreeformChat'], runId?: string) => AIInvokeResultOf['aiFreeformChat'];
@@ -68,11 +73,15 @@ export interface ElectronAPIWithAIStream
     input: AIInvokeOf['aiGenerateReflectionLetter'],
     runId?: string,
   ) => AIInvokeResultOf['aiGenerateReflectionLetter'];
+  aiCancelRun?: (runId: string) => Promise<boolean>;
   aiStreamSubscribe?: (
     runId: string,
     callback: (event: AIChatStreamEvent) => void,
   ) => () => void;
-  aiWebSearch?: (input: { query: string }) => Promise<AIWebSearchIpcResult>;
+  aiWebSearch?: (
+    input: { query: string; runId?: string },
+    runId?: string,
+  ) => Promise<AIWebSearchIpcResult>;
   aiWebSearchReadConfig?: () => Promise<AIWebSearchSettingsConfig | null>;
   aiWebSearchSaveConfig?: (
     config: AIWebSearchSettingsConfig,

@@ -12,10 +12,16 @@ import type {
 import { getAiSecretStore } from './secretStore';
 import {
   createProviderRegistry,
+  ProviderRunCancelledError,
   ProviderValidationHttpError,
   type AIProviderRegistry,
   type ProviderChatSuccess,
 } from './providerRegistry';
+import {
+  AI_RUN_CANCELLED_MESSAGE,
+  isAIRunCancelledError,
+  withRunCancellation,
+} from './runCancellation';
 import type { ProviderChatRequestWithStream } from './providers/structuredOutput';
 import { sendAIStreamDelta } from './streamBridge';
 
@@ -174,7 +180,25 @@ const normalizeThrownError = (
   latencyMs: number,
   /** 响应解析失败时保留的已捕获思考，透传进失败结果（缺省不透传）。 */
   reasoning?: string,
+  signal?: AbortSignal,
 ): AIFreeformChatResponse => {
+  if (isAIRunCancelledError(error, signal)) {
+    return buildFailureResult(
+      input,
+      repliedAt,
+      latencyMs,
+      {
+        code: 'cancelled',
+        retryable: false,
+        message: AI_RUN_CANCELLED_MESSAGE,
+      },
+      {
+        message: AI_RUN_CANCELLED_MESSAGE,
+      },
+      reasoning,
+    );
+  }
+
   if (error instanceof ProviderValidationHttpError) {
     const code = mapStatusCodeToErrorCode(error.statusCode, error.message);
     return buildFailureResult(
@@ -257,70 +281,83 @@ export const freeformChatWithAI = async (
   const timeoutMs = getFreeformChatTimeoutMs(input.providerPreset);
   const history = normalizeHistory(input.history);
 
-  // providerResult 提升到 try 外：归一化失败等 catch 路径也能取到已捕获的思考。
-  let providerResult: ProviderChatSuccess | null = null;
-  try {
-    const chatRequest: ProviderChatRequestWithStream = {
-      providerPreset: input.providerPreset,
-      baseUrl: normalizedBaseUrl,
-      model: normalizedModel,
-      apiKey,
-      timeoutMs,
-      // 流式是为增量上屏服务的：没有 runId 就没有订阅者，强制走整段路径省掉 SSE 分帧开销。
-      enableStreaming: input.enableStreaming === true && Boolean(deps.runId),
-      reasoningEffort: input.reasoningEffort,
-      systemPrompt: buildAIFreeformChatSystemPrompt(input.context),
-      messages: [
-        ...history,
-        { role: 'user', content: normalizedInput },
-      ],
-      onDelta: buildOnDeltaFromRunId(deps.runId),
-    };
-    providerResult = await registry.get(preset.kind).runChat(chatRequest);
-    if (deps.runId) {
-      sendAIStreamDelta(deps.runId, { kind: 'done', payload: '' });
-    }
-    const usedFallbackSurface = isProviderFallbackSurface(
-      input.providerPreset,
-      providerResult.surface,
-    );
-
-    return {
-      ok: true,
-      providerPreset: input.providerPreset,
-      providerKind: preset.kind,
-      normalizedBaseUrl,
-      normalizedModel,
-      surface: providerResult.surface,
-      readiness: usedFallbackSurface ? 'yellow' : preset.readiness,
-      repliedAt,
-      latencyMs: Date.now() - startedAt,
-      message: providerResult.message,
-      ...(providerResult.reasoning?.trim() ? { reasoning: providerResult.reasoning.trim() } : {}),
-      replyText: providerResult.text,
-      error: null,
-    };
-  } catch (error) {
-    if (deps.runId) {
-      sendAIStreamDelta(deps.runId, {
-        kind: 'error',
-        payload: error instanceof Error && error.message ? error.message : '对话生成失败',
-      });
-    }
-    return normalizeThrownError(
-      error,
-      {
-        ...input,
+  return withRunCancellation(deps.runId, async (signal) => {
+    // providerResult 提升到 try 外：归一化失败等 catch 路径也能取到已捕获的思考。
+    let providerResult: ProviderChatSuccess | null = null;
+    try {
+      if (signal?.aborted) {
+        throw new ProviderRunCancelledError();
+      }
+      const chatRequest: ProviderChatRequestWithStream = {
+        providerPreset: input.providerPreset,
         baseUrl: normalizedBaseUrl,
         model: normalizedModel,
-        input: normalizedInput,
-      },
-      repliedAt,
-      Date.now() - startedAt,
-      // providerResult 在手（如归一化失败）优先用它的思考；否则读错误对象上挂的思考。
-      providerResult?.reasoning?.trim() || readErrorReasoning(error) || undefined,
-    );
-  }
+        apiKey,
+        timeoutMs,
+        // 流式是为增量上屏服务的：没有 runId 就没有订阅者，强制走整段路径省掉 SSE 分帧开销。
+        enableStreaming: input.enableStreaming === true && Boolean(deps.runId),
+        reasoningEffort: input.reasoningEffort,
+        ...(signal ? { signal } : {}),
+        systemPrompt: buildAIFreeformChatSystemPrompt(input.context),
+        messages: [
+          ...history,
+          { role: 'user', content: normalizedInput },
+        ],
+        onDelta: buildOnDeltaFromRunId(deps.runId),
+      };
+      providerResult = await registry.get(preset.kind).runChat(chatRequest);
+      if (signal?.aborted) {
+        throw new ProviderRunCancelledError();
+      }
+      if (deps.runId) {
+        sendAIStreamDelta(deps.runId, { kind: 'done', payload: '' });
+      }
+      const usedFallbackSurface = isProviderFallbackSurface(
+        input.providerPreset,
+        providerResult.surface,
+      );
+
+      return {
+        ok: true,
+        providerPreset: input.providerPreset,
+        providerKind: preset.kind,
+        normalizedBaseUrl,
+        normalizedModel,
+        surface: providerResult.surface,
+        readiness: usedFallbackSurface ? 'yellow' : preset.readiness,
+        repliedAt,
+        latencyMs: Date.now() - startedAt,
+        message: providerResult.message,
+        ...(providerResult.reasoning?.trim() ? { reasoning: providerResult.reasoning.trim() } : {}),
+        replyText: providerResult.text,
+        error: null,
+      };
+    } catch (error) {
+      const cancelled = isAIRunCancelledError(error, signal);
+      if (deps.runId) {
+        sendAIStreamDelta(deps.runId, {
+          kind: 'error',
+          payload: cancelled
+            ? AI_RUN_CANCELLED_MESSAGE
+            : (error instanceof Error && error.message ? error.message : '对话生成失败'),
+        });
+      }
+      return normalizeThrownError(
+        error,
+        {
+          ...input,
+          baseUrl: normalizedBaseUrl,
+          model: normalizedModel,
+          input: normalizedInput,
+        },
+        repliedAt,
+        Date.now() - startedAt,
+        // providerResult 在手（如归一化失败）优先用它的思考；否则读错误对象上挂的思考。
+        providerResult?.reasoning?.trim() || readErrorReasoning(error) || undefined,
+        signal,
+      );
+    }
+  });
 };
 
 export const setupAIFreeformChat = (): void => {

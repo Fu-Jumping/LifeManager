@@ -6,6 +6,7 @@ import {
   createAIWebSearchService,
   normalizeAIWebSearchConfigForTest,
 } from './webSearch';
+import { cancelAIRun, resetAIRunCancellationForTests } from './runCancellation';
 import type { AISecretStore } from './secretStore';
 
 const createMemoryConfigStore = () => {
@@ -186,5 +187,46 @@ describe('AI web search service', () => {
       endpoint: undefined,
     });
     expect(buildAIWebSearchAnswerForTest('问题', [])).toContain('没有返回可用结果');
+  });
+
+  it('cancels in-flight and tombstoned web searches cleanly', async () => {
+    resetAIRunCancellationForTests();
+    const configStore = createMemoryConfigStore();
+    configStore.set('ai.webSearch.config', { enabled: true, provider: 'tavily' });
+
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>(
+      (_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      },
+    ));
+    const service = createAIWebSearchService({
+      configStore,
+      secretStore: createSecretStoreMock('tavily-key'),
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const pending = service.runSearch('最新新闻', { runId: 'run-search-cancel' });
+    expect(cancelAIRun('run-search-cancel')).toBe(true);
+    const cancelled = await pending;
+
+    expect(cancelled).toMatchObject({
+      ok: false,
+      status: 'cancelled',
+      message: '已手动停止生成。',
+      error: {
+        code: 'cancelled',
+        retryable: false,
+        message: '已手动停止生成。',
+      },
+    });
+
+    cancelAIRun('run-search-tombstone');
+    const tombstoned = await service.runSearch('最新新闻', { runId: 'run-search-tombstone' });
+    expect(tombstoned.status).toBe('cancelled');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

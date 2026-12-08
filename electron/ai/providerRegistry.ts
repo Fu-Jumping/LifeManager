@@ -33,6 +33,7 @@ export interface ProviderParseRequest extends ProviderValidationRequest {
   enableStreaming?: boolean;
   /** 显式思考强度：default/缺省不发送参数，low/medium/high 映射 reasoning_effort。 */
   reasoningEffort?: AIModelReasoningEffort;
+  signal?: AbortSignal;
   systemPrompt: string;
   userPrompt: string;
   schemaName: string;
@@ -51,6 +52,7 @@ export interface ProviderChatRequest extends ProviderValidationRequest {
   enableStreaming?: boolean;
   /** 显式思考强度：default/缺省不发送参数，low/medium/high 映射 reasoning_effort。 */
   reasoningEffort?: AIModelReasoningEffort;
+  signal?: AbortSignal;
   systemPrompt: string;
   messages: Array<{ role: 'user' | 'assistant'; content: string }>;
   temperature?: number;
@@ -63,6 +65,13 @@ export interface ProviderChatSuccess {
   /** 推理模型返回的思考文本（provider 捕获，缺省表示本轮没有思考内容）。 */
   reasoning?: string;
   text: string;
+}
+
+export class ProviderRunCancelledError extends Error {
+  constructor(message = '已手动停止生成。') {
+    super(message);
+    this.name = 'ProviderRunCancelledError';
+  }
 }
 
 export class ProviderValidationHttpError extends Error {

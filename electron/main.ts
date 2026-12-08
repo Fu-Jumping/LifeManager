@@ -6,6 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { setupAuthSession } from './authSession';
 import { setupAiSecretStore } from './ai/secretStore';
+import { setupAIRunCancellation } from './ai/runCancellation';
 import { setupAIStreamBridge } from './ai/streamBridge';
 import { setupAIWebSearch } from './ai/webSearch';
 import { setupAICoach } from './ai/coach';
@@ -669,6 +670,7 @@ if (acquiredSingleInstanceLock) {
     setupSyncState(),
   ]);
   setupAiSecretStore();
+  setupAIRunCancellation();
   setupAIStreamBridge({ getWindow: () => mainWindow });
   setupAIWebSearch();
   setupAIModelDiscovery();

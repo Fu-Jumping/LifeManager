@@ -20,10 +20,16 @@ import type {
 import { getAiSecretStore } from './secretStore';
 import {
   createProviderRegistry,
+  ProviderRunCancelledError,
   ProviderValidationHttpError,
   type AIProviderRegistry,
   type ProviderParseSuccess,
 } from './providerRegistry';
+import {
+  AI_RUN_CANCELLED_MESSAGE,
+  isAIRunCancelledError,
+  withRunCancellation,
+} from './runCancellation';
 import type { ProviderParseRequestWithStream } from './providers/structuredOutput';
 import { sendAIStreamDelta } from './streamBridge';
 import type { AIAssistantCoachResult } from '../../src/types/ai';
@@ -198,7 +204,25 @@ const normalizeThrownError = (
   latencyMs: number,
   /** 结构解析失败时从错误对象读到的已累积思考，透传进失败结果（缺省不透传）。 */
   reasoning?: string,
+  signal?: AbortSignal,
 ): AIAssistantCoachResponse => {
+  if (isAIRunCancelledError(error, signal)) {
+    return buildFailureResult(
+      input,
+      coachedAt,
+      latencyMs,
+      {
+        code: 'cancelled',
+        retryable: false,
+        message: AI_RUN_CANCELLED_MESSAGE,
+      },
+      {
+        message: AI_RUN_CANCELLED_MESSAGE,
+      },
+      reasoning,
+    );
+  }
+
   if (error instanceof ProviderValidationHttpError) {
     const code = mapStatusCodeToErrorCode(error.statusCode, error.message);
     return buildFailureResult(
@@ -218,7 +242,10 @@ const normalizeThrownError = (
     );
   }
 
-  if (error instanceof Error && error.message === 'timeout') {
+  if (
+    error instanceof Error
+    && (error.message === 'timeout' || error.name === 'TimeoutError' || error.name === 'AbortError')
+  ) {
     return buildFailureResult(input, coachedAt, latencyMs, {
       code: 'timeout',
       retryable: true,
@@ -310,128 +337,151 @@ export const coachWithAI = async (
   const startedAt = Date.now();
   const timeoutMs = getCoachTimeoutMs(input.providerPreset);
 
-  try {
-    const baseUserPrompt = buildAIAssistantCoachUserPrompt(
-      normalizedInput,
-      input.context,
-      input.contextPack,
-    );
-    const onDelta = buildOnDeltaFromRunId(deps.runId);
-    // 结构纠偏重试换新请求前先发 reset 清空渲染端已累积的正文/思考，再发状态文案
-    // （与 parseInput 重试梯子同款，避免新旧尝试的增量重复串接）。
-    const notifyRetryStatus = (message: string) => {
-      if (deps.runId) {
-        sendAIStreamDelta(deps.runId, { kind: 'reset', payload: '' });
-        sendAIStreamDelta(deps.runId, { kind: 'status', payload: message });
-      }
-    };
-    const requestCoach = (userPrompt: string) => {
-      const coachRequest: ProviderParseRequestWithStream = {
-        providerPreset: input.providerPreset,
-        baseUrl: normalizedBaseUrl,
-        model: normalizedModel,
-        apiKey,
-        timeoutMs,
-        enableStreaming,
-        reasoningEffort: input.reasoningEffort,
-        systemPrompt: buildAIAssistantCoachSystemPrompt(),
-        userPrompt,
-        schemaName: AI_ASSISTANT_COACH_SCHEMA_NAME,
-        schema: AI_ASSISTANT_COACH_JSON_SCHEMA as unknown as Record<string, unknown>,
-        onDelta,
-      };
-      return registry.get(preset.kind).parseInput(coachRequest);
-    };
-
-    let providerResult: ProviderParseSuccess;
+  return withRunCancellation(deps.runId, async (signal) => {
     try {
-      providerResult = await requestCoach(baseUserPrompt);
-    } catch (firstError) {
-      if (!isStructureParseError(firstError)) {
-        throw firstError;
-      }
-      notifyRetryStatus('结构纠偏重试中…');
-      providerResult = await requestCoach(baseUserPrompt + COACH_STRUCTURE_RETRY_NOTE);
-    }
-
-    let normalizedPayload = normalizeAIAssistantCoachResult(
-      normalizeProviderRawResult(providerResult.rawResult),
-    );
-
-    if (!isMeaningfulCoachPayload(normalizedPayload)) {
-      notifyRetryStatus('结构纠偏重试中…');
-      const retryProviderResult = await requestCoach(
-        baseUserPrompt + COACH_STRUCTURE_RETRY_NOTE,
+      const baseUserPrompt = buildAIAssistantCoachUserPrompt(
+        normalizedInput,
+        input.context,
+        input.contextPack,
       );
-      const retryPayload = normalizeAIAssistantCoachResult(
-        normalizeProviderRawResult(retryProviderResult.rawResult),
-      );
-      if (isMeaningfulCoachPayload(retryPayload)) {
-        providerResult = retryProviderResult;
-        normalizedPayload = retryPayload;
-      }
-    }
+      const onDelta = buildOnDeltaFromRunId(deps.runId);
+      // 结构纠偏重试换新请求前先发 reset 清空渲染端已累积的正文/思考，再发状态文案
+      // （与 parseInput 重试梯子同款，避免新旧尝试的增量重复串接）。
+      const notifyRetryStatus = (message: string) => {
+        if (deps.runId) {
+          sendAIStreamDelta(deps.runId, { kind: 'reset', payload: '' });
+          sendAIStreamDelta(deps.runId, { kind: 'status', payload: message });
+        }
+      };
+      const requestCoach = (userPrompt: string) => {
+        if (signal?.aborted) {
+          throw new ProviderRunCancelledError();
+        }
+        const coachRequest: ProviderParseRequestWithStream = {
+          providerPreset: input.providerPreset,
+          baseUrl: normalizedBaseUrl,
+          model: normalizedModel,
+          apiKey,
+          timeoutMs,
+          enableStreaming,
+          reasoningEffort: input.reasoningEffort,
+          ...(signal ? { signal } : {}),
+          systemPrompt: buildAIAssistantCoachSystemPrompt(),
+          userPrompt,
+          schemaName: AI_ASSISTANT_COACH_SCHEMA_NAME,
+          schema: AI_ASSISTANT_COACH_JSON_SCHEMA as unknown as Record<string, unknown>,
+          onDelta,
+        };
+        return registry.get(preset.kind).parseInput(coachRequest);
+      };
 
-    if (!isMeaningfulCoachPayload(normalizedPayload)) {
-      return buildFailureResult(input, coachedAt, Date.now() - startedAt, {
-        code: 'invalid-schema',
-        retryable: false,
-        message: 'AI 返回的陪跑结果为空',
-      }, {
+      let providerResult: ProviderParseSuccess;
+      try {
+        providerResult = await requestCoach(baseUserPrompt);
+      } catch (firstError) {
+        if (isAIRunCancelledError(firstError, signal)) {
+          throw new ProviderRunCancelledError();
+        }
+        if (!isStructureParseError(firstError)) {
+          throw firstError;
+        }
+        notifyRetryStatus('结构纠偏重试中…');
+        providerResult = await requestCoach(baseUserPrompt + COACH_STRUCTURE_RETRY_NOTE);
+      }
+
+      if (signal?.aborted) {
+        throw new ProviderRunCancelledError();
+      }
+
+      let normalizedPayload = normalizeAIAssistantCoachResult(
+        normalizeProviderRawResult(providerResult.rawResult),
+      );
+
+      if (!isMeaningfulCoachPayload(normalizedPayload)) {
+        if (signal?.aborted) {
+          throw new ProviderRunCancelledError();
+        }
+        notifyRetryStatus('结构纠偏重试中…');
+        const retryProviderResult = await requestCoach(
+          baseUserPrompt + COACH_STRUCTURE_RETRY_NOTE,
+        );
+        if (signal?.aborted) {
+          throw new ProviderRunCancelledError();
+        }
+        const retryPayload = normalizeAIAssistantCoachResult(
+          normalizeProviderRawResult(retryProviderResult.rawResult),
+        );
+        if (isMeaningfulCoachPayload(retryPayload)) {
+          providerResult = retryProviderResult;
+          normalizedPayload = retryPayload;
+        }
+      }
+
+      if (!isMeaningfulCoachPayload(normalizedPayload)) {
+        return buildFailureResult(input, coachedAt, Date.now() - startedAt, {
+          code: 'invalid-schema',
+          retryable: false,
+          message: 'AI 返回的陪跑结果为空',
+        }, {
+          surface: providerResult.surface,
+          readiness: 'yellow',
+          coached: normalizedPayload,
+        }, providerResult.reasoning);
+      }
+
+      const usedFallbackSurface = isProviderFallbackSurface(
+        input.providerPreset,
+        providerResult.surface,
+      );
+      const warnings = usedFallbackSurface
+        ? ['当前 provider 使用兼容回退链路，陪跑建议的结构化稳定性较弱。']
+        : [];
+
+      if (deps.runId) {
+        sendAIStreamDelta(deps.runId, { kind: 'done', payload: '' });
+      }
+      return {
+        ok: true,
+        providerPreset: input.providerPreset,
+        providerKind: preset.kind,
+        normalizedBaseUrl,
+        normalizedModel,
         surface: providerResult.surface,
-        readiness: 'yellow',
+        readiness: usedFallbackSurface ? 'yellow' : preset.readiness,
+        coachedAt,
+        latencyMs: Date.now() - startedAt,
+        message: providerResult.message,
+        ...(providerResult.reasoning?.trim() ? { reasoning: providerResult.reasoning.trim() } : {}),
+        warnings,
         coached: normalizedPayload,
-      }, providerResult.reasoning);
+        error: null,
+      };
+    } catch (error) {
+      const cancelled = isAIRunCancelledError(error, signal);
+      if (deps.runId) {
+        sendAIStreamDelta(deps.runId, {
+          kind: 'error',
+          payload: cancelled
+            ? AI_RUN_CANCELLED_MESSAGE
+            : (error instanceof Error && error.message ? error.message : '学业陪跑生成失败'),
+        });
+      }
+      return normalizeThrownError(
+        error,
+        {
+          ...input,
+          baseUrl: normalizedBaseUrl,
+          model: normalizedModel,
+          input: normalizedInput,
+        },
+        coachedAt,
+        Date.now() - startedAt,
+        // 结构解析失败时保留 provider 已累积的思考（挂在错误对象上），供渲染端透出。
+        readErrorReasoning(error) || undefined,
+        signal,
+      );
     }
-
-    const usedFallbackSurface = isProviderFallbackSurface(
-      input.providerPreset,
-      providerResult.surface,
-    );
-    const warnings = usedFallbackSurface
-      ? ['当前 provider 使用兼容回退链路，陪跑建议的结构化稳定性较弱。']
-      : [];
-
-    if (deps.runId) {
-      sendAIStreamDelta(deps.runId, { kind: 'done', payload: '' });
-    }
-    return {
-      ok: true,
-      providerPreset: input.providerPreset,
-      providerKind: preset.kind,
-      normalizedBaseUrl,
-      normalizedModel,
-      surface: providerResult.surface,
-      readiness: usedFallbackSurface ? 'yellow' : preset.readiness,
-      coachedAt,
-      latencyMs: Date.now() - startedAt,
-      message: providerResult.message,
-      ...(providerResult.reasoning?.trim() ? { reasoning: providerResult.reasoning.trim() } : {}),
-      warnings,
-      coached: normalizedPayload,
-      error: null,
-    };
-  } catch (error) {
-    if (deps.runId) {
-      sendAIStreamDelta(deps.runId, {
-        kind: 'error',
-        payload: error instanceof Error && error.message ? error.message : '学业陪跑生成失败',
-      });
-    }
-    return normalizeThrownError(
-      error,
-      {
-        ...input,
-        baseUrl: normalizedBaseUrl,
-        model: normalizedModel,
-        input: normalizedInput,
-      },
-      coachedAt,
-      Date.now() - startedAt,
-      // 结构解析失败时保留 provider 已累积的思考（挂在错误对象上），供渲染端透出。
-      readErrorReasoning(error) || undefined,
-    );
-  }
+  });
 };
 
 export const setupAICoach = (): void => {

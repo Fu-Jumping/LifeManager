@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { sendAIStreamDelta } from './streamBridge';
 import { createProviderRegistry } from './providerRegistry';
 import { coachWithAI } from './coach';
+import { cancelAIRun, resetAIRunCancellationForTests } from './runCancellation';
 
 // 流事件出口替换为可观测的 mock（渲染端订阅不在本文件测试范围）。
 vi.mock('./streamBridge', () => ({ sendAIStreamDelta: vi.fn() }));
@@ -429,5 +430,54 @@ describe('AI academic coach failure reasoning', () => {
       error: { code: 'invalid-json' },
       reasoning: '解析前思考',
     });
+  });
+});
+
+describe('AI academic coach cancellation', () => {
+  beforeEach(() => {
+    resetAIRunCancellationForTests();
+    vi.mocked(sendAIStreamDelta).mockClear();
+  });
+
+  it('cancels in-flight coach requests without retrying and maps to cancelled', async () => {
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>(
+      (_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      },
+    ));
+
+    const pending = coachWithAI(
+      createCoachInput(),
+      {
+        apiKey: 'sk-openai',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+        runId: 'run-coach-cancel',
+      },
+    );
+
+    expect(cancelAIRun('run-coach-cancel')).toBe(true);
+    const result = await pending;
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      ok: false,
+      message: '已手动停止生成。',
+      error: {
+        code: 'cancelled',
+        retryable: false,
+        message: '已手动停止生成。',
+      },
+    });
+    expect(vi.mocked(sendAIStreamDelta)).toHaveBeenCalledWith(
+      'run-coach-cancel',
+      expect.objectContaining({
+        kind: 'error',
+        payload: '已手动停止生成。',
+      }),
+    );
   });
 });

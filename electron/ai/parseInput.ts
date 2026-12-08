@@ -28,9 +28,15 @@ import type {
 import { getAiSecretStore } from './secretStore';
 import {
   createProviderRegistry,
+  ProviderRunCancelledError,
   ProviderValidationHttpError,
   type AIProviderRegistry,
 } from './providerRegistry';
+import {
+  AI_RUN_CANCELLED_MESSAGE,
+  isAIRunCancelledError,
+  withRunCancellation,
+} from './runCancellation';
 import type { ProviderParseRequestWithStream } from './providers/structuredOutput';
 import { sendAIStreamDelta } from './streamBridge';
 
@@ -683,7 +689,25 @@ const normalizeThrownError = (
   latencyMs: number,
   /** 结构解析失败时从错误对象读到的已累积思考，透传进失败结果（缺省不透传）。 */
   reasoning?: string,
+  signal?: AbortSignal,
 ): AIAssistantParseResult => {
+  if (isAIRunCancelledError(error, signal)) {
+    return buildFailureResult(
+      input,
+      parsedAt,
+      latencyMs,
+      {
+        code: 'cancelled',
+        retryable: false,
+        message: AI_RUN_CANCELLED_MESSAGE,
+      },
+      {
+        message: AI_RUN_CANCELLED_MESSAGE,
+      },
+      reasoning,
+    );
+  }
+
   if (error instanceof ProviderValidationHttpError) {
     const code = mapStatusCodeToErrorCode(error.statusCode, error.message);
     return buildFailureResult(
@@ -832,128 +856,148 @@ export const parseAIInput = async (
     }
   };
 
-  const requestParse = (userPrompt: string, withStreaming: boolean) => {
-    const parseRequest: ProviderParseRequestWithStream = {
-      ...parseRequestBase,
-      userPrompt,
-      enableStreaming: withStreaming,
-      onDelta: buildOnDeltaFromRunId(deps.runId),
+  return withRunCancellation(deps.runId, async (signal) => {
+    const requestParse = (userPrompt: string, withStreaming: boolean) => {
+      if (signal?.aborted) {
+        throw new ProviderRunCancelledError();
+      }
+      const parseRequest: ProviderParseRequestWithStream = {
+        ...parseRequestBase,
+        userPrompt,
+        enableStreaming: withStreaming,
+        ...(signal ? { signal } : {}),
+        onDelta: buildOnDeltaFromRunId(deps.runId),
+      };
+      return registry.get(preset.kind).parseInput(parseRequest);
     };
-    return registry.get(preset.kind).parseInput(parseRequest);
-  };
-
-  try {
-    let providerResult;
 
     try {
-      providerResult = await requestParse(parseRequestBase.userPrompt, enableStreaming);
-    } catch (firstError) {
-      if (enableStreaming && isInvalidJsonError(firstError)) {
-        // capture 阶段反馈（流式#8）：重试链路每次尝试前发 reset + status，缓解长等待无反馈。
-        notifyRetryAttempt('流式解析失败，正在改用整段重试…');
-        try {
-          providerResult = await requestParse(parseRequestBase.userPrompt, false);
-        } catch (secondError) {
-          if (!isStructureParseError(secondError)) {
-            throw secondError;
+      let providerResult;
+
+      try {
+        providerResult = await requestParse(parseRequestBase.userPrompt, enableStreaming);
+      } catch (firstError) {
+        if (isAIRunCancelledError(firstError, signal)) {
+          throw new ProviderRunCancelledError();
+        }
+        if (enableStreaming && isInvalidJsonError(firstError)) {
+          // capture 阶段反馈（流式#8）：重试链路每次尝试前发 reset + status，缓解长等待无反馈。
+          notifyRetryAttempt('流式解析失败，正在改用整段重试…');
+          try {
+            providerResult = await requestParse(parseRequestBase.userPrompt, false);
+          } catch (secondError) {
+            if (isAIRunCancelledError(secondError, signal)) {
+              throw new ProviderRunCancelledError();
+            }
+            if (!isStructureParseError(secondError)) {
+              throw secondError;
+            }
+            notifyRetryAttempt('第 2 次结构纠偏重试中…');
+            providerResult = await requestParse(
+              `${parseRequestBase.userPrompt}\n\n${PARSE_STRUCTURE_RETRY_NOTE}`,
+              false,
+            );
           }
+        } else if (isStructureParseError(firstError)) {
           notifyRetryAttempt('第 2 次结构纠偏重试中…');
           providerResult = await requestParse(
             `${parseRequestBase.userPrompt}\n\n${PARSE_STRUCTURE_RETRY_NOTE}`,
             false,
           );
+        } else {
+          throw firstError;
         }
-      } else if (isStructureParseError(firstError)) {
-        notifyRetryAttempt('第 2 次结构纠偏重试中…');
-        providerResult = await requestParse(
-          `${parseRequestBase.userPrompt}\n\n${PARSE_STRUCTURE_RETRY_NOTE}`,
-          false,
-        );
-      } else {
-        throw firstError;
       }
-    }
 
-    const explicitSectionsFromInput = parseExplicitSections(normalizedInput);
-    const normalizationReport = normalizeAIAssistantParsePayloadWithReport(
-      normalizeProviderRawResult(providerResult.rawResult),
-      // 健康记录候选（习惯打卡等）缺省日期补 activeDate，与提示词语义一致
-      {
-        activeDate:
-          normalizeOptionalString(input.context.activeDate)
-          || normalizeOptionalString(input.context.currentDate),
-      },
-    );
-    const normalizedPayload = applyDailySummaryMarkdownFormatting(
-      backfillExplicitSectionPayload(
-        applyDeterministicTaskDateResolution(
-          applyDeterministicCapturePhraseFallback(
-            applyDeterministicEmptyJournalDraftGuard(
-              normalizationReport.payload,
+      if (signal?.aborted) {
+        throw new ProviderRunCancelledError();
+      }
+
+      const explicitSectionsFromInput = parseExplicitSections(normalizedInput);
+      const normalizationReport = normalizeAIAssistantParsePayloadWithReport(
+        normalizeProviderRawResult(providerResult.rawResult),
+        // 健康记录候选（习惯打卡等）缺省日期补 activeDate，与提示词语义一致
+        {
+          activeDate:
+            normalizeOptionalString(input.context.activeDate)
+            || normalizeOptionalString(input.context.currentDate),
+        },
+      );
+      const normalizedPayload = applyDailySummaryMarkdownFormatting(
+        backfillExplicitSectionPayload(
+          applyDeterministicTaskDateResolution(
+            applyDeterministicCapturePhraseFallback(
+              applyDeterministicEmptyJournalDraftGuard(
+                normalizationReport.payload,
+                normalizedInput,
+              ),
               normalizedInput,
+              input.context,
             ),
-            normalizedInput,
             input.context,
+            normalizedInput,
           ),
-          input.context,
           normalizedInput,
+          input.context,
+          explicitSectionsFromInput,
         ),
-        normalizedInput,
-        input.context,
-        explicitSectionsFromInput,
-      ),
-      {
-        preferredSections: buildDailySummarySectionsFromExplicitMap(explicitSectionsFromInput),
-      },
-    );
-    const usedFallbackSurface = isProviderFallbackSurface(
-      input.providerPreset,
-      providerResult.surface,
-    );
-    const warnings = usedFallbackSurface
-      ? [
-          '当前 provider 使用兼容回退链路，结构化稳定性较弱。',
-          ...buildNormalizationWarnings(normalizationReport.issues),
-        ]
-      : buildNormalizationWarnings(normalizationReport.issues);
+        {
+          preferredSections: buildDailySummarySectionsFromExplicitMap(explicitSectionsFromInput),
+        },
+      );
+      const usedFallbackSurface = isProviderFallbackSurface(
+        input.providerPreset,
+        providerResult.surface,
+      );
+      const warnings = usedFallbackSurface
+        ? [
+            '当前 provider 使用兼容回退链路，结构化稳定性较弱。',
+            ...buildNormalizationWarnings(normalizationReport.issues),
+          ]
+        : buildNormalizationWarnings(normalizationReport.issues);
 
-    return {
-      ok: true,
-      providerPreset: input.providerPreset,
-      providerKind: preset.kind,
-      normalizedBaseUrl,
-      normalizedModel,
-      surface: providerResult.surface,
-      readiness: usedFallbackSurface ? 'yellow' : preset.readiness,
-      parsedAt,
-      latencyMs: Date.now() - startedAt,
-      message: providerResult.message,
-      ...(providerResult.reasoning?.trim() ? { reasoning: providerResult.reasoning.trim() } : {}),
-      warnings,
-      parsed: normalizedPayload,
-      error: null,
-    };
-  } catch (error) {
-    if (deps.runId) {
-      sendAIStreamDelta(deps.runId, {
-        kind: 'error',
-        payload: error instanceof Error && error.message ? error.message : '解析失败',
-      });
+      return {
+        ok: true,
+        providerPreset: input.providerPreset,
+        providerKind: preset.kind,
+        normalizedBaseUrl,
+        normalizedModel,
+        surface: providerResult.surface,
+        readiness: usedFallbackSurface ? 'yellow' : preset.readiness,
+        parsedAt,
+        latencyMs: Date.now() - startedAt,
+        message: providerResult.message,
+        ...(providerResult.reasoning?.trim() ? { reasoning: providerResult.reasoning.trim() } : {}),
+        warnings,
+        parsed: normalizedPayload,
+        error: null,
+      };
+    } catch (error) {
+      const cancelled = isAIRunCancelledError(error, signal);
+      if (deps.runId) {
+        sendAIStreamDelta(deps.runId, {
+          kind: 'error',
+          payload: cancelled
+            ? AI_RUN_CANCELLED_MESSAGE
+            : (error instanceof Error && error.message ? error.message : '解析失败'),
+        });
+      }
+      return normalizeThrownError(
+        error,
+        {
+          ...input,
+          baseUrl: normalizedBaseUrl,
+          model: normalizedModel,
+          input: normalizedInput,
+        },
+        parsedAt,
+        Date.now() - startedAt,
+        // 结构解析失败时保留 provider 已累积的思考（挂在错误对象上），供渲染端透出。
+        readErrorReasoning(error) || undefined,
+        signal,
+      );
     }
-    return normalizeThrownError(
-      error,
-      {
-        ...input,
-        baseUrl: normalizedBaseUrl,
-        model: normalizedModel,
-        input: normalizedInput,
-      },
-      parsedAt,
-      Date.now() - startedAt,
-      // 结构解析失败时保留 provider 已累积的思考（挂在错误对象上），供渲染端透出。
-      readErrorReasoning(error) || undefined,
-    );
-  }
+  });
 };
 
 export const setupAIInputParsing = (): void => {

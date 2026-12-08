@@ -10,7 +10,10 @@ import type {
   ProviderValidationRequest,
   ProviderValidationSuccess,
 } from '../providerRegistry';
-import { ProviderValidationHttpError } from '../providerRegistry';
+import {
+  ProviderRunCancelledError,
+  ProviderValidationHttpError,
+} from '../providerRegistry';
 import {
   createSseDeltaFeeder,
   extractResponsesPlainTextWithMeta,
@@ -23,10 +26,13 @@ import type {
   ProviderStreamDeltaCallbacks,
   StructuredBodyWithReasoning,
 } from './structuredOutput';
-// 与 openai-compatible 面共享的流式读取与拆分超时实现（同为 responses SSE 面）。
+// 与 openai-compatible 面共享的流式读取与拆分超时/取消组合实现（同为 responses SSE 面）。
 import {
+  createAbortSignal,
+  createLinkedAbortSignal,
   createStreamTimeoutController,
   readStreamingResponseText,
+  throwIfRunCancelled,
   type StreamTimeoutController,
   type StreamTimeoutOptions,
 } from './openaiCompatible';
@@ -46,14 +52,6 @@ const parseErrorMessage = async (response: Response): Promise<string> => {
     const text = await response.text();
     return text.trim() || response.statusText || 'Unknown provider error';
   }
-};
-
-const createAbortSignal = (timeoutMs: number): AbortSignal | undefined => {
-  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
-    return AbortSignal.timeout(timeoutMs);
-  }
-
-  return undefined;
 };
 
 const normalizeModelOptions = (value: unknown): AIModelOption[] => {
@@ -99,14 +97,24 @@ export const createAzureOpenAIProvider = (deps: {
   const fetchImpl = deps.fetchImpl ?? fetch;
   const streamTimeoutOptions: StreamTimeoutOptions = deps.streamTimeouts ?? {};
 
-  /** 发起 responses 请求：流式走拆分超时信号，非流式保持全程 AbortSignal.timeout。 */
+  /** 发起 responses 请求：流式走拆分超时信号，非流式保持全程 AbortSignal.timeout，并联合外部取消信号。 */
   const postResponsesJson = async (
     url: string,
     apiKey: string,
     body: Record<string, unknown>,
-    request: { timeoutMs: number; enableStreaming?: boolean },
-  ): Promise<{ response: Response; timeout: StreamTimeoutController | null }> => {
+    request: { timeoutMs: number; enableStreaming?: boolean; signal?: AbortSignal },
+  ): Promise<{
+    response: Response;
+    timeout: StreamTimeoutController | null;
+    disposeSignal: () => void;
+  }> => {
+    throwIfRunCancelled(request.signal);
+
     if (request.enableStreaming !== true) {
+      const linked = createLinkedAbortSignal(
+        createAbortSignal(request.timeoutMs),
+        request.signal,
+      );
       let response: Response;
       try {
         response = await fetchImpl(url, {
@@ -116,19 +124,24 @@ export const createAzureOpenAIProvider = (deps: {
             'api-key': apiKey,
           },
           body: JSON.stringify(body),
-          signal: createAbortSignal(request.timeoutMs),
+          signal: linked.signal,
         });
       } catch (error) {
+        linked.dispose();
+        if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
+          throw new ProviderRunCancelledError();
+        }
         if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
           throw new Error('timeout');
         }
 
         throw new Error('network:responses');
       }
-      return { response, timeout: null };
+      return { response, timeout: null, disposeSignal: linked.dispose };
     }
 
     const timeout = createStreamTimeoutController(streamTimeoutOptions);
+    const linked = createLinkedAbortSignal(timeout.signal, request.signal);
     try {
       const response = await fetchImpl(url, {
         method: 'POST',
@@ -137,11 +150,15 @@ export const createAzureOpenAIProvider = (deps: {
           'api-key': apiKey,
         },
         body: JSON.stringify(body),
-        signal: timeout.signal,
+        signal: linked.signal,
       });
-      return { response, timeout };
+      return { response, timeout, disposeSignal: linked.dispose };
     } catch (error) {
+      linked.dispose();
       timeout.dispose();
+      if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
+        throw new ProviderRunCancelledError();
+      }
       if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
         throw new Error('timeout');
       }
@@ -156,17 +173,43 @@ export const createAzureOpenAIProvider = (deps: {
     timeout: StreamTimeoutController,
     onDelta: ProviderStreamDeltaCallbacks | undefined,
     parse: (text: string, callbacks?: ProviderStreamDeltaCallbacks) => T,
+    externalSignal?: AbortSignal,
   ): Promise<T> => {
     try {
       const feeder = onDelta
         ? createSseDeltaFeeder({ forResponses: true }, onDelta)
         : null;
-      const text = await readStreamingResponseText(response, { timeout, feeder });
+      const text = await readStreamingResponseText(response, {
+        timeout,
+        feeder,
+        externalSignal,
+      });
       // 回调只由 feeder 实时派发一次；最终整段解析不再重放，避免上层增量翻倍。
       return parse(text);
     } finally {
       timeout.dispose();
     }
+  };
+
+  const readNonStreamingText = async (
+    response: Response,
+    externalSignal?: AbortSignal,
+  ): Promise<string> => {
+    throwIfRunCancelled(externalSignal);
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (error) {
+      if (error instanceof ProviderRunCancelledError || externalSignal?.aborted) {
+        throw new ProviderRunCancelledError();
+      }
+      if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+        throw new Error('timeout');
+      }
+      throw error;
+    }
+    throwIfRunCancelled(externalSignal);
+    return text;
   };
 
   return {
@@ -251,7 +294,7 @@ export const createAzureOpenAIProvider = (deps: {
       request: ProviderParseRequest,
     ): Promise<ProviderParseSuccess> => {
       const { onDelta } = request as ProviderParseRequestWithStream;
-      const { response, timeout } = await postResponsesJson(
+      const { response, timeout, disposeSignal } = await postResponsesJson(
         `${request.baseUrl}/responses`,
         request.apiKey,
         {
@@ -283,25 +326,38 @@ export const createAzureOpenAIProvider = (deps: {
         request,
       );
 
-      if (!response.ok) {
-        timeout?.dispose();
-        throw new ProviderValidationHttpError(
-          response.status,
-          await parseErrorMessage(response),
-          'responses',
-        );
-      }
-
       let structured: StructuredBodyWithReasoning;
-      if (timeout) {
-        structured = await readAndParseStreamingBody(
-          response,
-          timeout,
-          onDelta,
-          (text, callbacks) => parseResponsesStructuredBodyWithMeta(text, callbacks),
-        );
-      } else {
-        structured = parseResponsesStructuredBodyWithMeta(await response.text());
+      try {
+        throwIfRunCancelled(request.signal);
+        if (!response.ok) {
+          throw new ProviderValidationHttpError(
+            response.status,
+            await parseErrorMessage(response),
+            'responses',
+          );
+        }
+
+        if (timeout) {
+          structured = await readAndParseStreamingBody(
+            response,
+            timeout,
+            onDelta,
+            (text, callbacks) => parseResponsesStructuredBodyWithMeta(text, callbacks),
+            request.signal,
+          );
+        } else {
+          structured = parseResponsesStructuredBodyWithMeta(
+            await readNonStreamingText(response, request.signal),
+          );
+        }
+      } catch (error) {
+        if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
+          throw new ProviderRunCancelledError();
+        }
+        throw error;
+      } finally {
+        disposeSignal();
+        timeout?.dispose();
       }
 
       return {
@@ -315,7 +371,7 @@ export const createAzureOpenAIProvider = (deps: {
       request: ProviderChatRequest,
     ): Promise<ProviderChatSuccess> => {
       const { onDelta } = request as ProviderChatRequestWithStream;
-      const { response, timeout } = await postResponsesJson(
+      const { response, timeout, disposeSignal } = await postResponsesJson(
         `${request.baseUrl}/responses`,
         request.apiKey,
         {
@@ -339,25 +395,38 @@ export const createAzureOpenAIProvider = (deps: {
         request,
       );
 
-      if (!response.ok) {
-        timeout?.dispose();
-        throw new ProviderValidationHttpError(
-          response.status,
-          await parseErrorMessage(response),
-          'responses',
-        );
-      }
-
       let chatMeta: PlainTextWithReasoning;
-      if (timeout) {
-        chatMeta = await readAndParseStreamingBody(
-          response,
-          timeout,
-          onDelta,
-          (text, callbacks) => extractResponsesPlainTextWithMeta(text, callbacks),
-        );
-      } else {
-        chatMeta = extractResponsesPlainTextWithMeta(await response.text());
+      try {
+        throwIfRunCancelled(request.signal);
+        if (!response.ok) {
+          throw new ProviderValidationHttpError(
+            response.status,
+            await parseErrorMessage(response),
+            'responses',
+          );
+        }
+
+        if (timeout) {
+          chatMeta = await readAndParseStreamingBody(
+            response,
+            timeout,
+            onDelta,
+            (text, callbacks) => extractResponsesPlainTextWithMeta(text, callbacks),
+            request.signal,
+          );
+        } else {
+          chatMeta = extractResponsesPlainTextWithMeta(
+            await readNonStreamingText(response, request.signal),
+          );
+        }
+      } catch (error) {
+        if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
+          throw new ProviderRunCancelledError();
+        }
+        throw error;
+      } finally {
+        disposeSignal();
+        timeout?.dispose();
       }
 
       return {

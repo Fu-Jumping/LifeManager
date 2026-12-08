@@ -20,10 +20,16 @@ import { getAiSecretStore } from './secretStore';
 import { verifyReflectionLetterNumbers } from '../../src/services/weeklyReflectionPack';
 import {
   createProviderRegistry,
+  ProviderRunCancelledError,
   ProviderValidationHttpError,
   type AIProviderRegistry,
   type ProviderParseSuccess,
 } from './providerRegistry';
+import {
+  AI_RUN_CANCELLED_MESSAGE,
+  isAIRunCancelledError,
+  withRunCancellation,
+} from './runCancellation';
 import type { ProviderParseRequestWithStream } from './providers/structuredOutput';
 import { sendAIStreamDelta } from './streamBridge';
 
@@ -204,7 +210,25 @@ const normalizeThrownError = (
   latencyMs: number,
   /** 结构解析失败时从错误对象读到的已累积思考，透传进失败结果（缺省不透传）。 */
   reasoning?: string,
+  signal?: AbortSignal,
 ): AIReflectionLetterResponse => {
+  if (isAIRunCancelledError(error, signal)) {
+    return buildFailureResult(
+      input,
+      generatedAt,
+      latencyMs,
+      {
+        code: 'cancelled',
+        retryable: false,
+        message: AI_RUN_CANCELLED_MESSAGE,
+      },
+      {
+        message: AI_RUN_CANCELLED_MESSAGE,
+      },
+      reasoning,
+    );
+  }
+
   if (error instanceof ProviderValidationHttpError) {
     const code = mapStatusCodeToErrorCode(error.statusCode, error.message);
     return buildFailureResult(
@@ -224,7 +248,10 @@ const normalizeThrownError = (
     );
   }
 
-  if (error instanceof Error && error.message === 'timeout') {
+  if (
+    error instanceof Error
+    && (error.message === 'timeout' || error.name === 'TimeoutError' || error.name === 'AbortError')
+  ) {
     return buildFailureResult(input, generatedAt, latencyMs, {
       code: 'timeout',
       retryable: true,
@@ -301,92 +328,105 @@ export const generateReflectionLetterWithAI = async (
   const registry = deps.registry ?? createProviderRegistry();
   const startedAt = Date.now();
 
-  // providerResult 提升到 try 外：归一化失败等 catch 路径也能取到已捕获的思考。
-  let providerResult: ProviderParseSuccess | null = null;
-  try {
-    const reflectionRequest: ProviderParseRequestWithStream = {
-      providerPreset: input.providerPreset,
-      baseUrl: normalizedBaseUrl,
-      model: normalizedModel,
-      apiKey,
-      timeoutMs: DEFAULT_REFLECTION_TIMEOUT_MS,
-      // 流式是为增量上屏服务的：没有 runId 就没有订阅者，强制走整段路径省掉 SSE 分帧开销。
-      enableStreaming: input.enableStreaming === true && Boolean(deps.runId),
-      reasoningEffort: input.reasoningEffort,
-      systemPrompt: buildReflectionSystemPrompt(),
-      userPrompt: buildReflectionUserPrompt(
-        input.currentDate,
-        input.timezone,
-        input.weekPack,
-        input.userRequest,
-      ),
-      schemaName: AI_REFLECTION_SCHEMA_NAME,
-      schema: AI_REFLECTION_JSON_SCHEMA as unknown as Record<string, unknown>,
-      onDelta: buildOnDeltaFromRunId(deps.runId),
-    };
-    providerResult = await registry.get(preset.kind).parseInput(reflectionRequest);
-    if (deps.runId) {
-      sendAIStreamDelta(deps.runId, { kind: 'done', payload: '' });
-    }
-
-    const normalizedLetter = normalizeAIReflectionLetterResult(
-      normalizeProviderRawResult(providerResult.rawResult),
-      input.weekPack.coverage,
-    );
-    const reflectionWarnings = verifyAndDemoteLetterObservations(
-      normalizedLetter,
-      input.weekPack,
-    );
-
-    if (normalizedLetter.observations.length === 0
-      || !normalizedLetter.suggestedAction.title) {
-      return buildFailureResult(input, generatedAt, Date.now() - startedAt, {
-        code: 'invalid-schema',
-        retryable: false,
-        message: 'AI 返回的反思信缺少观察或建议行动',
-      }, {
-        surface: providerResult.surface,
-        readiness: 'yellow',
-        letter: normalizedLetter,
-      }, providerResult.reasoning);
-    }
-
-    return {
-      ok: true,
-      providerPreset: input.providerPreset,
-      providerKind: preset.kind,
-      normalizedBaseUrl,
-      normalizedModel,
-      surface: providerResult.surface,
-      readiness: preset.readiness,
-      generatedAt,
-      latencyMs: Date.now() - startedAt,
-      message: providerResult.message,
-      ...(providerResult.reasoning?.trim() ? { reasoning: providerResult.reasoning.trim() } : {}),
-      warnings: reflectionWarnings,
-      letter: normalizedLetter,
-      error: null,
-    };
-  } catch (error) {
-    if (deps.runId) {
-      sendAIStreamDelta(deps.runId, {
-        kind: 'error',
-        payload: error instanceof Error && error.message ? error.message : '反思信生成失败',
-      });
-    }
-    return normalizeThrownError(
-      error,
-      {
-        ...input,
+  return withRunCancellation(deps.runId, async (signal) => {
+    // providerResult 提升到 try 外：归一化失败等 catch 路径也能取到已捕获的思考。
+    let providerResult: ProviderParseSuccess | null = null;
+    try {
+      if (signal?.aborted) {
+        throw new ProviderRunCancelledError();
+      }
+      const reflectionRequest: ProviderParseRequestWithStream = {
+        providerPreset: input.providerPreset,
         baseUrl: normalizedBaseUrl,
         model: normalizedModel,
-      },
-      generatedAt,
-      Date.now() - startedAt,
-      // providerResult 在手（如归一化失败）优先用它的思考；否则读错误对象上挂的思考。
-      providerResult?.reasoning?.trim() || readErrorReasoning(error) || undefined,
-    );
-  }
+        apiKey,
+        timeoutMs: DEFAULT_REFLECTION_TIMEOUT_MS,
+        // 流式是为增量上屏服务的：没有 runId 就没有订阅者，强制走整段路径省掉 SSE 分帧开销。
+        enableStreaming: input.enableStreaming === true && Boolean(deps.runId),
+        reasoningEffort: input.reasoningEffort,
+        ...(signal ? { signal } : {}),
+        systemPrompt: buildReflectionSystemPrompt(),
+        userPrompt: buildReflectionUserPrompt(
+          input.currentDate,
+          input.timezone,
+          input.weekPack,
+          input.userRequest,
+        ),
+        schemaName: AI_REFLECTION_SCHEMA_NAME,
+        schema: AI_REFLECTION_JSON_SCHEMA as unknown as Record<string, unknown>,
+        onDelta: buildOnDeltaFromRunId(deps.runId),
+      };
+      providerResult = await registry.get(preset.kind).parseInput(reflectionRequest);
+      if (signal?.aborted) {
+        throw new ProviderRunCancelledError();
+      }
+      if (deps.runId) {
+        sendAIStreamDelta(deps.runId, { kind: 'done', payload: '' });
+      }
+
+      const normalizedLetter = normalizeAIReflectionLetterResult(
+        normalizeProviderRawResult(providerResult.rawResult),
+        input.weekPack.coverage,
+      );
+      const reflectionWarnings = verifyAndDemoteLetterObservations(
+        normalizedLetter,
+        input.weekPack,
+      );
+
+      if (normalizedLetter.observations.length === 0
+        || !normalizedLetter.suggestedAction.title) {
+        return buildFailureResult(input, generatedAt, Date.now() - startedAt, {
+          code: 'invalid-schema',
+          retryable: false,
+          message: 'AI 返回的反思信缺少观察或建议行动',
+        }, {
+          surface: providerResult.surface,
+          readiness: 'yellow',
+          letter: normalizedLetter,
+        }, providerResult.reasoning);
+      }
+
+      return {
+        ok: true,
+        providerPreset: input.providerPreset,
+        providerKind: preset.kind,
+        normalizedBaseUrl,
+        normalizedModel,
+        surface: providerResult.surface,
+        readiness: preset.readiness,
+        generatedAt,
+        latencyMs: Date.now() - startedAt,
+        message: providerResult.message,
+        ...(providerResult.reasoning?.trim() ? { reasoning: providerResult.reasoning.trim() } : {}),
+        warnings: reflectionWarnings,
+        letter: normalizedLetter,
+        error: null,
+      };
+    } catch (error) {
+      const cancelled = isAIRunCancelledError(error, signal);
+      if (deps.runId) {
+        sendAIStreamDelta(deps.runId, {
+          kind: 'error',
+          payload: cancelled
+            ? AI_RUN_CANCELLED_MESSAGE
+            : (error instanceof Error && error.message ? error.message : '反思信生成失败'),
+        });
+      }
+      return normalizeThrownError(
+        error,
+        {
+          ...input,
+          baseUrl: normalizedBaseUrl,
+          model: normalizedModel,
+        },
+        generatedAt,
+        Date.now() - startedAt,
+        // providerResult 在手（如归一化失败）优先用它的思考；否则读错误对象上挂的思考。
+        providerResult?.reasoning?.trim() || readErrorReasoning(error) || undefined,
+        signal,
+      );
+    }
+  });
 };
 
 export const setupAIReflection = (): void => {

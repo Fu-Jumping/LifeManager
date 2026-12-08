@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createProviderRegistry } from './providerRegistry';
 import { generateReflectionLetterWithAI } from './reflection';
+import { cancelAIRun, resetAIRunCancellationForTests } from './runCancellation';
 import type { WeeklyReflectionPack } from '../../src/types/ai';
 
 const createWeekPack = (overrides: Partial<WeeklyReflectionPack> = {}): WeeklyReflectionPack => ({
@@ -593,5 +594,47 @@ describe('AI weekly reflection letter failure reasoning and stream gating', () =
       error: null,
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels in-flight reflection generation via runId and maps to cancelled', async () => {
+    resetAIRunCancellationForTests();
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>(
+      (_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      },
+    ));
+
+    const pending = generateReflectionLetterWithAI(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+        currentDate: '2026-03-15',
+        timezone: 'Asia/Shanghai',
+        weekPack: createWeekPack(),
+      },
+      {
+        apiKey: 'sk-openai',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+        runId: 'run-reflection-cancel',
+      },
+    );
+
+    expect(cancelAIRun('run-reflection-cancel')).toBe(true);
+    const result = await pending;
+
+    expect(result).toMatchObject({
+      ok: false,
+      message: '已手动停止生成。',
+      error: {
+        code: 'cancelled',
+        retryable: false,
+        message: '已手动停止生成。',
+      },
+    });
   });
 });

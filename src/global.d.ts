@@ -26,8 +26,10 @@ import type {
   AISecretValueSnapshot,
 } from './shared/ai/providerTypes';
 import type {
+  AIAssistantCitation,
   AIAssistantCoachInput,
   AIAssistantCoachResponse,
+  AIAssistantParseErrorCode,
   AIAssistantParseInput,
   AIAssistantParseResult,
   AIFreeformChatInput,
@@ -188,19 +190,40 @@ declare global {
       ) => Promise<AIModelDiscoveryResult>;
       aiParseInput?: (
         input: AIAssistantParseInput,
+        runId?: string,
       ) => Promise<AIAssistantParseResult>;
       aiCoach?: (
         input: AIAssistantCoachInput,
+        runId?: string,
       ) => Promise<AIAssistantCoachResponse>;
       aiFreeformChat?: (
         input: AIFreeformChatInput,
+        runId?: string,
       ) => Promise<AIFreeformChatResponse>;
       aiRecallAnswer?: (
         input: AIRecallAnswerInput,
+        runId?: string,
       ) => Promise<AIRecallAnswerResponse>;
       aiGenerateReflectionLetter?: (
         input: AIReflectionLetterInput,
+        runId?: string,
       ) => Promise<AIReflectionLetterResponse>;
+      aiCancelRun?: (runId: string) => Promise<boolean>;
+      aiWebSearch?: (
+        input: { query: string; runId?: string },
+        runId?: string,
+      ) => Promise<{
+        ok: boolean;
+        status: 'searched' | 'disabled' | 'unavailable' | 'error' | 'cancelled';
+        message?: string;
+        answer: string;
+        citations: AIAssistantCitation[];
+        error?: {
+          code: AIAssistantParseErrorCode;
+          retryable: boolean;
+          message: string;
+        } | null;
+      }>;
       getStartupThemeSnapshot?: () => StartupThemeSnapshot | null;
       getStartupSnapshot?: () => StartupSnapshot | null;
       syncStateRead?: () => Promise<SyncStateSnapshot>;

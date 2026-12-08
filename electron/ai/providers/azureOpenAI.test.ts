@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
+import { ProviderRunCancelledError } from '../providerRegistry';
 import { createAzureOpenAIProvider } from './azureOpenAI';
 
 const createEventStreamResponse = (chunks: string[]) =>
@@ -480,5 +481,54 @@ describe('azure-openai provider true streaming deltas & split timeouts', () => {
     });
 
     expect(result.rawResult).toMatchObject({ unclassifiedText: 'azure-stream' });
+  });
+
+  it('throws ProviderRunCancelledError when external signal aborts a pending or streaming Azure request', async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>(
+      (_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const abortErr = new Error('aborted');
+          abortErr.name = 'AbortError';
+          reject(abortErr);
+        });
+      },
+    ));
+    const provider = createAzureOpenAIProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const pending = provider.runChat({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      signal: controller.signal,
+      systemPrompt: 'system-prompt',
+      messages: [{ role: 'user', content: '你好' }],
+    });
+
+    controller.abort();
+    await expect(pending).rejects.toBeInstanceOf(ProviderRunCancelledError);
+
+    // 预中止信号直接短路，不再触发 fetch。
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(provider.parseInput({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://example-resource.openai.azure.com/openai/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: 'azure-secret',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      signal: preAborted.signal,
+      systemPrompt: 'system-prompt',
+      userPrompt: 'user-prompt',
+      schemaName: 'schema',
+      schema: { type: 'object' },
+    })).rejects.toBeInstanceOf(ProviderRunCancelledError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

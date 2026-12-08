@@ -558,7 +558,8 @@ export type AIAssistantParseErrorCode =
   | AIConnectionValidationErrorCode
   | 'missing-input'
   | 'invalid-json'
-  | 'invalid-schema';
+  | 'invalid-schema'
+  | 'cancelled';
 
 export interface AIAssistantParseError {
   code: AIAssistantParseErrorCode;

@@ -12,8 +12,17 @@
 
 import * as electron from 'electron';
 import Store from 'electron-store';
-import type { AIAssistantCitation } from '../../src/types/ai';
+import type {
+  AIAssistantCitation,
+  AIAssistantParseErrorCode,
+} from '../../src/types/ai';
 import { getAiSecretStore, type AISecretStore } from './secretStore';
+import { createAbortSignal, createLinkedAbortSignal } from './providers/openaiCompatible';
+import {
+  AI_RUN_CANCELLED_MESSAGE,
+  isAIRunCancelledError,
+  withRunCancellation,
+} from './runCancellation';
 
 const { ipcMain } = electron;
 
@@ -31,7 +40,8 @@ export type AIWebSearchRunStatus =
   | 'searched'
   | 'disabled'
   | 'unavailable'
-  | 'error';
+  | 'error'
+  | 'cancelled';
 
 export interface AIWebSearchRunResult {
   ok: boolean;
@@ -40,7 +50,25 @@ export interface AIWebSearchRunResult {
   /** 检索摘要文本（Tavily answer 或结果清单的确定性拼装）。 */
   answer: string;
   citations: AIAssistantCitation[];
+  error?: {
+    code: AIAssistantParseErrorCode;
+    retryable: boolean;
+    message: string;
+  } | null;
 }
+
+const buildCancelledSearchResult = (): AIWebSearchRunResult => ({
+  ok: false,
+  status: 'cancelled',
+  message: AI_RUN_CANCELLED_MESSAGE,
+  answer: '',
+  citations: [],
+  error: {
+    code: 'cancelled',
+    retryable: false,
+    message: AI_RUN_CANCELLED_MESSAGE,
+  },
+});
 
 export interface AIWebSearchRawResult {
   url: string;
@@ -103,7 +131,10 @@ const buildAnswerFromResults = (query: string, results: AIWebSearchRawResult[]):
 export interface AIWebSearchService {
   readConfig: () => AIWebSearchConfig;
   saveConfig: (config: AIWebSearchConfig) => AIWebSearchConfig;
-  runSearch: (query: string) => Promise<AIWebSearchRunResult>;
+  runSearch: (
+    query: string,
+    options?: { runId?: string; signal?: AbortSignal },
+  ) => Promise<AIWebSearchRunResult>;
 }
 
 export interface CreateAIWebSearchServiceDeps {
@@ -126,7 +157,11 @@ export const createAIWebSearchService = (
   const tavilySearch = async (
     query: string,
     config: AIWebSearchConfig,
+    signal?: AbortSignal,
   ): Promise<AIWebSearchRunResult> => {
+    if (signal?.aborted) {
+      return buildCancelledSearchResult();
+    }
     if (!secretStore) {
       return {
         ok: false,
@@ -148,7 +183,12 @@ export const createAIWebSearchService = (
       };
     }
 
+    if (signal?.aborted) {
+      return buildCancelledSearchResult();
+    }
+
     const endpoint = config.endpoint?.trim() || AI_WEB_SEARCH_DEFAULT_ENDPOINT;
+    const linked = createLinkedAbortSignal(createAbortSignal(15_000), signal);
     let payload: unknown;
     try {
       const response = await fetchImpl(endpoint, {
@@ -161,11 +201,18 @@ export const createAIWebSearchService = (
           query,
           max_results: 5,
         }),
-        signal: AbortSignal.timeout(15_000),
+        signal: linked.signal,
       });
+
+      if (signal?.aborted) {
+        return buildCancelledSearchResult();
+      }
 
       if (!response.ok) {
         const errorText = await response.text().catch(() => '');
+        if (signal?.aborted) {
+          return buildCancelledSearchResult();
+        }
         return {
           ok: false,
           status: 'error',
@@ -176,7 +223,13 @@ export const createAIWebSearchService = (
       }
 
       payload = await response.json();
+      if (signal?.aborted) {
+        return buildCancelledSearchResult();
+      }
     } catch (error) {
+      if (isAIRunCancelledError(error, signal)) {
+        return buildCancelledSearchResult();
+      }
       return {
         ok: false,
         status: 'error',
@@ -184,6 +237,8 @@ export const createAIWebSearchService = (
         answer: '',
         citations: [],
       };
+    } finally {
+      linked.dispose();
     }
 
     const rawResults = typeof payload === 'object' && payload !== null
@@ -228,7 +283,7 @@ export const createAIWebSearchService = (
       deps.configStore?.set(CONFIG_STORE_KEY, normalized);
       return normalized;
     },
-    runSearch: async (query) => {
+    runSearch: async (query, options) => {
       const trimmedQuery = typeof query === 'string' ? query.trim() : '';
       if (!trimmedQuery) {
         return {
@@ -240,29 +295,40 @@ export const createAIWebSearchService = (
         };
       }
 
-      const config = readConfig();
-      if (!config.enabled) {
-        return {
-          ok: true,
-          status: 'disabled',
-          message: '联网搜索未开启。',
-          answer: '',
-          citations: [],
-        };
-      }
+      return withRunCancellation(options?.runId, async (runSignal) => {
+        const linked = createLinkedAbortSignal(options?.signal, runSignal);
+        try {
+          if (linked.signal?.aborted) {
+            return buildCancelledSearchResult();
+          }
 
-      if (config.provider === 'native') {
-        // provider 原生搜索工具面尚未接入（无对应 provider 端点实现），如实返回结构化不可用。
-        return {
-          ok: false,
-          status: 'unavailable',
-          message: '当前模型服务的原生联网搜索尚未接入，请改用 Tavily 搜索路径。',
-          answer: '',
-          citations: [],
-        };
-      }
+          const config = readConfig();
+          if (!config.enabled) {
+            return {
+              ok: true,
+              status: 'disabled',
+              message: '联网搜索未开启。',
+              answer: '',
+              citations: [],
+            };
+          }
 
-      return tavilySearch(trimmedQuery, config);
+          if (config.provider === 'native') {
+            // provider 原生搜索工具面尚未接入（无对应 provider 端点实现），如实返回结构化不可用。
+            return {
+              ok: false,
+              status: 'unavailable',
+              message: '当前模型服务的原生联网搜索尚未接入，请改用 Tavily 搜索路径。',
+              answer: '',
+              citations: [],
+            };
+          }
+
+          return await tavilySearch(trimmedQuery, config, linked.signal);
+        } finally {
+          linked.dispose();
+        }
+      });
     },
   };
 };
@@ -281,8 +347,20 @@ export const setupAIWebSearch = (): void => {
   ipcMain.removeHandler('ai:web-search-config:read');
   ipcMain.removeHandler('ai:web-search-config:save');
 
-  ipcMain.handle('ai:web-search', async (_event, input: { query?: string }) =>
-    webSearchService?.runSearch(typeof input?.query === 'string' ? input.query : ''));
+  ipcMain.handle(
+    'ai:web-search',
+    async (_event, input: { query?: string; runId?: string }, runId?: string) => {
+      const resolvedRunId = typeof runId === 'string' && runId.trim()
+        ? runId.trim()
+        : typeof input?.runId === 'string' && input.runId.trim()
+          ? input.runId.trim()
+          : undefined;
+      return webSearchService?.runSearch(
+        typeof input?.query === 'string' ? input.query : '',
+        resolvedRunId ? { runId: resolvedRunId } : undefined,
+      );
+    },
+  );
   ipcMain.handle('ai:web-search-config:read', () => webSearchService?.readConfig());
   ipcMain.handle('ai:web-search-config:save', (_event, config: AIWebSearchConfig) =>
     webSearchService?.saveConfig(config));

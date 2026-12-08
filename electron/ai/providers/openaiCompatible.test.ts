@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
+import { ProviderRunCancelledError } from '../providerRegistry';
 import { createOpenAICompatibleProvider } from './openaiCompatible';
 
 const createEventStreamResponse = (chunks: string[]) =>
@@ -1192,5 +1193,76 @@ describe('openai-compatible provider true streaming deltas & split timeouts', ()
       systemPrompt: 'system',
       messages: [{ role: 'user', content: '你好' }],
     })).rejects.toThrow('timeout');
+  });
+
+  it('throws ProviderRunCancelledError instead of timeout when external signal aborts non-streaming and streaming calls', async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>(
+      (_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const abortErr = new Error('The operation was aborted');
+          abortErr.name = 'AbortError';
+          reject(abortErr);
+        });
+      },
+    ));
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const pending = provider.parseInput({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: 'sk-openai',
+      timeoutMs: 10_000,
+      enableStreaming: false,
+      signal: controller.signal,
+      systemPrompt: 'system',
+      userPrompt: 'user',
+      schemaName: 'schema',
+      schema: { type: 'object' },
+    });
+
+    controller.abort();
+    await expect(pending).rejects.toBeInstanceOf(ProviderRunCancelledError);
+    // 手动取消不得触发 fallback 二次请求。
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts mid-stream reading with ProviderRunCancelledError when external signal aborts', async () => {
+    const controller = new AbortController();
+    const encoder = new TextEncoder();
+    const fetchMock = vi.fn(async () => {
+      const body = new ReadableStream<Uint8Array>({
+        start(streamController) {
+          streamController.enqueue(encoder.encode(CHAT_SSE_CHUNKS[0]));
+        },
+      });
+      return new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    });
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+      streamTimeouts: { firstByteTimeoutMs: 5_000, chunkIntervalTimeoutMs: 5_000 },
+    });
+
+    const pending = provider.runChat({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      apiKey: 'sk-relay',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      signal: controller.signal,
+      systemPrompt: 'system',
+      messages: [{ role: 'user', content: '你好' }],
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    controller.abort();
+    await expect(pending).rejects.toBeInstanceOf(ProviderRunCancelledError);
   });
 });

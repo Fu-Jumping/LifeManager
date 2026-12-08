@@ -113,6 +113,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     runId?: string,
   ): Promise<AIReflectionLetterResponse> =>
     ipcRenderer.invoke('ai:generate-reflection-letter', input, runId),
+  aiCancelRun: (runId: string): Promise<boolean> =>
+    ipcRenderer.invoke('ai:cancel-run', runId),
   // 流式 delta 订阅（runId 关联）：返回退订函数，模式对齐 focusSessionSubscribe。
   aiStreamSubscribe: (runId: string, callback: (event: AIChatStreamEvent) => void) => {
     const listener = (_event: unknown, streamEvent: AIChatStreamEvent) => {
@@ -123,7 +125,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('ai:stream-delta', listener);
     return () => ipcRenderer.removeListener('ai:stream-delta', listener);
   },
-  aiWebSearch: (input: { query: string }) => ipcRenderer.invoke('ai:web-search', input),
+  aiWebSearch: (
+    input: { query: string; runId?: string },
+    runId?: string,
+  ) => ipcRenderer.invoke('ai:web-search', input, runId),
   aiWebSearchReadConfig: (): Promise<AIWebSearchConfig | null> =>
     ipcRenderer.invoke('ai:web-search-config:read'),
   aiWebSearchSaveConfig: (config: AIWebSearchConfig): Promise<AIWebSearchConfig | null> =>

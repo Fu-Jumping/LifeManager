@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createProviderRegistry } from './providerRegistry';
 import { freeformChatWithAI } from './freeformChat';
+import { cancelAIRun, resetAIRunCancellationForTests } from './runCancellation';
 import type { AIFreeformChatInput } from '../../src/types/ai';
 
 const createJsonResponse = (status: number, body: unknown) =>
@@ -392,6 +393,41 @@ describe('AI freeform chat reasoning capture', () => {
       ok: false,
       error: { code: 'invalid-json' },
       reasoning: '用户在打招呼',
+    });
+  });
+
+  it('cancels in-flight freeform chat requests via runId and maps to cancelled', async () => {
+    resetAIRunCancellationForTests();
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>(
+      (_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      },
+    ));
+
+    const pending = freeformChatWithAI(
+      createBaseInput({ enableStreaming: false }),
+      {
+        apiKey: 'sk-test',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+        runId: 'run-freeform-cancel',
+      },
+    );
+
+    expect(cancelAIRun('run-freeform-cancel')).toBe(true);
+    const result = await pending;
+
+    expect(result).toMatchObject({
+      ok: false,
+      message: '已手动停止生成。',
+      error: {
+        code: 'cancelled',
+        retryable: false,
+        message: '已手动停止生成。',
+      },
     });
   });
 });

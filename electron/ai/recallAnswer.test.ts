@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createProviderRegistry } from './providerRegistry';
 import { recallAnswerWithAI } from './recallAnswer';
+import { cancelAIRun, resetAIRunCancellationForTests } from './runCancellation';
 import {
   buildAIRecallAnswerSystemPrompt,
   buildAIRecallAnswerUserPrompt,
@@ -157,5 +158,37 @@ describe('recall answer prompts（提示词组装单测）', () => {
 
     const withoutEvidence = buildAIRecallAnswerUserPrompt('问题', []);
     expect(withoutEvidence).toContain('（空）');
+  });
+
+  it('cancels in-flight recall answer requests via runId and maps to cancelled', async () => {
+    resetAIRunCancellationForTests();
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>(
+      (_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      },
+    ));
+
+    const pending = recallAnswerWithAI(createBaseInput(), {
+      apiKey: 'sk-test',
+      registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+      runId: 'run-recall-cancel',
+    });
+
+    expect(cancelAIRun('run-recall-cancel')).toBe(true);
+    const result = await pending;
+
+    expect(result).toMatchObject({
+      ok: false,
+      message: '已手动停止生成。',
+      error: {
+        code: 'cancelled',
+        retryable: false,
+        message: '已手动停止生成。',
+      },
+    });
   });
 });

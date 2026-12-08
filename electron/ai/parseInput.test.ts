@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { sendAIStreamDelta } from './streamBridge';
 import { parseAIInput } from './parseInput';
 import { ProviderValidationHttpError } from './providerRegistry';
+import { cancelAIRun, resetAIRunCancellationForTests } from './runCancellation';
 
 // 流事件出口替换为可观测的 mock（渲染端订阅不在本文件测试范围）。
 vi.mock('./streamBridge', () => ({ sendAIStreamDelta: vi.fn() }));
@@ -2235,5 +2236,99 @@ describe('parseAIInput empty journal draft guard (2.1.34)', () => {
 
     expect(result.ok).toBe(true);
     expect(result.parsed.dailySummaryDraft).toMatchObject({ appendText: '', showInLibrary: false });
+  });
+});
+
+describe('parseAIInput cancellation', () => {
+  beforeEach(() => {
+    resetAIRunCancellationForTests();
+    vi.mocked(sendAIStreamDelta).mockClear();
+  });
+
+  it('aborts in-flight requests, skips retries, and maps to cancelled error code', async () => {
+    const parseInputMock = vi.fn((request: { signal?: AbortSignal }) => new Promise<never>(
+      (_resolve, reject) => {
+        request.signal?.addEventListener('abort', () => {
+          const abortErr = new Error('aborted');
+          abortErr.name = 'AbortError';
+          reject(abortErr);
+        });
+      },
+    ));
+
+    const pending = parseAIInput(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1/',
+        model: 'gpt-4.1-mini',
+        enableStreaming: true,
+        input: '帮我记一下任务',
+        context: {
+          currentDate: '2026-10-12',
+          timezone: 'Asia/Shanghai',
+        },
+      },
+      {
+        apiKey: 'sk-openai',
+        registry: createRegistry({ parseInput: parseInputMock }),
+        runId: 'run-parse-cancel-1',
+      },
+    );
+
+    expect(cancelAIRun('run-parse-cancel-1')).toBe(true);
+    const result = await pending;
+
+    expect(parseInputMock).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      ok: false,
+      message: '已手动停止生成。',
+      error: {
+        code: 'cancelled',
+        retryable: false,
+        message: '已手动停止生成。',
+      },
+    });
+    expect(vi.mocked(sendAIStreamDelta)).toHaveBeenCalledWith(
+      'run-parse-cancel-1',
+      expect.objectContaining({
+        kind: 'error',
+        payload: '已手动停止生成。',
+      }),
+    );
+  });
+
+  it('short-circuits immediately when runId was cancelled before request arrival (tombstone)', async () => {
+    const parseInputMock = vi.fn();
+    cancelAIRun('run-parse-tombstone');
+
+    const result = await parseAIInput(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1/',
+        model: 'gpt-4.1-mini',
+        enableStreaming: false,
+        input: '帮我记一下任务',
+        context: {
+          currentDate: '2026-10-12',
+          timezone: 'Asia/Shanghai',
+        },
+      },
+      {
+        apiKey: 'sk-openai',
+        registry: createRegistry({ parseInput: parseInputMock }),
+        runId: 'run-parse-tombstone',
+      },
+    );
+
+    expect(parseInputMock).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: false,
+      message: '已手动停止生成。',
+      error: {
+        code: 'cancelled',
+        retryable: false,
+        message: '已手动停止生成。',
+      },
+    });
   });
 });

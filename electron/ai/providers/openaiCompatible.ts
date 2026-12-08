@@ -22,7 +22,10 @@ import type {
   ProviderValidationRequest,
   ProviderValidationSuccess,
 } from '../providerRegistry';
-import { ProviderValidationHttpError } from '../providerRegistry';
+import {
+  ProviderRunCancelledError,
+  ProviderValidationHttpError,
+} from '../providerRegistry';
 import {
   createSseDeltaFeeder,
   parseChatCompletionsStructuredBodyWithMeta,
@@ -55,12 +58,68 @@ const parseErrorMessage = async (response: Response): Promise<string> => {
   }
 };
 
-const createAbortSignal = (timeoutMs: number): AbortSignal | undefined => {
+export const createAbortSignal = (timeoutMs: number): AbortSignal | undefined => {
   if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
     return AbortSignal.timeout(timeoutMs);
   }
 
   return undefined;
+};
+
+export interface LinkedAbortSignal {
+  signal: AbortSignal | undefined;
+  dispose: () => void;
+}
+
+export const throwIfRunCancelled = (externalSignal?: AbortSignal): void => {
+  if (externalSignal?.aborted) {
+    throw new ProviderRunCancelledError();
+  }
+};
+
+/** 合并内部超时信号与外部取消信号，并在 finally 中显式解绑监听避免泄漏。 */
+export const createLinkedAbortSignal = (
+  timeoutSignal: AbortSignal | undefined,
+  externalSignal: AbortSignal | undefined,
+): LinkedAbortSignal => {
+  if (!externalSignal) {
+    return { signal: timeoutSignal, dispose: () => {} };
+  }
+  if (!timeoutSignal) {
+    return { signal: externalSignal, dispose: () => {} };
+  }
+
+  const controller = new AbortController();
+  const abortFromTimeout = () => {
+    if (!controller.signal.aborted) {
+      controller.abort(timeoutSignal.reason ?? new Error('timeout'));
+    }
+  };
+  const abortFromExternal = () => {
+    if (!controller.signal.aborted) {
+      controller.abort(externalSignal.reason ?? new ProviderRunCancelledError());
+    }
+  };
+
+  if (externalSignal.aborted) {
+    abortFromExternal();
+    return { signal: controller.signal, dispose: () => {} };
+  }
+  if (timeoutSignal.aborted) {
+    abortFromTimeout();
+    return { signal: controller.signal, dispose: () => {} };
+  }
+
+  timeoutSignal.addEventListener('abort', abortFromTimeout, { once: true });
+  externalSignal.addEventListener('abort', abortFromExternal, { once: true });
+
+  return {
+    signal: controller.signal,
+    dispose: () => {
+      timeoutSignal.removeEventListener('abort', abortFromTimeout);
+      externalSignal.removeEventListener('abort', abortFromExternal);
+    },
+  };
 };
 
 /* ---------- 流式超时拆分：首字节超时 + chunk 间隔超时（替代全程总超时） ---------- */
@@ -140,24 +199,46 @@ export const readStreamingResponseText = async (
   deps: {
     timeout: StreamTimeoutController;
     feeder: ReturnType<typeof createSseDeltaFeeder> | null;
+    externalSignal?: AbortSignal;
   },
 ): Promise<string> => {
+  throwIfRunCancelled(deps.externalSignal);
   deps.timeout.onHeaders();
   const body = response.body;
   if (!body || typeof body.getReader !== 'function') {
-    const text = await response.text();
-    deps.timeout.onChunk();
-    deps.feeder?.push(text);
-    deps.feeder?.end();
-    return text;
+    try {
+      const text = await response.text();
+      throwIfRunCancelled(deps.externalSignal);
+      deps.timeout.onChunk();
+      deps.feeder?.push(text);
+      deps.feeder?.end();
+      return text;
+    } catch (error) {
+      if (error instanceof ProviderRunCancelledError || deps.externalSignal?.aborted) {
+        throw new ProviderRunCancelledError();
+      }
+      if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+        throw new Error('timeout');
+      }
+      throw error;
+    } finally {
+      deps.timeout.dispose();
+    }
   }
 
   const reader = body.getReader();
   const decoder = new TextDecoder();
+  const onExternalAbort = () => {
+    void reader.cancel(new ProviderRunCancelledError()).catch(() => undefined);
+  };
+  deps.externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+
   let fullText = '';
   try {
     for (;;) {
+      throwIfRunCancelled(deps.externalSignal);
       const { done, value } = await reader.read();
+      throwIfRunCancelled(deps.externalSignal);
       if (done) {
         break;
       }
@@ -173,35 +254,62 @@ export const readStreamingResponseText = async (
     }
     deps.feeder?.end();
   } catch (error) {
+    if (error instanceof ProviderRunCancelledError || deps.externalSignal?.aborted) {
+      throw new ProviderRunCancelledError();
+    }
     // 拆分超时中断发生在读流阶段：与请求阶段一致归一化为 timeout（上层按重试语义处理）。
     if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
       throw new Error('timeout');
     }
     throw error;
   } finally {
+    deps.externalSignal?.removeEventListener('abort', onExternalAbort);
     deps.timeout.dispose();
   }
   return fullText;
 };
 
-/** 发起请求：流式走拆分超时信号，非流式保持全程 AbortSignal.timeout 不变。 */
+/** 发起请求：流式走拆分超时信号，非流式保持全程 AbortSignal.timeout，并联合外部取消信号。 */
 const postJsonWithStreamSupport = async (
   fetchImpl: typeof fetch,
   url: string,
   headers: Record<string, string>,
   body: Record<string, unknown>,
-  request: { timeoutMs: number; enableStreaming?: boolean },
+  request: { timeoutMs: number; enableStreaming?: boolean; signal?: AbortSignal },
   surface: AIValidationSurface,
   timeouts: StreamTimeoutOptions,
-): Promise<{ response: Response; timeout: StreamTimeoutController | null }> => {
+): Promise<{
+  response: Response;
+  timeout: StreamTimeoutController | null;
+  disposeSignal: () => void;
+}> => {
+  throwIfRunCancelled(request.signal);
+
   if (request.enableStreaming !== true) {
-    return {
-      response: await postJson(fetchImpl, url, headers, body, request.timeoutMs, surface),
-      timeout: null,
-    };
+    const linked = createLinkedAbortSignal(
+      createAbortSignal(request.timeoutMs),
+      request.signal,
+    );
+    try {
+      const response = await postJson(
+        fetchImpl,
+        url,
+        headers,
+        body,
+        request.timeoutMs,
+        surface,
+        linked.signal,
+        request.signal,
+      );
+      return { response, timeout: null, disposeSignal: linked.dispose };
+    } catch (error) {
+      linked.dispose();
+      throw error;
+    }
   }
 
   const timeout = createStreamTimeoutController(timeouts);
+  const linked = createLinkedAbortSignal(timeout.signal, request.signal);
   try {
     const response = await postJson(
       fetchImpl,
@@ -210,10 +318,12 @@ const postJsonWithStreamSupport = async (
       body,
       request.timeoutMs,
       surface,
-      timeout.signal,
+      linked.signal,
+      request.signal,
     );
-    return { response, timeout };
+    return { response, timeout, disposeSignal: linked.dispose };
   } catch (error) {
+    linked.dispose();
     timeout.dispose();
     throw error;
   }
@@ -226,12 +336,17 @@ const readAndParseStreamingBody = async <T>(
   timeout: StreamTimeoutController,
   onDelta: ProviderStreamDeltaCallbacks | undefined,
   parse: (text: string, callbacks?: ProviderStreamDeltaCallbacks) => T,
+  externalSignal?: AbortSignal,
 ): Promise<T> => {
   try {
     const feeder = onDelta
       ? createSseDeltaFeeder({ forResponses: surface === 'responses' }, onDelta)
       : null;
-    const text = await readStreamingResponseText(response, { timeout, feeder });
+    const text = await readStreamingResponseText(response, {
+      timeout,
+      feeder,
+      externalSignal,
+    });
     // 回调只由 feeder 实时派发一次；最终整段解析不再重放，避免上层增量翻倍。
     return parse(text);
   } finally {
@@ -247,7 +362,9 @@ const postJson = async (
   timeoutMs: number,
   surface: AIValidationSurface,
   signalOverride?: AbortSignal,
+  externalSignal?: AbortSignal,
 ): Promise<Response> => {
+  throwIfRunCancelled(externalSignal);
   try {
     return await fetchImpl(url, {
       method: 'POST',
@@ -259,6 +376,9 @@ const postJson = async (
       signal: signalOverride ?? createAbortSignal(timeoutMs),
     });
   } catch (error) {
+    if (error instanceof ProviderRunCancelledError || externalSignal?.aborted) {
+      throw new ProviderRunCancelledError();
+    }
     if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
       throw new Error('timeout');
     }
@@ -458,8 +578,22 @@ const getChatSuccessMessage = (
 const extractChatSurfaceMeta = async (
   surface: AIValidationSurface,
   response: Response,
+  externalSignal?: AbortSignal,
 ): Promise<PlainTextWithReasoning> => {
-  const text = await response.text();
+  throwIfRunCancelled(externalSignal);
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (error) {
+    if (error instanceof ProviderRunCancelledError || externalSignal?.aborted) {
+      throw new ProviderRunCancelledError();
+    }
+    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+      throw new Error('timeout');
+    }
+    throw error;
+  }
+  throwIfRunCancelled(externalSignal);
   return surface === 'responses'
     ? extractResponsesPlainTextWithMeta(text)
     : extractChatPlainTextWithMeta(text);
@@ -482,8 +616,22 @@ const getSuccessMessage = (
 const parseStructuredResult = async (
   surface: AIValidationSurface,
   response: Response,
+  externalSignal?: AbortSignal,
 ): Promise<StructuredBodyWithReasoning> => {
-  const text = await response.text();
+  throwIfRunCancelled(externalSignal);
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (error) {
+    if (error instanceof ProviderRunCancelledError || externalSignal?.aborted) {
+      throw new ProviderRunCancelledError();
+    }
+    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+      throw new Error('timeout');
+    }
+    throw error;
+  }
+  throwIfRunCancelled(externalSignal);
   return surface === 'responses'
     ? parseResponsesStructuredBodyWithMeta(text)
     : parseChatCompletionsStructuredBodyWithMeta(text);
@@ -608,7 +756,7 @@ export const createOpenAICompatibleProvider = (deps: {
       const requestAndConsumeParse = async (
         surface: AIValidationSurface,
       ): Promise<StructuredBodyWithReasoning> => {
-        const { response, timeout } = await postJsonWithStreamSupport(
+        const { response, timeout, disposeSignal } = await postJsonWithStreamSupport(
           fetchImpl,
           `${request.baseUrl}${getSurfacePath(surface)}`,
           authHeaders,
@@ -618,28 +766,39 @@ export const createOpenAICompatibleProvider = (deps: {
           streamTimeoutOptions,
         );
 
-        if (!response.ok) {
-          timeout?.dispose();
-          throw new ProviderValidationHttpError(
-            response.status,
-            await parseErrorMessage(response),
+        try {
+          throwIfRunCancelled(request.signal);
+          if (!response.ok) {
+            throw new ProviderValidationHttpError(
+              response.status,
+              await parseErrorMessage(response),
+              surface,
+            );
+          }
+
+          if (!timeout) {
+            return await parseStructuredResult(surface, response, request.signal);
+          }
+
+          return await readAndParseStreamingBody(
+            response,
             surface,
+            timeout,
+            onDelta,
+            (text, callbacks) => (surface === 'responses'
+              ? parseResponsesStructuredBodyWithMeta(text, callbacks)
+              : parseChatCompletionsStructuredBodyWithMeta(text, callbacks)),
+            request.signal,
           );
+        } catch (error) {
+          if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
+            throw new ProviderRunCancelledError();
+          }
+          throw error;
+        } finally {
+          disposeSignal();
+          timeout?.dispose();
         }
-
-        if (!timeout) {
-          return parseStructuredResult(surface, response);
-        }
-
-        return readAndParseStreamingBody(
-          response,
-          surface,
-          timeout,
-          onDelta,
-          (text, callbacks) => (surface === 'responses'
-            ? parseResponsesStructuredBodyWithMeta(text, callbacks)
-            : parseChatCompletionsStructuredBodyWithMeta(text, callbacks)),
-        );
       };
 
       let usedSurface = primarySurface;
@@ -647,6 +806,9 @@ export const createOpenAICompatibleProvider = (deps: {
       try {
         structured = await requestAndConsumeParse(primarySurface);
       } catch (primaryError) {
+        if (primaryError instanceof ProviderRunCancelledError || request.signal?.aborted) {
+          throw new ProviderRunCancelledError();
+        }
         const canFallback =
           primaryError instanceof ProviderValidationHttpError
           && Boolean(fallbackSurface)
@@ -719,7 +881,7 @@ export const createOpenAICompatibleProvider = (deps: {
       const requestAndConsumeChat = async (
         surface: AIValidationSurface,
       ): Promise<PlainTextWithReasoning> => {
-        const { response, timeout } = await postJsonWithStreamSupport(
+        const { response, timeout, disposeSignal } = await postJsonWithStreamSupport(
           fetchImpl,
           `${request.baseUrl}${getSurfacePath(surface)}`,
           authHeaders,
@@ -729,28 +891,39 @@ export const createOpenAICompatibleProvider = (deps: {
           streamTimeoutOptions,
         );
 
-        if (!response.ok) {
-          timeout?.dispose();
-          throw new ProviderValidationHttpError(
-            response.status,
-            await parseErrorMessage(response),
+        try {
+          throwIfRunCancelled(request.signal);
+          if (!response.ok) {
+            throw new ProviderValidationHttpError(
+              response.status,
+              await parseErrorMessage(response),
+              surface,
+            );
+          }
+
+          if (!timeout) {
+            return await extractChatSurfaceMeta(surface, response, request.signal);
+          }
+
+          return await readAndParseStreamingBody(
+            response,
             surface,
+            timeout,
+            onDelta,
+            (text, callbacks) => (surface === 'responses'
+              ? extractResponsesPlainTextWithMeta(text, callbacks)
+              : extractChatPlainTextWithMeta(text, callbacks)),
+            request.signal,
           );
+        } catch (error) {
+          if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
+            throw new ProviderRunCancelledError();
+          }
+          throw error;
+        } finally {
+          disposeSignal();
+          timeout?.dispose();
         }
-
-        if (!timeout) {
-          return extractChatSurfaceMeta(surface, response);
-        }
-
-        return readAndParseStreamingBody(
-          response,
-          surface,
-          timeout,
-          onDelta,
-          (text, callbacks) => (surface === 'responses'
-            ? extractResponsesPlainTextWithMeta(text, callbacks)
-            : extractChatPlainTextWithMeta(text, callbacks)),
-        );
       };
 
       let usedSurface = primarySurface;
@@ -758,6 +931,9 @@ export const createOpenAICompatibleProvider = (deps: {
       try {
         chatMeta = await requestAndConsumeChat(primarySurface);
       } catch (primaryError) {
+        if (primaryError instanceof ProviderRunCancelledError || request.signal?.aborted) {
+          throw new ProviderRunCancelledError();
+        }
         const canFallback =
           primaryError instanceof ProviderValidationHttpError
           && Boolean(fallbackSurface)
