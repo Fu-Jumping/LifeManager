@@ -38,6 +38,23 @@ export const GlobeIcon = makeFigmaWorkbenchIcon('globe');
 export const BookIcon = makeFigmaWorkbenchIcon('book');
 export const BroomIcon = makeFigmaWorkbenchIcon('broom');
 export const SendIcon = makeFigmaWorkbenchIcon('send');
+export const StopIcon: React.FC<AIWorkbenchIconProps> = ({
+  size = 14,
+  style,
+  className,
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 16 16"
+    fill="currentColor"
+    aria-hidden={true}
+    style={style}
+    className={className}
+  >
+    <rect x="3" y="3" width="10" height="10" rx="2" />
+  </svg>
+);
 export const MoonIcon = makeFigmaWorkbenchIcon('moon');
 export const LightbulbIcon = makeFigmaWorkbenchIcon('lightbulb');
 export const CheckIcon = makeFigmaWorkbenchIcon('check');

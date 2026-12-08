@@ -9,6 +9,7 @@ import {
   BroomIcon,
   GlobeIcon,
   SendIcon,
+  StopIcon,
 } from './aiWorkbenchIcons';
 import { ModelSelect } from './ModelSelect';
 import { ReasoningEffortSelect } from './ReasoningEffortSelect';
@@ -37,6 +38,7 @@ export interface ComposerBarProps {
    */
   onChange: (value: string) => void;
   onSend: (text: string) => void;
+  onCancel?: () => void;
   onModelChange: (model: string) => void;
   onModelOptionsRefresh: () => void;
   onReasoningEffortChange: (effort: AIModelReasoningEffort) => void;
@@ -83,6 +85,7 @@ export const ComposerBar = memo(function ComposerBar ({
   focusSignal,
   onChange,
   onSend,
+  onCancel,
   onModelChange,
   onModelOptionsRefresh,
   onReasoningEffortChange,
@@ -126,6 +129,9 @@ export const ComposerBar = memo(function ComposerBar ({
   };
 
   const submitDraft = () => {
+    if (busy) {
+      return;
+    }
     const text = draft.trim();
     if (!text) {
       return;
@@ -221,16 +227,29 @@ export const ComposerBar = memo(function ComposerBar ({
             <BroomIcon size={14} strokeWidth={2.1} />
             <span>清空上下文</span>
           </button>
-          <button
-            type="button"
-            className="aiwb-send"
-            aria-label="发送"
-            aria-busy={busy}
-            data-busy={busy || undefined}
-            onClick={submitDraft}
-          >
-            <SendIcon size={16} strokeWidth={2.4} />
-          </button>
+          {busy && onCancel ? (
+            <button
+              type="button"
+              className="aiwb-send aiwb-send--stop"
+              aria-label="停止生成"
+              data-testid="ai-chat-stop"
+              title="停止生成"
+              onClick={onCancel}
+            >
+              <StopIcon size={14} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="aiwb-send"
+              aria-label="发送"
+              aria-busy={busy}
+              data-busy={busy || undefined}
+              onClick={submitDraft}
+            >
+              <SendIcon size={16} strokeWidth={2.4} />
+            </button>
+          )}
         </div>
       </div>
     </section>

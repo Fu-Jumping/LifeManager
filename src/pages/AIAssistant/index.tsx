@@ -1233,9 +1233,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     // 仅在挂载时恢复一次。
   }, []);
 
-  const persistChatSessionPatch = async (patch: Partial<AIChatSession>): Promise<AIChatSession> => {
+  const persistChatSessionPatch = async (
+    patch: Partial<AIChatSession>,
+    options?: { baseSession?: AIChatSession | null },
+  ): Promise<AIChatSession> => {
     const nowIso = new Date().toISOString();
-    const baseSession = activeChatSession ?? chatSession;
+    const baseSession = options?.baseSession ?? activeChatSession ?? chatSession;
+    const currentSessionId = (activeChatSession ?? chatSession).id;
     const nextSession: AIChatSession = {
       ...baseSession,
       topicKey: baseSession.topicKey ?? chatTopicKey,
@@ -1247,7 +1251,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       archivedAt: patch.archivedAt ?? baseSession.archivedAt ?? null,
     };
 
-    setActiveChatSession(nextSession);
+    if (nextSession.id === currentSessionId) {
+      setActiveChatSession(nextSession);
+    }
     await aiChatRepository.saveSession(nextSession);
     return nextSession;
   };
@@ -1259,6 +1265,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     proposals?: AIActionProposal[];
     executions?: AIActionExecution[];
     clarifications?: AIClarificationState[];
+    session?: AIChatSession | null;
   } | null>(null);
   const [chatPersistWarning, setChatPersistWarning] = useState(false);
 
@@ -1268,9 +1275,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     proposals?: AIActionProposal[];
     executions?: AIActionExecution[];
     clarifications?: AIClarificationState[];
+    session?: AIChatSession | null;
   }) => {
     // 首条用户消息自动生成会话标题（仅覆盖默认标题，不覆盖用户语义的历史标题）。
-    const baseSession = activeChatSession ?? chatSession;
+    const baseSession = result.session ?? activeChatSession ?? chatSession;
     const autoTitle = shouldDeriveConversationTitle(baseSession)
       ? deriveConversationTitle(result.userMessage.text ?? '')
       : undefined;
@@ -1340,7 +1348,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...(result.clarifications && result.clarifications.length > 0
           ? { clarifications: result.clarifications }
           : {}),
-      });
+      }, { baseSession });
     } catch (error) {
       persistFailures.push(`会话状态保存失败：${describeError(error)}`);
     }
@@ -1353,6 +1361,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         assistantMessage,
         proposals,
         executions,
+        ...(result.session ? { session: result.session } : {}),
         ...(result.clarifications && result.clarifications.length > 0
           ? { clarifications: result.clarifications }
           : {}),
@@ -1470,6 +1479,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         ...(message.createdAt ? { createdAt: message.createdAt } : {}),
       }));
     const snapshot = await snapshotPromise;
+    if (stream?.isCancelled?.()) {
+      return;
+    }
     // 外搜确认闭环：会话内已回答过确认澄清时注入会话级授权，联网搜索提及
     // 本地记录不再重复询问（'allow-local-context' 才携带摘要外发）。
     const webSearchConsent = readWebSearchConsent(chatClarificationsRef.current);
@@ -1488,7 +1500,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       toolState: chatToolState,
       activeDate: effectiveActiveDate,
       weekRange: effectiveWeekRange,
-      ...(stream ? { runId: stream.runId, onDelta: stream.onDelta } : {}),
+      ...(stream ? {
+        runId: stream.runId,
+        isCancelled: stream.isCancelled,
+        ...(stream.onDelta ? { onDelta: stream.onDelta } : {}),
+      } : {}),
       // 占位与正式 assistant 消息共用同一 id（收口原地替换不重挂载）：
       // 预指定 id 经编排器 createAssistantMessage 消费（complete 与失败结果均透传）。
       ...(stream?.assistantMessageId ? { assistantMessageId: stream.assistantMessageId } : {}),
@@ -1511,6 +1527,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         }
         : {}),
     });
+
+    // 若本回合已在停止操作后晚到返回，彻底忽略后续写信、提案与入库动作。
+    if (stream?.isCancelled?.() || result.cancelled) {
+      return;
+    }
 
     // 结构化留存不可断：复盘结论先落信件实体（对账锚点），聊天只是形式。
     if (result.reflectionLetter) {
@@ -1659,6 +1680,19 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     toolState: chatToolState,
     streamingEnabled,
     onSendMessage: handleSendChatMessage,
+    onCancelTurn: async (settled) => {
+      await persistChatTurnResult({
+        userMessage: settled.userMessage,
+        assistantMessage: settled.assistantMessage,
+        session: settled.session,
+      });
+      try {
+        const sessions = await aiChatRepository.readActiveSessions();
+        setChatSessions(sessions);
+      } catch {
+        // 刷新列表失败不阻断已停止态保留。
+      }
+    },
     onClearMessages: async () => {
       await aiChatRepository.clearSessionMessages(
         chatController.activeSession?.id ?? chatSession.id,
@@ -4873,6 +4907,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             placeholder="继续追问，或输入指令（如：把周五的任务移到上午）..."
             onChange={handleChatComposerChange}
             onSend={handleSendComposerMessage}
+            onCancel={chatController.cancelTurn}
             onModelChange={handleChatModelChange}
             onModelOptionsRefresh={chatModelOptionsState.refresh}
             onReasoningEffortChange={handleChatReasoningEffortChange}

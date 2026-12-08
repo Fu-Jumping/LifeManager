@@ -91,8 +91,10 @@ export interface RunAIChatTurnInput {
    * 提供时跳过确认澄清直接搜索；'allow-local-context' 表示允许携带本地摘要。
    */
   webSearchConsent?: 'query-only' | 'allow-local-context';
-  /** 流式轮次关联 id：存在时 provider 增量经 aiClient 订阅转发给 onDelta。 */
+  /** 流式轮次关联 id：存在时 provider 增量经 aiClient 订阅转发给 onDelta，并支持主进程真取消。 */
   runId?: string;
+  /** 本轮是否已被用户手动停止；命中时在各异步返回点与写库前立即短路。 */
+  isCancelled?: () => boolean;
   /** 流式事件出口（正文/思考增量与过程状态）。缺省走整段语义。 */
   onDelta?: (event: AIChatStreamEvent) => void;
   /**
@@ -119,6 +121,8 @@ export interface RunAIChatTurnResult {
   reflectionLetter?: SaveReflectionLetterInput;
   /** 阶段 3（R3）：本轮命中的路由 id（M5 多轮视野输入侧，additive 字段）。 */
   routeId?: AIRouteId;
+  /** 本回合因用户主动停止而短路收口（不落业务写入）。 */
+  cancelled?: boolean;
 }
 
 export interface AIWebSearchResult {
@@ -128,7 +132,7 @@ export interface AIWebSearchResult {
    * 搜索执行状态（对齐 aiWebSearch 服务的 RunAIWebSearchResult.status）。
    * 缺省视为已搜索（向后兼容旧调用方）；非 'searched' 一律按服务不可用如实提示。
    */
-  status?: 'disabled' | 'requires-consent' | 'unavailable' | 'searched';
+  status?: 'disabled' | 'requires-consent' | 'unavailable' | 'searched' | 'cancelled';
 }
 
 export interface AIChatOrchestratorDeps {
@@ -148,6 +152,7 @@ export interface AIChatOrchestratorDeps {
   runAIWebSearch?: (input: {
     query: string;
     sendLocalContext: boolean;
+    runId?: string;
   }) => Promise<AIWebSearchResult>;
   /**
    * 阶段 1 回合事务收口（根治 H1）：可选持久化出口——每条执行/提案产生即落库，
@@ -773,13 +778,17 @@ const createFailureResult = (
   };
 };
 
-/** 流式开启（runId + onDelta 齐备）时构造 aiClient 的订阅选项；缺省 undefined 走整段。 */
+/** 只要存在 runId 即透传给 aiClient（非流式同样需要 runId 支撑主进程取消）。 */
 const resolveStreamOptions = (
   input: Pick<RunAIChatTurnInput, 'runId' | 'onDelta'>,
-): { runId: string; onDelta: (event: AIChatStreamEvent) => void } | undefined =>
-  input.runId && input.onDelta
+): { runId: string; onDelta?: (event: AIChatStreamEvent) => void } | undefined => {
+  if (!input.runId) {
+    return undefined;
+  }
+  return input.onDelta
     ? { runId: input.runId, onDelta: input.onDelta }
-    : undefined;
+    : { runId: input.runId };
+};
 
 /**
  * 结构化链路（coach/capture parse/reflection）的流式订阅包装（流式#3）：
@@ -789,9 +798,12 @@ const resolveStreamOptions = (
  */
 const createStructuredStreamOptions = (
   input: Pick<RunAIChatTurnInput, 'runId' | 'onDelta'>,
-): { runId: string; onDelta: (event: AIChatStreamEvent) => void } | undefined => {
-  if (!input.runId || !input.onDelta) {
+): { runId: string; onDelta?: (event: AIChatStreamEvent) => void } | undefined => {
+  if (!input.runId) {
     return undefined;
+  }
+  if (!input.onDelta) {
+    return { runId: input.runId };
   }
   const upstreamOnDelta = input.onDelta;
   return {
@@ -826,6 +838,23 @@ export const createAIChatOrchestrator = (
   const buildReflectionPack = deps.buildReflectionPack ?? buildWeeklyReflectionPack;
   const createId = deps.createId ?? createDefaultId;
 
+  const isTurnCancelled = (input: RunAIChatTurnInput): boolean =>
+    input.isCancelled?.() === true;
+
+  const createCancelledResult = (input: RunAIChatTurnInput): RunAIChatTurnResult => ({
+    userMessage: createUserMessage(input, createId),
+    assistantMessage: createAssistantMessage(
+      input,
+      createId,
+      [],
+      'complete',
+    ),
+    proposals: [],
+    executions: [],
+    clarifications: [],
+    cancelled: true,
+  });
+
   const complete = (
     input: RunAIChatTurnInput,
     blocks: AIChatBlock[],
@@ -853,8 +882,14 @@ export const createAIChatOrchestrator = (
 
   /** 阶段 1：提案产生即经 turnSink 落库（best-effort，失败由 sink 记账；
    * 与执行同款防御性兜底——sink 实现异常不得掀翻回合语义）。 */
-  const recordProposalsViaSink = async (proposals: AIActionProposal[]): Promise<void> => {
+  const recordProposalsViaSink = async (
+    input: RunAIChatTurnInput,
+    proposals: AIActionProposal[],
+  ): Promise<void> => {
     for (const proposal of proposals) {
+      if (isTurnCancelled(input)) {
+        return;
+      }
       try {
         await deps.turnSink?.recordProposal(proposal);
       } catch {
@@ -881,6 +916,9 @@ export const createAIChatOrchestrator = (
     const failureWarnings: string[] = [];
     const failedProposalIds = new Set<string>();
     for (const proposal of proposals) {
+      if (isTurnCancelled(input)) {
+        break;
+      }
       if (proposal.executionMode !== 'auto') {
         continue;
       }
@@ -962,7 +1000,11 @@ export const createAIChatOrchestrator = (
     const result = await deps.runAIWebSearch?.({
       query: input.text,
       sendLocalContext: input.webSearchConsent === 'allow-local-context',
+      ...(input.runId ? { runId: input.runId } : {}),
     });
+    if (isTurnCancelled(input) || result?.status === 'cancelled') {
+      return createCancelledResult(input);
+    }
     const searchFinishedAt = getNowIso(input);
 
     const searched = Boolean(result)
@@ -1032,7 +1074,10 @@ export const createAIChatOrchestrator = (
     const blockedProposals = proposals.filter((proposal) =>
       proposal.riskLevel === 'blocked' || proposal.executionMode === 'blocked');
     if (blockedProposals.length === proposals.length) {
-      await recordProposalsViaSink(proposals);
+      if (isTurnCancelled(input)) {
+        return createCancelledResult(input);
+      }
+      await recordProposalsViaSink(input, proposals);
       return complete(input, [
         {
           kind: 'warning',
@@ -1045,7 +1090,10 @@ export const createAIChatOrchestrator = (
 
     const clarifications = buildClarifications({ proposals });
     if (clarifications.length > 0) {
-      await recordProposalsViaSink(proposals);
+      if (isTurnCancelled(input)) {
+        return createCancelledResult(input);
+      }
+      await recordProposalsViaSink(input, proposals);
       // 话术按澄清类型区分：risk-confirm（高风险/删除类）没有「多个目标」，
       // 统一说「多个可能目标」会答非所问。
       const hasRiskConfirm = clarifications.some((state) => state.kind === 'risk-confirm');
@@ -1063,9 +1111,15 @@ export const createAIChatOrchestrator = (
       });
     }
 
+    if (isTurnCancelled(input)) {
+      return createCancelledResult(input);
+    }
     const { executions, failureWarnings, proposals: effectiveProposals } =
       await executeAutoProposals(input, proposals);
-    await recordProposalsViaSink(effectiveProposals);
+    if (isTurnCancelled(input)) {
+      return createCancelledResult(input);
+    }
+    await recordProposalsViaSink(input, effectiveProposals);
 
     const blocks: AIChatBlock[] = [
       {
@@ -1142,6 +1196,9 @@ export const createAIChatOrchestrator = (
         quality: todaySleepRecord.quality ?? null,
       }
       : undefined;
+    if (isTurnCancelled(input)) {
+      return createCancelledResult(input);
+    }
     const coachResult = await coach({
       providerPreset: input.provider.providerPreset,
       baseUrl: input.provider.baseUrl,
@@ -1162,6 +1219,10 @@ export const createAIChatOrchestrator = (
       },
       contextPack,
     }, createStructuredStreamOptions(input));
+
+    if (isTurnCancelled(input) || (!coachResult.ok && coachResult.error.code === 'cancelled')) {
+      return createCancelledResult(input);
+    }
 
     const adviceThinkingBlock = toThinkingBlock(coachResult.reasoning);
     const blocks: AIChatBlock[] = [
@@ -1242,6 +1303,9 @@ export const createAIChatOrchestrator = (
       }));
 
     try {
+      if (isTurnCancelled(input)) {
+        return createCancelledResult(input);
+      }
       const answerResult = await recallAnswerClient({
         providerPreset: input.provider.providerPreset,
         baseUrl: input.provider.baseUrl,
@@ -1255,6 +1319,10 @@ export const createAIChatOrchestrator = (
           : {}),
         history: input.chatHistory ?? [],
       }, resolveStreamOptions(input));
+
+      if (isTurnCancelled(input) || (!answerResult.ok && answerResult.error.code === 'cancelled')) {
+        return createCancelledResult(input);
+      }
 
       const replyText = answerResult.ok ? answerResult.replyText.trim() : '';
       if (!replyText) {
@@ -1275,6 +1343,9 @@ export const createAIChatOrchestrator = (
         },
       ]);
     } catch {
+      if (isTurnCancelled(input)) {
+        return createCancelledResult(input);
+      }
       return complete(input, fallbackBlocks);
     }
   };
@@ -1334,7 +1405,8 @@ export const createAIChatOrchestrator = (
     // 重写问句是回看问法（「上上周我做了什么」）时交回回看路由（带区间召回），
     // 不落兜底自由聊天——RM61 串周的最后一段路径。
     if (isRecallQuestion(rewritten)) {
-      return withRoute('recall', await handleRecall(input, notesEvidence));
+      const recallResult = await handleRecall(input, notesEvidence);
+      return recallResult.cancelled ? recallResult : withRoute('recall', recallResult);
     }
     return null;
   };
@@ -1360,7 +1432,10 @@ export const createAIChatOrchestrator = (
   const runFreeformChatTurn = async (
     input: RunAIChatTurnInput,
     options?: { contextSummarySuffix?: string },
-  ): Promise<{ text: string; reasoning?: string } | null> => {
+  ): Promise<{ text: string; reasoning?: string; cancelled?: boolean } | null> => {
+    if (isTurnCancelled(input)) {
+      return { text: '', cancelled: true };
+    }
     try {
       const result = await freeformChat({
         providerPreset: input.provider.providerPreset,
@@ -1385,6 +1460,10 @@ export const createAIChatOrchestrator = (
         },
       }, resolveStreamOptions(input));
 
+      if (isTurnCancelled(input) || (!result.ok && result.error.code === 'cancelled')) {
+        return { text: '', cancelled: true };
+      }
+
       const replyText = result.ok ? result.replyText.trim() : '';
       if (!replyText) {
         // 失败/空回复不再一律吞掉思考（2026-11-15）：失败结果已保留 reasoning 时
@@ -1398,6 +1477,9 @@ export const createAIChatOrchestrator = (
         ...(result.reasoning?.trim() ? { reasoning: result.reasoning.trim() } : {}),
       };
     } catch {
+      if (isTurnCancelled(input)) {
+        return { text: '', cancelled: true };
+      }
       return null;
     }
   };
@@ -1650,7 +1732,13 @@ export const createAIChatOrchestrator = (
   const handleCapture = async (
     input: RunAIChatTurnInput,
   ): Promise<RunAIChatTurnResult> => {
+    if (isTurnCancelled(input)) {
+      return createCancelledResult(input);
+    }
     const result = await runCaptureParse(input);
+    if (isTurnCancelled(input) || (!result.ok && result.error.code === 'cancelled')) {
+      return createCancelledResult(input);
+    }
 
     if (!result.ok) {
       // 失败也保留思考（2026-11-15）：结构化失败时用户最需要看到模型想了什么。
@@ -1706,6 +1794,9 @@ export const createAIChatOrchestrator = (
       // 没有可提取内容时按对话兜底：模型自由回复（带会话历史），
       // 失败再降级为提取阶段的澄清文案，避免“0 条候选”的假成功。
       const freeformTurn = await runFreeformChatTurn(input);
+      if (isTurnCancelled(input) || freeformTurn?.cancelled) {
+        return createCancelledResult(input);
+      }
       if (freeformTurn && freeformTurn.text) {
         const thinkingBlock = toThinkingBlock(freeformTurn.reasoning);
         return complete(input, [
@@ -1787,12 +1878,21 @@ export const createAIChatOrchestrator = (
       }))
       .filter((proposal): proposal is AIActionProposal => proposal !== null);
 
+    if (isTurnCancelled(input)) {
+      return createCancelledResult(input);
+    }
     const {
       executions: updateExecutions,
       failureWarnings: updateFailureWarnings,
       proposals: effectiveUpdateProposals,
     } = await executeAutoProposals(input, updateProposals);
-    await recordProposalsViaSink(effectiveUpdateProposals);
+    if (isTurnCancelled(input)) {
+      return createCancelledResult(input);
+    }
+    await recordProposalsViaSink(input, effectiveUpdateProposals);
+    if (isTurnCancelled(input)) {
+      return createCancelledResult(input);
+    }
 
     if (effectiveUpdateProposals.length > 0) {
       blocks.push({
@@ -1867,6 +1967,9 @@ export const createAIChatOrchestrator = (
     input: RunAIChatTurnInput,
     routeResult: RunAIChatTurnResult,
   ): Promise<RunAIChatTurnResult> => {
+    if (routeResult.cancelled || isTurnCancelled(input)) {
+      return routeResult.cancelled ? routeResult : createCancelledResult(input);
+    }
     if (!shouldRunParallelCapture(input.text)) {
       return routeResult;
     }
@@ -1874,6 +1977,9 @@ export const createAIChatOrchestrator = (
       return routeResult;
     }
     const extraction = await runCaptureParse(input);
+    if (isTurnCancelled(input) || (!extraction.ok && extraction.error.code === 'cancelled')) {
+      return createCancelledResult(input);
+    }
     if (!extraction.ok) {
       return routeResult;
     }
@@ -1911,6 +2017,9 @@ export const createAIChatOrchestrator = (
     input: RunAIChatTurnInput,
   ): Promise<RunAIChatTurnResult> => {
     const supportTurn = await runFreeformChatTurn(input);
+    if (isTurnCancelled(input) || supportTurn?.cancelled) {
+      return createCancelledResult(input);
+    }
     if (supportTurn && supportTurn.text) {
       const thinkingBlock = toThinkingBlock(supportTurn.reasoning);
       return complete(input, [
@@ -1939,6 +2048,9 @@ export const createAIChatOrchestrator = (
       ...(input.reflectionOptions?.includeJournalExcerpts ? { includeJournalExcerpts: true } : {}),
       ...(excludedDomains.length > 0 ? { excludedDomains } : {}),
     });
+    if (isTurnCancelled(input)) {
+      return createCancelledResult(input);
+    }
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai';
     const result = await runReflection({
       providerPreset: input.provider.providerPreset,
@@ -1951,6 +2063,10 @@ export const createAIChatOrchestrator = (
       weekPack: pack,
       ...(input.text.trim() ? { userRequest: input.text.trim() } : {}),
     }, createStructuredStreamOptions(input));
+
+    if (isTurnCancelled(input) || (!result.ok && result.error.code === 'cancelled')) {
+      return createCancelledResult(input);
+    }
 
     if (!result.ok) {
       // 失败也保留思考（2026-11-15）：反思信结构化失败时展示模型思考过程。
@@ -2060,6 +2176,10 @@ export const createAIChatOrchestrator = (
         + '也不要拆解任务。',
     });
 
+    if (isTurnCancelled(input) || writingTurn?.cancelled) {
+      return createCancelledResult(input);
+    }
+
     if (writingTurn && writingTurn.text) {
       const thinkingBlock = toThinkingBlock(writingTurn.reasoning);
       return complete(input, [
@@ -2085,6 +2205,10 @@ export const createAIChatOrchestrator = (
   const runAIChatTurn = async (
     input: RunAIChatTurnInput,
   ): Promise<RunAIChatTurnResult> => {
+    if (isTurnCancelled(input)) {
+      return createCancelledResult(input);
+    }
+
     // 流式开启时先发一条过程状态（真实正文/思考增量随 provider 回调到达）。
     if (input.runId && input.onDelta) {
       input.onDelta({
@@ -2099,26 +2223,39 @@ export const createAIChatOrchestrator = (
       // 笔记证据每回合取一次（2026-11-17 F4）：调用方直传优先，缺省经 notesAPI
       // 收集（接口缺失/读失败降级为空数组，不拖垮回合）。
       const notesEvidence = input.notesEvidence ?? await collectNotesEvidence();
+      if (isTurnCancelled(input)) {
+        return createCancelledResult(input);
+      }
       if (isWeeklyReflectionRequest(input.text)) {
-        return withRoute('weekly-reflection', await handleWeeklyReflection(input));
+        const reflectionResult = await handleWeeklyReflection(input);
+        return reflectionResult.cancelled
+          ? reflectionResult
+          : withRoute('weekly-reflection', reflectionResult);
       }
 
       // 强外搜词在场时直通外搜（本地探测被跳过——「搜索最新喝水指南」不能被
       // 本地饮水分支截走）；泛词（查一下/查找）改到本地查询探测之后再判（M3）。
       const strongExternalResult = await handleExternalSearch(input, 'strong');
       if (strongExternalResult) {
-        return withRoute('external-search-strong', strongExternalResult);
+        return strongExternalResult.cancelled
+          ? strongExternalResult
+          : withRoute('external-search-strong', strongExternalResult);
       }
 
       const actionResult = await handleActionProposals(input);
       if (actionResult) {
-        return withRoute('action-proposals', actionResult);
+        return actionResult.cancelled
+          ? actionResult
+          : withRoute('action-proposals', actionResult);
       }
 
       // 写作分支（C16）：在动作意图之后、本地查询之前判定，取消/删除类动作仍优先；
       // 只给文本、不产候选，不再落入 capture 拆任务。
       if (isWritingRequest(input.text)) {
-        return withRoute('writing', await handleWritingRequest(input));
+        const writingResult = await handleWritingRequest(input);
+        return writingResult.cancelled
+          ? writingResult
+          : withRoute('writing', writingResult);
       }
 
       const queryResult = resolveQuery({
@@ -2139,27 +2276,38 @@ export const createAIChatOrchestrator = (
       // 类外搜意图照旧走外搜，「查一下明天有什么课」已被上面的本地查询直答。
       const weakExternalResult = await handleExternalSearch(input, 'weak');
       if (weakExternalResult) {
-        return withRoute('external-search-weak', weakExternalResult);
+        return weakExternalResult.cancelled
+          ? weakExternalResult
+          : withRoute('external-search-weak', weakExternalResult);
       }
 
       // 情绪倾诉（C19）：在建议/回忆/录入之前承接纯倾诉请求。
       // 大段混杂（2026-11-18）：长混杂段并行 capture 附加候选卡，共情回复保留。
       if (isEmotionalSupportRequest(input.text)) {
-        return withRoute('emotional-support', await attachMixedBlockCapture(
+        const supportResult = await attachMixedBlockCapture(
           input,
           await handleEmotionalSupport(input),
-        ));
+        );
+        return supportResult.cancelled
+          ? supportResult
+          : withRoute('emotional-support', supportResult);
       }
 
       if (isAdviceQuestion(input.text)) {
-        return withRoute('advice', await attachMixedBlockCapture(
+        const adviceResult = await attachMixedBlockCapture(
           input,
           await handleAdvice(input, notesEvidence),
-        ));
+        );
+        return adviceResult.cancelled
+          ? adviceResult
+          : withRoute('advice', adviceResult);
       }
 
       if (isRecallQuestion(input.text)) {
-        return withRoute('recall', await handleRecall(input, notesEvidence));
+        const recallResult = await handleRecall(input, notesEvidence);
+        return recallResult.cancelled
+          ? recallResult
+          : withRoute('recall', recallResult);
       }
 
       // 短追问继承（2.1.41 B）：null 时落 capture 原流程；结果自带路由标注
@@ -2169,8 +2317,14 @@ export const createAIChatOrchestrator = (
         return followupResult;
       }
 
-      return withRoute('capture', await handleCapture(input));
+      const captureResult = await handleCapture(input);
+      return captureResult.cancelled
+        ? captureResult
+        : withRoute('capture', captureResult);
     } catch (error) {
+      if (isTurnCancelled(input)) {
+        return createCancelledResult(input);
+      }
       return createFailureResult(input, createId, error);
     }
   };
@@ -2194,20 +2348,33 @@ const normalizeWebSearchCitations = (
       : { ...citation, sourceType: 'web' as const }
   ));
 
-/** 默认联网搜索实现：走 preload aiWebSearch 通道（主进程 Tavily HTTP / 原生路径）。 */
+/** 默认联网搜索实现：走 aiClientService.webSearch / preload aiWebSearch 通道，并透传 runId。 */
 const defaultRunAIWebSearch: NonNullable<AIChatOrchestratorDeps['runAIWebSearch']> = async ({
   query,
+  runId,
 }: {
   query: string;
   sendLocalContext: boolean;
+  runId?: string;
 }) => {
-  const electronAPI = getElectronAPIWithAIStream();
-  if (!electronAPI?.aiWebSearch) {
-    return { answer: '', citations: [], status: 'unavailable' as const };
-  }
-
   try {
-    const result = await electronAPI.aiWebSearch({ query });
+    let result;
+    if (typeof aiClientService?.webSearch === 'function') {
+      result = await aiClientService.webSearch({ query }, runId);
+    } else {
+      const electronAPI = getElectronAPIWithAIStream();
+      if (!electronAPI?.aiWebSearch) {
+        return { answer: '', citations: [], status: 'unavailable' as const };
+      }
+      result = await electronAPI.aiWebSearch(
+        runId ? { query, runId } : { query },
+        runId,
+      );
+    }
+
+    if (result.status === 'cancelled') {
+      return { answer: '', citations: [], status: 'cancelled' as const };
+    }
     if (!result.ok || result.status !== 'searched') {
       return {
         answer: '',

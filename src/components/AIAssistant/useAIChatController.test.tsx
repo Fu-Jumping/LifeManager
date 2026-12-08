@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEmptyAIAssistantParsePayload } from '../../shared/ai/schemas';
+import { aiClientService } from '../../services/aiClient';
 import { useAIChatController } from './useAIChatController';
 import type {
   AIActionExecution,
@@ -259,7 +260,17 @@ describe('useAIChatController', () => {
     await act(async () => result.current.clearContext());
     await act(async () => result.current.clearMessages());
 
-    expect(callbacks.onSendMessage).toHaveBeenCalledWith('发送', undefined);
+    expect(callbacks.onSendMessage).toHaveBeenCalledWith(
+      '发送',
+      expect.objectContaining({
+        runId: expect.stringMatching(/^ai-run:/),
+        assistantMessageId: expect.stringMatching(/^ai-chat:/),
+        isCancelled: expect.any(Function),
+      }),
+    );
+    expect(
+      (callbacks.onSendMessage as ReturnType<typeof vi.fn>).mock.calls[0]?.[1]?.onDelta,
+    ).toBeUndefined();
     expect(callbacks.onConfirmProposal).toHaveBeenCalledWith('proposal-1');
     expect(callbacks.onRejectProposal).toHaveBeenCalledWith('proposal-1');
     expect(callbacks.onUndoExecution).toHaveBeenCalledWith('execution-1');
@@ -1123,5 +1134,243 @@ describe('useAIChatController 会话级候选池（P4-S2）', () => {
       return ref.kind === 'tasks' && payload.title === '组会';
     }));
     expect(result.current.pendingCandidates).toEqual([]);
+  });
+
+  describe('cancelTurn 中断与竞态收口（M1）', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('case (a): 流式有未 flush 的局部正文时立即定格正文、附加停顿提醒并忽略晚到返回与提案', async () => {
+      const cancelRunSpy = vi.spyOn(aiClientService, 'cancelRun').mockResolvedValue(true);
+      const onCancelTurn = vi.fn(async () => undefined);
+      let releaseTurn: (() => void) | null = null;
+      const gate = new Promise<void>((resolve) => {
+        releaseTurn = resolve;
+      });
+      let capturedStream: {
+        runId: string;
+        assistantMessageId: string;
+        isCancelled: () => boolean;
+        onDelta?: (event: { kind: string; payload: string }) => void;
+      } | undefined;
+
+      const { result } = renderHook(() => useAIChatController({
+        initialSession: session,
+        runtimeSettings,
+        toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+        streamingEnabled: true,
+        onCancelTurn,
+        onSendMessage: vi.fn(async (_text: string, stream) => {
+          capturedStream = stream as typeof capturedStream;
+          // status 触发 leading-edge flush；紧随其后的 text-delta 留在 100ms 节流缓冲中。
+          stream?.onDelta?.({ kind: 'status', payload: '正在组织答复…' } as never);
+          stream?.onDelta?.({ kind: 'reasoning-delta', payload: '先梳理要点' } as never);
+          stream?.onDelta?.({ kind: 'text-delta', payload: '已输出一半' } as never);
+          stream?.onDelta?.({ kind: 'text-delta', payload: '的正文' } as never);
+          await gate;
+          // 模拟停下后才晚到到达的增量与完整返回。
+          stream?.onDelta?.({ kind: 'text-delta', payload: '不应出现' } as never);
+          return {
+            userMessage: {
+              ...message,
+              id: 'late-user-1',
+              role: 'user' as const,
+              text: '写一段长回复',
+              blocks: [{ kind: 'text' as const, text: '写一段长回复' }],
+            },
+            assistantMessage: {
+              ...message,
+              id: 'late-assistant-1',
+              text: '完整晚到回复',
+              blocks: [{ kind: 'text' as const, text: '完整晚到回复' }],
+            },
+            proposals: [proposal],
+            executions: [execution],
+          };
+        }),
+      }));
+
+      let sendPromise!: Promise<void>;
+      act(() => {
+        sendPromise = result.current.sendMessage('写一段长回复');
+      });
+
+      await waitFor(() => {
+        expect(capturedStream?.runId).toMatch(/^ai-run:/);
+        expect(result.current.chatBusy).toBe(true);
+      });
+
+      act(() => {
+        result.current.cancelTurn();
+      });
+
+      expect(cancelRunSpy).toHaveBeenCalledWith(capturedStream?.runId);
+      expect(capturedStream?.isCancelled()).toBe(true);
+      expect(result.current.chatBusy).toBe(false);
+
+      const userMsg = result.current.messages.find((item) => item.role === 'user');
+      const assistantMsg = result.current.messages.find((item) => item.role === 'assistant');
+      expect(userMsg?.id).toMatch(/^ai-chat-user:/);
+      expect(assistantMsg?.status).toBe('complete');
+      expect(assistantMsg?.text).toBe('已输出一半的正文');
+      expect(assistantMsg?.blocks).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: 'text', text: '已输出一半的正文' }),
+          expect.objectContaining({ kind: 'warning', warnings: ['已手动停止生成'] }),
+        ]),
+      );
+      expect(onCancelTurn).toHaveBeenCalledWith(expect.objectContaining({
+        runId: capturedStream?.runId,
+        userMessage: expect.objectContaining({ id: userMsg?.id, text: '写一段长回复' }),
+        assistantMessage: expect.objectContaining({ status: 'complete', text: '已输出一半的正文' }),
+      }));
+
+      // 放行晚到结果，并等待节流周期，确保消息、提案与执行记录都不被覆盖。
+      releaseTurn?.();
+      await act(async () => {
+        await sendPromise;
+        await new Promise((resolve) => setTimeout(resolve, 140));
+      });
+
+      expect(result.current.messages).toHaveLength(2);
+      expect(result.current.messages[1]?.text).toBe('已输出一半的正文');
+      expect(result.current.proposals).toEqual([]);
+      expect(result.current.executions).toEqual([]);
+    });
+
+    it('case (b): 尚未输出正文时保留用户消息并显示固定提示，同时保留忙碌期预输入草稿且忽略晚到报错', async () => {
+      const cancelRunSpy = vi.spyOn(aiClientService, 'cancelRun').mockResolvedValue(true);
+      const onCancelTurn = vi.fn(async () => undefined);
+      let rejectTurn: ((error: Error) => void) | null = null;
+      const gate = new Promise<never>((_resolve, reject) => {
+        rejectTurn = reject;
+      });
+      let capturedStream: { runId: string; isCancelled: () => boolean } | undefined;
+
+      const { result } = renderHook(() => useAIChatController({
+        initialSession: session,
+        runtimeSettings,
+        toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+        streamingEnabled: false,
+        onCancelTurn,
+        onSendMessage: vi.fn(async (_text: string, stream) => {
+          capturedStream = stream as typeof capturedStream;
+          return await gate;
+        }),
+      }));
+
+      let sendPromise!: Promise<void>;
+      act(() => {
+        sendPromise = result.current.sendMessage('非流式待取消问题');
+      });
+
+      await waitFor(() => {
+        expect(result.current.chatBusy).toBe(true);
+      });
+
+      // 生成期间用户在输入框写下的预输入草稿，在停止与晚到异常时都必须保留。
+      act(() => {
+        result.current.setComposerText('下一条预输入草稿');
+      });
+
+      act(() => {
+        result.current.cancelTurn();
+      });
+
+      expect(cancelRunSpy).toHaveBeenCalledWith(capturedStream?.runId);
+      expect(result.current.chatBusy).toBe(false);
+      expect(result.current.composerText).toBe('下一条预输入草稿');
+      expect(result.current.messages).toHaveLength(2);
+      expect(result.current.messages[0]?.id).toMatch(/^ai-chat-user:/);
+      expect(result.current.messages[0]?.text).toBe('非流式待取消问题');
+      expect(result.current.messages[1]?.status).toBe('complete');
+      expect(result.current.messages[1]?.text).toBe('已手动停止本次生成。');
+      expect(onCancelTurn).toHaveBeenCalledTimes(1);
+
+      rejectTurn?.(new Error('Provider aborted late'));
+      await act(async () => {
+        await sendPromise;
+      });
+
+      expect(result.current.chatBusy).toBe(false);
+      expect(result.current.composerText).toBe('下一条预输入草稿');
+      expect(result.current.messages).toHaveLength(2);
+      expect(result.current.messages[1]?.text).toBe('已手动停止本次生成。');
+    });
+
+    it('取消第 1 轮后立即发送第 2 轮时，第 1 轮晚到完成不会错误解除第 2 轮忙碌态', async () => {
+      vi.spyOn(aiClientService, 'cancelRun').mockResolvedValue(true);
+      let releaseRun1: (() => void) | null = null;
+      let releaseRun2: (() => void) | null = null;
+      let callCount = 0;
+
+      const { result } = renderHook(() => useAIChatController({
+        initialSession: session,
+        runtimeSettings,
+        toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+        streamingEnabled: true,
+        onSendMessage: vi.fn(async (text: string) => {
+          callCount += 1;
+          if (callCount === 1) {
+            await new Promise<void>((resolve) => {
+              releaseRun1 = resolve;
+            });
+            return {
+              userMessage: { ...message, id: 'late-u1', role: 'user' as const, text },
+              assistantMessage: { ...message, id: 'late-a1', text: '轮次1晚到' },
+              proposals: [],
+              executions: [],
+            };
+          }
+          await new Promise<void>((resolve) => {
+            releaseRun2 = resolve;
+          });
+          return {
+            userMessage: { ...message, id: 'u2', role: 'user' as const, text },
+            assistantMessage: { ...message, id: 'a2', text: '轮次2成功' },
+            proposals: [],
+            executions: [],
+          };
+        }),
+      }));
+
+      let p1!: Promise<void>;
+      act(() => {
+        p1 = result.current.sendMessage('问题一');
+      });
+      await waitFor(() => expect(result.current.chatBusy).toBe(true));
+
+      act(() => {
+        result.current.cancelTurn();
+      });
+      expect(result.current.chatBusy).toBe(false);
+
+      let p2!: Promise<void>;
+      act(() => {
+        p2 = result.current.sendMessage('问题二');
+      });
+      await waitFor(() => expect(result.current.chatBusy).toBe(true));
+
+      // 第 1 轮晚到结束：第 2 轮的 chatBusy 必须保持 true。
+      releaseRun1?.();
+      await act(async () => {
+        await p1;
+      });
+      expect(result.current.chatBusy).toBe(true);
+
+      // 放行第 2 轮。
+      releaseRun2?.();
+      await act(async () => {
+        await p2;
+      });
+      expect(result.current.chatBusy).toBe(false);
+      expect(result.current.messages.map((item) => item.text)).toEqual([
+        '问题一',
+        '已手动停止本次生成。',
+        '问题二',
+        '轮次2成功',
+      ]);
+    });
   });
 });

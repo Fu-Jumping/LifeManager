@@ -54,6 +54,7 @@ const {
   aiSecretStatusChangedEventName,
   aiModelDiscoveryListModelsMock,
   runFreeformChatMock,
+  cancelRunMock,
 } = vi.hoisted(() => ({
   readSettingsSnapshotMock: vi.fn(),
   readStatusMock: vi.fn(),
@@ -65,6 +66,7 @@ const {
   parseInputMock: vi.fn(),
   runCoachMock: vi.fn(),
   runFreeformChatMock: vi.fn(),
+  cancelRunMock: vi.fn(async () => true),
   updateTaskFieldsMock: vi.fn(async () => ({ changed: true, task: undefined, tasks: [] })),
   saveTaskMock: vi.fn(async () => ({ task: undefined, tasks: [], created: false })),
   softDeleteTaskMock: vi.fn(async () => ({ changed: true, tasks: [] })),
@@ -112,6 +114,7 @@ vi.mock('../../services/aiClient', () => ({
     parseInput: parseInputMock,
     runCoach: runCoachMock,
     runFreeformChat: runFreeformChatMock,
+    cancelRun: cancelRunMock,
   },
 }));
 
@@ -613,7 +616,7 @@ const parseIntoWorkbench = async (
   await waitFor(() => {
     expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
       input: 'parse this input',
-    }), undefined);
+    }), expect.objectContaining({ runId: expect.stringMatching(/^ai-run:/) }));
   });
 
   // 正式版信息架构：候选完整编辑在右侧详情栏，展开并切到候选页签后再断言/编辑。
@@ -635,6 +638,7 @@ describe('AIAssistantPage', () => {
     readAllJournalsMock.mockResolvedValue({});
     readAllWeeklyReviewsMock.mockResolvedValue([]);
     readAllMemoryCardsMock.mockResolvedValue([]);
+    cancelRunMock.mockResolvedValue(true);
     let snapshot = createDefaultDbSnapshot();
     (window as typeof window & { electronAPI?: unknown }).electronAPI = {
       dbRead: vi.fn(async () => snapshot),
@@ -687,7 +691,7 @@ describe('AIAssistantPage', () => {
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
         input: '帮我记录一个任务',
-      }), undefined);
+      }), expect.objectContaining({ runId: expect.stringMatching(/^ai-run:/) }));
     });
     expect(await screen.findByText('我已把这段内容整理成候选项，你可以继续确认或编辑。')).toBeInTheDocument();
 
@@ -714,7 +718,7 @@ describe('AIAssistantPage', () => {
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
         input: '帮我记录一个任务',
-      }), undefined);
+      }), expect.objectContaining({ runId: expect.stringMatching(/^ai-run:/) }));
     });
     expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
     expect(screen.queryByText('先完成连接测试。')).not.toBeInTheDocument();
@@ -734,7 +738,7 @@ describe('AIAssistantPage', () => {
       expect(runFreeformChatMock).toHaveBeenCalledWith(expect.objectContaining({
         input: '你好',
         history: [],
-      }), undefined);
+      }), expect.objectContaining({ runId: expect.stringMatching(/^ai-run:/) }));
     });
     expect(await screen.findByText('这是助手的自由回复。')).toBeInTheDocument();
 
@@ -752,7 +756,7 @@ describe('AIAssistantPage', () => {
           expect.objectContaining({ role: 'user', content: '你好' }),
           expect.objectContaining({ role: 'assistant', content: '这是助手的自由回复。' }),
         ],
-      }), undefined);
+      }), expect.objectContaining({ runId: expect.stringMatching(/^ai-run:/) }));
     });
     const lastHistory = runFreeformChatMock.mock.calls.at(-1)?.[0]?.history ?? [];
     expect(lastHistory[0]?.createdAt).toEqual(expect.any(String));
@@ -822,7 +826,7 @@ describe('AIAssistantPage', () => {
       expect(runFreeformChatMock).toHaveBeenLastCalledWith(expect.objectContaining({
         input: '你好',
         history: [],
-      }), undefined);
+      }), expect.objectContaining({ runId: expect.stringMatching(/^ai-run:/) }));
     });
 
     // 清空上下文：消息仍显示（界面保留），但下一轮不再喂给模型。
@@ -840,7 +844,7 @@ describe('AIAssistantPage', () => {
       expect(runFreeformChatMock).toHaveBeenLastCalledWith(expect.objectContaining({
         input: '继续聊',
         history: [],
-      }), undefined);
+      }), expect.objectContaining({ runId: expect.stringMatching(/^ai-run:/) }));
     });
     // 被排除的第一轮消息仍在界面显示（拍板语义：界面保留显示）。
     // 第二轮回合同为固定 mock 文案，用 getAllByText 容纳重复。
@@ -1027,7 +1031,7 @@ describe('AIAssistantPage', () => {
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenLastCalledWith(expect.not.objectContaining({
         recentCandidates: expect.anything(),
-      }), undefined);
+      }), expect.objectContaining({ runId: expect.stringMatching(/^ai-run:/) }));
     });
 
     // 第二轮（未确认候选仍在池）：注入 recentCandidates。
@@ -1040,7 +1044,7 @@ describe('AIAssistantPage', () => {
         recentCandidates: expect.arrayContaining([
           expect.objectContaining({ kind: 'tasks' }),
         ]),
-      }), undefined);
+      }), expect.objectContaining({ runId: expect.stringMatching(/^ai-run:/) }));
     });
 
     // 确认候选 → 池移除。
@@ -1059,7 +1063,7 @@ describe('AIAssistantPage', () => {
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenLastCalledWith(expect.not.objectContaining({
         recentCandidates: expect.anything(),
-      }), undefined);
+      }), expect.objectContaining({ runId: expect.stringMatching(/^ai-run:/) }));
     });
   });
 
@@ -1341,10 +1345,9 @@ describe('AIAssistantPage', () => {
     expect(
       await within(persistStream2).findByText(/联网搜索还没有就绪/),
     ).toBeInTheDocument();
-    expect(parseInputMock).not.toHaveBeenCalledWith(
-      expect.objectContaining({ input: '只发送问题' }),
-      undefined,
-    );
+    expect(
+      parseInputMock.mock.calls.some(([req]) => req?.input === '只发送问题'),
+    ).toBe(false);
     // 原始查询作为第二条用户消息重发（确认后重试语义）。
     expect(
       within(persistStream2).getAllByText('帮我搜索一下我的任务记录').length,
@@ -2285,7 +2288,7 @@ describe('AIAssistantPage', () => {
         expect.objectContaining({
           input: 'retry this parse',
         }),
-        undefined,
+        expect.objectContaining({ runId: expect.stringMatching(/^ai-run:/) }),
       );
     });
     await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
@@ -2377,7 +2380,7 @@ describe('AIAssistantPage', () => {
     await waitFor(() => {
       expect(parseInputMock).toHaveBeenCalledWith(expect.objectContaining({
         input: 'turn this note into a task',
-      }), undefined);
+      }), expect.objectContaining({ runId: expect.stringMatching(/^ai-run:/) }));
     });
     await clickWithAct(await screen.findByRole('tab', { name: '候选' }));
     expect(await screen.findByText('Candidate task')).toBeInTheDocument();
@@ -2436,7 +2439,7 @@ describe('AIAssistantPage', () => {
         expect.objectContaining({
           input: '明天下午三点',
         }),
-        undefined,
+        expect.objectContaining({ runId: expect.stringMatching(/^ai-run:/) }),
       );
     });
 
@@ -2455,7 +2458,7 @@ describe('AIAssistantPage', () => {
         expect.objectContaining({
           input: '明天下午三点',
         }),
-        undefined,
+        expect.objectContaining({ runId: expect.stringMatching(/^ai-run:/) }),
       );
     });
 
@@ -3388,6 +3391,7 @@ describe('AI 助手工作过程：思考过程与工具页签', () => {
     readAllJournalsMock.mockResolvedValue({});
     readAllWeeklyReviewsMock.mockResolvedValue([]);
     readAllMemoryCardsMock.mockResolvedValue([]);
+    cancelRunMock.mockResolvedValue(true);
     let snapshot = createDefaultDbSnapshot();
     (window as typeof window & { electronAPI?: unknown }).electronAPI = {
       dbRead: vi.fn(async () => snapshot),
@@ -3619,5 +3623,167 @@ describe('阶段 3：AI 顶栏记忆中心与工作台切换入口', () => {
     expect(workbenchToggle).toHaveAttribute('aria-expanded', 'true');
 
     expect(screen.getByRole('button', { name: '发送' })).not.toBeDisabled();
+  });
+});
+
+describe('AI 助手 M1/M2：停止生成与忙碌期保草稿', () => {
+  let dbSnapshotRef: { current: ReturnType<typeof createDefaultDbSnapshot> };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    readSettingsSnapshotMock.mockResolvedValue(createSettingsSnapshot());
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    runFreeformChatMock.mockResolvedValue(createFreeformChatSuccessResult());
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+    aiModelDiscoveryListModelsMock.mockResolvedValue(createModelDiscoveryResult());
+    readAllTasksMock.mockResolvedValue([]);
+    findByIdTaskMock.mockResolvedValue(undefined);
+    readAllJournalsMock.mockResolvedValue({});
+    readAllWeeklyReviewsMock.mockResolvedValue([]);
+    readAllMemoryCardsMock.mockResolvedValue([]);
+    cancelRunMock.mockResolvedValue(true);
+    dbSnapshotRef = { current: createDefaultDbSnapshot() };
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => dbSnapshotRef.current),
+      dbUpdate: vi.fn(async (key: string, value: unknown) => {
+        dbSnapshotRef.current = {
+          ...dbSnapshotRef.current,
+          [key]: value,
+        };
+        return dbSnapshotRef.current;
+      }),
+    };
+  });
+
+  it('M2：AI 忙碌期间按回车键不触发发送，完整保留预输入草稿', async () => {
+    let releaseFreeform: (() => void) | null = null;
+    const gate = new Promise<void>((resolve) => {
+      releaseFreeform = resolve;
+    });
+    runFreeformChatMock.mockImplementation(async () => {
+      await gate;
+      return createFreeformChatSuccessResult('这是首轮完整答复。');
+    });
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    const input = await screen.findByRole('textbox', { name: 'AI 输入' });
+    await changeWithAct(input, { value: '你好' });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    const stopBtn = await screen.findByTestId('ai-chat-stop');
+    expect(stopBtn).toHaveAttribute('aria-label', '停止生成');
+    expect(stopBtn).not.toBeDisabled();
+
+    // 生成期间提前输入下一句并按回车，不触发新发送、不清空草稿。
+    await changeWithAct(input, { value: '提前准备的下一句' });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+      await Promise.resolve();
+    });
+
+    expect(runFreeformChatMock).toHaveBeenCalledTimes(1);
+    expect(input).toHaveValue('提前准备的下一句');
+
+    await act(async () => {
+      releaseFreeform?.();
+    });
+
+    expect(await screen.findByText('这是首轮完整答复。')).toBeInTheDocument();
+    expect(runFreeformChatMock).toHaveBeenCalledTimes(1);
+    expect(input).toHaveValue('提前准备的下一句');
+  });
+
+  it('M1 流式有正文停止：通知 cancelRun、保留已输出正文与提醒并解锁且忽略晚到结果', async () => {
+    readSettingsSnapshotMock.mockResolvedValue(createSettingsSnapshot({ enableStreaming: true }));
+    let releaseFreeform: (() => void) | null = null;
+    const gate = new Promise<void>((resolve) => {
+      releaseFreeform = resolve;
+    });
+    let capturedRunId = '';
+    runFreeformChatMock.mockImplementation(async (_req, stream) => {
+      capturedRunId = stream?.runId ?? '';
+      stream?.onDelta?.({
+        runId: capturedRunId,
+        kind: 'text-delta',
+        payload: '已经写出的前半段回复',
+      });
+      await gate;
+      return createFreeformChatSuccessResult('晚到的完整答复');
+    });
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    const input = await screen.findByRole('textbox', { name: 'AI 输入' });
+    await changeWithAct(input, { value: '你好' });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    expect(await screen.findByText(/已经写出的前半段回复/)).toBeInTheDocument();
+    const stopBtn = await screen.findByTestId('ai-chat-stop');
+    await clickWithAct(stopBtn);
+
+    expect(cancelRunMock).toHaveBeenCalledWith(capturedRunId);
+    expect(screen.getByRole('button', { name: '发送' })).not.toBeDisabled();
+    expect(screen.queryByTestId('ai-chat-stop')).not.toBeInTheDocument();
+    const chatStream = screen.getByTestId('ai-chat-stream');
+    expect(within(chatStream).getByText('你好')).toBeInTheDocument();
+    expect(within(chatStream).getByText(/已经写出的前半段回复/)).toBeInTheDocument();
+    expect(within(chatStream).getByText(/已手动停止生成/)).toBeInTheDocument();
+
+    await waitFor(() => {
+      const persisted = dbSnapshotRef.current.aiChatMessages as Array<{ text?: string }>;
+      expect(persisted.some((msg) => msg.text?.includes('已经写出的前半段回复'))).toBe(true);
+    });
+
+    await act(async () => {
+      releaseFreeform?.();
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByText('晚到的完整答复')).not.toBeInTheDocument();
+    const persisted = dbSnapshotRef.current.aiChatMessages as Array<{ text?: string }>;
+    expect(persisted.some((msg) => msg.text === '晚到的完整答复')).toBe(false);
+  });
+
+  it('M1 无正文停止：保留用户消息与停止提示，晚到 parseInput 结果绝不落库或生成提案', async () => {
+    let releaseParse: (() => void) | null = null;
+    const gate = new Promise<void>((resolve) => {
+      releaseParse = resolve;
+    });
+    let capturedRunId = '';
+    parseInputMock.mockImplementation(async (_req, stream) => {
+      capturedRunId = stream?.runId ?? '';
+      await gate;
+      return createParseSuccessResult({
+        tasks: [{ title: '不该被写入的任务', priority: 'low', isDailyPlan: false }],
+      });
+    });
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    const input = await screen.findByRole('textbox', { name: 'AI 输入' });
+    await changeWithAct(input, { value: '帮我记录一个任务' });
+    await clickWithAct(screen.getByRole('button', { name: '发送' }));
+
+    const stopBtn = await screen.findByTestId('ai-chat-stop');
+    await clickWithAct(stopBtn);
+
+    expect(cancelRunMock).toHaveBeenCalledWith(capturedRunId);
+    const chatStream = screen.getByTestId('ai-chat-stream');
+    expect(await within(chatStream).findByText('已手动停止本次生成。')).toBeInTheDocument();
+    expect(within(chatStream).getByText('帮我记录一个任务')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '发送' })).not.toBeDisabled();
+
+    await act(async () => {
+      releaseParse?.();
+      await Promise.resolve();
+    });
+
+    expect(confirmTaskCandidateMock).not.toHaveBeenCalled();
+    expect(screen.queryByText('不该被写入的任务')).not.toBeInTheDocument();
+    expect(screen.getByText('已手动停止本次生成。')).toBeInTheDocument();
+    const proposals = dbSnapshotRef.current.aiActionProposals as unknown[];
+    expect(proposals).toEqual([]);
   });
 });

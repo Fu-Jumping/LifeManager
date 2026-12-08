@@ -10,18 +10,21 @@ import type {
   AIReflectionLetterInput,
   AIReflectionLetterResponse,
 } from '../types/ai';
-import type { AIChatStreamEvent } from '../types/aiStream';
+import type {
+  AIChatStreamEvent,
+  AIWebSearchIpcResult,
+} from '../types/aiStream';
 import { getElectronAPIWithAIStream } from '../types/aiStream';
 
-/** 流式消费选项：runId 关联订阅 ai:stream-delta 通道，onDelta 接收全部事件。 */
+/** 运行/流式消费选项：runId 关联取消与增量订阅；缺省 onDelta 时走非流式仍透传 runId。 */
 export interface AIClientStreamOptions {
   runId: string;
-  onDelta: (event: AIChatStreamEvent) => void;
+  onDelta?: (event: AIChatStreamEvent) => void;
 }
 
 /**
  * 订阅 runId 流事件并执行 invoke；结束（含失败）后自动退订，避免泄漏。
- * 无 preload 订阅能力（旧桥接/非 Electron 环境）时直接 invoke（整段兜底）。
+ * 无 preload 订阅能力或未传 onDelta（非流式/旧桥接）时直接 invoke（仍透传 runId）。
  */
 const withStreamSubscription = async <T>(
   stream: AIClientStreamOptions | undefined,
@@ -29,7 +32,7 @@ const withStreamSubscription = async <T>(
 ): Promise<T> => {
   const electronAPI = getElectronAPIWithAIStream();
   const runId = stream?.runId?.trim();
-  if (!electronAPI?.aiStreamSubscribe || !stream || !runId) {
+  if (!electronAPI?.aiStreamSubscribe || !stream || !runId || !stream.onDelta) {
     return invoke();
   }
 
@@ -62,6 +65,11 @@ export interface AIClientService {
     input: AIReflectionLetterInput,
     stream?: AIClientStreamOptions,
   ) => Promise<AIReflectionLetterResponse>;
+  webSearch: (
+    input: { query: string },
+    runId?: string,
+  ) => Promise<AIWebSearchIpcResult>;
+  cancelRun: (runId: string) => Promise<boolean>;
 }
 
 export const createAIClientService = (): AIClientService => ({
@@ -109,6 +117,43 @@ export const createAIClientService = (): AIClientService => ({
 
     return withStreamSubscription(stream, () =>
       electronAPI.aiGenerateReflectionLetter!(input, stream?.runId));
+  },
+  webSearch: async (input, runId) => {
+    const electronAPI = getElectronAPIWithAIStream();
+    if (!electronAPI?.aiWebSearch) {
+      return {
+        ok: false,
+        status: 'unavailable',
+        message: '联网搜索桥接不可用。',
+        answer: '',
+        citations: [],
+      };
+    }
+
+    const normalizedRunId = typeof runId === 'string' && runId.trim()
+      ? runId.trim()
+      : undefined;
+    return electronAPI.aiWebSearch(
+      normalizedRunId ? { query: input.query, runId: normalizedRunId } : { query: input.query },
+      normalizedRunId,
+    );
+  },
+  cancelRun: async (runId) => {
+    const normalizedRunId = typeof runId === 'string' ? runId.trim() : '';
+    if (!normalizedRunId) {
+      return false;
+    }
+
+    const electronAPI = getElectronAPIWithAIStream();
+    if (!electronAPI?.aiCancelRun) {
+      return false;
+    }
+
+    try {
+      return await electronAPI.aiCancelRun(normalizedRunId);
+    } catch {
+      return false;
+    }
   },
 });
 

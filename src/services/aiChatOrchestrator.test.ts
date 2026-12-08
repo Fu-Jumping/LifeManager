@@ -3541,3 +3541,218 @@ describe('aiChatOrchestrator 修改指令探索轮守卫：空泛 status 猜测�
     expect(candidateBlock.payload.taskUpdates.map((task) => task.targetHint)).toEqual(['高数作业']);
   });
 });
+
+describe('aiChatOrchestrator M1 中断与取消门禁', () => {
+  const createAutoProposal = (id: string): AIActionProposal => ({
+    id,
+    sessionId: 'session-1',
+    messageId: 'message-pending',
+    toolName: 'task.create',
+    title: `自动任务-${id}`,
+    summary: '低风险自动执行',
+    arguments: {},
+    riskLevel: 'low',
+    executionMode: 'auto',
+    confidence: 0.9,
+    targetRefs: [],
+    createdAt: AI_CHAT_FIXTURE_NOW,
+    status: 'pending',
+  });
+
+  const runControlledTurn = (
+    harness: ReturnType<typeof createHarness>,
+    text: string,
+    options: {
+      runId?: string;
+      isCancelled?: () => boolean;
+      toolState?: {
+        localRecords: boolean;
+        webSearch: boolean;
+        knowledgeBase: boolean;
+        mcp: boolean;
+      };
+    } = {},
+  ) => harness.orchestrator.runAIChatTurn({
+    sessionId: 'session-1',
+    text,
+    entry: ENTRY,
+    snapshot: harness.snapshot,
+    provider: {
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-test',
+      enableStreaming: false,
+    },
+    runtimeSettings: RUNTIME_SETTINGS,
+    toolState: options.toolState ?? {
+      localRecords: true,
+      webSearch: false,
+      knowledgeBase: false,
+      mcp: false,
+    },
+    activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+    weekRange: WEEK_RANGE,
+    nowIso: AI_CHAT_FIXTURE_NOW,
+    ...(options.runId ? { runId: options.runId } : {}),
+    ...(options.isCancelled ? { isCancelled: options.isCancelled } : {}),
+  });
+
+  it('在 parseInput 返回瞬间被取消时短路后续动作，绝不触发自动写库', async () => {
+    let cancelled = false;
+    const parseResult = createParseResult();
+    const harness = createHarness({
+      buildActionProposals: vi.fn(() => []),
+      parseInput: vi.fn(async () => {
+        cancelled = true;
+        return {
+          ...parseResult,
+          parsed: {
+            ...createEmptyAIAssistantParsePayload(),
+            taskUpdates: [{ targetHint: '统计页导出', planDate: '2026-05-25' }],
+          },
+        };
+      }),
+    });
+
+    const result = await runControlledTurn(harness, '把统计页导出改到明天', {
+      runId: 'ai-run:cancel-after-parse',
+      isCancelled: () => cancelled,
+    });
+
+    expect(harness.parseInput).toHaveBeenCalledTimes(1);
+    expect(result.cancelled).toBe(true);
+    expect(harness.executeAIActionProposal).not.toHaveBeenCalled();
+    expect(result.proposals).toEqual([]);
+    expect(result.executions).toEqual([]);
+  });
+
+  it('自动执行多条提案中途被取消时停止剩余提案执行', async () => {
+    let cancelled = false;
+    const executeAIActionProposal = vi.fn(async ({ proposal }: { proposal: AIActionProposal }) => {
+      cancelled = true;
+      return {
+        proposal: { ...proposal, status: 'executed' as const },
+        execution: createExecution(proposal),
+      };
+    });
+    const harness = createHarness({
+      buildActionProposals: vi.fn(() => [createAutoProposal('p-1'), createAutoProposal('p-2')]),
+      executeAIActionProposal,
+    });
+
+    const result = await runControlledTurn(harness, '新建两个测试任务', {
+      runId: 'ai-run:cancel-mid-auto',
+      isCancelled: () => cancelled,
+    });
+
+    expect(executeAIActionProposal).toHaveBeenCalledTimes(1);
+    expect(result.cancelled).toBe(true);
+  });
+
+  it('情绪倾诉通道收到 cancelled 时绝不回退到结构化 parseInput', async () => {
+    const freeformChat = vi.fn(async () => ({
+      ...createFreeformChatResult(),
+      ok: false as const,
+      replyText: '',
+      message: '已手动停止生成。',
+      error: {
+        code: 'cancelled' as const,
+        retryable: false,
+        message: '已手动停止生成。',
+      },
+    }));
+    const harness = createHarness({ freeformChat });
+
+    const result = await runControlledTurn(
+      harness,
+      '老师，我这次期中考砸了，感觉整个人都不好了，能跟我说说话吗',
+      { runId: 'ai-run:cancel-emotion' },
+    );
+
+    expect(harness.freeformChat).toHaveBeenCalledTimes(1);
+    expect(harness.parseInput).not.toHaveBeenCalled();
+    expect(result.cancelled).toBe(true);
+  });
+
+  it('周反思通道在生成反思信期间被取消时绝不产出或写入 reflectionLetter', async () => {
+    let cancelled = false;
+    const runReflection = vi.fn(async () => {
+      cancelled = true;
+      return createReflectionSuccess();
+    });
+    const harness = createHarness({ runReflection });
+
+    const result = await runControlledTurn(harness, '生成本周反思信', {
+      runId: 'ai-run:cancel-reflection',
+      isCancelled: () => cancelled,
+    });
+
+    expect(runReflection).toHaveBeenCalledTimes(1);
+    expect(result.cancelled).toBe(true);
+    expect(blockKinds(result)).not.toContain('reflection-letter');
+  });
+
+  it('回看通道与联网搜索通道透传 runId 并在取消时返回 cancelled 状态', async () => {
+    let recallCancelled = false;
+    const recallAnswer = vi.fn(async () => {
+      recallCancelled = true;
+      return {
+        ok: false,
+        replyText: '',
+        error: { code: 'cancelled', retryable: false, message: '已手动停止生成。' },
+      };
+    });
+    const recallHarness = createHarness({
+      recallAnswer,
+      recallMatchedEvidence: [{
+        evidenceId: 'ev-1',
+        sourceType: 'journal',
+        sourceId: '2026-05-10',
+        date: '2026-05-10',
+        label: '2026-05-10 日记',
+        excerpt: '去了长城',
+        score: 0.9,
+      }],
+    });
+    const recallResult = await runControlledTurn(recallHarness, '上周我干了什么', {
+      runId: 'ai-run:cancel-recall',
+      isCancelled: () => recallCancelled,
+    });
+    expect(recallAnswer).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ runId: 'ai-run:cancel-recall' }),
+    );
+    expect(recallResult.cancelled).toBe(true);
+
+    const runAIWebSearch = vi.fn(async () => ({
+      status: 'cancelled' as const,
+      citations: [],
+      answer: '',
+    }));
+    const searchHarness = createHarness({ runAIWebSearch });
+    const searchResult = await runControlledTurn(searchHarness, '搜索一下番茄工作法的最新实践', {
+      runId: 'ai-run:cancel-web',
+      toolState: {
+        localRecords: false,
+        webSearch: true,
+        knowledgeBase: false,
+        mcp: false,
+      },
+    });
+    expect(runAIWebSearch).toHaveBeenCalledWith(
+      expect.objectContaining({ runId: 'ai-run:cancel-web' }),
+    );
+    expect(searchResult.cancelled).toBe(true);
+  });
+
+  it('未传 runId 与 isCancelled 时完全保持 run-eval 默认兼容行为', async () => {
+    const harness = createHarness();
+    const result = await runControlledTurn(harness, '25号之前把房租交了');
+
+    expect(result.cancelled).toBeFalsy();
+    expect(harness.parseInput).toHaveBeenCalledWith(
+      expect.objectContaining({ input: '25号之前把房租交了' }),
+      undefined,
+    );
+  });
+});

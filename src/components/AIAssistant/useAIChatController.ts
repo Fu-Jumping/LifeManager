@@ -14,6 +14,7 @@ import {
   buildPendingCandidateRefs,
   mergePendingCandidateRefs,
 } from '../../services/aiChat/pendingCandidateCarryOver';
+import { aiClientService } from '../../services/aiClient';
 
 export type AIInspectorTab = 'candidates' | 'actions' | 'evidence' | 'history';
 
@@ -51,12 +52,35 @@ export const aiAssistantRenderCounters = {
  * 终态以编排器 8000 字符截断收口（toThinkingBlock），此处只保实时展示不失控。 */
 const THINKING_STREAM_CAP = 20000;
 
-/** 流式轮次句柄：控制器生成 runId 与预指定的正式 assistant 消息 id，页面透传给编排器。 */
+/** 回合句柄：控制器为每次请求生成唯一 runId、预指定 assistantMessageId 与取消探测；流式开启时附带 onDelta。 */
 export interface AIChatTurnStreamHandle {
   runId: string;
   /** 正式 assistant 消息 id：流式占位消息与编排器正式结果共用，收口时原地替换不重挂载。 */
   assistantMessageId: string;
-  onDelta: (event: AIChatStreamEvent) => void;
+  isCancelled: () => boolean;
+  onDelta?: (event: AIChatStreamEvent) => void;
+}
+
+export interface AIChatCancelledTurnPayload {
+  runId: string;
+  userMessage: AIChatMessage;
+  assistantMessage: AIChatMessage;
+  session: AIChatSession | null;
+}
+
+interface ActiveChatRunState {
+  runId: string;
+  generation: number;
+  optimisticId: string;
+  assistantMessageId: string;
+  session: AIChatSession | null;
+  cancelled: boolean;
+  settled: boolean;
+  clearFlushTimer: () => void;
+  buildCancelledMessages: () => {
+    userMessage: AIChatMessage;
+    assistantMessage: AIChatMessage;
+  };
 }
 
 export interface UseAIChatControllerOptions {
@@ -76,7 +100,9 @@ export interface UseAIChatControllerOptions {
     assistantMessage: AIChatMessage;
     proposals?: AIActionProposal[];
     executions?: AIActionExecution[];
+    cancelled?: boolean;
   } | void>;
+  onCancelTurn?: (settled: AIChatCancelledTurnPayload) => Promise<void> | void;
   onClearMessages?: () => Promise<void>;
   onClearContext?: () => Promise<void>;
   onConfirmProposal?: (proposalId: string) => Promise<void>;
@@ -116,6 +142,7 @@ export interface UseAIChatControllerResult {
   hydrate: (input: AIChatHydrationInput) => void;
   setComposerText: (value: string) => void;
   sendMessage: (overrideText?: string) => Promise<void>;
+  cancelTurn: () => void;
   clearMessages: () => Promise<void>;
   clearContext: () => Promise<void>;
   /** 打开具体项：合并语义，保留当前定位字段。 */
@@ -156,12 +183,16 @@ export const useAIChatController = (
     options.initialSession?.lastPendingCandidates ?? [],
   );
 
+  const runGenerationRef = useRef(0);
+  const activeRunRef = useRef<ActiveChatRunState | null>(null);
+
   // 挂载态（流式#5）：flush 定时器回调与轮次收口在卸载后不再触发 setState。
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      activeRunRef.current?.clearFlushTimer();
     };
   }, []);
 
@@ -224,12 +255,19 @@ export const useAIChatController = (
     // 乐观上屏（2026-10-12 主流智能体第二轮）：发送瞬间用户气泡进流、输入框立即清空，
     // 完成后用编排器返回的正式消息替换乐观消息；抛错时回滚并还原输入内容。
     const turnId = `${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+    const runId = `ai-run:${turnId}`;
+    const generation = runGenerationRef.current + 1;
+    runGenerationRef.current = generation;
     const optimisticId = `ai-chat-optimistic:${turnId}`;
+    const canonicalUserId = `ai-chat-user:${turnId}`;
+    const sessionSnapshot = activeSession;
+    const sessionId = sessionSnapshot?.id ?? 'session-pending';
+    const userCreatedAt = new Date().toISOString();
     const optimisticMessage: AIChatMessage = {
       id: optimisticId,
-      sessionId: activeSession?.id ?? 'session-pending',
+      sessionId,
       role: 'user',
-      createdAt: new Date().toISOString(),
+      createdAt: userCreatedAt,
       text,
       status: 'complete',
       blocks: [{ kind: 'text', text }],
@@ -257,10 +295,66 @@ export const useAIChatController = (
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
     let leadingFlushDone = false;
 
+    const clearFlushTimer = () => {
+      if (flushTimer !== null) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+    };
+
+    const runState: ActiveChatRunState = {
+      runId,
+      generation,
+      optimisticId,
+      assistantMessageId,
+      session: sessionSnapshot,
+      cancelled: false,
+      settled: false,
+      clearFlushTimer,
+      buildCancelledMessages: () => {
+        clearFlushTimer();
+        const latestText = pendingStreamRef.text;
+        const hasPartialText = latestText.trim().length > 0;
+        const latestThinking = pendingStreamRef.thinking.trim();
+        const assistantBlocks: AIChatBlock[] = [
+          ...(latestThinking ? [{ kind: 'thinking' as const, text: latestThinking }] : []),
+          ...(hasPartialText
+            ? [
+                { kind: 'text' as const, text: latestText },
+                { kind: 'warning' as const, warnings: ['已手动停止生成'] },
+              ]
+            : [
+                { kind: 'text' as const, text: '已手动停止本次生成。' },
+              ]),
+        ];
+        return {
+          userMessage: {
+            id: canonicalUserId,
+            sessionId,
+            role: 'user',
+            createdAt: userCreatedAt,
+            text,
+            status: 'complete',
+            blocks: [{ kind: 'text', text }],
+          },
+          assistantMessage: {
+            id: assistantMessageId,
+            sessionId,
+            role: 'assistant',
+            createdAt: new Date().toISOString(),
+            text: hasPartialText ? latestText : '已手动停止本次生成。',
+            status: 'complete',
+            blocks: assistantBlocks,
+          },
+        };
+      },
+    };
+    activeRunRef.current = runState;
+
     const flushStreamingMessage = () => {
       flushTimer = null;
-      // 流式#5：卸载后定时器回调直接短路，不再 setState。
-      if (!mountedRef.current || !pendingStreamRef.dirty) {
+      // 流式#5：卸载或已停止后定时器回调直接短路，不再 setState。
+      if (!mountedRef.current || runState.cancelled || !pendingStreamRef.dirty) {
         return;
       }
       pendingStreamRef.dirty = false;
@@ -284,6 +378,9 @@ export const useAIChatController = (
     };
 
     const handleStreamEvent = (event: AIChatStreamEvent) => {
+      if (runState.cancelled) {
+        return;
+      }
       if (event.kind === 'text-delta') {
         pendingStreamRef.text += event.payload;
       } else if (event.kind === 'reasoning-delta') {
@@ -317,30 +414,27 @@ export const useAIChatController = (
       }
     };
 
-    const streamHandle: AIChatTurnStreamHandle | undefined = streamingEnabled
-      ? {
-        runId: `ai-run:${turnId}`,
-        assistantMessageId,
-        onDelta: handleStreamEvent,
-      }
-      : undefined;
+    // 无论 streamingEnabled 为真还是假都分配 runId；非流式不传 onDelta 且不挂流式占位。
+    const streamHandle: AIChatTurnStreamHandle = {
+      runId,
+      assistantMessageId,
+      isCancelled: () => runState.cancelled,
+      ...(streamingEnabled ? { onDelta: handleStreamEvent } : {}),
+    };
 
     const removeTransientMessages = () => {
-      if (flushTimer !== null) {
-        clearTimeout(flushTimer);
-        flushTimer = null;
-      }
+      clearFlushTimer();
       setMessages((current) => current.filter((message) => (
         message.id !== optimisticId && message.id !== assistantMessageId
       )));
     };
 
-    if (streamHandle) {
+    if (streamingEnabled) {
       setMessages((current) => [
         ...current,
         {
           id: assistantMessageId,
-          sessionId: activeSession?.id ?? 'session-pending',
+          sessionId,
           role: 'assistant',
           createdAt: new Date().toISOString(),
           text: '',
@@ -356,10 +450,12 @@ export const useAIChatController = (
       const result = await optionsRef.current.onSendMessage?.(text, streamHandle);
       // 收口前清掉未决 flush 定时器：占位消息即将原地替换为正式消息（同一 id），
       // 迟到的 flush 只会空映射，不参与渲染。
-      if (flushTimer !== null) {
-        clearTimeout(flushTimer);
-        flushTimer = null;
+      clearFlushTimer();
+      // 若本回合已被手动停止（或已有新一轮取代），晚到结果彻底忽略。
+      if (runState.cancelled || runGenerationRef.current !== generation) {
+        return;
       }
+      runState.settled = true;
       if (result) {
         // 单次 setMessages 完成收口：同一回调里过滤乐观用户消息与流式占位消息，
         // 再 push 编排器正式结果。占位与正式 assistant 消息共用同一 id，React 在
@@ -371,28 +467,34 @@ export const useAIChatController = (
           ));
           return [...settled, result.userMessage, result.assistantMessage];
         });
-        if (result.proposals) {
-          setProposals((current) => [...current, ...result.proposals!]);
-        }
-        if (result.executions) {
-          setExecutions((current) => [...current, ...result.executions!]);
-        }
-        // S2：本轮 capture 产出的候选入池（同类型同摘要去重、保留最近 10 条）；
-        // 无候选的轮次不动池。
-        const candidatePayloads = result.assistantMessage.blocks.flatMap(
-          (block) => (block.kind === 'candidate-set' ? [block.payload as AIAssistantParsePayload] : []),
-        );
-        const incomingRefs = candidatePayloads.flatMap(
-          (payload) => buildPendingCandidateRefs(payload, new Date().toISOString()),
-        );
-        if (incomingRefs.length > 0) {
-          setPendingCandidates((current) => mergePendingCandidateRefs(current, incomingRefs));
+        if (!result.cancelled) {
+          if (result.proposals) {
+            setProposals((current) => [...current, ...result.proposals!]);
+          }
+          if (result.executions) {
+            setExecutions((current) => [...current, ...result.executions!]);
+          }
+          // S2：本轮 capture 产出的候选入池（同类型同摘要去重、保留最近 10 条）；
+          // 无候选的轮次不动池。
+          const candidatePayloads = result.assistantMessage.blocks.flatMap(
+            (block) => (block.kind === 'candidate-set' ? [block.payload as AIAssistantParsePayload] : []),
+          );
+          const incomingRefs = candidatePayloads.flatMap(
+            (payload) => buildPendingCandidateRefs(payload, new Date().toISOString()),
+          );
+          if (incomingRefs.length > 0) {
+            setPendingCandidates((current) => mergePendingCandidateRefs(current, incomingRefs));
+          }
         }
       } else {
         // 无正式结果的轮次（页面自行管理上屏）：只清理临时消息。
         removeTransientMessages();
       }
     } catch (error) {
+      if (runState.cancelled || runGenerationRef.current !== generation) {
+        return;
+      }
+      runState.settled = true;
       // 抛错回滚乐观消息与占位消息（页面对抛错路径只做回滚与输入还原，不追加
       // 失败消息；配置未就绪等「结果式失败」走上方 result 分支，失败消息复用
       // 同一 assistantMessageId 原地替换占位）。
@@ -402,9 +504,46 @@ export const useAIChatController = (
       }
       throw error;
     } finally {
-      setChatBusy(false);
+      clearFlushTimer();
+      if (activeRunRef.current === runState) {
+        activeRunRef.current = null;
+        setChatBusy(false);
+      }
     }
-  }, [activeSession?.id, chatBusy, composerText]);
+  }, [activeSession, chatBusy, composerText]);
+
+  const cancelTurn = useCallback(() => {
+    const runState = activeRunRef.current;
+    if (!runState || runState.cancelled || runState.settled) {
+      return;
+    }
+
+    runState.cancelled = true;
+    runState.settled = true;
+    activeRunRef.current = null;
+    runState.clearFlushTimer();
+
+    void aiClientService.cancelRun?.(runState.runId);
+
+    const settled = runState.buildCancelledMessages();
+    setMessages((current) => {
+      const remaining = current.filter((message) => (
+        message.id !== runState.optimisticId && message.id !== runState.assistantMessageId
+      ));
+      return [...remaining, settled.userMessage, settled.assistantMessage];
+    });
+    setStreamVersion((current) => current + 1);
+    setChatBusy(false);
+
+    void Promise.resolve(
+      optionsRef.current.onCancelTurn?.({
+        runId: runState.runId,
+        userMessage: settled.userMessage,
+        assistantMessage: settled.assistantMessage,
+        session: runState.session,
+      }),
+    ).catch(() => undefined);
+  }, []);
 
   const clearMessages = useCallback(async () => {
     await optionsRef.current.onClearMessages?.();
@@ -463,6 +602,7 @@ export const useAIChatController = (
     hydrate,
     setComposerText,
     sendMessage,
+    cancelTurn,
     clearMessages,
     clearContext,
     openInspector,

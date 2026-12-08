@@ -146,6 +146,46 @@ describe('ComposerBar', () => {
     expect(handlers.onSend).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps pre-typed draft and ignores Enter while busy (M2)', () => {
+    const onCancel = vi.fn();
+    const handlers = renderComposer({
+      value: '',
+      busy: true,
+      onCancel,
+    });
+    const input = screen.getByRole('textbox', { name: 'AI 输入' });
+
+    fireEvent.change(input, { target: { value: '生成期间提前输入的下一条消息' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(handlers.onSend).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(handlers.onChange).not.toHaveBeenCalledWith('');
+    expect(input).toHaveValue('生成期间提前输入的下一条消息');
+  });
+
+  it('switches send action to stop button during busy without disabled attribute and keeps draft on click (M1)', () => {
+    const onCancel = vi.fn();
+    const handlers = renderComposer({
+      value: '预输入草稿内容',
+      busy: true,
+      onCancel,
+    });
+
+    const stopBtn = screen.getByTestId('ai-chat-stop');
+    expect(stopBtn).toHaveAttribute('aria-label', '停止生成');
+    expect(stopBtn).toHaveAttribute('title', '停止生成');
+    expect(stopBtn).not.toBeDisabled();
+    expect(screen.queryByRole('button', { name: '发送' })).not.toBeInTheDocument();
+
+    fireEvent.click(stopBtn);
+
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(handlers.onSend).not.toHaveBeenCalled();
+    expect(handlers.onChange).not.toHaveBeenCalledWith('');
+    expect(screen.getByRole('textbox', { name: 'AI 输入' })).toHaveValue('预输入草稿内容');
+  });
+
   it('returns focus to the input when focusSignal increments', () => {
     const baseProps = {
       value: '',
