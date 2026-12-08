@@ -112,6 +112,8 @@ describe('HealthRecordScene（原型三段壳合同）', () => {
     expect(healthPrototypeCss).toContain('.health-rail');
     expect(healthPrototypeCss).toContain('--h-bg: var(--lm-paper-surface)');
     expect(sharedPrototypeCss).toContain('.wb-topbar {');
+    expect(sharedPrototypeCss).toContain('.tm-tab {');
+    expect(sharedPrototypeCss).toMatch(/\.tm-tablist \.tm-tab\s*\{[\s\S]*?\bborder:\s*0;/);
     expect(healthRecordSceneCss).toContain('font-family: var(--lm-paper-font)');
     expect(healthPrototypeCss).not.toContain('figma-greenhouse');
     expect(healthPrototypeCss).not.toContain('backdrop-filter: blur');
@@ -128,6 +130,9 @@ describe('HealthRecordScene（原型三段壳合同）', () => {
 
     const tablist = screen.getByRole('group', { name: '健康记录类型' });
     expect(tablist).toHaveAttribute('data-testid', 'health-section-tabs');
+    const thumb = tablist.querySelector('.seg-thumb');
+    expect(thumb).not.toBeNull();
+    expect(thumb).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByTestId('health-tab-diet')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('health-tab-sleep')).toHaveAttribute('aria-pressed', 'false');
     expect(tablist).toHaveTextContent('饮食与饮水');

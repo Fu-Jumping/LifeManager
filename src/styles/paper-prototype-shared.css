@@ -1,5 +1,5 @@
 /* Prototype shared base classes extracted 1:1 from docs/design/2026-11-29-decarding-prototype.html. Do not hand-tune without comparing to prototype. */
-/* 来源段落：.wb-topbar 原型 5759-5775；.tm-tablist/.tm-tab/.seg-thumb 原型 7175-7235；.sidebar-toggle 原型 7155-7162；.sr-only 原型 7163-7173；
+/* 来源段落：.wb-topbar 原型 5759-5775；.tm-tab 基底 原型 3766-3781；.tm-tablist/.tm-tab/.seg-thumb 原型 7175-7235；.sidebar-toggle 原型 7155-7162；.sr-only 原型 7163-7173；
    .board-glyph 原型 7061-7068；.scroll-hint-y 原型 1098-1163；.cal-semester-note 原型 4786-4789；.status-dot 原型 1041-1046；
    input[type="range"].paper-slider 原型 4658-4742。各页面通过页根类做作用域覆盖。 */
 
@@ -69,14 +69,42 @@
   transition: transform 220ms var(--lm-ease), inline-size 220ms var(--lm-ease);
   pointer-events: none;
 }
+/* 分段页签按钮基底（原型 3766-3781，保持单类低权重，避免覆盖各页局部覆盖规则） */
+.tm-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--lm-paper-text-secondary);
+  font-family: var(--lm-paper-font);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tm-tab .i {
+  inline-size: 15px;
+  block-size: 15px;
+  flex: none;
+}
 .tm-tablist .tm-tab {
   position: relative;
   z-index: 1;
   min-block-size: 30px;
   padding: 4px 12px;
+  border: 0;
   border-radius: 999px;
   background: transparent;
   box-shadow: none;
+}
+.tm-tablist .tm-tab:focus-visible {
+  outline: 2px solid var(--lm-paper-accent);
+  outline-offset: -2px;
 }
 .tm-tablist .tm-tab:hover { background: transparent; color: var(--lm-paper-text); }
 .tm-tablist .tm-tab[aria-selected="true"],

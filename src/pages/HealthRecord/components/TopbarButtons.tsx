@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DatePicker } from 'antd';
 import type { Dayjs } from 'dayjs';
 import { FigmaIcon } from '../../../components/design-system';
@@ -37,6 +37,42 @@ const TopbarButtons: React.FC<TopbarButtonsProps> = ({
 }) => {
   const { openCsvImport } = useHealthCsvImport();
   const [pickerOpen, setPickerOpen] = useState(false);
+  const tablistRef = useRef<HTMLDivElement>(null);
+  const [thumb, setThumb] = useState<{ x: number; w: number }>({ x: 0, w: 0 });
+
+  // 同步分段页签白色胶囊滑块位置：与原型 syncSegmented（42145-42147）对齐，padding 为 4px。
+  useLayoutEffect(() => {
+    const syncThumb = () => {
+      const list = tablistRef.current;
+      if (!list) return;
+      const activeTab = list.querySelector<HTMLButtonElement>(`[data-health-section="${activeSection}"]`);
+      if (!activeTab || !activeTab.offsetWidth) return;
+      setThumb({ x: activeTab.offsetLeft - 4, w: activeTab.offsetWidth });
+    };
+    syncThumb();
+    const list = tablistRef.current;
+    if (!list || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => syncThumb());
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [activeSection]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || !('fonts' in document)) return undefined;
+    let cancelled = false;
+    void document.fonts.ready.then(() => {
+      if (!cancelled) {
+        const list = tablistRef.current;
+        const activeTab = list?.querySelector<HTMLButtonElement>(`[data-health-section="${activeSection}"]`);
+        if (list && activeTab && activeTab.offsetWidth) {
+          setThumb({ x: activeTab.offsetLeft - 4, w: activeTab.offsetWidth });
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection]);
 
   return (
     <>
@@ -55,7 +91,16 @@ const TopbarButtons: React.FC<TopbarButtonsProps> = ({
           <FigmaIcon name="sidebar-left" size={15} className="i" />
         </button>
 
-        <div className="tm-tablist" role="group" aria-label="健康记录类型" data-testid="health-section-tabs">
+        <div className="tm-tablist" role="group" aria-label="健康记录类型" ref={tablistRef} data-testid="health-section-tabs">
+          <span
+            className="seg-thumb"
+            aria-hidden="true"
+            style={
+              thumb.w > 0
+                ? { inlineSize: thumb.w, transform: `translateX(${thumb.x}px)` }
+                : undefined
+            }
+          />
           <button
             type="button"
             className="tm-tab"
