@@ -1023,6 +1023,39 @@ const closeAnyOverlay = async (page) => {
   }
 };
 
+/* ---------------- 定位一次界面操作写进的记录 ----------------
+ * 「加一笔水」「习惯打卡」写进的都是应用眼里的「今天」。运行时只要跨一次零点，「今天」就会变，
+ * 重启后再按日期去找就会对不上。所以改成：操作前后各读一次数据库，把「新出现或内容变了」的那条记录的编号
+ * 记进报告，重启后按编号核对。
+ */
+
+// 读某类记录的「记录编号 → 标记」：饮水记录记逐笔饮水条数（mode='grow'），习惯记录记是否已完成（mode='done'）
+const readRecordMarks = (page, key, mode) => page.evaluate(async ({ key, mode }) => {
+  const db = await window.electronAPI.dbRead();
+  return Object.fromEntries((db[key] ?? []).map((record) => [
+    record.id,
+    mode === 'grow' ? (record.intakes ?? []).length : Boolean(record.completed),
+  ]));
+}, { key, mode });
+
+// 操作之后找出被写的那条记录：标记比操作前「多了一笔」或「变成已完成」。每 500 毫秒找一次、最多找 12 次，找不到返回 null
+const findWrittenRecord = async (page, key, mode, marksBefore) => {
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const written = await page.evaluate(async ({ key, mode, marksBefore }) => {
+      const db = await window.electronAPI.dbRead();
+      const found = (db[key] ?? []).find((record) => (mode === 'grow'
+        ? (record.intakes ?? []).length > (marksBefore[record.id] ?? 0)
+        : Boolean(record.completed) && marksBefore[record.id] !== true));
+      return found
+        ? { id: found.id, date: found.date, habitId: found.habitId ?? null, intakes: (found.intakes ?? []).length, completed: Boolean(found.completed) }
+        : null;
+    }, { key, mode, marksBefore });
+    if (written) return written;
+    await page.waitForTimeout(500);
+  }
+  return null;
+};
+
 const runInteractions = async (page) => {
   // —— 专注时钟：选中目标 → 开始 → 走秒 → 暂停；补录一条 30 分钟记录 ——
   await gotoPage(page, 'focus');
@@ -1117,10 +1150,13 @@ const runInteractions = async (page) => {
   await closeAnyOverlay(page);
   await page.getByTestId('health-tab-diet').click();
   const waterBefore = await page.getByTestId('water-percent-text').innerText().catch(() => '');
+  const waterMarksBefore = await readRecordMarks(page, 'waterRecords', 'grow');
   await page.getByTestId('water-quick-200').click();
   await page.waitForTimeout(700);
   const waterAfter = await page.getByTestId('water-percent-text').innerText().catch(() => '');
   check('健康: +200mL 后饮水读数上升', waterBefore !== waterAfter, `before=${waterBefore} after=${waterAfter}`, 'health');
+  // 记下这一笔写进了哪条饮水记录，重启后按记录编号核对
+  report.interactionWater = await findWrittenRecord(page, 'waterRecords', 'grow', waterMarksBefore);
 
   const quickInput = page.getByTestId('diet-quick-entry-card').locator('input').first();
   await quickInput.click();
@@ -1137,9 +1173,12 @@ const runInteractions = async (page) => {
   await page.getByTestId('habit-tracker-figma-scene').waitFor({ state: 'visible', timeout: 15_000 });
   const todayCheckin = page.getByRole('button', { name: /完成.*打卡/ }).first();
   if (await todayCheckin.count()) {
+    const habitMarksBefore = await readRecordMarks(page, 'habitRecords', 'done');
     await todayCheckin.click();
     await page.waitForTimeout(700);
     check('项目: 习惯今日打卡可点击', true, 'clicked today check-in', 'project');
+    // 记下这次打卡写的是哪条记录，重启后按记录编号核对
+    report.interactionHabit = await findWrittenRecord(page, 'habitRecords', 'done', habitMarksBefore);
   } else {
     check('项目: 找到今日打卡按钮', false, 'no button matched 完成*打卡', 'project');
   }
@@ -1213,20 +1252,22 @@ const runInteractions = async (page) => {
 
 const verifyRestartPersistence = async (page) => {
   const db = await page.evaluate(async () => window.electronAPI.dbRead());
-  const today = fmtOffset(0);
-  // 补录那条记在脚本定好的日期上（见 runInteractions），这里不重新取「今天」：保存与重启之间跨了零点也对得上。
+  // 这里一律不重新取「今天」：补录那条按脚本定好的日期找，加水和习惯打卡按脚本记下的记录编号找（见 runInteractions），
+  // 运行时无论哪一步跨了零点都对得上。
   const focusOK = (db.focusLogs ?? []).some((log) => log.tag === '自主学习' && log.date === report.supplementaryDate && log.startTime === report.supplementaryTime);
   check('重启持久化: 补录的专注记录仍在', focusOK, `focusLogs=${(db.focusLogs ?? []).length}`, 'focus');
 
-  const waterToday = (db.waterRecords ?? []).find((record) => record.date === today);
-  const waterOK = Boolean(waterToday && (waterToday.intakes ?? []).length >= 2);
-  check('重启持久化: 今日饮水 intakes 仍在', waterOK, JSON.stringify(waterToday ? { amount: waterToday.amount, intakes: waterToday.intakes.length } : null), 'health');
+  const waterWritten = report.interactionWater;
+  const waterKept = waterWritten ? (db.waterRecords ?? []).find((record) => record.id === waterWritten.id) : null;
+  const waterOK = Boolean(waterKept && (waterKept.intakes ?? []).length >= waterWritten.intakes);
+  check('重启持久化: 今日饮水 intakes 仍在', waterOK, JSON.stringify({ written: waterWritten, kept: waterKept ? { date: waterKept.date, amount: waterKept.amount, intakes: waterKept.intakes.length } : null }), 'health');
 
   const dietOK = (db.dietRecords ?? []).some((record) => record.name === '实机验收番茄鸡蛋面');
   check('重启持久化: 快速记入的饮食记录仍在', dietOK, `dietRecords=${(db.dietRecords ?? []).length}`, 'health');
 
-  const habitOK = (db.habitRecords ?? []).some((record) => record.date === today && record.completed);
-  check('重启持久化: 今日习惯打卡仍在', habitOK, `habitRecords=${(db.habitRecords ?? []).length}`, 'project');
+  const habitWritten = report.interactionHabit;
+  const habitKept = habitWritten ? (db.habitRecords ?? []).find((record) => record.id === habitWritten.id) : null;
+  check('重启持久化: 今日习惯打卡仍在', Boolean(habitKept && habitKept.completed), JSON.stringify({ written: habitWritten, kept: habitKept ? { date: habitKept.date, completed: habitKept.completed } : null }), 'project');
 
   const progressCount = (db.progressRecords ?? []).length;
   check('重启持久化: 推进记录仍在', progressCount > 0, `progressRecords=${progressCount}`, 'project');
