@@ -1,4 +1,22 @@
 import { appRepository, type AppRepository } from './appRepository';
+import { dispatchDBUpdated } from '../services/dbEvents';
+import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
+import {
+  applyChatCollectionMutation,
+  ensureChatArray,
+  MAX_ACTIVE_CHAT_SESSIONS,
+  MAX_CHAT_MESSAGES_PER_SESSION,
+  readFromChatCollections,
+  retainLatestChatMessagesPerSession,
+  upsertChatItemById,
+  type ChatCollectionKey,
+  type ChatCollectionMutateResult,
+  type ChatCollectionMutation,
+  type ChatCollectionReadRequest,
+  type ChatCollectionReadResult,
+  type ChatCollectionsSnapshot,
+} from '../shared/ai/chatCollections';
+import type { DBData } from '../types';
 import type {
   AIActionExecution,
   AIActionProposal,
@@ -38,315 +56,372 @@ export interface AIChatRepository {
   ): Promise<AIChatMessage[]>;
 }
 
-const ensureArray = <T>(value: T[] | undefined | null): T[] =>
-  Array.isArray(value) ? value : [];
+export { MAX_ACTIVE_CHAT_SESSIONS, MAX_CHAT_MESSAGES_PER_SESSION };
 
-// 对话列表成为一等入口后，活跃会话按用户主动创建计；归档不删除，只移出列表。
-export const MAX_ACTIVE_CHAT_SESSIONS = 100;
-// 每个会话各自保留最近 N 条可见消息，避免多会话互相挤掉历史。
-export const MAX_CHAT_MESSAGES_PER_SESSION = 200;
+export interface AIChatBridge {
+  dbChatRead: <T extends ChatCollectionReadRequest>(
+    request: T,
+  ) => Promise<ChatCollectionReadResult<T>>;
+  dbChatMutate: (
+    mutation: ChatCollectionMutation,
+  ) => Promise<ChatCollectionMutateResult>;
+}
 
-const upsertById = <T extends { id: string }>(items: T[], nextItem: T): T[] => {
-  const index = items.findIndex((item) => item.id === nextItem.id);
-  if (index < 0) {
-    return [...items, nextItem];
+export interface AIChatRepositoryDeps {
+  appRepo?: AppRepository;
+  chatBridge?: AIChatBridge;
+}
+
+const getWindowChatBridge = (): AIChatBridge | null => {
+  if (typeof window === 'undefined') {
+    return null;
   }
 
-  return items.map((item) => (item.id === nextItem.id ? nextItem : item));
-};
-
-const compareUpdatedDesc = (left: AIChatSession, right: AIChatSession): number =>
-  right.updatedAt.localeCompare(left.updatedAt) || right.createdAt.localeCompare(left.createdAt);
-
-const compareCreatedAsc = (
-  left: Pick<AIChatMessage, 'createdAt' | 'id'>,
-  right: Pick<AIChatMessage, 'createdAt' | 'id'>,
-): number => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id);
-
-const applySessionRetention = (
-  sessions: AIChatSession[],
-  archivedAt: string,
-): AIChatSession[] => {
-  const activeSessions = sessions
-    .filter((session) => !session.archivedAt)
-    .sort(compareUpdatedDesc);
-  const retainedActiveIds = new Set(
-    activeSessions.slice(0, MAX_ACTIVE_CHAT_SESSIONS).map((session) => session.id),
-  );
-
-  return sessions.map((session) => {
-    if (session.archivedAt || retainedActiveIds.has(session.id)) {
-      return session;
-    }
-
+  const electronAPI = window.electronAPI;
+  if (
+    typeof electronAPI?.dbChatRead === 'function'
+    && typeof electronAPI?.dbChatMutate === 'function'
+  ) {
     return {
-      ...session,
-      archivedAt,
-      updatedAt: archivedAt,
+      dbChatRead: electronAPI.dbChatRead.bind(electronAPI),
+      dbChatMutate: electronAPI.dbChatMutate.bind(electronAPI),
     };
-  });
+  }
+
+  return null;
 };
 
-const retainLatestMessagesPerSession = (messages: AIChatMessage[]): AIChatMessage[] => {
-  const sessions = new Map<string, AIChatMessage[]>();
-  for (const message of messages) {
-    const bucket = sessions.get(message.sessionId);
-    if (bucket) {
-      bucket.push(message);
-    } else {
-      sessions.set(message.sessionId, [message]);
-    }
+const resolveChatBridge = (deps: AIChatRepositoryDeps): AIChatBridge | null => {
+  if (deps.chatBridge) {
+    return deps.chatBridge;
+  }
+  if (deps.appRepo) {
+    return null;
+  }
+  return getWindowChatBridge();
+};
+
+const notifyChangedChatCollections = (
+  changedKeys: readonly ChatCollectionKey[],
+  collections: Partial<ChatCollectionsSnapshot>,
+): void => {
+  if (changedKeys.length === 0 || typeof window === 'undefined') {
+    return;
   }
 
-  const droppedIds = new Set<string>();
-  for (const bucket of sessions.values()) {
-    if (bucket.length <= MAX_CHAT_MESSAGES_PER_SESSION) {
-      continue;
-    }
-
-    for (const message of [...bucket]
-      .sort(compareCreatedAsc)
-      .slice(0, bucket.length - MAX_CHAT_MESSAGES_PER_SESSION)) {
-      droppedIds.add(message.id);
-    }
+  invalidateRawDbSnapshot();
+  if (typeof window.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') {
+    return;
   }
 
-  if (droppedIds.size === 0) {
-    return messages;
+  for (const key of changedKeys) {
+    const value = collections[key];
+    if (value !== undefined) {
+      dispatchDBUpdated(key, value as DBData[typeof key]);
+    }
   }
-
-  return messages.filter((message) => !droppedIds.has(message.id));
 };
 
 export const createAIChatRepository = (
-  deps: { appRepo?: AppRepository } = {},
+  deps: AIChatRepositoryDeps = {},
 ): AIChatRepository => {
   const appRepo = deps.appRepo ?? appRepository;
 
   const readAllSessions = async (): Promise<AIChatSession[]> =>
-    ensureArray(await appRepo.readCollection('aiChatSessions'));
+    ensureChatArray(await appRepo.readCollection('aiChatSessions'));
 
   const readAllMessages = async (): Promise<AIChatMessage[]> =>
-    ensureArray(await appRepo.readCollection('aiChatMessages'));
+    ensureChatArray(await appRepo.readCollection('aiChatMessages'));
 
   const readAllProposals = async (): Promise<AIActionProposal[]> =>
-    ensureArray(await appRepo.readCollection('aiActionProposals'));
+    ensureChatArray(await appRepo.readCollection('aiActionProposals'));
 
   const readAllExecutions = async (): Promise<AIActionExecution[]> =>
-    ensureArray(await appRepo.readCollection('aiActionExecutions'));
+    ensureChatArray(await appRepo.readCollection('aiActionExecutions'));
+
+  const mutateViaBridge = async (
+    bridge: AIChatBridge,
+    mutation: ChatCollectionMutation,
+  ): Promise<ChatCollectionMutateResult> => {
+    const result = await bridge.dbChatMutate(mutation);
+    notifyChangedChatCollections(result.changedKeys, result.collections);
+    return result;
+  };
+
+  const writeChangedViaAppRepo = async (
+    changedKeys: readonly ChatCollectionKey[],
+    collections: ChatCollectionsSnapshot,
+  ): Promise<void> => {
+    for (const key of changedKeys) {
+      await appRepo.writeCollection(key, collections[key]);
+    }
+  };
 
   return {
-    readSessions: readAllSessions,
+    readSessions: async () => {
+      const bridge = resolveChatBridge(deps);
+      if (bridge) {
+        return bridge.dbChatRead({ target: 'sessions' });
+      }
+      const sessions = await readAllSessions();
+      return readFromChatCollections({ aiChatSessions: sessions }, { target: 'sessions' });
+    },
     readAllExecutions: async () => {
+      const bridge = resolveChatBridge(deps);
+      if (bridge) {
+        return bridge.dbChatRead({ target: 'allExecutions' });
+      }
       const executions = await readAllExecutions();
-      return executions.filter((execution) => !execution.clearedAt);
+      return readFromChatCollections({ aiActionExecutions: executions }, { target: 'allExecutions' });
     },
     readActiveSessions: async () => {
+      const bridge = resolveChatBridge(deps);
+      if (bridge) {
+        return bridge.dbChatRead({ target: 'activeSessions' });
+      }
       const sessions = await readAllSessions();
-      return sessions
-        .filter((session) => !session.archivedAt)
-        .sort(compareUpdatedDesc);
+      return readFromChatCollections({ aiChatSessions: sessions }, { target: 'activeSessions' });
     },
     readMessages: async (sessionId) => {
+      const bridge = resolveChatBridge(deps);
+      if (bridge) {
+        return bridge.dbChatRead({ target: 'messages', sessionId });
+      }
       const messages = await readAllMessages();
-      return messages
-        .filter((message) => message.sessionId === sessionId && !message.clearedAt)
-        .sort(compareCreatedAsc);
+      return readFromChatCollections(
+        { aiChatMessages: messages },
+        { target: 'messages', sessionId },
+      );
     },
     readProposals: async (sessionId) => {
+      const bridge = resolveChatBridge(deps);
+      if (bridge) {
+        return bridge.dbChatRead({ target: 'proposals', sessionId });
+      }
       const [proposals, messages] = await Promise.all([
         readAllProposals(),
         readAllMessages(),
       ]);
-      const visibleMessageIds = new Set(
-        messages
-          .filter((message) => message.sessionId === sessionId && !message.clearedAt)
-          .map((message) => message.id),
+      return readFromChatCollections(
+        { aiActionProposals: proposals, aiChatMessages: messages },
+        { target: 'proposals', sessionId },
       );
-
-      return proposals.filter((proposal) => (
-        proposal.sessionId === sessionId
-        && !proposal.clearedAt
-        && (
-          proposal.messageId === 'assistant-message-pending'
-          || visibleMessageIds.has(proposal.messageId)
-        )
-      ));
     },
     readExecutions: async (sessionId) => {
-      const [proposals, executions] = await Promise.all([
-        (async () => {
-          const allProposals = await readAllProposals();
-          const messages = await readAllMessages();
-          const visibleMessageIds = new Set(
-            messages
-              .filter((message) => message.sessionId === sessionId && !message.clearedAt)
-              .map((message) => message.id),
-          );
-          return allProposals.filter((proposal) => (
-            proposal.sessionId === sessionId
-            && !proposal.clearedAt
-            && (
-              proposal.messageId === 'assistant-message-pending'
-              || visibleMessageIds.has(proposal.messageId)
-            )
-          ));
-        })(),
+      const bridge = resolveChatBridge(deps);
+      if (bridge) {
+        return bridge.dbChatRead({ target: 'executions', sessionId });
+      }
+      const [proposals, messages, executions] = await Promise.all([
+        readAllProposals(),
+        readAllMessages(),
         readAllExecutions(),
       ]);
-      const proposalIds = new Set(
-        proposals.map((proposal) => proposal.id),
+      return readFromChatCollections(
+        {
+          aiActionProposals: proposals,
+          aiChatMessages: messages,
+          aiActionExecutions: executions,
+        },
+        { target: 'executions', sessionId },
       );
-
-      return executions.filter((execution) =>
-        !execution.clearedAt && proposalIds.has(execution.proposalId));
     },
     saveSession: async (session) => {
+      const bridge = resolveChatBridge(deps);
+      if (bridge) {
+        const result = await mutateViaBridge(bridge, { type: 'saveSession', session });
+        return ensureChatArray(result.collections.aiChatSessions);
+      }
+
       const sessions = await readAllSessions();
-      const nextSessions = applySessionRetention(
-        upsertById(sessions, session),
-        session.updatedAt,
+      const result = applyChatCollectionMutation(
+        { aiChatSessions: sessions },
+        { type: 'saveSession', session },
       );
-      await appRepo.writeCollection('aiChatSessions', nextSessions);
-      return nextSessions;
+      await writeChangedViaAppRepo(result.changedKeys, result.collections);
+      return result.collections.aiChatSessions;
     },
     archiveSession: async (sessionId, archivedAt) => {
+      const bridge = resolveChatBridge(deps);
+      if (bridge) {
+        const result = await mutateViaBridge(bridge, {
+          type: 'archiveSession',
+          sessionId,
+          archivedAt,
+        });
+        return ensureChatArray(result.collections.aiChatSessions);
+      }
+
       const sessions = await readAllSessions();
-      const nextSessions = sessions.map((session) => (
-        session.id === sessionId
-          ? {
-              ...session,
-              archivedAt,
-              updatedAt: archivedAt,
-            }
-          : session
-      ));
-      await appRepo.writeCollection('aiChatSessions', nextSessions);
-      return nextSessions;
+      const result = applyChatCollectionMutation(
+        { aiChatSessions: sessions },
+        { type: 'archiveSession', sessionId, archivedAt },
+      );
+      await writeChangedViaAppRepo(result.changedKeys, result.collections);
+      return result.collections.aiChatSessions;
     },
     markContextCleared: async (sessionId, clearedAt) => {
+      const bridge = resolveChatBridge(deps);
+      if (bridge) {
+        const result = await mutateViaBridge(bridge, {
+          type: 'markContextCleared',
+          sessionId,
+          clearedAt,
+        });
+        return {
+          sessions: ensureChatArray(result.collections.aiChatSessions),
+          messages: ensureChatArray(result.collections.aiChatMessages),
+        };
+      }
+
       const [sessions, messages] = await Promise.all([
         readAllSessions(),
         readAllMessages(),
       ]);
-      const nextSessions = sessions.map((session) => (
-        session.id === sessionId
-          ? {
-              ...session,
-              contextClearedAt: clearedAt,
-              updatedAt: clearedAt,
-            }
-          : session
-      ));
-      const nextMessages = messages.map((message) => (
-        message.sessionId === sessionId && !message.clearedAt
-          ? {
-              ...message,
-              contextExcluded: true,
-            }
-          : message
-      ));
-
-      await appRepo.writeCollection('aiChatSessions', nextSessions);
-      await appRepo.writeCollection('aiChatMessages', nextMessages);
+      const result = applyChatCollectionMutation(
+        { aiChatSessions: sessions, aiChatMessages: messages },
+        { type: 'markContextCleared', sessionId, clearedAt },
+      );
+      await writeChangedViaAppRepo(result.changedKeys, result.collections);
       return {
-        sessions: nextSessions,
-        messages: nextMessages,
+        sessions: result.collections.aiChatSessions,
+        messages: result.collections.aiChatMessages,
       };
     },
     clearSessionMessages: async (sessionId, clearedAt) => {
+      const bridge = resolveChatBridge(deps);
+      if (bridge) {
+        const result = await mutateViaBridge(bridge, {
+          type: 'clearSessionMessages',
+          sessionId,
+          clearedAt,
+        });
+        return {
+          messages: ensureChatArray(result.collections.aiChatMessages),
+          proposals: ensureChatArray(result.collections.aiActionProposals),
+          executions: ensureChatArray(result.collections.aiActionExecutions),
+        };
+      }
+
       const [messages, proposals, executions] = await Promise.all([
         readAllMessages(),
         readAllProposals(),
         readAllExecutions(),
       ]);
-      const nextMessages = messages.map((message) => (
-        message.sessionId === sessionId && !message.clearedAt
-          ? {
-              ...message,
-              clearedAt,
-            }
-          : message
-      ));
-      const nextProposals = proposals.map((proposal) => (
-        proposal.sessionId === sessionId && !proposal.clearedAt
-          ? {
-              ...proposal,
-              clearedAt,
-            }
-          : proposal
-      ));
-      const clearedProposalIds = new Set(
-        nextProposals
-          .filter((proposal) => proposal.sessionId === sessionId && proposal.clearedAt === clearedAt)
-          .map((proposal) => proposal.id),
+      const result = applyChatCollectionMutation(
+        {
+          aiChatMessages: messages,
+          aiActionProposals: proposals,
+          aiActionExecutions: executions,
+        },
+        { type: 'clearSessionMessages', sessionId, clearedAt },
       );
-      const nextExecutions = executions.map((execution) => (
-        clearedProposalIds.has(execution.proposalId) && !execution.clearedAt
-          ? {
-              ...execution,
-              clearedAt,
-            }
-          : execution
-      ));
-
-      await appRepo.writeCollection('aiChatMessages', nextMessages);
-      await appRepo.writeCollection('aiActionProposals', nextProposals);
-      await appRepo.writeCollection('aiActionExecutions', nextExecutions);
+      await writeChangedViaAppRepo(result.changedKeys, result.collections);
       return {
-        messages: nextMessages,
-        proposals: nextProposals,
-        executions: nextExecutions,
+        messages: result.collections.aiChatMessages,
+        proposals: result.collections.aiActionProposals,
+        executions: result.collections.aiActionExecutions,
       };
     },
     appendMessage: async (message) => {
+      const bridge = resolveChatBridge(deps);
+      if (bridge) {
+        const result = await mutateViaBridge(bridge, { type: 'appendMessage', message });
+        return ensureChatArray(result.collections.aiChatMessages);
+      }
+
       const messages = await readAllMessages();
-      // 幂等追加（阶段 1 落库重试的前提）：同 id 消息先移除再追加，重试保存
-      // 不会产生重复消息；正常路径（新 id）行为不变。
-      const deduped = messages.filter((item) => item.id !== message.id);
-      const nextMessages = retainLatestMessagesPerSession([...deduped, message]);
-      await appRepo.writeCollection('aiChatMessages', nextMessages);
-      return nextMessages;
+      const previewRetained = retainLatestChatMessagesPerSession(
+        upsertChatItemById(messages, message),
+      );
+      const [proposals, executions] = previewRetained.droppedMessageIds.size > 0
+        ? await Promise.all([readAllProposals(), readAllExecutions()])
+        : [[], []];
+
+      const result = applyChatCollectionMutation(
+        {
+          aiChatMessages: messages,
+          aiActionProposals: proposals,
+          aiActionExecutions: executions,
+        },
+        { type: 'appendMessage', message },
+      );
+      await writeChangedViaAppRepo(result.changedKeys, result.collections);
+      return result.collections.aiChatMessages;
     },
     saveProposals: async (proposals) => {
-      const currentProposals = await readAllProposals();
-      const nextProposals = proposals.reduce(
-        (items, proposal) => upsertById(items, proposal),
-        currentProposals,
+      const bridge = resolveChatBridge(deps);
+      if (bridge) {
+        const result = await mutateViaBridge(bridge, { type: 'saveProposals', proposals });
+        return ensureChatArray(result.collections.aiActionProposals);
+      }
+
+      const [currentProposals, currentMessages] = await Promise.all([
+        readAllProposals(),
+        readAllMessages(),
+      ]);
+      const result = applyChatCollectionMutation(
+        {
+          aiActionProposals: currentProposals,
+          aiChatMessages: currentMessages,
+        },
+        { type: 'saveProposals', proposals },
       );
-      await appRepo.writeCollection('aiActionProposals', nextProposals);
-      return nextProposals;
+      await writeChangedViaAppRepo(result.changedKeys, result.collections);
+      return result.collections.aiActionProposals;
     },
     saveExecution: async (execution) => {
+      const bridge = resolveChatBridge(deps);
+      if (bridge) {
+        const result = await mutateViaBridge(bridge, { type: 'saveExecution', execution });
+        return ensureChatArray(result.collections.aiActionExecutions);
+      }
+
       const executions = await readAllExecutions();
-      const nextExecutions = upsertById(executions, execution);
-      await appRepo.writeCollection('aiActionExecutions', nextExecutions);
-      return nextExecutions;
+      const result = applyChatCollectionMutation(
+        { aiActionExecutions: executions },
+        { type: 'saveExecution', execution },
+      );
+      await writeChangedViaAppRepo(result.changedKeys, result.collections);
+      return result.collections.aiActionExecutions;
     },
     updateProposalStatus: async (proposalId, patch) => {
+      const bridge = resolveChatBridge(deps);
+      if (bridge) {
+        const result = await mutateViaBridge(bridge, {
+          type: 'updateProposalStatus',
+          proposalId,
+          patch,
+        });
+        return ensureChatArray(result.collections.aiActionProposals);
+      }
+
       const proposals = await readAllProposals();
-      const nextProposals = proposals.map((proposal) => (
-        proposal.id === proposalId
-          ? {
-              ...proposal,
-              ...patch,
-            }
-          : proposal
-      ));
-      await appRepo.writeCollection('aiActionProposals', nextProposals);
-      return nextProposals;
+      const result = applyChatCollectionMutation(
+        { aiActionProposals: proposals },
+        { type: 'updateProposalStatus', proposalId, patch },
+      );
+      await writeChangedViaAppRepo(result.changedKeys, result.collections);
+      return result.collections.aiActionProposals;
     },
     patchMessage: async (messageId, patch) => {
-      // 阶段 2（H5）：定向补丁单条消息（如确认候选后同步 candidate-set 块），
-      // 避免恢复路径把原始消息块整块 hydrate 回内存造成「已确认候选复活」。
+      const bridge = resolveChatBridge(deps);
+      if (bridge) {
+        const result = await mutateViaBridge(bridge, {
+          type: 'patchMessage',
+          messageId,
+          patch,
+        });
+        return ensureChatArray(result.collections.aiChatMessages);
+      }
+
       const messages = await readAllMessages();
-      const nextMessages = messages.map((message) => (
-        message.id === messageId
-          ? { ...message, ...patch }
-          : message
-      ));
-      await appRepo.writeCollection('aiChatMessages', nextMessages);
-      return nextMessages;
+      const result = applyChatCollectionMutation(
+        { aiChatMessages: messages },
+        { type: 'patchMessage', messageId, patch },
+      );
+      await writeChangedViaAppRepo(result.changedKeys, result.collections);
+      return result.collections.aiChatMessages;
     },
   };
 };

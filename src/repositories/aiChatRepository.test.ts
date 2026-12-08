@@ -1,10 +1,20 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MAX_ACTIVE_CHAT_SESSIONS,
   MAX_CHAT_MESSAGES_PER_SESSION,
+  aiChatRepository,
   createAIChatRepository,
 } from './aiChatRepository';
+import {
+  createChatCollectionsStore,
+  type ChatStoreHandle,
+} from '../../electron/storage/chatCollections';
+import {
+  getChatMutationReturnCollectionKeys,
+  pickChatCollections,
+  type ChatCollectionKey,
+} from '../shared/ai/chatCollections';
 import type {
   AIActionExecution,
   AIActionProposal,
@@ -334,5 +344,198 @@ describe('阶段 2（H5）：patchMessage 定向补丁', () => {
       .toEqual([{ kind: 'text', text: '你好' }]);
     expect(messages.find((message) => message.id === 'message-patch')?.blocks)
       .toEqual([{ kind: 'text', text: '已同步的块' }]);
+  });
+});
+
+describe('第 2 批（阶段 4）：定向 IPC 通道分支与并发连续写验证', () => {
+  const originalWindow = (globalThis as { window?: unknown }).window;
+  const originalCustomEvent = (globalThis as { CustomEvent?: unknown }).CustomEvent;
+
+  afterEach(() => {
+    if (originalWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = originalWindow;
+    }
+    if (originalCustomEvent === undefined) {
+      delete (globalThis as { CustomEvent?: unknown }).CustomEvent;
+    } else {
+      (globalThis as { CustomEvent?: unknown }).CustomEvent = originalCustomEvent;
+    }
+    vi.restoreAllMocks();
+  });
+
+  const createIpcBackedRepository = (writeDelayMs = 0) => {
+    const store: ChatStoreHandle = {
+      data: {
+        aiChatSessions: [],
+        aiChatMessages: [],
+        aiActionProposals: [],
+        aiActionExecutions: [],
+      },
+      write: vi.fn(async () => {
+        if (writeDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, writeDelayMs));
+        }
+      }),
+    };
+    const manager = createChatCollectionsStore({ getDb: () => store });
+    const dbChatRead = vi.fn(async (request: Parameters<typeof manager.read>[0]) =>
+      manager.read(request),
+    );
+    const dbChatMutate = vi.fn(async (mutation: Parameters<typeof manager.mutate>[0]) => {
+      const result = await manager.mutate(mutation);
+      const keys = new Set<ChatCollectionKey>([
+        ...result.changedKeys,
+        ...getChatMutationReturnCollectionKeys(mutation.type),
+      ]);
+      return {
+        changedKeys: result.changedKeys,
+        collections: pickChatCollections(result.collections, keys),
+      };
+    });
+
+    return {
+      store,
+      dbChatRead,
+      dbChatMutate,
+      repository: createAIChatRepository({
+        chatBridge: {
+          dbChatRead: dbChatRead as never,
+          dbChatMutate: dbChatMutate as never,
+        },
+      }),
+    };
+  };
+
+  it('uses window.electronAPI.dbChatRead/dbChatMutate when deps.appRepo is omitted and ignores them when appRepo is injected', async () => {
+    const { dbChatRead, dbChatMutate } = createIpcBackedRepository();
+    const dbRead = vi.fn();
+    const dbUpdate = vi.fn();
+    const dispatchedEvents: Array<{ key?: string }> = [];
+
+    class FakeCustomEvent<T = unknown> {
+      type: string;
+      detail: T;
+      constructor(type: string, init?: { detail?: T }) {
+        this.type = type;
+        this.detail = init?.detail as T;
+      }
+    }
+    (globalThis as { CustomEvent?: unknown }).CustomEvent = FakeCustomEvent;
+    (globalThis as { window?: unknown }).window = {
+      electronAPI: {
+        dbRead,
+        dbUpdate,
+        dbChatRead,
+        dbChatMutate,
+      },
+      dispatchEvent: vi.fn((event: { detail?: { key?: string } }) => {
+        dispatchedEvents.push(event.detail ?? {});
+        return true;
+      }),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    };
+
+    const session = createSession('ipc-session-1', 'IPC 会话');
+    await aiChatRepository.saveSession(session);
+    await aiChatRepository.appendMessage(createMessage('ipc-msg-1', 'ipc-session-1'));
+    await aiChatRepository.saveProposals([createProposal('ipc-prop-1', 'ipc-session-1', 'ipc-msg-1')]);
+    await aiChatRepository.saveExecution(createExecution('ipc-exec-1', 'ipc-prop-1'));
+    await aiChatRepository.updateProposalStatus('ipc-prop-1', { status: 'executed' });
+    await aiChatRepository.patchMessage('ipc-msg-1', { text: '已打补丁' });
+    await aiChatRepository.markContextCleared('ipc-session-1', '2026-05-24T10:00:00.000Z');
+
+    const active = await aiChatRepository.readActiveSessions();
+    const msgs = await aiChatRepository.readMessages('ipc-session-1');
+    const props = await aiChatRepository.readProposals('ipc-session-1');
+    const execs = await aiChatRepository.readExecutions('ipc-session-1');
+    const allExecs = await aiChatRepository.readAllExecutions();
+    const allSessions = await aiChatRepository.readSessions();
+
+    expect(active).toHaveLength(1);
+    expect(allSessions).toHaveLength(1);
+    expect(msgs[0]?.text).toBe('已打补丁');
+    expect(props[0]?.status).toBe('executed');
+    expect(execs).toHaveLength(1);
+    expect(allExecs).toHaveLength(1);
+    expect(dbRead).not.toHaveBeenCalled();
+    expect(dbUpdate).not.toHaveBeenCalled();
+    expect(dbChatRead).toHaveBeenCalledTimes(6);
+    expect(dbChatMutate).toHaveBeenCalledTimes(7);
+    expect(dispatchedEvents.map((item) => item.key)).toEqual([
+      'aiChatSessions',
+      'aiChatMessages',
+      'aiActionProposals',
+      'aiActionExecutions',
+      'aiActionProposals',
+      'aiChatMessages',
+      'aiChatSessions',
+      'aiChatMessages',
+    ]);
+
+    await aiChatRepository.clearSessionMessages('ipc-session-1', '2026-05-24T10:05:00.000Z');
+    await aiChatRepository.archiveSession('ipc-session-1', '2026-05-24T10:10:00.000Z');
+    await expect(aiChatRepository.readActiveSessions()).resolves.toEqual([]);
+
+    // 显式注入 deps.appRepo 时优先走 appRepo 回退分支，即使 window.electronAPI 存在也不走 IPC
+    const { repository: injectedRepo, state } = createRepository();
+    await injectedRepo.saveSession(createSession('injected-session-1'));
+    expect(state.aiChatSessions).toHaveLength(1);
+    expect(dbChatMutate).toHaveBeenCalledTimes(9);
+  });
+
+  it('serializes interleaved concurrent repository writes over the IPC bridge without losing updates', async () => {
+    const { repository, store } = createIpcBackedRepository(10);
+
+    await Promise.all([
+      repository.saveSession(createSession('s-1', '会话一')),
+      repository.saveSession(createSession('s-2', '会话二')),
+      repository.appendMessage({
+        ...createMessage('m-1', 's-1'),
+        createdAt: '2026-05-24T09:01:00.000Z',
+      }),
+      repository.appendMessage({
+        ...createMessage('m-2', 's-2'),
+        createdAt: '2026-05-24T09:02:00.000Z',
+      }),
+      repository.saveProposals([createProposal('p-1', 's-1', 'm-1')]),
+      repository.saveExecution(createExecution('e-1', 'p-1')),
+      repository.updateProposalStatus('p-1', { status: 'executed' }),
+      repository.patchMessage('m-1', { text: '并发交错最终文本' }),
+    ]);
+
+    expect(store.data.aiChatSessions?.map((s) => s.id)).toEqual(['s-1', 's-2']);
+    expect((await repository.readMessages('s-1'))[0]?.text).toBe('并发交错最终文本');
+    expect(await repository.readMessages('s-2')).toHaveLength(1);
+    expect((await repository.readProposals('s-1'))[0]?.status).toBe('executed');
+    expect(await repository.readExecutions('s-1')).toHaveLength(1);
+  });
+
+  it('prunes unreachable non-pending proposals and orphan executions in appRepo fallback too', async () => {
+    const messages = Array.from({ length: MAX_CHAT_MESSAGES_PER_SESSION }, (_, index) => ({
+      ...createMessage(`msg-${String(index + 1).padStart(3, '0')}`, 'session-1'),
+      createdAt: `2026-05-24T00:${String(Math.floor(index / 60)).padStart(2, '0')}:${String(index % 60).padStart(2, '0')}.000Z`,
+    }));
+    const { repository, state } = createRepository({
+      aiChatMessages: messages,
+      aiActionProposals: [
+        { ...createProposal('prop-done', 'session-1', 'msg-001'), status: 'executed' },
+        { ...createProposal('prop-pending', 'session-1', 'msg-001'), status: 'pending' },
+      ],
+      aiActionExecutions: [
+        createExecution('exec-done', 'prop-done'),
+        createExecution('exec-pending', 'prop-pending'),
+      ],
+    });
+
+    await repository.appendMessage({
+      ...createMessage('msg-201', 'session-1'),
+      createdAt: '2026-05-25T00:00:00.000Z',
+    });
+
+    expect(state.aiActionProposals?.map((item) => item.id)).toEqual(['prop-pending']);
+    expect(state.aiActionExecutions?.map((item) => item.id)).toEqual(['exec-pending']);
   });
 });

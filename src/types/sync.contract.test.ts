@@ -140,8 +140,22 @@ describe('sync contract shared types', () => {
       'aiExternalToolConfigs',
     ] as const;
 
+    const s1NeverSyncCollections = [
+      'aiChatSessions',
+      'aiChatMessages',
+      'aiActionProposals',
+      'aiActionExecutions',
+      'reflectionLetters',
+    ] as const;
+
     for (const collection of localOnlyCollections) {
       expect(sync.SYNC_DOMAINS).not.toContain(collection);
+    }
+
+    for (const collection of s1NeverSyncCollections) {
+      expect(sync.SYNC_DOMAINS).not.toContain(collection);
+      expect(Object.keys(sync.SYNC_RECORD_ID_RULES)).not.toContain(collection);
+      expect(Object.keys(sync.SYNC_CONFLICT_RULES)).not.toContain(collection);
     }
   });
 
