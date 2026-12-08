@@ -157,6 +157,7 @@
 - 任务域已覆盖日期配置、进度条目内的补录 / 编辑小面板、进度详情内补录上层弹窗；用户选项、健康、睡眠、饮食弹窗也已迁到 `PaperModal`。
 - 选择下拉、日期面板、确认气泡、提示气泡这类浮在弹窗上方的小面板统一为纸面白底风格；危险确认保留暖红警示。
 - 表单和回收站使用固定底部操作区；详情页操作放在自定义标题栏图标按钮。
+- 通用弹窗高度治理（标题区 / 内容区 / 按钮区 `box-sizing: border-box`、内容区 `position: relative`，外壳不加 border-box）只在 `src/components/paper/PaperModal.css` 公共样式里做；健康、专注、统计、纸面浮层四个样式文件不再承载弹窗高度补丁（2026-12-07 已清除）。改这块前先跑 `scripts/visual-qa/paper-modal-height-regression.mjs` 留修复前基准 / 把关（用法见 `docs/ai/TESTING.md` 3.4.3）。
 
 ## 4.0.3 我想改项目陪跑进度任务、习惯打卡或重要日子正式场景
 
@@ -363,7 +364,7 @@
 
 - `src/pages/HealthRecord/index.tsx`
 - `src/pages/HealthRecord/components/HealthRecordScene.tsx`（场景壳：顶栏「折叠钮 + 饮食与饮水 / 睡眠记录 页签 + CSV 钮 + 日期导航 + 回到今天」→ 工作台「左最近记录栏 + 主舞台」→ 页内 toast；切页签或进入时间线编辑态经 `HEALTH_RECORD_SCROLL_TOP_EVENT` 滚回顶部）
-- `src/pages/HealthRecord/HealthRecordScene.css`（含五个弹窗范围内的 `box-sizing: border-box` 与内容区 `position: relative` 修正）
+- `src/pages/HealthRecord/HealthRecordScene.css`（2026-12-07 起不再含弹窗高度补丁；弹窗高度已由 `src/components/paper/PaperModal.css` 全站统一处理）
 - `src/pages/HealthRecord/health-prototype.css`（原型 `#page-health` 1:1 样式；窄窗口容器查询分界 `< 1100px`，左最近记录栏变页顶横向卡片）
 - `src/pages/HealthRecord/components/HealthRecentRail.tsx`、`HealthPageChrome.tsx`、`TopbarButtons.tsx`、`HealthToast.tsx`
 - `src/pages/HealthRecord/components/SleepCsvImportModal.tsx`、`SleepQuickAdjust.tsx`、`healthMetrics.ts`、`healthPrototypeIcons.tsx`

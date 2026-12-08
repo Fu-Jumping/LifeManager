@@ -111,6 +111,7 @@
   - 2026-06-22 后任务新建 / 编辑、普通任务详情、进度任务详情和回收站四类大弹窗接入统一弹窗外壳（历史为温室外壳；2026-11-27 起为 `PaperModal`）；表单和回收站有固定底部操作区，详情操作在标题栏，回收站支持上层只读详情
   - 2026-06-24 后任务域补齐阶段覆盖日期与项目设置、进度卡片补录 / 编辑小面板、进度详情内补录上层弹窗；不要再把这些入口当作普通白色弹窗处理
   - 2026-11-27 起 `PaperModal` 与 `paperFloatingPanelClassNames` 服务于专注、饮食、周历、每日总结、明日计划、笔记、日记库、习惯、倒计时、统计、健康记录和任务管理小浮层；新增主弹窗优先直接使用 `PaperModal`，`Modal.confirm` / `Drawer` 使用 `paperModalCompatClassNames`（历史口径 `GreenhouseModal` / `greenhouseModalCompatClassNames` 已拆除）
+  - 2026-12-07 起通用弹窗高度全站统一治理只落在 `src/components/paper/PaperModal.css`（标题区 / 内容区 / 按钮区 `box-sizing: border-box` + 内容区 `position: relative`，外壳不加 border-box——外壳边线在三个区块之外）；健康、专注、统计、纸面浮层四个样式文件不再承载弹窗高度补丁（已清除，紧凑设计规则保留）；回归脚本 `scripts/visual-qa/paper-modal-height-regression.mjs`（用法见 `docs/ai/TESTING.md` 3.4.3）
 - 典型测试：
   - `src/App.scenicPageLayout.test.tsx`
   - `src/pages/TaskManager.ColorAndRecycle.test.tsx`
@@ -455,7 +456,7 @@
   - 新增与编辑统一走左侧录入卡，图片改为时间线卡片内展示，`icons` 继续兼容旧 `icon`
   - 业务滚动白名单包括睡眠历史、睡眠导入预览、饮食时间线、饮食录入、饮食右栏、常吃列表和餐盘图标选择；这些容器必须使用 transient scrollbar。
   - 2026-07-27 细节打磨收口：睡眠历史条目可点击切换日期，选中项带右缘箭头；睡眠与饮食左栏 `查看全部记录` 可在"最近窗口 / 全部或最近 14 天"间切换；`编辑睡眠` 按钮位于床图卡底部；趋势卡藤蔓在左、植物在右；饮水卡蓝色笔触对齐进度环盒。排查与计划见 `docs/plans/2026-07-27-health-record-greenhouse-polish-audit.md` 与 `docs/plans/2026-07-27-health-record-greenhouse-polish-fix-plan.md`。
-  - 2026-12-07 去卡片化收尾：逐笔饮水记录改为一行横向小胶囊（`.water-intake-panel`）；睡眠 CSV 导入弹窗文件选择改为「选择文件｜已选文件名 / 未选择任何文件」组合控件，解析预览后主按钮显示「导入 N 条记录」；睡眠质量 / 晨间精力五档显示文字照原型为 很差 / 较差 / 一般 / 较好 / 很好 与 极差 / 疲惫 / 一般 / 恢复 / 充沛（`src/components/Sleep/constants.ts`，记录仍存 1～5，AI 别名表 `src/shared/ai/schemas.ts` 已补新词并保留旧词）；餐后感受与睡眠影响因素标签去掉表情小图标；健康页五个弹窗（睡眠 CSV 导入 / 睡眠记录 / 饮食录入 / 饮水目标 / 餐盘图标）在弹窗范围内补 `box-sizing: border-box` 与内容区 `position: relative`，通用 `PaperModal` 未动（是否全站统一修待用户拍板）。
+  - 2026-12-07 去卡片化收尾：逐笔饮水记录改为一行横向小胶囊（`.water-intake-panel`）；睡眠 CSV 导入弹窗文件选择改为「选择文件｜已选文件名 / 未选择任何文件」组合控件，解析预览后主按钮显示「导入 N 条记录」；睡眠质量 / 晨间精力五档显示文字照原型为 很差 / 较差 / 一般 / 较好 / 很好 与 极差 / 疲惫 / 一般 / 恢复 / 充沛（`src/components/Sleep/constants.ts`，记录仍存 1～5，AI 别名表 `src/shared/ai/schemas.ts` 已补新词并保留旧词）；餐后感受与睡眠影响因素标签去掉表情小图标；健康页五个弹窗（睡眠 CSV 导入 / 睡眠记录 / 饮食录入 / 饮水目标 / 餐盘图标）当时在弹窗范围内补的 `box-sizing: border-box` 与内容区 `position: relative` 临时补丁，已于 2026-12-07 被全站统一修复取代（改在 `PaperModal.css` 公共样式统一处理，`HealthRecordScene.css` 里的逐弹窗补丁已删，紧凑设计规则保留，见任务管理条目同日收口点）。
 - 典型测试：
   - `src/App.scenicPageLayout.test.tsx`
   - `src/pages/HealthRecord/HealthRecordScene.test.tsx`

@@ -1242,6 +1242,14 @@
 - 防复犯检查项：构建后断言该分块在 index.html 与所有 chunk 中零静态导入边；新增 manualChunks 规则后必须复跑 `tsc -b`（vite.config 在 tsconfig.node 范围）并关注「Circular chunk」告警；无 sourcemap 时同 hash 复现说明分块组成未变，应换证据手段而不是反复调正则。
 - 关联模块：vite.config.ts / chatMarkdown / ChatMermaidBlock / ChatCodeBlock
 
+- 日期：2026-12-07
+- 错误现象：全站通用弹窗 PaperModal（全站弹出窗口共用的底板）标题区约 101px（设计意图 68）、按钮区约 94px（设计意图 64）、内容下方约 101px 空白带。上一轮只在健康、专注、项目、统计、纸面浮层等各页样式文件里给单个弹窗逐个补「尺寸含内边距」与「内容区定位」两类声明，通用文件未动，全站其余弹窗依旧出问题；全量盘点还发现上一轮 9 处补丁里有 2 处打在根本没被任何业务代码挂载的组件上（DietEntryModal、DietIconPicker 两个饮食弹窗组件），补丁长期不生效。
+- 错误方向：把全站共用骨架的尺寸类、定位类声明拆散到各页样式文件逐弹窗修补，越补越散、越补越乱；打补丁前既没确认组件真的被挂载，也没先全站盘点使用点、用回归脚本留修复前基准。
+- 正确做法：全站共用骨架的尺寸类、定位类声明只放公共文件 `src/components/paper/PaperModal.css`——标题区 / 内容区 / 按钮区统一加 `box-sizing: border-box`（弹窗挂在页面根节点之外的 body 下，不在任何全局盒模型重置范围内）；内容区加 `position: relative` 并注明「量高逻辑依赖此行，勿删」（量高按子元素 offsetTop 计，内容区不是定位容器会把标题区高度重复算进内容区）；外壳 `.paper-modal__shell` 不加 border-box——外壳边线在三个区块之外，按边框算会让内部可用高度少 2 像素。同轮清掉四个页面样式文件里的逐弹窗补丁（`HealthRecordScene.css`、`focus-prototype.css`、`paper-overlays.css`、`stat-prototype.css`），紧凑设计规则全部保留；改 PaperModal 这类全站共用组件前，先用 `scripts/visual-qa/paper-modal-height-regression.mjs` 留修复前基准、跑修复后把关。
+- 触发条件：修改 PaperModal 或任何全站共用弹窗骨架的尺寸、定位、量高逻辑，或想给某个弹窗单独打高度 / 间距补丁时。
+- 防复犯检查项：新弹窗的尺寸 / 定位声明一律放公共文件，禁止在各页样式文件里给单个弹窗补高度补丁；打补丁前先确认组件真的被业务代码挂载（没挂载的组件打样式无任何效果）；改 PaperModal 前先全站盘点使用点并跑回归脚本留基准；外壳尺寸不按边框算。
+- 关联模块：PaperModal / PaperModal.css / HealthRecordScene.css / focus-prototype.css / paper-overlays.css / stat-prototype.css / scripts/visual-qa/paper-modal-height-regression.mjs
+
 ## 7.2 用户硬性例外台账（初始）
 
 - 日期：2026-05
@@ -2277,3 +2285,12 @@
   4. **专注真全屏沉浸模式**：`.lm-app-shell--fullscreen` / `.lm-content-surface--fullscreen` 下隐藏 `.lm-app-chrome`（标题栏与左侧栏），主内容区 `top/right/bottom/left/border/border-radius/box-shadow` 全部归零，保持 `100vw × 100vh` 零边缘铺满。
   5. **业务页面顶栏对称化**：清理 Notes/JournalLibrary（`notes-right-rail` 顶部内边距 `52px→14px`，`.notes-stage-head` 左右对称 `14px`，清理 `1280px` 以下 `254px` 特殊留白）、Calendar、TaskManager、AIAssistant、DailySummary 及通用 `.paper-topbar` 中依赖旧悬浮窗口按钮的 `134px` 叠加留白与页内拖窗条。
 - 关联模块：App Shell / paper.css / shell.css / home-v1-frame.css / Notes / Calendar / TaskManager / AIAssistant / DailySummary / FocusTimer
+
+- 日期：2026-12-07
+- 对话类型：防复犯 / 通用弹窗高度治理收口到公共样式，逐弹窗临时补丁全部清除（取代同日上一条「按弹窗范围修」的过渡口径）
+- 错误现象：上一轮的过渡做法是在健康、专注、项目、统计、纸面浮层等各页样式文件里给单个弹窗逐个补「尺寸含内边距」与「内容区定位」两类声明；全站通用弹窗 PaperModal 本身的标题区仍约 101px（设计意图 68）、按钮区约 94px（设计意图 64）、内容下方约 101px 空白带，全站其余弹窗也依旧。全量盘点确认上一轮 9 处补丁里有 2 处打在根本没被任何业务代码挂载的组件上（DietEntryModal、DietIconPicker 两个饮食弹窗组件），补丁长期不生效。
+- 错误方向：全站共用骨架的尺寸类、定位类声明散落在各页样式文件逐弹窗修补，越补越乱；打补丁前没确认组件真的被挂载，也没先全站盘点使用点、用回归脚本留修复前基准。
+- 正确做法：尺寸类、定位类声明只放公共文件 `src/components/paper/PaperModal.css`——标题区 / 内容区 / 按钮区统一 `box-sizing: border-box`（弹窗挂在 body 下、不在全局盒模型重置范围内），内容区加 `position: relative` 并注明「量高逻辑依赖此行，勿删」，外壳 `.paper-modal__shell` 不加 border-box（外壳边线在三个区块之外，按边框算会让内部可用高度少 2 像素）；清掉 `HealthRecordScene.css`（21 行）、`focus-prototype.css`（2 行）、`paper-overlays.css`（3 行）、`stat-prototype.css`（3 行）里的逐弹窗补丁，紧凑设计规则全部保留；改 PaperModal 前用 `scripts/visual-qa/paper-modal-height-regression.mjs` 留修复前基准、跑修复后把关（用法见 `docs/ai/TESTING.md` 3.4.3）。
+- 触发条件：修改 PaperModal 或任何全站共用弹窗骨架的尺寸、定位、量高逻辑，或想给某个弹窗单独打高度 / 间距补丁时。
+- 防复犯检查项：共用骨架的尺寸 / 定位声明只放公共文件，禁止在各页样式文件里给单个弹窗补高度补丁；打补丁前先确认组件真的被业务代码挂载；改 PaperModal 前先全站盘点使用点并跑回归脚本留基准；外壳尺寸不按边框算。
+- 关联模块：PaperModal / PaperModal.css / HealthRecordScene.css / focus-prototype.css / paper-overlays.css / stat-prototype.css / scripts/visual-qa/paper-modal-height-regression.mjs / docs/plans/2026-12-07-paper-modal-global-height-fix-plan.md
