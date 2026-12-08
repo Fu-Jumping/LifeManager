@@ -40,6 +40,12 @@ import type {
   FocusSessionStopOptions,
 } from '../src/shared/focusSessionTypes';
 import type { AIChatStreamEvent } from '../src/types/aiStream';
+import type {
+  ChatCollectionMutateResult,
+  ChatCollectionMutation,
+  ChatCollectionReadRequest,
+  ChatCollectionReadResult,
+} from '../src/shared/ai/chatCollections';
 import type { AIWebSearchConfig } from './ai/webSearch';
 
 const { contextBridge, ipcRenderer, webUtils } = electron;
@@ -52,6 +58,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   dbRead: () => ipcRenderer.invoke('db:read'),
   dbWrite: (data: any) => ipcRenderer.invoke('db:write', data),
   dbUpdate: (key: string, value: any) => ipcRenderer.invoke('db:update', key, value),
+  dbChatRead: <T extends ChatCollectionReadRequest>(
+    request: T,
+  ): Promise<ChatCollectionReadResult<T>> =>
+    ipcRenderer.invoke('db:chat-read', request),
+  dbChatMutate: (
+    mutation: ChatCollectionMutation,
+  ): Promise<ChatCollectionMutateResult> =>
+    ipcRenderer.invoke('db:chat-mutate', mutation),
   dbSubscribeUpdated: (
     callback: <K extends keyof DBData>(payload: { key: K; value: DBData[K] }) => void,
   ) => {

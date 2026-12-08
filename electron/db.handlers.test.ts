@@ -257,4 +257,184 @@ describe('electron db IPC handlers', () => {
     expect(fakeStore.data.tasks[0].quadrant).toBe('q2');
     expect(fakeStore.data.settings.general.theme).toBe('emerald');
   });
+
+  it('registers db:chat-read and db:chat-mutate and broadcasts db:updated only for changed collection keys', async () => {
+    const mainWindow = new BrowserWindowMock();
+    const floatingWindow = new BrowserWindowMock();
+    const mod = await import('./db');
+
+    await mod.setupDB();
+
+    const chatReadHandler = handlers.get('db:chat-read');
+    const chatMutateHandler = handlers.get('db:chat-mutate');
+    expect(chatReadHandler).toBeTruthy();
+    expect(chatMutateHandler).toBeTruthy();
+
+    const now = '2026-06-01T09:00:00.000Z';
+    fakeStore.write.mockClear();
+
+    const saveSessionRes = await chatMutateHandler!(
+      { sender: mainWindow.webContents },
+      {
+        type: 'saveSession',
+        session: {
+          id: 'session-1',
+          title: '新对话',
+          source: 'ai-assistant',
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+        },
+      },
+    );
+
+    expect(saveSessionRes.changedKeys).toEqual(['aiChatSessions']);
+    expect(fakeStore.write).toHaveBeenCalledTimes(1);
+    expect(mainWindow.webContents.send).not.toHaveBeenCalledWith('db:updated', expect.anything());
+    expect(floatingWindow.webContents.send).toHaveBeenCalledTimes(1);
+    expect(floatingWindow.webContents.send).toHaveBeenCalledWith('db:updated', {
+      key: 'aiChatSessions',
+      value: [expect.objectContaining({ id: 'session-1', title: '新对话' })],
+    });
+
+    floatingWindow.webContents.send.mockClear();
+    fakeStore.write.mockClear();
+
+    // 重复保存相同会话（无实际变更）：不写盘、不广播 db:updated
+    const noopRes = await chatMutateHandler!(
+      { sender: mainWindow.webContents },
+      {
+        type: 'saveSession',
+        session: {
+          id: 'session-1',
+          title: '新对话',
+          source: 'ai-assistant',
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+        },
+      },
+    );
+    expect(noopRes.changedKeys).toEqual([]);
+    expect(fakeStore.write).not.toHaveBeenCalled();
+    expect(floatingWindow.webContents.send).not.toHaveBeenCalled();
+
+    // 追加消息后清空上下文：只广播实际变化的 aiChatSessions 与 aiChatMessages
+    await chatMutateHandler!(
+      { sender: mainWindow.webContents },
+      {
+        type: 'appendMessage',
+        message: {
+          id: 'msg-1',
+          sessionId: 'session-1',
+          role: 'user',
+          createdAt: now,
+          status: 'complete',
+          blocks: [{ kind: 'text', text: '测试消息' }],
+        },
+      },
+    );
+    floatingWindow.webContents.send.mockClear();
+
+    const clearCtxRes = await chatMutateHandler!(
+      { sender: mainWindow.webContents },
+      {
+        type: 'markContextCleared',
+        sessionId: 'session-1',
+        clearedAt: '2026-06-01T10:00:00.000Z',
+      },
+    );
+    expect(clearCtxRes.changedKeys).toEqual(['aiChatSessions', 'aiChatMessages']);
+    expect(floatingWindow.webContents.send).toHaveBeenCalledTimes(2);
+    expect(floatingWindow.webContents.send).toHaveBeenCalledWith('db:updated', {
+      key: 'aiChatSessions',
+      value: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'session-1',
+          contextClearedAt: '2026-06-01T10:00:00.000Z',
+        }),
+      ]),
+    });
+    expect(floatingWindow.webContents.send).toHaveBeenCalledWith('db:updated', {
+      key: 'aiChatMessages',
+      value: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'msg-1',
+          contextExcluded: true,
+        }),
+      ]),
+    });
+
+    const activeSessions = await chatReadHandler!({}, { target: 'activeSessions' });
+    const sessionMessages = await chatReadHandler!({}, { target: 'messages', sessionId: 'session-1' });
+    expect(activeSessions).toHaveLength(1);
+    expect(sessionMessages).toHaveLength(1);
+    expect(sessionMessages[0].contextExcluded).toBe(true);
+  });
+
+  it('keeps db:replace-all and db:clear-all compatible and serialized with db:chat-mutate', async () => {
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    const chatReadHandler = handlers.get('db:chat-read')!;
+    const chatMutateHandler = handlers.get('db:chat-mutate')!;
+    const replaceAllHandler = handlers.get('db:replace-all')!;
+    const clearAllHandler = handlers.get('db:clear-all')!;
+
+    let activeWrites = 0;
+    let maxConcurrentWrites = 0;
+    const writeOrder: string[] = [];
+
+    fakeStore.write.mockImplementation(async () => {
+      activeWrites += 1;
+      maxConcurrentWrites = Math.max(maxConcurrentWrites, activeWrites);
+      writeOrder.push(`write:${fakeStore.data.aiChatSessions?.length ?? 0}`);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      activeWrites -= 1;
+    });
+
+    const now = '2026-06-01T09:00:00.000Z';
+    const mutatePromise = chatMutateHandler(
+      {},
+      {
+        type: 'saveSession',
+        session: {
+          id: 'before-replace',
+          title: '旧会话',
+          source: 'ai-assistant',
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+        },
+      },
+    );
+    const replacePromise = replaceAllHandler(
+      {},
+      {
+        tasks: [],
+        habits: [],
+        aiChatSessions: [
+          {
+            id: 'imported-session',
+            title: '导入恢复会话',
+            source: 'ai-assistant',
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+          },
+        ],
+      },
+    );
+
+    await Promise.all([mutatePromise, replacePromise]);
+    expect(maxConcurrentWrites).toBe(1);
+    expect(writeOrder).toEqual(['write:1', 'write:1']);
+
+    const afterReplace = await chatReadHandler({}, { target: 'sessions' });
+    expect(afterReplace.map((session: { id: string }) => session.id)).toEqual(['imported-session']);
+
+    await clearAllHandler({}, { keepSettings: true });
+    const afterClear = await chatReadHandler({}, { target: 'sessions' });
+    expect(afterClear).toEqual([]);
+  });
 });

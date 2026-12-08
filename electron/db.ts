@@ -15,6 +15,18 @@ import { migrateTasksToProjectModel, syncProjectTasks } from '../src/services/pr
 import type { SyncApplyResult, SyncRecordEnvelope } from '../src/types/sync';
 import { archiveCorruptSqliteFile, migrateJsonToSqlite } from './storage/jsonMigrator';
 import { SqliteStore } from './storage/sqliteStore';
+import {
+  createChatCollectionsStore,
+  createSerialWriteQueue,
+} from './storage/chatCollections';
+import {
+  getChatMutationReturnCollectionKeys,
+  pickChatCollections,
+  type ChatCollectionKey,
+  type ChatCollectionMutateResult,
+  type ChatCollectionMutation,
+  type ChatCollectionReadRequest,
+} from '../src/shared/ai/chatCollections';
 
 const { app, BrowserWindow, ipcMain } = electron;
 
@@ -266,6 +278,7 @@ export const normalizeImportedDBSnapshot = (snapshot: Partial<DBData>): DBData =
   normalizeSnapshot(snapshot, true);
 
 let db: Pick<Low<DBData>, 'data' | 'write'>;
+let enqueueDBWrite = createSerialWriteQueue();
 
 export const getMainDB = (): Pick<Low<DBData>, 'data' | 'write'> => {
   if (!db) {
@@ -276,25 +289,26 @@ export const getMainDB = (): Pick<Low<DBData>, 'data' | 'write'> => {
 
 export const updateMainDBUiZoomFactor = async (
   uiZoomFactor: number,
-): Promise<AppSettings | null> => {
-  if (!db) {
-    return null;
-  }
-  db.data = normalizeStoredDBSnapshot({
-    ...db.data,
-    settings: {
-      ...db.data.settings,
-      interface: {
-        ...db.data.settings?.interface,
-        uiZoomFactor,
+): Promise<AppSettings | null> =>
+  enqueueDBWrite(async () => {
+    if (!db) {
+      return null;
+    }
+    db.data = normalizeStoredDBSnapshot({
+      ...db.data,
+      settings: {
+        ...db.data.settings,
+        interface: {
+          ...db.data.settings?.interface,
+          uiZoomFactor,
+        },
       },
-    },
+    });
+    await db.write();
+    const nextSettings = cloneDBValue(db.data.settings);
+    broadcastDBUpdated(null, 'settings', nextSettings);
+    return nextSettings;
   });
-  await db.write();
-  const nextSettings = cloneDBValue(db.data.settings);
-  broadcastDBUpdated(null, 'settings', nextSettings);
-  return nextSettings;
-};
 
 export const replaceAllDBData = async (
   targetDb: Pick<Low<DBData>, 'data' | 'write'>,
@@ -394,6 +408,7 @@ const selectBackend = async (
 };
 
 export const setupDB = async () => {
+  enqueueDBWrite = createSerialWriteQueue();
   const userDataPath = app.getPath('userData');
   const dbPath = path.join(userDataPath, 'db.json');
   const sqlitePath = path.join(userDataPath, SQLITE_DB_FILE_NAME);
@@ -407,46 +422,79 @@ export const setupDB = async () => {
     console.log('[DB Migration] Normalized stored database collections.');
   }
 
+  const chatCollections = createChatCollectionsStore({
+    getDb: () => db,
+    enqueueWrite: enqueueDBWrite,
+  });
+
   ipcMain.handle('db:read', () => cloneDBData(db.data));
 
-  ipcMain.handle('db:write', async (_, data: Partial<DBData>) => {
-    db.data = normalizeStoredDBSnapshot({ ...db.data, ...data });
-    await db.write();
-    return cloneDBData(db.data);
-  });
-
-  ipcMain.handle('db:update', async (event, key: keyof DBData, value: any) => {
-    db.data = normalizeStoredDBSnapshot({
-      ...db.data,
-      [key]:
-        key === 'settings'
-          ? applyUserSettingsPathMetadata(db.data.settings, value)
-          : value,
-    });
-    await db.write();
-    const nextSnapshot = cloneDBData(db.data);
-    broadcastDBUpdated(event?.sender ?? null, key, nextSnapshot[key]);
-    return nextSnapshot;
-  });
-
-  ipcMain.handle('db:replace-all', async (_, snapshot: Partial<DBData>) => replaceAllDBData(db, snapshot));
-  ipcMain.handle('db:apply-sync-records', async (_, records: SyncRecordEnvelope[]) =>
-    applySyncRecordsToDBData(db, records),
+  ipcMain.handle('db:chat-read', async (_event, request: ChatCollectionReadRequest) =>
+    chatCollections.read(request),
   );
 
-  ipcMain.handle('db:clear-all', async (_event, opts?: { keepSettings?: boolean }) => {
-    const keepSettings = opts?.keepSettings !== false;
-    const currentSettings = db.data.settings;
-    const nextData = createEmptyData();
-
-    if (keepSettings) {
-      nextData.settings = mergeSettings(currentSettings);
-    } else {
-      delete nextData.settings;
+  ipcMain.handle('db:chat-mutate', async (event, mutation: ChatCollectionMutation) => {
+    const result = await chatCollections.mutate(mutation);
+    for (const key of result.changedKeys) {
+      broadcastDBUpdated(event?.sender ?? null, key, result.collections[key]);
     }
 
-    db.data = nextData;
-    await db.write();
-    return cloneDBData(db.data);
+    const responseKeys = new Set<ChatCollectionKey>([
+      ...result.changedKeys,
+      ...getChatMutationReturnCollectionKeys(mutation.type),
+    ]);
+    return {
+      changedKeys: result.changedKeys,
+      collections: pickChatCollections(result.collections, responseKeys),
+    } satisfies ChatCollectionMutateResult;
   });
+
+  ipcMain.handle('db:write', async (_, data: Partial<DBData>) =>
+    enqueueDBWrite(async () => {
+      db.data = normalizeStoredDBSnapshot({ ...db.data, ...data });
+      await db.write();
+      return cloneDBData(db.data);
+    }),
+  );
+
+  ipcMain.handle('db:update', async (event, key: keyof DBData, value: any) =>
+    enqueueDBWrite(async () => {
+      db.data = normalizeStoredDBSnapshot({
+        ...db.data,
+        [key]:
+          key === 'settings'
+            ? applyUserSettingsPathMetadata(db.data.settings, value)
+            : value,
+      });
+      await db.write();
+      const nextSnapshot = cloneDBData(db.data);
+      broadcastDBUpdated(event?.sender ?? null, key, nextSnapshot[key]);
+      return nextSnapshot;
+    }),
+  );
+
+  ipcMain.handle('db:replace-all', async (_, snapshot: Partial<DBData>) =>
+    enqueueDBWrite(() => replaceAllDBData(db, snapshot)),
+  );
+  ipcMain.handle('db:apply-sync-records', async (_, records: SyncRecordEnvelope[]) =>
+    enqueueDBWrite(() => applySyncRecordsToDBData(db, records)),
+  );
+
+  ipcMain.handle('db:clear-all', async (_event, opts?: { keepSettings?: boolean }) =>
+    enqueueDBWrite(async () => {
+      const keepSettings = opts?.keepSettings !== false;
+      const currentSettings = db.data.settings;
+      const nextData = createEmptyData();
+
+      if (keepSettings) {
+        nextData.settings = mergeSettings(currentSettings);
+      } else {
+        delete nextData.settings;
+      }
+
+      db.data = nextData;
+      await db.write();
+      return cloneDBData(db.data);
+    }),
+  );
 };

@@ -45,6 +45,12 @@ import type {
   FocusSessionStartInput,
   FocusSessionStopOptions,
 } from './shared/focusSessionTypes';
+import type {
+  ChatCollectionMutateResult,
+  ChatCollectionMutation,
+  ChatCollectionReadRequest,
+  ChatCollectionReadResult,
+} from './shared/ai/chatCollections';
 
 export {};
 
@@ -165,6 +171,12 @@ declare global {
       dbRead: () => Promise<DBData>;
       dbWrite: (data: Partial<DBData>) => Promise<DBData>;
       dbUpdate: (key: keyof DBData, value: any) => Promise<DBData>;
+      dbChatRead?: <T extends ChatCollectionReadRequest>(
+        request: T,
+      ) => Promise<ChatCollectionReadResult<T>>;
+      dbChatMutate?: (
+        mutation: ChatCollectionMutation,
+      ) => Promise<ChatCollectionMutateResult>;
       dbSubscribeUpdated?: (
         callback: <K extends keyof DBData>(payload: { key: K; value: DBData[K] }) => void,
       ) => (() => void);
