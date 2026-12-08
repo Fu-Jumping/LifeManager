@@ -8,6 +8,8 @@
 // 退出码：全部通过 0；有检查未通过 1；脚本自身异常 2；卡死被看门狗结束 3。
 // 只跑一部分（迭代用）：LM_BATCH_PAGES=focus,health,project,statistics  LM_BATCH_MODES=light,dark
 //   LM_BATCH_SIZES=1440x900,1180x860,1920x1080；输出到 decarding-batch-c-partial，不覆盖全量结果。
+// 只跑「关键交互 + 关闭重启后的持久化核对」（迭代用）：LM_BATCH_INTERACTIONS_ONLY=1；
+//   不拍任何截图，输出同样放到 decarding-batch-c-partial。
 import { _electron as electron } from 'playwright';
 import { mkdir, rm, writeFile, readdir } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
@@ -28,7 +30,11 @@ const splitEnv = (name) => {
 const FILTER_PAGES = splitEnv('LM_BATCH_PAGES');
 const FILTER_MODES = splitEnv('LM_BATCH_MODES');
 const FILTER_SIZES = splitEnv('LM_BATCH_SIZES');
-const isPartialRun = Boolean(FILTER_PAGES || FILTER_MODES || FILTER_SIZES);
+// 「只跑关键交互」开关：跳过全部截图轮次，只做 关键交互 → 关闭重启 → 持久化核对 → 错误清零。
+const INTERACTIONS_ONLY = process.env.LM_BATCH_INTERACTIONS_ONLY === '1';
+const isPartialRun = Boolean(FILTER_PAGES || FILTER_MODES || FILTER_SIZES || INTERACTIONS_ONLY);
+// 关键交互会依次改动四个页面的数据，没法按页面拆开：按页面 / 模式 / 尺寸筛过的部分运行不做它，全量和「只跑关键交互」才做。
+const runInteractionRounds = !isPartialRun || INTERACTIONS_ONLY;
 const pageEnabled = (pageKey) => !FILTER_PAGES || FILTER_PAGES.has(pageKey);
 const modeEnabled = (mode) => !FILTER_MODES || FILTER_MODES.has(mode);
 const sizeEnabled = (size) => !FILTER_SIZES || FILTER_SIZES.has(size.label);
@@ -1040,16 +1046,34 @@ const runInteractions = async (page) => {
   await page.waitForTimeout(500);
   check('专注: 暂停后主按钮可再次开始', await page.getByTestId('focus-primary-btn').isVisible(), 'primary button back', 'focus');
 
-  // 补录的开始时间必须是「今天已经过去的时刻」，否则页面会拒绝（不能补录未来的记录）。
-  // 所以按当前时间倒推 3 小时取值（凌晨运行时最早取 00:30），并记下来供重启后的持久化核对使用。
-  const nowDate = new Date();
-  const supplementMinutes = Math.max(30, nowDate.getHours() * 60 + nowDate.getMinutes() - 180);
-  const supplementTime = `${String(Math.floor(supplementMinutes / 60)).padStart(2, '0')}:${String(supplementMinutes % 60).padStart(2, '0')}`;
+  // 补录固定记到「昨天 21:00–21:30」，不按运行时钟倒推。应用有两条拒绝规则：不能补录结束时刻晚于现在的记录，
+  // 也不能和已有记录时间重叠（跨午夜的老记录会先按天拆开再比）。示例数据里今天 00:00–06:30、09:00–09:40、
+  // 10:00–10:35、16:00–16:20 都已被占，按「现在往前推」取值在凌晨、中午前后、傍晚都会撞线或落到未来；
+  // 昨天 21:00–21:30 是空档，任何时刻运行它都已经过去。日期和时间一起定下并记进报告，跨零点也不会对不上。
+  const supplementDate = fmtOffset(1);
+  const supplementTime = '21:00';
+  report.supplementaryDate = supplementDate;
   report.supplementaryTime = supplementTime;
   await page.locator('button[title="补录专注记录"]').first().click();
   await page.getByTestId('supplementary-focus-paper-modal').waitFor({ state: 'visible', timeout: 10_000 });
-  // 表单默认日期今天、时长 30 分钟；校验要求开始/结束时间至少填一个 → 用键盘键入开始时间（antd TimePicker 受数字键序列驱动）
-  const timeInput = page.locator('[data-testid="supplementary-focus-paper-modal"] .ant-form-item', { hasText: '开始时间' }).locator('input').first();
+  // 表单默认日期今天、时长 30 分钟；校验要求开始/结束时间至少填一个。日期框里预填的是今天，要整体改成昨天
+  // （两种输入方式各试一次）；开始时间用键盘键入（antd TimePicker 受数字键序列驱动）。两项都读回输入框核对。
+  const supplementForm = page.locator('[data-testid="supplementary-focus-paper-modal"]');
+  const dateInput = supplementForm.locator('.ant-form-item', { hasText: '日期' }).locator('input').first();
+  const timeInput = supplementForm.locator('.ant-form-item', { hasText: '开始时间' }).locator('input').first();
+  let dateVal = '';
+  for (let attempt = 0; attempt < 2 && !dateVal.includes(supplementDate); attempt += 1) {
+    if (attempt === 0) {
+      await dateInput.fill(supplementDate);
+    } else {
+      await dateInput.click();
+      await page.keyboard.press('Control+A');
+      await page.keyboard.type(supplementDate, { delay: 140 });
+    }
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(450);
+    dateVal = await dateInput.inputValue().catch(() => '');
+  }
   let timeVal = '';
   for (let attempt = 0; attempt < 2; attempt += 1) {
     await timeInput.click();
@@ -1059,7 +1083,7 @@ const runInteractions = async (page) => {
     timeVal = await timeInput.inputValue().catch(() => '');
     if (timeVal.includes(supplementTime)) break;
   }
-  check('专注: 补录开始时间键入成功', timeVal.includes(supplementTime), `timeVal=${timeVal}`, 'focus');
+  check('专注: 补录日期与开始时间键入成功', dateVal.includes(supplementDate) && timeVal.includes(supplementTime), `dateVal=${dateVal} timeVal=${timeVal}`, 'focus');
   await page.getByRole('button', { name: '保存记录' }).click();
   await page.waitForTimeout(1200);
   let modalClosed = !(await hasOpenAntModal(page));
@@ -1167,19 +1191,22 @@ const runInteractions = async (page) => {
   const rangeDropdownVisible = await page.evaluate(() => Boolean(document.querySelector('.ant-picker-dropdown:not(.ant-picker-dropdown-hidden), .ant-picker-open')));
   check('统计: 自定义时间范围入口可打开', rangeDropdownVisible, 'picker dropdown', 'statistics');
   await escapeOrSecondClick(page);
+  // 「本周」统计图不是每天都可导出：应用规则是周日可导、周一自动改导上一周、其余日子直接拦下
+  // （src/pages/Statistics/exportLogic.ts）。所以导出前明确切到「今日」页签——今日区间任何一天都可导出，
+  // 导出图按应用约定命名为 LifeManager_Statistics_today_<日期>.png。
+  await page.getByTestId('stat-range-tabs').getByRole('button', { name: '今日' }).click();
+  await page.waitForTimeout(500);
   await page.getByTestId('statistics-export-button').click();
   await page.getByTestId('stat-export-modal').waitFor({ state: 'visible', timeout: 10_000 });
   await page.getByTestId('stat-export-confirm').click();
-  const pngPath = path.join(exportDir, 'statistics-week.png');
-  let exportShown = false;
-  for (let i = 0; i < 30 && !exportShown; i += 1) {
+  let exportedPng = '';
+  for (let i = 0; i < 30 && !exportedPng; i += 1) {
     await page.waitForTimeout(1000);
     try {
-      const names = await readdir(exportDir);
-      exportShown = names.some((name) => name.endsWith('.png'));
-    } catch { exportShown = false; }
+      exportedPng = (await readdir(exportDir)).find((name) => name.endsWith('.png')) ?? '';
+    } catch { exportedPng = ''; }
   }
-  check('统计: 导出确认后 PNG 真实落盘（验证到触发为止）', exportShown, pngPath, 'statistics');
+  check('统计: 导出确认后 PNG 真实落盘（验证到触发为止）', Boolean(exportedPng), exportedPng ? path.join(exportDir, exportedPng) : `${exportDir} 下没有出现 PNG`, 'statistics');
 };
 
 /* ---------------- 重启持久化 ---------------- */
@@ -1187,7 +1214,8 @@ const runInteractions = async (page) => {
 const verifyRestartPersistence = async (page) => {
   const db = await page.evaluate(async () => window.electronAPI.dbRead());
   const today = fmtOffset(0);
-  const focusOK = (db.focusLogs ?? []).some((log) => log.tag === '自主学习' && log.date === today && log.startTime === (report.supplementaryTime ?? '12:30'));
+  // 补录那条记在脚本定好的日期上（见 runInteractions），这里不重新取「今天」：保存与重启之间跨了零点也对得上。
+  const focusOK = (db.focusLogs ?? []).some((log) => log.tag === '自主学习' && log.date === report.supplementaryDate && log.startTime === report.supplementaryTime);
   check('重启持久化: 补录的专注记录仍在', focusOK, `focusLogs=${(db.focusLogs ?? []).length}`, 'focus');
 
   const waterToday = (db.waterRecords ?? []).find((record) => record.date === today);
@@ -1254,7 +1282,8 @@ const main = async () => {
   await mkdir(longJournalRoot, { recursive: true });
   await mkdir(exportDir, { recursive: true });
 
-  protoBrowserSession.browser = await launchPrototypeBrowser();
+  // 截图配对要用原型浏览器；「只跑关键交互」不拍截图，不用启动。
+  if (!INTERACTIONS_ONLY) protoBrowserSession.browser = await launchPrototypeBrowser();
 
   // ===== 轮次 A：主数据目录（矩阵 + 主题抽检 + 宽屏 + 交互） =====
   {
@@ -1267,34 +1296,37 @@ const main = async () => {
       await page.reload({ waitUntil: 'domcontentloaded', timeout: 90_000 });
       await page.getByTestId('home-summary-page').waitFor({ state: 'visible', timeout: 90_000 });
 
-      // —— 截图矩阵：1440×900 与 1180×860 × 浅/深 × 四页全部状态 ——
-      await runMatrix(page, { statesByPage: APP_STATES_BY_PAGE, modes: ['light', 'dark'], sizes: SIZES });
+      // —— 截图矩阵 / 主题抽检 / 宽屏三段：「只跑关键交互」不拍截图，整段跳过 ——
+      if (!INTERACTIONS_ONLY) {
+        // —— 截图矩阵：1440×900 与 1180×860 × 浅/深 × 四页全部状态 ——
+        await runMatrix(page, { statesByPage: APP_STATES_BY_PAGE, modes: ['light', 'dark'], sizes: SIZES });
 
-      // —— 主题抽检：1440×900 浅色，每页常规态 × sunrise/sky（emerald 已在矩阵中） ——
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await page.waitForTimeout(400);
-      const routineStates = filterStates({
-        focus: [APP_STATES_BY_PAGE.focus.find((s) => s.state === 'default')],
-        health: [APP_STATES_BY_PAGE.health.find((s) => s.state === 'diet')],
-        project: [APP_STATES_BY_PAGE.project.find((s) => s.state === 'progress')],
-        statistics: [APP_STATES_BY_PAGE.statistics.find((s) => s.state === 'overview-week')],
-      });
-      if (modeEnabled('light') && sizeEnabled(SIZES[0])) {
-        for (const theme of THEMES_SPOT) {
-          await setColorMode(page, 'light', theme);
-          for (const [pageKey, stateDefList] of Object.entries(routineStates)) {
-            for (const stateDef of stateDefList) {
-              await runAppState({ page, stateDef, viewport: SIZES[0], mode: 'light', theme, sizeLabel: SIZES[0].label });
+        // —— 主题抽检：1440×900 浅色，每页常规态 × sunrise/sky（emerald 已在矩阵中） ——
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.waitForTimeout(400);
+        const routineStates = filterStates({
+          focus: [APP_STATES_BY_PAGE.focus.find((s) => s.state === 'default')],
+          health: [APP_STATES_BY_PAGE.health.find((s) => s.state === 'diet')],
+          project: [APP_STATES_BY_PAGE.project.find((s) => s.state === 'progress')],
+          statistics: [APP_STATES_BY_PAGE.statistics.find((s) => s.state === 'overview-week')],
+        });
+        if (modeEnabled('light') && sizeEnabled(SIZES[0])) {
+          for (const theme of THEMES_SPOT) {
+            await setColorMode(page, 'light', theme);
+            for (const [pageKey, stateDefList] of Object.entries(routineStates)) {
+              for (const stateDef of stateDefList) {
+                await runAppState({ page, stateDef, viewport: SIZES[0], mode: 'light', theme, sizeLabel: SIZES[0].label });
+              }
             }
           }
         }
+
+        // —— 宽屏 1920×1080 浅/深，每页常规态 ——
+        await runMatrix(page, { statesByPage: routineStates, modes: ['light', 'dark'], sizes: [WIDE_SIZE] });
       }
 
-      // —— 宽屏 1920×1080 浅/深，每页常规态 ——
-      await runMatrix(page, { statesByPage: routineStates, modes: ['light', 'dark'], sizes: [WIDE_SIZE] });
-
-      // —— 关键交互（回到 1440×900 浅色 emerald）；只跑一部分时不做，交互会依次改动四个页面的数据 ——
-      if (!isPartialRun) {
+      // —— 关键交互（回到 1440×900 浅色 emerald）；按页面 / 模式 / 尺寸筛过的部分运行不做，交互会依次改动四个页面的数据 ——
+      if (runInteractionRounds) {
         await page.setViewportSize({ width: 1440, height: 900 });
         await setColorMode(page, 'light', 'emerald');
         markProgress('关键交互');
@@ -1305,8 +1337,8 @@ const main = async () => {
     }
   }
 
-  // ===== 轮次 B：同一数据目录重启，断言交互轮写入仍在（只跑一部分时没有交互轮，跳过） =====
-  if (!isPartialRun) {
+  // ===== 轮次 B：同一数据目录重启，断言交互轮写入仍在（没有交互轮的部分运行跳过） =====
+  if (runInteractionRounds) {
     const { app, page } = await launchAppWithRetry(mainUserData, mainJournalRoot);
     try {
       markProgress('重启后持久化核对');
@@ -1316,8 +1348,8 @@ const main = async () => {
     }
   }
 
-  // ===== 轮次 C：空数据目录（空态） =====
-  {
+  // ===== 轮次 C：空数据目录（空态）；「只跑关键交互」时跳过 =====
+  if (!INTERACTIONS_ONLY) {
     const { app, page } = await launchAppWithRetry(emptyUserData, emptyJournalRoot);
     try {
       const emptyStates = {
@@ -1332,8 +1364,8 @@ const main = async () => {
     }
   }
 
-  // ===== 轮次 D：超长文案数据目录（超长态） =====
-  {
+  // ===== 轮次 D：超长文案数据目录（超长态）；「只跑关键交互」时跳过 =====
+  if (!INTERACTIONS_ONLY) {
     const { app, page } = await launchAppWithRetry(longUserData, longJournalRoot);
     try {
       await seedLongTextData(page);
