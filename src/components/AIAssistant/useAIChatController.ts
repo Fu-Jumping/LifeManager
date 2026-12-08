@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';import type {
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
   AIAssistantDefaultToolState,
   AIActionExecution,
   AIActionProposal,

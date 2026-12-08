@@ -254,4 +254,4 @@ export const ComposerBar = memo(function ComposerBar ({
       </div>
     </section>
   );
-});;
+});
