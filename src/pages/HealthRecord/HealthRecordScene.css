@@ -172,27 +172,6 @@
   background: var(--lm-paper-surface-subtle);
 }
 
-/* 健康页各弹窗的内容区设为定位容器：通用弹窗（PaperModal）量「内容自然高度」时按子元素 offsetTop 计，
-   而内容区自身没有定位，offsetTop 会从弹窗外框算起，把标题区高度重复算进内容区，
-   表单不长时下拉框和底部按钮之间就多出约一个标题高的空白（睡眠 CSV 导入弹窗实机可见）。
-   同一问题在项目陪跑「新建项目」、统计导出、专注补录弹窗里各自按弹窗范围修正。 */
-.paper-modal-root .paper-modal.sleep-csv-paper-modal .paper-modal__body,
-.paper-modal-root .paper-modal.sleep-record-paper-modal .paper-modal__body,
-.paper-modal-root .paper-modal.diet-entry-paper-modal .paper-modal__body,
-.paper-modal-root .paper-modal.water-goal-paper-modal .paper-modal__body,
-.paper-modal-root .paper-modal.diet-icon-picker-paper-modal .paper-modal__body {
-  position: relative;
-}
-
-/* 健康页各弹窗经 portal 挂在 body 下，不在任何全局盒模型重置范围内：外框 / 标题区 / 按钮区
-   按 content-box 计算，min-height 不含内边距，标题区被撑到约 101px（应为 68）、按钮区约 94px
-   （应为 64），内容结束后到底部按钮之间出现约 50~60px 空白带（2026-12-07 探针实测：
-   .sleep-csv-paper-modal header offsetHeight=101 / footer=94）。按弹窗范围补 border-box，
-   不动通用弹窗文件（PaperModal.css 是全站弹窗共用）。 */
-.paper-modal-root :is(.sleep-csv-paper-modal, .sleep-record-paper-modal, .diet-entry-paper-modal, .water-goal-paper-modal, .diet-icon-picker-paper-modal) :is(.paper-modal__shell, .paper-modal__header, .paper-modal__footer) {
-  box-sizing: border-box;
-}
-
 /* 睡眠记录弹窗内容区自身承担滚动（此前 overflow 交给通用弹窗内容区，内容被外层裁切时
    标签行会贴着按钮区被切半截）。底部渐隐条常驻：提示「下方还有内容可滚」，避免半截文字
    硬贴分隔线。 */

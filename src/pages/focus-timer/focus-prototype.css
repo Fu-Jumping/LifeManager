@@ -1011,8 +1011,7 @@ progress.focus-progress-ring::-moz-progress-bar {
   margin-block-start: 8px;
 }
 /* 补录 / 详情弹窗按原型紧凑弹窗度量收口：头 14/18、标题 15px、正文 16/18、底 12/18、字段间距 12px、
-   标签 12px/600；控件沿用全站 32px（AntD 下拉框去掉自带的上下 4px 内边距才与输入框等高）。
-   内容区设为定位容器：通用弹窗量内容自然高度时按子元素 offsetTop 计，不设会把标题区高度重复算进去。 */
+   标签 12px/600；控件沿用全站 32px（AntD 下拉框去掉自带的上下 4px 内边距才与输入框等高）。 */
 .paper-modal.focus-log-paper-modal .paper-modal__header {
   min-height: 0;
   padding: 14px 18px;
@@ -1022,7 +1021,6 @@ progress.focus-progress-ring::-moz-progress-bar {
   font-weight: 600;
 }
 .paper-modal.focus-log-paper-modal .paper-modal__body {
-  position: relative;
   padding: 16px 18px;
 }
 .paper-modal.focus-log-paper-modal .paper-modal__footer {

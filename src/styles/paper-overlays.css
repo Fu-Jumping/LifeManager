@@ -703,9 +703,6 @@ body:has(.task-manager-page-root) .ant-message-error .anticon {
 }
 
 .pc-quick-modal .paper-modal__body {
-  /* 内容区设为定位容器：通用弹窗量「内容自然高度」时按子元素 offsetTop 计，
-     不设的话 offsetTop 从弹窗外框算起，会把标题区高度重复算进内容区，底部多出一段空白。 */
-  position: relative;
   padding: 16px 18px;
 }
 

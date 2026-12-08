@@ -174,6 +174,7 @@
 }
 
 .paper-modal__header {
+  box-sizing: border-box;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -251,7 +252,14 @@
   background: var(--paper-modal-line-strong);
 }
 
+/* 弹窗挂在 body 下、不在全局盒模型重置范围内，标题区、内容区、按钮区必须自己声明按边框算尺寸，
+   否则 min-height 不含内衬垫，标题区会被撑到约 101px（应为 68）、按钮区约 94px（应为 64）；
+   外壳不要加——外壳高度是量出来的三个区块高度之和，边线在三个区块之外，外壳按边框算会让内部可用高度少 2 像素、内容区出现 2 像素的滚动。
+   position: relative：PaperModal.tsx 的 getBodyNaturalHeight 按子元素 offsetTop 量内容自然高度，
+   内容区不是定位容器时 offsetTop 从外框算起、标题高度被重复计入、底部多出空白带——删这行会让量高出错，勿删。 */
 .paper-modal__body {
+  box-sizing: border-box;
+  position: relative;
   min-height: 0;
   overflow: auto;
   padding: 20px 22px;
@@ -265,6 +273,7 @@
 }
 
 .paper-modal__footer {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: flex-end;
