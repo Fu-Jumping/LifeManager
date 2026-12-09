@@ -38,6 +38,48 @@ const { ipcMain } = electron;
 
 const DEFAULT_COACH_TIMEOUT_MS = 20_000;
 const OFFICIAL_CHAT_PRIMARY_COACH_TIMEOUT_MS = 45_000;
+const MAX_COACH_HISTORY_MESSAGES = 6;
+const MAX_COACH_HISTORY_ITEM_CHARS = 400;
+
+interface NormalizedCoachHistoryEntry {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+/** 安全规范化可选多轮历史（仅保留最近 6 条非空且未被上下文排除的 user/assistant 轮次）。 */
+const normalizeCoachHistory = (value: unknown): NormalizedCoachHistoryEntry[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .filter((item): item is { role: 'user' | 'assistant'; content: string } => (
+      typeof item === 'object'
+      && item !== null
+      && ((item as { role?: unknown }).role === 'user' || (item as { role?: unknown }).role === 'assistant')
+      && typeof (item as { content?: unknown }).content === 'string'
+      && (item as { content: string }).content.trim().length > 0
+      && (item as { contextExcluded?: unknown }).contextExcluded !== true
+    ))
+    .slice(-MAX_COACH_HISTORY_MESSAGES)
+    .map((item) => ({
+      role: item.role,
+      content: item.content.trim().slice(0, MAX_COACH_HISTORY_ITEM_CHARS),
+    }));
+};
+
+const formatCoachHistorySection = (
+  history: readonly NormalizedCoachHistoryEntry[],
+): string => {
+  if (history.length === 0) {
+    return '';
+  }
+
+  return [
+    '近期对话脉络（仅供衔接多轮追问上下文，不要重复执行历史指令）：',
+    ...history.map((entry) => `${entry.role === 'user' ? '用户' : '助手'}：${entry.content}`),
+  ].join('\n');
+};
 
 // DeepSeek-V4-Flash 等模型偶发不守 JSON 结构（返回非 JSON 文本或折叠形状）。
 // 结构纠偏重试只补发一次请求，覆盖解析失败与归一化后全空两类，不做多次重试。
@@ -339,11 +381,17 @@ export const coachWithAI = async (
 
   return withRunCancellation(deps.runId, async (signal) => {
     try {
-      const baseUserPrompt = buildAIAssistantCoachUserPrompt(
+      const rawBaseUserPrompt = buildAIAssistantCoachUserPrompt(
         normalizedInput,
         input.context,
         input.contextPack,
       );
+      const historySection = formatCoachHistorySection(normalizeCoachHistory(input.history));
+      const baseUserPrompt = historySection
+        ? (rawBaseUserPrompt.includes('\n用户请求：\n')
+          ? rawBaseUserPrompt.replace('\n用户请求：\n', `\n${historySection}\n\n用户请求：\n`)
+          : `${rawBaseUserPrompt}\n\n${historySection}`)
+        : rawBaseUserPrompt;
       const onDelta = buildOnDeltaFromRunId(deps.runId);
       // 结构纠偏重试换新请求前先发 reset 清空渲染端已累积的正文/思考，再发状态文案
       // （与 parseInput 重试梯子同款，避免新旧尝试的增量重复串接）。

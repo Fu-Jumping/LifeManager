@@ -25,7 +25,13 @@ import {
   FOLLOWUP_TOPIC_QUESTION_SUFFIX,
   FOLLOWUP_PRESENT_DAY_TOPICS,
   FOLLOWUP_TOPIC_LABELS,
+  CONTINUATION_MAX_LENGTH,
+  CONTINUATION_RECORD_OR_DOMAIN_GUARD_PATTERN,
+  CONTINUATION_ADVICE_PATTERN,
+  CONTINUATION_WRITING_PATTERN,
+  CONTINUATION_EMOTIONAL_SUPPORT_PATTERN,
 } from './aiChat/intentVocabulary';
+import type { AITurnContext } from './aiChat/turnContext';
 
 /**
  * 意图路由（阶段 3 R2，根治 M5/M6 的路由侧）：
@@ -146,3 +152,65 @@ export const isAdviceQuestion = (text: string): boolean =>
 
 /** 回忆路由门。 */
 export { isRecallQuestion };
+
+export type ContinuableIntentRouteId = Extract<
+  AIRouteId,
+  'advice' | 'writing' | 'emotional-support'
+>;
+
+export const CONTINUABLE_INTENT_WHITELIST: ReadonlySet<AIRouteId> = new Set<AIRouteId>([
+  'advice',
+  'writing',
+  'emotional-support',
+]);
+
+/**
+ * 保守多轮意图续接判定（第 4 批 M5）：
+ * 仅在 AI_ROUTE_ORDER 显式路由与 handleFollowupInherit 全部未命中后、进入 capture 兜底前调用。
+ * 显式记录、任务、饮食、睡眠、习惯、饮水、反思、动作词或其它显式路由永远优先，绝不误劫持新记事。
+ */
+export const shouldContinuePreviousIntent = (
+  text: string,
+  turnContext?: AITurnContext | null,
+): ContinuableIntentRouteId | null => {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > CONTINUATION_MAX_LENGTH) {
+    return null;
+  }
+
+  const lastIntent = turnContext?.lastIntent;
+  if (!lastIntent || !CONTINUABLE_INTENT_WHITELIST.has(lastIntent)) {
+    return null;
+  }
+
+  if (CONTINUATION_RECORD_OR_DOMAIN_GUARD_PATTERN.test(trimmed)) {
+    return null;
+  }
+
+  if (
+    isWeeklyReflectionRequest(trimmed)
+    || matchesExternalSearch(trimmed, 'strong')
+    || matchesExternalSearch(trimmed, 'weak')
+    || isRecallQuestion(trimmed)
+    || (lastIntent !== 'writing' && isWritingRequest(trimmed))
+    || (lastIntent !== 'emotional-support' && isEmotionalSupportRequest(trimmed))
+    || (lastIntent !== 'advice' && isAdviceQuestion(trimmed))
+  ) {
+    return null;
+  }
+
+  if (lastIntent === 'advice' && CONTINUATION_ADVICE_PATTERN.test(trimmed)) {
+    return 'advice';
+  }
+  if (lastIntent === 'writing' && CONTINUATION_WRITING_PATTERN.test(trimmed)) {
+    return 'writing';
+  }
+  if (
+    lastIntent === 'emotional-support'
+    && CONTINUATION_EMOTIONAL_SUPPORT_PATTERN.test(trimmed)
+  ) {
+    return 'emotional-support';
+  }
+
+  return null;
+};

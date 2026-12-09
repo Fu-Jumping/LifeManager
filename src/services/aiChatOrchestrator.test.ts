@@ -3756,3 +3756,203 @@ describe('aiChatOrchestrator M1 中断与取消门禁', () => {
     );
   });
 });
+
+describe('aiChatOrchestrator 第4批 M5：多轮意图续接与 coach history 注入', () => {
+  const runTurnWithContext = (
+    harness: ReturnType<typeof createHarness>,
+    text: string,
+    extra: Partial<Parameters<ReturnType<typeof createAIChatOrchestrator>['runAIChatTurn']>[0]> = {},
+  ) => harness.orchestrator.runAIChatTurn({
+    sessionId: 'session-1',
+    text,
+    entry: ENTRY,
+    snapshot: harness.snapshot,
+    provider: {
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-test',
+      enableStreaming: false,
+    },
+    runtimeSettings: RUNTIME_SETTINGS,
+    toolState: {
+      localRecords: true,
+      webSearch: false,
+      knowledgeBase: false,
+      mcp: false,
+    },
+    activeDate: AI_CHAT_FIXTURE_ACTIVE_DATE,
+    weekRange: WEEK_RANGE,
+    nowIso: AI_CHAT_FIXTURE_NOW,
+    ...extra,
+  });
+
+  it('缺省 turnContext 时保持原有默认路由（短追问落 capture）', async () => {
+    const harness = createHarness();
+    const result = await runTurnWithContext(harness, '展开说说');
+
+    expect(result.routeId).toBe('capture');
+    expect(harness.coach).not.toHaveBeenCalled();
+    expect(harness.parseInput).toHaveBeenCalledTimes(1);
+  });
+
+  it('turnContext.lastIntent 为 advice/writing/emotional-support 时在 capture 前保守续接', async () => {
+    const adviceHarness = createHarness();
+    const adviceResult = await runTurnWithContext(adviceHarness, '展开说说', {
+      turnContext: { lastIntent: 'advice', contextClearedAt: null },
+    });
+    expect(adviceResult.routeId).toBe('advice');
+    expect(adviceHarness.coach).toHaveBeenCalledTimes(1);
+    expect(adviceHarness.parseInput).not.toHaveBeenCalled();
+
+    const writingHarness = createHarness();
+    const writingResult = await runTurnWithContext(writingHarness, '再短一点，30 字以内', {
+      turnContext: { lastIntent: 'writing', contextClearedAt: null },
+    });
+    expect(writingResult.routeId).toBe('writing');
+    expect(writingHarness.freeformChat).toHaveBeenCalledTimes(1);
+    expect(writingHarness.freeformChat.mock.calls[0]?.[0]?.context?.contextSummary)
+      .toContain('写作类文本');
+    expect(writingHarness.parseInput).not.toHaveBeenCalled();
+
+    const emotionHarness = createHarness();
+    const emotionResult = await runTurnWithContext(emotionHarness, '还有点烦', {
+      turnContext: { lastIntent: 'emotional-support', contextClearedAt: null },
+    });
+    expect(emotionResult.routeId).toBe('emotional-support');
+    expect(emotionHarness.freeformChat).toHaveBeenCalledTimes(1);
+    expect(emotionHarness.parseInput).not.toHaveBeenCalled();
+  });
+
+  it('硬守卫：即使带有 lastIntent，出现显式路由或记录/饮食/睡眠/习惯/饮水/反思/动作词一律不劫持', async () => {
+    const recordHarness = createHarness();
+    const dietResult = await runTurnWithContext(recordHarness, '今天中午吃了鸡胸肉沙拉', {
+      turnContext: { lastIntent: 'writing', contextClearedAt: null },
+    });
+    expect(dietResult.routeId).toBe('capture');
+    expect(recordHarness.parseInput).toHaveBeenCalledTimes(1);
+
+    const waterHarness = createHarness();
+    const waterResult = await runTurnWithContext(waterHarness, '今天喝了500ml水', {
+      turnContext: { lastIntent: 'advice', contextClearedAt: null },
+    });
+    expect(waterResult.routeId).toBe('capture');
+    expect(waterHarness.coach).not.toHaveBeenCalled();
+    expect(waterHarness.parseInput).toHaveBeenCalledTimes(1);
+
+    const sleepHarness = createHarness();
+    const sleepResult = await runTurnWithContext(sleepHarness, '昨晚睡了7小时', {
+      turnContext: { lastIntent: 'emotional-support', contextClearedAt: null },
+    });
+    expect(sleepResult.routeId).toBe('capture');
+    expect(sleepHarness.parseInput).toHaveBeenCalledTimes(1);
+
+    const habitHarness = createHarness();
+    const habitResult = await runTurnWithContext(habitHarness, '背单词打卡', {
+      turnContext: { lastIntent: 'emotional-support', contextClearedAt: null },
+    });
+    expect(habitResult.routeId).toBe('capture');
+    expect(habitHarness.parseInput).toHaveBeenCalledTimes(1);
+
+    const reflectionHarness = createHarness();
+    const reflectionResult = await runTurnWithContext(reflectionHarness, '生成本周反思信', {
+      turnContext: { lastIntent: 'advice', contextClearedAt: null },
+    });
+    expect(reflectionResult.routeId).toBe('weekly-reflection');
+    expect(reflectionHarness.runReflection).toHaveBeenCalledTimes(1);
+    expect(reflectionHarness.coach).not.toHaveBeenCalled();
+
+    const queryHarness = createHarness({
+      snapshot: {
+        ...createAIChatScenarioSnapshot(),
+        courses: [
+          {
+            id: 'course-1',
+            name: '高等数学',
+            teacher: '张老师',
+            color: '#5B9745',
+            defaultLocation: 'A-101',
+            schedule: [
+              {
+                id: 'sched-1',
+                dayOfWeek: 1,
+                startTime: '08:00',
+                endTime: '09:35',
+                location: 'A-101',
+                weekType: 'all',
+                startWeek: 1,
+                endWeek: 16,
+              },
+            ],
+            semesterId: 'sem-1',
+            createdAt: AI_CHAT_FIXTURE_NOW,
+            updatedAt: AI_CHAT_FIXTURE_NOW,
+          },
+        ],
+        semesters: [
+          {
+            id: 'sem-1',
+            name: '2026 春',
+            startDate: '2026-03-02',
+            totalWeeks: 16,
+            isCurrent: true,
+            createdAt: AI_CHAT_FIXTURE_NOW,
+            updatedAt: AI_CHAT_FIXTURE_NOW,
+          },
+        ],
+      },
+    });
+    const queryResult = await runTurnWithContext(queryHarness, '明天有什么课', {
+      turnContext: { lastIntent: 'advice', contextClearedAt: null },
+    });
+    expect(queryResult.routeId).toBe('local-query');
+    expect(queryHarness.coach).not.toHaveBeenCalled();
+  });
+
+  it('handleFollowupInherit 仍严格优先于 shouldContinuePreviousIntent', async () => {
+    const harness = createHarness();
+    const result = await runTurnWithContext(harness, '明天呢', {
+      turnContext: { lastIntent: 'advice', contextClearedAt: null },
+      chatHistory: [
+        { role: 'user', content: '今天有什么课' },
+        { role: 'assistant', content: '周一（2026-05-18）共 1 门课：\n1. 高等数学 08:00-09:35' },
+      ],
+    });
+
+    expect(result.routeId).toBe('followup-inherit');
+    expect(harness.coach).not.toHaveBeenCalled();
+  });
+
+  it('handleAdvice 收集最近最多 6 条非 contextExcluded 历史传给 coach；无有效历史时省略 history 字段', async () => {
+    const withHistoryHarness = createHarness();
+    const history = [
+      { role: 'user' as const, content: '已排除旧消息', contextExcluded: true },
+      ...Array.from({ length: 8 }, (_, index) => ({
+        role: (index % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+        content: `有效历史-${index}`,
+      })),
+      { role: 'assistant' as const, content: '   ' },
+    ];
+    await runTurnWithContext(withHistoryHarness, '展开说说', {
+      turnContext: { lastIntent: 'advice', contextClearedAt: null },
+      chatHistory: history as never,
+    });
+
+    expect(withHistoryHarness.coach).toHaveBeenCalledTimes(1);
+    const coachPayload = withHistoryHarness.coach.mock.calls[0]?.[0];
+    expect(coachPayload.history).toEqual([
+      { role: 'user', content: '有效历史-2' },
+      { role: 'assistant', content: '有效历史-3' },
+      { role: 'user', content: '有效历史-4' },
+      { role: 'assistant', content: '有效历史-5' },
+      { role: 'user', content: '有效历史-6' },
+      { role: 'assistant', content: '有效历史-7' },
+    ]);
+
+    const withoutHistoryHarness = createHarness();
+    await runTurnWithContext(withoutHistoryHarness, '那每天时间怎么排？', {
+      turnContext: { lastIntent: 'advice', contextClearedAt: null },
+    });
+    expect(withoutHistoryHarness.coach).toHaveBeenCalledTimes(1);
+    expect('history' in withoutHistoryHarness.coach.mock.calls[0]![0]).toBe(false);
+  });
+});

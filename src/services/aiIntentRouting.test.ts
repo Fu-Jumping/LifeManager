@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AI_ROUTE_ORDER, isAdviceQuestion, isEmotionalSupportRequest, isRecallQuestion, isShortFollowupQuestion, isWeeklyReflectionRequest, isWritingRequest, matchesExternalSearch, mentionsLocalRecords, buildFollowupHonestAnswer, buildFollowupRewrittenQuery, extractFollowupTimeWord, inheritFollowupTopic, isFutureFollowupAnchor } from './aiIntentRouting';
+import { AI_ROUTE_ORDER, isAdviceQuestion, isEmotionalSupportRequest, isRecallQuestion, isShortFollowupQuestion, isWeeklyReflectionRequest, isWritingRequest, matchesExternalSearch, mentionsLocalRecords, buildFollowupHonestAnswer, buildFollowupRewrittenQuery, extractFollowupTimeWord, inheritFollowupTopic, isFutureFollowupAnchor, shouldContinuePreviousIntent } from './aiIntentRouting';
 import {
   ADVICE_INTENT_PATTERN,
   QUERY_EXCLUSION_ADVICE_OR_RECALL_PATTERN,
@@ -247,5 +247,85 @@ describe('2026-11-17 口语化探索轮：建议门咋系词与情绪网络用�
     expect(isShortFollowupQuestion('明早呢')).toBe(true);
     expect(extractFollowupTimeWord('明早呢')).toBe('明早');
     expect(isFutureFollowupAnchor('明早')).toBe(true);
+  });
+});
+
+describe('第4批 M5：shouldContinuePreviousIntent 保守多轮意图续接与负面守卫', () => {
+  it('仅对 advice / writing / emotional-support 的保守短追问返回续接路由', () => {
+    expect(shouldContinuePreviousIntent('展开说说', { lastIntent: 'advice' })).toBe('advice');
+    expect(shouldContinuePreviousIntent('展开讲讲', { lastIntent: 'advice' })).toBe('advice');
+    expect(shouldContinuePreviousIntent('具体怎么做', { lastIntent: 'advice' })).toBe('advice');
+    expect(shouldContinuePreviousIntent('再细一点', { lastIntent: 'advice' })).toBe('advice');
+    expect(shouldContinuePreviousIntent('怎么落地', { lastIntent: 'advice' })).toBe('advice');
+    expect(shouldContinuePreviousIntent('那每天时间怎么排？', { lastIntent: 'advice' })).toBe('advice');
+
+    expect(shouldContinuePreviousIntent('再短一点，30 字以内', { lastIntent: 'writing' })).toBe('writing');
+    expect(shouldContinuePreviousIntent('改短一点', { lastIntent: 'writing' })).toBe('writing');
+    expect(shouldContinuePreviousIntent('太长了', { lastIntent: 'writing' })).toBe('writing');
+    expect(shouldContinuePreviousIntent('短一点', { lastIntent: 'writing' })).toBe('writing');
+    expect(shouldContinuePreviousIntent('换个正式点的语气', { lastIntent: 'writing' })).toBe('writing');
+    expect(shouldContinuePreviousIntent('加上原因', { lastIntent: 'writing' })).toBe('writing');
+
+    expect(shouldContinuePreviousIntent('还有点烦', { lastIntent: 'emotional-support' })).toBe('emotional-support');
+    expect(shouldContinuePreviousIntent('还是很焦虑', { lastIntent: 'emotional-support' })).toBe('emotional-support');
+    expect(shouldContinuePreviousIntent('心里还是有点难受', { lastIntent: 'emotional-support' })).toBe('emotional-support');
+    expect(shouldContinuePreviousIntent('还是好累', { lastIntent: 'emotional-support' })).toBe('emotional-support');
+  });
+
+  it('非白名单路由、空上下文或超长输入一律不续接', () => {
+    expect(shouldContinuePreviousIntent('展开说说', undefined)).toBeNull();
+    expect(shouldContinuePreviousIntent('展开说说', {})).toBeNull();
+    expect(shouldContinuePreviousIntent('展开说说', { lastIntent: 'capture' })).toBeNull();
+    expect(shouldContinuePreviousIntent('展开说说', { lastIntent: 'local-query' })).toBeNull();
+    expect(shouldContinuePreviousIntent('展开说说', { lastIntent: 'recall' })).toBeNull();
+    expect(shouldContinuePreviousIntent('展开说说', { lastIntent: 'weekly-reflection' })).toBeNull();
+    expect(shouldContinuePreviousIntent('谢谢，知道了', { lastIntent: 'advice' })).toBeNull();
+    expect(shouldContinuePreviousIntent('   ', { lastIntent: 'advice' })).toBeNull();
+    expect(
+      shouldContinuePreviousIntent(
+        '展开说说顺便我想再多聊几句关于今天整个下午发生的一大堆零零碎碎的感想与打算',
+        { lastIntent: 'advice' },
+      ),
+    ).toBeNull();
+  });
+
+  it('硬性守卫：出现明确记录、任务、饮食、睡眠、习惯、饮水、反思或动作词时一律退回 null', () => {
+    const intents: Array<'advice' | 'writing' | 'emotional-support'> = [
+      'advice',
+      'writing',
+      'emotional-support',
+    ];
+    const guardedInputs = [
+      '帮我记一下，明天跑步',
+      '新建一个任务：复习线代',
+      '今天中午吃了鸡胸肉沙拉',
+      '昨晚睡了7小时',
+      '背单词打卡',
+      '今天喝了500ml水',
+      '生成本周反思信',
+      '帮我做一下周复盘',
+      '把高数作业改到明天',
+      '删除高数作业',
+      '展开说说顺便记一下喝了500ml水',
+      '太长了，记个任务明天交报告',
+      '还有点烦，今晚吃了碗牛肉面',
+      '写一条明天背单词的任务',
+    ];
+
+    for (const lastIntent of intents) {
+      for (const text of guardedInputs) {
+        expect(
+          shouldContinuePreviousIntent(text, { lastIntent }),
+          `${lastIntent} <- ${text}`,
+        ).toBeNull();
+      }
+    }
+  });
+
+  it('跨显式意图切换时返回 null（显式意图优先）', () => {
+    expect(shouldContinuePreviousIntent('帮我写一封请假条', { lastIntent: 'advice' })).toBeNull();
+    expect(shouldContinuePreviousIntent('怎么调整学习计划', { lastIntent: 'writing' })).toBeNull();
+    expect(shouldContinuePreviousIntent('搜索最新学习法', { lastIntent: 'advice' })).toBeNull();
+    expect(shouldContinuePreviousIntent('上周我干了啥', { lastIntent: 'emotional-support' })).toBeNull();
   });
 });

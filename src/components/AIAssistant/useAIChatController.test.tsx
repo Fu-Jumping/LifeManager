@@ -1373,4 +1373,122 @@ describe('useAIChatController 会话级候选池（P4-S2）', () => {
       ]);
     });
   });
+
+  describe('lastRouteId 运行态生命周期与取消竞态保护（第 4 批 M5）', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('初始化与 hydrate 按 session.lastRouteId ?? null 恢复，回合完成同步更新，clearContext 归零', async () => {
+      const initialAdviceSession: AIChatSession = {
+        ...session,
+        lastRouteId: 'advice',
+      };
+      const onSendMessage = vi.fn(async () => ({
+        userMessage: {
+          ...message,
+          id: 'u-write',
+          role: 'user' as const,
+          text: '写一封请假条',
+          blocks: [{ kind: 'text' as const, text: '写一封请假条' }],
+        },
+        assistantMessage: {
+          ...message,
+          id: 'a-write',
+          text: '请假条正文',
+          blocks: [{ kind: 'text' as const, text: '请假条正文' }],
+        },
+        routeId: 'writing' as const,
+      }));
+      const onClearContext = vi.fn(async () => undefined);
+
+      const { result } = renderHook(() => useAIChatController({
+        initialSession: initialAdviceSession,
+        runtimeSettings,
+        toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+        onSendMessage,
+        onClearContext,
+      }));
+
+      expect(result.current.lastRouteId).toBe('advice');
+
+      await act(async () => result.current.sendMessage('写一封请假条'));
+      expect(result.current.lastRouteId).toBe('writing');
+
+      await act(async () => result.current.clearContext());
+      expect(onClearContext).toHaveBeenCalledTimes(1);
+      expect(result.current.lastRouteId).toBeNull();
+
+      // 切到带历史路由的会话：恢复；切到无 lastRouteId 的新建会话：归零。
+      act(() => result.current.hydrate({
+        session: {
+          ...session,
+          id: 'session-emotion',
+          lastRouteId: 'emotional-support',
+        },
+      }));
+      expect(result.current.lastRouteId).toBe('emotional-support');
+
+      act(() => result.current.hydrate({
+        session: {
+          ...session,
+          id: 'session-new',
+        },
+      }));
+      expect(result.current.lastRouteId).toBeNull();
+    });
+
+    it('手动取消或 result.cancelled 为真时绝不覆盖控制器 lastRouteId', async () => {
+      vi.spyOn(aiClientService, 'cancelRun').mockResolvedValue(true);
+      let releaseTurn: (() => void) | null = null;
+      const gate = new Promise<void>((resolve) => {
+        releaseTurn = resolve;
+      });
+      const onSendMessage = vi.fn(async () => {
+        await gate;
+        return {
+          userMessage: {
+            ...message,
+            id: 'u-late',
+            role: 'user' as const,
+            text: '生成反思信',
+            blocks: [{ kind: 'text' as const, text: '生成反思信' }],
+          },
+          assistantMessage: {
+            ...message,
+            id: 'a-late',
+            text: '晚到结果',
+            blocks: [{ kind: 'text' as const, text: '晚到结果' }],
+          },
+          routeId: 'weekly-reflection' as const,
+        };
+      });
+
+      const { result } = renderHook(() => useAIChatController({
+        initialSession: { ...session, lastRouteId: 'advice' },
+        runtimeSettings,
+        toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+        onSendMessage,
+      }));
+
+      expect(result.current.lastRouteId).toBe('advice');
+
+      let p!: Promise<void>;
+      act(() => {
+        p = result.current.sendMessage('生成反思信');
+      });
+      await waitFor(() => expect(result.current.chatBusy).toBe(true));
+
+      act(() => {
+        result.current.cancelTurn();
+      });
+
+      releaseTurn?.();
+      await act(async () => {
+        await p;
+      });
+
+      expect(result.current.lastRouteId).toBe('advice');
+    });
+  });
 });

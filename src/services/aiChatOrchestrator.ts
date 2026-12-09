@@ -44,6 +44,7 @@ import type { AIChatStreamEvent } from '../types/aiStream';
 import { getElectronAPIWithAIStream } from '../types/aiStream';
 import type { AIProviderPreset } from '../shared/ai/providerTypes';
 import type { AITurnSink } from './aiChat/turnSink';
+import type { AITurnContext } from './aiChat/turnContext';
 import type { AIChatPendingCandidateRef } from '../types/ai';
 import { applyPendingCandidateFieldCarryOver } from './aiChat/pendingCandidateCarryOver';
 import { describeRecordDensity, summarizeRecordDensity } from './recordDensity';
@@ -108,6 +109,8 @@ export interface RunAIChatTurnInput {
    * 回合入口的 notesAPI 收集；缺省回合入口异步收集一次（接口缺失降级为空）。
    */
   notesEvidence?: AIAssistantNoteEvidenceInput[];
+  /** 会话多轮运行时上下文（第 4 批 M5）：由页面经 deriveTurnContext 注入；缺省保持单轮兼容语义。 */
+  turnContext?: AITurnContext;
   nowIso?: string;
 }
 
@@ -226,6 +229,7 @@ import {
   isWritingRequest,
   matchesExternalSearch,
   mentionsLocalRecords,
+  shouldContinuePreviousIntent,
 } from './aiIntentRouting';
 import type { AIRouteId } from './aiIntentRouting';
 
@@ -1199,6 +1203,18 @@ export const createAIChatOrchestrator = (
     if (isTurnCancelled(input)) {
       return createCancelledResult(input);
     }
+    const coachHistory = (input.chatHistory ?? [])
+      .filter((entry) => (
+        (entry.role === 'user' || entry.role === 'assistant')
+        && (entry as { contextExcluded?: unknown }).contextExcluded !== true
+        && typeof entry.content === 'string'
+        && entry.content.trim().length > 0
+      ))
+      .slice(-6)
+      .map((entry) => ({
+        role: entry.role,
+        content: entry.content.trim(),
+      }));
     const coachResult = await coach({
       providerPreset: input.provider.providerPreset,
       baseUrl: input.provider.baseUrl,
@@ -1206,6 +1222,7 @@ export const createAIChatOrchestrator = (
       enableStreaming: input.provider.enableStreaming ?? input.runtimeSettings.streaming,
       reasoningEffort: input.runtimeSettings.reasoningEffort ?? 'default',
       input: input.text,
+      ...(coachHistory.length > 0 ? { history: coachHistory } : {}),
       context: {
         currentDate: input.activeDate,
         timezone: 'Asia/Shanghai',
@@ -2315,6 +2332,34 @@ export const createAIChatOrchestrator = (
       const followupResult = await handleFollowupInherit(input, notesEvidence);
       if (followupResult) {
         return followupResult;
+      }
+
+      // 保守多轮意图续接（第 4 批 M5）：仅在全部显式路由与短追问继承未命中时生效，
+      // 且遇显式记录/任务/饮食/睡眠/习惯/饮水/反思/动作词一律退回 capture。
+      const continuedRoute = shouldContinuePreviousIntent(input.text, input.turnContext);
+      if (continuedRoute === 'advice') {
+        const adviceResult = await attachMixedBlockCapture(
+          input,
+          await handleAdvice(input, notesEvidence),
+        );
+        return adviceResult.cancelled
+          ? adviceResult
+          : withRoute('advice', adviceResult);
+      }
+      if (continuedRoute === 'writing') {
+        const writingResult = await handleWritingRequest(input);
+        return writingResult.cancelled
+          ? writingResult
+          : withRoute('writing', writingResult);
+      }
+      if (continuedRoute === 'emotional-support') {
+        const supportResult = await attachMixedBlockCapture(
+          input,
+          await handleEmotionalSupport(input),
+        );
+        return supportResult.cancelled
+          ? supportResult
+          : withRoute('emotional-support', supportResult);
       }
 
       const captureResult = await handleCapture(input);

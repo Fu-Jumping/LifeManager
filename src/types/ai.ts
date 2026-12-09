@@ -7,6 +7,7 @@ import type {
 } from '../shared/ai/providerTypes';
 import type { AIAssistantDateRange } from '../shared/ai/dateRangePhraseLexicon';
 import type { AIAssistantRecurringRule } from '../shared/ai/recurringPhraseLexicon';
+import type { AIRouteId } from '../services/aiIntentRouting';
 import type {
   DietFeeling,
   FoodSource,
@@ -552,6 +553,8 @@ export interface AIAssistantCoachInput {
   input: string;
   context: AIAssistantCoachContext;
   contextPack: AIAssistantContextPack;
+  /** 可选多轮对话历史（第 4 批 M5）：近期未排除上下文的对话文本，缺省保持旧单轮语义。 */
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
 }
 
 export type AIAssistantParseErrorCode =
@@ -936,6 +939,8 @@ export interface AIChatSession {
   clarifications?: AIClarificationState[];
   /** 会话级候选池恢复快照（S1）：内存态池为准，旧数据缺省视为空、零迁移。 */
   lastPendingCandidates?: AIChatPendingCandidateRef[];
+  /** 上一轮命中的路由 id 恢复快照（第 4 批 M5）：内存态归控制器，旧数据缺省视为 null。 */
+  lastRouteId?: AIRouteId | null;
   contextClearedAt?: string | null;
   createdAt: string;
   updatedAt: string;

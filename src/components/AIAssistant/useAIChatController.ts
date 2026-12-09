@@ -16,6 +16,7 @@ import {
   mergePendingCandidateRefs,
 } from '../../services/aiChat/pendingCandidateCarryOver';
 import { aiClientService } from '../../services/aiClient';
+import type { AIRouteId } from '../../services/aiIntentRouting';
 
 export type AIInspectorTab = 'candidates' | 'actions' | 'evidence' | 'history';
 
@@ -101,6 +102,7 @@ export interface UseAIChatControllerOptions {
     assistantMessage: AIChatMessage;
     proposals?: AIActionProposal[];
     executions?: AIActionExecution[];
+    routeId?: AIRouteId;
     cancelled?: boolean;
   } | void>;
   onCancelTurn?: (settled: AIChatCancelledTurnPayload) => Promise<void> | void;
@@ -120,6 +122,7 @@ export interface AIChatHydrationInput {
   composerText?: string;
   inspectorOpen?: boolean;
   inspectorSelection?: AIInspectorSelection | null;
+  lastRouteId?: AIRouteId | null;
 }
 
 export interface UseAIChatControllerResult {
@@ -132,6 +135,9 @@ export interface UseAIChatControllerResult {
   removePendingCandidates: (
     predicate: (ref: AIChatPendingCandidateRef) => boolean,
   ) => void;
+  /** 上一轮命中的路由 id 运行态（第 4 批 M5）：随 hydrate 恢复，清上下文与新会话归零。 */
+  lastRouteId: AIRouteId | null;
+  setLastRouteId: (routeId: AIRouteId | null) => void;
   runtimeSettings: AIModelRuntimeSettings;
   toolState: AIAssistantDefaultToolState;
   composerText: string;
@@ -183,6 +189,10 @@ export const useAIChatController = (
   const [pendingCandidates, setPendingCandidates] = useState<AIChatPendingCandidateRef[]>(
     options.initialSession?.lastPendingCandidates ?? [],
   );
+  // M5 多轮路由运行态：source of truth 在 controller，会话实体上的 lastRouteId 只是恢复快照。
+  const [lastRouteId, setLastRouteId] = useState<AIRouteId | null>(
+    options.initialSession?.lastRouteId ?? null,
+  );
 
   const runGenerationRef = useRef(0);
   const activeRunRef = useRef<ActiveChatRunState | null>(null);
@@ -209,6 +219,10 @@ export const useAIChatController = (
       setActiveSession(input.session ?? null);
       // S2：会话切换/恢复时候选池重置为目标会话快照（旧数据缺省空池）。
       setPendingCandidates(input.session?.lastPendingCandidates ?? []);
+      setLastRouteId(input.session?.lastRouteId ?? null);
+    }
+    if ('lastRouteId' in input) {
+      setLastRouteId(input.lastRouteId ?? null);
     }
     if (input.messages) {
       setMessages(input.messages);
@@ -475,6 +489,9 @@ export const useAIChatController = (
           if (result.executions) {
             setExecutions((current) => [...current, ...result.executions!]);
           }
+          if (result.routeId) {
+            setLastRouteId(result.routeId);
+          }
           // S2：本轮 capture 产出的候选入池（同类型同摘要去重、保留最近 10 条）；
           // 无候选的轮次不动池。
           const candidatePayloads = result.assistantMessage.blocks.flatMap(
@@ -561,6 +578,7 @@ export const useAIChatController = (
     })));
     // S2：清空上下文同时清空候选池——被排除候选不再进入模型上下文与沿用。
     setPendingCandidates([]);
+    setLastRouteId(null);
   }, []);
 
   const removePendingCandidates = useCallback(
@@ -593,6 +611,8 @@ export const useAIChatController = (
     executions,
     pendingCandidates,
     removePendingCandidates,
+    lastRouteId,
+    setLastRouteId,
     runtimeSettings: options.runtimeSettings,
     toolState: options.toolState,
     composerText,

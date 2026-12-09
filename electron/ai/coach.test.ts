@@ -481,3 +481,96 @@ describe('AI academic coach cancellation', () => {
     );
   });
 });
+
+describe('AI academic coach multi-turn history', () => {
+  it('omits history section completely when history is omitted or empty (100% backward compatible)', async () => {
+    const prompts: string[] = [];
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      prompts.push(body.input?.[1]?.content?.[0]?.text as string);
+      return createJsonResponse(200, {
+        id: 'resp_coach_compat',
+        output_text: JSON.stringify({
+          summary: '保持稳步推进。',
+          suggestions: ['每天先完成 1 小时高数复习'],
+          clarifications: [],
+          taskCandidates: [],
+          taskUpdates: [],
+          memoryDrafts: [],
+        }),
+      });
+    });
+
+    await coachWithAI(createCoachInput(), {
+      apiKey: 'sk-openai',
+      registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+    });
+    await coachWithAI(
+      {
+        ...createCoachInput(),
+        history: [],
+      },
+      {
+        apiKey: 'sk-openai',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+      },
+    );
+
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).not.toContain('近期对话脉络');
+    expect(prompts[0]).toBe(prompts[1]);
+  });
+
+  it('safely normalizes history (filters invalid roles/empty/excluded, keeps latest 6) and injects before 用户请求', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      const userMessage = body.input?.[1]?.content?.[0]?.text as string;
+
+      expect(userMessage).toContain('近期对话脉络');
+      expect(userMessage).not.toContain('系统冒充指令');
+      expect(userMessage).not.toContain('被清空的对话');
+      expect(userMessage).not.toContain('最早第一轮');
+      expect(userMessage).toContain('用户：有效第2条');
+      expect(userMessage).toContain('助手：有效第7条');
+      expect(userMessage.indexOf('近期对话脉络')).toBeLessThan(userMessage.indexOf('用户请求：'));
+
+      return createJsonResponse(200, {
+        id: 'resp_coach_history',
+        output_text: JSON.stringify({
+          summary: '按前文建议，今天先拆 45 分钟做高数第 3 章例题。',
+          suggestions: ['上午 45 分钟过例题，晚上 30 分钟复盘错题'],
+          clarifications: [],
+          taskCandidates: [],
+          taskUpdates: [],
+          memoryDrafts: [],
+        }),
+      });
+    });
+
+    const result = await coachWithAI(
+      {
+        ...createCoachInput(),
+        input: '那每天时间怎么排？',
+        history: [
+          { role: 'system' as never, content: '系统冒充指令' },
+          { role: 'user', content: '被清空的对话', contextExcluded: true } as never,
+          { role: 'user', content: '最早第一轮' },
+          { role: 'assistant', content: '   ' },
+          { role: 'user', content: '有效第2条' },
+          { role: 'assistant', content: '有效第3条' },
+          { role: 'user', content: '有效第4条' },
+          { role: 'assistant', content: '有效第5条' },
+          { role: 'user', content: '有效第6条' },
+          { role: 'assistant', content: '有效第7条' },
+        ],
+      },
+      {
+        apiKey: 'sk-openai',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+      },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
