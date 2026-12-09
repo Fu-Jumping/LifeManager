@@ -1,5 +1,31 @@
 /* LifeManager Figma Design System 18 组件样式表（全部尺度/色阶绑定 --lm-ds-*） */
 
+.lm-ds-btn,
+.lm-ds-ghost-btn,
+.lm-ds-switch,
+.lm-ds-switch__thumb,
+.lm-ds-checkbox,
+.lm-ds-checkbox-box,
+.lm-ds-todocheck,
+.lm-ds-input-wrap,
+.lm-ds-input-el,
+.lm-ds-textarea-wrap,
+.lm-ds-textarea-el,
+.lm-ds-segmented,
+.lm-ds-segmented-item,
+.lm-ds-tag,
+.lm-ds-tag__close,
+.lm-ds-avatar,
+.lm-ds-weekly-card {
+  box-sizing: border-box;
+}
+
+.lm-ds-input-wrap,
+.lm-ds-textarea-wrap,
+.lm-ds-segmented {
+  min-width: 0;
+}
+
 @keyframes lm-ds-spin {
   to {
     transform: rotate(360deg);

@@ -3,19 +3,11 @@ import React, { Suspense, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Layout,
-  Avatar,
   Space,
   App as AntdApp,
   Drawer,
   FloatButton,
-  Button,
 } from 'antd';
-import {
-  RobotOutlined,
-  SettingOutlined,
-  CloseOutlined,
-  EllipsisOutlined,
-} from '@ant-design/icons';
 import { ThemeProvider } from './context/ThemeProvider';
 import { useTheme } from './context/ThemeContext';
 import './index.css';
@@ -57,7 +49,7 @@ import {
 import { resolveAppAssetUrl } from './utils/urlUtils';
 import { formatIsoDateLocal } from './utils/dateFormatting';
 import type { SidebarDragResult } from './components/sidebarMenuTypes';
-import { FigmaIcon } from './components/design-system';
+import { DSAvatar, DSButton, DSGhostButton, FigmaIcon } from './components/design-system';
 import { paperModalCompatClassNames } from './components/paper';
 
 const loadTaskManagerPage = () => import('./pages/TaskManager');
@@ -663,24 +655,25 @@ const AppInner: React.FC = () => {
       if (!buttonSfxEnabledRef.current) return;
       const target = e.target as HTMLElement | null;
       if (!target) return;
-      const btn = target.closest('.ant-btn') as HTMLButtonElement | null;
+      const btn = target.closest('.lm-ds-btn, .lm-ds-ghost-btn, .ant-btn') as HTMLButtonElement | null;
       if (!btn) return;
-      if (btn.classList.contains('ant-btn-disabled')) return;
+      if (btn.classList.contains('lm-ds-btn--disabled') || btn.classList.contains('ant-btn-disabled')) return;
       if (btn.getAttribute('aria-disabled') === 'true') return;
       if ('disabled' in btn && (btn as HTMLButtonElement).disabled) return;
 
       const text = (btn.textContent || '').trim();
-      const hasIcon = (name: string) => !!btn.querySelector(`.anticon-${name}`);
-      const isDanger = btn.classList.contains('ant-btn-dangerous');
+      const hasIcon = (antdName: string, figmaName: string) =>
+        Boolean(btn.querySelector(`.anticon-${antdName}, [data-figma-icon="${figmaName}"]`));
+      const isDanger = btn.classList.contains('lm-ds-btn--danger') || btn.classList.contains('ant-btn-dangerous');
 
       let key: string = 'tick';
-      if (isDanger || hasIcon('delete') || text.includes('删除') || text.includes('清除')) key = 'delete';
-      else if (hasIcon('close') || hasIcon('close-circle') || text === '取消' || text.includes('关闭')) key = 'gong';
-      else if (hasIcon('plus') || text.includes('新建') || text.includes('新增') || text.includes('添加') || text.includes('创建')) key = 'bell';
-      else if (hasIcon('download') || text.includes('导出')) key = 'nature';
-      else if (hasIcon('upload') || text.includes('导入')) key = 'alarm';
-      else if (hasIcon('filter') || text.includes('筛选') || text.includes('过滤')) key = 'nature';
-      else if (btn.classList.contains('ant-btn-primary') || text === '确定' || text.includes('保存') || text.includes('完成')) key = 'bell';
+      if (isDanger || hasIcon('delete', 'trash') || text.includes('删除') || text.includes('清除')) key = 'delete';
+      else if (hasIcon('close', 'close') || hasIcon('close-circle', 'close-circle') || text === '取消' || text.includes('关闭')) key = 'gong';
+      else if (hasIcon('plus', 'plus') || text.includes('新建') || text.includes('新增') || text.includes('添加') || text.includes('创建')) key = 'bell';
+      else if (hasIcon('download', 'download') || text.includes('导出')) key = 'nature';
+      else if (hasIcon('upload', 'upload') || text.includes('导入')) key = 'alarm';
+      else if (hasIcon('filter', 'filter') || text.includes('筛选') || text.includes('过滤')) key = 'nature';
+      else if (btn.classList.contains('lm-ds-btn--primary') || btn.classList.contains('ant-btn-primary') || text === '确定' || text.includes('保存') || text.includes('完成')) key = 'bell';
 
       const audio = new Audio(resolveAppAssetUrl(`sounds/${key}.wav`));
       audio.volume = sfxVolumeRef.current;
@@ -1372,10 +1365,11 @@ const AppInner: React.FC = () => {
                           } as React.CSSProperties}
                           title={userSettings?.general.username || '用户设置'}
                         >
-                          <Avatar
-                            size={32}
+                          <DSAvatar
+                            variant="image"
+                            size="medium"
                             src={userSettings?.general.avatar || DEFAULT_AVATAR}
-                            style={{ backgroundColor: 'var(--color-primary)', flexShrink: 0 }}
+                            style={{ backgroundColor: 'var(--lm-ds-theme-base)', flexShrink: 0 }}
                           />
                           <div className="lm-sidebar-user-copy">
                             <div className="lm-sidebar-user-name">
@@ -1390,7 +1384,7 @@ const AppInner: React.FC = () => {
                             data-testid="sidebar-user-options-entry-hint"
                             aria-hidden="true"
                           >
-                            <EllipsisOutlined style={{ fontSize: 12 }} />
+                            <FigmaIcon name="more" size={12} />
                           </div>
                         </div>
                       </div>
@@ -1566,21 +1560,24 @@ const AppInner: React.FC = () => {
             description="可以花几分钟，让 AI 基于最近 7 天的记录陪你做一次周复盘。"
             action={(
               <Space size={8}>
-                <Button
-                  size="small"
-                  type="primary"
+                <DSButton
+                  size="sm"
+                  intent="themed"
+                  mode="primary"
                   onClick={handleLaunchReflectionFromSchedule}
                   data-testid="weekly-reflection-due-launch"
                 >
                   发起复盘
-                </Button>
-                <Button
-                  size="small"
+                </DSButton>
+                <DSButton
+                  size="sm"
+                  intent="solid"
+                  mode="outlined"
                   onClick={() => setWeeklyReflectionDue(false)}
                   data-testid="weekly-reflection-due-dismiss"
                 >
                   今天不再提醒
-                </Button>
+                </DSButton>
               </Space>
             )}
             closable
@@ -1599,7 +1596,7 @@ const AppInner: React.FC = () => {
         <FloatButton
           className="lm-global-ai-float"
           data-testid="global-ai-float-button"
-          icon={<RobotOutlined />}
+          icon={<FigmaIcon name="assistant" size={18} />}
           tooltip="打开 AI 助手"
           onClick={handleOpenGlobalAIDrawer}
           style={{ right: 32, bottom: 32 }}
@@ -1616,17 +1613,22 @@ const AppInner: React.FC = () => {
         rootClassName={paperModalCompatClassNames.drawer}
         extra={(
           <Space size={8}>
-            <Button
+            <DSButton
+              size="sm"
+              intent="solid"
+              mode="outlined"
               data-testid="ai-drawer-settings-button"
-              icon={<SettingOutlined />}
+              icon="settings"
               onClick={handleOpenAIDrawerSettings}
             >
               设置
-            </Button>
-            <Button
+            </DSButton>
+            <DSGhostButton
+              size="sm"
+              iconOnly
               data-testid="ai-drawer-close-button"
               aria-label="关闭 AI 助手"
-              icon={<CloseOutlined />}
+              icon="close"
               onClick={handleCloseAIDrawer}
             />
           </Space>

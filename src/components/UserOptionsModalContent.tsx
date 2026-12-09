@@ -1,27 +1,14 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
     Form,
-    Input,
     Select,
-    Switch,
     TimePicker,
     InputNumber,
     Upload,
-    Avatar,
     Space,
     Typography,
     App,
 } from 'antd';
-import {
-    UserOutlined,
-    CalendarOutlined,
-    DatabaseOutlined,
-    InfoCircleOutlined,
-    SettingOutlined,
-    ClockCircleOutlined,
-    BgColorsOutlined,
-    RobotOutlined,
-} from '@ant-design/icons';
 import type { UploadProps } from 'antd';
 import dayjs from 'dayjs';
 import { clearAllData, DEFAULT_SETTINGS, getDB, normalizeSettings, replaceAllData } from '../services/db';
@@ -59,7 +46,15 @@ import {
 } from '../services/deviceDiagnostics';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 
-import { PaperButton, PaperModal, paperFloatingPanelClassNames } from './paper';
+import { PaperModal, paperFloatingPanelClassNames } from './paper';
+import {
+    DSAvatar,
+    DSButton,
+    DSGhostButton,
+    DSInput,
+    DSSwitch,
+    FigmaIcon,
+} from './design-system';
 import './settings/settings-paper.css';
 
 const { Title } = Typography;
@@ -101,7 +96,7 @@ const DEFAULT_AI_SETTINGS: AppSettings['ai'] = {
 };
 
 const sectionTitleStyle: React.CSSProperties = {
-    color: 'var(--color-text-main)',
+    color: 'var(--lm-ds-label-primary, var(--lm-paper-text))',
     marginTop: 0,
     marginBottom: 16,
 };
@@ -336,6 +331,25 @@ const normalizeUserOptionsTab = (tab?: string): UserOptionsSectionKey => {
 const prefersReducedMotion = (): boolean =>
     Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
+const SignatureInput: React.FC<{
+    id?: string;
+    value?: string;
+    onChange?: React.ChangeEventHandler<HTMLInputElement>;
+    placeholder?: string;
+    maxLength?: number;
+}> = ({ value, maxLength = 40, ...rest }) => (
+    <DSInput
+        {...rest}
+        value={value}
+        maxLength={maxLength}
+        suffix={(
+            <span style={{ fontSize: 12, color: 'var(--lm-ds-label-tertiary)', pointerEvents: 'none' }}>
+                {String(value ?? '').length}/{maxLength}
+            </span>
+        )}
+    />
+);
+
 const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onClose, initialTab = 'profile' }) => {
     const { message, modal } = App.useApp();
     const normalizedInitialTab = normalizeUserOptionsTab(initialTab);
@@ -367,6 +381,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const [aiWebSearchKeyStatus, setAiWebSearchKeyStatus] = useState<boolean | null>(null);
     const [aiWebSearchKeyDraft, setAiWebSearchKeyDraft] = useState('');
     const [aiWebSearchKeySaving, setAiWebSearchKeySaving] = useState(false);
+    const [showWebSearchKey, setShowWebSearchKey] = useState(false);
     const [aiKeyDraft, setAiKeyDraft] = useState('');
     const [aiCommittedKeyValue, setAiCommittedKeyValue] = useState<string | null>(null);
     const [aiValidationLoading, setAiValidationLoading] = useState(false);
@@ -1524,15 +1539,16 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 <div>
                     <div>这会永久删除任务、习惯、专注记录、总结内容等本地数据。</div>
                     <div style={{ marginTop: 8 }}>请输入“删除”以继续，设置会被保留。</div>
-                    <Input
-                        autoFocus
-                        placeholder="删除"
-                        onChange={(e) => {
-                            confirmText = e.target.value;
-                            confirmModal.update({ okButtonProps: { disabled: confirmText.trim() !== '删除' } });
-                        }}
-                        style={{ marginTop: 12 }}
-                    />
+                    <div style={{ marginTop: 12 }}>
+                        <DSInput
+                            autoFocus
+                            placeholder="删除"
+                            onChange={(e) => {
+                                confirmText = e.target.value;
+                                confirmModal.update({ okButtonProps: { disabled: confirmText.trim() !== '删除' } });
+                            }}
+                        />
+                    </div>
                 </div>
             ),
             okText: '清除数据',
@@ -1670,7 +1686,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             key: 'profile',
             label: (
                 <span>
-                    <UserOutlined />
+                    <FigmaIcon name="user" size={14} />
                     基础设置
                 </span>
             ),
@@ -1688,22 +1704,23 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                         accept="image/*"
                                     >
                                         <div style={{ position: 'relative', cursor: 'pointer' }}>
-                                            <Avatar
-                                                size={72}
+                                            <DSAvatar
+                                                variant="image"
+                                                size="large"
                                                 src={avatarUrl || DEFAULT_AVATAR}
-                                                style={{ backgroundColor: 'var(--color-primary)' }}
+                                                style={{ width: 72, height: 72, backgroundColor: 'var(--lm-ds-theme-base)' }}
                                             />
                                             <div className="user-options-paper__avatar-badge">
-                                                <SettingOutlined style={{ fontSize: 12, color: 'var(--color-text-secondary)' }} />
+                                                <FigmaIcon name="settings" size={12} style={{ color: 'var(--lm-ds-label-secondary)' }} />
                                             </div>
                                         </div>
                                     </Upload>
                                     <div style={{ flex: '1 1 260px', minWidth: 0 }}>
                                         <Form.Item name="username" label="昵称" style={{ marginBottom: 12 }}>
-                                            <Input placeholder="你的称呼" maxLength={20} />
+                                            <DSInput placeholder="你的称呼" maxLength={20} />
                                         </Form.Item>
                                         <Form.Item name="signature" label="签名" style={{ marginBottom: 0 }}>
-                                            <Input placeholder="一句短签名" maxLength={40} showCount />
+                                            <SignatureInput placeholder="一句短签名" maxLength={40} />
                                         </Form.Item>
                                     </div>
                                 </div>
@@ -1729,19 +1746,19 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                 </div>
                                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 16 }}>
                                     <Form.Item name="companionUseCustomName" label="自定义称呼" valuePropName="checked">
-                                        <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                                        <DSSwitch />
                                     </Form.Item>
                                     <Form.Item name="companionLateNightCare" label="深夜提醒" valuePropName="checked">
-                                        <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                                        <DSSwitch />
                                     </Form.Item>
                                     <Form.Item name="companionFocusCare" label="专注鼓励" valuePropName="checked">
-                                        <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                                        <DSSwitch />
                                     </Form.Item>
                                 </div>
                                 <Form.Item shouldUpdate={(prev, curr) => prev.companionUseCustomName !== curr.companionUseCustomName} noStyle>
                                     {({ getFieldValue }) => getFieldValue('companionUseCustomName') ? (
                                         <Form.Item name="companionCustomName" label="自定义名称" style={{ marginTop: 4 }}>
-                                            <Input placeholder="例如：小满" maxLength={20} />
+                                            <DSInput placeholder="例如：小满" maxLength={20} />
                                         </Form.Item>
                                     ) : null}
                                 </Form.Item>
@@ -1758,7 +1775,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                         </Select>
                                     </Form.Item>
                                     <Form.Item name="buttonSfxEnabled" label="按钮提示音" valuePropName="checked">
-                                        <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                                        <DSSwitch />
                                     </Form.Item>
                                 </div>
                         </section>
@@ -1770,7 +1787,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             key: 'display',
             label: (
                 <span>
-                    <BgColorsOutlined />
+                    <FigmaIcon name="palette" size={14} />
                     显示设置
                 </span>
             ),
@@ -1788,7 +1805,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             key: 'schedule',
             label: (
                 <span>
-                    <CalendarOutlined />
+                    <FigmaIcon name="calendar" size={14} />
                     时间设置
                 </span>
             ),
@@ -1860,7 +1877,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                 <Title level={5} style={{ marginTop: 0 }}>提醒</Title>
                                 <div className="user-options-paper__form-grid">
                                     <Form.Item name="notifyDailySummary" label="每日总结提醒" valuePropName="checked">
-                                        <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                                        <DSSwitch />
                                     </Form.Item>
                                     <Form.Item shouldUpdate={(prev, curr) => prev.notifyDailySummary !== curr.notifyDailySummary} noStyle>
                                         {({ getFieldValue }) => getFieldValue('notifyDailySummary') ? (
@@ -1874,7 +1891,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                         ) : null}
                                     </Form.Item>
                                     <Form.Item name="notifyFocusReminder" label="专注休息提醒" valuePropName="checked">
-                                        <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+                                        <DSSwitch />
                                     </Form.Item>
                                     <Form.Item shouldUpdate={(prev, curr) => prev.notifyFocusReminder !== curr.notifyFocusReminder} noStyle>
                                         {({ getFieldValue }) => getFieldValue('notifyFocusReminder') ? (
@@ -1883,7 +1900,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                                     <Form.Item name="notifyFocusReminderInterval" noStyle>
                                                         <InputNumber min={60} step={30} style={{ width: 120, height: 32 }} />
                                                     </Form.Item>
-                                                    <span style={{ color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>分钟</span>
+                                                    <span style={{ color: 'var(--lm-ds-label-secondary)', whiteSpace: 'nowrap' }}>分钟</span>
                                                 </Space>
                                             </Form.Item>
                                         ) : null}
@@ -1898,7 +1915,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             key: 'focus',
             label: (
                 <span>
-                    <ClockCircleOutlined />
+                    <FigmaIcon name="clock-circle" size={14} />
                     专注设置
                 </span>
             ),
@@ -1915,7 +1932,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             key: 'ai',
             label: (
                 <span>
-                    <RobotOutlined />
+                    <FigmaIcon name="assistant" size={14} />
                     AI 助手
                 </span>
             ),
@@ -1943,7 +1960,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                         style={{
                             marginTop: 24,
                             paddingTop: 16,
-                            borderTop: '1px solid var(--color-border, #e5e7eb)',
+                            borderTop: '1px solid var(--lm-ds-border-separator)',
                         }}
                     >
                         <h3 style={sectionTitleStyle}>联网搜索</h3>
@@ -1953,7 +1970,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                             valuePropName="checked"
                             extra="开启后「联网增强」开启的对话会调用外部搜索服务；关闭时只使用本地记录。"
                         >
-                            <Switch aria-label="启用联网搜索" data-testid="ai-web-search-enabled" />
+                            <DSSwitch aria-label="启用联网搜索" data-testid="ai-web-search-enabled" />
                         </Form.Item>
                         <Form.Item name="aiWebSearchProvider" label="搜索路径">
                             <Select
@@ -1970,7 +1987,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                             label="Tavily 接口地址"
                             extra="留空使用默认地址 https://api.tavily.com/search。"
                         >
-                            <Input
+                            <DSInput
                                 aria-label="Tavily 接口地址"
                                 placeholder="https://api.tavily.com/search"
                                 allowClear
@@ -1987,22 +2004,34 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                             }
                         >
                             <Space size={8} style={{ width: '100%' }} orientation="vertical">
-                                <Input.Password
+                                <DSInput
+                                    type={showWebSearchKey ? 'text' : 'password'}
                                     aria-label="Tavily API Key"
                                     data-testid="ai-web-search-key"
                                     value={aiWebSearchKeyDraft}
                                     onChange={(event) => setAiWebSearchKeyDraft(event.target.value)}
                                     placeholder={aiWebSearchKeyStatus ? '已保存（输入新值可更换）' : '输入 Tavily API Key'}
                                     autoComplete="new-password"
+                                    suffix={(
+                                        <DSGhostButton
+                                            iconOnly
+                                            size="sm"
+                                            icon={showWebSearchKey ? 'eye-off' : 'eye'}
+                                            aria-label={showWebSearchKey ? '隐藏 Tavily API Key' : '显示 Tavily API Key'}
+                                            onClick={() => setShowWebSearchKey((prev) => !prev)}
+                                        />
+                                    )}
                                 />
-                                <PaperButton
+                                <DSButton
+                                    intent="solid"
+                                    mode="outlined"
                                     data-testid="ai-web-search-key-save"
                                     onClick={() => void persistAIWebSearchKey()}
                                     loading={aiWebSearchKeySaving}
                                     disabled={aiWebSearchKeyStatus === null}
                                 >
                                     保存密钥 / 清除（留空即清除）
-                                </PaperButton>
+                                </DSButton>
                             </Space>
                         </Form.Item>
                     </section>
@@ -2013,7 +2042,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             key: 'data',
             label: (
                 <span>
-                    <DatabaseOutlined />
+                    <FigmaIcon name="database" size={14} />
                     数据设置
                 </span>
             ),
@@ -2033,7 +2062,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             key: 'about',
             label: (
                 <span>
-                    <InfoCircleOutlined />
+                    <FigmaIcon name="info" size={14} />
                     关于与版本
                 </span>
             ),
@@ -2063,18 +2092,19 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             dataTestId="user-options-paper-shell"
             maskClosable={false}
             footer={[
-                <PaperButton key="close" onClick={handleRequestClose}>
+                <DSButton key="close" intent="solid" mode="secondary" onClick={handleRequestClose}>
                     关闭
-                </PaperButton>,
-                <PaperButton
+                </DSButton>,
+                <DSButton
                     key="save"
-                    type="primary"
+                    intent="themed"
+                    mode="primary"
                     aria-label="保存设置"
                     onClick={() => void handleSave()}
                     disabled={loading || !settings}
                 >
                     保存设置
-                </PaperButton>,
+                </DSButton>,
             ]}
         >
             <Form form={form} layout="vertical" className="user-options-paper__form" component={false}>

@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Form, Switch, Typography } from 'antd';
+import { Form, Typography } from 'antd';
 import type { FormInstance } from 'antd';
 import { DragDropContext, Draggable, Droppable, type DropResult } from '@hello-pangea/dnd';
-import { FigmaIcon } from '../design-system';
+import { DSSwitch, FigmaIcon } from '../design-system';
 import { useTheme } from '../../context/ThemeContext';
 import { DEFAULT_UI_ZOOM_FACTOR, normalizeUiZoomFactor } from '../../shared/settings';
 import { PAPER_ACCENT_TOKENS } from '../../shared/startupTheme';
@@ -69,12 +69,12 @@ const dailySummaryCardStyle: React.CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   gap: 12,
-  color: 'var(--color-text-main)',
+  color: 'var(--lm-ds-label-primary, var(--lm-paper-text))',
   cursor: 'grab',
 };
 
 const dailySummaryEmptyStateStyle: React.CSSProperties = {
-  color: 'var(--color-text-tertiary)',
+  color: 'var(--lm-ds-label-tertiary, var(--lm-paper-text-tertiary))',
   textAlign: 'center',
   padding: '24px 12px',
 };
@@ -222,12 +222,12 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
                         height: 8,
                         borderRadius: '50%',
                         background: droppableId === 'visible'
-                          ? 'var(--color-primary)'
-                          : 'var(--color-text-tertiary)',
+                          ? 'var(--lm-ds-theme-base, var(--lm-paper-accent))'
+                          : 'var(--lm-ds-label-tertiary, var(--lm-paper-text-tertiary))',
                         flexShrink: 0,
                       }}
                     />
-                    <Text strong style={{ color: 'var(--color-text-main)' }}>{item.label}</Text>
+                    <Text strong style={{ color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>{item.label}</Text>
                   </div>
                 )}
               </Draggable>
@@ -278,12 +278,12 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
                 height: 8,
                 borderRadius: '50%',
                 background: droppableId === 'visible'
-                  ? 'var(--color-primary)'
-                  : 'var(--color-text-tertiary)',
+                  ? 'var(--lm-ds-theme-base, var(--lm-paper-accent))'
+                  : 'var(--lm-ds-label-tertiary, var(--lm-paper-text-tertiary))',
                 flexShrink: 0,
               }}
             />
-            <Text strong style={{ color: 'var(--color-text-main)' }}>{item.label}</Text>
+            <Text strong style={{ color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>{item.label}</Text>
           </div>
         ))}
         {items.length === 0 ? (
@@ -392,12 +392,10 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
                         <strong>随一天时间流转</strong>
                         <span>开启后将按晨雾 → 朝阳 → 晴空 → 翠叶 → 暮光 → 沃土随钟点柔和流转</span>
                       </div>
-                      <Switch
+                      <DSSwitch
                         aria-label="随一天时间流转"
                         data-testid="theme-time-auto-switch"
                         checked={activeThemeTimeAuto}
-                        checkedChildren="开启"
-                        unCheckedChildren="关闭"
                         onChange={(checked) => {
                           form.setFieldsValue({ themeTimeAuto: checked });
                           void setThemeTimeAuto(checked);
@@ -496,7 +494,7 @@ const UserOptionsDisplayTab: React.FC<UserOptionsDisplayTabProps> = ({
 
           <div className="user-options-paper__splash-row">
             <Form.Item name="showSplashScreen" label="开屏动画" valuePropName="checked">
-              <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+              <DSSwitch />
             </Form.Item>
           </div>
         </section>

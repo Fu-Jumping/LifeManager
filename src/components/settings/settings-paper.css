@@ -733,6 +733,24 @@
   box-shadow: 0 0 0 2px var(--lm-paper-accent) !important;
 }
 
+/* AutoComplete 内嵌自定义 DSInput：去掉 PaperModal 为普通 Select 预留的尾部箭头留白与外框。 */
+.settings-paper.user-options-paper .ant-select.ant-select-customize,
+.settings-paper.user-options-paper .ant-select.ant-select-customize:hover,
+.settings-paper.user-options-paper .ant-select.ant-select-customize:focus-within,
+.settings-paper.user-options-paper .ant-select.ant-select-customize.ant-select-focused {
+  width: 100%;
+  border: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  overflow: visible;
+}
+
+.settings-paper.user-options-paper .ant-select.ant-select-customize .ant-select-content {
+  margin: 0 !important;
+  padding-inline-end: 0 !important;
+}
+
 /* 浮在弹窗上方的小面板：下拉、日期、自动补全、提示、确认。 */
 html .settings-paper-floating.ant-select-dropdown,
 html .settings-paper-floating.ant-picker-dropdown .ant-picker-panel-container,

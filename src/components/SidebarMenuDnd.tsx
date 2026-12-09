@@ -1,7 +1,7 @@
 import React from 'react';
 import { Tooltip } from 'antd';
-import { HolderOutlined } from '@ant-design/icons';
 import { DragDropContext, Draggable, Droppable } from '@hello-pangea/dnd';
+import { FigmaIcon } from './design-system';
 import type { SidebarDragResult, SidebarMenuNavItem } from './sidebarMenuTypes';
 
 type ElectronDragRegionStyle = React.CSSProperties & {
@@ -70,7 +70,7 @@ const SidebarMenuDnd: React.FC<SidebarMenuDndProps> = ({
                         <span className="sidebar-item__label">
                           {item.label}
                         </span>
-                        <HolderOutlined className={dragHandleClassName} />
+                        <FigmaIcon name="holder" size={14} className={dragHandleClassName} />
                       </div>
                     </Tooltip>
                   );

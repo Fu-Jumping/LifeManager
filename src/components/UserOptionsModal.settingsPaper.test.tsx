@@ -30,7 +30,7 @@ const PAPER_CSS_SOURCE = 'src/components/settings/settings-paper.css';
 const DISPLAY_TAB_SOURCE = 'src/components/settings/UserOptionsDisplayTab.tsx';
 
 describe('UserOptionsModal 纸面迁移合同', () => {
-  it('外壳显式使用 PaperModal / PaperButton 并接入局部纸面样式', async () => {
+  it('外壳显式使用 PaperModal / DSButton 并接入局部纸面样式', async () => {
     const fsSpecifier = 'node:fs';
     const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
     const source = readFileSync(SETTINGS_SOURCE, 'utf8');
@@ -42,9 +42,11 @@ describe('UserOptionsModal 纸面迁移合同', () => {
     expect(source).not.toMatch(/<GreenhouseModal\b/);
     expect(source).toContain("import './settings/settings-paper.css'");
     expect(source).toContain('bodyClassName="user-options-paper settings-paper"');
-    expect(source).toContain('<PaperButton');
+    expect(source).toContain("from './design-system'");
     expect(source).toContain('settings-paper-floating');
     expect(source).toContain('settings-paper-confirm-root');
+    expect(source).toContain('<DSButton');
+    expect(source).not.toContain('<PaperButton');
 
     expect(css).toContain('--lm-paper-accent');
     expect(css).toContain('--lm-paper-radius-md');

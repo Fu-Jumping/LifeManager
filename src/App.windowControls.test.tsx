@@ -116,7 +116,7 @@ describe('App window controls', () => {
 
   it('lets the sidebar avatar fallback follow the theme accent color', () => {
     expect(appSource).not.toContain("backgroundColor: '#10B981'");
-    expect(appSource).toContain("backgroundColor: 'var(--color-primary)'");
+    expect(appSource).toContain("backgroundColor: 'var(--lm-ds-theme-base)'");
   });
 
   it('keeps window controls clickable inside the draggable titlebar', () => {

@@ -1,12 +1,7 @@
-import React from 'react';
-import { AutoComplete, Button, Form, Input, Select, Space, Switch, Typography } from 'antd';
+import React, { useState } from 'react';
+import { AutoComplete, Form, Select, Space, Typography } from 'antd';
 import type { FormInstance } from 'antd';
-import {
-  CheckCircleFilled,
-  CloseCircleFilled,
-  ExclamationCircleFilled,
-  QuestionCircleFilled,
-} from '@ant-design/icons';
+import { DSButton, DSGhostButton, DSInput, DSSwitch, FigmaIcon } from '../design-system';
 import type {
   AIConnectionValidationResult,
   AIModelDiscoveryResult,
@@ -91,8 +86,8 @@ const renderProviderLabel = (providerPreset: AIProviderPreset): React.ReactNode 
             alignItems: 'center',
             justifyContent: 'center',
             borderRadius: 6,
-            background: 'var(--color-item-hover)',
-            color: 'var(--color-text-secondary)',
+            background: 'var(--lm-ds-fill-1)',
+            color: 'var(--lm-ds-label-secondary)',
             fontSize: 9,
             fontWeight: 600,
             flexShrink: 0,
@@ -178,36 +173,36 @@ const getValidationStatusMeta = (
 ): { icon: React.ReactNode; label: string; color: string; background: string } => {
   if (!result) {
     return {
-      icon: <QuestionCircleFilled />,
+      icon: <FigmaIcon name="question-circle-filled" size={14} />,
       label: '未验证',
-      color: '#8c8c8c',
-      background: 'rgba(140, 140, 140, 0.12)',
+      color: 'var(--lm-ds-label-secondary)',
+      background: 'var(--lm-ds-fill-2)',
     };
   }
 
   if (!result.ok) {
     return {
-      icon: <CloseCircleFilled />,
+      icon: <FigmaIcon name="close-circle-filled" size={14} />,
       label: '连接失败',
-      color: '#ff4d4f',
-      background: 'rgba(255, 77, 79, 0.12)',
+      color: 'var(--lm-ds-error-on-bg)',
+      background: 'var(--lm-ds-error-bg)',
     };
   }
 
   if (result.readiness === 'yellow') {
     return {
-      icon: <ExclamationCircleFilled />,
+      icon: <FigmaIcon name="exclamation-circle-filled" size={14} />,
       label: '需要注意',
-      color: '#d48806',
-      background: 'rgba(250, 173, 20, 0.14)',
+      color: 'var(--lm-ds-warning-on-bg)',
+      background: 'var(--lm-ds-warning-bg)',
     };
   }
 
   return {
-    icon: <CheckCircleFilled />,
+    icon: <FigmaIcon name="check-circle-filled" size={14} />,
     label: '连接正常',
-    color: '#52c41a',
-    background: 'rgba(82, 196, 26, 0.12)',
+    color: 'var(--lm-ds-success-on-bg)',
+    background: 'var(--lm-ds-success-bg)',
   };
 };
 
@@ -282,6 +277,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
   onAiKeyBlur,
   onAiKeyPressEnter,
 }) => {
+  const [showApiKey, setShowApiKey] = useState(false);
   const providerPreset = Form.useWatch('aiProviderPreset', form) as AIProviderPreset | undefined;
   const baseUrlPreview = Form.useWatch('aiBaseUrl', form) as string | undefined;
   const selectedPreset = getAIProviderPreset(providerPreset ?? 'openai');
@@ -357,7 +353,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
               name="aiBaseUrl"
               label="Base URL"
             >
-              <Input
+              <DSInput
                 aria-label="AI Base URL"
                 placeholder={selectedPreset?.defaultBaseUrl ?? 'https://api.example.com/v1'}
                 onBlur={onAiBaseUrlCommit}
@@ -371,13 +367,14 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
               validateStatus={modelDiscoveryLine?.type === 'danger' ? 'error' : undefined}
             >
               <AutoComplete
+                style={{ width: '100%' }}
                 options={modelOptions}
                 filterOption={(inputValue, option) =>
                   String(option?.value ?? '').toLowerCase().includes(inputValue.toLowerCase())
                 }
                 classNames={{ popup: { root: `${paperFloatingPanelClassNames.select} settings-paper-floating` } }}
               >
-                <Input
+                <DSInput
                   aria-label="AI Model"
                   placeholder={selectedPreset?.modelPlaceholder ?? 'your-model-name'}
                 />
@@ -389,13 +386,23 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
             label={<label htmlFor="ai-api-key-input">API Key</label>}
             style={{ marginBottom: 0 }}
           >
-            <Input.Password
+            <DSInput
               id="ai-api-key-input"
+              type={showApiKey ? 'text' : 'password'}
               placeholder="输入当前设备使用的 API Key"
               value={aiKeyDraft}
               onChange={(event) => onAiKeyDraftChange(event.target.value)}
               onBlur={onAiKeyBlur}
               onPressEnter={onAiKeyPressEnter}
+              suffix={(
+                <DSGhostButton
+                  iconOnly
+                  size="sm"
+                  icon={showApiKey ? 'eye-off' : 'eye'}
+                  aria-label={showApiKey ? '隐藏 API Key' : '显示 API Key'}
+                  onClick={() => setShowApiKey((prev) => !prev)}
+                />
+              )}
             />
           </Form.Item>
         </section>
@@ -411,11 +418,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
               label="启用流式输出"
               valuePropName="checked"
             >
-              <Switch
-                aria-label="启用流式输出"
-                checkedChildren="开启"
-                unCheckedChildren="关闭"
-              />
+              <DSSwitch aria-label="启用流式输出" />
             </Form.Item>
 
             <Form.Item
@@ -423,23 +426,21 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
               label="允许 AI 写入健康记录"
               valuePropName="checked"
             >
-              <Switch
-                aria-label="允许 AI 写入健康记录"
-                checkedChildren="开启"
-                unCheckedChildren="关闭"
-              />
+              <DSSwitch aria-label="允许 AI 写入健康记录" />
             </Form.Item>
           </div>
 
           <Space wrap size={12}>
-            <Button
+            <DSButton
+              intent="solid"
+              mode="outlined"
               aria-label="测试连接"
               data-testid="ai-settings-validate-connection"
               onClick={onValidateAiConnection}
               loading={aiValidationLoading}
             >
               测试连接
-            </Button>
+            </DSButton>
           </Space>
 
           <Space

@@ -1,7 +1,7 @@
 import React from 'react';
-import { Button, Form, Input, Space, Typography, Upload } from 'antd';
-import { DeleteOutlined, DownloadOutlined, FolderOpenOutlined, UploadOutlined } from '@ant-design/icons';
+import { Form, Typography, Upload } from 'antd';
 import type { FormInstance, UploadProps } from 'antd';
+import { DSButton, DSInput } from '../design-system';
 
 const { Title } = Typography;
 
@@ -44,27 +44,38 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
 }) => {
   return (
     <div style={tabContentStyle}>
-      <Title level={4} style={{ color: 'var(--color-text-main)', marginTop: 0, marginBottom: 16 }}>
+      <Title level={4} style={{ color: 'var(--lm-ds-label-primary, var(--lm-paper-text))', marginTop: 0, marginBottom: 16 }}>
         数据设置
       </Title>
       <div className="user-options-paper__card-stack">
         <section className="user-options-paper__section-card">
           <Title level={5} style={{ marginTop: 0 }}>导出目录</Title>
           <Form.Item label="默认导出目录" style={{ marginBottom: 0 }}>
-            <Space.Compact style={{ width: '100%' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%' }}>
               <Form.Item name="exportPath" noStyle>
-                <Input
+                <DSInput
                   readOnly
+                  wrapperClassName="flex-1"
+                  style={{ width: '100%' }}
                   placeholder="未设置（导出时再选择）"
                 />
               </Form.Item>
-              <Button icon={<FolderOpenOutlined />} onClick={() => void onSelectExportPath()}>
+              <DSButton
+                intent="solid"
+                mode="outlined"
+                icon="folder-open"
+                onClick={() => void onSelectExportPath()}
+              >
                 选择
-              </Button>
-              <Button danger onClick={() => form.setFieldValue('exportPath', '')}>
+              </DSButton>
+              <DSButton
+                intent="danger"
+                mode="outlined"
+                onClick={() => form.setFieldValue('exportPath', '')}
+              >
                 清除
-              </Button>
-            </Space.Compact>
+              </DSButton>
+            </div>
           </Form.Item>
         </section>
 
@@ -73,29 +84,29 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
           <div style={settingsCardStyle}>
             <div style={settingsCardRowStyle}>
               <div style={settingsCardCopyStyle}>
-                <div style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>导出备份</div>
-              <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
-                把当前全部数据保存成 JSON 备份文件。
+                <div style={{ fontWeight: 600, color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>导出备份</div>
+                <div style={{ fontSize: 12, color: 'var(--lm-ds-label-secondary, var(--lm-paper-text-secondary))' }}>
+                  把当前全部数据保存成 JSON 备份文件。
+                </div>
               </div>
+              <DSButton intent="solid" mode="outlined" icon="download" onClick={() => void onExport()}>
+                立即导出
+              </DSButton>
             </div>
-            <Button icon={<DownloadOutlined />} onClick={() => void onExport()}>
-              立即导出
-            </Button>
-          </div>
           </div>
 
           <div style={{ ...settingsCardStyle, marginTop: 16 }}>
-          <div style={settingsCardRowStyle}>
-            <div style={settingsCardCopyStyle}>
-              <div style={{ fontWeight: 600, color: 'var(--color-text-main)' }}>导入备份</div>
-              <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
-                从备份文件恢复数据，会覆盖当前内容。
+            <div style={settingsCardRowStyle}>
+              <div style={settingsCardCopyStyle}>
+                <div style={{ fontWeight: 600, color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>导入备份</div>
+                <div style={{ fontSize: 12, color: 'var(--lm-ds-label-secondary, var(--lm-paper-text-secondary))' }}>
+                  从备份文件恢复数据，会覆盖当前内容。
+                </div>
               </div>
+              <Upload beforeUpload={onImport} showUploadList={false} accept=".json">
+                <DSButton intent="solid" mode="outlined" icon="upload">选择文件</DSButton>
+              </Upload>
             </div>
-            <Upload beforeUpload={onImport} showUploadList={false} accept=".json">
-              <Button icon={<UploadOutlined />}>选择文件</Button>
-            </Upload>
-          </div>
           </div>
         </section>
 
@@ -104,21 +115,21 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
             level={5}
             style={{
               marginTop: 0,
-              color: 'color-mix(in srgb, #EF4444 72%, var(--color-text-main))',
+              color: 'color-mix(in srgb, var(--lm-ds-error-base, #EF4444) 72%, var(--lm-ds-label-primary, var(--lm-paper-text)))',
             }}
           >
             危险区域
           </Title>
           <div style={settingsCardStyle}>
-          <div style={settingsCardRowStyle}>
-            <div style={settingsCardCopyStyle}>
-              <div style={{ fontWeight: 600, color: 'color-mix(in srgb, #EF4444 72%, var(--color-text-main))' }}>清除本地数据</div>
-              <div style={{ fontSize: 12, color: 'color-mix(in srgb, #EF4444 56%, var(--color-text-secondary))' }}>清除所有本地数据，但保留设置项。</div>
+            <div style={settingsCardRowStyle}>
+              <div style={settingsCardCopyStyle}>
+                <div style={{ fontWeight: 600, color: 'color-mix(in srgb, var(--lm-ds-error-base, #EF4444) 72%, var(--lm-ds-label-primary, var(--lm-paper-text)))' }}>清除本地数据</div>
+                <div style={{ fontSize: 12, color: 'color-mix(in srgb, var(--lm-ds-error-base, #EF4444) 56%, var(--lm-ds-label-secondary, var(--lm-paper-text-secondary)))' }}>清除所有本地数据，但保留设置项。</div>
+              </div>
+              <DSButton intent="danger" mode="secondary" icon="trash" onClick={onClearData}>
+                清除所有数据
+              </DSButton>
             </div>
-            <Button danger icon={<DeleteOutlined />} onClick={onClearData}>
-              清除所有数据
-            </Button>
-          </div>
           </div>
         </section>
       </div>

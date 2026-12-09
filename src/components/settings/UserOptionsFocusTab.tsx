@@ -1,7 +1,7 @@
 import React from 'react';
-import PaperSegmentedControl from '../PaperSegmentedControl';
-import { Form, InputNumber, Slider, Switch, Typography } from 'antd';
+import { Form, InputNumber, Slider, Typography } from 'antd';
 import type { FormInstance } from 'antd';
+import { DSSegmented, DSSwitch } from '../design-system';
 
 const { Title, Text } = Typography;
 
@@ -16,13 +16,14 @@ const FocusDurationSegmented: React.FC<{
   value?: number;
   onChange?: (value: number) => void;
 }> = ({ value, onChange }) => (
-  <PaperSegmentedControl
+  <DSSegmented
     options={FOCUS_DURATION_OPTIONS}
     value={value != null ? String(value) : '25'}
     onChange={(next) => onChange?.(Number(next))}
-    ariaLabel="默认专注时长"
+    fixedWidth
+    aria-label="默认专注时长"
     className="user-options-paper__focus-duration"
-    testId="user-options-focus-duration-switch"
+    data-testid="user-options-focus-duration-switch"
   />
 );
 
@@ -49,7 +50,7 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
           </Form.Item>
 
           <Form.Item name="allowManualFocusEntry" label="允许手动补录专注记录" valuePropName="checked">
-            <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+            <DSSwitch />
           </Form.Item>
         </section>
 
@@ -60,7 +61,7 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
             label="启用间隔休息与多轮循环"
             valuePropName="checked"
           >
-            <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+            <DSSwitch />
           </Form.Item>
           <Form.Item name="pomodoroRounds" label="每组专注轮数">
             <InputNumber min={1} max={12} disabled={isCycleDisabled} />
@@ -79,7 +80,7 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
             label="自动进入下一段"
             valuePropName="checked"
           >
-            <Switch checkedChildren="开启" unCheckedChildren="关闭" disabled={isCycleDisabled} />
+            <DSSwitch disabled={isCycleDisabled} />
           </Form.Item>
           <Text type="secondary" style={{ fontSize: 12 }}>运行中修改在下次开始时生效</Text>
         </section>
@@ -90,7 +91,7 @@ const UserOptionsFocusTab: React.FC<UserOptionsFocusTabProps> = ({
             <Slider min={0} max={100} />
           </Form.Item>
           <Form.Item name="focusSfxEnabled" label="专注计时提示音" valuePropName="checked">
-            <Switch checkedChildren="开启" unCheckedChildren="关闭" />
+            <DSSwitch />
           </Form.Item>
         </section>
       </div>
