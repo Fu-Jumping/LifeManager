@@ -431,7 +431,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         }
     };
 
-    const handleClose = () => {
+    const handleBeforeClose = () => {
         const isDirty =
             content !== initialContentRef.current
             || nextWeekPlanNotes !== initialNextWeekPlanNotesRef.current;
@@ -450,15 +450,15 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                         onCancel();
                     }
                 },
-                onCancel: (close) => {
+                onCancel: () => {
                     // Force destroy confirm modal then close parent
                     confirmModal.destroy();
                     onCancel();
                 }
             });
-        } else {
-            onCancel();
+            return false;
         }
+        return true;
     };
 
     // Last Week Data for Export (only relevant if in current week and not end of week)
@@ -670,7 +670,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     return (
         <PaperModal
             open={visible}
-            onClose={handleClose}
+            onBeforeClose={handleBeforeClose}
+            onClose={onCancel}
             kind="form"
             size="wide"
             width={900}

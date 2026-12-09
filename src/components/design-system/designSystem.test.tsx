@@ -348,4 +348,24 @@ describe('Figma design system library', () => {
     fireEvent.click(closeButton);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps DSInput controlled without React warnings when Form resets between undefined and string values', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const { rerender } = render(<DSInput value={undefined} onChange={() => undefined} aria-label="延迟回填输入" />);
+    const input = screen.getByRole('textbox', { name: '延迟回填输入' }) as HTMLInputElement;
+    expect(input.value).toBe('');
+
+    rerender(<DSInput value="已回填内容" onChange={() => undefined} aria-label="延迟回填输入" />);
+    expect(input.value).toBe('已回填内容');
+
+    rerender(<DSInput value={undefined} onChange={() => undefined} aria-label="延迟回填输入" />);
+    expect(input.value).toBe('');
+
+    const uncontrolledWarnings = errorSpy.mock.calls.filter((call) =>
+      call.some((arg) => String(arg).includes('uncontrolled input to be controlled'))
+    );
+    expect(uncontrolledWarnings).toEqual([]);
+    errorSpy.mockRestore();
+  });
 });

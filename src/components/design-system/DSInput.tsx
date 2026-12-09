@@ -74,13 +74,20 @@ export const DSInput = React.forwardRef<HTMLInputElement, DSInputProps>(function
     [ref]
   );
 
-  // 非受控用法需要内部状态，才能让 allowClear 的可见性与清空行为都成立
+  // 底层 input 始终维持受控态，避免 AntD Form 延迟回填时出现受控切换提醒，同时兼容非受控 defaultValue
   const isControlled = value !== undefined;
   const [innerValue, setInnerValue] = React.useState<string>(
-    typeof defaultValue === 'string' ? defaultValue : ''
+    defaultValue !== undefined && defaultValue !== null ? String(defaultValue) : ''
   );
-  const currentValue = isControlled ? value : innerValue;
-  const hasValue = String(currentValue ?? '').length > 0;
+
+  React.useEffect(() => {
+    if (isControlled && innerValue !== '') {
+      setInnerValue('');
+    }
+  }, [isControlled, innerValue]);
+
+  const currentValue = isControlled ? (value ?? '') : innerValue;
+  const hasValue = String(currentValue).length > 0;
 
   const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     if (!isControlled) setInnerValue(event.target.value);
@@ -121,8 +128,7 @@ export const DSInput = React.forwardRef<HTMLInputElement, DSInputProps>(function
       {prefix ? <span className="lm-ds-input-affix">{prefix}</span> : null}
       <input
         ref={setRefs}
-        value={isControlled ? value : undefined}
-        defaultValue={isControlled ? undefined : defaultValue}
+        value={currentValue}
         disabled={disabled}
         aria-invalid={status === 'error' || undefined}
         className={['lm-ds-input-el', className].filter(Boolean).join(' ')}

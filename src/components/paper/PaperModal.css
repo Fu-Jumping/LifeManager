@@ -360,7 +360,7 @@
 .paper-modal__shell textarea.ant-input,
 .paper-modal__shell .ant-picker,
 .paper-modal__shell .ant-input-number,
-.paper-modal__shell .ant-select:not(.ant-select-customize-input),
+.paper-modal__shell .ant-select:not(.ant-select-customize-input):not(.ant-select-customize),
 .paper-modal__shell .ant-select-selector,
 .paper-modal__shell .markdown-editor-container {
   overflow: hidden;
@@ -372,7 +372,7 @@
   -webkit-backdrop-filter: none !important;
 }
 
-.paper-modal__shell .ant-select:not(.ant-select-customize-input) {
+.paper-modal__shell .ant-select:not(.ant-select-customize-input):not(.ant-select-customize) {
   width: 100%;
   min-width: 0;
   border: 1px solid var(--paper-modal-line-strong) !important;
@@ -382,7 +382,7 @@
 .paper-modal__shell .ant-input:hover,
 .paper-modal__shell .ant-picker:hover,
 .paper-modal__shell .ant-input-number:hover,
-.paper-modal__shell .ant-select:not(.ant-select-customize-input):hover,
+.paper-modal__shell .ant-select:not(.ant-select-customize-input):not(.ant-select-customize):hover,
 .paper-modal__shell .ant-select-selector:hover,
 .paper-modal__shell .markdown-editor-container:hover {
   border-color: var(--paper-modal-accent) !important;
@@ -392,7 +392,7 @@
 .paper-modal__shell .ant-input:focus-within,
 .paper-modal__shell .ant-picker-focused,
 .paper-modal__shell .ant-input-number-focused,
-.paper-modal__shell .ant-select-focused:not(.ant-select-customize-input),
+.paper-modal__shell .ant-select-focused:not(.ant-select-customize-input):not(.ant-select-customize),
 .paper-modal__shell .ant-select-focused .ant-select-selector,
 .paper-modal__shell .markdown-editor-container:focus-within {
   border-color: var(--paper-modal-accent) !important;
@@ -454,7 +454,7 @@
   color: var(--paper-modal-text-secondary);
 }
 
-.paper-modal__shell .ant-select:not(.ant-select-allow-clear) .ant-select-content {
+.paper-modal__shell .ant-select:not(.ant-select-allow-clear):not(.ant-select-customize-input):not(.ant-select-customize) .ant-select-content {
   padding-inline-end: 26px !important;
 }
 
@@ -558,7 +558,7 @@
 .paper-modal__shell .ant-form-item-has-error .ant-input,
 .paper-modal__shell .ant-form-item-has-error .ant-picker,
 .paper-modal__shell .ant-form-item-has-error .ant-input-number,
-.paper-modal__shell .ant-form-item-has-error .ant-select:not(.ant-select-customize-input),
+.paper-modal__shell .ant-form-item-has-error .ant-select:not(.ant-select-customize-input):not(.ant-select-customize),
 .paper-modal__shell .ant-form-item-has-error .ant-select-selector {
   border-color: var(--paper-modal-danger) !important;
   background: var(--paper-modal-danger-soft) !important;

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Modal, Tooltip } from 'antd';
-import { CloseOutlined } from '@ant-design/icons';
 import type { ButtonProps } from 'antd';
+import { FigmaIcon } from '../design-system';
 import { paperFloatingPanelClassNames } from './paperFloatingPanel';
 import './PaperModal.css';
 
@@ -27,6 +27,7 @@ export interface PaperModalProps {
   title: React.ReactNode;
   subtitle?: React.ReactNode;
   children: React.ReactNode;
+  onBeforeClose?: () => boolean;
   onClose: () => void;
   kind?: PaperModalKind;
   size?: PaperModalSize;
@@ -164,6 +165,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   title,
   subtitle,
   children,
+  onBeforeClose,
   onClose,
   kind = 'detail',
   size = 'standard',
@@ -202,6 +204,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
 
   const resolvedWidth = width ?? SIZE_WIDTH[size];
   const stackClass = stackLevel === 2 ? 'paper-modal--stack-top' : 'paper-modal--stack-base';
+  const resolvedZIndex = zIndex ?? (stackLevel === 2 ? 1020 : undefined);
 
   const clearCloseMotionFrame = useCallback(() => {
     if (closeMotionFrameRef.current != null && typeof window !== 'undefined') {
@@ -276,6 +279,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
 
   const requestClose = useCallback(() => {
     if (isClosing) return;
+    if (onBeforeClose && onBeforeClose() === false) return;
 
     if (prefersReducedMotion()) {
       clearCloseTimer();
@@ -302,7 +306,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
       setIsClosing(false);
       setIsCloseActive(false);
     }, PAPER_MODAL_CLOSE_MOTION_MS);
-  }, [clearCloseMotionFrame, clearCloseMotionStyle, clearCloseTimer, isClosing, onClose, prefersReducedMotion]);
+  }, [clearCloseMotionFrame, clearCloseMotionStyle, clearCloseTimer, isClosing, onBeforeClose, onClose, prefersReducedMotion]);
 
   useEffect(() => {
     if (open) {
@@ -492,7 +496,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
       maskClosable={maskClosable}
       keyboard={keyboard}
       closable={false}
-      zIndex={zIndex}
+      zIndex={resolvedZIndex}
       transitionName={antModalTransitionName}
       maskTransitionName=""
       rootClassName="paper-modal-root"
@@ -539,7 +543,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
               <Button
                 type="text"
                 shape="circle"
-                icon={<CloseOutlined />}
+                icon={<FigmaIcon name="close" size={14} />}
                 onClick={requestClose}
                 aria-label={closeLabel}
                 className="paper-modal__header-action paper-modal__header-action--close"

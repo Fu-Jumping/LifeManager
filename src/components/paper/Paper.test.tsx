@@ -148,4 +148,40 @@ describe('Paper components', () => {
       expect(paperModule).not.toHaveProperty(removed);
     }
   });
+
+  it('intercepts close animations with onBeforeClose, defaults stackLevel=2 zIndex, uses Figma close icon, and excludes AutoComplete from select padding', async () => {
+    const fsSpecifier = ['node', 'fs'].join(':');
+    const { readFileSync } = await import(/* @vite-ignore */ fsSpecifier);
+    const modalCss = readFileSync('src/components/paper/PaperModal.css', 'utf8');
+    expect(modalCss).toContain(':not(.ant-select-customize-input):not(.ant-select-customize)');
+
+    const onClose = vi.fn();
+    let allowClose = false;
+    const onBeforeClose = vi.fn(() => allowClose);
+
+    render(
+      <PaperModal
+        open
+        title="双层验证弹窗"
+        stackLevel={2}
+        onBeforeClose={onBeforeClose}
+        onClose={onClose}
+      >
+        弹窗正文
+      </PaperModal>,
+    );
+
+    const closeBtn = screen.getByRole('button', { name: '关闭弹窗' });
+    expect(closeBtn.querySelector('[data-figma-icon="close"]')).toBeInTheDocument();
+    expect(document.querySelector('.ant-modal-wrap')).toHaveStyle({ zIndex: '1020' });
+
+    fireEvent.click(closeBtn);
+    expect(onBeforeClose).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.querySelector('.paper-modal--closing')).toBeNull();
+
+    allowClose = true;
+    fireEvent.click(closeBtn);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
 });

@@ -1367,22 +1367,23 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         }
     };
 
-    const handleRequestClose = () => {
-        const closeNow = () => {
-            void flushAiApiKeyPersist().finally(() => onClose());
-        };
+    const finalizeClose = () => {
+        void flushAiApiKeyPersist().finally(() => onClose());
+    };
 
+    const confirmBeforeClose = () => {
         if (!form.isFieldsTouched(true)) {
-            closeNow();
-            return;
+            return true;
         }
 
-        const shouldClose = typeof window === 'undefined'
+        return typeof window === 'undefined'
             ? true
             : window.confirm('尚未保存修改，是否直接关闭？');
+    };
 
-        if (shouldClose) {
-            closeNow();
+    const handleRequestClose = () => {
+        if (confirmBeforeClose()) {
+            finalizeClose();
         }
     };
 
@@ -2083,7 +2084,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             open={visible}
             title="用户选项"
             subtitle="个人资料、显示、时间、专注、AI 与数据设置"
-            onClose={handleRequestClose}
+            onBeforeClose={confirmBeforeClose}
+            onClose={finalizeClose}
             kind="form"
             size="wide"
             width="min(960px, calc(100vw - 48px))"
