@@ -34,6 +34,8 @@ export interface DSInputProps
   status?: DSInputStatus;
   allowClear?: boolean;
   onClear?: () => void;
+  /** 回车提交回调，与 AntD Input 语义保持一致 */
+  onPressEnter?: (event: React.KeyboardEvent<HTMLInputElement>) => void;
   prefix?: React.ReactNode;
   suffix?: React.ReactNode;
   wrapperClassName?: string;
@@ -45,18 +47,64 @@ export const DSInput = React.forwardRef<HTMLInputElement, DSInputProps>(function
     status = 'default',
     allowClear = false,
     onClear,
+    onPressEnter,
     prefix,
     suffix,
     disabled = false,
     value,
+    defaultValue,
     className,
     wrapperClassName,
     onChange,
+    onKeyDown,
     ...rest
   },
   ref
 ) {
-  const hasValue = typeof value === 'string' ? value.length > 0 : Boolean(value);
+  const innerRef = React.useRef<HTMLInputElement | null>(null);
+  const setRefs = React.useCallback(
+    (node: HTMLInputElement | null) => {
+      innerRef.current = node;
+      if (typeof ref === 'function') {
+        ref(node);
+      } else if (ref) {
+        (ref as React.MutableRefObject<HTMLInputElement | null>).current = node;
+      }
+    },
+    [ref]
+  );
+
+  // 非受控用法需要内部状态，才能让 allowClear 的可见性与清空行为都成立
+  const isControlled = value !== undefined;
+  const [innerValue, setInnerValue] = React.useState<string>(
+    typeof defaultValue === 'string' ? defaultValue : ''
+  );
+  const currentValue = isControlled ? value : innerValue;
+  const hasValue = String(currentValue ?? '').length > 0;
+
+  const handleChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isControlled) setInnerValue(event.target.value);
+    onChange?.(event);
+  };
+
+  const handleClear = () => {
+    const input = innerRef.current;
+    if (input) {
+      // 通过原生 value setter + input 事件，让受控父组件也能收到清空后的 onChange
+      const valueSetter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        'value'
+      )?.set;
+      if (valueSetter) {
+        valueSetter.call(input, '');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      } else {
+        input.value = '';
+      }
+    }
+    if (!isControlled) setInnerValue('');
+    onClear?.();
+  };
 
   return (
     <div
@@ -72,21 +120,20 @@ export const DSInput = React.forwardRef<HTMLInputElement, DSInputProps>(function
     >
       {prefix ? <span className="lm-ds-input-affix">{prefix}</span> : null}
       <input
-        ref={ref}
-        value={value}
+        ref={setRefs}
+        value={isControlled ? value : undefined}
+        defaultValue={isControlled ? undefined : defaultValue}
         disabled={disabled}
         aria-invalid={status === 'error' || undefined}
         className={['lm-ds-input-el', className].filter(Boolean).join(' ')}
-        onChange={onChange}
+        onChange={handleChange}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) onPressEnter?.(event);
+          onKeyDown?.(event);
+        }}
         {...rest}
       />
-      {allowClear && hasValue && !disabled ? (
-        <DSInputClearAll
-          onClear={() => {
-            onClear?.();
-          }}
-        />
-      ) : null}
+      {allowClear && hasValue && !disabled ? <DSInputClearAll onClear={handleClear} /> : null}
       {suffix ? <span className="lm-ds-input-affix">{suffix}</span> : null}
     </div>
   );

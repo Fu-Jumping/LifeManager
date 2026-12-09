@@ -21,6 +21,7 @@ export interface DSSegmentedItemProps {
   onClick?: () => void;
   ariaLabel?: string;
   testId?: string;
+  tabIndex?: number;
   children?: React.ReactNode;
 }
 
@@ -31,46 +32,54 @@ const SEG_ICON_SIZE: Record<DSControlSize, number> = {
 };
 
 /** 对应 Figma 组件库 `.Segmented_Item` */
-export const DSSegmentedItem: React.FC<DSSegmentedItemProps> = ({
-  selected,
-  disabled = false,
-  iconOnly = false,
-  icon,
-  size = 'md',
-  onClick,
-  ariaLabel,
-  testId,
-  children,
-}) => {
-  const iconNode =
-    typeof icon === 'string' ? (
-      <FigmaIcon name={icon as FigmaIconName} size={SEG_ICON_SIZE[size]} />
-    ) : (
-      icon
-    );
+export const DSSegmentedItem = React.forwardRef<HTMLButtonElement, DSSegmentedItemProps>(
+  function DSSegmentedItem(
+    {
+      selected,
+      disabled = false,
+      iconOnly = false,
+      icon,
+      size = 'md',
+      onClick,
+      ariaLabel,
+      testId,
+      tabIndex,
+      children,
+    },
+    ref
+  ) {
+    const iconNode =
+      typeof icon === 'string' ? (
+        <FigmaIcon name={icon as FigmaIconName} size={SEG_ICON_SIZE[size]} />
+      ) : (
+        icon
+      );
 
-  return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={selected}
-      aria-label={ariaLabel}
-      data-testid={testId}
-      disabled={disabled}
-      onClick={onClick}
-      className={[
-        'lm-ds-segmented-item',
-        selected ? 'lm-ds-segmented-item--selected' : '',
-        iconOnly ? 'lm-ds-segmented-item--icon-only' : '',
-      ]
-        .filter(Boolean)
-        .join(' ')}
-    >
-      {iconNode}
-      {!iconOnly ? children : null}
-    </button>
-  );
-};
+    return (
+      <button
+        ref={ref}
+        type="button"
+        role="tab"
+        aria-selected={selected}
+        aria-label={ariaLabel}
+        data-testid={testId}
+        disabled={disabled}
+        tabIndex={tabIndex}
+        onClick={onClick}
+        className={[
+          'lm-ds-segmented-item',
+          selected ? 'lm-ds-segmented-item--selected' : '',
+          iconOnly ? 'lm-ds-segmented-item--icon-only' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+      >
+        {iconNode}
+        {!iconOnly ? children : null}
+      </button>
+    );
+  }
+);
 
 export interface DSSegmentedProps<T extends string = string> {
   options: Array<DSSegmentedOption<T>>;
@@ -80,10 +89,14 @@ export interface DSSegmentedProps<T extends string = string> {
   shape?: 'square' | 'rounded';
   iconOnly?: boolean;
   fixedWidth?: boolean;
+  /** 容器级禁用：禁用后所有子项不可交互，键盘导航同时失效 */
+  disabled?: boolean;
   className?: string;
   'aria-label'?: string;
   'data-testid'?: string;
 }
+
+const NAV_KEYS = ['ArrowLeft', 'ArrowRight', 'Home', 'End'] as const;
 
 export function DSSegmented<T extends string = string>({
   options,
@@ -93,36 +106,85 @@ export function DSSegmented<T extends string = string>({
   shape = 'square',
   iconOnly = false,
   fixedWidth = false,
+  disabled = false,
   className,
   'aria-label': ariaLabel,
   'data-testid': dataTestId,
 }: DSSegmentedProps<T>) {
+  const itemRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
+
+  const enabledIndexes = options.reduce<number[]>((acc, option, index) => {
+    if (!option.disabled) acc.push(index);
+    return acc;
+  }, []);
+
+  const selectedIndex = options.findIndex((option) => option.value === value);
+  const focusableIndex =
+    selectedIndex >= 0 && enabledIndexes.includes(selectedIndex)
+      ? selectedIndex
+      : (enabledIndexes[0] ?? -1);
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (disabled || enabledIndexes.length === 0) return;
+    if (!NAV_KEYS.includes(event.key as (typeof NAV_KEYS)[number])) return;
+
+    const currentPosition = enabledIndexes.indexOf(selectedIndex);
+    let targetPosition: number;
+    if (event.key === 'Home') {
+      targetPosition = 0;
+    } else if (event.key === 'End') {
+      targetPosition = enabledIndexes.length - 1;
+    } else {
+      const delta = event.key === 'ArrowRight' ? 1 : -1;
+      targetPosition =
+        currentPosition === -1
+          ? 0
+          : (currentPosition + delta + enabledIndexes.length) % enabledIndexes.length;
+    }
+
+    const targetIndex = enabledIndexes[targetPosition];
+    event.preventDefault();
+    itemRefs.current[targetIndex]?.focus();
+    onChange(options[targetIndex].value);
+  };
+
   return (
     <div
       role="tablist"
       aria-label={ariaLabel}
+      aria-orientation="horizontal"
+      aria-disabled={disabled || undefined}
       data-testid={dataTestId}
+      onKeyDown={handleKeyDown}
       className={[
         'lm-ds-segmented',
         `lm-ds-segmented--${size}`,
         shape === 'rounded' ? 'lm-ds-segmented--rounded' : '',
         fixedWidth ? 'lm-ds-segmented--fixed' : '',
+        disabled ? 'lm-ds-segmented--disabled' : '',
         className,
       ]
         .filter(Boolean)
         .join(' ')}
     >
-      {options.map((option) => (
+      {options.map((option, index) => (
         <DSSegmentedItem
           key={option.value}
+          ref={(node) => {
+            itemRefs.current[index] = node;
+          }}
           selected={option.value === value}
-          disabled={option.disabled}
+          disabled={disabled || option.disabled}
           iconOnly={iconOnly}
           icon={option.icon}
           size={size}
+          tabIndex={index === focusableIndex ? 0 : -1}
           ariaLabel={option.ariaLabel ?? (typeof option.label === 'string' ? option.label : undefined)}
           testId={option.testId}
-          onClick={() => onChange(option.value)}
+          onClick={() => {
+            if (disabled || option.disabled) return;
+            onChange(option.value);
+          }}
         >
           {option.label}
         </DSSegmentedItem>

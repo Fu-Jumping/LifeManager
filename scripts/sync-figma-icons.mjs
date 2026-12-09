@@ -1,13 +1,61 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 
-const HOME_ASSETS_DIR = path.join(ROOT, '.design/figma-refresh-v1/sources/home/assets');
-const ICONS_SVG_DIR = path.join(ROOT, '.design/figma-refresh-v1/sources/icons/svg');
+const DESIGN_SOURCES_REL = 'figma-refresh-v1/sources';
+
+function isDesignDir(candidate) {
+  if (!candidate) return false;
+  return (
+    fs.existsSync(path.join(candidate, DESIGN_SOURCES_REL, 'icons/svg')) &&
+    fs.existsSync(path.join(candidate, DESIGN_SOURCES_REL, 'home/assets'))
+  );
+}
+
+/**
+ * `.design/` 被 .gitignore 保护，通常只存在于主仓库。
+ * 解析顺序：LM_DESIGN_DIR -> 当前工作树 .design -> git rev-parse --git-common-dir 推导的主仓库 .design。
+ * 全程只读消费，不创建软链接，也不向主仓库写入任何文件。
+ */
+function resolveDesignDir() {
+  const candidates = [];
+
+  if (process.env.LM_DESIGN_DIR) {
+    candidates.push(path.resolve(process.env.LM_DESIGN_DIR));
+  }
+  candidates.push(path.join(ROOT, '.design'));
+
+  try {
+    const commonDir = execFileSync('git', ['rev-parse', '--git-common-dir'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    if (commonDir) {
+      const resolvedCommonDir = path.resolve(ROOT, commonDir);
+      candidates.push(path.join(path.dirname(resolvedCommonDir), '.design'));
+    }
+  } catch {
+    // 非 git 工作区时跳过，由候选目录校验兜底
+  }
+
+  for (const candidate of candidates) {
+    if (isDesignDir(candidate)) return candidate;
+  }
+
+  throw new Error(
+    `无法定位 .design 目录，请设置 LM_DESIGN_DIR 或确认主仓库存在 .design/${DESIGN_SOURCES_REL}。已尝试：${candidates.join(', ')}`
+  );
+}
+
+const DESIGN_DIR = resolveDesignDir();
+const HOME_ASSETS_DIR = path.join(DESIGN_DIR, DESIGN_SOURCES_REL, 'home/assets');
+const ICONS_SVG_DIR = path.join(DESIGN_DIR, DESIGN_SOURCES_REL, 'icons/svg');
 const OUT_SVG_DIR = path.join(ROOT, 'src/assets/figma-icons/svg');
 const OUT_REGISTRY_FILE = path.join(ROOT, 'src/assets/figma-icons/iconRegistry.ts');
 
@@ -114,6 +162,16 @@ const FIGMA_ICON_SOURCES = {
   'italic': { kind: 'figma-icon', file: '249-78.svg' },
   'underline': { kind: 'figma-icon', file: '249-93.svg' },
 
+  // 全站替换 @ant-design/icons 所需、且 Alway Icons 中确有对应矢量的补充符号
+  'check-circle': { kind: 'figma-icon', file: '216-196.svg' },
+  'check-circle-filled': { kind: 'figma-icon', file: '216-197.svg' },
+  'close-circle': { kind: 'figma-icon', file: '374-35.svg' },
+  'close-circle-filled': { kind: 'figma-icon', file: '374-32.svg' },
+  'clock-circle': { kind: 'figma-icon', file: '123-413.svg' },
+  'camera': { kind: 'figma-icon', file: '421-2.svg' },
+  'file-image': { kind: 'figma-icon', file: '240-909.svg' },
+  'font-size': { kind: 'figma-icon', file: '256-589.svg' },
+
   // Special Home/Figma Illustrations (clean opacity-preserving monochrome)
   'focus-indicator': { kind: 'home-asset', file: 'imgFocus.svg' },
   'time-divider': { kind: 'home-asset', file: 'imgTimeDivider.svg' },
@@ -217,6 +275,191 @@ const CUSTOM_FALLBACK_ICONS = {
     viewBox: '0 0 96 96',
     inner: '<path d="M18 22H78V62H42L24 76V62H18V22Z" stroke="currentColor" stroke-width="6" stroke-linejoin="round" fill="none"/><path d="M42 36C42 32 45 29 49 29C53 29 56 32 56 35C56 39 50 40 49 45M49 53H49.1" stroke="currentColor" stroke-width="6" stroke-linecap="round"/>',
   },
+
+  // ---- 全站替换 @ant-design/icons 所需的补充符号（96x96 / 6px 描边体系） ----
+  'appstore': {
+    viewBox: '0 0 96 96',
+    inner: '<rect x="18" y="18" width="24" height="24" rx="6" stroke="currentColor" stroke-width="6" fill="none"/><rect x="54" y="18" width="24" height="24" rx="6" stroke="currentColor" stroke-width="6" fill="none"/><rect x="18" y="54" width="24" height="24" rx="6" stroke="currentColor" stroke-width="6" fill="none"/><rect x="54" y="54" width="24" height="24" rx="6" stroke="currentColor" stroke-width="6" fill="none"/>',
+  },
+  'bar-chart': {
+    viewBox: '0 0 96 96',
+    inner: '<path d="M16 80H80" stroke="currentColor" stroke-width="6" stroke-linecap="round"/><path d="M28 80V54M48 80V28M68 80V44" stroke="currentColor" stroke-width="6" stroke-linecap="round"/>',
+  },
+  'line-chart': {
+    viewBox: '0 0 96 96',
+    inner: '<path d="M16 80H80M16 80V16" stroke="currentColor" stroke-width="6" stroke-linecap="round"/><path d="M26 64L42 46L56 58L76 30" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+  },
+  'palette': {
+    viewBox: '0 0 96 96',
+    inner: '<path d="M48 14C28.1 14 12 30.1 12 48C12 65.9 27.1 82 45 82C49.4 82 53 78.4 53 74C53 71.9 52.2 70 50.8 68.6C49.4 67.2 48.6 65.3 48.6 63.2C48.6 58.8 52.2 55.2 56.6 55.2H66C76.6 55.2 84 47.8 84 37.2C84 24.3 68 14 48 14Z" stroke="currentColor" stroke-width="6" stroke-linejoin="round" fill="none"/><circle cx="28" cy="40" r="5" fill="currentColor"/><circle cx="46" cy="29" r="5" fill="currentColor"/><circle cx="64" cy="38" r="5" fill="currentColor"/>',
+  },
+  'check-square': {
+    viewBox: '0 0 96 96',
+    inner: '<rect x="18" y="18" width="60" height="60" rx="12" stroke="currentColor" stroke-width="6" fill="none"/><path d="M33 49L44 60L64 37" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+  },
+  'clear': {
+    viewBox: '0 0 96 96',
+    inner: '<path d="M36 22V16C36 13.8 37.8 12 40 12H56C58.2 12 60 13.8 60 16V22" stroke="currentColor" stroke-width="6" stroke-linecap="round" fill="none"/><path d="M18 30H78" stroke="currentColor" stroke-width="6" stroke-linecap="round"/><path d="M24 30L28 80C28.3 83.4 31.1 86 34.5 86H61.5C64.9 86 67.7 83.4 68 80L72 30" stroke="currentColor" stroke-width="6" stroke-linejoin="round" fill="none"/><path d="M40 46V70M56 46V70" stroke="currentColor" stroke-width="6" stroke-linecap="round"/>',
+  },
+  'plus-circle': {
+    viewBox: '0 0 96 96',
+    inner: '<circle cx="48" cy="48" r="36" stroke="currentColor" stroke-width="6" fill="none"/><path d="M48 32V64M32 48H64" stroke="currentColor" stroke-width="6" stroke-linecap="round"/>',
+  },
+  'minus-circle': {
+    viewBox: '0 0 96 96',
+    inner: '<circle cx="48" cy="48" r="36" stroke="currentColor" stroke-width="6" fill="none"/><path d="M32 48H64" stroke="currentColor" stroke-width="6" stroke-linecap="round"/>',
+  },
+  'play-circle': {
+    viewBox: '0 0 96 96',
+    inner: '<circle cx="48" cy="48" r="36" stroke="currentColor" stroke-width="6" fill="none"/><path d="M42 34L64 48L42 62Z" stroke="currentColor" stroke-width="6" stroke-linejoin="round" fill="none"/>',
+  },
+  'cloud-download': {
+    viewBox: '0 0 96 96',
+    inner: '<path d="M30 68C21.2 68 14 60.8 14 52C14 43.6 20.4 36.8 28.6 36.1C31.6 26.6 40.4 20 50.5 20C62.9 20 73 30.1 73 42.5C73 43.2 72.9 43.9 72.9 44.6C78.2 46.4 82 51.4 82 57.3C82 63.2 77.2 68 71.3 68" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M48 46V80M36 68L48 80L60 68" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+  },
+  'coffee': {
+    viewBox: '0 0 96 96',
+    inner: '<path d="M20 40H64V58C64 69.05 55.05 78 44 78C32.95 78 24 69.05 24 58V40Z" stroke="currentColor" stroke-width="6" stroke-linejoin="round" fill="none"/><path d="M64 44H70C76.6 44 82 49.4 82 56C82 62.6 76.6 68 70 68H62" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M32 28V18M44 28V18M56 28V18" stroke="currentColor" stroke-width="6" stroke-linecap="round"/>',
+  },
+  'database': {
+    viewBox: '0 0 96 96',
+    inner: '<ellipse cx="48" cy="24" rx="28" ry="11" stroke="currentColor" stroke-width="6" fill="none"/><path d="M20 24V72C20 78.1 32.5 83 48 83C63.5 83 76 78.1 76 72V24" stroke="currentColor" stroke-width="6" fill="none"/><path d="M20 48C20 54.1 32.5 59 48 59C63.5 59 76 54.1 76 48" stroke="currentColor" stroke-width="6" fill="none"/>',
+  },
+  'drag': {
+    viewBox: '0 0 96 96',
+    inner: '<path d="M48 12V84M12 48H84" stroke="currentColor" stroke-width="6" stroke-linecap="round"/><path d="M36 24L48 12L60 24M36 72L48 84L60 72M24 36L12 48L24 60M72 36L84 48L72 60" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+  },
+  'holder': {
+    viewBox: '0 0 96 96',
+    inner: '<circle cx="34" cy="26" r="6" fill="currentColor"/><circle cx="62" cy="26" r="6" fill="currentColor"/><circle cx="34" cy="48" r="6" fill="currentColor"/><circle cx="62" cy="48" r="6" fill="currentColor"/><circle cx="34" cy="70" r="6" fill="currentColor"/><circle cx="62" cy="70" r="6" fill="currentColor"/>',
+  },
+  'environment': {
+    viewBox: '0 0 96 96',
+    inner: '<path d="M48 84C48 84 24 61 24 41C24 27.7 34.7 17 48 17C61.3 17 72 27.7 72 41C72 61 48 84 48 84Z" stroke="currentColor" stroke-width="6" stroke-linejoin="round" fill="none"/><circle cx="48" cy="41" r="11" stroke="currentColor" stroke-width="6" fill="none"/>',
+  },
+  'flag': {
+    viewBox: '0 0 96 96',
+    inner: '<path d="M24 84V16" stroke="currentColor" stroke-width="6" stroke-linecap="round"/><path d="M24 20H68L58 38L68 56H24" stroke="currentColor" stroke-width="6" stroke-linejoin="round" fill="none"/>',
+  },
+  'form': {
+    viewBox: '0 0 96 96',
+    inner: '<path d="M78 52V72C78 77.5 73.5 82 68 82H24C18.5 82 14 77.5 14 72V28C14 22.5 18.5 18 24 18H44" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M68 14L82 28L48 62L32 64L34 48L68 14Z" stroke="currentColor" stroke-width="6" stroke-linejoin="round" fill="none"/>',
+  },
+  'history': {
+    viewBox: '0 0 96 96',
+    inner: '<path d="M16.05 59.63A34 34 0 1 0 16.05 36.37" stroke="currentColor" stroke-width="6" stroke-linecap="round" fill="none"/><path d="M14 22V40H32" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M48 30V48L60 57" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+  },
+  'rise': {
+    viewBox: '0 0 96 96',
+    inner: '<path d="M18 78L40 56L54 68L78 32" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M56 30H78V52" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+  },
+  'save': {
+    viewBox: '0 0 96 96',
+    inner: '<path d="M24 14H62L78 30V72C78 77.5 73.5 82 68 82H24C18.5 82 14 77.5 14 72V24C14 18.5 18.5 14 24 14Z" stroke="currentColor" stroke-width="6" stroke-linejoin="round" fill="none"/><path d="M30 14V34H58V14" stroke="currentColor" stroke-width="6" stroke-linejoin="round" fill="none"/><path d="M30 82V58H62V82" stroke="currentColor" stroke-width="6" stroke-linejoin="round" fill="none"/>',
+  },
+  'smile': {
+    viewBox: '0 0 96 96',
+    inner: '<circle cx="48" cy="48" r="36" stroke="currentColor" stroke-width="6" fill="none"/><path d="M32 58C36 66 42 70 48 70C54 70 60 66 64 58" stroke="currentColor" stroke-width="6" stroke-linecap="round" fill="none"/><circle cx="36" cy="38" r="4" fill="currentColor"/><circle cx="60" cy="38" r="4" fill="currentColor"/>',
+  },
+  'swap-right': {
+    viewBox: '0 0 96 96',
+    inner: '<path d="M16 48H72" stroke="currentColor" stroke-width="6" stroke-linecap="round"/><path d="M54 28L76 48L54 68" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+  },
+  'sync': {
+    viewBox: '0 0 96 96',
+    inner: '<path d="M76 48C76 32.5 63.5 20 48 20C38.5 20 30.2 24.4 25.2 31.4" stroke="currentColor" stroke-width="6" stroke-linecap="round" fill="none"/><path d="M22 16V32H38" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M20 48C20 63.5 32.5 76 48 76C57.5 76 65.8 71.6 70.8 64.6" stroke="currentColor" stroke-width="6" stroke-linecap="round" fill="none"/><path d="M74 80V64H58" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+  },
+  'undo': {
+    viewBox: '0 0 96 96',
+    inner: '<path d="M30 30H56C68.2 30 78 39.8 78 52C78 64.2 68.2 74 56 74H36" stroke="currentColor" stroke-width="6" stroke-linecap="round" fill="none"/><path d="M40 18L28 30L40 42" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+  },
+  'upload': {
+    viewBox: '0 0 96 96',
+    inner: '<path d="M48 62V18M30 36L48 18L66 36" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M20 56V72C20 77.5 24.5 82 30 82H66C71.5 82 76 77.5 76 72V56" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+  },
+
+  // ---- 实心（Filled）变体：圆形 + evenodd 镂空字形，避免白色字形被清洗成 currentColor 后不可见 ----
+  'exclamation-circle-filled': {
+    viewBox: '0 0 96 96',
+    inner: '<path fill="currentColor" fill-rule="evenodd" clip-rule="evenodd" d="M48 12A36 36 0 1 0 48 84A36 36 0 1 0 48 12ZM44 26H52V58H44ZM48 62A5 5 0 1 0 48 72A5 5 0 1 0 48 62Z"/>',
+  },
+  'question-circle-filled': {
+    viewBox: '0 0 96 96',
+    inner: '<path fill="currentColor" fill-rule="evenodd" clip-rule="evenodd" d="M48 12A36 36 0 1 0 48 84A36 36 0 1 0 48 12ZM38 40A10 10 0 1 1 58 40C58 45 54 47 52 49C50.4 50.6 50 52 50 54H44C44 49.5 45.6 47.5 47.6 45.6C49.6 43.7 52 42.4 52 40A4 4 0 0 0 44 40ZM44 60H52V68H44Z"/>',
+  },
+  'play-circle-filled': {
+    viewBox: '0 0 96 96',
+    inner: '<path fill="currentColor" fill-rule="evenodd" clip-rule="evenodd" d="M48 12A36 36 0 1 0 48 84A36 36 0 1 0 48 12ZM40 32L68 48L40 64Z"/>',
+  },
+};
+
+/**
+ * 全仓在用的 @ant-design/icons 组件名 -> Figma 图标注册名映射。
+ * 供后续批次做机械化替换；生成时会校验每个目标名都真实存在于注册表中。
+ */
+const ANTD_ICON_TO_FIGMA = {
+  AppstoreOutlined: 'appstore',
+  BarChartOutlined: 'bar-chart',
+  BgColorsOutlined: 'palette',
+  BoldOutlined: 'bold',
+  BulbOutlined: 'lightbulb',
+  CalendarOutlined: 'calendar',
+  CameraOutlined: 'camera',
+  CheckCircleFilled: 'check-circle-filled',
+  CheckCircleOutlined: 'check-circle',
+  CheckOutlined: 'check',
+  CheckSquareOutlined: 'check-square',
+  ClearOutlined: 'clear',
+  ClockCircleOutlined: 'clock-circle',
+  CloseCircleFilled: 'close-circle-filled',
+  CloseCircleOutlined: 'close-circle',
+  CloseOutlined: 'close',
+  CloudDownloadOutlined: 'cloud-download',
+  CoffeeOutlined: 'coffee',
+  DatabaseOutlined: 'database',
+  DeleteOutlined: 'trash',
+  DownloadOutlined: 'download',
+  DownOutlined: 'chevron-down',
+  DragOutlined: 'drag',
+  EditOutlined: 'edit',
+  EllipsisOutlined: 'more',
+  EnvironmentOutlined: 'environment',
+  ExclamationCircleFilled: 'exclamation-circle-filled',
+  EyeOutlined: 'eye',
+  FileImageOutlined: 'file-image',
+  FireOutlined: 'fire',
+  FlagOutlined: 'flag',
+  FolderOpenOutlined: 'folder-open',
+  FontSizeOutlined: 'font-size',
+  FormOutlined: 'form',
+  HistoryOutlined: 'history',
+  HolderOutlined: 'holder',
+  HomeOutlined: 'home',
+  InfoCircleOutlined: 'info',
+  LeftOutlined: 'chevron-left',
+  LineChartOutlined: 'line-chart',
+  MinusCircleOutlined: 'minus-circle',
+  MinusOutlined: 'minus',
+  OrderedListOutlined: 'list-ordered',
+  PlayCircleFilled: 'play-circle-filled',
+  PlayCircleOutlined: 'play-circle',
+  PlusCircleOutlined: 'plus-circle',
+  PlusOutlined: 'plus',
+  QuestionCircleFilled: 'question-circle-filled',
+  ReloadOutlined: 'refresh',
+  RightOutlined: 'chevron-right',
+  RiseOutlined: 'rise',
+  RobotOutlined: 'assistant',
+  SaveOutlined: 'save',
+  SettingOutlined: 'settings',
+  SmileOutlined: 'smile',
+  SwapRightOutlined: 'swap-right',
+  SyncOutlined: 'sync',
+  UndoOutlined: 'undo',
+  UnorderedListOutlined: 'list-unordered',
+  UploadOutlined: 'upload',
+  UpOutlined: 'chevron-up',
+  UserOutlined: 'user',
 };
 
 function sanitizeSvg(rawSvg, { preserveOriginal = false } = {}) {
@@ -295,6 +538,12 @@ function main() {
     };
   }
 
+  for (const [antdName, figmaName] of Object.entries(ANTD_ICON_TO_FIGMA)) {
+    if (!Object.prototype.hasOwnProperty.call(registryEntries, figmaName)) {
+      throw new Error(`ANTD_ICON_TO_FIGMA 映射目标缺失：${antdName} -> ${figmaName}`);
+    }
+  }
+
   const lines = [
     '// 自动生成文件 — 请通过 `node scripts/sync-figma-icons.mjs` 更新',
     '// 来源：.design/figma-refresh-v1/sources/home/assets/ 与 sources/icons/svg/',
@@ -309,10 +558,17 @@ function main() {
     '',
     'export type FigmaIconName = keyof typeof FIGMA_ICON_REGISTRY;',
     '',
+    '/** 全仓在用的 @ant-design/icons 组件名 -> Figma 图标名，供后续批次机械化替换 */',
+    `export const ANTD_ICON_TO_FIGMA_ICON = ${JSON.stringify(ANTD_ICON_TO_FIGMA, null, 2)} as const satisfies Record<string, FigmaIconName>;`,
+    '',
+    'export type AntdIconName = keyof typeof ANTD_ICON_TO_FIGMA_ICON;',
+    '',
   ];
 
   fs.writeFileSync(OUT_REGISTRY_FILE, lines.join('\n'), 'utf8');
+  console.log(`Design sources resolved from: ${DESIGN_DIR}`);
   console.log(`Synced ${Object.keys(registryEntries).length} Figma icons -> ${path.relative(ROOT, OUT_REGISTRY_FILE)}`);
+  console.log(`Mapped ${Object.keys(ANTD_ICON_TO_FIGMA).length} @ant-design/icons names -> Figma icons`);
 }
 
 main();

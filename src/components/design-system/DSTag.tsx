@@ -9,12 +9,19 @@ export interface DSTagProps extends React.HTMLAttributes<HTMLSpanElement> {
   color?: DSTagColor;
   size?: DSTagSize;
   icon?: React.ReactNode | FigmaIconName;
+  /** 显示删除按钮；命中区保持 >= 16px 以满足可点击尺寸要求 */
+  closable?: boolean;
+  onClose?: () => void;
+  closeAriaLabel?: string;
 }
 
 export const DSTag: React.FC<DSTagProps> = ({
   color = 'themed',
   size = 'md',
   icon,
+  closable = false,
+  onClose,
+  closeAriaLabel = '删除标签',
   className,
   children,
   ...rest
@@ -35,6 +42,19 @@ export const DSTag: React.FC<DSTagProps> = ({
     >
       {iconNode}
       {children}
+      {closable ? (
+        <button
+          type="button"
+          className="lm-ds-tag__close"
+          aria-label={closeAriaLabel}
+          onClick={(event) => {
+            event.stopPropagation();
+            onClose?.();
+          }}
+        >
+          <FigmaIcon name="close" size={size === 'sm' ? 8 : 10} />
+        </button>
+      ) : null}
     </span>
   );
 };

@@ -423,6 +423,46 @@ export const FIGMA_ICON_REGISTRY = {
     "inner": "<path d=\"M69 30C69 27 63 15 48 15C33 15 27 25 27 30C27 52.5 69 42 69 63C69 70 64 80 48 80C32 80 27.5 67.5 27.5 64\" stroke-width=\"6\" stroke-linecap=\"round\" stroke=\"currentColor\"/> <path d=\"M15 48L81 48\" stroke-width=\"6\" stroke-linecap=\"round\" stroke=\"currentColor\"/>",
     "source": "figma-icon:249-93.svg"
   },
+  "check-circle": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M59.7871 32.3643C60.6445 30.9467 62.4896 30.4924 63.9072 31.3496C65.3245 32.2071 65.779 34.0521 64.9219 35.4697L47.958 63.5215C46.5382 65.8691 43.2302 66.1229 41.4688 64.0195L30.8037 51.2803C29.7404 50.0098 29.9084 48.1172 31.1787 47.0537C32.4492 45.9905 34.3418 46.1584 35.4053 47.4287L44.2725 58.0215L59.7871 32.3643Z\" fill=\"currentColor\"/> <path d=\"M48 9C69.5391 9 87 26.4609 87 48C87 69.5391 69.5391 87 48 87C26.4609 87 9 69.5391 9 48C9 26.4609 26.4609 9 48 9ZM48 15C29.7746 15 15 29.7746 15 48C15 66.2254 29.7746 81 48 81C66.2254 81 81 66.2254 81 48C81 29.7746 66.2254 15 48 15Z\" fill-rule=\"evenodd\" clip-rule=\"evenodd\" fill=\"currentColor\"/>",
+    "source": "figma-icon:216-196.svg"
+  },
+  "check-circle-filled": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M48 9C69.5391 9 87 26.4609 87 48C87 69.5391 69.5391 87 48 87C26.4609 87 9 69.5391 9 48C9 26.4609 26.4609 9 48 9ZM63.9072 31.3496C62.4895 30.4923 60.6445 30.9466 59.7871 32.3643L44.2725 58.0215L35.4053 47.4287C34.3418 46.1583 32.4492 45.9903 31.1787 47.0537C29.9083 48.1172 29.7403 50.0098 30.8037 51.2803L41.4688 64.0195C43.2302 66.1228 46.5382 65.8692 47.958 63.5215L64.9219 35.4697C65.7791 34.0522 65.3245 32.2071 63.9072 31.3496Z\" fill-rule=\"evenodd\" clip-rule=\"evenodd\" fill=\"currentColor\"/>",
+    "source": "figma-icon:216-197.svg"
+  },
+  "close-circle": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M58.8789 32.8789C60.0505 31.7073 61.9495 31.7073 63.1211 32.8789C64.2927 34.0505 64.2927 35.9495 63.1211 37.1211L52.2422 48L63.1211 58.8789C64.2927 60.0505 64.2927 61.9495 63.1211 63.1211C61.9495 64.2927 60.0505 64.2927 58.8789 63.1211L48 52.2422L37.1211 63.1211C35.9495 64.2927 34.0505 64.2927 32.8789 63.1211C31.7073 61.9495 31.7073 60.0505 32.8789 58.8789L43.7578 48L32.8789 37.1211C31.7073 35.9495 31.7073 34.0505 32.8789 32.8789C34.0505 31.7073 35.9495 31.7073 37.1211 32.8789L48 43.7578L58.8789 32.8789Z\" fill=\"currentColor\"/> <path d=\"M48 9C69.5391 9 87 26.4609 87 48C87 69.5391 69.5391 87 48 87C26.4609 87 9 69.5391 9 48C9 26.4609 26.4609 9 48 9ZM48 15C29.7746 15 15 29.7746 15 48C15 66.2254 29.7746 81 48 81C66.2254 81 81 66.2254 81 48C81 29.7746 66.2254 15 48 15Z\" fill-rule=\"evenodd\" clip-rule=\"evenodd\" fill=\"currentColor\"/>",
+    "source": "figma-icon:374-35.svg"
+  },
+  "close-circle-filled": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M48 9C69.5391 9 87 26.4609 87 48C87 69.5391 69.5391 87 48 87C26.4609 87 9 69.5391 9 48C9 26.4609 26.4609 9 48 9ZM63.1211 32.8789C61.9495 31.7076 60.0504 31.7074 58.8789 32.8789L48 43.7578L37.1211 32.8789C35.9495 31.7076 34.0504 31.7074 32.8789 32.8789C31.7074 34.0504 31.7076 35.9495 32.8789 37.1211L43.7578 48L32.8789 58.8789C31.7074 60.0504 31.7076 61.9495 32.8789 63.1211C34.0505 64.2924 35.9496 64.2926 37.1211 63.1211L48 52.2422L58.8789 63.1211C60.0505 64.2924 61.9496 64.2926 63.1211 63.1211C64.2926 61.9496 64.2924 60.0505 63.1211 58.8789L52.2422 48L63.1211 37.1211C64.2926 35.9496 64.2924 34.0505 63.1211 32.8789Z\" fill-rule=\"evenodd\" clip-rule=\"evenodd\" fill=\"currentColor\"/>",
+    "source": "figma-icon:374-32.svg"
+  },
+  "clock-circle": {
+    "viewBox": "0 0 96 96",
+    "inner": "<circle cx=\"48\" cy=\"48\" r=\"36\" stroke-width=\"6\" stroke=\"currentColor\"/> <path d=\"M49 24V49H30\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke=\"currentColor\"/>",
+    "source": "figma-icon:123-413.svg"
+  },
+  "camera": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M30 26H25.85C20.3843 26 17.6515 26 15.6024 27.1475C14.1542 27.9585 12.9585 29.1542 12.1475 30.6024C11 32.6515 11 35.3843 11 40.85V61.15C11 66.6157 11 69.3485 12.1475 71.3976C12.9585 72.8458 14.1542 74.0415 15.6024 74.8525C17.6515 76 20.3843 76 25.85 76H70.15C75.6157 76 78.3485 76 80.3976 74.8525C81.8458 74.0415 83.0415 72.8458 83.8525 71.3976C85 69.3485 85 66.6157 85 61.15V40.85C85 35.3843 85 32.6515 83.8525 30.6024C83.0415 29.1542 81.8458 27.9585 80.3976 27.1475C78.3485 26 75.6157 26 70.15 26H66L59.8996 19.8996C58.7752 18.7752 58.2129 18.2129 57.5487 17.8236C57.0736 17.5452 56.5625 17.3334 56.0297 17.1944C55.2847 17 54.4895 17 52.8993 17H43.1007C41.5105 17 40.7153 17 39.9703 17.1944C39.4375 17.3334 38.9264 17.5452 38.4513 17.8236C37.7871 18.2129 37.2248 18.7752 36.1004 19.8996L30 26Z\" stroke-width=\"6\" stroke-linejoin=\"round\" stroke=\"currentColor\"/> <circle cx=\"48\" cy=\"50\" r=\"16\" stroke-width=\"6\" stroke=\"currentColor\"/> <circle cx=\"73.5\" cy=\"37.5\" r=\"4.5\" fill=\"currentColor\"/>",
+    "source": "figma-icon:421-2.svg"
+  },
+  "file-image": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M73.5502 31.5502L55.4498 13.4498C54.8876 12.8876 54.6065 12.6065 54.2743 12.4118C54.0368 12.2726 53.7812 12.1667 53.5148 12.0972C53.1423 12 52.7448 12 51.9496 12H35.85C30.3843 12 27.6515 12 25.6024 13.1475C24.1542 13.9585 22.9585 15.1542 22.1475 16.6024C21 18.6515 21 21.3843 21 26.85V69.15C21 74.6157 21 77.3485 22.1475 79.3976C22.9585 80.8458 24.1542 82.0415 25.6024 82.8525C27.6515 84 30.3843 84 35.85 84H60.15C65.6157 84 68.3485 84 70.3976 82.8525C71.8458 82.0415 73.0415 80.8458 73.8525 79.3976C75 77.3485 75 74.6157 75 69.15V35.0504C75 34.2552 75 33.8577 74.9028 33.4852C74.8333 33.2188 74.7274 32.9632 74.5882 32.7257C74.3935 32.3935 74.1124 32.1124 73.5502 31.5502Z\" stroke-width=\"6\" stroke-linejoin=\"round\" stroke=\"currentColor\"/> <path d=\"M54 12V23.1C54 26.7438 54 28.5657 54.765 29.9317C55.3057 30.8972 56.1028 31.6943 57.0683 32.235C58.4343 33 60.2562 33 63.9 33H75\" stroke-width=\"6\" stroke-linejoin=\"round\" stroke=\"currentColor\"/> <path d=\"M73.3359 70.4962C74.7145 71.4152 76.5771 71.0427 77.4962 69.6641C78.4152 68.2855 78.0427 66.4229 76.6641 65.5038L75 68L73.3359 70.4962ZM55.8005 57.1517L55.3067 54.1926L55.8005 57.1517ZM58.1284 57.2214L58.7985 54.2972L58.1284 57.2214ZM21 77L22.5116 79.5913L53.1737 61.7051L51.662 59.1138L50.1504 56.5225L19.4884 74.4087L21 77ZM62.1419 59.4279L60.4778 61.9241L73.3359 70.4962L75 68L76.6641 65.5038L63.806 56.9318L62.1419 59.4279ZM51.662 59.1138L53.1737 61.7051C55.4159 60.3972 55.8813 60.1797 56.2943 60.1108L55.8005 57.1517L55.3067 54.1926C53.5492 54.4859 51.9791 55.4557 50.1504 56.5225L51.662 59.1138ZM62.1419 59.4279L63.806 56.9318C62.0444 55.7574 60.5353 54.6953 58.7985 54.2972L58.1284 57.2214L57.4582 60.1456C57.8663 60.2392 58.3179 60.4842 60.4778 61.9241L62.1419 59.4279ZM55.8005 57.1517L56.2943 60.1108C56.6808 60.0462 57.0763 60.0581 57.4582 60.1456L58.1284 57.2214L58.7985 54.2972C57.6526 54.0346 56.4663 53.9991 55.3067 54.1926L55.8005 57.1517Z\" fill=\"currentColor\"/> <circle cx=\"38\" cy=\"48\" r=\"5.5\" stroke-width=\"5\" stroke=\"currentColor\"/>",
+    "source": "figma-icon:240-909.svg"
+  },
+  "font-size": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M78 14C79.6569 14 81 15.3431 81 17V27C81 28.6569 79.6569 30 78 30C76.3431 30 75 28.6569 75 27V20H51V76H58C59.6569 76 61 77.3431 61 79C61 80.6569 59.6569 82 58 82H38C36.3431 82 35 80.6569 35 79C35 77.3431 36.3431 76 38 76H45V20H21V27C21 28.6569 19.6569 30 18 30C16.3431 30 15 28.6569 15 27V17C15 15.3431 16.3431 14 18 14H78Z\" fill=\"currentColor\"/>",
+    "source": "figma-icon:256-589.svg"
+  },
   "focus-indicator": {
     "viewBox": "0 0 16 16",
     "inner": "<g id=\"Focus\"> <path id=\"Subtract\" d=\"M14.0393 1.64501C14.0394 1.64583 14.8249 9.81608 12.0556 12.5855C10.2435 14.3976 7.66233 14.9521 5.43265 14.2333C5.71162 12.6396 6.84725 10.714 7.88842 9.01634C8.42772 8.15155 8.92902 7.24043 9.48723 6.35917C9.59171 6.19661 9.69762 6.03558 9.79671 5.88765C9.64938 5.98784 9.49183 6.10021 9.33393 6.21347C8.47955 6.82087 7.62294 7.44477 6.8571 8.17125C5.48475 9.55599 4.07716 10.8602 3.10601 12.8624C3.05733 12.8167 3.00886 12.7705 2.96134 12.723C0.488022 10.2497 0.549617 6.17805 3.09887 3.6288C5.86841 0.859343 14.0393 1.64501 14.0393 1.64501Z\" fill=\"currentColor\"/> </g>",
@@ -557,7 +597,215 @@ export const FIGMA_ICON_REGISTRY = {
     "viewBox": "0 0 96 96",
     "inner": "<path d=\"M18 22H78V62H42L24 76V62H18V22Z\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linejoin=\"round\" fill=\"none\"/><path d=\"M42 36C42 32 45 29 49 29C53 29 56 32 56 35C56 39 50 40 49 45M49 53H49.1\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\"/>",
     "source": "figma-matched-fallback"
+  },
+  "appstore": {
+    "viewBox": "0 0 96 96",
+    "inner": "<rect x=\"18\" y=\"18\" width=\"24\" height=\"24\" rx=\"6\" stroke=\"currentColor\" stroke-width=\"6\" fill=\"none\"/><rect x=\"54\" y=\"18\" width=\"24\" height=\"24\" rx=\"6\" stroke=\"currentColor\" stroke-width=\"6\" fill=\"none\"/><rect x=\"18\" y=\"54\" width=\"24\" height=\"24\" rx=\"6\" stroke=\"currentColor\" stroke-width=\"6\" fill=\"none\"/><rect x=\"54\" y=\"54\" width=\"24\" height=\"24\" rx=\"6\" stroke=\"currentColor\" stroke-width=\"6\" fill=\"none\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "bar-chart": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M16 80H80\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\"/><path d=\"M28 80V54M48 80V28M68 80V44\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "line-chart": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M16 80H80M16 80V16\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\"/><path d=\"M26 64L42 46L56 58L76 30\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "palette": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M48 14C28.1 14 12 30.1 12 48C12 65.9 27.1 82 45 82C49.4 82 53 78.4 53 74C53 71.9 52.2 70 50.8 68.6C49.4 67.2 48.6 65.3 48.6 63.2C48.6 58.8 52.2 55.2 56.6 55.2H66C76.6 55.2 84 47.8 84 37.2C84 24.3 68 14 48 14Z\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linejoin=\"round\" fill=\"none\"/><circle cx=\"28\" cy=\"40\" r=\"5\" fill=\"currentColor\"/><circle cx=\"46\" cy=\"29\" r=\"5\" fill=\"currentColor\"/><circle cx=\"64\" cy=\"38\" r=\"5\" fill=\"currentColor\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "check-square": {
+    "viewBox": "0 0 96 96",
+    "inner": "<rect x=\"18\" y=\"18\" width=\"60\" height=\"60\" rx=\"12\" stroke=\"currentColor\" stroke-width=\"6\" fill=\"none\"/><path d=\"M33 49L44 60L64 37\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "clear": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M36 22V16C36 13.8 37.8 12 40 12H56C58.2 12 60 13.8 60 16V22\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" fill=\"none\"/><path d=\"M18 30H78\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\"/><path d=\"M24 30L28 80C28.3 83.4 31.1 86 34.5 86H61.5C64.9 86 67.7 83.4 68 80L72 30\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linejoin=\"round\" fill=\"none\"/><path d=\"M40 46V70M56 46V70\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "plus-circle": {
+    "viewBox": "0 0 96 96",
+    "inner": "<circle cx=\"48\" cy=\"48\" r=\"36\" stroke=\"currentColor\" stroke-width=\"6\" fill=\"none\"/><path d=\"M48 32V64M32 48H64\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "minus-circle": {
+    "viewBox": "0 0 96 96",
+    "inner": "<circle cx=\"48\" cy=\"48\" r=\"36\" stroke=\"currentColor\" stroke-width=\"6\" fill=\"none\"/><path d=\"M32 48H64\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "play-circle": {
+    "viewBox": "0 0 96 96",
+    "inner": "<circle cx=\"48\" cy=\"48\" r=\"36\" stroke=\"currentColor\" stroke-width=\"6\" fill=\"none\"/><path d=\"M42 34L64 48L42 62Z\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linejoin=\"round\" fill=\"none\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "cloud-download": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M30 68C21.2 68 14 60.8 14 52C14 43.6 20.4 36.8 28.6 36.1C31.6 26.6 40.4 20 50.5 20C62.9 20 73 30.1 73 42.5C73 43.2 72.9 43.9 72.9 44.6C78.2 46.4 82 51.4 82 57.3C82 63.2 77.2 68 71.3 68\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/><path d=\"M48 46V80M36 68L48 80L60 68\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "coffee": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M20 40H64V58C64 69.05 55.05 78 44 78C32.95 78 24 69.05 24 58V40Z\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linejoin=\"round\" fill=\"none\"/><path d=\"M64 44H70C76.6 44 82 49.4 82 56C82 62.6 76.6 68 70 68H62\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/><path d=\"M32 28V18M44 28V18M56 28V18\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "database": {
+    "viewBox": "0 0 96 96",
+    "inner": "<ellipse cx=\"48\" cy=\"24\" rx=\"28\" ry=\"11\" stroke=\"currentColor\" stroke-width=\"6\" fill=\"none\"/><path d=\"M20 24V72C20 78.1 32.5 83 48 83C63.5 83 76 78.1 76 72V24\" stroke=\"currentColor\" stroke-width=\"6\" fill=\"none\"/><path d=\"M20 48C20 54.1 32.5 59 48 59C63.5 59 76 54.1 76 48\" stroke=\"currentColor\" stroke-width=\"6\" fill=\"none\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "drag": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M48 12V84M12 48H84\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\"/><path d=\"M36 24L48 12L60 24M36 72L48 84L60 72M24 36L12 48L24 60M72 36L84 48L72 60\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "holder": {
+    "viewBox": "0 0 96 96",
+    "inner": "<circle cx=\"34\" cy=\"26\" r=\"6\" fill=\"currentColor\"/><circle cx=\"62\" cy=\"26\" r=\"6\" fill=\"currentColor\"/><circle cx=\"34\" cy=\"48\" r=\"6\" fill=\"currentColor\"/><circle cx=\"62\" cy=\"48\" r=\"6\" fill=\"currentColor\"/><circle cx=\"34\" cy=\"70\" r=\"6\" fill=\"currentColor\"/><circle cx=\"62\" cy=\"70\" r=\"6\" fill=\"currentColor\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "environment": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M48 84C48 84 24 61 24 41C24 27.7 34.7 17 48 17C61.3 17 72 27.7 72 41C72 61 48 84 48 84Z\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linejoin=\"round\" fill=\"none\"/><circle cx=\"48\" cy=\"41\" r=\"11\" stroke=\"currentColor\" stroke-width=\"6\" fill=\"none\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "flag": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M24 84V16\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\"/><path d=\"M24 20H68L58 38L68 56H24\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linejoin=\"round\" fill=\"none\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "form": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M78 52V72C78 77.5 73.5 82 68 82H24C18.5 82 14 77.5 14 72V28C14 22.5 18.5 18 24 18H44\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/><path d=\"M68 14L82 28L48 62L32 64L34 48L68 14Z\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linejoin=\"round\" fill=\"none\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "history": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M16.05 59.63A34 34 0 1 0 16.05 36.37\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" fill=\"none\"/><path d=\"M14 22V40H32\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/><path d=\"M48 30V48L60 57\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "rise": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M18 78L40 56L54 68L78 32\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/><path d=\"M56 30H78V52\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "save": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M24 14H62L78 30V72C78 77.5 73.5 82 68 82H24C18.5 82 14 77.5 14 72V24C14 18.5 18.5 14 24 14Z\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linejoin=\"round\" fill=\"none\"/><path d=\"M30 14V34H58V14\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linejoin=\"round\" fill=\"none\"/><path d=\"M30 82V58H62V82\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linejoin=\"round\" fill=\"none\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "smile": {
+    "viewBox": "0 0 96 96",
+    "inner": "<circle cx=\"48\" cy=\"48\" r=\"36\" stroke=\"currentColor\" stroke-width=\"6\" fill=\"none\"/><path d=\"M32 58C36 66 42 70 48 70C54 70 60 66 64 58\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" fill=\"none\"/><circle cx=\"36\" cy=\"38\" r=\"4\" fill=\"currentColor\"/><circle cx=\"60\" cy=\"38\" r=\"4\" fill=\"currentColor\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "swap-right": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M16 48H72\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\"/><path d=\"M54 28L76 48L54 68\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "sync": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M76 48C76 32.5 63.5 20 48 20C38.5 20 30.2 24.4 25.2 31.4\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" fill=\"none\"/><path d=\"M22 16V32H38\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/><path d=\"M20 48C20 63.5 32.5 76 48 76C57.5 76 65.8 71.6 70.8 64.6\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" fill=\"none\"/><path d=\"M74 80V64H58\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "undo": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M30 30H56C68.2 30 78 39.8 78 52C78 64.2 68.2 74 56 74H36\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" fill=\"none\"/><path d=\"M40 18L28 30L40 42\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "upload": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path d=\"M48 62V18M30 36L48 18L66 36\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/><path d=\"M20 56V72C20 77.5 24.5 82 30 82H66C71.5 82 76 77.5 76 72V56\" stroke=\"currentColor\" stroke-width=\"6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "exclamation-circle-filled": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path fill=\"currentColor\" fill-rule=\"evenodd\" clip-rule=\"evenodd\" d=\"M48 12A36 36 0 1 0 48 84A36 36 0 1 0 48 12ZM44 26H52V58H44ZM48 62A5 5 0 1 0 48 72A5 5 0 1 0 48 62Z\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "question-circle-filled": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path fill=\"currentColor\" fill-rule=\"evenodd\" clip-rule=\"evenodd\" d=\"M48 12A36 36 0 1 0 48 84A36 36 0 1 0 48 12ZM38 40A10 10 0 1 1 58 40C58 45 54 47 52 49C50.4 50.6 50 52 50 54H44C44 49.5 45.6 47.5 47.6 45.6C49.6 43.7 52 42.4 52 40A4 4 0 0 0 44 40ZM44 60H52V68H44Z\"/>",
+    "source": "figma-matched-fallback"
+  },
+  "play-circle-filled": {
+    "viewBox": "0 0 96 96",
+    "inner": "<path fill=\"currentColor\" fill-rule=\"evenodd\" clip-rule=\"evenodd\" d=\"M48 12A36 36 0 1 0 48 84A36 36 0 1 0 48 12ZM40 32L68 48L40 64Z\"/>",
+    "source": "figma-matched-fallback"
   }
 } as const satisfies Record<string, FigmaIconEntry>;
 
 export type FigmaIconName = keyof typeof FIGMA_ICON_REGISTRY;
+
+/** 全仓在用的 @ant-design/icons 组件名 -> Figma 图标名，供后续批次机械化替换 */
+export const ANTD_ICON_TO_FIGMA_ICON = {
+  "AppstoreOutlined": "appstore",
+  "BarChartOutlined": "bar-chart",
+  "BgColorsOutlined": "palette",
+  "BoldOutlined": "bold",
+  "BulbOutlined": "lightbulb",
+  "CalendarOutlined": "calendar",
+  "CameraOutlined": "camera",
+  "CheckCircleFilled": "check-circle-filled",
+  "CheckCircleOutlined": "check-circle",
+  "CheckOutlined": "check",
+  "CheckSquareOutlined": "check-square",
+  "ClearOutlined": "clear",
+  "ClockCircleOutlined": "clock-circle",
+  "CloseCircleFilled": "close-circle-filled",
+  "CloseCircleOutlined": "close-circle",
+  "CloseOutlined": "close",
+  "CloudDownloadOutlined": "cloud-download",
+  "CoffeeOutlined": "coffee",
+  "DatabaseOutlined": "database",
+  "DeleteOutlined": "trash",
+  "DownloadOutlined": "download",
+  "DownOutlined": "chevron-down",
+  "DragOutlined": "drag",
+  "EditOutlined": "edit",
+  "EllipsisOutlined": "more",
+  "EnvironmentOutlined": "environment",
+  "ExclamationCircleFilled": "exclamation-circle-filled",
+  "EyeOutlined": "eye",
+  "FileImageOutlined": "file-image",
+  "FireOutlined": "fire",
+  "FlagOutlined": "flag",
+  "FolderOpenOutlined": "folder-open",
+  "FontSizeOutlined": "font-size",
+  "FormOutlined": "form",
+  "HistoryOutlined": "history",
+  "HolderOutlined": "holder",
+  "HomeOutlined": "home",
+  "InfoCircleOutlined": "info",
+  "LeftOutlined": "chevron-left",
+  "LineChartOutlined": "line-chart",
+  "MinusCircleOutlined": "minus-circle",
+  "MinusOutlined": "minus",
+  "OrderedListOutlined": "list-ordered",
+  "PlayCircleFilled": "play-circle-filled",
+  "PlayCircleOutlined": "play-circle",
+  "PlusCircleOutlined": "plus-circle",
+  "PlusOutlined": "plus",
+  "QuestionCircleFilled": "question-circle-filled",
+  "ReloadOutlined": "refresh",
+  "RightOutlined": "chevron-right",
+  "RiseOutlined": "rise",
+  "RobotOutlined": "assistant",
+  "SaveOutlined": "save",
+  "SettingOutlined": "settings",
+  "SmileOutlined": "smile",
+  "SwapRightOutlined": "swap-right",
+  "SyncOutlined": "sync",
+  "UndoOutlined": "undo",
+  "UnorderedListOutlined": "list-unordered",
+  "UploadOutlined": "upload",
+  "UpOutlined": "chevron-up",
+  "UserOutlined": "user"
+} as const satisfies Record<string, FigmaIconName>;
+
+export type AntdIconName = keyof typeof ANTD_ICON_TO_FIGMA_ICON;

@@ -2,7 +2,8 @@ import React from 'react';
 import './design-system.css';
 
 export interface DSSwitchProps {
-  checked: boolean;
+  /** 缺省按 false 处理，便于 AntD `<Form.Item valuePropName="checked">` 直接挂载 */
+  checked?: boolean;
   onChange?: (checked: boolean) => void;
   disabled?: boolean;
   className?: string;
@@ -13,7 +14,7 @@ export interface DSSwitchProps {
 }
 
 export const DSSwitch: React.FC<DSSwitchProps> = ({
-  checked,
+  checked = false,
   onChange,
   disabled = false,
   className,

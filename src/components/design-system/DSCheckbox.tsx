@@ -27,7 +27,8 @@ export const DSCheckmark: React.FC<DSCheckmarkProps> = ({
 };
 
 export interface DSCheckboxProps {
-  checked: boolean;
+  /** 缺省按 false 处理，便于 AntD `<Form.Item valuePropName="checked">` 直接挂载 */
+  checked?: boolean;
   indeterminate?: boolean;
   onChange?: (checked: boolean) => void;
   disabled?: boolean;
@@ -40,7 +41,7 @@ export interface DSCheckboxProps {
 }
 
 export const DSCheckbox: React.FC<DSCheckboxProps> = ({
-  checked,
+  checked = false,
   indeterminate = false,
   onChange,
   disabled = false,

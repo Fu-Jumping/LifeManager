@@ -45,6 +45,7 @@
 .lm-ds-checkbox-input:focus-visible + .lm-ds-checkbox-box,
 .lm-ds-todocheck:focus-visible,
 .lm-ds-segmented-item:focus-visible,
+.lm-ds-tag__close:focus-visible,
 .lm-ds-weekly-card:focus-visible {
   outline: 2px solid var(--lm-ds-theme-base, #34A360);
   outline-offset: 2px;
@@ -792,6 +793,10 @@
   cursor: not-allowed;
 }
 
+.lm-ds-segmented--disabled {
+  cursor: not-allowed;
+}
+
 /* 9. DSTag */
 .lm-ds-tag {
   display: inline-flex;
@@ -859,6 +864,34 @@
   background: var(--lm-ds-tag-grey-bg, #EFEEEB);
   color: var(--lm-ds-tag-grey-fg, #5E5E5C);
   border-color: var(--lm-ds-tag-grey-border, rgba(27, 28, 26, 0.14));
+}
+
+/* 删除按钮命中区固定 16×16，保证小尺寸标签下仍满足可点击尺寸 */
+.lm-ds-tag__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: -4px;
+  padding: 0;
+  border: none;
+  border-radius: var(--lm-ds-radius-xs, 4px);
+  background: transparent;
+  color: inherit;
+  opacity: 0.72;
+  cursor: pointer;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.lm-ds-tag--sm .lm-ds-tag__close {
+  margin-right: -2px;
+}
+
+.lm-ds-tag__close:hover {
+  opacity: 1;
+  background: var(--lm-ds-fill-1, rgba(48, 49, 47, 0.05));
 }
 
 /* 10. DSAvatar */

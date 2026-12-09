@@ -1,6 +1,10 @@
+import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { FIGMA_ICON_REGISTRY } from '../../assets/figma-icons/iconRegistry';
+import {
+  ANTD_ICON_TO_FIGMA_ICON,
+  FIGMA_ICON_REGISTRY,
+} from '../../assets/figma-icons/iconRegistry';
 import {
   DSAvatar,
   DSButton,
@@ -20,6 +24,47 @@ import {
   FigmaIcon,
 } from './index';
 
+const ANTD_ICON_IMPORT_RE =
+  /import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"]@ant-design\/icons['"]/g;
+
+// 渲染进程测试里 node:fs 会被 vite-plugin-electron-renderer 别名接管，所以用 Vite 的 glob 读源码原文
+const RAW_SOURCES = import.meta.glob('/src/**/*.{ts,tsx}', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+}) as Record<string, string>;
+
+function collectUsedAntdIconNames(): Set<string> {
+  const used = new Set<string>();
+  for (const content of Object.values(RAW_SOURCES)) {
+    for (const match of content.matchAll(ANTD_ICON_IMPORT_RE)) {
+      for (const raw of match[1].split(',')) {
+        const name = raw.trim().split(/\s+as\s+/)[0].trim();
+        if (name) used.add(name);
+      }
+    }
+  }
+  return used;
+}
+
+const SEGMENT_OPTIONS = [
+  { value: 'day', label: '日', icon: 'calendar-day' as const },
+  { value: 'week', label: '周', icon: 'calendar-week-icon' as const },
+  { value: 'month', label: '月', icon: 'calendar' as const },
+];
+
+function SegmentedHarness({ initial }: { initial: string }) {
+  const [value, setValue] = React.useState(initial);
+  return (
+    <DSSegmented
+      value={value}
+      onChange={setValue}
+      options={SEGMENT_OPTIONS}
+      aria-label="视图切换"
+    />
+  );
+}
+
 describe('Figma design system library', () => {
   it('syncs at least 100 clean currentColor icons in FIGMA_ICON_REGISTRY without white background masks', () => {
     const entries = Object.entries(FIGMA_ICON_REGISTRY);
@@ -28,6 +73,26 @@ describe('Figma design system library', () => {
       expect(entry.inner).toContain('currentColor');
       expect(entry.inner).not.toContain('fill="white"');
     }
+  });
+
+  it('maps every @ant-design/icons component used in src to a registered Figma icon', () => {
+    const used = collectUsedAntdIconNames();
+    expect(used.size).toBeGreaterThan(0);
+
+    const unmapped = [...used].filter((name) => !(name in ANTD_ICON_TO_FIGMA_ICON));
+    expect(unmapped).toEqual([]);
+
+    for (const [antdName, figmaName] of Object.entries(ANTD_ICON_TO_FIGMA_ICON)) {
+      expect(
+        FIGMA_ICON_REGISTRY[figmaName as keyof typeof FIGMA_ICON_REGISTRY],
+        `${antdName} -> ${figmaName} 缺少图标实现`
+      ).toBeDefined();
+    }
+
+    expect(FIGMA_ICON_REGISTRY['check-circle'].source).toBe('figma-icon:216-196.svg');
+    expect(FIGMA_ICON_REGISTRY['check-circle-filled'].source).toBe('figma-icon:216-197.svg');
+    expect(FIGMA_ICON_REGISTRY['close-circle'].source).toBe('figma-icon:374-35.svg');
+    expect(FIGMA_ICON_REGISTRY['close-circle-filled'].source).toBe('figma-icon:374-32.svg');
   });
 
   it('renders FigmaIcon from synced SVG registry without white background masks', () => {
@@ -108,6 +173,28 @@ describe('Figma design system library', () => {
     expect(onTodo).toHaveBeenCalledTimes(1);
   });
 
+  it('treats missing checked prop as false so AntD Form.Item can bind directly', () => {
+    const onSwitch = vi.fn();
+    const onCheck = vi.fn();
+
+    render(
+      <div>
+        <DSSwitch onChange={onSwitch} aria-label="自动同步" />
+        <DSCheckbox onChange={onCheck} label="跟随系统主题" />
+      </div>
+    );
+
+    const sw = screen.getByRole('switch', { name: '自动同步' });
+    expect(sw).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(sw);
+    expect(onSwitch).toHaveBeenCalledWith(true);
+
+    const cb = screen.getByRole('checkbox', { name: '跟随系统主题' });
+    expect(cb).not.toBeChecked();
+    fireEvent.click(cb);
+    expect(onCheck).toHaveBeenCalledWith(true);
+  });
+
   it('supports Input ClearAll, Textarea ResizeHandle, Segmented, Tag, Avatar, and Home widgets', () => {
     const onClear = vi.fn();
     const onSeg = vi.fn();
@@ -150,5 +237,115 @@ describe('Figma design system library', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /本周复盘/ }));
     expect(onWeekly).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports uncontrolled DSInput clearing and onPressEnter', () => {
+    const onChange = vi.fn();
+    const onClear = vi.fn();
+    const onPressEnter = vi.fn();
+
+    render(
+      <DSInput
+        defaultValue="abc"
+        allowClear
+        onChange={onChange}
+        onClear={onClear}
+        onPressEnter={onPressEnter}
+        aria-label="搜索"
+      />
+    );
+
+    const input = screen.getByRole('textbox', { name: '搜索' });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(onPressEnter).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onPressEnter).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '清空输入内容' }));
+    expect(onClear).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: '清空输入内容' })).toBeNull();
+  });
+
+  it('supports DSTextarea autoSize with row bounds and hides the resize handle', () => {
+    const { container } = render(
+      <DSTextarea autoSize={{ minRows: 2, maxRows: 5 }} aria-label="随内容增高" />
+    );
+
+    const textarea = screen.getByRole('textbox', { name: '随内容增高' });
+    expect(textarea.style.minHeight).toBe('52px');
+    expect(textarea.style.maxHeight).toBe('112px');
+    expect(textarea.style.resize).toBe('none');
+    expect(container.querySelector('.lm-ds-textarea-resize-handle')).toBeNull();
+  });
+
+  it('moves Segmented focus with ArrowLeft / ArrowRight / Home / End', () => {
+    render(<SegmentedHarness initial="day" />);
+
+    const tablist = screen.getByRole('tablist', { name: '视图切换' });
+    const dayTab = screen.getByRole('tab', { name: '日' });
+    const weekTab = screen.getByRole('tab', { name: '周' });
+    const monthTab = screen.getByRole('tab', { name: '月' });
+
+    expect(dayTab).toHaveAttribute('tabindex', '0');
+    expect(weekTab).toHaveAttribute('tabindex', '-1');
+
+    fireEvent.keyDown(tablist, { key: 'ArrowRight' });
+    expect(weekTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(weekTab);
+
+    fireEvent.keyDown(tablist, { key: 'End' });
+    expect(monthTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(monthTab);
+
+    fireEvent.keyDown(tablist, { key: 'ArrowRight' });
+    expect(dayTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(dayTab);
+
+    fireEvent.keyDown(tablist, { key: 'ArrowLeft' });
+    expect(monthTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(monthTab);
+
+    fireEvent.keyDown(tablist, { key: 'Home' });
+    expect(dayTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(dayTab);
+  });
+
+  it('disables Segmented at container level and blocks clicks plus keyboard navigation', () => {
+    const onChange = vi.fn();
+
+    render(
+      <DSSegmented
+        disabled
+        value="day"
+        onChange={onChange}
+        options={SEGMENT_OPTIONS}
+        aria-label="视图切换"
+      />
+    );
+
+    const tablist = screen.getByRole('tablist', { name: '视图切换' });
+    expect(tablist).toHaveAttribute('aria-disabled', 'true');
+    expect(tablist).toHaveClass('lm-ds-segmented--disabled');
+
+    fireEvent.click(screen.getByRole('tab', { name: '周' }));
+    fireEvent.keyDown(tablist, { key: 'ArrowRight' });
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('renders a closable DSTag with an accessible delete button', () => {
+    const onClose = vi.fn();
+
+    render(
+      <DSTag color="blue" size="md" closable onClose={onClose}>
+        可关闭标签
+      </DSTag>
+    );
+
+    const closeButton = screen.getByRole('button', { name: '删除标签' });
+    expect(closeButton).toHaveClass('lm-ds-tag__close');
+    fireEvent.click(closeButton);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
