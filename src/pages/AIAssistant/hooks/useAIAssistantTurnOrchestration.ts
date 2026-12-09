@@ -17,6 +17,8 @@ import {
   buildPendingCandidateRefs,
   mergePendingCandidateRefs,
 } from '../../../services/aiChat/pendingCandidateCarryOver';
+import { deriveTurnContext } from '../../../services/aiChat/turnContext';
+import type { AIRouteId } from '../../../services/aiIntentRouting';
 import {
   runAIChatTurn,
   WEB_SEARCH_CONSENT_CLARIFICATION_ID,
@@ -137,7 +139,7 @@ export function useAIAssistantTurnOrchestration({
   // effect 同步到 ref 供异步落库链读取。
   const chatPendingCandidatesRef = useRef<AIChatPendingCandidateRef[]>([]);
   // 阶段 1（根治 H1）：落库失败的重试载荷；notice 条的重试保存入口消费。
-  const chatPersistRetryRef = useRef<ChatPersistTurnBundle | null>(null);
+  const chatPersistRetryRef = useRef<(ChatPersistTurnBundle & { routeId?: AIRouteId }) | null>(null);
   const [chatPersistWarning, setChatPersistWarning] = useState(false);
   // 阶段 1（T6）：同一提案的确认执行在途互斥——状态守卫与执行记录查重都是
   // 「事后」防线，挡不住在途窗口内的第二次点击（并发双击会双重写库）。
@@ -200,7 +202,9 @@ export function useAIAssistantTurnOrchestration({
     setActiveChatSession,
   ]);
 
-  const persistChatTurnResult = async (result: ChatPersistTurnBundle) => {
+  const persistChatTurnResult = async (
+    result: ChatPersistTurnBundle & { routeId?: AIRouteId },
+  ) => {
     // 首条用户消息自动生成会话标题（仅覆盖默认标题，不覆盖用户语义的历史标题）。
     const baseSession = result.session ?? activeChatSession ?? chatSession;
     const autoTitle = shouldDeriveConversationTitle(baseSession)
@@ -269,6 +273,7 @@ export function useAIAssistantTurnOrchestration({
         // 包3 G7：会话上次活跃日期随每回合更新——下一回合据此感知隔天。
         activeDate: effectiveActiveDate,
         lastPendingCandidates: pendingSnapshot,
+        ...(result.routeId ? { lastRouteId: result.routeId } : {}),
         ...(result.clarifications && result.clarifications.length > 0
           ? { clarifications: result.clarifications }
           : {}),
@@ -286,6 +291,7 @@ export function useAIAssistantTurnOrchestration({
         proposals,
         executions,
         ...(result.session ? { session: result.session } : {}),
+        ...(result.routeId ? { routeId: result.routeId } : {}),
         ...(result.clarifications && result.clarifications.length > 0
           ? { clarifications: result.clarifications }
           : {}),
@@ -305,6 +311,7 @@ export function useAIAssistantTurnOrchestration({
         },
         proposals,
         executions,
+        ...(result.routeId ? { routeId: result.routeId } : {}),
         persistFailures,
       };
     }
@@ -316,6 +323,7 @@ export function useAIAssistantTurnOrchestration({
       assistantMessage,
       proposals,
       executions,
+      ...(result.routeId ? { routeId: result.routeId } : {}),
     };
   };
 
@@ -367,7 +375,7 @@ export function useAIAssistantTurnOrchestration({
     return matched;
   };
 
-  // 回合发送入口（第 4 批将在此处接通 turnContext / lastRouteId 多轮意图上下文）。
+  // 回合发送入口（第 4 批已接通 turnContext / lastRouteId 多轮意图上下文）。
   const handleSendChatMessage = async (text: string, stream?: AIChatTurnStreamHandle) => {
     // 会话切换后所有写入都必须落在当前活跃会话，不能用 scope fallback 会话。
     const activeChatId = chatController.activeSession?.id ?? chatSession.id;
@@ -390,6 +398,19 @@ export function useAIAssistantTurnOrchestration({
     // 「清空上下文」（H2，2026-10-28 拍板语义）：被排除的历史不再进入模型上下文，
     // 但消息仍保留显示——过滤只发生在装配点，readMessages 不滤（界面仍渲染）。
     const chatHistory = buildChatHistoryEntries(chatController.messages);
+    const sessionForTurn = activeChatSession ?? chatController.activeSession ?? chatSession;
+    const hasOnlyExcludedMessages = chatController.messages.length > 0
+      && chatController.messages.every((message) => message.contextExcluded === true);
+    const previousRouteId =
+      sessionForTurn.contextClearedAt && hasOnlyExcludedMessages
+        ? undefined
+        : (chatController.lastRouteId ?? undefined);
+    const turnContext = deriveTurnContext({
+      previousRouteId,
+      contextClearedAt: sessionForTurn.contextClearedAt ?? null,
+      recentCandidates: chatController.pendingCandidates,
+      pendingClarificationCount: chatPendingClarifications.length,
+    });
     const snapshot = await snapshotPromise;
     if (stream?.isCancelled?.()) {
       return;
@@ -431,6 +452,7 @@ export function useAIAssistantTurnOrchestration({
         ? { sessionLastActiveDate: (activeChatSession ?? chatSession).activeDate }
         : {}),
       ...(webSearchConsent ? { webSearchConsent } : {}),
+      turnContext,
       ...(reflectionConsent
         ? {
           reflectionOptions: {
@@ -457,6 +479,9 @@ export function useAIAssistantTurnOrchestration({
             ? `复盘信保存失败：${error.message}`
             : '复盘信保存失败',
         });
+      }
+      if (stream?.isCancelled?.()) {
+        return;
       }
     }
 
@@ -611,15 +636,24 @@ export function useAIAssistantTurnOrchestration({
     },
     onClearContext: async () => {
       const clearedAt = new Date().toISOString();
+      const targetSessionId = chatController.activeSession?.id ?? chatSession.id;
       await aiChatRepository.markContextCleared(
-        chatController.activeSession?.id ?? chatSession.id,
+        targetSessionId,
         clearedAt,
       );
+      const currentSession = activeChatSession ?? chatController.activeSession;
+      if (currentSession?.id === targetSessionId && currentSession.lastRouteId) {
+        await persistChatSessionPatch({
+          contextClearedAt: clearedAt,
+          lastRouteId: null,
+        }, { baseSession: currentSession });
+      }
       setActiveChatSession((current) => (
         current
           ? {
               ...current,
               contextClearedAt: clearedAt,
+              lastRouteId: null,
               updatedAt: clearedAt,
             }
           : current

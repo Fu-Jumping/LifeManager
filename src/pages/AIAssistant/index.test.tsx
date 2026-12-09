@@ -3787,3 +3787,229 @@ describe('AI 助手 M1/M2：停止生成与忙碌期保草稿', () => {
     expect(proposals).toEqual([]);
   });
 });
+
+describe('AI 助手第 4 批 M5：多轮意图上下文、coach 历史与取消竞态保护', () => {
+  let dbSnapshotRef: { current: ReturnType<typeof createDefaultDbSnapshot> };
+
+  const createCoachSuccessResult = (summary = '建议先把高数复习拆成 45 分钟一块。') => ({
+    ok: true as const,
+    providerPreset: 'openai' as const,
+    providerKind: 'openai-compatible' as const,
+    normalizedBaseUrl: 'https://api.openai.com/v1',
+    normalizedModel: 'gpt-4.1-mini',
+    surface: 'responses' as const,
+    readiness: 'green' as const,
+    coachedAt: '2026-04-18T08:30:00.000Z',
+    latencyMs: 90,
+    message: 'coach-complete',
+    warnings: [],
+    coached: {
+      summary,
+      suggestions: ['每天固定晚上复习 45 分钟'],
+      clarifications: [],
+      taskCandidates: [],
+      taskUpdates: [],
+      memoryDrafts: [],
+    },
+    error: null,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    readSettingsSnapshotMock.mockResolvedValue(createSettingsSnapshot());
+    readStatusMock.mockResolvedValue(createSecretStatus());
+    runCoachMock.mockResolvedValue(createCoachSuccessResult());
+    runFreeformChatMock.mockResolvedValue(createFreeformChatSuccessResult());
+    parseInputMock.mockResolvedValue(createParseSuccessResult());
+    aiModelDiscoveryListModelsMock.mockResolvedValue(createModelDiscoveryResult());
+    readAllTasksMock.mockResolvedValue([]);
+    findByIdTaskMock.mockResolvedValue(undefined);
+    readAllJournalsMock.mockResolvedValue({});
+    readAllWeeklyReviewsMock.mockResolvedValue([]);
+    readAllMemoryCardsMock.mockResolvedValue([]);
+    cancelRunMock.mockResolvedValue(true);
+    dbSnapshotRef = { current: createDefaultDbSnapshot() };
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => dbSnapshotRef.current),
+      dbUpdate: vi.fn(async (key: string, value: unknown) => {
+        dbSnapshotRef.current = {
+          ...dbSnapshotRef.current,
+          [key]: value,
+        };
+        return dbSnapshotRef.current;
+      }),
+    };
+  });
+
+  const sendChatMessage = async (value: string) => {
+    const input = await screen.findByRole('textbox', { name: 'AI 输入' });
+    await changeWithAct(input, { value });
+    const sendButton = await screen.findByRole('button', { name: '发送' });
+    await clickWithAct(sendButton);
+    await screen.findByRole('button', { name: '发送' });
+    await flushReactWork();
+  };
+
+  it('advice 首轮持久化 lastRouteId 并带入次轮追问，coach 收到上轮对话 history', async () => {
+    runCoachMock
+      .mockResolvedValueOnce(createCoachSuccessResult('先把高数第 3 章拆成两步推进。'))
+      .mockResolvedValueOnce(createCoachSuccessResult('具体可以先过例题 30 分钟，再做 15 分钟错题。'));
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    await sendChatMessage('怎么调整学习计划？');
+    expect(await screen.findByText('先把高数第 3 章拆成两步推进。')).toBeInTheDocument();
+    expect(runCoachMock).toHaveBeenCalledTimes(1);
+
+    const sessionsAfterTurn1 = dbSnapshotRef.current.aiChatSessions as Array<{ lastRouteId?: string | null }>;
+    expect(sessionsAfterTurn1[0]?.lastRouteId).toBe('advice');
+
+    await sendChatMessage('展开说说');
+    expect(await screen.findByText('具体可以先过例题 30 分钟，再做 15 分钟错题。')).toBeInTheDocument();
+    expect(runCoachMock).toHaveBeenCalledTimes(2);
+    expect(parseInputMock).not.toHaveBeenCalled();
+    expect(runCoachMock.mock.calls[1]?.[0]?.history).toEqual([
+      { role: 'user', content: '怎么调整学习计划？' },
+      { role: 'assistant', content: '先把高数第 3 章拆成两步推进。' },
+    ]);
+  });
+
+  it('writing 续接「再短一点，30 字以内」，遇明确饮食记录「今天中午吃了鸡胸肉沙拉」立即退回 capture', async () => {
+    runFreeformChatMock
+      .mockResolvedValueOnce(createFreeformChatSuccessResult('这周作为大三学生，我在图书馆稳步推进课程与科研。'))
+      .mockResolvedValueOnce(createFreeformChatSuccessResult('大三这周专注复习，稳步推进。'));
+    parseInputMock.mockResolvedValue(createParseSuccessResult({
+      dietCandidates: [{ mealType: 'lunch', name: '鸡胸肉沙拉' }],
+    }));
+
+    renderPage({ surfaceMode: 'workbench' });
+
+    await sendChatMessage('帮我写一段 50 字以内的周记开头，我是大三学生');
+    expect(await screen.findByText('这周作为大三学生，我在图书馆稳步推进课程与科研。')).toBeInTheDocument();
+    expect(screen.queryByText('大三这周专注复习，稳步推进。')).toBeNull();
+
+    await sendChatMessage('再短一点，30 字以内');
+    expect(await screen.findByText('大三这周专注复习，稳步推进。')).toBeInTheDocument();
+    expect(runFreeformChatMock).toHaveBeenCalledTimes(2);
+    expect(runFreeformChatMock.mock.calls[1]?.[0]?.context?.contextSummary).toContain('写作类文本');
+    expect(parseInputMock).not.toHaveBeenCalled();
+
+    await sendChatMessage('今天中午吃了鸡胸肉沙拉');
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledTimes(1);
+      const sessions = dbSnapshotRef.current.aiChatSessions as Array<{ lastRouteId?: string | null }>;
+      expect(sessions[0]?.lastRouteId).toBe('capture');
+    });
+  });
+
+  it('清空上下文与新建会话均归零 lastRouteId，不再延展上一轮话题', async () => {
+    renderPage({ surfaceMode: 'workbench' });
+
+    await sendChatMessage('怎么调整学习计划？');
+    expect(runCoachMock).toHaveBeenCalledTimes(1);
+
+    await clickWithAct(screen.getByRole('button', { name: '清空上下文' }));
+
+    await waitFor(() => {
+      const sessions = dbSnapshotRef.current.aiChatSessions as Array<{ lastRouteId?: string | null }>;
+      expect(sessions[0]?.lastRouteId).toBeNull();
+    });
+
+    await sendChatMessage('展开说说');
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledTimes(1);
+    });
+    expect(runCoachMock).toHaveBeenCalledTimes(1);
+
+    // 新建会话后再发短句，同样不延展之前会话的 advice。
+    await sendChatMessage('怎么调整学习计划？');
+    expect(runCoachMock).toHaveBeenCalledTimes(2);
+
+    await clickWithAct(screen.getByTestId('ai-chat-sidebar-new'));
+    await sendChatMessage('展开说说');
+    await waitFor(() => {
+      expect(parseInputMock).toHaveBeenCalledTimes(2);
+    });
+    expect(runCoachMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('切换已有会话按 session.lastRouteId 恢复续接能力，取消在途回合不污染会话 lastRouteId', async () => {
+    const writingSession = createPersistedChatSession({
+      id: 'session-writing-history',
+      title: '请假条草稿',
+      lastRouteId: 'writing',
+      updatedAt: '2026-05-24T08:00:00.000Z',
+    });
+    const adviceSession = createPersistedChatSession({
+      id: 'session-advice-history',
+      title: '学业规划',
+      lastRouteId: 'advice',
+      updatedAt: '2026-05-24T09:00:00.000Z',
+    });
+    dbSnapshotRef.current = createDefaultDbSnapshot({
+      aiChatSessions: [adviceSession, writingSession],
+      aiChatMessages: [
+        createPersistedChatMessage({
+          id: 'msg-advice-1',
+          sessionId: adviceSession.id,
+          text: '建议先完成高数作业',
+          blocks: [{ kind: 'text', text: '建议先完成高数作业' }],
+        }),
+        createPersistedChatMessage({
+          id: 'msg-writing-1',
+          sessionId: writingSession.id,
+          text: '请假条第一版正文',
+          blocks: [{ kind: 'text', text: '请假条第一版正文' }],
+        }),
+      ],
+    });
+
+    renderPage({ surfaceMode: 'workbench' });
+    expect(await screen.findByText('建议先完成高数作业')).toBeInTheDocument();
+
+    // 切到带 lastRouteId='writing' 的会话，短句「太长了」直接续接 writing。
+    const items = await screen.findAllByTestId('ai-chat-sidebar-item');
+    const writingItem = items.find((item) => item.dataset.sessionId === writingSession.id);
+    expect(writingItem).toBeDefined();
+    await clickWithAct(writingItem!);
+    expect(await screen.findByText('请假条第一版正文')).toBeInTheDocument();
+
+    runFreeformChatMock.mockResolvedValueOnce(createFreeformChatSuccessResult('精简版请假条。'));
+    await sendChatMessage('太长了');
+    expect(await screen.findByText('精简版请假条。')).toBeInTheDocument();
+    expect(runFreeformChatMock).toHaveBeenCalledTimes(1);
+    expect(runFreeformChatMock.mock.calls[0]?.[0]?.context?.contextSummary).toContain('写作类文本');
+
+    // 发起一条待解析录入并在途中点击停止：晚到结果不落库覆盖 session.lastRouteId。
+    let releaseParse: (() => void) | null = null;
+    parseInputMock.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        releaseParse = resolve;
+      });
+      return createParseSuccessResult({
+        tasks: [{ title: '取消后的任务', isDailyPlan: false }],
+      });
+    });
+
+    const input = await screen.findByRole('textbox', { name: 'AI 输入' });
+    await changeWithAct(input, { value: '帮我记录明天去图书馆' });
+    const sendButton = await screen.findByRole('button', { name: '发送' });
+    await clickWithAct(sendButton);
+    const stopBtn = await screen.findByTestId('ai-chat-stop');
+    await clickWithAct(stopBtn);
+    expect(await screen.findByText('已手动停止本次生成。')).toBeInTheDocument();
+
+    await act(async () => {
+      releaseParse?.();
+      await Promise.resolve();
+    });
+
+    const persistedSessions = dbSnapshotRef.current.aiChatSessions as Array<{
+      id: string;
+      lastRouteId?: string | null;
+    }>;
+    const savedWriting = persistedSessions.find((item) => item.id === writingSession.id);
+    expect(savedWriting?.lastRouteId).toBe('writing');
+  });
+});

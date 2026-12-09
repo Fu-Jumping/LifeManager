@@ -2,7 +2,7 @@
 
 适用范围：当你已经知道想改什么，只需要最快找到入口文件
 
-最后更新时间：2026-12-04
+最后更新时间：2026-12-09
 
 > **温室拆除标注（2026-11-27）**：温室系统已整体拆除，纸面是唯一视觉基线。主弹窗用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换用 `PaperSegmentedControl`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`，全屏页集合是 `FULL_BLEED_PAGE_KEYS`。`src/styles/greenhouse.css`、`src/components/greenhouse-modal/`、`src/assets/figma-greenhouse/`、`src/assets/daily-summary-garden/`、`src/assets/generated-ui-assets/` 与旧温室 QA 脚本均已删除；下文残留的「温室 / greenhouse」字样为历史收口点叙述或已删除素材的历史说明；旧 `*-greenhouse-*` 类名/测试 id 已于 2026-11-28 收口为 paper 命名，不代表温室视觉还在。
 
@@ -544,6 +544,11 @@
 - `src/shared/ai/entryContextSummary.ts`
 - `src/shared/ai/entrySourceUi.ts`
 - `src/components/AIAssistant/useAIChatController.ts`
+- `src/pages/AIAssistant/hooks/useAIAssistantTurnOrchestration.ts`
+- `src/services/aiChat/intentVocabulary.ts`
+- `src/services/aiChat/turnContext.ts`
+- `src/services/aiIntentRouting.ts`
+- `electron/ai/coach.ts`
 - `src/components/AIAssistant/ChatShell.tsx`
 - `src/components/AIAssistant/InspectorPanel.tsx`
 - `src/components/AIAssistant/ComposerBar.tsx`
@@ -599,6 +604,9 @@
 - `decideAIActionExecutionMode`
 - `executeAIActionProposal`
 - `runAIChatTurn`
+- `lastRouteId`
+- `deriveTurnContext`
+- `shouldContinuePreviousIntent`
 - `runAIWebSearch`
 - `AIClarificationState`
 - `chatScenarioFixtures`

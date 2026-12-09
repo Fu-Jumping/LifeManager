@@ -2,7 +2,7 @@
 
 适用范围：按功能定位页面、服务、主进程文件和测试
 
-最后更新时间：2026-11-28
+最后更新时间：2026-12-09
 
 > **温室拆除标注（2026-11-27）**：温室系统（`GreenhouseModal` / `GreenhouseSegmentedControl` / 共享温室背景 / `src/components/greenhouse-modal/` / `src/styles/greenhouse.css` / `src/assets/figma-greenhouse/` / `src/assets/daily-summary-garden/` / 旧温室 QA 脚本）已整体拆除，纸面（暖白底 `#FBF9F6`、白卡、近黑文字、暖灰线、12px 圆角）是唯一视觉基线；主弹窗统一用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换用 `PaperSegmentedControl`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`。下文残留的「温室」字样分两类：带日期的历史收口点保留原叙述；旧 `*-greenhouse-*` 类名与测试 id 已于 2026-11-28 收口为 paper 命名（如 `task-edit-paper-modal`），不代表温室视觉还在。已拆除的组件、素材与脚本路径不得再引用。
 
@@ -601,8 +601,19 @@
 - 硬边界（测试锁死）：硬删/批量/同步/账号/Key/设置关键词永久阻断；心理域数据（反思信/AI 记忆卡正文/聊天会话）无任何 AI 删除修改动作；倒计时因无软删字段不提供 AI 删除。
 - 典型测试：
   - `src/services/aiActionSafety.test.ts`、`aiActionRiskPolicy.test.ts`、`aiActionExecutor.test.ts`、`aiActionProposalBuilder.test.ts`
-  - `src/services/aiAssistantQuery.test.ts`、`src/services/aiChatOrchestrator.test.ts`
-  - `src/pages/AIAssistant/index.test.tsx`（确认→撤销→拒绝链路持久化断言）
+  - `src/services/aiAssistantQuery.test.ts`、`src/services/aiChatOrchestrator.test.ts`、`src/services/aiIntentRouting.test.ts`、`src/services/aiChat/turnContext.test.ts`
+  - `electron/ai/coach.test.ts`、`src/components/AIAssistant/useAIChatController.test.tsx`
+  - `src/pages/AIAssistant/index.test.tsx`（确认→撤销→拒绝链路持久化、多轮意图延续与陪跑历史断言）
+
+### 11.3 第 4 批多轮意图上下文与陪跑历史（2026-12-09 新增）
+
+- 定位：在保留 `AI_ROUTE_ORDER` 显式路由与 `handleFollowupInherit` 优先顺序不变的前提下，接通会话路由记忆（`lastRouteId` + `deriveTurnContext`）、`shouldContinuePreviousIntent` 保守多轮续接（`advice` / `writing` / `emotional-support`）与 `coach` 多轮历史注入。
+- 关键文件：
+  - `src/types/ai.ts`（`AIChatSession.lastRouteId`、`AIAssistantCoachInput.history`）
+  - `src/components/AIAssistant/useAIChatController.ts`（`lastRouteId` 运行态生命周期：恢复/更新/清零）
+  - `src/pages/AIAssistant/hooks/useAIAssistantTurnOrchestration.ts`（`deriveTurnContext` 注入与取消竞态保护回写）
+  - `src/services/aiChat/intentVocabulary.ts`、`src/services/aiIntentRouting.ts`、`src/services/aiChatOrchestrator.ts`、`electron/ai/coach.ts`
+- 硬边界：显式记录/任务/饮食/睡眠/习惯/饮水/反思/动作词一律走显式路由或 `capture`；省略 `history` 与缺省 `turnContext` 保持 100% 向后兼容；`run-eval.mjs` 契约与 `SYNC_DOMAINS` 隔离不变。
 
 ## 12. DB 与跨页面公共入口
 

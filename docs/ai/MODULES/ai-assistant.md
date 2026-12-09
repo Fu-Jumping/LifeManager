@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-11-18（修改已有内容指令不清探索轮 2.1.45 六组根因修复收口：建议门语气限定、修正式截止守卫、空泛 status 线索守卫、序数空池快照澄清、日记边界话术统一；复跑修复组 5 过 2 半过、守护零回退）
+最后更新时间：2026-12-09（第 4 批：接通多轮意图上下文 lastRouteId / deriveTurnContext、学业陪跑多轮历史 history、与 handleFollowupInherit 后的保守续接判定 shouldContinuePreviousIntent）
 
 ## 1. 模块边界
 
@@ -716,6 +716,16 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - **FM-M6**：序数守卫空池分支——剥壳 hint 候选 + 丢弃全序数壳选项的模型循环问句 + 注入快照真实任务选项（未删除非完成、计划日期升序、带日期标注、上限 6；快照无可提供时不干预；纯序数查询不触发，`ORDINAL_MODIFY_INTENT_PATTERN` 词表登记）。
 - 验证：定向 6 文件 375/375、lint 零警告、renderer 全量 2459/2459（零失败）、electron 全量 372/372；真实链路复跑 17 条（`--tag fix1`）：修复组 5 转「过」、MU12/MU24 改善为半过（意图全部接住、编造消失），守护组零回退；数据备份/恢复 md5 一致（`artifacts/eval-backup-modify-unclear-fix-20261118/`）。残余观察（findings 修复结果节）：MU12 相似名歧义未单列、MU24 freeform 兜底话术偏含糊、FM-M4 已知代价、MU05 维持半过。
 
+#### 2.1.46 第 4 批：多轮意图上下文、陪跑多轮历史与保守续接（2026-12-09，当前生效形态）
+
+接通阶段 3 预留的 `turnContext` / `lastRouteId` 轨道，在保持 `AI_ROUTE_ORDER` 显式路由优先与 `run-eval.mjs` 缺省兼容的前提下落地保守多轮续接（M5）与陪跑历史注入：
+
+- **会话路由持久快照与控制器运行态**：`AIChatSession`（`src/types/ai.ts`）新增可选 `lastRouteId?: AIRouteId | null`；`useAIChatController` 维护 `lastRouteId` 运行态（`hydrate` / 切会话按 `session.lastRouteId ?? null` 恢复，新建会话与 `clearContext` 归零，仅在未被手动取消且回合返回 `result.routeId` 时同步更新）。
+- **页面回合上下文注入与竞态保护**：`useAIAssistantTurnOrchestration.ts` 在 `handleSendChatMessage` 中调用 `deriveTurnContext`（`src/services/aiChat/turnContext.ts`）组装 `turnContext` 并传给 `runAIChatTurn`；仅当未取消且返回 `result.routeId` 时同步更新控制器并经 `persistChatTurnResult` 回写会话 `lastRouteId`，`onClearContext` 同步清空会话 `lastRouteId: null`。
+- **保守多轮意图续接（M5）**：`src/services/aiChat/intentVocabulary.ts` 集中定义并登记 `CONTINUATION_ADVICE_PATTERN` / `CONTINUATION_WRITING_PATTERN` / `CONTINUATION_EMOTIONAL_SUPPORT_PATTERN` 与硬守卫 `CONTINUATION_RECORD_OR_DOMAIN_GUARD_PATTERN`（长度上限 `CONTINUATION_MAX_LENGTH = 32`）；`src/services/aiIntentRouting.ts` 新增纯函数 `shouldContinuePreviousIntent(text, turnContext)`。`src/services/aiChatOrchestrator.ts` 无条件保持 `AI_ROUTE_ORDER` 显式路由与 `local-query` / `handleFollowupInherit` 优先级在先，仅在 `handleFollowupInherit` 之后、`handleCapture` 之前判定续接 `advice` / `writing` / `emotional-support`；只要输入含明确记录、任务、饮食、睡眠、习惯、饮水、反思或动作词，一律退回显式路由或 `capture`。
+- **陪跑多轮历史**：`AIAssistantCoachInput` 新增可选 `history`；编排器 `handleAdvice` 从 `chatHistory` 过滤非 `contextExcluded`、非空文本后截取最近最多 6 条传入 `coach`（无有效历史时不传 `history` 字段）；`electron/ai/coach.ts` 安全规范化 `history`（仅 `user`/`assistant`、最多 6 条、单条截断）并拼入 `userPrompt` 的「近期对话脉络」段，省略 `history` 时保持 100% 向后兼容。
+- **兼容性**：`scripts/eval/run-eval.mjs` 动态导入 `/src/services/aiChatOrchestrator.ts` 与默认导出 `runAIChatTurn` 契约零改动；不传 `turnContext` 时 `shouldContinuePreviousIntent` 返回 `null`，原有单轮/评测链路默认行为完全一致；AI 聊天 4 集合与反思信继续排除在 `SYNC_DOMAINS` 之外。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
@@ -772,7 +782,12 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 
 - `src/types/ai.ts`
 - `src/pages/AIAssistant/index.tsx`
+- `src/pages/AIAssistant/hooks/useAIAssistantTurnOrchestration.ts`
 - `src/components/AIAssistant/useAIChatController.ts`
+- `src/services/aiChat/intentVocabulary.ts`
+- `src/services/aiChat/turnContext.ts`
+- `src/services/aiIntentRouting.ts`
+- `electron/ai/coach.ts`
 - `src/components/AIAssistant/ChatShell.tsx`
 - `src/components/AIAssistant/ChatMessageList.tsx`
 - `src/components/AIAssistant/chatMarkdown.tsx`
@@ -1170,3 +1185,11 @@ UI 实现注意：
 - `buildPastDateTaskWarnings`
 - `目标日期在过去`
 - `WELLNESS_TREND_QUERY_HINTS`
+- `lastRouteId`
+- `deriveTurnContext`
+- `shouldContinuePreviousIntent`
+- `CONTINUATION_ADVICE_PATTERN`
+- `CONTINUATION_WRITING_PATTERN`
+- `CONTINUATION_EMOTIONAL_SUPPORT_PATTERN`
+- `CONTINUATION_RECORD_OR_DOMAIN_GUARD_PATTERN`
+- `normalizeCoachHistory`
