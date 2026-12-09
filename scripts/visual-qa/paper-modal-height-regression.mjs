@@ -1008,9 +1008,10 @@ const STATES = [
   },
   {
     // 2026-12-07 核实：DietEntryModal 组件在全应用没有任何挂载点（健康页饮食页签用的是快速记录卡
-    // 与时间线的行内编辑，独立饮食页=健康页），属于不可达的死组件，脚本默认跳过并如实记录。
+    // 与时间线的行内编辑，独立饮食页=健康页）；2026-12-09 组件文件已随第 1 批死代码清理删除，
+    // 脚本默认跳过并如实记录。
     num: '31a', id: 'diet-composer', name: '记一笔饮食', page: 'health', patched: true,
-    unreachableReason: 'DietEntryModal 组件全应用无挂载点（饮食页签走快速记录卡行内编辑），界面不可达',
+    unreachableReason: 'DietEntryModal 组件已删除（原全应用无挂载点），界面不可达',
     run: async (page) => {
       await gotoPage(page, 'health');
       await page.getByTestId('health-tab-diet').click();
@@ -1020,7 +1021,7 @@ const STATES = [
   },
   {
     num: '31b', id: 'diet-edit', name: '编辑饮食记录', page: 'health', patched: true,
-    unreachableReason: '同 31a：DietEntryModal 无挂载点，界面不可达',
+    unreachableReason: '同 31a：DietEntryModal 已删除，界面不可达',
     run: async (page) => {
       await gotoPage(page, 'health');
       await page.getByTestId('health-tab-diet').click();
@@ -1031,9 +1032,9 @@ const STATES = [
     },
   },
   {
-    // DietIconPicker 只被 DietEntryModal 引用，同样无挂载点，界面不可达
+    // DietIconPicker 只被 DietEntryModal 引用；两者均已于 2026-12-09 随第 1 批死代码清理删除
     num: '32', id: 'diet-icon-picker', name: '配置你的餐盘（图标多选）', page: 'health', patched: true,
-    unreachableReason: 'DietIconPicker 仅被不可达的 DietEntryModal 引用，全应用无挂载点，界面不可达',
+    unreachableReason: 'DietIconPicker 与 DietEntryModal 均已删除，全应用无挂载点，界面不可达',
     run: async (page) => {
       await gotoPage(page, 'health');
       await page.getByTestId('health-tab-diet').click();

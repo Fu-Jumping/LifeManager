@@ -1187,7 +1187,7 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
-  font-family: var(--lm-font-sans, inherit);
+  font-family: var(--lm-paper-font);
 }
 
 .notes-ctx-menu[hidden] {
@@ -3197,7 +3197,7 @@ dialog.paper-dialog.notes-del-folder-dialog {
   resize: none;
   background: var(--n-bg);
   color: var(--n-text);
-  font-family: var(--lm-mono-font, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 13.5px;
   line-height: 1.8;
 }

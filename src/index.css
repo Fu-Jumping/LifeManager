@@ -712,11 +712,11 @@ body.focus-floating-window-body #root {
 }
 
 .user-options-paper {
-  --user-options-glass-card: var(--lm-material-surface);
-  --user-options-glass-card-strong: var(--lm-material-surface-strong);
-  --user-options-glass-border: rgba(126, 164, 102, 0.32);
-  --user-options-text: #21432d;
-  --user-options-muted: rgba(49, 83, 55, 0.72);
+  --user-options-glass-card: var(--lm-paper-surface);
+  --user-options-glass-card-strong: var(--lm-paper-surface-subtle);
+  --user-options-glass-border: var(--lm-paper-line);
+  --user-options-text: var(--lm-paper-text);
+  --user-options-muted: var(--lm-paper-text-secondary);
   display: flex;
   min-height: 0;
   overflow: hidden;

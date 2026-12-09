@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App as AntdApp } from 'antd';
@@ -33,7 +33,7 @@ describe('DietRecordPage lazy modal loading', () => {
     localStorage.removeItem('health-record:last-section');
   });
 
-  it('renders the page shell without importing DietEntryModal immediately', async () => {
+  it('renders the page shell with the diet section sub-components', async () => {
     localStorage.setItem('health-record:last-section', 'diet');
     vi.doMock('./components/WaterTracker', () => ({
       default: () => <div data-testid="water-tracker">water tracker</div>,
@@ -47,9 +47,6 @@ describe('DietRecordPage lazy modal loading', () => {
     vi.doMock('./components/DietTimeline', () => ({
       default: () => <div data-testid="diet-timeline">diet timeline</div>,
     }));
-    vi.doMock('./components/DietEntryModal', () => {
-      throw new Error('DietEntryModal should not be imported during initial render');
-    });
 
     const { default: DietRecordPage } = await import('./index');
 
@@ -79,10 +76,6 @@ describe('DietRecordPage lazy modal loading', () => {
     }));
     vi.doMock('./components/DietTimeline', () => ({
       default: () => <div data-testid="diet-timeline">diet timeline</div>,
-    }));
-    vi.doMock('./components/DietEntryModal', () => ({
-      default: ({ visible }: { visible: boolean }) =>
-        visible ? <div data-testid="diet-entry-modal">diet entry modal</div> : null,
     }));
 
     const { default: DietRecordPage } = await import('./index');

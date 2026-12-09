@@ -46,7 +46,7 @@
 }
 
 .calendar-reflection-launcher__letter-detail {
-    border-top: 1px dashed var(--color-border-subtle, rgba(0, 0, 0, 0.08));
+    border-top: 1px dashed var(--lm-paper-line);
     padding-top: 12px;
 }
 

@@ -3,14 +3,11 @@ import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 import {
   PaperButton,
-  PaperCard,
-  PaperInput,
   PaperModal,
   PaperPage,
   PaperPopover,
   PaperTabs,
   PaperTag,
-  PaperToolbar,
 } from './index';
 
 describe('Paper components', () => {
@@ -54,14 +51,13 @@ describe('Paper components', () => {
   it('exposes reading and workbench page landmarks without dropping caller content', () => {
     const { rerender } = render(
       <PaperPage variant="reading" data-testid="reading-page">
-        <PaperToolbar aria-label="页面工具"><PaperButton>新建任务</PaperButton></PaperToolbar>
-        <PaperCard title="任务"><p>任务内容</p><PaperTag tone="accent">进行中</PaperTag></PaperCard>
+        <PaperButton type="primary">新建任务</PaperButton>
+        <PaperTag tone="accent">进行中</PaperTag>
       </PaperPage>,
     );
 
     expect(screen.getByRole('main', { name: '' })).toBe(screen.getByTestId('reading-page'));
-    expect(screen.getByRole('region', { name: '页面工具' })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: '任务' })).toHaveTextContent('任务内容');
+    expect(screen.getByRole('button', { name: '新建任务' })).toBeInTheDocument();
     expect(screen.getByText('进行中')).toHaveClass('paper-tag--accent');
     expect(screen.getByTestId('reading-page')).toHaveClass('paper-page--reading');
 
@@ -105,20 +101,18 @@ describe('Paper components', () => {
     expect(screen.getAllByRole('tab')[1]).toBeDisabled();
   });
 
-  it('keeps controlled input editing and primary button activation observable', () => {
-    const onChange = vi.fn();
+  it('keeps primary button activation and paper tag tones observable', () => {
     const onClick = vi.fn();
     render(
       <>
-        <PaperInput aria-label="任务名称" value="旧名称" onChange={onChange} />
         <PaperButton type="primary" onClick={onClick}>保存任务</PaperButton>
+        <PaperTag tone="danger">已逾期</PaperTag>
       </>,
     );
 
-    fireEvent.change(screen.getByRole('textbox', { name: '任务名称' }), { target: { value: '新名称' } });
-    expect(onChange).toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
     expect(onClick).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('已逾期')).toHaveClass('paper-tag--danger');
   });
 
   it('preserves modal close behavior while using the paper modal shell', async () => {
@@ -148,19 +142,10 @@ describe('Paper components', () => {
     expect(document.querySelector('.ant-popover')).toHaveClass('paper-floating');
   });
 
-  it('renders decarded PaperSection and PaperListRow primitives with semantic structure', async () => {
-    const { PaperListRow, PaperSection } = await import('./Paper');
-    const { container } = render(
-      <PaperSection title="今日规划" extra={<span>共 2 项</span>}>
-        <PaperListRow extra={<button type="button">完成</button>}>
-          <span>晨间阅读</span>
-        </PaperListRow>
-      </PaperSection>,
-    );
-
-    expect(container.querySelector('.paper-section')).toBeInTheDocument();
-    expect(screen.getByText('今日规划')).toBeInTheDocument();
-    expect(container.querySelector('.paper-list-row')).toBeInTheDocument();
-    expect(screen.getByText('晨间阅读')).toBeInTheDocument();
+  it('no longer exports the zero-reference shells removed in the batch-1 cleanup', async () => {
+    const paperModule = await import('./index');
+    for (const removed of ['PaperCard', 'PaperInput', 'PaperListRow', 'PaperSection', 'PaperToolbar']) {
+      expect(paperModule).not.toHaveProperty(removed);
+    }
   });
 });

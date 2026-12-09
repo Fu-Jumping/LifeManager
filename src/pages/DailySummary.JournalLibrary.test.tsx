@@ -59,10 +59,6 @@ vi.mock('../components/DailySummaryExport', () => ({
   default: () => <div data-testid="daily-summary-export" />,
 }));
 
-vi.mock('../components/Diet/DailyDietOverview', () => ({
-  default: () => <div data-testid="daily-diet-overview" />,
-}));
-
 const buildDB = (overrides: Record<string, unknown> = {}) => ({
   tasks: [],
   habits: [],

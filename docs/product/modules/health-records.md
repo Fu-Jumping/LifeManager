@@ -104,7 +104,5 @@ AI 助手在允许健康写入时，可以把睡眠、饮食和饮水候选带�
 - `src/pages/DietRecord/components/DietFavoritesPanel.tsx`
 - `src/pages/DietRecord/components/WaterTracker.tsx`
 - `src/pages/DietRecord/components/DietTimeline.tsx`
-- `src/pages/DietRecord/components/DietEntryModal.tsx`
-- `src/pages/DietRecord/components/DietIconPicker.tsx`
 - `src/components/Sleep/SleepRecordModal.tsx`、`src/components/Sleep/constants.ts`（五档显示文字）
 - `src/commands/wellness.ts`

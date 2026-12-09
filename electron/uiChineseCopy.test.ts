@@ -11,7 +11,6 @@ describe('UI visible copy stays in Chinese', () => {
     const taskDateConfigSource = readSource('../src/components/TaskDateConfigModal.tsx');
     const notesFileSystemSource = readSource('../src/pages/Notes/hooks/useFileSystem.ts');
     const customLoadingSource = readSource('../src/components/CustomLoading.tsx');
-    const syncTabSource = readSource('../src/components/settings/UserOptionsSyncTab.tsx');
     const appSource = readSource('../src/App.tsx');
     const statisticsSource = readSource('../src/pages/Statistics/index.tsx');
     const dailySummaryExportSource = readSource('../src/components/DailySummaryExport.tsx');
@@ -20,7 +19,6 @@ describe('UI visible copy stays in Chinese', () => {
     const weeklyReviewSource = readSource('../src/pages/Calendar/components/WeeklyReviewModal.tsx');
     const focusAudioPanelSource = readSource('../src/pages/focus-timer/FocusTimerAudioPanel.tsx');
     const focusBackgroundPanelSource = readSource('../src/pages/focus-timer/FocusTimerBackgroundPanel.tsx');
-    const dataSettingsSource = readSource('../src/components/settings/DataSettings.tsx');
     const userOptionsModalContentSource = readSource('../src/components/UserOptionsModalContent.tsx');
     const dailySummarySource = readSource('../src/pages/DailySummary.tsx');
     const heatmapSource = readSource('../src/pages/Statistics/StatisticsScene.tsx');
@@ -53,10 +51,6 @@ describe('UI visible copy stays in Chinese', () => {
       [notesFileSystemSource, 'Failed to load notes'],
       [notesFileSystemSource, 'Failed to save file'],
       [customLoadingSource, 'Loading...'],
-      [syncTabSource, 'push'],
-      [syncTabSource, 'pull'],
-      [syncTabSource, 'apply'],
-      [syncTabSource, "'unknown'"],
       [appSource, "'User'"],
       [statisticsSource, "'User'"],
       [dailySummaryExportSource, "username = 'User'"],
@@ -70,8 +64,6 @@ describe('UI visible copy stays in Chinese', () => {
       [focusAudioPanelSource, 'Only remove it from the library.'],
       [focusBackgroundPanelSource, 'Remove Background?'],
       [focusBackgroundPanelSource, 'Import Folder'],
-      [dataSettingsSource, '"DELETE"'],
-      [dataSettingsSource, 'DELETE confirmation required'],
       [userOptionsModalContentSource, 'DELETE'],
       [heatmapSource, '>Mon<'],
       [heatmapSource, '>Wed<'],

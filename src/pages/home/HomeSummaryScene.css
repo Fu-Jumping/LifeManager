@@ -311,8 +311,9 @@ html[data-color-mode='dark'] .lm-home-palm-shadow {
 }
 
 .lm-home-columns {
+  --lm-home-columns: 3;
   display: grid;
-  grid-template-columns: repeat(var(--lm-home-columns, 3), minmax(0, 1fr));
+  grid-template-columns: repeat(var(--lm-home-columns), minmax(0, 1fr));
   gap: 26px;
   align-items: start;
 }
