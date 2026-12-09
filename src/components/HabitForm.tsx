@@ -1,10 +1,10 @@
 import React, { useEffect } from 'react';
-import { Button, Form, Input, InputNumber, Select } from 'antd';
+import { Form, InputNumber, Select } from 'antd';
 import type { Habit } from '../types';
-import PaperSegmentedControl from './PaperSegmentedControl';
 import PcColorSwatchField from './PcDialogControls';
 
 import { PaperModal, paperFloatingPanelClassNames } from './paper';
+import { DSButton, DSInput, DSSegmented } from './design-system';
 
 interface HabitFormProps {
     visible: boolean;
@@ -14,6 +14,28 @@ interface HabitFormProps {
 }
 
 const { Option } = Select;
+
+const TIME_OF_DAY_OPTIONS: Array<{ value: 'any' | 'morning' | 'afternoon' | 'evening'; label: string }> = [
+    { value: 'any', label: '任意' },
+    { value: 'morning', label: '上午' },
+    { value: 'afternoon', label: '下午' },
+    { value: 'evening', label: '晚上' },
+];
+
+const TimeOfDaySegmented: React.FC<{
+    value?: 'any' | 'morning' | 'afternoon' | 'evening';
+    onChange?: (value: 'any' | 'morning' | 'afternoon' | 'evening') => void;
+}> = ({ value = 'any', onChange }) => (
+    <DSSegmented
+        options={TIME_OF_DAY_OPTIONS}
+        value={value}
+        onChange={(next) => onChange?.(next)}
+        fixedWidth
+        aria-label="建议时段"
+        className="habit-form__time-of-day"
+        data-testid="habit-form-time-of-day-switch"
+    />
+);
 
 const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initialValues }) => {
     const [form] = Form.useForm();
@@ -88,8 +110,8 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
             fixedFooter
             footer={
                 <div className="paper-compact-actions">
-                    <Button onClick={onCancel}>取消</Button>
-                    <Button type="primary" onClick={() => void handleOk()}>保存</Button>
+                    <DSButton intent="solid" mode="secondary" onClick={onCancel}>取消</DSButton>
+                    <DSButton intent="themed" mode="primary" onClick={() => void handleOk()}>保存</DSButton>
                 </div>
             }
         >
@@ -97,7 +119,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                 <div className="pc-dlg-grid">
                     <div>
                         <Form.Item name="title" label="习惯名称" rules={[{ required: true, message: '请输入名称' }]}>
-                            <Input placeholder="例如：早起、阅读、喝水" />
+                            <DSInput placeholder="例如：早起、阅读、喝水" />
                         </Form.Item>
                     </div>
                     <div>
@@ -138,7 +160,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                          <Form.Item shouldUpdate={(prev, curr) => prev.type !== curr.type}>
                             {() => (
                                 <Form.Item name="unit" label="单位">
-                                    <Input disabled={form.getFieldValue('type') === 'boolean'} />
+                                    <DSInput disabled={form.getFieldValue('type') === 'boolean'} />
                                 </Form.Item>
                             )}
                         </Form.Item>
@@ -207,17 +229,7 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                 </div>
 
                 <Form.Item name="timeOfDay" label="建议时段">
-                    <PaperSegmentedControl
-                        options={[
-                            { value: 'any', label: '任意' },
-                            { value: 'morning', label: '上午' },
-                            { value: 'afternoon', label: '下午' },
-                            { value: 'evening', label: '晚上' },
-                        ]}
-                        ariaLabel="建议时段"
-                        className="habit-form__time-of-day"
-                        testId="habit-form-time-of-day-switch"
-                    />
+                    <TimeOfDaySegmented />
                 </Form.Item>
             </Form>
         </PaperModal>

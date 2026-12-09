@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Empty, Popconfirm, Tag, Tooltip, Typography, message } from 'antd';
-import { ClearOutlined, DeleteOutlined, EyeOutlined, UndoOutlined } from '@ant-design/icons';
+import { Empty, Popconfirm, Tooltip, Typography, message } from 'antd';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import 'dayjs/locale/zh-cn';
@@ -15,6 +14,7 @@ import { isProjectTask } from '../services/projectRules';
 import TaskInfoModal from './TaskInfoModal';
 import ProgressTaskInfoModal from './ProgressTaskInfoModal';
 import { PaperModal } from './paper/Paper';
+import { DSButton, DSGhostButton, DSTag } from './design-system';
 
 dayjs.extend(relativeTime);
 dayjs.locale('zh-cn');
@@ -157,18 +157,19 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                 onOpenChange={(nextOpen) => setOpenConfirmKey(nextOpen ? 'clear-all' : null)}
                 destroyOnHidden
               >
-                <Button
-                  danger
-                  icon={<ClearOutlined />}
+                <DSButton
+                  intent="danger"
+                  mode="secondary"
+                  icon="clear"
                   data-testid="recycle-bin-clear-all"
                   loading={loading}
                   className="recycle-bin-paper__clear"
                 >
                   清空回收站
-                </Button>
+                </DSButton>
               </Popconfirm>
             ) : null}
-            <Button data-testid="recycle-bin-close" onClick={handleClose}>关闭</Button>
+            <DSButton intent="solid" mode="secondary" data-testid="recycle-bin-close" onClick={handleClose}>关闭</DSButton>
           </div>
         )}
       >
@@ -195,43 +196,46 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                     <div className="recycle-bin-paper__deleted-time">
                       删除时间：{dayjs(item.deletedAt).format('YYYY-MM-DD HH:mm:ss')}
                     </div>
-                    <Tag className="recycle-bin-paper__relative-time">
+                    <DSTag size="sm" color="grey" className="recycle-bin-paper__relative-time">
                       {dayjs(item.deletedAt).fromNow()}
-                    </Tag>
+                    </DSTag>
                   </div>
 
                   <div className="recycle-bin-paper__card-actions">
                     <Tooltip title="查看任务详情">
-                      <Button
-                        type="text"
-                        shape="circle"
-                        icon={<EyeOutlined />}
+                      <DSGhostButton
+                        size="sm"
+                        shape="rounded"
+                        iconOnly
+                        icon="eye"
                         aria-label="查看任务详情"
                         data-testid={`recycle-bin-preview-${item.id}`}
                         onClick={() => handlePreview(item)}
                       />
                     </Tooltip>
                     <Tooltip title="恢复任务">
-                      <Button
-                        type="text"
-                        shape="circle"
-                        icon={<UndoOutlined />}
+                      <DSGhostButton
+                        size="sm"
+                        shape="rounded"
+                        iconOnly
+                        icon="undo"
                         aria-label="恢复任务"
                         data-testid={`recycle-bin-restore-${item.id}`}
-                        loading={loading}
+                        disabled={loading}
                         onClick={() => void handleRestore(item)}
                       />
                     </Tooltip>
                     {previewTask ? (
                       <Tooltip title="彻底删除任务">
-                        <Button
-                          type="text"
-                          danger
-                          shape="circle"
-                          icon={<DeleteOutlined />}
+                        <DSGhostButton
+                          size="sm"
+                          shape="rounded"
+                          iconOnly
+                          intent="danger"
+                          icon="trash"
                           aria-label="彻底删除任务"
                           data-testid={`recycle-bin-delete-${item.id}`}
-                          loading={loading}
+                          disabled={loading}
                         />
                       </Tooltip>
                     ) : (
@@ -247,14 +251,15 @@ const RecycleBinModal: React.FC<RecycleBinModalProps> = ({
                         destroyOnHidden
                       >
                         <Tooltip title="彻底删除任务">
-                          <Button
-                            type="text"
-                            danger
-                            shape="circle"
-                            icon={<DeleteOutlined />}
+                          <DSGhostButton
+                            size="sm"
+                            shape="rounded"
+                            iconOnly
+                            intent="danger"
+                            icon="trash"
                             aria-label="彻底删除任务"
                             data-testid={`recycle-bin-delete-${item.id}`}
-                            loading={loading}
+                            disabled={loading}
                           />
                         </Tooltip>
                       </Popconfirm>

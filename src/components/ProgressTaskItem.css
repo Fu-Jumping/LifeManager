@@ -20,11 +20,17 @@
   min-width: 0;
 }
 
+.progress-task-item__count-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .progress-task-item--compact .ant-space {
   gap: 5px !important;
 }
 
-.progress-task-item--compact .ant-btn {
+.progress-task-item--compact .lm-ds-btn {
   height: var(--lm-ds-size-sm, 24px);
   padding-inline: 7px;
   border-radius: var(--lm-ds-radius-sm, 6px);
@@ -32,11 +38,7 @@
   line-height: 1;
 }
 
-.progress-task-item--compact .ant-btn-icon {
-  font-size: 12px;
-}
-
-.progress-task-item--compact .ant-space-compact .ant-btn {
+.progress-task-item--compact .progress-task-item__count-actions .lm-ds-btn {
   width: var(--lm-ds-size-sm, 24px);
   min-width: var(--lm-ds-size-sm, 24px);
   padding-inline: 0;

@@ -7,9 +7,9 @@ import BlockItem from './BlockItem';
 import Toolbar from './Toolbar';
 import './BlockEditor.css';
 
-import { DownOutlined, UpOutlined } from '@ant-design/icons';
-import { Button, Tooltip } from 'antd';
+import { Tooltip } from 'antd';
 import { paperFloatingPanelClassNames } from '../paper';
+import { DSGhostButton } from '../design-system';
 
 interface BlockEditorProps {
   value: string;
@@ -55,7 +55,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
   readOnly = false,
   hideToolbar = false,
   collapsibleToolbar = false,
-  toolbarBackground = 'var(--color-bg-container)',
+  toolbarBackground = 'var(--lm-ds-bg-secondary, var(--lm-paper-surface))',
   placeholder
 }) => {
   const [blocks, setBlocks] = useState<Block[]>([]);
@@ -814,7 +814,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
   return (
     <div className="block-editor-container" style={{ cursor: 'text' }}>
       {!readOnly && !hideToolbar && (
-        <div style={{ position: 'sticky', top: 0, zIndex: 10, background: toolbarBackground, borderBottom: '1px solid var(--color-border-light)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ position: 'sticky', top: 0, zIndex: 10, background: toolbarBackground, borderBottom: '1px solid var(--lm-ds-border-separator)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           {!isToolbarCollapsed ? (
             <div style={{ flex: 1, minWidth: 0 }}>
                 <Toolbar 
@@ -830,17 +830,20 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
           )}
           
           {collapsibleToolbar && (
-            <div style={{ padding: '0 8px', borderLeft: isToolbarCollapsed ? 'none' : '1px solid var(--color-border-light)' }}>
+            <div style={{ padding: '0 8px', borderLeft: isToolbarCollapsed ? 'none' : '1px solid var(--lm-ds-border-separator)' }}>
               <Tooltip
                 title={isToolbarCollapsed ? "展开工具栏" : "折叠工具栏"}
                 classNames={toolbarTooltipClassNames}
               >
-                <Button 
-                  type="text" 
-                  size="small" 
-                  icon={isToolbarCollapsed ? <DownOutlined /> : <UpOutlined />} 
-                  onClick={() => setIsToolbarCollapsed(!isToolbarCollapsed)}
-                />
+                <span>
+                  <DSGhostButton
+                    size="sm"
+                    iconOnly
+                    icon={isToolbarCollapsed ? 'chevron-down' : 'chevron-up'}
+                    aria-label={isToolbarCollapsed ? '展开工具栏' : '折叠工具栏'}
+                    onClick={() => setIsToolbarCollapsed(!isToolbarCollapsed)}
+                  />
+                </span>
               </Tooltip>
             </div>
           )}

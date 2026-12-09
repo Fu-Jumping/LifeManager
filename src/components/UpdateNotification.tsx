@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Modal, message, notification } from 'antd';
-import { CloudDownloadOutlined, ReloadOutlined } from '@ant-design/icons';
+import { notification } from 'antd';
+import { DSButton, FigmaIcon } from './design-system';
 import { UPDATES_ENABLED } from '../constants/features';
 
 const UpdateNotification: React.FC = () => {
@@ -38,14 +38,15 @@ const UpdateNotification: React.FC = () => {
                 placement: 'bottomRight',
                 duration: 0, // Persistent
                 btn: (
-                    <Button 
-                        type="primary" 
-                        size="small" 
+                    <DSButton
+                        intent="themed"
+                        mode="primary"
+                        size="sm"
                         onClick={() => api.quitAndInstall()}
-                        icon={<ReloadOutlined />}
+                        icon="refresh"
                     >
                         立即重启更新
-                    </Button>
+                    </DSButton>
                 ),
             });
         });
@@ -81,26 +82,27 @@ const UpdateNotification: React.FC = () => {
             alignItems: 'center',
             gap: 8,
             padding: '8px 16px',
-            background: 'var(--color-bg-elevated)',
-            border: '1px solid var(--color-primary)',
+            background: 'var(--lm-ds-bg-secondary)',
+            border: '1px solid var(--lm-ds-theme-base)',
             borderRadius: 24,
-            boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+            boxShadow: 'var(--lm-ds-shadow-comp-md)',
             animation: 'fadeIn 0.3s ease-in-out'
         }}>
-            <CloudDownloadOutlined style={{ color: 'var(--color-primary)', fontSize: 18 }} />
+            <FigmaIcon name="cloud-download" size={18} style={{ color: 'var(--lm-ds-theme-base)' }} />
             <div style={{ display: 'flex', flexDirection: 'column' }}>
                 <span style={{ fontWeight: 500, fontSize: 13 }}>新版本 v{versionInfo?.version} 已就绪</span>
-                <span style={{ fontSize: 11, color: 'var(--color-text-secondary)' }}>重启以完成更新</span>
+                <span style={{ fontSize: 11, color: 'var(--lm-ds-label-secondary)' }}>重启以完成更新</span>
             </div>
-            <Button 
-                type="primary" 
-                shape="round" 
-                size="small" 
+            <DSButton
+                intent="themed"
+                mode="primary"
+                shape="rounded"
+                size="sm"
                 onClick={handleRestart}
                 style={{ marginLeft: 8 }}
             >
                 立即重启
-            </Button>
+            </DSButton>
         </div>
     );
 };

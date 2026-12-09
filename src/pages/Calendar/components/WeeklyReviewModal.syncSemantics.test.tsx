@@ -167,7 +167,7 @@ describe('WeeklyReviewModal sync semantics', () => {
     fireEvent.change(await screen.findByTestId('weekly-review-editor'), {
       target: { value: 'Weekly review content' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => {
       expect(saveWeeklyReviewMock).toHaveBeenCalledWith(
@@ -248,7 +248,7 @@ describe('WeeklyReviewModal sync semantics', () => {
 
     expect((await screen.findAllByText('Daily recurring next week')).length).toBeGreaterThan(0);
 
-    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => {
       expect(saveWeeklyReviewMock).toHaveBeenCalledWith(
@@ -276,7 +276,7 @@ describe('WeeklyReviewModal sync semantics', () => {
     fireEvent.change(await screen.findByTestId('weekly-review-plan-notes'), {
       target: { value: 'Remember to rest' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() => {
       const [payload, savedAt] = saveWeeklyReviewMock.mock.lastCall ?? [];
@@ -311,7 +311,7 @@ describe('WeeklyReviewModal sync semantics', () => {
       fireEvent.change(await screen.findByTestId('weekly-review-plan-notes'), {
         target: { value: 'Stable notes draft' },
       });
-      fireEvent.click(screen.getByRole('button', { name: /save/i }));
+      fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
       await waitFor(() => {
         expect(saveWeeklyReviewMock).toHaveBeenCalledWith(
@@ -470,8 +470,8 @@ describe('WeeklyReviewModal sync semantics', () => {
         target: { value: 'Unsaved weekly draft' },
       });
 
-      fireEvent.click(screen.getAllByLabelText('Close')[0]);
-      fireEvent.click(await screen.findByRole('button', { name: '保存并关闭' }));
+      fireEvent.click(screen.getAllByRole('button', { name: '关闭弹窗' })[0]);
+      fireEvent.click(await screen.findByRole('button', { name: '保存并关闭' }, { timeout: 3000 }));
 
       await waitFor(() => {
         expect(saveWeeklyReviewMock).toHaveBeenCalled();

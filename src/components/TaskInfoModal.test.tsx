@@ -132,12 +132,12 @@ describe('TaskInfoModal', () => {
     const supplementModal = screen.getAllByRole('dialog').at(-1) as HTMLElement;
     expect(supplementModal).toHaveClass('paper-modal');
     const supplementModeSwitch = screen.getByTestId('task-info-supplement-mode-switch');
-    expect(supplementModeSwitch).toHaveClass('ant-segmented');
+    expect(supplementModeSwitch).toHaveClass('lm-ds-segmented');
     expect(supplementModeSwitch).not.toHaveClass('paper-segmented-control');
     expect(supplementModeSwitch).toHaveAttribute('aria-label', '补录方式');
-    expect(screen.getByRole('radio', { name: '修改累计' })).toBeChecked();
-    fireEvent.click(screen.getByRole('radio', { name: '添加增量' }));
-    expect(screen.getByRole('radio', { name: '添加增量' })).toBeChecked();
+    expect(screen.getByRole('tab', { name: '修改累计' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: '添加增量' }));
+    expect(screen.getByRole('tab', { name: '添加增量' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('进度计数任务点击 + 会写入 progressRecords', async () => {
@@ -171,7 +171,7 @@ describe('TaskInfoModal', () => {
       />,
     );
 
-    fireEvent.click(screen.getAllByLabelText('plus')[0]);
+    fireEvent.click(screen.getByRole('button', { name: '增加进度' }));
 
     await waitFor(() => {
       const calls = (window as any).electronAPI.dbUpdate.mock.calls;

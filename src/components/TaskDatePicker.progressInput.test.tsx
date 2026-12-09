@@ -35,7 +35,7 @@ function getLatestDialog(): HTMLElement {
 }
 
 async function openConfigDialog() {
-  fireEvent.click(screen.getByRole('button', { name: /calendar/i }));
+  fireEvent.click(screen.getByRole('button', { name: '打开日期配置' }));
   await waitFor(() => {
     expect(screen.getAllByRole('dialog').length).toBeGreaterThan(0);
   }, { timeout: 5000 });
@@ -111,13 +111,13 @@ describe('TaskDatePicker project input', () => {
     expect(screen.getByTestId('task-date-config-paper-modal')).toBeInTheDocument();
     expect(screen.getByTestId('task-date-config-paper-modal').closest('.ant-modal')).toHaveClass('paper-modal');
     expect(within(dialog).getByText('日期与项目设置')).toBeInTheDocument();
-    expect(within(dialog).getByRole('radio', { name: '单日' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('radio', { name: '范围' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('radio', { name: '重复' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('radio', { name: '项目' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('tab', { name: '单日' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('tab', { name: '范围' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('tab', { name: '重复' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('tab', { name: '项目' })).toBeInTheDocument();
 
     const modeSwitch = screen.getByTestId('task-date-config-mode-switch');
-    expect(modeSwitch).toHaveClass('ant-segmented');
+    expect(modeSwitch).toHaveClass('lm-ds-segmented');
     expect(modeSwitch).not.toHaveClass('paper-segmented-control');
     expect(modeSwitch).toHaveAttribute('aria-label', '日期类型');
   });
@@ -143,7 +143,7 @@ describe('TaskDatePicker project input', () => {
     );
 
     const dialog = await openConfigDialog();
-    fireEvent.click(within(dialog).getByRole('radio', { name: '时长' }));
+    fireEvent.click(within(dialog).getByRole('tab', { name: '时长' }));
 
     await clickProjectConfigSave();
 

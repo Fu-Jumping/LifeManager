@@ -1,11 +1,41 @@
 import React, { useEffect } from 'react';
-import { Button, DatePicker, Form, Input, InputNumber, Radio, Segmented, Select } from 'antd';
+import { DatePicker, Form, InputNumber, Radio, Select } from 'antd';
 import dayjs from 'dayjs';
 import type { DateMode, ProjectStatus, Task } from '../types';
 import { getProjectStatus } from '../services/projectRules';
 import { PaperModal } from './paper/Paper';
+import { DSButton, DSInput, DSSegmented, type DSSegmentedOption } from './design-system';
 
 const { Option } = Select;
+
+function FormSegmented<T extends string>({
+  value,
+  onChange,
+  fallbackValue,
+  options,
+  className,
+  ariaLabel,
+  testId,
+}: {
+  value?: T;
+  onChange?: (next: T) => void;
+  fallbackValue: T;
+  options: Array<DSSegmentedOption<T>>;
+  className?: string;
+  ariaLabel: string;
+  testId: string;
+}) {
+  return (
+    <DSSegmented
+      options={options}
+      value={value ?? fallbackValue}
+      onChange={(next) => onChange?.(next)}
+      aria-label={ariaLabel}
+      className={className}
+      data-testid={testId}
+    />
+  );
+}
 
 export interface TaskDateValue {
   dateMode: DateMode;
@@ -245,12 +275,12 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
       fixedFooter
       footer={(
         <div className="task-date-config-paper__footer-actions">
-          <Button aria-label="task-date-config-cancel" onClick={onCancel}>
+          <DSButton intent="solid" mode="secondary" aria-label="task-date-config-cancel" onClick={onCancel}>
             取消
-          </Button>
-          <Button type="primary" aria-label="task-date-config-save" onClick={() => void handleSave()}>
+          </DSButton>
+          <DSButton intent="themed" mode="primary" aria-label="task-date-config-save" onClick={() => void handleSave()}>
             保存
-          </Button>
+          </DSButton>
         </div>
       )}
       dataTestId="task-date-config-paper-modal"
@@ -290,16 +320,17 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
         }}
       >
         <Form.Item name="dateMode" label="类型" rules={[{ required: true }]} className="task-date-config-paper__mode">
-          <Segmented
+          <FormSegmented<DateMode>
+            fallbackValue="single"
             options={[
               { value: 'single', label: '单日' },
               { value: 'range', label: '范围' },
               { value: 'recurring', label: '重复' },
               { value: 'progress', label: '项目' },
             ]}
-            aria-label="日期类型"
+            ariaLabel="日期类型"
             className="task-date-config-paper__mode-switch"
-            data-testid="task-date-config-mode-switch"
+            testId="task-date-config-mode-switch"
           />
         </Form.Item>
 
@@ -387,7 +418,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
             return (
               <div className="task-date-config-paper__section">
                 <Form.Item name="projectStatusLocked" hidden>
-                  <Input />
+                  <DSInput />
                 </Form.Item>
 
                 <div className="task-date-config-paper__grid task-date-config-paper__grid--project">
@@ -423,14 +454,15 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
 
                   <div>
                     <Form.Item name="progressType" label="进度类型" rules={[{ required: true }]}>
-                      <Segmented
+                      <FormSegmented<'count' | 'time'>
+                        fallbackValue="count"
                         options={[
                           { value: 'count', label: '计数' },
                           { value: 'time', label: '时长' },
                         ]}
-                        aria-label="进度类型"
+                        ariaLabel="进度类型"
                         className="task-date-config-paper__progress-type-switch"
-                        data-testid="task-date-config-progress-type-switch"
+                        testId="task-date-config-progress-type-switch"
                       />
                     </Form.Item>
 
@@ -448,7 +480,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
                             ]}
                           />
                         ) : (
-                          <Input />
+                          <DSInput />
                         )}
                       </Form.Item>
                     </div>

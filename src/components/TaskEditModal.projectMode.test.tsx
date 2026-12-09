@@ -96,12 +96,12 @@ describe('TaskEditModal project mode', () => {
     );
 
     const timeModeSwitch = screen.getByTestId('task-edit-time-mode-switch');
-    expect(timeModeSwitch).toHaveClass('ant-segmented');
+    expect(timeModeSwitch).toHaveClass('lm-ds-segmented');
     expect(timeModeSwitch).not.toHaveClass('paper-segmented-control');
     expect(timeModeSwitch).toHaveAttribute('aria-label', '时间安排');
-    expect(screen.getByRole('radio', { name: '全天任务' })).toBeChecked();
-    fireEvent.click(screen.getByRole('radio', { name: '指定时间' }));
-    expect(screen.getByRole('radio', { name: '指定时间' })).toBeChecked();
+    expect(screen.getByRole('tab', { name: '全天任务' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: '指定时间' }));
+    expect(screen.getByRole('tab', { name: '指定时间' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('创建持续型项目时不会写入结束日期，并按自动规则初始化状态', async () => {

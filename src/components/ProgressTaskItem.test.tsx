@@ -50,12 +50,12 @@ describe('ProgressTaskItem', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'project-supplement-trigger' }));
     await waitFor(() => {
-      expect(screen.getByRole('radio', { name: '修改累计' })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: '修改累计' })).toBeInTheDocument();
     });
     expect(document.querySelector('.paper-floating')).toBeInTheDocument();
     expect(document.querySelector('.progress-task-inline-editor-paper')).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: '修改累计' })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: '添加增量' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '修改累计' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '添加增量' })).toBeInTheDocument();
   });
 
   it('任务管理纸面模式使用 PaperPopover 补录小面板', async () => {
@@ -83,8 +83,8 @@ describe('ProgressTaskItem', () => {
       expect(document.querySelector('.paper-floating-panel')).not.toBeInTheDocument();
       expect(document.querySelector('.paper-segmented-control')).not.toBeInTheDocument();
     });
-    expect(screen.getByRole('radio', { name: '修改累计' })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: '添加增量' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '修改累计' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '添加增量' })).toBeInTheDocument();
   });
 
   it('计数型项目编辑小面板使用纸面样式', async () => {
@@ -104,7 +104,7 @@ describe('ProgressTaskItem', () => {
 
     render(<ProgressTaskItem task={task} onUpdate={vi.fn()} onStartFocus={vi.fn()} />);
 
-    fireEvent.click(screen.getByLabelText('edit'));
+    fireEvent.click(screen.getByRole('button', { name: '修改Count Inline Project进度' }));
 
     await waitFor(() => {
       expect(document.querySelector('.paper-floating')).toBeInTheDocument();
@@ -220,7 +220,7 @@ describe('ProgressTaskItem', () => {
 
     render(<ProgressTaskItem task={task} onUpdate={onUpdate} onStartFocus={vi.fn()} />);
 
-    fireEvent.click(screen.getAllByLabelText('plus')[0]);
+    fireEvent.click(screen.getByRole('button', { name: '增加Count Project进度' }));
 
     await waitFor(() => {
       expect(mockedApplyTaskProgress).toHaveBeenCalledTimes(1);
@@ -260,7 +260,7 @@ describe('ProgressTaskItem', () => {
       />,
     );
 
-    fireEvent.click(screen.getAllByLabelText('plus')[0]);
+    fireEvent.click(screen.getByRole('button', { name: '增加Manager Source Project进度' }));
 
     await waitFor(() => {
       expect(mockedApplyTaskProgress).toHaveBeenCalledWith(expect.objectContaining({ source: 'manager' }));

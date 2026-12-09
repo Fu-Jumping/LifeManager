@@ -171,12 +171,12 @@ describe('ProgressTaskInfoModal', () => {
     expect(document.querySelector('.paper-modal--stack-top')).toHaveClass('paper-modal');
 
     const supplementModeSwitch = screen.getByTestId('progress-task-supplement-mode-switch');
-    expect(supplementModeSwitch).toHaveClass('ant-segmented');
+    expect(supplementModeSwitch).toHaveClass('lm-ds-segmented');
     expect(supplementModeSwitch).not.toHaveClass('paper-segmented-control');
     expect(supplementModeSwitch).toHaveAttribute('aria-label', '补录方式');
-    expect(screen.getByRole('radio', { name: '修改累计' })).toBeChecked();
-    fireEvent.click(screen.getByRole('radio', { name: '添加增量' }));
-    expect(screen.getByRole('radio', { name: '添加增量' })).toBeChecked();
+    expect(screen.getByRole('tab', { name: '修改累计' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: '添加增量' }));
+    expect(screen.getByRole('tab', { name: '添加增量' })).toHaveAttribute('aria-selected', 'true');
 
     fireEvent.click(screen.getByRole('button', { name: 'progress-task-supplement-cancel' }));
 

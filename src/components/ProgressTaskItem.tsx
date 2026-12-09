@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Button, InputNumber, Progress, Segmented, Space, Tag, Typography, message } from 'antd';
-import { ClockCircleOutlined, EditOutlined, MinusOutlined, PlayCircleFilled, PlusOutlined } from '@ant-design/icons';
+import { InputNumber, Progress, Space, Typography, message } from 'antd';
 import dayjs from 'dayjs';
 import type { ProgressRecord, Task } from '../types';
 import { applyTaskProgress } from '../commands/taskProgress';
@@ -12,7 +11,15 @@ import {
 } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { PaperPopover } from './paper/Paper';
+import { DSButton, DSSegmented, DSTag, FigmaIcon, type DSTagColor } from './design-system';
 import './ProgressTaskItem.css';
+
+const STATUS_TAG_COLOR_MAP: Record<string, DSTagColor> = {
+  default: 'grey',
+  processing: 'blue',
+  warning: 'yellow',
+  success: 'green',
+};
 
 const { Text } = Typography;
 const TEXT = {
@@ -107,42 +114,42 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
       className={`progress-task-item${compact ? ' progress-task-item--compact' : ''}`}
       style={compact ? undefined : {
         padding: compact ? 0 : '12px 16px',
-        background: compact ? 'transparent' : (isCompleted ? 'rgba(255,255,255,0.04)' : 'var(--color-bg-elevated)'),
+        background: compact ? 'transparent' : (isCompleted ? 'var(--lm-ds-fill-1)' : 'var(--lm-ds-bg-secondary)'),
         borderRadius: compact ? 0 : 12,
         marginBottom: compact ? 0 : 8,
-        border: compact ? '0' : (isCompleted ? '1px solid rgba(255,255,255,0.1)' : '1px solid var(--color-border-light)'),
+        border: compact ? '0' : '1px solid var(--lm-ds-border-separator)',
         opacity: isCompleted ? 0.8 : 1,
       }}
     >
       {!compact ? <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8 }}>
         <div style={{ position: 'relative', width: 32, height: 32, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-          <Progress type="circle" percent={percent} size={32} showInfo={false} strokeColor={isCompleted ? '#52c41a' : 'var(--color-primary)'} />
+          <Progress type="circle" percent={percent} size={32} showInfo={false} strokeColor={isCompleted ? 'var(--lm-ds-success-base)' : 'var(--lm-ds-theme-base)'} />
           <div style={{ position: 'absolute', fontSize: 10, fontWeight: 700 }}>{percent}%</div>
         </div>
 
         <div style={{ flex: 1, minWidth: 0 }}>
           <div
-            style={{ fontWeight: 600, color: 'var(--color-text-main)', marginBottom: 6, cursor: 'pointer', textDecoration: isCompleted ? 'line-through' : 'none' }}
+            style={{ fontWeight: 600, color: 'var(--lm-ds-label-primary)', marginBottom: 6, cursor: 'pointer', textDecoration: isCompleted ? 'line-through' : 'none' }}
             onClick={() => window.dispatchEvent(new CustomEvent('open-task-detail', { detail: task }))}
           >
             {task.title}
           </div>
 
           <Space size={[6, 6]} wrap style={{ marginBottom: 6 }}>
-            <Tag color="geekblue">{PROJECT_KIND_META[projectKind].label}</Tag>
-            <Tag color={statusMeta.color}>{statusMeta.label}</Tag>
-            {isOverdue && <Tag color="warning">{TEXT.overdue}</Tag>}
+            <DSTag color="blue" size="sm">{PROJECT_KIND_META[projectKind].label}</DSTag>
+            <DSTag color={STATUS_TAG_COLOR_MAP[statusMeta.color] ?? 'grey'} size="sm">{statusMeta.label}</DSTag>
+            {isOverdue && <DSTag color="yellow" size="sm">{TEXT.overdue}</DSTag>}
           </Space>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Progress percent={percent} size="small" showInfo={false} strokeColor={isCompleted ? '#52c41a' : 'var(--color-primary)'} />
+            <Progress percent={percent} size="small" showInfo={false} strokeColor={isCompleted ? 'var(--lm-ds-success-base)' : 'var(--lm-ds-theme-base)'} />
             <Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
               {currentDisplay} / {totalDisplay} {unit}
             </Text>
           </div>
 
           {subText && (
-            <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', marginTop: 4 }}>
+            <div style={{ fontSize: 11, color: 'var(--lm-ds-label-tertiary)', marginTop: 4 }}>
               {subText}
             </div>
           )}
@@ -152,15 +159,23 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
       <div className="progress-task-item__actions" style={compact ? undefined : { display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
         {metrics?.isTime ? (
           <Space className="progress-task-item__time-actions">
-            <Button size="small" icon={<PlayCircleFilled style={{ color: 'var(--color-primary)' }} />} onClick={() => onStartFocus(task)} disabled={isCompleted}>
+            <DSButton
+              size="sm"
+              intent="solid"
+              mode="outlined"
+              icon={<FigmaIcon name="play-circle-filled" size={14} style={{ color: 'var(--lm-ds-theme-base)' }} />}
+              onClick={() => onStartFocus(task)}
+              disabled={isCompleted}
+            >
               {TEXT.start}
-            </Button>
+            </DSButton>
             <PaperPopover
               content={
                 <div className={`${editorClassName} ${editorClassName}--time`}>
                   <div className="progress-task-inline-editor-paper__modes" data-testid="progress-task-inline-edit-mode-switch">
-                    <Segmented
-                      block
+                    <DSSegmented
+                      fixedWidth
+                      size="sm"
                       options={modeOptions}
                       value={editMode}
                       onChange={setEditMode}
@@ -170,8 +185,10 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                   <div className={`${editorClassName}__row`}>
                     <InputNumber value={editValue} onChange={(value) => setEditValue(value || 0)} style={{ width: '100%' }} />
                   </div>
-                  <Button
-                    type="primary"
+                  <DSButton
+                    intent="themed"
+                    mode="primary"
+                    size="sm"
                     className={`${editorClassName}__actions`}
                     onClick={() => {
                       void handleUpdateProgress({ mode: editMode, value: editValue });
@@ -179,7 +196,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                     }}
                   >
                     {TEXT.confirm}
-                  </Button>
+                  </DSButton>
                 </div>
               }
               title={TEXT.supplement}
@@ -190,21 +207,23 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                 else setIsEditOpen(false);
               }}
             >
-              <Button size="small" icon={<ClockCircleOutlined />} aria-label="project-supplement-trigger" onClick={openEditor}>
+              <DSButton size="sm" intent="solid" mode="outlined" icon="clock-circle" aria-label="project-supplement-trigger" onClick={openEditor}>
                 {TEXT.supplement}
-              </Button>
+              </DSButton>
             </PaperPopover>
           </Space>
         ) : (
-          <Space.Compact className="progress-task-item__count-actions" size="small">
-            <Button aria-label={`减少${task.title}进度`} icon={<MinusOutlined />} onClick={() => void handleUpdateProgress({ mode: 'delta', value: -1 })} disabled={currentBase <= 0} />
+          <div className="progress-task-item__count-actions">
+            <DSButton size="sm" intent="solid" mode="outlined" iconOnly aria-label={`减少${task.title}进度`} icon="minus" onClick={() => void handleUpdateProgress({ mode: 'delta', value: -1 })} disabled={currentBase <= 0} />
             <PaperPopover
               content={
                 <div className={`${editorClassName} ${editorClassName}--count`}>
                   <div className={`${editorClassName}__row`}>
                     <InputNumber value={editValue} onChange={(value) => setEditValue(value || 0)} />
-                    <Button
-                      type="primary"
+                    <DSButton
+                      intent="themed"
+                      mode="primary"
+                      size="sm"
                       className={`${editorClassName}__actions`}
                       onClick={() => {
                         void handleUpdateProgress({ mode: editMode, value: editValue });
@@ -212,7 +231,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                       }}
                     >
                       {TEXT.confirm}
-                    </Button>
+                    </DSButton>
                   </div>
                 </div>
               }
@@ -224,10 +243,10 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                 else setIsEditOpen(false);
               }}
             >
-              <Button aria-label={`修改${task.title}进度`} icon={<EditOutlined />} />
+              <DSButton size="sm" intent="solid" mode="outlined" iconOnly aria-label={`修改${task.title}进度`} icon="edit" />
             </PaperPopover>
-            <Button aria-label={`增加${task.title}进度`} icon={<PlusOutlined />} onClick={() => void handleUpdateProgress({ mode: 'delta', value: 1 })} />
-          </Space.Compact>
+            <DSButton size="sm" intent="solid" mode="outlined" iconOnly aria-label={`增加${task.title}进度`} icon="plus" onClick={() => void handleUpdateProgress({ mode: 'delta', value: 1 })} />
+          </div>
         )}
       </div>
     </div>

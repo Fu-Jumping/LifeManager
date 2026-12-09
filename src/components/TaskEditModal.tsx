@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Form, Input, Select, DatePicker, message, Button, Popconfirm, Tag, Segmented } from 'antd';
-import { DeleteOutlined } from '@ant-design/icons';
+import { Form, Select, DatePicker, message, Popconfirm } from 'antd';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import { getDB } from '../services/db';
@@ -15,6 +14,28 @@ import { getDefaultTaskColorForTheme } from '../shared/taskDefaults';
 import { PaperModal } from './paper/Paper';
 import { IconLabel } from './generated-icons/IconLabel';
 import PcColorSwatchField from './PcDialogControls';
+import { DSButton, DSInput, DSSegmented, DSTag, type DSTagColor } from './design-system';
+
+const TAG_COLOR_MAP: Record<string, DSTagColor> = {
+  green: 'green',
+  success: 'green',
+  '#10b981': 'green',
+  red: 'red',
+  error: 'red',
+  '#ef4444': 'red',
+  orange: 'yellow',
+  gold: 'yellow',
+  warning: 'yellow',
+  '#f59e0b': 'yellow',
+  blue: 'blue',
+  cyan: 'blue',
+  geekblue: 'blue',
+  processing: 'blue',
+  '#3b82f6': 'blue',
+  purple: 'purple',
+};
+
+const toDSTagColor = (raw?: string): DSTagColor => (raw ? TAG_COLOR_MAP[raw] ?? 'grey' : 'grey');
 
 const { Option } = Select;
 const { RangePicker } = DatePicker;
@@ -237,17 +258,17 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               cancelText="取消"
               okButtonProps={{ danger: true }}
             >
-              <Button danger icon={<DeleteOutlined />} className="task-edit-paper-form__delete">
+              <DSButton intent="danger" mode="secondary" icon="trash" className="task-edit-paper-form__delete">
                 删除
-              </Button>
+              </DSButton>
             </Popconfirm>
           ),
-          <Button key="cancel" onClick={onCancel}>
+          <DSButton key="cancel" intent="solid" mode="secondary" onClick={onCancel}>
             取消
-          </Button>,
-          <Button key="submit" type="primary" loading={isSaving} onClick={handleOk} aria-label="task-edit-submit">
+          </DSButton>,
+          <DSButton key="submit" intent="themed" mode="primary" loading={isSaving} onClick={handleOk} aria-label="task-edit-submit">
             确定
-          </Button>,
+          </DSButton>,
         ].filter(Boolean)}
       >
         <Form form={form} layout="vertical" className="task-edit-paper-form">
@@ -258,7 +279,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                 label="任务名称"
                 rules={[{ required: true, message: '请输入任务名称' }]}
               >
-                <Input placeholder="请输入任务名称" />
+                <DSInput placeholder="请输入任务名称" />
               </Form.Item>
 
               <Form.Item label="任务描述" className="task-edit-paper-form__description">
@@ -277,7 +298,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                   <Select>
                     {Object.entries(TASK_STATUSES).map(([key, { label, iconName }]) => (
                       <Option key={key} value={key}>
-                        <span style={{ color: 'var(--color-text-main)' }}>
+                        <span style={{ color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>
                           <IconLabel name={iconName} label={label} size={14} />
                         </span>
                       </Option>
@@ -288,9 +309,9 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                   <Select>
                     {Object.entries(TASK_QUADRANTS).map(([key, { label, iconName, color }]) => (
                       <Option key={key} value={key}>
-                        <Tag color={color}>
+                        <DSTag color={toDSTagColor(color)}>
                           <IconLabel name={iconName} label={label} size={14} />
-                        </Tag>
+                        </DSTag>
                       </Option>
                     ))}
                   </Select>
@@ -302,9 +323,9 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
                   <Select allowClear>
                     {Object.entries(TASK_SCENES).map(([key, { label, iconName, color }]) => (
                       <Option key={key} value={key}>
-                        <Tag color={color}>
+                        <DSTag color={toDSTagColor(color)}>
                           <IconLabel name={iconName} label={label} size={14} />
-                        </Tag>
+                        </DSTag>
                       </Option>
                     ))}
                   </Select>
@@ -319,13 +340,13 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
               </Form.Item>
 
               <Form.Item label="时间安排" className="task-edit-paper-form__time">
-                <Segmented
+                <DSSegmented
                   options={[
                     { value: 'all_day', label: '全天任务' },
                     { value: 'time', label: '指定时间' },
                   ]}
                   value={timeMode}
-                  onChange={(value) => setTimeMode(value as 'all_day' | 'time')}
+                  onChange={(value) => setTimeMode(value)}
                   aria-label="时间安排"
                   className="task-edit-paper-form__time-mode"
                   data-testid="task-edit-time-mode-switch"

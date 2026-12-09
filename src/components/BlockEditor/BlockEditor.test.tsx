@@ -45,7 +45,7 @@ describe('BlockEditor Interaction', () => {
     fireEvent.click(text);
     
     // Click Bold button
-    const boldBtn = screen.getByRole('button', { name: /bold/i });
+    const boldBtn = screen.getByRole('button', { name: '加粗' });
     fireEvent.click(boldBtn);
     
     expect(document.execCommand).toHaveBeenCalledWith('bold');
@@ -68,7 +68,7 @@ describe('BlockEditor Interaction', () => {
     // Wait for button to become active (primary)
     await waitFor(() => {
         const btn = screen.getByRole('button', { name: 'H1' });
-        expect(btn).toHaveClass('ant-btn-primary');
+        expect(btn).toHaveClass('lm-ds-btn--primary');
     });
 
     // Click H1 again (should toggle off to P)
@@ -102,7 +102,7 @@ describe('BlockEditor Interaction', () => {
     const text = screen.getByText('Text');
     fireEvent.click(text); // Focus
     
-    const imgBtn = screen.getByRole('button', { name: /image/i });
+    const imgBtn = screen.getByRole('button', { name: '插入图片' });
     fireEvent.click(imgBtn);
     
     // Should call prompt
@@ -373,7 +373,7 @@ describe('BlockEditor Interaction', () => {
     act(() => {
       text.focus();
     });
-    const boldBtn = screen.getByRole('button', { name: /bold/i });
+    const boldBtn = screen.getByRole('button', { name: '加粗' });
     fireEvent.click(boldBtn);
 
     expect(onWindowError).not.toHaveBeenCalled();

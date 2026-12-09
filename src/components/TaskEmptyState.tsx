@@ -1,7 +1,7 @@
 import React from 'react';
-import { Typography, Button } from 'antd';
-import { PlusCircleOutlined } from '@ant-design/icons';
+import { Typography } from 'antd';
 import { motion } from 'framer-motion';
+import { DSButton } from './design-system';
 
 const { Title, Text } = Typography;
 
@@ -59,23 +59,24 @@ const TaskEmptyState: React.FC<TaskEmptyStateProps> = ({ onAction }) => {
         </svg>
       </div>
 
-      <Title level={4} style={{ color: '#374151', marginBottom: 8, fontFamily: '"Noto Serif SC", serif' }}>
+      <Title level={4} style={{ color: 'var(--lm-ds-label-primary, #374151)', marginBottom: 8, fontFamily: '"Noto Serif SC", serif' }}>
         最好的时间是现在
       </Title>
       <Text type="secondary" style={{ marginBottom: 24 }}>
         去添加一个新的开始吧
       </Text>
 
-      <Button 
-        type="primary" 
-        icon={<PlusCircleOutlined />} 
+      <DSButton
+        intent="themed"
+        mode="primary"
+        shape="rounded"
+        size="lg"
+        icon="plus-circle"
         onClick={onAction}
-        size="large"
-        shape="round"
         style={{ paddingLeft: 32, paddingRight: 32 }}
       >
         新建任务
-      </Button>
+      </DSButton>
     </motion.div>
   );
 };

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Checkbox, DatePicker, Form, Input, InputNumber, Select, TimePicker, message } from 'antd';
+import { DatePicker, Form, InputNumber, Select, TimePicker, message } from 'antd';
 import dayjs from 'dayjs';
 import MarkdownEditor from './MarkdownEditor';
 import { addFocusSession } from '../commands/focus';
@@ -9,6 +9,7 @@ import { buildFocusLogDraftFromForm, findFocusLogConflicts, isFocusLogDraftInFut
 import { isActiveHabit } from '../utils/syncFilters';
 
 import { PaperModal, paperFloatingPanelClassNames } from './paper';
+import { DSButton, DSCheckbox, DSInput } from './design-system';
 
 interface SupplementaryFocusModalProps {
   visible: boolean;
@@ -154,12 +155,12 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
         closeLabel="关闭手动补录"
         dataTestId="supplementary-focus-paper-modal"
         footer={[
-          <Button key="cancel" onClick={onCancel} disabled={confirmLoading} autoInsertSpace={false}>
+          <DSButton key="cancel" intent="solid" mode="secondary" onClick={onCancel} disabled={confirmLoading}>
             取消
-          </Button>,
-          <Button key="submit" type="primary" loading={confirmLoading} onClick={handleManualAdd}>
+          </DSButton>,
+          <DSButton key="submit" intent="themed" mode="primary" loading={confirmLoading} onClick={handleManualAdd}>
             保存记录
-          </Button>,
+          </DSButton>,
         ]}
       >
         <Form
@@ -171,7 +172,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
         >
           <section className="paper-section-card">
             <Form.Item name="tag" label="专注内容" rules={[{ required: true }]}>
-              <Input placeholder="例如：高数第四章刷题" />
+              <DSInput placeholder="例如：高数第四章刷题" />
             </Form.Item>
           </section>
 
@@ -285,7 +286,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
 
           <section className="paper-section-card">
             <Form.Item name="isConcurrent" valuePropName="checked" style={{ marginBottom: 0 }}>
-              <Checkbox>允许时间重叠</Checkbox>
+              <DSCheckbox>允许时间重叠</DSCheckbox>
             </Form.Item>
           </section>
 

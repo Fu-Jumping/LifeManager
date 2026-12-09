@@ -88,17 +88,18 @@ describe('WeeklyReviewModal packaged editor regression', () => {
       expect(screen.getAllByText('Weekly review smoke text').length).toBeGreaterThan(0);
     });
 
-    expect(dialog.querySelector('.ant-modal-title')).toBeInTheDocument();
-    expect(dialog.querySelector('.ant-btn-primary')).toBeInTheDocument();
-    const fixedFooter = dialog.querySelector('.ant-modal-footer') as HTMLElement | null;
+    expect(screen.getByTestId('weekly-review-paper-modal')).toHaveClass('paper-modal__shell');
+    expect(dialog.querySelector('.paper-modal__title')).toBeInTheDocument();
+    expect(dialog.querySelector('.lm-ds-btn--primary')).toBeInTheDocument();
+    const fixedFooter = dialog.querySelector('.paper-modal__footer') as HTMLElement | null;
     expect(fixedFooter).not.toBeNull();
     expect(within(fixedFooter!).getByRole('button', { name: /保存/ })).toBeInTheDocument();
     expect(within(fixedFooter!).getByTestId('weekly-review-export-button')).toBeInTheDocument();
     dialog.querySelectorAll<HTMLElement>('[style*="overflow-y: auto"]').forEach((scrollArea) => {
       expect(scrollArea).not.toContainElement(fixedFooter);
     });
-    expect(dialog.closest('.calendar-paper-confirm-root')).not.toBeNull();
-    expect(dialog.closest('.ant-modal')).toHaveClass('calendar-paper-review-modal');
+    expect(dialog.closest('.paper-modal-root')).not.toBeNull();
+    expect(dialog.closest('.ant-modal')).toHaveClass('paper-modal', 'calendar-paper-review-modal');
     expect(dialog.querySelector('.calendar-paper-review-layout')).toHaveClass('calendar-paper-review-layout');
     expect(dialog.querySelector('[style*="80vh"]')).toBeNull();
     const css = nodeFs.readFileSync('src/pages/Calendar/calendar-paper.css', 'utf8');

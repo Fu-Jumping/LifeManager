@@ -6,10 +6,10 @@
   height: 100%;
   position: relative;
   /* Add visual boundary */
-  border: 1px solid var(--color-border-light, #e5e7eb);
+  border: 1px solid var(--lm-ds-border-separator, #e5e7eb);
   border-radius: 8px;
   overflow: hidden; /* Ensure border-radius clips content */
-  background: var(--color-bg-container, #fff);
+  background: var(--lm-ds-bg-secondary, #fff);
 }
 
 .block-editor-content {
@@ -106,7 +106,7 @@
   flex-shrink: 0;
   text-align: right;
   margin-right: 8px;
-  color: var(--color-text-secondary, #6b7280);
+  color: var(--lm-ds-label-secondary, #6b7280);
   -webkit-user-select: none;
   user-select: none;
 }
@@ -163,14 +163,14 @@
 */
 .block-p[data-empty="true"]:before {
   content: attr(data-placeholder);
-  color: #9ca3af;
+  color: var(--lm-ds-label-quaternary, #9ca3af);
   pointer-events: none;
   display: block; /* Ensure it takes space */
 }
 
 /* Selection Highlight */
 .block-selected {
-  background-color: rgba(59, 130, 246, 0.1);
+  background-color: var(--lm-ds-theme-bg, rgba(59, 130, 246, 0.1));
 }
 
 /* Multi-select overlay logic would go here if implemented via absolute overlay */

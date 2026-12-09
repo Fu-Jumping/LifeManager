@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Checkbox, DatePicker, Form, Input, InputNumber, Popconfirm, Select, TimePicker, message } from 'antd';
-import { DeleteOutlined } from '@ant-design/icons';
+import { DatePicker, Form, InputNumber, Popconfirm, Select, TimePicker, message } from 'antd';
 import dayjs from 'dayjs';
 import MarkdownEditor from './MarkdownEditor';
 import { deleteFocusSession, replaceFocusSession } from '../commands/focus';
@@ -10,6 +9,7 @@ import { buildFocusLogDraftFromForm, findFocusLogConflicts, isFocusLogDraftInFut
 import { isActiveHabit } from '../utils/syncFilters';
 
 import { PaperModal, paperFloatingPanelClassNames } from './paper';
+import { DSButton, DSCheckbox, DSInput } from './design-system';
 
 interface FocusRecordDetailModalProps {
   visible: boolean;
@@ -181,16 +181,21 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
             okButtonProps={{ danger: true }}
             classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
           >
-            <Button danger icon={<DeleteOutlined />} className="task-edit-paper-form__delete">
+            <DSButton
+              intent="danger"
+              mode="secondary"
+              icon="trash"
+              className="task-edit-paper-form__delete"
+            >
               删除
-            </Button>
+            </DSButton>
           </Popconfirm>,
-          <Button key="cancel" onClick={onCancel} autoInsertSpace={false}>
+          <DSButton key="cancel" intent="solid" mode="secondary" onClick={onCancel}>
             取消
-          </Button>,
-          <Button key="submit" type="primary" loading={confirmLoading} onClick={handleUpdate}>
+          </DSButton>,
+          <DSButton key="submit" intent="themed" mode="primary" loading={confirmLoading} onClick={handleUpdate}>
             更新
-          </Button>,
+          </DSButton>,
         ]}
       >
         <Form form={form} layout="vertical" className="paper-form-stack focus-record-detail-paper-form" onValuesChange={onValuesChange}>
@@ -252,7 +257,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
             </Form.Item>
 
             <Form.Item name="tag" label="标签" rules={[{ required: true }]}>
-              <Input />
+              <DSInput />
             </Form.Item>
           </div>
           </section>
@@ -291,7 +296,7 @@ const FocusRecordDetailModal: React.FC<FocusRecordDetailModalProps> = ({ visible
 
           <section className="paper-section-card">
             <Form.Item name="isConcurrent" valuePropName="checked" style={{ marginBottom: 0 }}>
-              <Checkbox>允许与其他任务时间重叠</Checkbox>
+              <DSCheckbox>允许与其他任务时间重叠</DSCheckbox>
             </Form.Item>
           </section>
 

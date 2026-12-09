@@ -1,11 +1,11 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { Button, Space, Tag, Typography } from 'antd';
-import { CalendarOutlined, CloseCircleOutlined, RiseOutlined, SwapRightOutlined, SyncOutlined } from '@ant-design/icons';
+import { Typography } from 'antd';
 import dayjs from 'dayjs';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import type { AppSettings, DBData } from '../types';
 import { formatMonthDay } from '../utils/dateFormatting';
 import type { TaskDateValue } from './TaskDateConfigModal';
+import { DSButton, DSGhostButton, DSTag, FigmaIcon } from './design-system';
 const TaskDateConfigModal = lazy(() => import('./TaskDateConfigModal'));
 
 export type { TaskDateValue } from './TaskDateConfigModal';
@@ -67,36 +67,38 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
     if (value.dateMode === 'single') {
       const date = dayjs(value.startDate);
       if (date.isSame(dayjs(), 'day')) {
-        return <Tag color="green">今天</Tag>;
+        return <DSTag color="green" size="sm">今天</DSTag>;
       }
       if (date.isSame(dayjs().add(1, 'day'), 'day')) {
-        return <Tag color="blue">明天</Tag>;
+        return <DSTag color="blue" size="sm">明天</DSTag>;
       }
-      return <Tag color="default">{formatMonthDay(date, settings || undefined)}</Tag>;
+      return <DSTag color="grey" size="sm">{formatMonthDay(date, settings || undefined)}</DSTag>;
     }
 
     if (value.dateMode === 'range') {
       return (
-        <Tag color="cyan">
-          {formatMonthDay(dayjs(value.startDate), settings || undefined)} <SwapRightOutlined /> {value.endDate ? formatMonthDay(dayjs(value.endDate), settings || undefined) : '?'}
-        </Tag>
+        <DSTag color="blue" size="sm">
+          {formatMonthDay(dayjs(value.startDate), settings || undefined)}
+          <FigmaIcon name="swap-right" size={11} />
+          {value.endDate ? formatMonthDay(dayjs(value.endDate), settings || undefined) : '?'}
+        </DSTag>
       );
     }
 
     if (value.dateMode === 'recurring') {
       return (
-        <Tag color="purple">
-          <SyncOutlined /> 循环
-        </Tag>
+        <DSTag color="purple" size="sm" icon="sync">
+          循环
+        </DSTag>
       );
     }
 
     if (value.dateMode === 'progress') {
       const projectLabel = value.projectMeta?.kind === 'continuous' ? '持续项目' : '项目';
       return (
-        <Tag color="orange">
-          <RiseOutlined /> {projectLabel}
-        </Tag>
+        <DSTag color="yellow" size="sm" icon="rise">
+          {projectLabel}
+        </DSTag>
       );
     }
 
@@ -104,16 +106,29 @@ const TaskDatePicker: React.FC<TaskDatePickerProps> = ({ value, onChange }) => {
   };
 
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-      <Space.Compact>
-        <Button onClick={() => handleQuickSelect('today')}>今天</Button>
-        <Button onClick={() => handleQuickSelect('tomorrow')}>明天</Button>
-        <Button onClick={() => handleQuickSelect('none')} icon={<CloseCircleOutlined />} />
-      </Space.Compact>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+        <DSButton intent="solid" mode="outlined" size="sm" onClick={() => handleQuickSelect('today')}>今天</DSButton>
+        <DSButton intent="solid" mode="outlined" size="sm" onClick={() => handleQuickSelect('tomorrow')}>明天</DSButton>
+        <DSGhostButton
+          iconOnly
+          size="sm"
+          icon="close-circle"
+          aria-label="清除日期"
+          onClick={() => handleQuickSelect('none')}
+        />
+      </div>
 
-      <Button icon={<CalendarOutlined />} onClick={() => setOpen(true)}>
+      <DSButton
+        intent="solid"
+        mode="outlined"
+        size="sm"
+        icon="calendar"
+        aria-label="打开日期配置"
+        onClick={() => setOpen(true)}
+      >
         {renderSummary()}
-      </Button>
+      </DSButton>
 
       {open ? (
         <Suspense fallback={dialogFallback}>

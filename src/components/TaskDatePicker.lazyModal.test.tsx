@@ -54,7 +54,7 @@ describe('TaskDatePicker lazy modal loading', () => {
       render(<TaskDatePicker onChange={() => undefined} />);
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /calendar/i }));
+    fireEvent.click(screen.getByRole('button', { name: '打开日期配置' }));
 
     expect(await screen.findByTestId('task-date-config-modal')).toBeInTheDocument();
   });

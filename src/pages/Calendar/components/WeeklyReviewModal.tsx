@@ -1,7 +1,6 @@
 // src/pages/Calendar/components/WeeklyReviewModal.tsx
 import React, { Suspense, lazy, useState, useEffect, useRef, useMemo } from 'react';
-import { Modal, Button, Typography, Space, Row, Col, Statistic, Card, Tabs, Divider, Tooltip, Checkbox, Popconfirm, App, Input } from 'antd';
-import { DownloadOutlined, SaveOutlined, CheckCircleOutlined, FireOutlined, ClockCircleOutlined, PlusOutlined, EditOutlined, DeleteOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
+import { Typography, Space, Row, Col, Tabs, Divider, Tooltip, Popconfirm, App } from 'antd';
 import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
 import { getDB } from '../../../services/db';
@@ -14,6 +13,8 @@ import { getWeeklyProjectCollections } from '../../../services/projectCollection
 import { getProjectKind, getProjectStatus, isProjectTask, PROJECT_KIND_META, PROJECT_STATUS_META } from '../../../services/projectRules';
 import { buildNonProjectTaskRangeSummary, getTaskDateRangeViews } from '../../../services/recurringTaskRangeSummary';
 import MarkdownEditor from '../../../components/MarkdownEditor';
+import { PaperModal } from '../../../components/paper/Paper';
+import { DSButton, DSCheckbox, DSGhostButton, DSTag, DSTextarea, FigmaIcon } from '../../../components/design-system';
 import { formatDuration, formatWeekday } from '../../../utils/timeUtils';
 import { useTheme } from '../../../context/ThemeContext';
 import appIconUrl from '../../../assets/logo.ico';
@@ -28,7 +29,6 @@ const TaskInfoModal = lazy(() => import('../../../components/TaskInfoModal'));
 const ProgressTaskInfoModal = lazy(() => import('../../../components/ProgressTaskInfoModal'));
 const { Title, Text } = Typography;
 const dialogFallback = null;
-const { TextArea } = Input;
 
 interface WeeklyReviewModalProps {
     visible: boolean;
@@ -668,55 +668,69 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     const WeeklySummaryExportComponent = weeklySummaryExportComponentRef.current;
 
     return (
-        <Modal
+        <PaperModal
             open={visible}
-            onCancel={handleClose}
+            onClose={handleClose}
+            kind="form"
+            size="wide"
             width={900}
-            rootClassName="calendar-paper-confirm-root"
+            stackLevel={2}
+            zIndex={1020}
+            fixedFooter
+            readonly={isReadOnly}
             className="calendar-paper-review-modal"
-            title={
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 16 }}>
-                    <Button 
-                        type="text" 
-                        icon={<LeftOutlined />} 
+            dataTestId="weekly-review-paper-modal"
+            closeLabel="关闭弹窗"
+            destroyOnHidden
+            title={(
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <DSGhostButton
+                        size="sm"
+                        iconOnly
+                        icon="chevron-left"
                         aria-label="查看上一周"
                         onClick={() => setCurrentViewStart(prev => prev.subtract(1, 'week'))}
                     />
                     <span style={{ fontSize: 16, fontWeight: 600 }}>
                         {startStr} ~ {endStr}
-                        {isCurrentWeek && <span style={{ fontSize: 12, fontWeight: 400, marginLeft: 8, color: 'var(--color-primary)', background: 'var(--color-bg-subtle)', padding: '2px 8px', borderRadius: 4 }}>本周</span>}
                     </span>
-                    <Button 
-                        type="text" 
-                        icon={<RightOutlined />} 
+                    {isCurrentWeek && <DSTag color="themed" size="sm">本周</DSTag>}
+                    <DSGhostButton
+                        size="sm"
+                        iconOnly
+                        icon="chevron-right"
                         aria-label="查看下一周"
                         onClick={() => setCurrentViewStart(prev => prev.add(1, 'week'))}
                         disabled={isCurrentWeek}
                     />
                 </div>
-            }
-            footer={
+            )}
+            footer={(
                 <div className="calendar-paper-review-footer">
                     <Space>
-                        {!isReadOnly && <Button icon={<SaveOutlined />} type="primary" onClick={handleSave} loading={loading}>保存</Button>}
+                        {!isReadOnly && (
+                            <DSButton intent="themed" mode="primary" icon="save" onClick={handleSave} loading={loading}>
+                                保存
+                            </DSButton>
+                        )}
                         <Tooltip title={exportButtonText} classNames={{ root: CALENDAR_PAPER_FLOATING_PANEL_CLASS }}>
                             <span>
-                                <Button data-testid="weekly-review-export-button" icon={<DownloadOutlined />} onClick={handleExport}>{exportButtonText}</Button>
+                                <DSButton intent="solid" mode="outlined" data-testid="weekly-review-export-button" icon="download" onClick={handleExport}>
+                                    {exportButtonText}
+                                </DSButton>
                             </span>
                         </Tooltip>
                     </Space>
                 </div>
-            }
-            style={{ top: 20 }}
-            styles={{ body: { padding: 0, overflow: 'hidden', borderRadius: 8, backgroundColor: 'var(--color-bg-container)' } }}
+            )}
         >
             <div className="calendar-paper-review-layout">
                 {/* Left: Content & Edit */}
                 <div className="calendar-paper-review-layout__content" style={{ padding: 24, overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
                         <div>
-                            <Title level={3} style={{ margin: 0, color: 'var(--color-text-main)' }}>{weekTitle}</Title>
-                            <Text style={{ color: 'var(--color-text-secondary)' }}>{startStr} - {endStr}</Text>
+                            <Title level={3} style={{ margin: 0, color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>{weekTitle}</Title>
+                            <Text style={{ color: 'var(--lm-ds-label-secondary, var(--lm-paper-text-secondary))' }}>{startStr} - {endStr}</Text>
                         </div>
                     </div>
 
@@ -746,24 +760,25 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                 children: (
                                     <div style={{ minHeight: 0, display: 'flex', flexDirection: 'column' }}>
                                         <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                            <Text style={{ color: 'var(--color-text-secondary)' }}>
+                                            <Text style={{ color: 'var(--lm-ds-label-secondary, var(--lm-paper-text-secondary))' }}>
                                                 下周 ({nextWeekStart.format('MM.DD')} - {nextWeekEnd.format('MM.DD')}) 的待办事项。
                                             </Text>
                                             {!isReadOnly && (
-                                                <Button 
-                                                    type="primary" 
-                                                    icon={<PlusOutlined />} 
+                                                <DSButton
+                                                    intent="themed"
+                                                    mode="primary"
+                                                    icon="plus"
                                                     onClick={() => {
                                                         setEditingTask(null);
                                                         setIsTaskModalVisible(true);
                                                     }}
                                                 >
                                                     新建下周任务
-                                                </Button>
+                                                </DSButton>
                                             )}
                                         </div>
                                         
-                                        <div style={{ flex: 1, overflowY: 'auto', border: '1px solid var(--color-border-light)', borderRadius: 8, padding: 8 }}>
+                                        <div style={{ flex: 1, overflowY: 'auto', border: '1px solid var(--lm-ds-border-separator)', borderRadius: 8, padding: 8 }}>
                                             {isReadOnly ? (
                                                 savedNextWeekTaskDrafts.length > 0 ? (
                                                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -775,14 +790,14 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                                                     alignItems: 'center',
                                                                     gap: 12,
                                                                     padding: '10px 12px',
-                                                                    border: '1px solid var(--color-border-light)',
+                                                                    border: '1px solid var(--lm-ds-border-separator)',
                                                                     borderRadius: 8,
-                                                                    background: 'var(--color-bg-container)',
+                                                                    background: 'var(--lm-ds-bg-secondary)',
                                                                 }}
                                                             >
                                                                 <div style={{ flex: 1, minWidth: 0 }}>
                                                                     <Text>{item.title}</Text>
-                                                                    <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)' }}>
+                                                                    <div style={{ fontSize: 12, color: 'var(--lm-ds-label-tertiary)' }}>
                                                                         {item.dateLabel}
                                                                     </div>
                                                                 </div>
@@ -803,18 +818,19 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                                                 justifyContent: 'space-between',
                                                                 gap: 12,
                                                                 padding: '10px 12px',
-                                                                border: '1px solid var(--color-border-light)',
+                                                                border: '1px solid var(--lm-ds-border-separator)',
                                                                 borderRadius: 8,
-                                                                background: 'var(--color-bg-container)',
+                                                                background: 'var(--lm-ds-bg-secondary)',
                                                             }}
                                                         >
                                                             <div style={{ display: 'flex', alignItems: 'center', flex: 1, minWidth: 0 }}>
-                                                                <Checkbox
-                                                                    checked={item.status === 'completed'}
-                                                                    data-testid={`weekly-review-plan-toggle-${item.id}`}
-                                                                    onChange={e => handleTaskStatusChange(item.id, e.target.checked)}
-                                                                    style={{ marginRight: 8 }}
-                                                                />
+                                                                <div style={{ marginRight: 8, display: 'inline-flex', alignItems: 'center' }}>
+                                                                    <DSCheckbox
+                                                                        checked={item.status === 'completed'}
+                                                                        data-testid={`weekly-review-plan-toggle-${item.id}`}
+                                                                        onChange={checked => void handleTaskStatusChange(item.id, checked)}
+                                                                    />
+                                                                </div>
                                                                 <div style={{ flex: 1, minWidth: 0 }}>
                                                                     <Text
                                                                         delete={item.status === 'completed'}
@@ -823,15 +839,17 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                                                     >
                                                                         {item.title}
                                                                     </Text>
-                                                                    <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)' }}>
+                                                                    <div style={{ fontSize: 12, color: 'var(--lm-ds-label-tertiary)' }}>
                                                                         {item.planDate || item.startDate} ({dayjs(item.planDate || item.startDate).format('dddd')})
                                                                     </div>
                                                                 </div>
                                                             </div>
                                                             <Space size={4}>
-                                                                <Button
-                                                                    type="text"
-                                                                    icon={<EditOutlined />}
+                                                                <DSGhostButton
+                                                                    size="sm"
+                                                                    iconOnly
+                                                                    icon="edit"
+                                                                    aria-label={`编辑 ${item.title}`}
                                                                     onClick={() => {
                                                                         setEditingTask(item);
                                                                         setIsTaskModalVisible(true);
@@ -842,10 +860,12 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                                                     onConfirm={() => handleTaskDelete(item.id)}
                                                                     classNames={{ root: CALENDAR_PAPER_FLOATING_PANEL_CLASS }}
                                                                 >
-                                                                    <Button
-                                                                        type="text"
-                                                                        danger
-                                                                        icon={<DeleteOutlined />}
+                                                                    <DSGhostButton
+                                                                        size="sm"
+                                                                        iconOnly
+                                                                        intent="danger"
+                                                                        icon="trash"
+                                                                        aria-label={`删除 ${item.title}`}
                                                                         data-testid={`weekly-review-plan-delete-${item.id}`}
                                                                     />
                                                                 </Popconfirm>
@@ -858,10 +878,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                             )}
                                         </div>
                                         <div style={{ marginTop: 16 }}>
-                                            <Text style={{ display: 'block', marginBottom: 8, color: 'var(--color-text-secondary)' }}>
+                                            <Text style={{ display: 'block', marginBottom: 8, color: 'var(--lm-ds-label-secondary)' }}>
                                                 补充说明不会生成任务，用于记录下周节奏、提醒或文字安排。
                                             </Text>
-                                            <TextArea
+                                            <DSTextarea
                                                 data-testid="weekly-review-plan-notes"
                                                 value={nextWeekPlanNotes}
                                                 onChange={(event) => {
@@ -884,57 +904,57 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 <div 
                     className="calendar-paper-review-layout__preview"
                     style={{ 
-                        background: 'var(--color-bg-layout)', 
-                        borderLeft: '1px solid var(--color-border-light)', 
+                        background: 'var(--lm-ds-bg-tertiary)', 
+                        borderLeft: '1px solid var(--lm-ds-border-separator)', 
                         overflowY: 'auto',
                         padding: 24
                     }}
                 >
-                    <div style={{ background: 'var(--color-bg-container)', padding: 24, borderRadius: 16, boxShadow: '0 4px 12px var(--color-shadow)' }}>
+                    <div style={{ background: 'var(--lm-ds-bg-secondary)', padding: 24, borderRadius: 16, boxShadow: 'var(--lm-ds-shadow-comp-md)' }}>
                         <div style={{ textAlign: 'center', marginBottom: 24 }}>
-                            <div style={{ fontSize: 12, color: 'var(--color-text-tertiary)', letterSpacing: 2, marginBottom: 4 }}>周度回顾</div>
-                            <Title level={4} style={{ margin: 0, color: 'var(--color-text-main)' }}>{weekTitle}</Title>
-                            <Text style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>{currentViewStart.format('YYYY.MM.DD')} - {currentViewStart.add(6, 'day').format('MM.DD')}</Text>
+                            <div style={{ fontSize: 12, color: 'var(--lm-ds-label-tertiary)', letterSpacing: 2, marginBottom: 4 }}>周度回顾</div>
+                            <Title level={4} style={{ margin: 0, color: 'var(--lm-ds-label-primary)' }}>{weekTitle}</Title>
+                            <Text style={{ color: 'var(--lm-ds-label-secondary)', fontSize: 12 }}>{currentViewStart.format('YYYY.MM.DD')} - {currentViewStart.add(6, 'day').format('MM.DD')}</Text>
                         </div>
 
                         <Row gutter={[12, 12]} style={{ marginBottom: 24 }}>
                             <Col span={12}>
-                                <div style={{ background: 'var(--color-bg-layout)', padding: 12, borderRadius: 8, textAlign: 'center' }}>
-                                    <ClockCircleOutlined style={{ fontSize: 20, color: '#10B981', marginBottom: 8 }} />
-                                    <div style={{ fontSize: 20, fontWeight: 'bold', color: 'var(--color-text-main)' }}>
+                                <div style={{ background: 'var(--lm-ds-bg-tertiary)', padding: 12, borderRadius: 8, textAlign: 'center' }}>
+                                    <FigmaIcon name="clock-circle" size={20} style={{ color: 'var(--lm-ds-success-base)', marginBottom: 8 }} />
+                                    <div style={{ fontSize: 20, fontWeight: 'bold', color: 'var(--lm-ds-label-primary)' }}>
                                         {formattedFocusTime}
                                     </div>
-                                    <div style={{ fontSize: 10, color: 'var(--color-text-tertiary)' }}>专注时长</div>
+                                    <div style={{ fontSize: 10, color: 'var(--lm-ds-label-tertiary)' }}>专注时长</div>
                                 </div>
                             </Col>
                             <Col span={12}>
-                                <div style={{ background: 'var(--color-bg-layout)', padding: 12, borderRadius: 8, textAlign: 'center' }}>
-                                    <CheckCircleOutlined style={{ fontSize: 20, color: '#10b981', marginBottom: 8 }} />
-                                    <div style={{ fontSize: 20, fontWeight: 'bold', color: 'var(--color-text-main)' }}>
+                                <div style={{ background: 'var(--lm-ds-bg-tertiary)', padding: 12, borderRadius: 8, textAlign: 'center' }}>
+                                    <FigmaIcon name="check-circle" size={20} style={{ color: 'var(--lm-ds-success-base)', marginBottom: 8 }} />
+                                    <div style={{ fontSize: 20, fontWeight: 'bold', color: 'var(--lm-ds-label-primary)' }}>
                                         {stats.completionRate}%
                                     </div>
-                                    <div style={{ fontSize: 10, color: 'var(--color-text-tertiary)' }}>任务完成率</div>
+                                    <div style={{ fontSize: 10, color: 'var(--lm-ds-label-tertiary)' }}>任务完成率</div>
                                 </div>
                             </Col>
                             <Col span={24}>
-                                <div style={{ background: 'var(--color-bg-layout)', padding: 12, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
-                                    <FireOutlined style={{ fontSize: 20, color: '#f59e0b' }} />
+                                <div style={{ background: 'var(--lm-ds-bg-tertiary)', padding: 12, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+                                    <FigmaIcon name="fire" size={20} style={{ color: 'var(--lm-ds-warning-base)' }} />
                                     <div>
-                                        <div style={{ fontSize: 16, fontWeight: 'bold', color: 'var(--color-text-main)' }}>{stats.habitCount} 次</div>
-                                        <div style={{ fontSize: 10, color: 'var(--color-text-tertiary)' }}>习惯打卡</div>
+                                        <div style={{ fontSize: 16, fontWeight: 'bold', color: 'var(--lm-ds-label-primary)' }}>{stats.habitCount} 次</div>
+                                        <div style={{ fontSize: 10, color: 'var(--lm-ds-label-tertiary)' }}>习惯打卡</div>
                                     </div>
                                 </div>
                             </Col>
                         </Row>
 
-                        <Divider dashed style={{ borderColor: 'var(--color-border-light)' }} />
+                        <Divider dashed style={{ borderColor: 'var(--lm-ds-border-separator)' }} />
 
                         <div style={{ marginBottom: 24 }}>
-                            <div style={{ fontSize: 14, fontWeight: 'bold', marginBottom: 12, color: 'var(--color-text-main)', display: 'flex', alignItems: 'center' }}>
-                                <span style={{ width: 4, height: 16, background: '#10B981', borderRadius: 2, marginRight: 8 }}></span>
+                            <div style={{ fontSize: 14, fontWeight: 'bold', marginBottom: 12, color: 'var(--lm-ds-label-primary)', display: 'flex', alignItems: 'center' }}>
+                                <span style={{ width: 4, height: 16, background: 'var(--lm-ds-success-base)', borderRadius: 2, marginRight: 8 }}></span>
                                 复盘记录
                             </div>
-                            <div className="markdown-body" style={{ fontSize: 13, color: 'var(--color-text-secondary)', lineHeight: 1.6 }}>
+                            <div className="markdown-body" style={{ fontSize: 13, color: 'var(--lm-ds-label-secondary)', lineHeight: 1.6 }}>
                                 {content ? (
                                     <div>
                                         {content.split('\n').map((line, i) => (
@@ -951,14 +971,14 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
 
                         {previewNextWeekPlanDocument && (
                             <div style={{ marginBottom: 24 }}>
-                                <div style={{ fontSize: 14, fontWeight: 'bold', marginBottom: 12, color: 'var(--color-text-main)', display: 'flex', alignItems: 'center' }}>
-                                    <span style={{ width: 4, height: 16, background: '#10b981', borderRadius: 2, marginRight: 8 }}></span>
+                                <div style={{ fontSize: 14, fontWeight: 'bold', marginBottom: 12, color: 'var(--lm-ds-label-primary)', display: 'flex', alignItems: 'center' }}>
+                                    <span style={{ width: 4, height: 16, background: 'var(--lm-ds-success-base)', borderRadius: 2, marginRight: 8 }}></span>
                                     下周计划
                                 </div>
-                                <div style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>
+                                <div style={{ fontSize: 13, color: 'var(--lm-ds-label-secondary)' }}>
                                     {previewNextWeekPlanDocument.split('\n').map((line, i) => (
                                         <div key={i} style={{ display: 'flex', alignItems: 'start', marginBottom: 4 }}>
-                                            <span style={{ marginRight: 8, color: 'var(--color-text-tertiary)' }}>{line.startsWith('- [') ? '•' : ''}</span>
+                                            <span style={{ marginRight: 8, color: 'var(--lm-ds-label-tertiary)' }}>{line.startsWith('- [') ? '•' : ''}</span>
                                             <span>{line.replace(/^- \[\d{2}-\d{2}\]\s/, '').replace(/^[-*]\s/, '')}</span>
                                         </div>
                                     ))}
@@ -968,8 +988,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
 
                         {weeklyProjects.length > 0 && (
                             <div style={{ marginBottom: 24 }}>
-                                <div style={{ fontSize: 14, fontWeight: 'bold', marginBottom: 12, color: 'var(--color-text-main)', display: 'flex', alignItems: 'center' }}>
-                                    <span style={{ width: 4, height: 16, background: '#1677ff', borderRadius: 2, marginRight: 8 }}></span>
+                                <div style={{ fontSize: 14, fontWeight: 'bold', marginBottom: 12, color: 'var(--lm-ds-label-primary)', display: 'flex', alignItems: 'center' }}>
+                                    <span style={{ width: 4, height: 16, background: 'var(--lm-ds-info-base)', borderRadius: 2, marginRight: 8 }}></span>
                                     本周相关项目
                                 </div>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -978,15 +998,15 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                         const statusMeta = PROJECT_STATUS_META[projectStatus];
                                         const kindMeta = PROJECT_KIND_META[getProjectKind(task)];
                                         return (
-                                            <div key={task.id} style={{ padding: 12, background: 'var(--color-bg-layout)', borderRadius: 10 }}>
-                                                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-main)', marginBottom: 6 }}>
+                                            <div key={task.id} style={{ padding: 12, background: 'var(--lm-ds-bg-tertiary)', borderRadius: 10 }}>
+                                                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--lm-ds-label-primary)', marginBottom: 6 }}>
                                                     {task.title}
                                                 </div>
                                                 <Space size={[6, 6]} wrap>
-                                                    <span style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>{kindMeta.label}</span>
-                                                    <span style={{ fontSize: 12, color: 'var(--color-primary)' }}>{statusMeta.label}</span>
+                                                    <span style={{ fontSize: 12, color: 'var(--lm-ds-label-secondary)' }}>{kindMeta.label}</span>
+                                                    <span style={{ fontSize: 12, color: 'var(--lm-ds-theme-on-bg)' }}>{statusMeta.label}</span>
                                                     {task.startDate && (
-                                                        <span style={{ fontSize: 12, color: 'var(--color-text-tertiary)' }}>
+                                                        <span style={{ fontSize: 12, color: 'var(--lm-ds-label-tertiary)' }}>
                                                             {task.startDate}{task.endDate ? ` ~ ${task.endDate}` : ''}
                                                         </span>
                                                     )}
@@ -1001,7 +1021,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                         <div style={{ textAlign: 'center', marginTop: 32 }}>
                             <Space align="center" size={8}>
                                 <img src={appIconUrl} alt="Logo" width={20} height={20} style={{ borderRadius: 4 }} />
-                                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-text-main)' }}>LifeManager</span>
+                                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--lm-ds-label-primary)' }}>LifeManager</span>
                             </Space>
                         </div>
                     </div>
@@ -1098,7 +1118,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                     </Suspense>
                 )
             ) : null}
-        </Modal>
+        </PaperModal>
     );
 };
 

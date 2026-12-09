@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Input, Button, List, Space } from 'antd';
-import { PlusOutlined, DeleteOutlined } from '@ant-design/icons';
+import { List } from 'antd';
+import { DSButton, DSGhostButton, DSInput } from './design-system';
 
 interface SimpleTaskListProps {
   value: string;
@@ -44,30 +44,33 @@ const SimpleTaskList: React.FC<SimpleTaskListProps> = ({ value, onChange, placeh
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <Space style={{ marginBottom: 16, display: 'flex' }}>
-        <Input 
-          placeholder={placeholder} 
-          value={inputValue} 
+      <div style={{ marginBottom: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
+        <DSInput
+          placeholder={placeholder}
+          value={inputValue}
           onChange={e => setInputValue(e.target.value)}
           onKeyDown={handleKeyDown}
-          style={{ flex: 1 }}
+          wrapperClassName="flex-1"
+          style={{ width: '100%' }}
         />
-        <Button icon={<PlusOutlined />} onClick={handleAdd} type="primary">添加</Button>
-      </Space>
+        <DSButton intent="themed" mode="primary" icon="plus" onClick={handleAdd}>添加</DSButton>
+      </div>
       
-      <div style={{ flex: 1, overflowY: 'auto', border: '1px solid var(--color-border-light)', borderRadius: 8, padding: 8 }}>
+      <div style={{ flex: 1, overflowY: 'auto', border: '1px solid var(--lm-ds-border-separator)', borderRadius: 8, padding: 8 }}>
         <List
           size="small"
           dataSource={items}
           renderItem={(item, index) => (
             <List.Item
               actions={[
-                <Button 
-                  key="delete" 
-                  type="text" 
-                  danger 
-                  icon={<DeleteOutlined />} 
-                  onClick={() => handleDelete(index)} 
+                <DSGhostButton
+                  key="delete"
+                  size="sm"
+                  iconOnly
+                  intent="danger"
+                  icon="trash"
+                  aria-label="删除任务项"
+                  onClick={() => handleDelete(index)}
                 />
               ]}
             >

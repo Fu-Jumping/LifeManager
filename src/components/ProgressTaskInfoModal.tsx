@@ -1,19 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   App,
-  Button,
   Descriptions,
   Divider,
   Dropdown,
   InputNumber,
   Popconfirm,
   Progress,
-  Segmented,
   Space,
-  Tag,
   Typography,
 } from 'antd';
-import { ClockCircleOutlined, DeleteOutlined, DownOutlined, EditOutlined, MinusOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import type { MenuProps } from 'antd';
 import type { ProjectStatus, Task } from '../types';
@@ -30,6 +26,18 @@ import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import MarkdownEditor from './MarkdownEditor';
 import { PaperModal } from './paper/Paper';
 import type { PaperModalAction } from './paper';
+import { DSButton, DSSegmented, DSTag, FigmaIcon, type DSTagColor } from './design-system';
+
+const TAG_COLOR_MAP: Record<string, DSTagColor> = {
+  default: 'grey',
+  processing: 'blue',
+  warning: 'yellow',
+  success: 'green',
+  blue: 'blue',
+  geekblue: 'blue',
+};
+
+const toDSTagColor = (raw?: string): DSTagColor => (raw ? TAG_COLOR_MAP[raw] ?? 'grey' : 'grey');
 
 const { Text, Title } = Typography;
 const TEXT = {
@@ -60,24 +68,24 @@ const TEXT = {
 
 const PROJECT_STATUS_BUTTON_META: Record<ProjectStatus, { accent: string; border: string; background: string }> = {
   not_started: {
-    accent: 'var(--color-text-secondary)',
-    border: 'var(--color-border)',
-    background: 'color-mix(in srgb, var(--color-bg-container), transparent 4%)',
+    accent: 'var(--lm-ds-label-secondary)',
+    border: 'var(--lm-ds-border)',
+    background: 'var(--lm-ds-fill-1)',
   },
   in_progress: {
-    accent: 'var(--color-primary)',
-    border: 'color-mix(in srgb, var(--color-primary), transparent 56%)',
-    background: 'color-mix(in srgb, var(--color-primary), transparent 91%)',
+    accent: 'var(--lm-ds-theme-on-bg)',
+    border: 'var(--lm-ds-theme-border)',
+    background: 'var(--lm-ds-theme-bg)',
   },
   paused: {
-    accent: '#d48806',
-    border: 'color-mix(in srgb, #faad14, transparent 48%)',
-    background: 'color-mix(in srgb, #faad14, transparent 90%)',
+    accent: 'var(--lm-ds-warning-on-bg)',
+    border: 'var(--lm-ds-warning-border)',
+    background: 'var(--lm-ds-warning-bg)',
   },
   completed: {
-    accent: '#389e0d',
-    border: 'color-mix(in srgb, #52c41a, transparent 52%)',
-    background: 'color-mix(in srgb, #52c41a, transparent 90%)',
+    accent: 'var(--lm-ds-success-on-bg)',
+    border: 'var(--lm-ds-success-border)',
+    background: 'var(--lm-ds-success-bg)',
   },
 };
 
@@ -283,7 +291,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
         {
           key: 'status',
           label: TEXT.changeProjectStatus,
-          icon: <DownOutlined />,
+          icon: <FigmaIcon name="chevron-down" size={14} />,
           onClick: () => undefined,
           disabled: isActing,
           wrapButton: (button) => (
@@ -306,13 +314,13 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
         {
           key: 'edit',
           label: TEXT.editProject,
-          icon: <EditOutlined />,
+          icon: <FigmaIcon name="edit" size={14} />,
           onClick: () => onEdit(currentTask),
         },
         {
           key: 'delete',
           label: TEXT.deleteProject,
-          icon: <DeleteOutlined />,
+          icon: <FigmaIcon name="trash" size={14} />,
           onClick: () => undefined,
           danger: true,
           loading: isActing,
@@ -351,13 +359,13 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
         <div className="progress-task-paper__summary">
           <div className="progress-task-paper__summary-row">
             <div className="progress-task-paper__title-group">
-              <Title level={4} style={{ margin: 0, color: 'var(--color-text-main)', wordBreak: 'break-word' }}>
+              <Title level={4} style={{ margin: 0, color: 'var(--lm-ds-label-primary, var(--lm-paper-text))', wordBreak: 'break-word' }}>
                 {currentTask.title}
               </Title>
               <Space size={[8, 8]} wrap style={{ marginTop: 10 }}>
-                <Tag color="geekblue">{PROJECT_KIND_META[projectKind].label}</Tag>
-                <Tag color={PROJECT_STATUS_META[projectStatus].color}>{PROJECT_STATUS_META[projectStatus].label}</Tag>
-                {projectKind === 'continuous' && <Tag color="blue">{TEXT.continuousActive}</Tag>}
+                <DSTag color="blue">{PROJECT_KIND_META[projectKind].label}</DSTag>
+                <DSTag color={toDSTagColor(PROJECT_STATUS_META[projectStatus].color)}>{PROJECT_STATUS_META[projectStatus].label}</DSTag>
+                {projectKind === 'continuous' && <DSTag color="themed">{TEXT.continuousActive}</DSTag>}
               </Space>
             </div>
           </div>
@@ -409,18 +417,22 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                 {currentDisplay} / {(progressMetrics?.totalDisplay ?? config?.total ?? 0)} {unit}
               </Text>
             </div>
-            <Progress percent={percent} strokeColor={projectStatus === 'completed' ? '#52c41a' : 'var(--color-primary)'} />
+            <Progress percent={percent} strokeColor={projectStatus === 'completed' ? 'var(--lm-ds-success-base)' : 'var(--lm-ds-theme-base)'} />
 
             {!readonly && (
               <div className="progress-task-paper__progress-actions">
                 {isTime ? (
-                  <Button icon={<ClockCircleOutlined />} onClick={handleOpenSupplement} aria-label="project-detail-supplement-trigger">
+                  <DSButton intent="solid" mode="outlined" icon="clock-circle" onClick={handleOpenSupplement} aria-label="project-detail-supplement-trigger">
                     {TEXT.supplement}
-                  </Button>
+                  </DSButton>
                 ) : (
                   <Space>
-                    <Button
-                      icon={<MinusOutlined />}
+                    <DSButton
+                      intent="solid"
+                      mode="outlined"
+                      iconOnly
+                      icon="minus"
+                      aria-label="减少项目进度"
                       onClick={() => void handleCountQuickChange(currentBase - 1)}
                       disabled={currentBase <= 0 || isActing}
                     />
@@ -430,7 +442,15 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                       style={{ width: 80 }}
                       disabled={isActing}
                     />
-                    <Button icon={<PlusOutlined />} onClick={() => void handleCountQuickChange(currentBase + 1)} disabled={isActing} />
+                    <DSButton
+                      intent="solid"
+                      mode="outlined"
+                      iconOnly
+                      icon="plus"
+                      aria-label="增加项目进度"
+                      onClick={() => void handleCountQuickChange(currentBase + 1)}
+                      disabled={isActing}
+                    />
                   </Space>
                 )}
               </div>
@@ -447,17 +467,18 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
             fixedFooter
             footer={(
               <div className="progress-task-supplement-paper__footer-actions">
-                <Button aria-label="progress-task-supplement-cancel" onClick={() => setIsSupplementOpen(false)}>
+                <DSButton intent="solid" mode="secondary" aria-label="progress-task-supplement-cancel" onClick={() => setIsSupplementOpen(false)}>
                   {TEXT.cancel}
-                </Button>
-                <Button
-                  type="primary"
+                </DSButton>
+                <DSButton
+                  intent="themed"
+                  mode="primary"
                   aria-label="progress-task-supplement-confirm"
                   loading={isActing}
                   onClick={() => void handleSubmitSupplement()}
                 >
                   {TEXT.confirm}
-                </Button>
+                </DSButton>
               </div>
             )}
             dataTestId="progress-task-supplement-paper-modal"
@@ -466,13 +487,13 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
             destroyOnHidden
           >
             <div className="progress-task-supplement-paper">
-              <Segmented
+              <DSSegmented
                 options={[
                   { value: 'absolute', label: TEXT.editAbsolute },
                   { value: 'delta', label: TEXT.editDelta },
                 ]}
                 value={supplementMode}
-                onChange={(value) => setSupplementMode(value as 'absolute' | 'delta')}
+                onChange={(value) => setSupplementMode(value)}
                 aria-label="补录方式"
                 className="progress-task-supplement-paper__modes"
                 data-testid="progress-task-supplement-mode-switch"
@@ -490,7 +511,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
           <Divider style={{ margin: '16px 0' }} />
 
           <div>
-            <Text style={{ color: 'var(--color-text-tertiary)' }}>{TEXT.projectDescription}</Text>
+            <Text style={{ color: 'var(--lm-ds-label-tertiary)' }}>{TEXT.projectDescription}</Text>
             <div className="progress-task-paper__description">
               <MarkdownEditor value={currentTask.description || ''} onChange={() => undefined} preview="preview" height={260} hideToolbar readOnly />
             </div>

@@ -9,6 +9,6 @@ describe('TaskEmptyState', () => {
 
     const button = screen.getByRole('button', { name: /新建任务/ });
 
-    expect(button.className).toContain('ant-btn-round');
+    expect(button.className).toContain('lm-ds-btn--rounded');
   });
 });

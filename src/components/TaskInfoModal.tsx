@@ -1,25 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   App,
-  Button,
   Descriptions,
   Divider,
   InputNumber,
   Popconfirm,
   Progress,
-  Segmented,
   Space,
-  Tag,
   Typography,
 } from 'antd';
-import {
-  ClockCircleOutlined,
-  DeleteOutlined,
-  EditOutlined,
-  MinusOutlined,
-  PlusOutlined,
-  RightOutlined,
-} from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { saveTask, softDeleteTask } from '../commands/tasks';
 import { applyTaskProgress } from '../commands/taskProgress';
@@ -30,6 +19,28 @@ import MarkdownEditor from './MarkdownEditor';
 import { PaperModal } from './paper/Paper';
 import type { PaperModalAction } from './paper';
 import { IconLabel } from './generated-icons/IconLabel';
+import { DSButton, DSSegmented, DSTag, FigmaIcon, type DSTagColor } from './design-system';
+
+const TAG_COLOR_MAP: Record<string, DSTagColor> = {
+  green: 'green',
+  success: 'green',
+  '#10b981': 'green',
+  red: 'red',
+  error: 'red',
+  '#ef4444': 'red',
+  orange: 'yellow',
+  gold: 'yellow',
+  warning: 'yellow',
+  '#f59e0b': 'yellow',
+  blue: 'blue',
+  cyan: 'blue',
+  geekblue: 'blue',
+  processing: 'blue',
+  '#3b82f6': 'blue',
+  purple: 'purple',
+};
+
+const toDSTagColor = (raw?: string): DSTagColor => (raw ? TAG_COLOR_MAP[raw] ?? 'grey' : 'grey');
 
 const { Text, Title } = Typography;
 
@@ -303,7 +314,7 @@ const TaskInfoModal: React.FC<Props> = ({
       {
         key: 'edit',
         label: TEXT.editTask,
-        icon: <EditOutlined />,
+        icon: <FigmaIcon name="edit" size={14} />,
         onClick: () => onEdit(currentTask),
       },
       ...(canPostponeToTomorrow
@@ -311,7 +322,7 @@ const TaskInfoModal: React.FC<Props> = ({
             {
               key: 'postpone',
               label: TEXT.postponeToTomorrow,
-              icon: <RightOutlined />,
+              icon: <FigmaIcon name="chevron-right" size={14} />,
               onClick: handlePostponeToTomorrow,
               loading: isActing,
             },
@@ -320,7 +331,7 @@ const TaskInfoModal: React.FC<Props> = ({
       {
         key: 'delete',
         label: TEXT.deleteTask,
-        icon: <DeleteOutlined />,
+        icon: <FigmaIcon name="trash" size={14} />,
         onClick: () => undefined,
         danger: true,
         loading: isActing,
@@ -368,42 +379,42 @@ const TaskInfoModal: React.FC<Props> = ({
                       width: 10,
                       height: 10,
                       borderRadius: 3,
-                      background: currentTask.color || 'var(--color-primary)',
+                      background: currentTask.color || 'var(--lm-ds-theme-base)',
                       flexShrink: 0,
                     }}
                   />
-                  <Title level={4} style={{ margin: 0, color: 'var(--color-text-main)', wordBreak: 'break-word' }}>
+                  <Title level={4} style={{ margin: 0, color: 'var(--lm-ds-label-primary, var(--lm-paper-text))', wordBreak: 'break-word' }}>
                     {currentTask.title}
                   </Title>
                 </div>
                 <div style={{ marginTop: 10, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  <Tag color={TASK_STATUSES[currentTask.status || 'todo'].color}>
+                  <DSTag color={toDSTagColor(TASK_STATUSES[currentTask.status || 'todo'].color)}>
                     <IconLabel
                       name={TASK_STATUSES[currentTask.status || 'todo'].iconName}
                       label={TASK_STATUSES[currentTask.status || 'todo'].label}
                       size={14}
                     />
-                  </Tag>
+                  </DSTag>
                   {currentTask.scene && TASK_SCENES[currentTask.scene] && (
-                    <Tag color={TASK_SCENES[currentTask.scene].color}>
+                    <DSTag color={toDSTagColor(TASK_SCENES[currentTask.scene].color)}>
                       <IconLabel
                         name={TASK_SCENES[currentTask.scene].iconName}
                         label={TASK_SCENES[currentTask.scene].label}
                         size={14}
                       />
-                    </Tag>
+                    </DSTag>
                   )}
                   {currentTask.quadrant && TASK_QUADRANTS[currentTask.quadrant] && (
-                    <Tag color={TASK_QUADRANTS[currentTask.quadrant].color}>
+                    <DSTag color={toDSTagColor(TASK_QUADRANTS[currentTask.quadrant].color)}>
                       <IconLabel
                         name={TASK_QUADRANTS[currentTask.quadrant].iconName}
                         label={TASK_QUADRANTS[currentTask.quadrant].label}
                         size={14}
                       />
-                    </Tag>
+                    </DSTag>
                   )}
-                  {currentTask.isDailyPlan && <Tag color="blue">{TEXT.featuredTask}</Tag>}
-                  {currentTask.parentTaskId && <Tag color="default">{TEXT.repeatedInstance}</Tag>}
+                  {currentTask.isDailyPlan && <DSTag color="blue">{TEXT.featuredTask}</DSTag>}
+                  {currentTask.parentTaskId && <DSTag color="grey">{TEXT.repeatedInstance}</DSTag>}
                 </div>
               </div>
             </div>
@@ -414,8 +425,8 @@ const TaskInfoModal: React.FC<Props> = ({
               column={2}
               size="small"
               styles={{
-                label: { color: 'var(--color-text-tertiary)' },
-                content: { color: 'var(--color-text-main)' },
+                label: { color: 'var(--lm-ds-label-tertiary, var(--lm-paper-text-tertiary))' },
+                content: { color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' },
               }}
             >
               <Descriptions.Item label={TEXT.date}>{dateText}</Descriptions.Item>
@@ -444,19 +455,23 @@ const TaskInfoModal: React.FC<Props> = ({
                 </div>
                 <Progress
                   percent={progressPercent}
-                  strokeColor={currentTask.status === 'completed' ? '#52c41a' : 'var(--color-primary)'}
+                  strokeColor={currentTask.status === 'completed' ? 'var(--lm-ds-success-base)' : 'var(--lm-ds-theme-base)'}
                 />
 
                 {!readonly && (
                   <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                     {isTimeProgress ? (
-                      <Button icon={<ClockCircleOutlined />} onClick={handleOpenSupplement}>
+                      <DSButton intent="solid" mode="outlined" icon="clock-circle" onClick={handleOpenSupplement}>
                         {TEXT.supplement}
-                      </Button>
+                      </DSButton>
                     ) : (
                       <Space>
-                        <Button
-                          icon={<MinusOutlined />}
+                        <DSButton
+                          intent="solid"
+                          mode="outlined"
+                          iconOnly
+                          icon="minus"
+                          aria-label="减少进度"
                           onClick={() => void handleUpdateProgress(Math.max(0, progressCurrentBase - 1))}
                           disabled={progressCurrentBase <= 0}
                         />
@@ -467,7 +482,14 @@ const TaskInfoModal: React.FC<Props> = ({
                           }}
                           style={{ width: 80 }}
                         />
-                        <Button icon={<PlusOutlined />} onClick={() => void handleUpdateProgress(progressCurrentBase + 1)} />
+                        <DSButton
+                          intent="solid"
+                          mode="outlined"
+                          iconOnly
+                          icon="plus"
+                          aria-label="增加进度"
+                          onClick={() => void handleUpdateProgress(progressCurrentBase + 1)}
+                        />
                       </Space>
                     )}
                   </div>
@@ -485,28 +507,28 @@ const TaskInfoModal: React.FC<Props> = ({
               fixedFooter
               footer={
                 <div className="paper-compact-actions">
-                  <Button onClick={() => setIsSupplementOpen(false)}>{TEXT.cancel}</Button>
-                  <Button type="primary" loading={isActing} onClick={() => void handleSubmitSupplement()}>
+                  <DSButton intent="solid" mode="secondary" onClick={() => setIsSupplementOpen(false)}>{TEXT.cancel}</DSButton>
+                  <DSButton intent="themed" mode="primary" loading={isActing} onClick={() => void handleSubmitSupplement()}>
                     {TEXT.confirm}
-                  </Button>
+                  </DSButton>
                 </div>
               }
               destroyOnHidden
             >
               <div className="paper-section-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <Segmented
+                <DSSegmented
                   options={[
                     { value: 'absolute', label: TEXT.editAbsolute },
                     { value: 'delta', label: TEXT.editDelta },
                   ]}
                   value={supplementMode}
-                  onChange={(value) => setSupplementMode(value as 'absolute' | 'delta')}
+                  onChange={(value) => setSupplementMode(value)}
                   aria-label="补录方式"
                   className="task-info-modal__supplement-mode"
                   data-testid="task-info-supplement-mode-switch"
                 />
                 <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-                  <div style={{ width: 88, color: 'var(--color-text-secondary)' }}>
+                  <div style={{ width: 88, color: 'var(--lm-ds-label-secondary)' }}>
                     {supplementMode === 'absolute' ? TEXT.newTotal : TEXT.increment}
                   </div>
                   <InputNumber
@@ -514,7 +536,7 @@ const TaskInfoModal: React.FC<Props> = ({
                     onChange={(value) => setSupplementValue(value || 0)}
                     style={{ flex: 1 }}
                   />
-                  <div style={{ color: 'var(--color-text-secondary)' }}>{progressConfig?.unit || ''}</div>
+                  <div style={{ color: 'var(--lm-ds-label-secondary)' }}>{progressConfig?.unit || ''}</div>
                 </div>
               </div>
             </PaperModal>
