@@ -1,17 +1,18 @@
 import React, { useEffect, useState } from 'react';
+import { InputNumber, Select } from 'antd';
 import {
-  Alert,
-  Button,
-  Card,
-  Checkbox,
-  Empty,
-  Input,
-  InputNumber,
-  Select,
-  Space,
-  Tag,
-  Typography,
-} from 'antd';
+  DSAlertCompat as Alert,
+  DSButtonCompat as Button,
+  DSCard as Card,
+  DSCheckboxCompat as Checkbox,
+  DSEmptyCompat as Empty,
+  DSInputCompat as Input,
+  DSParagraph as Paragraph,
+  DSSpace as Space,
+  DSTagCompat as Tag,
+  DSText as Text,
+  DSTextAreaCompat as TextArea,
+} from './dsPrimitives';
 import { describeDateRange } from '../../shared/ai/dateRangePhraseLexicon';
 import { describeRecurring } from '../../shared/ai/recurringPhraseLexicon';
 import type {
@@ -58,9 +59,9 @@ import { paperFloatingPanelClassNames } from '../paper';
 import { IconLabel } from '../generated-icons/IconLabel';
 import type { GeneratedIconName } from '../../assets/generated-icons/generatedIconManifest';
 
-const { Paragraph, Text } = Typography;
-const { TextArea } = Input;
 const aiCandidateSelectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
+
+
 
 interface CandidateCardsProps {
   result: AIAssistantParseResult | null;
@@ -813,7 +814,6 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
         }}
       >
         <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
           description="这里会按任务、总结、周回顾和健康候选展示 AI 的拆分结果。"
         />
       </div>
@@ -828,7 +828,6 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
     return (
       <Card title="候选结果" variant="borderless">
         <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
           description="这里会按任务、总结、周回顾和健康候选展示 AI 的拆分结果。"
         />
       </Card>
@@ -1040,7 +1039,6 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
       {!hasContent ? (
         <Card title="候选结果" variant="borderless">
           <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
             description={isDietRecordSource
               ? '这次没有产出可展示的健康补记候选。'
               : '这次解析没有产出可展示的候选内容。'}

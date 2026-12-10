@@ -1,5 +1,15 @@
 import { useCallback, useMemo } from 'react';
-import { Alert, Button, Card, Input, Space, Tag, Typography } from 'antd';
+import {
+  DSAlertCompat as Alert,
+  DSButtonCompat as Button,
+  DSCard as Card,
+  DSInputCompat as Input,
+  DSParagraph as Paragraph,
+  DSSpace as Space,
+  DSTagCompat as Tag,
+  DSText as Text,
+  DSTextAreaCompat as TextArea,
+} from '../../../components/AIAssistant/dsPrimitives';
 import CandidateCards from '../../../components/AIAssistant/CandidateCards';
 import type {
   AIInspectorSelection,
@@ -32,8 +42,6 @@ import {
 } from '../utils/aiAssistantPageHelpers';
 import type { useAIAssistantCandidateActions } from './useAIAssistantCandidateActions';
 import type { useAIAssistantMemoryAndCoach } from './useAIAssistantMemoryAndCoach';
-
-const { Paragraph, Text } = Typography;
 
 export interface UseAIAssistantInspectorContentOptions {
   parseResult: AIAssistantParseResult | null;
@@ -398,7 +406,7 @@ export function useAIAssistantInspectorContent({
                           disabled={interactionBusy}
                           placeholder="记忆标题"
                         />
-                        <Input.TextArea
+                        <TextArea
                           data-testid={`ai-memory-summary-${card.id}`}
                           value={memoryEdits[card.id].summary}
                           onChange={(event) => handleMemoryEditChange(card.id, { summary: event.target.value })}
@@ -509,7 +517,7 @@ export function useAIAssistantInspectorContent({
       <Paragraph type="secondary" style={{ marginBottom: 0 }}>
         基于已确认记忆和近期记录做本地回看。
       </Paragraph>
-      <Space.Compact style={{ width: '100%' }}>
+      <div className="aiwb-inspector-recall-row">
         <Input
           aria-label="本地回看输入"
           value={recallQuery}
@@ -525,7 +533,7 @@ export function useAIAssistantInspectorContent({
         >
           开始回看
         </Button>
-      </Space.Compact>
+      </div>
   
       {recallError ? (
         <Alert

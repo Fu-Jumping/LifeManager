@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button, Typography } from 'antd';
+import { DSButton, DSCheckbox } from '../design-system';
 import { PaperModal } from '../paper';
 import { COVERAGE_ROWS } from '../reflection-letter/coverageRows';
 import type { WeeklyReflectionPack } from '../../types/ai';
@@ -44,10 +44,10 @@ export const ReflectionConsentModal: React.FC<ReflectionConsentModalProps> = ({
       dataTestId="reflection-consent-modal"
     >
       <div className="weekly-reflection-preview" data-testid="reflection-consent-body">
-        <Typography.Paragraph>
+        <p className="weekly-reflection-preview-copy">
           将把以下最近 7 天（{pack ? `${pack.weekStart} 至 ${pack.weekEnd}` : '复盘窗口'}）的数据摘要
           发送给你配置的 AI 服务（{providerModel ?? '当前模型'}），生成结果只保存在本机，不会进入云同步。
-        </Typography.Paragraph>
+        </p>
         <ul className="weekly-reflection-preview-list" data-testid="reflection-consent-coverage">
           {COVERAGE_ROWS.map((row) => (
             <li key={row.key}>
@@ -55,37 +55,36 @@ export const ReflectionConsentModal: React.FC<ReflectionConsentModalProps> = ({
             </li>
           ))}
         </ul>
-        <label className="weekly-reflection-preview-check">
-          <input
-            type="checkbox"
-            checked={includeJournalExcerpts}
-            onChange={(event) => setIncludeJournalExcerpts(event.target.checked)}
-            data-testid="reflection-consent-journal-toggle"
-          />
-          <span>
-            附带每篇日记的前 120 字摘要（默认关闭；关闭时 AI 只知道写了几篇、各多少字）
-          </span>
-        </label>
+        <DSCheckbox
+          checked={includeJournalExcerpts}
+          onChange={setIncludeJournalExcerpts}
+          data-testid="reflection-consent-journal-toggle"
+        >
+          附带每篇日记的前 120 字摘要（默认关闭；关闭时 AI 只知道写了几篇、各多少字）
+        </DSCheckbox>
         {pack?.lastWeek && (
-          <Typography.Paragraph type="secondary">
+          <p className="weekly-reflection-preview-copy weekly-reflection-preview-copy--muted">
             还会回顾上一份复盘的行动：「{pack.lastWeek.actionTitle}」
             （任务状态：{pack.lastWeek.taskStatus === 'completed'
               ? '已完成'
               : pack.lastWeek.taskStatus === 'open'
                 ? '进行中/未完成'
                 : '未确认'}）
-          </Typography.Paragraph>
+          </p>
         )}
         <div className="weekly-reflection-preview-actions">
-          <Button onClick={onCancel}>先不复盘</Button>
-          <Button
-            type="primary"
+          <DSButton htmlType="button" mode="secondary" onClick={onCancel}>
+            先不复盘
+          </DSButton>
+          <DSButton
+            htmlType="button"
+            mode="primary"
             loading={loading}
             onClick={() => onConfirm(includeJournalExcerpts)}
             data-testid="reflection-consent-confirm"
           >
             确认并发起复盘
-          </Button>
+          </DSButton>
         </div>
       </div>
     </PaperModal>

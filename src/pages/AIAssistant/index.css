@@ -373,9 +373,10 @@
 .aiwb-workspace__main {
   position: relative;
   display: flex;
-  flex: 1;
+  flex: 1 1 auto;
   flex-direction: column;
-  min-width: 0;
+  /* 窄窗两侧栏同时展开时，主栏仍保留可读与可点击的底线宽度 */
+  min-width: min(340px, 40vw);
   min-height: 0;
   background: var(--awb-surface);
   border-right: 0;
@@ -1540,6 +1541,7 @@ button.aiwb-trace__steprow:focus-visible {
 
 .aiwb-composer-zone {
   flex-shrink: 0;
+  min-width: 0;
   background: var(--awb-surface);
   padding: 18px 28px 20px;
 }
@@ -1549,6 +1551,7 @@ button.aiwb-trace__steprow:focus-visible {
   flex-direction: column;
   row-gap: 8px;
   width: 100%;
+  min-width: 0;
   max-width: var(--awb-column-max);
   margin: 0 auto;
   border: 1px solid var(--awb-border-strong);
@@ -1566,24 +1569,33 @@ button.aiwb-trace__steprow:focus-visible {
 
 .aiwb-composer__pills {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   column-gap: 8px;
+  row-gap: 8px;
+  min-width: 0;
 }
 
 .aiwb-composer__pills-left {
   display: inline-flex;
+  flex: 1 1 240px;
   flex-wrap: wrap;
   align-items: center;
   column-gap: 6px;
   row-gap: 6px;
+  min-width: 0;
 }
 
 .aiwb-composer__pills-right {
   display: inline-flex;
+  flex: 0 1 auto;
   flex-shrink: 0;
+  flex-wrap: wrap;
   align-items: center;
   column-gap: 6px;
+  row-gap: 6px;
+  min-width: 0;
   margin-left: auto;
 }
 
@@ -2041,6 +2053,7 @@ button.aiwb-trace__steprow:focus-visible {
 
 .aiwb-send {
   display: inline-flex;
+  flex: none;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
@@ -2078,9 +2091,17 @@ button.aiwb-trace__steprow:focus-visible {
 
 /* ---------- 规格 AREA-21：启动态（2026-10-12 升级：大问候 + 图标快捷卡） ---------- */
 
+.aiwb-startup-shell {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
 .aiwb-startup-center {
   display: flex;
-  flex: 1;
+  flex: 1 1 auto;
   flex-direction: column;
   align-items: center;
   justify-content: safe center;
@@ -2186,7 +2207,7 @@ button.aiwb-trace__steprow:focus-visible {
 
 .aiwb-composer-zone--startup {
   width: 100%;
-  padding: 0;
+  padding: 8px 28px 20px;
 }
 
 /* ---------- 规格 AREA-16/17：右栏（头部水平页签轨 + 展开/折叠按钮 + 可拖拽调宽） ---------- */
@@ -2363,9 +2384,135 @@ button.aiwb-trace__steprow:focus-visible {
 .aiwb-panel__body {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   padding: 14px 14px 18px;
+  overflow-x: hidden;
   overflow-y: auto;
   background: var(--awb-bg);
+}
+
+/* 候选区标准容器：替代旧 AntD Card，统一纸面边界与标题带 */
+.aiwb-candidate-section {
+  margin-bottom: 12px;
+  border: 1px solid var(--awb-border);
+  border-radius: var(--awb-radius-card);
+  background: var(--awb-bg);
+  overflow: hidden;
+}
+
+.aiwb-candidate-section--borderless {
+  border-color: transparent;
+  background: transparent;
+}
+
+.aiwb-candidate-section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--awb-divider);
+  background: var(--awb-surface-subtle);
+  padding: 9px 12px;
+  color: var(--awb-text-title);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.aiwb-candidate-section__extra {
+  flex: none;
+  font-weight: 500;
+}
+
+.aiwb-candidate-section__body {
+  padding: 12px;
+}
+
+.aiwb-candidate-section--compact .aiwb-candidate-section__body {
+  padding: 10px 12px;
+}
+
+.aiwb-ds-text--secondary {
+  color: var(--awb-text-muted);
+}
+
+.aiwb-ds-paragraph {
+  color: var(--awb-text);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.aiwb-candidate-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 10px;
+  border: 1px solid var(--awb-border);
+  border-radius: var(--awb-radius-card);
+  background: var(--awb-surface-soft);
+  padding: 10px 12px;
+  color: var(--awb-text);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.aiwb-candidate-alert--error {
+  border-color: var(--awb-danger);
+  background: var(--awb-danger-soft);
+  color: var(--awb-danger-strong);
+}
+
+.aiwb-candidate-alert--warning {
+  border-color: var(--awb-warn);
+  background: var(--awb-warn-soft);
+  color: var(--awb-warn-strong);
+}
+
+.aiwb-candidate-alert--success {
+  border-color: var(--awb-accent-line);
+  background: var(--awb-accent-soft);
+  color: var(--awb-accent-strong);
+}
+
+.aiwb-candidate-alert__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.aiwb-candidate-alert__title {
+  display: block;
+  font-weight: 600;
+}
+
+.aiwb-candidate-alert__desc {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.aiwb-candidate-alert__action {
+  flex: none;
+}
+
+.aiwb-candidate-empty {
+  margin: 20px 0;
+  color: var(--awb-text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.aiwb-inspector-recall-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.aiwb-inspector-recall-row .lm-ds-input-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 /* 面板内容通用卡片族（规格 AREA-18，供插槽内容复用的类名） */
@@ -2615,17 +2762,17 @@ html[data-color-mode='dark'] .aiwb-panel__body .ant-card .ant-card {
 @media (max-width: 1080px) {
   .aiwb-sidebar,
   .aiwb-sidebar__inner {
-    max-width: 240px;
+    max-width: min(240px, 24vw);
   }
 
   .aiwb-panel[data-open="true"],
   .aiwb-panel__inner {
-    max-width: 320px;
+    max-width: min(320px, 28vw);
   }
 
   .aiwb-stream,
   .aiwb-startup-center {
-    padding: 20px 24px;
+    padding: 20px 20px;
   }
 
   .aiwb-header {
@@ -2637,7 +2784,11 @@ html[data-color-mode='dark'] .aiwb-panel__body .ant-card .ant-card {
   }
 
   .aiwb-composer-zone {
-    padding: 14px 20px 16px;
+    padding: 14px 16px 16px;
+  }
+
+  .aiwb-composer-zone--startup {
+    padding: 8px 16px 16px;
   }
 
   .aiwb-startup__cards {

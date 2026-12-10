@@ -2,6 +2,15 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatShell } from './ChatShell';
+
+const nodeFs = (
+  process as unknown as {
+    getBuiltinModule: (moduleName: 'fs') => {
+      readFileSync: (path: string, encoding: 'utf8') => string;
+    };
+  }
+).getBuiltinModule('fs');
+const aiAssistantCss = nodeFs.readFileSync('src/pages/AIAssistant/index.css', 'utf8');
 import {
   AI_CHAT_INSPECTOR_WIDTH_STORAGE_KEY,
   AI_CHAT_SIDEBAR_WIDTH_STORAGE_KEY,
@@ -272,5 +281,58 @@ describe('ChatShell clarificationDock 插槽（输入框上方提问卡片）', 
 
     // 不传插槽时不留任何空壳 DOM：footer 内只有 composer。
     expect(getFooterChildrenText()).toEqual(['Composer Slot']);
+  });
+
+  it('keeps the send button reachable when both side panes are open in a 960px narrow window', () => {
+    const originalWidth = window.innerWidth;
+    window.innerWidth = 960;
+    const onSend = vi.fn();
+
+    render(
+      <ChatShell
+        header={<div>Header</div>}
+        sidebar={<div data-testid="narrow-sidebar">侧栏</div>}
+        sidebarOpen
+        stream={<div>Stream</div>}
+        inspector={<div data-testid="narrow-inspector">详情</div>}
+        inspectorOpen
+        composer={(
+          <div className="aiwb-composer">
+            <div className="aiwb-composer__pills">
+              <div className="aiwb-composer__pills-left">
+                <button type="button" className="aiwb-chip-toggle">模型</button>
+              </div>
+              <div className="aiwb-composer__pills-right">
+                <button type="button" className="aiwb-send" aria-label="发送" onClick={onSend}>
+                  发送
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      />,
+    );
+
+    expect(screen.getByTestId('narrow-sidebar')).toBeInTheDocument();
+    expect(screen.getByTestId('narrow-inspector')).toBeInTheDocument();
+
+    const sendButton = screen.getByRole('button', { name: '发送' });
+    expect(sendButton).toBeVisible();
+    fireEvent.click(sendButton);
+    expect(onSend).toHaveBeenCalledTimes(1);
+
+    // 布局合同：主栏最小宽度 + 双侧栏窄窗收口 + 控件行换行，三者共同防止发送钮被右栏挤挡。
+    expect(aiAssistantCss).toMatch(
+      /\.aiwb-workspace__main\s*\{[^}]*min-width:\s*min\(340px,\s*40vw\)/s,
+    );
+    expect(aiAssistantCss).toMatch(
+      /\.aiwb-composer__pills\s*\{[^}]*flex-wrap:\s*wrap/s,
+    );
+    expect(aiAssistantCss).toMatch(
+      /@media \(max-width: 1080px\)[\s\S]*\.aiwb-panel\[data-open="true"\],\s*\n\s*\.aiwb-panel__inner\s*\{[^}]*max-width:\s*min\(320px,\s*28vw\)/,
+    );
+    expect(aiAssistantCss).toMatch(/\.aiwb-send\s*\{[^}]*flex:\s*none/s);
+
+    window.innerWidth = originalWidth;
   });
 });

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert, Button, Space, Tag, Typography } from 'antd';
+import { DSButton, DSTag, type DSTagColor } from '../design-system';
 import { isProviderFallbackSurface } from '../../shared/ai/surfacePolicy';
 import type {
   AIConnectionValidationResult,
@@ -9,7 +9,129 @@ import type {
   AISecretStorageMode,
 } from '../../shared/ai/providerTypes';
 
-const { Text } = Typography;
+const Text: React.FC<React.HTMLAttributes<HTMLSpanElement> & { type?: 'secondary' }> = ({
+  type,
+  style,
+  children,
+  ...rest
+}) => (
+  <span
+    style={{
+      color: type === 'secondary' ? 'var(--lm-paper-text-secondary)' : 'var(--lm-paper-text)',
+      ...style,
+    }}
+    {...rest}
+  >
+    {children}
+  </span>
+);
+
+const Space: React.FC<{
+  orientation?: 'horizontal' | 'vertical';
+  size?: number | [number, number];
+  wrap?: boolean;
+  style?: React.CSSProperties;
+  children?: React.ReactNode;
+}> = ({ orientation = 'horizontal', size = 8, wrap = false, style, children }) => (
+  <div
+    style={{
+      display: 'flex',
+      flexDirection: orientation === 'vertical' ? 'column' : 'row',
+      flexWrap: wrap ? 'wrap' : 'nowrap',
+      gap: Array.isArray(size) ? `${size[1]}px ${size[0]}px` : `${size}px`,
+      minWidth: 0,
+      ...style,
+    }}
+  >
+    {children}
+  </div>
+);
+
+const TAG_COLOR_MAP: Record<string, DSTagColor> = {
+  green: 'green',
+  orange: 'yellow',
+  gold: 'yellow',
+  blue: 'blue',
+  purple: 'purple',
+  red: 'red',
+  default: 'grey',
+};
+
+const Tag: React.FC<{
+  color?: string;
+  title?: string;
+  children?: React.ReactNode;
+}> = ({ color, title, children }) => (
+  <DSTag color={color ? (TAG_COLOR_MAP[color] ?? 'themed') : 'grey'} title={title}>
+    {children}
+  </DSTag>
+);
+
+const Button: React.FC<{
+  type?: 'primary' | 'default';
+  onClick?: () => void;
+  children?: React.ReactNode;
+}> = ({ type = 'default', onClick, children }) => (
+  <DSButton
+    htmlType="button"
+    mode={type === 'primary' ? 'primary' : 'secondary'}
+    size="md"
+    onClick={onClick}
+  >
+    {children}
+  </DSButton>
+);
+
+const ALERT_TONES = {
+  error: {
+    border: 'var(--lm-paper-danger)',
+    background: 'var(--lm-paper-danger-soft)',
+    color: 'var(--lm-paper-danger-strong)',
+  },
+  warning: {
+    border: 'var(--lm-paper-warn)',
+    background: 'var(--lm-paper-warn-soft)',
+    color: 'var(--lm-paper-warn-strong)',
+  },
+  success: {
+    border: 'var(--lm-paper-accent-line)',
+    background: 'var(--lm-paper-accent-soft)',
+    color: 'var(--lm-paper-accent-strong)',
+  },
+  info: {
+    border: 'var(--lm-paper-accent-line)',
+    background: 'var(--lm-paper-accent-soft)',
+    color: 'var(--lm-paper-accent-strong)',
+  },
+} as const;
+
+const Alert: React.FC<{
+  type?: keyof typeof ALERT_TONES;
+  showIcon?: boolean;
+  title?: React.ReactNode;
+  description?: React.ReactNode;
+  'data-testid'?: string;
+}> = ({ type = 'info', title, description, ...rest }) => {
+  const tone = ALERT_TONES[type];
+  return (
+    <div
+      role={type === 'error' ? 'alert' : 'status'}
+      data-testid={rest['data-testid']}
+      style={{
+        border: `1px solid ${tone.border}`,
+        borderRadius: 'var(--lm-paper-radius-md)',
+        background: tone.background,
+        color: tone.color,
+        padding: '10px 12px',
+        fontSize: 13,
+        lineHeight: 1.55,
+      }}
+    >
+      <strong style={{ display: 'block', fontWeight: 600 }}>{title}</strong>
+      {description !== undefined ? <div style={{ marginTop: 6 }}>{description}</div> : null}
+    </div>
+  );
+};
 
 interface ProviderStatusBannerProps {
   configured: boolean;

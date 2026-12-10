@@ -45,6 +45,21 @@
   margin-bottom: 16px;
 }
 
+.weekly-reflection-letter-header h4 {
+  margin: 0;
+  color: var(--weekly-reflection-ink);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.weekly-reflection-letter-header p {
+  margin: 0;
+  color: var(--weekly-reflection-ink-soft);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 .weekly-reflection-letter-section {
   margin-bottom: 20px;
   display: flex;
@@ -161,6 +176,24 @@
   margin-top: 8px;
 }
 
+.weekly-reflection-preview-copy {
+  margin: 0;
+  color: var(--lm-paper-text);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.weekly-reflection-preview-copy--muted {
+  color: var(--lm-paper-text-secondary);
+}
+
+.weekly-reflection-preview .lm-ds-checkbox {
+  align-items: flex-start;
+  color: var(--lm-paper-text);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
 .weekly-reflection-action-input {
   width: 100%;
   padding: 8px 12px;
@@ -185,6 +218,15 @@
   background: rgba(255, 254, 249, 0.9);
   border: 1px dashed rgba(181, 200, 158, 0.9);
   border-radius: 8px;
+}
+
+.weekly-reflection-action-proposal__meta {
+  color: var(--weekly-reflection-ink-soft);
+  font-size: 12px;
+}
+
+.weekly-reflection-action > .lm-ds-btn {
+  align-self: flex-start;
 }
 
 .weekly-reflection-action-committed {

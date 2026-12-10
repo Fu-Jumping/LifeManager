@@ -303,8 +303,10 @@ export const ChatShell = ({
         ) : null}
         <div className="aiwb-workspace__main">
           {isEmpty ? (
-            <div className="aiwb-startup-center">
-              {startup}
+            <div className="aiwb-startup-shell">
+              <div className="aiwb-startup-center">
+                {startup}
+              </div>
               <footer
                 className="aiwb-composer-zone aiwb-composer-zone--startup"
                 aria-label="输入区"

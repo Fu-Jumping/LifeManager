@@ -2328,7 +2328,7 @@ describe('AIAssistantPage', () => {
 
     expect(await screen.findByText('Today task')).toBeInTheDocument();
 
-    const tagTexts = Array.from(container.querySelectorAll('.ant-tag'))
+    const tagTexts = Array.from(container.querySelectorAll('.lm-ds-tag, .ant-tag'))
       .map((tag) => tag.textContent?.trim())
       .filter((text): text is string => Boolean(text));
 
@@ -2677,6 +2677,36 @@ describe('AIAssistantPage', () => {
     expect(
       shell.querySelector('.aiwb-composer-zone')?.getAttribute('style') ?? '',
     ).not.toContain('height');
+  });
+
+  it('keeps the send button fully clickable with both side panes open in a 960px window', async () => {
+    const originalWidth = window.innerWidth;
+    window.innerWidth = 960;
+    parseInputMock.mockResolvedValue(createParseSuccessResult({}));
+
+    try {
+      renderPage({ surfaceMode: 'workbench' });
+
+      const sidebar = await screen.findByTestId('ai-chat-sidebar');
+      const inspector = screen.getByTestId('ai-chat-inspector');
+      expect(sidebar).toHaveAttribute('data-open', 'true');
+      expect(inspector).toHaveAttribute('data-open', 'true');
+
+      const input = screen.getByRole('textbox', { name: 'AI 输入' });
+      const sendButton = screen.getByRole('button', { name: '发送' });
+      expect(sendButton).toBeVisible();
+
+      await submitMainParseInput(input, sendButton as HTMLButtonElement, '窄窗里也要能发送');
+
+      await waitFor(() => {
+        expect(parseInputMock).toHaveBeenCalledWith(
+          expect.objectContaining({ input: '窄窗里也要能发送' }),
+          expect.objectContaining({ runId: expect.stringMatching(/^ai-run:/) }),
+        );
+      });
+    } finally {
+      window.innerWidth = originalWidth;
+    }
   });
 
   it('passes edited task candidate timing and color fields to task confirmation', async () => {
@@ -3251,8 +3281,8 @@ describe('AIAssistantPage', () => {
     await screen.findByText('今日总结草稿（不展示到日记库）');
 
     const confirmButton = document
-      .querySelector('.ant-card-bordered.ant-card-small')
-      ?.querySelector('button.ant-btn-primary') as HTMLButtonElement | null;
+      .querySelector('.aiwb-candidate-section--compact')
+      ?.querySelector('button.lm-ds-btn--primary') as HTMLButtonElement | null;
     expect(confirmButton).not.toBeNull();
     expect(confirmButton).toBeEnabled();
 
