@@ -16,7 +16,7 @@
     "server:dev": "npm --prefix apps/server run start:dev",
     "server:test": "npm --prefix apps/server run test",
     "test": "npm run test:renderer && npm run test:electron",
-    "test:renderer": "vitest run",
+    "test:renderer": "vitest run --maxWorkers=8",
     "test:electron": "vitest run --config vitest.electron.config.ts"
   },
   "dependencies": {
