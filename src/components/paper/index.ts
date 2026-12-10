@@ -17,10 +17,7 @@ export {
   paperFloatingPanelClassNames,
 } from './paperFloatingPanel';
 export {
-  PaperButton,
   PaperPage,
   PaperPopover,
-  PaperTabs,
-  PaperTag,
 } from './Paper';
 export * from '../design-system';

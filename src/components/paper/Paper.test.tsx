@@ -2,12 +2,9 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  PaperButton,
   PaperModal,
   PaperPage,
   PaperPopover,
-  PaperTabs,
-  PaperTag,
 } from './index';
 
 describe('Paper components', () => {
@@ -51,68 +48,19 @@ describe('Paper components', () => {
   it('exposes reading and workbench page landmarks without dropping caller content', () => {
     const { rerender } = render(
       <PaperPage variant="reading" data-testid="reading-page">
-        <PaperButton type="primary">新建任务</PaperButton>
-        <PaperTag tone="accent">进行中</PaperTag>
+        <button type="button">新建任务</button>
+        <span>进行中</span>
       </PaperPage>,
     );
 
     expect(screen.getByRole('main', { name: '' })).toBe(screen.getByTestId('reading-page'));
     expect(screen.getByRole('button', { name: '新建任务' })).toBeInTheDocument();
-    expect(screen.getByText('进行中')).toHaveClass('paper-tag--accent');
+    expect(screen.getByText('进行中')).toBeInTheDocument();
     expect(screen.getByTestId('reading-page')).toHaveClass('paper-page--reading');
 
     rerender(<PaperPage variant="workbench" data-testid="workbench-page">工作区</PaperPage>);
     expect(screen.getByTestId('workbench-page')).toHaveClass('paper-page--workbench');
     expect(screen.getByTestId('workbench-page')).toHaveTextContent('工作区');
-  });
-
-  it('moves keyboard selection between task views and blocks disabled tabs', () => {
-    const onChange = vi.fn();
-    const { rerender } = render(
-      <PaperTabs
-        ariaLabel="任务视图"
-        items={[{ value: 'table', label: '列表' }, { value: 'kanban', label: '看板' }]}
-        activeKey="table"
-        onChange={onChange}
-      />,
-    );
-
-    fireEvent.click(screen.getByRole('tab', { name: '看板' }));
-    expect(onChange).toHaveBeenLastCalledWith('kanban');
-    const tableTab = screen.getByRole('tab', { name: '列表' });
-    tableTab.focus();
-    fireEvent.keyDown(tableTab, { key: 'ArrowRight' });
-    expect(onChange).toHaveBeenLastCalledWith('kanban');
-    fireEvent.keyDown(tableTab, { key: 'End' });
-    expect(onChange).toHaveBeenLastCalledWith('kanban');
-    fireEvent.keyDown(tableTab, { key: 'Home' });
-    expect(onChange).toHaveBeenLastCalledWith('table');
-
-    rerender(
-      <PaperTabs
-        ariaLabel="任务视图"
-        items={[{ value: 'table', label: '列表' }, { value: 'kanban', label: '看板' }]}
-        activeKey="table"
-        onChange={onChange}
-        disabled
-      />,
-    );
-    expect(screen.getAllByRole('tab')[0]).toBeDisabled();
-    expect(screen.getAllByRole('tab')[1]).toBeDisabled();
-  });
-
-  it('keeps primary button activation and paper tag tones observable', () => {
-    const onClick = vi.fn();
-    render(
-      <>
-        <PaperButton type="primary" onClick={onClick}>保存任务</PaperButton>
-        <PaperTag tone="danger">已逾期</PaperTag>
-      </>,
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
-    expect(onClick).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('已逾期')).toHaveClass('paper-tag--danger');
   });
 
   it('preserves modal close behavior while using the paper modal shell', async () => {
