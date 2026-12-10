@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { App, Calendar, Card, Drawer, Typography } from 'antd';
+import { App, Calendar, ConfigProvider } from 'antd';
+import zhCN from 'antd/locale/zh_CN';
 import dayjs, { type Dayjs } from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
@@ -8,12 +9,10 @@ import type { DBData, Habit, HabitRecord } from '../types';
 import { findActiveHabitRecord, isActiveHabit, isActiveHabitRecord } from '../utils/syncFilters';
 import HabitForm from '../components/HabitForm';
 import PageLoadingState from '../components/PageLoadingState';
-import { paperModalCompatClassNames } from '../components/paper';
+import { PaperModal } from '../components/paper';
 import PaperEmptyState from './ProjectCompanion/components/PaperEmptyState';
 import HabitTrackerScene from './HabitTracker/HabitTrackerScene';
 import { PROJECT_COMPANION_CREATE_EVENT, useProjectCompanionToast } from './ProjectCompanion/pcToastContext';
-
-const { Title, Text } = Typography;
 
 interface HabitTrackerProps {
   onNavigate?: (key: string) => void;
@@ -192,21 +191,53 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false, railNode 
       />
 
       {selectedStatsHabit ? (
-        <Drawer
+        <PaperModal
           title={selectedStatsHabit.title}
-          width={500}
-          onClose={() => setStatsVisible(false)}
+          subtitle="习惯统计"
           open={statsVisible}
-          rootClassName={paperModalCompatClassNames.drawer}
+          onClose={() => setStatsVisible(false)}
+          kind="detail"
+          size="standard"
+          width={560}
+          dataTestId="habit-stats-modal"
+          closeLabel="关闭习惯统计"
         >
-          <Card>
-            <div style={{ display: 'flex', justifyContent: 'space-around', textAlign: 'center' }}>
-              <div><Title level={2} style={{ margin: 0, color: 'var(--color-primary)' }}>{calculateStreak(selectedStatsHabit.id)}</Title><Text type="secondary">当前连续</Text></div>
-              <div><Title level={2} style={{ margin: 0, color: '#52c41a' }}>{selectedRecords.filter((record) => record.completed).length}</Title><Text type="secondary">累计打卡</Text></div>
+          <div className="habit-stats-grid">
+            <div className="habit-stats-cell">
+              <strong className="habit-stats-value habit-stats-value--current">
+                {calculateStreak(selectedStatsHabit.id)}
+              </strong>
+              <span className="habit-stats-label">当前连续</span>
             </div>
-          </Card>
-          <Title level={5}>打卡日历</Title>
-          <Calendar fullscreen={false} value={selectedDate} onSelect={(date) => setSelectedDate(date)} dateFullCellRender={(date) => <div style={{ borderRadius: 4, background: getRecord(selectedStatsHabit.id, date)?.completed ? `${selectedStatsHabit.color || '#206236'}30` : 'transparent', textAlign: 'center' }}>{date.date()}</div>} />
+            <div className="habit-stats-cell">
+              <strong className="habit-stats-value">
+                {selectedRecords.filter((record) => record.completed).length}
+              </strong>
+              <span className="habit-stats-label">累计打卡</span>
+            </div>
+          </div>
+          <div className="habit-stats-section-head">打卡日历</div>
+          <ConfigProvider locale={zhCN}>
+            <Calendar
+              fullscreen={false}
+              headerRender={() => null}
+              value={selectedDate}
+              onSelect={(date) => setSelectedDate(date)}
+              fullCellRender={(date) => (
+                <div
+                  className="habit-stats-day"
+                  data-done={getRecord(selectedStatsHabit.id, date)?.completed ? 'true' : 'false'}
+                  style={{
+                    background: getRecord(selectedStatsHabit.id, date)?.completed
+                      ? `${selectedStatsHabit.color || '#206236'}30`
+                      : 'transparent',
+                  }}
+                >
+                  {date.date()}
+                </div>
+              )}
+            />
+          </ConfigProvider>
           {selectedRecords.length === 0 ? (
             <PaperEmptyState
               icon="cardHabits"
@@ -215,7 +246,7 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({ embedded = false, railNode 
               title="暂无记录"
             />
           ) : null}
-        </Drawer>
+        </PaperModal>
       ) : null}
     </div>
   );

@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState, useRef, useMemo } from 'react';
-import { App, Button, Typography } from 'antd';
+import { App } from 'antd';
+import { DSButton } from '../components/design-system';
 import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
@@ -40,7 +41,6 @@ dayjs.locale('zh-cn');
 
 const MarkdownEditor = lazy(() => import('../components/MarkdownEditor'));
 
-const { Text } = Typography;
 
 const SupplementaryFocusModal = lazy(() => import('../components/SupplementaryFocusModal'));
 const TomorrowPlanningModal = lazy(() => import('../components/TomorrowPlanningModal'));
@@ -1008,17 +1008,17 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         closeLabel="关闭今日记录模板设置"
         dataTestId="daily-summary-template-paper-modal"
         footer={[
-          <Button key="cancel" onClick={() => setIsTemplateModalVisible(false)}>
+          <DSButton key="cancel" mode="outlined" onClick={() => setIsTemplateModalVisible(false)}>
             取消
-          </Button>,
-          <Button key="save" type="primary" onClick={handleSaveTemplate}>
+          </DSButton>,
+          <DSButton key="save" onClick={handleSaveTemplate}>
             保存
-          </Button>,
+          </DSButton>,
         ]}
       >
         <div className="paper-form-stack">
         <section className="paper-section-card">
-            <Text type="secondary">在此设置今日记录的默认模板。新的一天开始时，今日记录将自动填充此内容。</Text>
+            <span style={{ color: 'var(--lm-paper-text-secondary)' }}>在此设置今日记录的默认模板。新的一天开始时，今日记录将自动填充此内容。</span>
         </section>
         <section className="paper-section-card">
         <div className="paper-field-preview" style={{ overflow: 'hidden' }}>

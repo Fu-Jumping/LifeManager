@@ -133,18 +133,18 @@ describe('CourseDetailModal command wiring', () => {
     );
 
     await waitFor(() => {
-      expect(document.querySelector('button.ant-btn-link')).not.toBeNull();
+      expect(screen.getByTestId('course-detail-note-edit')).toBeInTheDocument();
     });
-    fireEvent.click(document.querySelector('button.ant-btn-link') as HTMLButtonElement);
+    fireEvent.click(screen.getByTestId('course-detail-note-edit'));
 
     fireEvent.change(await screen.findByRole('textbox'), {
       target: { value: 'Bring printed slides' },
     });
 
     await waitFor(() => {
-      expect(document.querySelector('button.ant-btn-primary')).not.toBeNull();
+      expect(screen.getByTestId('course-detail-note-save')).toBeInTheDocument();
     });
-    fireEvent.click(document.querySelector('button.ant-btn-primary') as HTMLButtonElement);
+    fireEvent.click(screen.getByTestId('course-detail-note-save'));
 
     await waitFor(() => {
       expect(saveCourseExceptionMock).toHaveBeenCalledWith(
@@ -203,18 +203,18 @@ describe('CourseDetailModal command wiring', () => {
     );
 
     await waitFor(() => {
-      expect(document.querySelector('button.ant-btn-link')).not.toBeNull();
+      expect(screen.getByTestId('course-detail-note-edit')).toBeInTheDocument();
     });
-    fireEvent.click(document.querySelector('button.ant-btn-link') as HTMLButtonElement);
+    fireEvent.click(screen.getByTestId('course-detail-note-edit'));
 
     fireEvent.change(await screen.findByRole('textbox'), {
       target: { value: '   ' },
     });
 
     await waitFor(() => {
-      expect(document.querySelector('button.ant-btn-primary')).not.toBeNull();
+      expect(screen.getByTestId('course-detail-note-save')).toBeInTheDocument();
     });
-    fireEvent.click(document.querySelector('button.ant-btn-primary') as HTMLButtonElement);
+    fireEvent.click(screen.getByTestId('course-detail-note-save'));
 
     await waitFor(() => {
       expect(softDeleteCourseExceptionMock).toHaveBeenCalledWith('exception-1');
@@ -263,8 +263,8 @@ describe('CourseDetailModal command wiring', () => {
 
     expect(infoRow).not.toBeNull();
     expect(infoRow).toHaveStyle({ flexWrap: 'wrap' });
-    expect(emptyNote?.getAttribute('style')).toContain('background: var(--color-bg-subtle)');
-    expect(emptyNote?.getAttribute('style')).toContain('color: var(--color-text-tertiary)');
-    expect(emptyNote?.getAttribute('style')).toContain('border: 1px solid var(--color-border-light)');
+    expect(emptyNote?.getAttribute('style')).toContain('background: var(--lm-paper-surface-subtle)');
+    expect(emptyNote?.getAttribute('style')).toContain('color: var(--lm-paper-text-tertiary)');
+    expect(emptyNote?.getAttribute('style')).toContain('border: 1px solid var(--lm-paper-line)');
   });
 });

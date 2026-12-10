@@ -1,7 +1,6 @@
 // src/pages/Calendar/index.tsx
 import React, { Suspense, lazy, useState, useEffect, useMemo, useRef } from 'react';
-import { App, Button, Space, List } from 'antd';
-import { EditOutlined, PlusOutlined } from '@ant-design/icons';
+import { App } from 'antd';
 import dayjs from 'dayjs';
 import weekOfYear from 'dayjs/plugin/weekOfYear';
 import isoWeek from 'dayjs/plugin/isoWeek';
@@ -30,6 +29,12 @@ import {
 } from './utils';
 import PageLoadingState from '../../components/PageLoadingState';
 import { PaperModal } from '../../components/paper';
+import {
+  DSCalendarWeek,
+  DSButton,
+  DSGhostButton,
+  FigmaIcon,
+} from '../../components/design-system';
 import { formatMonthDay } from '../../utils/dateFormatting';
 import type {
   AIAssistantCalendarSourceState,
@@ -656,14 +661,16 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         data-testid="calendar-paper-toolbar"
       >
         <div className="cal-topbar__left">
-          <button
-            type="button"
-            className="paper-btn paper-btn--sm paper-btn--icon sidebar-toggle"
+          <DSGhostButton
+            size="md"
+            iconOnly
+            className="sidebar-toggle"
             id="cal-toggle-left-btn"
             data-side="left"
             aria-expanded={leftOpen}
             aria-label="切换侧边日期与待排栏"
             title="切换侧边日期与待排栏"
+            icon={<FigmaIcon name="sidebar-right" size={16} className="i" />}
             onClick={() => {
               setLeftOpen((open) => {
                 const next = !open;
@@ -673,9 +680,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
                 return next;
               });
             }}
-          >
-            <svg className="i" viewBox="0 0 96 96" aria-hidden="true" focusable="false"><path d="M34.8 81H61.2C68.4876 81 72.1314 81 74.8635 79.47C76.7943 78.3886 78.3886 76.7943 79.47 74.8635C81 72.1314 81 68.4876 81 61.2V34.8C81 27.5124 81 23.8686 79.47 21.1365C78.3886 19.2057 76.7943 17.6114 74.8635 16.53C72.1314 15 68.4876 15 61.2 15H34.8C27.5124 15 23.8686 15 21.1365 16.53C19.2057 17.6114 17.6114 19.2057 16.53 21.1365C15 23.8686 15 27.5124 15 34.8V61.2C15 68.4876 15 72.1314 16.53 74.8635C17.6114 76.7943 19.2057 78.3886 21.1365 79.47C23.8686 81 27.5124 81 34.8 81Z" strokeWidth="6" stroke="currentColor" fill="none" /><path d="M57 15H61.2C68.4876 15 72.1314 15 74.8635 16.53C76.7943 17.6114 78.3886 19.2057 79.47 21.1365C81 23.8686 81 27.5124 81 34.8V61.2C81 68.4876 81 72.1314 79.47 74.8635C78.3886 76.7943 76.7943 78.3886 74.8635 79.47C72.1314 81 68.4876 81 61.2 81H57V15Z" strokeWidth="6" strokeLinejoin="round" stroke="currentColor" fill="none" /></svg>
-          </button>
+          />
 
           <div className="cal-title-block">
             <img className="cal-hero-glyph" src={calendarHero} alt="" aria-hidden="true" />
@@ -687,8 +692,10 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
               aria-label={`${inSemester ? `第 ${weekNum} 周` : '学期外'}，${currentSemester?.name || '未设置学期'}，点击修改学期设置`}
               onClick={() => setIsSemesterConfigModalVisible(true)}
             >
-              <span className="cal-week-badge__dot" aria-hidden="true" />
-              <span id="cal-week-label">{inSemester ? `第 ${weekNum} 周` : '学期外'}</span>
+              <DSCalendarWeek
+                size={16}
+                label={<span id="cal-week-label">{inSemester ? `第 ${weekNum} 周` : '学期外'}</span>}
+              />
               <span className="cal-week-badge__tip" id="cal-week-tip">
                 {currentSemester?.name || '未设置学期'}（共 {semesterWeeks} 周）· {weekDays[0].format('M月D日')} - {weekDays[6].format('M月D日')}
               </span>
@@ -697,11 +704,11 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
 
           <div className="cal-week-nav" role="group" aria-label="切换周次">
             <button type="button" className="cal-nav-btn" id="cal-prev-week-btn" aria-label="上一周" title="上一周" data-testid="calendar-prev-week-button" onClick={goPrevWeek}>
-              <svg className="i" viewBox="0 0 96 96" aria-hidden="true" focusable="false"><path d="M57 21L30 48L57 75" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" fill="none" /></svg>
+              <FigmaIcon name="chevron-left" size={15} className="i" />
             </button>
             <button type="button" className={`cal-nav-btn cal-nav-btn--today${isCurrentWeek ? ' is-current' : ''}`} id="cal-today-btn" aria-label="回到本周" title="回到本周" data-testid="calendar-today-button" onClick={goToday}>本周</button>
             <button type="button" className="cal-nav-btn" id="cal-next-week-btn" aria-label="下一周" title="下一周" data-testid="calendar-next-week-button" onClick={goNextWeek}>
-              <svg className="i" viewBox="0 0 96 96" aria-hidden="true" focusable="false"><path d="M39 21L66 48L39 75" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" fill="none" /></svg>
+              <FigmaIcon name="chevron-right" size={15} className="i" />
             </button>
           </div>
         </div>
@@ -722,21 +729,24 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
               setRightOpen(true);
             }}
           >
-            <svg className="i" viewBox="0 0 96 96" aria-hidden="true" focusable="false"><path d="M24 74V52M48 74V26M72 74V42" strokeWidth="6" strokeLinecap="round" stroke="currentColor" fill="none" /></svg>
+            <FigmaIcon name="bar-chart" size={14} className="i" />
             <span>本周概览</span>
           </button>
           <button type="button" className="cal-tool-btn" id="cal-course-manage-btn" aria-label="课程表管理" title="课程表管理" onClick={() => setIsCourseListModalVisible(true)}>
-            <svg className="i" viewBox="0 0 96 96" aria-hidden="true" focusable="false"><path d="M21 25.1623V72.8377C21 74.129 21.8263 75.2754 23.0513 75.6838L53.0513 85.6838C54.9939 86.3313 57 84.8854 57 82.8377V35.1623C57 33.871 56.1737 32.7246 54.9487 32.3162L24.9487 22.3162C23.0061 21.6687 21 23.1146 21 25.1623Z" strokeWidth="6" stroke="currentColor" fill="none" /><path d="M39 13.1623V60.8377C39 62.129 39.8263 63.2754 41.0513 63.6838L71.0513 73.6838C72.9939 74.3313 75 72.8854 75 70.8377V23.1623C75 21.871 74.1737 20.7246 72.9487 20.3162L42.9487 10.3162C41.0061 9.66869 39 11.1146 39 13.1623Z" strokeWidth="6" stroke="currentColor" strokeOpacity="0.36" fill="none" /></svg>
+            <FigmaIcon name="book" size={14} className="i" />
             <span>课程表</span>
           </button>
           <button type="button" className="cal-tool-btn" id="cal-semester-btn" aria-label="学期设置" title="学期设置" onClick={() => setIsSemesterConfigModalVisible(true)}>
-            <svg className="i" viewBox="0 0 96 96" aria-hidden="true" focusable="false"><rect x="14" y="20" width="68" height="60" rx="12" strokeWidth="6" stroke="currentColor" fill="none" /><path d="M14 38H82M32 14V26M64 14V26" strokeWidth="6" strokeLinecap="round" stroke="currentColor" fill="none" /></svg>
+            <FigmaIcon name="calendar" size={14} className="i" />
             <span>学期</span>
           </button>
-          <button
-            type="button"
-            className="paper-btn paper-btn--primary cal-new-btn"
+          <DSButton
+            mode="primary"
+            intent="themed"
+            size="md"
+            className="cal-new-btn"
             id="cal-new-event-btn"
+            icon={<FigmaIcon name="plus" size={13} className="i" />}
             onClick={() => {
               setEditingTask(null);
               setTaskEditInitialDate(weekStartStr);
@@ -745,9 +755,8 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
               setIsTaskEditModalVisible(true);
             }}
           >
-            <svg className="i" viewBox="0 0 96 96" aria-hidden="true" focusable="false"><path d="M15 48H81M48 15V81" strokeWidth="6" strokeLinecap="round" stroke="currentColor" fill="none" /></svg>
-            <span>新建日程</span>
-          </button>
+            新建日程
+          </DSButton>
         </div>
       </header>
 
@@ -1033,17 +1042,24 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         onClose={() => setIsCourseListModalVisible(false)}
         kind="detail"
         size="standard"
-        footer={[<Button key="close" onClick={() => setIsCourseListModalVisible(false)}>关闭</Button>]}
+        footer={[
+          <DSButton key="close" mode="secondary" size="md" onClick={() => setIsCourseListModalVisible(false)}>
+            关闭
+          </DSButton>,
+        ]}
         width={600}
         fixedFooter
         closeLabel="关闭课程列表"
         dataTestId="course-list-paper-modal"
       >
         <div className="paper-form-stack">
-          <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'flex-end' }}>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
+          <div className="cal-course-list-head">
+            <DSButton
+              mode="primary"
+              intent="themed"
+              size="sm"
+              icon={<FigmaIcon name="plus" size={13} />}
+              data-testid="course-list-add-button"
               onClick={() => {
                 setEditingCourse(null);
                 setIsCourseEditModalVisible(true);
@@ -1051,17 +1067,31 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
               }}
             >
               添加新课程
-            </Button>
+            </DSButton>
           </div>
           <section className="paper-section-card">
-            <List
-              dataSource={activeCourses}
-              renderItem={(item) => (
-                <List.Item
-                  actions={[
-                    <Button
-                      type="text"
-                      icon={<EditOutlined />}
+            {activeCourses.length === 0 ? (
+              <p className="cal-course-list-empty">暂无课程，快去添加吧</p>
+            ) : (
+              <ul className="cal-course-list">
+                {activeCourses.map((item) => (
+                  <li key={item.id} className="cal-course-list__row" data-testid={`course-list-row-${item.id}`}>
+                    <span
+                      className="cal-course-list__swatch"
+                      style={{ background: item.color }}
+                      aria-hidden="true"
+                    />
+                    <span className="cal-course-list__meta">
+                      <span className="cal-course-list__name">{item.name}</span>
+                      <span className="cal-course-list__desc">
+                        {item.teacher || '无老师'} · {item.schedule.length} 个时间段
+                      </span>
+                    </span>
+                    <DSGhostButton
+                      size="sm"
+                      icon={<FigmaIcon name="edit" size={13} />}
+                      aria-label={`编辑课程 ${item.name}`}
+                      data-testid={`course-list-edit-${item.id}`}
                       onClick={() => {
                         setEditingCourse(item);
                         setIsCourseEditModalVisible(true);
@@ -1069,24 +1099,11 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
                       }}
                     >
                       编辑
-                    </Button>,
-                  ]}
-                >
-                  <List.Item.Meta
-                    avatar={<div style={{ width: 24, height: 24, borderRadius: 4, background: item.color }} />}
-                    title={item.name}
-                    description={(
-                      <Space>
-                        <span>{item.teacher || '无老师'}</span>
-                        <span>|</span>
-                        <span>{item.schedule.length} 个时间段</span>
-                      </Space>
-                    )}
-                  />
-                </List.Item>
-              )}
-              locale={{ emptyText: '暂无课程，快去添加吧' }}
-            />
+                    </DSGhostButton>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         </div>
       </PaperModal>

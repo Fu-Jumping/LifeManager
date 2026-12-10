@@ -4,6 +4,7 @@ import isoWeek from 'dayjs/plugin/isoWeek';
 import type { Course, CourseSchedule, DBData, Task } from '../../../../types';
 import { resolveTasksForDateRange } from '../../../../services/recurringTasks';
 import { getSemesterWeek, getWeekRange, isCourseActiveInWeek } from '../../utils';
+import { FigmaIcon } from '../../../../components/design-system';
 
 dayjs.extend(isoWeek);
 
@@ -495,7 +496,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                   >
                     {expanded ? (
                       <>
-                        <svg className="i" viewBox="0 0 96 96" aria-hidden="true" focusable="false"><path d="M30 60L48 40L66 60" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" fill="none" /></svg>
+                        <FigmaIcon name="chevron-up" size={14} className="i" />
                         <span>收起</span>
                       </>
                     ) : <span>还有 {tasks.length - 2} 项</span>}

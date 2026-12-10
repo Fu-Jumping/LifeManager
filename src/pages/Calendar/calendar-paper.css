@@ -1400,3 +1400,290 @@ html[data-color-mode='dark'] .calendar-paper-inspector__review {
     transition: none;
   }
 }
+
+/* 课程列表弹窗（第 3 批：清退 antd List/Space，改用纸面行结构） */
+.cal-course-list-head {
+  display: flex;
+  justify-content: flex-end;
+  margin-block-end: 12px;
+}
+
+.cal-course-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cal-course-list__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 2px;
+  border-block-end: 1px solid var(--lm-paper-line);
+}
+
+.cal-course-list__row:last-child {
+  border-block-end: none;
+}
+
+.cal-course-list__swatch {
+  inline-size: 10px;
+  block-size: 28px;
+  border-radius: 4px;
+  flex: none;
+}
+
+.cal-course-list__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.cal-course-list__name {
+  color: var(--lm-paper-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.cal-course-list__desc {
+  color: var(--lm-paper-text-tertiary);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.cal-course-list-empty {
+  margin: 0;
+  padding: 12px 0;
+  color: var(--lm-paper-text-tertiary);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+/* 周次徽标内的周历零件跟随徽标主题色，避免二次上色降低对比度 */
+#page-calendar .cal-week-badge .lm-ds-calendar-week {
+  color: inherit;
+  min-height: 0;
+}
+
+/* 侧栏副标题行（第 3 批：接入 DSTimeDivider 后保持单行可换行） */
+#page-calendar .cal-insp-sub {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--lm-paper-text-secondary);
+}
+
+#page-calendar .cal-insp-actions--footer .lm-ds-weekly-card {
+  flex: 1 1 200px;
+  justify-content: flex-start;
+}
+
+/* 课程详情弹窗（第 3 批：清退 antd Typography/Divider/Space/Button/Checkbox） */
+.course-detail-paper .course-detail-swatch {
+  inline-size: 6px;
+  block-size: 40px;
+  border-radius: 4px;
+  flex: none;
+}
+
+.course-detail-paper .course-detail-name {
+  color: var(--lm-paper-text);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.course-detail-paper .course-detail-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  color: var(--lm-paper-text-secondary);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.course-detail-paper .course-detail-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  inline-size: 100%;
+}
+
+.course-detail-paper .course-detail-info-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--lm-paper-text-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.course-detail-paper .course-detail-info-item svg {
+  color: var(--lm-paper-text-tertiary);
+  flex: none;
+}
+
+.course-detail-paper .course-detail-divider {
+  margin: 0;
+  border: 0;
+  border-block-start: 1px solid var(--lm-paper-line);
+}
+
+.course-detail-paper .course-detail-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-block-end: 8px;
+}
+
+.course-detail-paper .course-detail-section-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--lm-paper-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.course-detail-paper .course-detail-note-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.course-detail-paper .course-detail-note-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.course-detail-paper .course-detail-note {
+  color: var(--lm-paper-text);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.course-detail-paper .course-detail-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.course-detail-paper .course-detail-task-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-block-end: 1px solid var(--lm-paper-line);
+}
+
+.course-detail-paper .course-detail-task-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.course-detail-paper .course-detail-task-title {
+  color: var(--lm-paper-text);
+  font-size: 13px;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.course-detail-paper .course-detail-task-title--done {
+  color: var(--lm-paper-text-tertiary);
+  text-decoration: line-through;
+}
+
+.course-detail-paper .course-detail-task-time {
+  color: var(--lm-paper-text-tertiary);
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.course-detail-paper .course-detail-add-task {
+  inline-size: 100%;
+  justify-content: center;
+}
+
+/* 课程编辑弹窗（第 3 批：Space / Space.Compact 换成纸面栅格，控件换 DS） */
+.course-edit-schedule-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.course-edit-schedule-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.course-edit-location-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  inline-size: 240px;
+  max-inline-size: 100%;
+}
+
+.course-edit-location-group .lm-ds-input-wrap {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+.course-edit-week-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-block-start: 8px;
+  flex-wrap: wrap;
+}
+
+.course-edit-week-label {
+  color: var(--lm-paper-text-secondary);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.course-edit-schedule-remove {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-end: 8px;
+  z-index: 2;
+}
+
+.course-edit-add-schedule {
+  inline-size: 100%;
+  justify-content: center;
+}
+
+.lm-ds-segmented.course-edit-modal__week-type {
+  background: var(--lm-paper-surface);
+}

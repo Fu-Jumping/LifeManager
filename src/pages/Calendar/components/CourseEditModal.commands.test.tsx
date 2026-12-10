@@ -164,7 +164,7 @@ describe('CourseEditModal command wiring', () => {
     expect(appendedWeekInputs[3]).toHaveValue('20');
   });
 
-  it('renders week labels with theme-aware text color', async () => {
+  it('renders week labels through the paper token class instead of inline colors', async () => {
     render(
       <CourseEditModal
         visible
@@ -175,6 +175,7 @@ describe('CourseEditModal command wiring', () => {
 
     const weekLabel = await screen.findByText('周次');
 
-    expect(weekLabel.getAttribute('style')).toContain('var(--color-text-secondary)');
+    expect(weekLabel.className).toContain('course-edit-week-label');
+    expect(weekLabel.getAttribute('style')).toBeNull();
   });
 });

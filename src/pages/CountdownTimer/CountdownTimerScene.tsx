@@ -172,10 +172,15 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
               <strong data-testid="countdown-feature-days">{selectedMetrics.days}</strong>
               <span>天</span>
             </div>
-            <button type="button" className="paper-btn paper-btn--sm" onClick={() => onEdit(selected)}>
-              <FigmaIcon name="edit" size={13} aria-hidden />
+            <DSButton
+              size="sm"
+              mode="outlined"
+              icon={<FigmaIcon name="edit" size={13} aria-hidden />}
+              onClick={() => onEdit(selected)}
+              data-testid="countdown-feature-edit"
+            >
               编辑
-            </button>
+            </DSButton>
           </div>
         </div>
       ) : countdowns.length === 0 ? (

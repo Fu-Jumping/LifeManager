@@ -6,6 +6,7 @@ import { CAL_LAYERS, SCENE_COLOR, layerOfTask } from './calendarLayers';
 import { getSemesterWeek, isCourseActiveInWeek, resolveActiveCourseSessionsForWeek } from '../utils';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { FigmaIcon } from '../../../components/design-system';
 
 type CalendarLeftRailProps = {
   open: boolean;
@@ -124,10 +125,10 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
           <span className="cal-mini-title" id="cal-mini-title">{month.format('YYYY 年 M 月')}</span>
           <div className="cal-mini-nav">
             <button type="button" id="cal-mini-prev" aria-label="上个月" title="上个月" onClick={() => onMonthChange(month.subtract(1, 'month'))}>
-              <svg className="i" viewBox="0 0 96 96" aria-hidden="true" focusable="false"><path d="M57 21L30 48L57 75" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" fill="none" /></svg>
+              <FigmaIcon name="chevron-left" size={14} className="i" />
             </button>
             <button type="button" id="cal-mini-next" aria-label="下个月" title="下个月" onClick={() => onMonthChange(month.add(1, 'month'))}>
-              <svg className="i" viewBox="0 0 96 96" aria-hidden="true" focusable="false"><path d="M39 21L66 48L39 75" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" fill="none" /></svg>
+              <FigmaIcon name="chevron-right" size={14} className="i" />
             </button>
           </div>
         </div>
@@ -269,7 +270,7 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
                   onQuickSchedule(task);
                 }}
               >
-                <svg className="i" viewBox="0 0 96 96" aria-hidden="true" focusable="false"><path d="M18 32C18 26 22 22 28 22H68C74 22 78 26 78 32V70C78 76 74 80 68 80H28C22 80 18 76 18 70V32Z" strokeWidth="6" stroke="currentColor" fill="none" /><path d="M18 42H78M34 22V12M62 22V12" strokeWidth="6" strokeLinecap="round" stroke="currentColor" fill="none" /></svg>
+                <FigmaIcon name="calendar" size={14} className="i" />
               </button>
             </div>
           ))}

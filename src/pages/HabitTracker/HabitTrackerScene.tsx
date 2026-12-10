@@ -1,10 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, DatePicker } from 'antd';
+import React, { useMemo, useState } from 'react';
+import { DatePicker } from 'antd';
 import { createPortal } from 'react-dom';
 import dayjs, { type Dayjs } from 'dayjs';
-import { FigmaIcon } from '../../components/design-system';
+import { DSButton, DSSegmented, FigmaIcon, type DSSegmentedOption } from '../../components/design-system';
 import type { Habit, HabitRecord } from '../../types';
-import { PaperTabs } from '../../components/paper';
 import PaperEmptyState from '../ProjectCompanion/components/PaperEmptyState';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import {
@@ -78,7 +77,6 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   railNode = null,
   railVisible = false,
 }) => {
-  const tabsRootRef = useRef<HTMLDivElement>(null);
   const showPcToast = useProjectCompanionToast();
   const listScrollbar = useTransientScrollbar();
   const manageScrollbar = useTransientScrollbar();
@@ -89,19 +87,20 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   const weekStart = useMemo(() => selectedDate.subtract((selectedDate.day() + 6) % 7, 'day'), [selectedDate]);
   const weekDays = useMemo(() => Array.from({ length: 7 }, (_, index) => weekStart.add(index, 'day')), [weekStart]);
 
-  const tabOptions = [
-    { value: 'dashboard', label: <><FigmaIcon name="checkmark" size={14} aria-hidden /> 今日打卡</>, panelId: 'habit-tracker-panel-dashboard' },
-    { value: 'manage', label: <><FigmaIcon name="chevron-right" size={14} aria-hidden /> 习惯管理</>, panelId: 'habit-tracker-panel-manage' },
+  const tabOptions: Array<DSSegmentedOption<HabitSceneTab>> = [
+    {
+      value: 'dashboard',
+      label: (<><FigmaIcon name="checkmark" size={13} aria-hidden /> 今日打卡</>),
+      ariaLabel: '今日打卡',
+      ariaControls: 'habit-tracker-panel-dashboard',
+    },
+    {
+      value: 'manage',
+      label: (<><FigmaIcon name="chevron-right" size={13} aria-hidden /> 习惯管理</>),
+      ariaLabel: '习惯管理',
+      ariaControls: 'habit-tracker-panel-manage',
+    },
   ];
-
-  // PaperTabs 是共享组件，不改源码；本页仅补回标签与面板的关联。
-  useEffect(() => {
-    const tabs = tabsRootRef.current?.querySelectorAll('[role="tab"]');
-    tabs?.forEach((tab, index) => {
-      const panelId = tabOptions[index]?.panelId;
-      if (panelId) tab.setAttribute('aria-controls', panelId);
-    });
-  });
 
   const dueHabits = useMemo(
     () => habits.filter((habit) => isHabitDue(habit, selectedDate)),
@@ -302,10 +301,13 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
           title="今天没有安排习惯任务"
           description="添加一个习惯，或在习惯管理里调整频率。"
           action={(
-            <button type="button" className="paper-btn paper-btn--primary" onClick={onAddHabit}>
-              <FigmaIcon name="plus" size={14} aria-hidden />
+            <DSButton
+              icon={<FigmaIcon name="plus" size={14} aria-hidden />}
+              onClick={onAddHabit}
+              data-testid="habit-scene-create-button"
+            >
               新建习惯
-            </button>
+            </DSButton>
           )}
         />
       ) : visibleHabits.length === 0 ? (
@@ -442,10 +444,13 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
           title="还没有习惯"
           description="创建第一个习惯后，这里会保留目标、频率和统计入口。"
           action={(
-            <button type="button" className="paper-btn paper-btn--primary" onClick={onAddHabit}>
-              <FigmaIcon name="plus" size={14} aria-hidden />
+            <DSButton
+              icon={<FigmaIcon name="plus" size={14} aria-hidden />}
+              onClick={onAddHabit}
+              data-testid="habit-scene-create-button"
+            >
               新建习惯
-            </button>
+            </DSButton>
           )}
         />
       )}
@@ -462,18 +467,26 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
           <h2>习惯打卡</h2>
         </div>
         <div className="pc-habit-toolbar" data-testid="habit-tracker-toolbar">
-          <div ref={tabsRootRef} className="habit-tracker-scene__tabs-wrap">
-            <PaperTabs
-              items={tabOptions.map(({ value, label }) => ({ value, label }))}
-              activeKey={activeTab}
-              onChange={(tab) => onTabChange(tab as HabitSceneTab)}
-              ariaLabel="习惯页面视图"
+          <div className="habit-tracker-scene__tabs-wrap">
+            <DSSegmented
+              options={tabOptions}
+              value={activeTab}
+              onChange={(tab) => onTabChange(tab)}
+              size="sm"
+              aria-label="习惯页面视图"
               className="habit-tracker-scene__tabs"
-              testId="habit-tracker-view-tabs"
+              data-testid="habit-tracker-view-tabs"
             />
           </div>
           <div className="pc-habit-toolbar__date">
-            <Button size="small" icon={<FigmaIcon name="calendar" size={13} aria-hidden />} onClick={() => onDateChange(realToday)}>今天</Button>
+            <DSButton
+              size="sm"
+              mode="outlined"
+              icon={<FigmaIcon name="calendar" size={13} aria-hidden />}
+              onClick={() => onDateChange(realToday)}
+            >
+              今天
+            </DSButton>
             <DatePicker
               aria-label="选择日期"
               allowClear={false}

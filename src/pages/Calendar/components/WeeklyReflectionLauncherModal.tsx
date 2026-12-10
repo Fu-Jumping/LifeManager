@@ -1,8 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Select, Space, Switch, Tag, Typography } from 'antd';
-import { CheckOutlined, EditOutlined, HistoryOutlined, RobotOutlined, UndoOutlined } from '@ant-design/icons';
+import { Select } from 'antd';
 import { PaperModal } from '../../../components/paper';
 import ReflectionLetterView from '../../../components/reflection-letter/ReflectionLetterView';
+import {
+  DSButton,
+  DSGhostButton,
+  DSSwitch,
+  DSTag,
+  FigmaIcon,
+} from '../../../components/design-system';
 import {
     REFLECTION_SCHEDULE_WEEKDAY_OPTIONS,
 } from '../../../services/weeklyReflectionSchedule';
@@ -243,47 +249,50 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
             dataTestId="weekly-reflection-launcher-modal"
             fixedFooter
             footer={
-                <Space wrap>
-                    <Button
-                        type="primary"
-                        icon={<RobotOutlined />}
+                <div className="calendar-reflection-launcher__footer">
+                    <DSButton
+                        icon={<FigmaIcon name="assistant" size={16} />}
                         disabled={!onOpenAIAssistant}
                         onClick={handleLaunch}
                         data-testid="weekly-reflection-launch-conversation"
                     >
                         {currentWindowLetter ? '重新发起本周 AI 复盘' : '发起本周 AI 复盘对话'}
-                    </Button>
-                    <Button
-                        icon={<HistoryOutlined />}
+                    </DSButton>
+                    <DSButton
+                        mode="outlined"
+                        icon={<FigmaIcon name="history" size={16} />}
                         onClick={onOpenHandwrittenReview}
                         data-testid="weekly-reflection-open-handwritten"
                     >
                         打开手写周回顾
-                    </Button>
-                </Space>
+                    </DSButton>
+                </div>
             }
         >
             <div className="calendar-reflection-launcher" data-testid="weekly-reflection-launcher">
                 <section className="calendar-reflection-launcher__launch">
-                    <Typography.Paragraph>
+                    <p className="calendar-reflection-launcher__paragraph">
                         AI 会基于你最近 7 天（{reflectionWindow.weekStart} 至 {reflectionWindow.weekEnd}）的
                         任务、专注、睡眠、饮食与习惯记录，在对话里写一封带证据的复盘，并和你确认一个小行动。
-                    </Typography.Paragraph>
+                    </p>
                     {currentWindowLetter && (
-                        <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
+                        <p
+                            className="calendar-reflection-launcher__paragraph calendar-reflection-launcher__paragraph--muted"
+                        >
                             本窗口已有一份复盘（{currentWindowLetter.generatedAt.slice(0, 10)} 生成），
                             重新发起会覆盖这一窗口的内容。
-                        </Typography.Paragraph>
+                        </p>
                     )}
                 </section>
 
                 <section className="calendar-reflection-launcher__schedule">
-                    <Typography.Text strong>定时提醒（可选）</Typography.Text>
-                    <Space wrap style={{ marginTop: 8 }}>
-                        <Switch
+                    <span className="calendar-reflection-launcher__section-title">定时提醒（可选）</span>
+                    <div className="calendar-reflection-launcher__schedule-row">
+                        <DSSwitch
                             checked={scheduleEnabled}
-                            loading={scheduleSaving}
+                            disabled={scheduleSaving}
                             onChange={(checked) => handleScheduleChange(checked, scheduleWeekday)}
+                            aria-label="开启每周复盘定时提醒"
                             data-testid="weekly-reflection-schedule-switch"
                         />
                         <Select
@@ -294,63 +303,68 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                             onChange={(value: ReflectionScheduleWeekday) => handleScheduleChange(scheduleEnabled, value)}
                             data-testid="weekly-reflection-schedule-weekday"
                         />
-                        <Typography.Text type="secondary">
+                        <span className="calendar-reflection-launcher__hint">
                             到点在应用内提醒一次（每周最多一次），不做系统通知。
-                        </Typography.Text>
-                    </Space>
+                        </span>
+                    </div>
                 </section>
 
                 <section className="calendar-reflection-launcher__history">
-                    <Typography.Text strong>历史复盘</Typography.Text>
+                    <span className="calendar-reflection-launcher__section-title">历史复盘</span>
                     {!loading && letters.length === 0 && (
-                        <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
+                        <p
+                            className="calendar-reflection-launcher__paragraph calendar-reflection-launcher__paragraph--muted"
+                        >
                             还没有复盘记录。发起一次 AI 复盘后，这里会保留每一份复盘，可随时回看。
-                        </Typography.Paragraph>
+                        </p>
                     )}
                     <ul className="calendar-reflection-launcher__letter-list" data-testid="weekly-reflection-letter-list">
                         {letters.map((letter) => (
                             <li key={letter.id} className="calendar-reflection-launcher__letter-item">
-                                <Space wrap>
-                                    <Typography.Text>
+                                <div className="calendar-reflection-launcher__letter-head">
+                                    <span className="calendar-reflection-launcher__letter-range">
                                         {letter.weekStart} 至 {letter.weekEnd}
-                                    </Typography.Text>
-                                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                    </span>
+                                    <span className="calendar-reflection-launcher__hint">
                                         {letter.generatedAt.slice(0, 10)} 生成
-                                    </Typography.Text>
-                                    <Tag color="green" data-testid={`weekly-reflection-letter-status-${letter.id}`}>
+                                    </span>
+                                    <DSTag
+                                        color="green"
+                                        size="sm"
+                                        data-testid={`weekly-reflection-letter-status-${letter.id}`}
+                                    >
                                         {formatLetterStatus(letter)}
-                                    </Tag>
-                                    <Button
-                                        size="small"
-                                        type={selectedLetterId === letter.id ? 'default' : 'link'}
+                                    </DSTag>
+                                    <DSGhostButton
+                                        size="sm"
+                                        active={selectedLetterId === letter.id}
                                         onClick={() => setSelectedLetterId(
                                             selectedLetterId === letter.id ? null : letter.id,
                                         )}
                                         data-testid={`weekly-reflection-letter-view-${letter.id}`}
                                     >
                                         {selectedLetterId === letter.id ? '收起' : '查看'}
-                                    </Button>
-                                </Space>
+                                    </DSGhostButton>
+                                </div>
                                 {selectedLetterId === letter.id && selectedLetter && (
                                     <div
                                         className="calendar-reflection-launcher__letter-detail"
                                         data-testid={`weekly-reflection-letter-detail-${letter.id}`}
                                     >
                                         {selectedLetter.suggestedAction.status === 'suggested' && (
-                                            <Space wrap style={{ marginBottom: 8 }}>
-                                                <Button
-                                                    size="small"
-                                                    type="primary"
-                                                    icon={<CheckOutlined />}
+                                            <div className="calendar-reflection-launcher__action-row">
+                                                <DSButton
+                                                    size="sm"
+                                                    icon={<FigmaIcon name="check" size={13} />}
                                                     onClick={() => openActionModal(selectedLetter)}
                                                     data-testid={`weekly-reflection-letter-confirm-${letter.id}`}
                                                 >
                                                     确认写入任务（可改写）
-                                                </Button>
-                                                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                                                </DSButton>
+                                                <span className="calendar-reflection-launcher__hint">
                                                     计划日期 {getReflectionActionPlanDate(selectedLetter)} · 低风险 · 可撤销
-                                                </Typography.Text>
-                                            </Space>
+                                                </span>
+                                            </div>
                                         )}
                                         <ReflectionLetterView
                                             letter={selectedLetter}
@@ -365,18 +379,18 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                 </section>
 
                 {!actionModalOpen && actionError && (
-                    <Alert
-                        type="error"
-                        showIcon
-                        title="操作未完成"
-                        description={actionError}
-                        style={{ marginTop: 12 }}
+                    <div
+                        className="calendar-reflection-launcher__error"
+                        role="alert"
                         data-testid="weekly-reflection-launcher-action-error"
-                    />
+                    >
+                        <span className="calendar-reflection-launcher__error-title">操作未完成</span>
+                        <span>{actionError}</span>
+                    </div>
                 )}
-                <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 12 }}>
+                <p className="calendar-reflection-launcher__privacy">
                     复盘内容只保存在本机（数据分级 S1），不会进入云同步；行动确认走统一的 AI 动作通道，可随时撤销。
-                </Typography.Text>
+                </p>
             </div>
 
             <PaperModal
@@ -392,30 +406,30 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                 fixedFooter
                 footer={
                     <div className="weekly-reflection-preview-actions">
-                        <Button
-                            danger
+                        <DSButton
+                            intent="danger"
+                            mode="outlined"
                             onClick={() => void handleRejectAction()}
                             disabled={actionBusy}
                             data-testid="weekly-reflection-launcher-reject-action"
                         >
                             这周先不做
-                        </Button>
-                        <Button
-                            type="primary"
+                        </DSButton>
+                        <DSButton
                             loading={actionBusy}
                             onClick={() => void handleConfirmAction()}
                             data-testid="weekly-reflection-launcher-confirm-action"
                         >
                             写入任务
-                        </Button>
+                        </DSButton>
                     </div>
                 }
             >
                 <div className="weekly-reflection-action-form">
-                    <Typography.Paragraph>
+                    <p className="calendar-reflection-launcher__paragraph">
                         确认后会通过统一的 AI 动作通道创建任务（计划日期为复盘窗口结束的次日），只保存行动本身，不携带反思内容。
                         你也可以先改写成一个更适合自己的版本；写入后可随时撤销（任务会移入回收站）。
-                    </Typography.Paragraph>
+                    </p>
                     <textarea
                         className="weekly-reflection-action-input"
                         value={actionDraftTitle}
@@ -424,14 +438,14 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                         data-testid="weekly-reflection-launcher-action-title-input"
                     />
                     {actionError && (
-                        <Alert
-                            type="error"
-                            showIcon
-                            title="操作未完成"
-                            description={actionError}
-                            style={{ marginTop: 12 }}
+                        <div
+                            className="calendar-reflection-launcher__error"
+                            role="alert"
                             data-testid="weekly-reflection-launcher-action-error-in-modal"
-                        />
+                        >
+                            <span className="calendar-reflection-launcher__error-title">操作未完成</span>
+                            <span>{actionError}</span>
+                        </div>
                     )}
                 </div>
             </PaperModal>

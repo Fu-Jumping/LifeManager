@@ -141,7 +141,11 @@ describe('CalendarInspector', () => {
 
     expect(screen.getByText('已排时段')).toBeInTheDocument();
     expect(screen.getByDisplayValue('完成课程作业')).toBeInTheDocument();
-    expect(screen.getByText('学习 · 2026-05-04 14:00 – 15:00')).toBeInTheDocument();
+    expect(screen.getAllByText('学习').length).toBeGreaterThan(0);
+    expect(screen.getByTestId('cal-insp-task-date')).toHaveTextContent('2026-05-04');
+    const taskTime = screen.getByTestId('cal-insp-task-time');
+    expect(taskTime).toHaveTextContent(/14:00/);
+    expect(taskTime).toHaveTextContent(/15:00/);
 
     fireEvent.click(screen.getByRole('button', { name: '开始专注' }));
     expect(onStartFocus).toHaveBeenCalledWith(task);

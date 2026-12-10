@@ -1,12 +1,9 @@
 // src/pages/Calendar/components/WeekView/TimeGrid.tsx
 import React, { useRef } from 'react';
-import { Typography } from 'antd';
 import dayjs from 'dayjs';
 import { Droppable } from '@hello-pangea/dnd';
 import { DEFAULT_START_HOUR, DEFAULT_END_HOUR, HOUR_HEIGHT, TIME_COLUMN_WIDTH } from '../../utils';
 import CurrentTimeIndicator from './CurrentTimeIndicator';
-
-const { Text } = Typography;
 
 interface TimeGridProps {
     date: dayjs.Dayjs; // Start of the week
@@ -42,7 +39,7 @@ const TimeGrid: React.FC<TimeGridProps> = ({
                 width: TIME_COLUMN_WIDTH, 
                 flexShrink: 0, 
                 borderRight: '1px solid var(--week-view-grid-line-strong)',
-                background: 'var(--color-bg-subtle)',
+                background: 'var(--lm-paper-surface-subtle)',
                 position: 'sticky',
                 left: 0,
                 zIndex: 10
@@ -61,9 +58,9 @@ const TimeGrid: React.FC<TimeGridProps> = ({
                             boxSizing: 'border-box',
                         }}
                     >
-                        <Text type="secondary" style={{ fontSize: 12 }}>
+                        <span style={{ fontSize: 12, color: 'var(--lm-paper-text-secondary)' }}>
                             {hour}:00
-                        </Text>
+                        </span>
                     </div>
                 ))}
             </div>

@@ -4,10 +4,12 @@ import type { Course, CourseException, Task, TaskQuadrant, TaskScene } from '../
 import type { CalendarLayerKey } from './WeekView';
 import { layerOfTask, SCENE_COLOR } from './calendarLayers';
 import { isCourseActiveInWeek, resolveActiveCourseSessionsForWeek } from '../utils';
-
-const ICON_BOLT = (
-  <svg className="i" viewBox="0 0 96 96" aria-hidden="true" focusable="false"><path d="M54 12L21 54H45L42 84L75 42H51L54 12Z" strokeWidth="6" strokeLinejoin="round" stroke="currentColor" fill="none" /></svg>
-);
+import {
+  DSGhostButton,
+  DSWeeklySummaryCard,
+  DSTimeDivider,
+  FigmaIcon,
+} from '../../../components/design-system';
 
 const LAYER_META: Record<CalendarLayerKey, { label: string; color: string }> = {
   courses: { label: '大学课程', color: '#1688be' },
@@ -312,8 +314,23 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
         </div>
       </div>
       <div className="cal-insp-actions cal-insp-actions--footer">
-        <button type="button" className="cal-mini-btn cal-mini-btn--primary" onClick={onOpenWeeklyReview}>打开本周总结</button>
-        {onOpenAIAssistant ? <button type="button" className="cal-mini-btn" onClick={onOpenAIAssistant}>AI 分析本周</button> : null}
+        <DSWeeklySummaryCard
+          title="打开本周总结"
+          subtitle="手写周回顾与 AI 复盘"
+          size={20}
+          aria-label="打开本周总结"
+          data-testid="cal-insp-weekly-summary"
+          onClick={onOpenWeeklyReview}
+        />
+        {onOpenAIAssistant ? (
+          <DSGhostButton
+            size="sm"
+            icon={<FigmaIcon name="assistant" size={13} />}
+            onClick={onOpenAIAssistant}
+          >
+            AI 分析本周
+          </DSGhostButton>
+        ) : null}
       </div>
     </>
   );
@@ -331,7 +348,8 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
           <div className="cal-insp-sub">{scheduleLabel}</div>
         </div>
         <button type="button" className="cal-cta" onClick={() => onStartFocusCourse(course)}>
-          {ICON_BOLT}开始专注
+          <FigmaIcon name="bolt" size={14} className="i" />
+          开始专注
         </button>
         <div className="cal-props">
           <div className="cal-prop"><span className="cal-prop__label">地点</span><span className="cal-prop__value">{schedule?.location || course.defaultLocation || '未填写'}</span></div>
@@ -451,10 +469,31 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
             }}
           />
           <div className="cal-insp-sub">
-            {sceneLabel(task)} · {isBacklog ? `预计 ${task.estimatedTime || 30} 分钟` : `${dateStr || ''} ${task.startTime || ''} – ${task.endTime || ''}`}
+            <span>{sceneLabel(task)}</span>
+            <span aria-hidden="true">·</span>
+            {isBacklog ? (
+              <span>{`预计 ${task.estimatedTime || 30} 分钟`}</span>
+            ) : (
+              <>
+                <span data-testid="cal-insp-task-date">{dateStr || '未排期'}</span>
+                {task.startTime && task.endTime ? (
+                  <DSTimeDivider
+                    size={12}
+                    start={task.startTime}
+                    end={task.endTime}
+                    data-testid="cal-insp-task-time"
+                  />
+                ) : (
+                  <span>{task.startTime || ''}</span>
+                )}
+              </>
+            )}
           </div>
         </div>
-        <button type="button" className="cal-cta" onClick={() => onStartFocus(task)}>{ICON_BOLT}开始专注</button>
+        <button type="button" className="cal-cta" onClick={() => onStartFocus(task)}>
+          <FigmaIcon name="bolt" size={14} className="i" />
+          开始专注
+        </button>
         <div className="cal-props">
           <div className="cal-prop">
             <span className="cal-prop__label">分类</span>
@@ -517,7 +556,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
               : '本周概览'}
         </span>
         <button type="button" className="cal-icon-btn" id="cal-insp-close-btn" aria-label="收起面板" title="收起面板" onClick={onClose}>
-          <svg className="i" viewBox="0 0 96 96" aria-hidden="true" focusable="false"><path d="M30 30L66 66M66 30L30 66" strokeWidth="6" strokeLinecap="round" stroke="currentColor" fill="none" /></svg>
+          <FigmaIcon name="close" size={15} className="i" />
         </button>
       </header>
       <div className="cal-insp-body scroll-hint-y" id="cal-insp-body">

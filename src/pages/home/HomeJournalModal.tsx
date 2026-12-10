@@ -1,6 +1,6 @@
 import React, { Suspense, lazy } from 'react';
-import { Button } from 'antd';
 
+import { DSButton } from '../../components/design-system';
 import { PaperModal } from '../../components/paper';
 
 const MarkdownEditor = lazy(() => import('../../components/MarkdownEditor'));
@@ -39,10 +39,12 @@ const HomeJournalModal: React.FC<HomeJournalModalProps> = ({
     dataTestId="home-journal-modal"
     footer={[
       <span key="meta" className="lm-home-journal__modal-meta">{chars} 字</span>,
-      <Button key="cancel" data-testid="home-journal-cancel" onClick={onClose}>取消</Button>,
-      <Button key="save" data-testid="home-journal-save" type="primary" loading={saving} onClick={onSave}>
+      <DSButton key="cancel" mode="outlined" data-testid="home-journal-cancel" onClick={onClose}>
+        取消
+      </DSButton>,
+      <DSButton key="save" data-testid="home-journal-save" loading={saving} onClick={onSave}>
         保存
-      </Button>,
+      </DSButton>,
     ]}
   >
     <div className="lm-home-journal__modal-editor" data-testid="home-journal-modal-editor">

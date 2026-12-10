@@ -54,3 +54,91 @@
 .calendar-reflection-launcher__letter-detail .weekly-reflection-letter {
     box-shadow: none;
 }
+
+/* 第 3 批：清退 antd Typography / Space / Switch / Tag / Alert / Button 后的纸面排版 */
+.calendar-reflection-launcher__paragraph {
+    margin: 0;
+    color: var(--lm-paper-text);
+    font-size: 13px;
+    line-height: 20px;
+}
+
+.calendar-reflection-launcher__paragraph--muted {
+    margin-block-start: 8px;
+    color: var(--lm-paper-text-secondary);
+}
+
+.calendar-reflection-launcher__section-title {
+    color: var(--lm-paper-text);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 20px;
+}
+
+.calendar-reflection-launcher__schedule-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-block-start: 8px;
+}
+
+.calendar-reflection-launcher__hint {
+    color: var(--lm-paper-text-secondary);
+    font-size: 12px;
+    line-height: 18px;
+}
+
+.calendar-reflection-launcher__letter-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.calendar-reflection-launcher__letter-range {
+    color: var(--lm-paper-text);
+    font-size: 13px;
+    line-height: 20px;
+    font-variant-numeric: tabular-nums;
+}
+
+.calendar-reflection-launcher__action-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-block-end: 8px;
+}
+
+.calendar-reflection-launcher__error {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-block-start: 12px;
+    padding: 8px 12px;
+    border: 1px solid var(--lm-paper-danger-soft);
+    border-radius: var(--lm-ds-radius-lg, 10px);
+    background: var(--lm-paper-danger-soft);
+    color: var(--lm-paper-danger-strong);
+    font-size: 12px;
+    line-height: 18px;
+}
+
+.calendar-reflection-launcher__error-title {
+    font-weight: 600;
+}
+
+.calendar-reflection-launcher__privacy {
+    margin: 0;
+    color: var(--lm-paper-text-tertiary);
+    font-size: 12px;
+    line-height: 18px;
+}
+
+.calendar-reflection-launcher__footer {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}

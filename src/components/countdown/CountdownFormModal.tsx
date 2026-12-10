@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Checkbox, DatePicker, Form, Input, Select, TimePicker } from 'antd';
+import { DatePicker, Form, Select, TimePicker } from 'antd';
 import dayjs from 'dayjs';
 import type { Countdown } from '../../types';
 import type { CountdownSaveInput } from '../../commands/countdowns';
 
 import { PaperModal, paperFloatingPanelClassNames } from '../paper';
+import { DSButton, DSCheckbox, DSInput } from '../design-system';
 
 export const COUNTDOWN_CATEGORIES = [
   { label: '重要日', value: 'Anniversary', color: '#f50' },
@@ -116,15 +117,15 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
       fixedFooter
       footer={(
         <div className="paper-compact-actions">
-          <Button onClick={onClose}>取消</Button>
-          <Button type="primary" onClick={() => void handleSave()}>保存</Button>
+          <DSButton mode="outlined" onClick={onClose}>取消</DSButton>
+          <DSButton onClick={() => void handleSave()}>保存</DSButton>
         </div>
       )}
       destroyOnHidden
     >
       <Form form={form} layout="vertical" className="paper-form-stack">
         <Form.Item name="title" label="标题" rules={[{ required: true, message: '请输入标题' }]}>
-          <Input placeholder="例如：期末考试、纪念日" maxLength={20} />
+          <DSInput placeholder="例如：期末考试、纪念日" maxLength={20} />
         </Form.Item>
 
         <Form.Item label="目标时间" required className="paper-section-card">
@@ -137,9 +138,9 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
             </Form.Item>
           </div>
           <Form.Item name="isAllDay" valuePropName="checked" noStyle>
-            <Checkbox onChange={(event) => setIsAllDay(event.target.checked)}>
+            <DSCheckbox onChange={(checked) => setIsAllDay(checked)}>
               全天 (相距时间按该天0点算，已过去时间按该天24点算)
-            </Checkbox>
+            </DSCheckbox>
           </Form.Item>
         </Form.Item>
 
@@ -156,14 +157,14 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
           <Form.Item noStyle shouldUpdate={(previous, current) => previous.category !== current.category}>
             {({ getFieldValue }) => getFieldValue('category') === 'Other' ? (
               <Form.Item name="customCategory" label="自定义分类名称">
-                <Input placeholder="请输入自定义分类" />
+                <DSInput placeholder="请输入自定义分类" />
               </Form.Item>
             ) : null}
           </Form.Item>
         </Form.Item>
 
         <Form.Item name="motto" label="一句话备忘">
-          <Input placeholder="例如：稳步每天一套题" maxLength={60} />
+          <DSInput placeholder="例如：稳步每天一套题" maxLength={60} />
         </Form.Item>
       </Form>
     </PaperModal>

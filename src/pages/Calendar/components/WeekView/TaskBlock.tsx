@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
-import { Checkbox, Button, Tooltip } from 'antd';
-import { EditOutlined, PlayCircleOutlined } from '@ant-design/icons';
 import { Draggable } from '@hello-pangea/dnd';
+import { DSCheckbox, DSGhostButton, FigmaIcon } from '../../../../components/design-system';
 import type { Task } from '../../../../types';
 
 type TaskBlockStyle = React.CSSProperties & { '--calendar-task-accent': string };
@@ -22,10 +21,10 @@ interface TaskBlockProps {
 
 const TaskBlock: React.FC<TaskBlockProps> = ({ task, height, top, width, left, onCheck, onView, onEdit, onStartFocus, onResizeStart, index = 0 }) => {
     const [isHovered, setIsHovered] = useState(false);
+    const isCompleted = task.status === 'completed';
 
-    const handleToggle = (e: any) => {
-        e.stopPropagation();
-        onCheck?.(!task.status || task.status === 'todo');
+    const handleToggle = (next: boolean) => {
+        onCheck?.(next);
     };
 
     const handleResizeMouseDown = (e: React.MouseEvent, direction: 'top' | 'bottom') => {
@@ -51,8 +50,8 @@ const TaskBlock: React.FC<TaskBlockProps> = ({ task, height, top, width, left, o
                         marginLeft: 4,
                         height,
                         '--calendar-task-accent': task.color || '#3b82f6',
-                        background: 'var(--calendar-task-surface, #f7f9fc)',
-                        border: '1px solid var(--calendar-task-border, #e2e7ef)',
+                        background: 'var(--calendar-task-surface, var(--lm-paper-surface))',
+                        border: '1px solid var(--calendar-task-border, var(--lm-paper-line))',
                         borderLeft: '4px solid var(--calendar-task-accent, #3b82f6)',
                         borderRadius: 4,
                         padding: '0 4px',
@@ -62,7 +61,7 @@ const TaskBlock: React.FC<TaskBlockProps> = ({ task, height, top, width, left, o
                         zIndex: (isHovered || snapshot.isDragging) ? 30 : 20,
                         cursor: snapshot.isDragging ? 'grabbing' : 'default',
                         boxSizing: 'border-box',
-                        opacity: (task.status === 'completed' && !snapshot.isDragging) ? 0.7 : 1,
+                        opacity: (isCompleted && !snapshot.isDragging) ? 0.7 : 1,
                         transition: snapshot.isDragging ? 'none' : 'all 0.2s',
                         display: 'flex',
                         alignItems: 'center',
@@ -105,19 +104,23 @@ const TaskBlock: React.FC<TaskBlockProps> = ({ task, height, top, width, left, o
                      )}
         
                      <div {...provided.dragHandleProps} style={{ display: 'flex', alignItems: 'center', width: '100%', height: '100%', cursor: snapshot.isDragging ? 'grabbing' : 'grab' }}>
-                        <div onClick={(e) => e.stopPropagation()} style={{ display: 'flex', alignItems: 'center' }}>
-                            <Checkbox 
-                                checked={task.status === 'completed'} 
+                        <div
+                            onClick={(e) => e.stopPropagation()}
+                            style={{ display: 'flex', alignItems: 'center', transform: 'scale(0.9)', marginRight: 4 }}
+                        >
+                            <DSCheckbox
+                                checked={isCompleted}
                                 onChange={handleToggle}
-                                style={{ transform: 'scale(0.9)', marginRight: 4 }}
+                                aria-label={`标记完成 ${task.title}`}
+                                data-testid={`task-block-check-${task.id}`}
                             />
                         </div>
                         
                         <span 
                             style={{ 
                                 fontWeight: 500, 
-                                color: task.status === 'completed' ? 'var(--color-text-tertiary)' : 'var(--color-text-main)',
-                                textDecoration: task.status === 'completed' ? 'line-through' : 'none',
+                                color: isCompleted ? 'var(--lm-paper-text-tertiary)' : 'var(--lm-paper-text)',
+                                textDecoration: isCompleted ? 'line-through' : 'none',
                                 fontSize: 12,
                                 whiteSpace: 'nowrap',
                                 overflow: 'hidden',
@@ -139,35 +142,33 @@ const TaskBlock: React.FC<TaskBlockProps> = ({ task, height, top, width, left, o
                             <div style={{ 
                                 display: 'flex', 
                                 gap: 2, 
-                                background: task.status === 'completed' ? 'var(--color-bg-subtle)' : 'var(--color-bg-container)',
+                                background: isCompleted ? 'var(--lm-paper-surface-subtle)' : 'var(--lm-paper-surface)',
                                 paddingLeft: 4
                             }}>
-                                <Tooltip title="开始专注">
-                                    <Button 
-                                        type="text" 
-                                        size="small" 
-                                        aria-label="开始专注"
-                                        icon={<PlayCircleOutlined style={{ color: 'var(--color-primary)' }} />} 
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            onStartFocus?.(task);
-                                        }}
-                                        style={{ width: 20, height: 20, minWidth: 20, padding: 0 }}
-                                    />
-                                </Tooltip>
-                                <Tooltip title="编辑详情">
-                                    <Button 
-                                        type="text" 
-                                        size="small" 
-                                        aria-label="编辑详情"
-                                        icon={<EditOutlined style={{ color: 'var(--color-primary)' }} />} 
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            onEdit?.();
-                                        }}
-                                        style={{ width: 20, height: 20, minWidth: 20, padding: 0 }}
-                                    />
-                                </Tooltip>
+                                <DSGhostButton
+                                    size="sm"
+                                    iconOnly
+                                    icon={<FigmaIcon name="play-circle" size={14} />}
+                                    title="开始专注"
+                                    aria-label="开始专注"
+                                    data-testid={`task-block-focus-${task.id}`}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        onStartFocus?.(task);
+                                    }}
+                                />
+                                <DSGhostButton
+                                    size="sm"
+                                    iconOnly
+                                    icon={<FigmaIcon name="edit" size={14} />}
+                                    title="编辑详情"
+                                    aria-label="编辑详情"
+                                    data-testid={`task-block-edit-${task.id}`}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        onEdit?.();
+                                    }}
+                                />
                             </div>
                         )}
                     </div>

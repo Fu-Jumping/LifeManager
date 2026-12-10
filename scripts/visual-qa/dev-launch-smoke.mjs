@@ -22,7 +22,12 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..', '..');
-const outDir = path.resolve('artifacts', 'visual-qa', 'decarding-batch-c', 'dev-launch');
+// 可选：LM_DEV_LAUNCH_OUT_DIR 覆盖输出目录（缺省保持原路径）。
+// 用途：本机安全删除垫片对单次批量删除有上限，历史 userdata 累积后清空旧目录会被拦下，
+// 此时可指定一个干净目录做同一套断言，避免为了清目录去动历史证据。
+const outDir = process.env.LM_DEV_LAUNCH_OUT_DIR
+  ? path.resolve(process.env.LM_DEV_LAUNCH_OUT_DIR)
+  : path.resolve('artifacts', 'visual-qa', 'decarding-batch-c', 'dev-launch');
 const userDataDir = path.join(outDir, 'userdata');
 const journalRoot = path.join(outDir, 'journals');
 const logPath = path.join(outDir, 'dev-launch.log');
@@ -105,9 +110,14 @@ try {
   const logStream = createWriteStream(logPath, { encoding: 'utf8' });
   const appUrl = `http://127.0.0.1:${vitePort}`;
 
+  // 可选：LM_VITE_EXTRA_ARGS 追加给 `vite` 的参数（空格分隔），缺省则不改变既有行为。
+  // 用途：本工作树 node_modules 为符号链接，依赖预构建缓存与主仓库共用，需要把 cacheDir
+  // 挪到工作树本地（配合 scripts/visual-qa/vite.dev-smoke.config.ts），避免删除共享缓存。
+  const extraArgs = (process.env.LM_VITE_EXTRA_ARGS ?? '').split(' ').filter(Boolean);
+
   child = spawn(
     existsSync(NODE_BIN_FALLBACK) ? NODE_BIN_FALLBACK : process.execPath,
-    [NPM_CLI_PATH, 'run', 'dev', '--', '--port', String(vitePort), '--strictPort'],
+    [NPM_CLI_PATH, 'run', 'dev', '--', '--port', String(vitePort), '--strictPort', ...extraArgs],
     {
       cwd: repoRoot,
       detached: true, // Windows 上便于 taskkill /T 整树结束；非 Windows 形成独立进程组

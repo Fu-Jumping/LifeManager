@@ -139,6 +139,79 @@
   height: 56px;
 }
 
+/* 习惯统计弹窗（第 3 批：原 Drawer + Card 换 PaperModal） */
+.habit-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-block-end: 16px;
+}
+
+.habit-stats-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 10px;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 10px;
+  background: var(--lm-paper-surface-subtle);
+  text-align: center;
+}
+
+.habit-stats-value {
+  color: var(--lm-paper-text);
+  font-family: var(--lm-home-title-font, inherit);
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 30px;
+  font-variant-numeric: tabular-nums;
+}
+
+.habit-stats-value--current {
+  color: var(--lm-ds-theme-on-bg, #2a8851);
+}
+
+.habit-stats-label {
+  color: var(--lm-paper-text-tertiary);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.habit-stats-section-head {
+  margin-block-end: 8px;
+  color: var(--lm-paper-text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.habit-stats-day {
+  border-radius: 4px;
+  text-align: center;
+}
+
+/* 弹窗内空间有限：空态收成一行提示，避免撑出滚动条 */
+[data-testid='habit-stats-modal'] .habit-tracker-page__stats-empty.project-companion-paper-empty {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  margin-block-start: 12px;
+  padding: 10px 12px;
+  gap: 8px;
+}
+
+[data-testid='habit-stats-modal'] .habit-tracker-page__stats-empty .project-companion-paper-empty__icon {
+  width: 28px;
+  height: 28px;
+}
+
+[data-testid='habit-stats-modal'] .project-companion-paper-empty__copy span {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .paper-page--workbench.project-companion-page,
   .project-companion-page__section-motion--active {

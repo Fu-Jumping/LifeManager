@@ -1,11 +1,11 @@
 // src/pages/Calendar/components/WeekView/AllDayRow.tsx
 import React from 'react';
-import { Checkbox } from 'antd';
 import dayjs from 'dayjs';
 import { Droppable, Draggable } from '@hello-pangea/dnd';
 import type { Task } from '../../../../types';
 import { TIME_COLUMN_WIDTH } from '../../utils';
 import { useTransientScrollbar } from '../../../../hooks/useTransientScrollbar';
+import { DSCheckbox } from '../../../../components/design-system';
 
 interface AllDayRowProps {
     tasks: Task[];
@@ -92,21 +92,25 @@ const AllDayCell: React.FC<AllDayCellProps> = ({
                                             ...dragProvided.draggableProps.style,
                                         } as AllDayTaskStyle}
                                     >
-                                        <Checkbox
-                                            checked={task.status === 'completed'}
-                                            onChange={(event) => {
-                                                event.stopPropagation();
-                                                onCheck?.(task.id, event.target.checked);
-                                            }}
-                                            style={{ transform: 'scale(0.7)', marginRight: 2 }}
-                                        />
+                                        <span
+                                            style={{ display: 'inline-flex', flex: 'none', marginRight: 2, transform: 'scale(0.78)' }}
+                                            onClick={(event) => event.stopPropagation()}
+                                        >
+                                            <DSCheckbox
+                                                checked={task.status === 'completed'}
+                                                aria-label={`标记完成 ${task.title}`}
+                                                onChange={(checked) => {
+                                                    onCheck?.(task.id, checked);
+                                                }}
+                                            />
+                                        </span>
                                         <span
                                             title={task.title}
                                             style={{
                                                 flex: 1,
                                                 minWidth: 0,
                                                 textDecoration: task.status === 'completed' ? 'line-through' : 'none',
-                                                color: task.status === 'completed' ? 'var(--color-text-tertiary)' : 'var(--color-text-main)',
+                                                color: task.status === 'completed' ? 'var(--lm-paper-text-tertiary)' : 'var(--lm-paper-text)',
                                                 whiteSpace: 'nowrap',
                                                 overflow: 'hidden',
                                                 textOverflow: 'ellipsis',
@@ -159,7 +163,7 @@ const AllDayRow: React.FC<AllDayRowProps> = ({
                     display: 'flex',
                     alignItems: 'flex-start',
                     justifyContent: 'center',
-                    background: 'var(--color-bg-subtle)',
+                    background: 'var(--lm-paper-surface-subtle)',
                     flexShrink: 0,
                     paddingTop: 8,
                 }}

@@ -1,10 +1,11 @@
 // src/pages/Calendar/components/SemesterConfigModal.tsx
 import React, { useEffect, useState } from 'react';
-import { Button, DatePicker, Form, Input, InputNumber, message } from 'antd';
+import { DatePicker, Form, InputNumber, message } from 'antd';
 import dayjs from 'dayjs';
 import { saveSemesterConfig } from '../../../commands/calendar';
 import type { Semester } from '../../../types';
 import { PaperModal } from '../../../components/paper';
+import { DSButton, DSInput } from '../../../components/design-system';
 
 const CALENDAR_PAPER_FLOATING_PANEL_CLASS = 'paper-floating calendar-paper-floating-panel';
 
@@ -89,18 +90,18 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
         closeLabel="关闭学期配置"
         dataTestId="semester-config-paper-modal"
         footer={[
-          <Button key="cancel" onClick={onCancel} disabled={loading}>
+          <DSButton key="cancel" mode="outlined" onClick={onCancel} disabled={loading}>
             取消
-          </Button>,
-          <Button key="save" type="primary" loading={loading} onClick={handleOk}>
+          </DSButton>,
+          <DSButton key="save" loading={loading} onClick={handleOk}>
             保存
-          </Button>,
+          </DSButton>,
         ]}
       >
         <Form form={form} layout="vertical" className="paper-form-stack semester-config-paper-form">
           <section className="paper-section-card">
           <Form.Item name="name" label="学期名称" rules={[{ required: true }]}>
-            <Input placeholder="例如：2025-2026 第一学期" />
+            <DSInput placeholder="例如：2025-2026 第一学期" />
           </Form.Item>
           <Form.Item
             name="startDate"

@@ -1,8 +1,8 @@
 import React, { Suspense, lazy } from 'react';
 import { Dropdown } from 'antd';
-import { EllipsisOutlined } from '@ant-design/icons';
 
 import { homeV1Assets } from '../../assets/home-v1/homeV1AssetManifest';
+import { FigmaIcon } from '../../components/design-system';
 import HomeCardShell from './HomeCardShell';
 import type { HomeJournalView } from './homeModel';
 
@@ -89,7 +89,7 @@ const HomeJournalCard: React.FC<HomeJournalCardProps> = ({
               title="更多"
               data-testid="home-journal-more"
             >
-              <EllipsisOutlined />
+              <FigmaIcon name="more" size={18} />
             </button>
           </Dropdown>
         </>
