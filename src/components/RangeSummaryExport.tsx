@@ -1,7 +1,12 @@
 import React from 'react';
-import { Typography, Row, Col } from 'antd';
-import { FireOutlined, LineChartOutlined, BarChartOutlined, CoffeeOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { FigmaIcon } from './design-system';
+import {
+  SummaryExportCol as Col,
+  SummaryExportRow as Row,
+  SummaryExportText as Text,
+  SummaryExportTitle as Title,
+} from './SummaryExportPrimitives';
 import {
   PieChart,
   Pie,
@@ -23,8 +28,6 @@ import type { Task } from '../types';
 import { QUALITY_OPTIONS } from './Sleep/constants';
 
 import appIconUrl from '../assets/logo.ico';
-
-const { Title, Text } = Typography;
 
 export interface RangeSummaryExportProps {
   startDate: string;
@@ -65,6 +68,7 @@ export interface RangeSummaryExportProps {
   username?: string;
 }
 
+// 图表调色属于数据可视化预设，保留固定色值以保证导出长图跨主题一致。
 const CHART_COLORS = ['#0EA5E9', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#6366F1', '#84CC16', '#F97316'];
 
 const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
@@ -83,15 +87,16 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
   const chartColors = CHART_COLORS;
   const axisStyle = {
     fontSize: '10px',
-    fill: 'var(--color-text-secondary)',
+    fill: 'var(--lm-paper-text-secondary)',
     fontFamily: 'sans-serif',
   };
+  // 静态印刷网格线保留固定浅灰，避免深色模式下导出长图被主题色压暗。
   const gridColor = '#E5E7EB';
 
   const containerStyle: React.CSSProperties = {
     width: '900px',
-    backgroundColor: 'var(--color-bg-container)',
-    color: 'var(--color-text-main)',
+    backgroundColor: 'var(--lm-paper-surface)',
+    color: 'var(--lm-paper-text)',
     padding: '40px',
     boxSizing: 'border-box',
     fontFamily: 'var(--font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif)',
@@ -100,11 +105,11 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
   };
 
   const cardStyle: React.CSSProperties = {
-    backgroundColor: 'var(--color-bg-layout)',
+    backgroundColor: 'var(--lm-paper-bg)',
     borderRadius: '12px',
     padding: '20px',
     marginBottom: '20px',
-    border: '1px solid var(--color-border-light)',
+    border: '1px solid var(--lm-paper-line)',
   };
 
   const sectionHeaderStyle: React.CSSProperties = {
@@ -112,23 +117,23 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
     alignItems: 'center',
     gap: '8px',
     marginBottom: '16px',
-    color: 'var(--color-text-main)',
+    color: 'var(--lm-paper-text)',
     fontWeight: 600,
     fontSize: '16px',
-    borderBottom: '2px solid var(--color-border)',
+    borderBottom: '2px solid var(--lm-paper-line)',
     paddingBottom: '8px',
   };
 
   const statValueStyle: React.CSSProperties = {
     fontSize: '28px',
     fontWeight: 700,
-    color: 'var(--color-primary)',
+    color: 'var(--lm-paper-accent)',
     lineHeight: 1.2,
   };
 
   const statLabelStyle: React.CSSProperties = {
     fontSize: '12px',
-    color: 'var(--color-text-secondary)',
+    color: 'var(--lm-paper-text-secondary)',
     marginBottom: '4px',
   };
 
@@ -151,7 +156,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
           left: 0,
           right: 0,
           height: '8px',
-          background: 'linear-gradient(90deg, var(--color-primary), var(--color-window-btn))',
+          background: 'linear-gradient(90deg, var(--lm-paper-accent), var(--lm-paper-accent-hover))',
         }}
       />
 
@@ -162,22 +167,22 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
               fontSize: '12px',
               letterSpacing: '2px',
               textTransform: 'uppercase',
-              color: 'var(--color-primary)',
+              color: 'var(--lm-paper-accent)',
               fontWeight: 700,
               marginBottom: '4px',
             }}
           >
             数据概览
           </div>
-          <Title level={2} style={{ margin: 0, color: 'var(--color-text-main)' }}>
+          <Title level={2} style={{ margin: 0, color: 'var(--lm-paper-text)' }}>
             区间总结
           </Title>
         </div>
         <div style={{ textAlign: 'right' }}>
-          <Title level={4} style={{ margin: 0, color: 'var(--color-text-main)' }}>
+          <Title level={4} style={{ margin: 0, color: 'var(--lm-paper-text)' }}>
             {startDate} ~ {endDate}
           </Title>
-          <Text style={{ color: 'var(--color-text-secondary)' }}>
+          <Text style={{ color: 'var(--lm-paper-text-secondary)' }}>
             {dayjs(startDate).format('YYYY')}
           </Text>
         </div>
@@ -202,11 +207,11 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
             {sleepStats && sleepStats.totalRecords > 0 ? (
               formatDurationText(sleepStats.avgDuration)
             ) : (
-              <span style={{ fontSize: '16px', color: 'var(--color-text-tertiary)', fontWeight: 'normal' }}>暂无记录</span>
+              <span style={{ fontSize: '16px', color: 'var(--lm-paper-text-tertiary)', fontWeight: 'normal' }}>暂无记录</span>
             )}
           </div>
           {sleepStats && sleepStats.totalRecords > 0 && (
-            <div style={{ fontSize: '12px', color: 'var(--color-text-secondary)', marginTop: '4px' }}>
+            <div style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)', marginTop: '4px' }}>
               质量: {QUALITY_OPTIONS.find((option) => option.value === Math.round(sleepStats.avgQuality))?.label || '未知'} ({sleepStats.avgQuality.toFixed(1)})
             </div>
           )}
@@ -217,7 +222,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
         <Col span={16}>
           <div style={{ ...cardStyle, height: '320px' }}>
             <div style={sectionHeaderStyle}>
-              <LineChartOutlined style={{ color: 'var(--color-primary)' }} />
+              <FigmaIcon name="trend-up" size={16} style={{ color: 'var(--lm-paper-accent)' }} />
               专注趋势
             </div>
             {dailyFocus.length > 0 ? (
@@ -239,9 +244,9 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
                   />
                   <Tooltip
                     contentStyle={{
-                      backgroundColor: 'var(--color-bg-elevated)',
-                      borderColor: 'var(--color-border)',
-                      color: 'var(--color-text-main)',
+                      backgroundColor: 'var(--lm-paper-surface-elevated)',
+                      borderColor: 'var(--lm-paper-line)',
+                      color: 'var(--lm-paper-text)',
                       borderRadius: '8px',
                     }}
                     formatter={(value) => {
@@ -254,7 +259,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
                   <Line
                     type="monotone"
                     dataKey="value"
-                    stroke="var(--color-primary)"
+                    stroke="var(--lm-paper-accent)"
                     strokeWidth={2}
                     dot={false}
                     activeDot={{ r: 6 }}
@@ -263,7 +268,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
                 </LineChart>
               </ResponsiveContainer>
             ) : (
-              <div style={{ height: '85%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--color-text-tertiary)' }}>
+              <div style={{ height: '85%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--lm-paper-text-tertiary)' }}>
                 暂无趋势数据
               </div>
             )}
@@ -272,7 +277,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
         <Col span={8}>
           <div style={{ ...cardStyle, height: '320px' }}>
             <div style={sectionHeaderStyle}>
-              <BarChartOutlined style={{ color: 'var(--color-primary)' }} />
+              <FigmaIcon name="bar-chart" size={16} style={{ color: 'var(--lm-paper-accent)' }} />
               专注分布
             </div>
             {tagDistribution.length > 0 ? (
@@ -298,10 +303,10 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
                       borderRadius: 8,
                       border: 'none',
                       boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
-                      background: 'var(--color-bg-elevated)',
-                      color: 'var(--color-text-main)',
+                      background: 'var(--lm-paper-surface-elevated)',
+                      color: 'var(--lm-paper-text)',
                     }}
-                    itemStyle={{ color: 'var(--color-text-main)' }}
+                    itemStyle={{ color: 'var(--lm-paper-text)' }}
                     formatter={(value) => {
                       const normalized = typeof value === 'number' ? value : Number(value ?? 0);
                       const safe = Number.isFinite(normalized) ? normalized : 0;
@@ -311,7 +316,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
                 </PieChart>
               </ResponsiveContainer>
             ) : (
-              <div style={{ height: '85%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--color-text-tertiary)' }}>
+              <div style={{ height: '85%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--lm-paper-text-tertiary)' }}>
                 暂无数据
               </div>
             )}
@@ -329,9 +334,9 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
               return (
                 <div key={`${entry.name}-${index}`} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <div style={{ width: 8, height: 8, borderRadius: '50%', background: chartColors[index % chartColors.length] }} />
-                  <Text style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>{entry.name}</Text>
-                  <Text strong style={{ fontSize: 12, color: 'var(--color-text-main)' }}>{percent}%</Text>
-                  <Text style={{ fontSize: 12, color: 'var(--color-text-tertiary)' }}>({formatDurationText(entry.value)})</Text>
+                  <Text style={{ fontSize: 12, color: 'var(--lm-paper-text-secondary)' }}>{entry.name}</Text>
+                  <Text strong style={{ fontSize: 12, color: 'var(--lm-paper-text)' }}>{percent}%</Text>
+                  <Text style={{ fontSize: 12, color: 'var(--lm-paper-text-tertiary)' }}>({formatDurationText(entry.value)})</Text>
                 </div>
               );
             })}
@@ -341,7 +346,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
 
       <div style={{ marginBottom: '20px' }}>
         <div style={sectionHeaderStyle}>
-          <FireOutlined style={{ color: 'var(--color-primary)' }} />
+          <FigmaIcon name="fire" size={16} style={{ color: 'var(--lm-paper-accent)' }} />
           习惯概览
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '12px' }}>
@@ -349,24 +354,24 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
             <div
               key={habit.id}
               style={{
-                backgroundColor: 'var(--color-bg-layout)',
+                backgroundColor: 'var(--lm-paper-bg)',
                 borderRadius: '8px',
                 padding: '12px',
-                borderLeft: `3px solid ${habit.color || 'var(--color-primary)'}`,
+                borderLeft: `3px solid ${habit.color || 'var(--lm-paper-accent)'}`,
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
               }}
             >
               <div>
-                <div style={{ fontWeight: 500, color: 'var(--color-text-main)', fontSize: '14px' }}>{habit.title}</div>
-                <div style={{ fontSize: '12px', color: 'var(--color-text-secondary)' }}>
+                <div style={{ fontWeight: 500, color: 'var(--lm-paper-text)', fontSize: '14px' }}>{habit.title}</div>
+                <div style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)' }}>
                   目标: {habit.goal} {habit.unit}
                 </div>
               </div>
               <div style={{ textAlign: 'right' }}>
-                <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--color-primary)' }}>{habit.completedDays}</div>
-                <div style={{ fontSize: '10px', color: 'var(--color-text-tertiary)' }}>天达成</div>
+                <div style={{ fontSize: '18px', fontWeight: 700, color: 'var(--lm-paper-accent)' }}>{habit.completedDays}</div>
+                <div style={{ fontSize: '10px', color: 'var(--lm-paper-text-tertiary)' }}>天达成</div>
               </div>
             </div>
           ))}
@@ -377,7 +382,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
       {dietStats && (
         <div style={{ marginBottom: '20px' }}>
           <div style={sectionHeaderStyle}>
-            <CoffeeOutlined style={{ color: 'var(--color-primary)' }} />
+            <FigmaIcon name="utensils" size={16} style={{ color: 'var(--lm-paper-accent)' }} />
             饮食健康
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '20px' }}>
@@ -416,7 +421,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
       {progressTasks && progressTasks.length > 0 && (
         <div style={{ marginBottom: '20px' }}>
           <div style={sectionHeaderStyle}>
-            <BarChartOutlined style={{ color: 'var(--color-primary)' }} />
+            <FigmaIcon name="bar-chart" size={16} style={{ color: 'var(--lm-paper-accent)' }} />
             项目进度
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '16px' }}>
@@ -434,10 +439,10 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
                   key={task.id}
                   style={{
                     padding: '16px',
-                    backgroundColor: 'var(--color-bg-layout)',
+                    backgroundColor: 'var(--lm-paper-bg)',
                     borderRadius: '8px',
-                    borderLeft: `4px solid ${task.color || 'var(--color-primary)'}`,
-                    border: '1px solid var(--color-border-light)',
+                    borderLeft: `4px solid ${task.color || 'var(--lm-paper-accent)'}`,
+                    border: '1px solid var(--lm-paper-line)',
                     borderLeftWidth: '4px',
                   }}
                 >
@@ -446,7 +451,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
                       <div
                         style={{
                           fontWeight: 600,
-                          color: 'var(--color-text-main)',
+                          color: 'var(--lm-paper-text)',
                           fontSize: '14px',
                           whiteSpace: 'nowrap',
                           overflow: 'hidden',
@@ -455,16 +460,16 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
                       >
                         {task.title}
                       </div>
-                      {dateSummary && <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)', marginTop: 4 }}>{dateSummary}</div>}
+                      {dateSummary && <div style={{ fontSize: '11px', color: 'var(--lm-paper-text-tertiary)', marginTop: 4 }}>{dateSummary}</div>}
                     </div>
-                    <span style={{ fontSize: '12px', color: 'var(--color-text-secondary)', fontWeight: 500 }}>{percent}%</span>
+                    <span style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)', fontWeight: 500 }}>{percent}%</span>
                   </div>
 
                   <div
                     style={{
                       height: '6px',
                       width: '100%',
-                      backgroundColor: 'var(--color-border)',
+                      backgroundColor: 'var(--lm-paper-line)',
                       borderRadius: '3px',
                       overflow: 'hidden',
                       marginBottom: '8px',
@@ -474,13 +479,13 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
                       style={{
                         height: '100%',
                         width: `${percent}%`,
-                        backgroundColor: isCompleted ? '#10B981' : (task.color || 'var(--color-primary)'),
+                        backgroundColor: isCompleted ? '#10B981' : (task.color || 'var(--lm-paper-accent)'),
                         borderRadius: '3px',
                       }}
                     />
                   </div>
 
-                  <div style={{ fontSize: '11px', color: 'var(--color-text-tertiary)' }}>
+                  <div style={{ fontSize: '11px', color: 'var(--lm-paper-text-tertiary)' }}>
                     {metrics.currentDisplay} / {metrics.totalDisplay} {metrics.unit}
                   </div>
                 </div>
@@ -494,7 +499,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
         style={{
           marginTop: '20px',
           paddingTop: '16px',
-          borderTop: '1px solid var(--color-border-light)',
+          borderTop: '1px solid var(--lm-paper-line)',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
@@ -506,11 +511,11 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
             alt="LifeManager"
             style={{ width: '24px', height: '24px', borderRadius: '6px' }}
           />
-          <Text style={{ fontSize: '12px', color: 'var(--color-text-secondary)', fontWeight: 500 }}>
+          <Text style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)', fontWeight: 500 }}>
             LifeManager Botanical
           </Text>
         </div>
-        <Text type="secondary" style={{ fontSize: '12px', color: 'var(--color-text-tertiary)' }}>
+        <Text type="secondary" style={{ fontSize: '12px', color: 'var(--lm-paper-text-tertiary)' }}>
           {username} • Generated on {dayjs().format('YYYY-MM-DD HH:mm')}
         </Text>
       </div>

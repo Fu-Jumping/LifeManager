@@ -32,12 +32,12 @@
 .focus-fullscreen-scene:not(.has-photo-bg) {
   background:
     radial-gradient(circle at 50% 34%, color-mix(in oklab, var(--lm-paper-accent) 7%, transparent), transparent 60%),
-    linear-gradient(180deg, #fcfbf8 0%, #f5f2eb 100%);
+    linear-gradient(180deg, var(--lm-paper-bg) 0%, var(--lm-paper-surface-subtle) 100%);
 }
 [data-color-mode="dark"] .focus-fullscreen-scene:not(.has-photo-bg) {
   background:
     radial-gradient(circle at 50% 18%, rgba(237, 233, 226, 0.03), transparent 52%),
-    linear-gradient(180deg, #1c1a17 0%, #151412 100%);
+    linear-gradient(180deg, var(--lm-paper-surface) 0%, var(--lm-paper-bg) 100%);
 }
 
 .focus-fullscreen-scene.has-photo-bg {
@@ -99,7 +99,7 @@
 }
 .focus-fullscreen-scene.is-dark-surface .focus-task-pill__state { color: rgba(255, 255, 255, 0.66); }
 .focus-fullscreen-scene.is-dark-surface .focus-task-pill__state[data-filled='true'] { color: rgba(255, 255, 255, 0.94); }
-.focus-fullscreen-scene.is-dark-surface .focus-task-pill__label { color: #ffffff; }
+.focus-fullscreen-scene.is-dark-surface .focus-task-pill__label { color: var(--lm-ds-grey-1); }
 .focus-fullscreen-scene.is-dark-surface .focus-task-pill__meta { color: rgba(255, 255, 255, 0.68); }
 
 /* 原型 9649-9652：沉浸环放大 */
@@ -116,7 +116,7 @@
   font-size: clamp(58px, 8vmin, 82px);
 }
 .focus-fullscreen-scene.is-dark-surface .focus-digits {
-  color: #f9f7f3;
+  color: var(--lm-ds-grey-1);
   text-shadow: 0 2px 14px rgba(0, 0, 0, 0.28);
 }
 .focus-fullscreen-scene.is-dark-surface .focus-clock-sub,
@@ -127,7 +127,7 @@
 .focus-fullscreen-scene.is-dark-surface .focus-primary-btn[data-running="true"] {
   background: rgba(255, 255, 255, 0.16);
   border-color: rgba(255, 255, 255, 0.28);
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
   backdrop-filter: blur(12px);
 }
 .focus-fullscreen-scene.is-dark-surface .focus-primary-btn[data-running="true"]:hover {
@@ -141,7 +141,7 @@
 }
 .focus-fullscreen-scene.is-dark-surface .focus-ghost-btn:hover {
   background: rgba(18, 22, 24, 0.72);
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
 }
 
 /* 沉浸坞：原型 9660-9669（bottom 22、半透明磨砂） */
@@ -170,10 +170,10 @@
 }
 .focus-fullscreen-scene.is-dark-surface .focus-dock__btn:hover,
 .focus-fullscreen-scene.is-dark-surface .focus-dock__mute:hover {
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
 }
 .focus-fullscreen-scene.is-dark-surface .focus-dock__btn:hover .i {
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
 }
 
 /* 沉浸 hint：原型 9670-9678（20/24 定位、32px 高、磨砂） */
@@ -196,7 +196,7 @@
 .focus-fullscreen-scene.is-dark-surface .focus-immersive-hint:hover {
   opacity: 1;
   background: rgba(18, 22, 24, 0.8);
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
 }
 
 .focus-fullscreen-scene .focus-toast {

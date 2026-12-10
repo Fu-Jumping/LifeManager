@@ -190,9 +190,9 @@ const FileTree: React.FC<FileTreeProps> = ({
             <span className="notes-tree-switcher-icon">
               <span className="notes-tree-switcher-glyph">
                 {expanded ? (
-                  <FigmaIcon name="chevron-down" size={12} style={{ color: 'var(--color-text-tertiary)' }} />
+                  <FigmaIcon name="chevron-down" size={12} style={{ color: 'var(--lm-paper-text-tertiary)' }} />
                 ) : (
-                  <FigmaIcon name="chevron-right" size={12} style={{ color: 'var(--color-text-tertiary)' }} />
+                  <FigmaIcon name="chevron-right" size={12} style={{ color: 'var(--lm-paper-text-tertiary)' }} />
                 )}
               </span>
             </span>

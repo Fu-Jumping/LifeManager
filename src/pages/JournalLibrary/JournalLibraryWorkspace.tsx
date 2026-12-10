@@ -1,7 +1,7 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Dropdown, Space, message } from 'antd';
+import { Dropdown, message } from 'antd';
 import type { MenuProps } from 'antd';
-import { FigmaIcon } from '../../components/design-system';
+import { DSButton, FigmaIcon } from '../../components/design-system';
 import type { FileNode, NoteSearchResult } from '../../global';
 import CustomLoading from '../../components/CustomLoading';
 import { PaperModal, paperFloatingPanelClassNames } from '../../components/paper';
@@ -588,10 +588,17 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
             </div>
 
             <div className="notes-journal-rail-bar">
-              <button type="button" className="paper-btn paper-btn--primary notes-journal-today-btn" id="notes-new-btn" onClick={() => void handleOpenToday()}>
-                <FigmaIcon name="plus" size={13} className="i" />
+              <DSButton
+                htmlType="button"
+                size="sm"
+                mode="primary"
+                className="notes-journal-today-btn"
+                id="notes-new-btn"
+                icon={<FigmaIcon name="plus" size={13} className="i" />}
+                onClick={() => void handleOpenToday()}
+              >
                 <span>{hasTodayJournal ? '打开今日日记' : '新建今日日记'}</span>
-              </button>
+              </DSButton>
               <button
                 type="button"
                 className="notes-icon-bar__btn"
@@ -913,10 +920,16 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                 </p>
                 <div className="notes-empty-stage__actions">
                   {activeMoodFilter !== 'all' ? (
-                    <Button onClick={() => setActiveMoodFilter('all')}>恢复全部</Button>
+                    <DSButton htmlType="button" mode="secondary" onClick={() => setActiveMoodFilter('all')}>
+                      恢复全部
+                    </DSButton>
                   ) : null}
-                  <Button type="primary" onClick={() => void handleOpenToday()}>回到今天</Button>
-                  <Button onClick={() => void loadTree()}>重新加载</Button>
+                  <DSButton htmlType="button" mode="primary" onClick={() => void handleOpenToday()}>
+                    回到今天
+                  </DSButton>
+                  <DSButton htmlType="button" mode="secondary" onClick={() => void loadTree()}>
+                    重新加载
+                  </DSButton>
                 </div>
               </div>
             </>
@@ -942,20 +955,20 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         fixedFooter
         footer={
           <div className="paper-compact-actions">
-            <Button key="cancel" onClick={() => setIsMissingTodayModalOpen(false)}>
+            <DSButton htmlType="button" mode="secondary" onClick={() => setIsMissingTodayModalOpen(false)}>
               取消
-            </Button>
-            <Button key="daily-summary" onClick={handleNavigateToDailySummary}>
+            </DSButton>
+            <DSButton htmlType="button" mode="secondary" onClick={handleNavigateToDailySummary}>
               跳到每日总结
-            </Button>
-            <Button
-              key="create"
-              type="primary"
+            </DSButton>
+            <DSButton
+              htmlType="button"
+              mode="primary"
               loading={isCreatingTodayJournal}
               onClick={() => void handleCreateTodayJournal()}
             >
               直接创建
-            </Button>
+            </DSButton>
           </div>
         }
         destroyOnHidden

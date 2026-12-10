@@ -77,10 +77,10 @@ const LegendPieChart: React.FC<LegendPieChartProps> = ({
                 borderRadius: 8, 
                 border: 'none', 
                 boxShadow: '0 4px 12px rgba(0,0,0,0.1)', 
-                background: 'var(--color-bg-elevated)', 
-                color: 'var(--color-text-main)' 
+                background: 'var(--lm-paper-surface-elevated)',
+                color: 'var(--lm-paper-text)'
               }}
-              itemStyle={{ color: 'var(--color-text-main)' }}
+              itemStyle={{ color: 'var(--lm-paper-text)' }}
               formatter={(value) => {
                 const n = typeof value === 'number' ? value : Number(value ?? 0);
                 const safe = Number.isFinite(n) ? n : 0;
@@ -99,7 +99,7 @@ const LegendPieChart: React.FC<LegendPieChartProps> = ({
             textAlign: 'center',
             pointerEvents: 'none'
           }}>
-             <div style={{ fontSize: 24, fontWeight: 600, color: 'var(--color-text-main)' }}>{centerText}</div>
+             <div style={{ fontSize: 24, fontWeight: 600, color: 'var(--lm-paper-text)' }}>{centerText}</div>
           </div>
         )}
       </div>
@@ -126,12 +126,12 @@ const LegendPieChart: React.FC<LegendPieChartProps> = ({
             <div key={index} style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
               <div style={{ width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0 }} />
               <Text 
-                style={{ fontSize: 12, color: 'var(--color-text-secondary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                style={{ fontSize: 12, color: 'var(--lm-paper-text-secondary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                 title={entry.name}
               >
                 {entry.name}
               </Text>
-              <Text strong style={{ fontSize: 12, color: 'var(--color-text-main)' }}>
+              <Text strong style={{ fontSize: 12, color: 'var(--lm-paper-text)' }}>
                 {percent}%
               </Text>
             </div>

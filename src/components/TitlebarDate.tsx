@@ -14,7 +14,7 @@ const TitlebarDate: React.FC<TitlebarDateProps> = ({ userSettings }) => {
   const weekdayStr = weekdayMap[date.getDay()] || '';
 
   return (
-    <div style={{ color: 'var(--color-primary)', fontSize: 13, fontWeight: 500 }}>
+    <div style={{ color: 'var(--lm-paper-accent)', fontSize: 13, fontWeight: 500 }}>
       <Space size={8}>
         <span>{dateStr}</span>
         <span>{weekdayStr}</span>

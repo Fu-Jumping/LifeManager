@@ -1,6 +1,5 @@
 import React from 'react';
-import { Input } from 'antd';
-import { FigmaIcon } from '../../../../components/design-system';
+import { DSInput, FigmaIcon } from '../../../../components/design-system';
 import type { NotesSaveState } from '../../types';
 
 interface NotesEditorTitlebarProps {
@@ -27,13 +26,13 @@ const NotesEditorTitlebar: React.FC<NotesEditorTitlebarProps> = ({
           <FigmaIcon name="file-text" size={18} />
         </div>
         {titleEditable ? (
-          <Input
+          <DSInput
             value={title}
             onChange={onTitleChange}
             onBlur={onTitleBlur}
             placeholder="无标题笔记"
-            variant="borderless"
             className="notes-title-input"
+            wrapperClassName="notes-title-input-wrap"
           />
         ) : (
           <div className="notes-title-static">{title || '无标题笔记'}</div>

@@ -47,7 +47,7 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
             boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
           }}
         />
-        <Title level={3} style={{ margin: 0, color: 'var(--color-primary)' }}>
+        <Title level={3} style={{ margin: 0, color: 'var(--lm-paper-accent)' }}>
           LifeManager
         </Title>
         <Text type="secondary" style={{ marginBottom: 24 }}>
@@ -67,7 +67,7 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
           <Paragraph
             style={{
               margin: 0,
-              color: 'var(--color-primary)',
+              color: 'var(--lm-paper-accent)',
               fontFamily: '"Noto Serif SC", serif',
               fontWeight: 600,
               fontSize: 18,

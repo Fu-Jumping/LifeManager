@@ -842,7 +842,7 @@ progress.focus-progress-ring::-moz-progress-bar {
 .focus-canvas.is-dark-surface .focus-stat-pill:hover {
   background: rgba(18, 22, 24, 0.68);
   border-color: rgba(255, 255, 255, 0.28);
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
 }
 .focus-shell .focus-canvas.is-dark-surface .focus-topbar .tm-tablist {
   background: rgba(18, 22, 24, 0.48);
@@ -860,7 +860,7 @@ progress.focus-progress-ring::-moz-progress-bar {
   color: rgba(255, 255, 255, 0.68);
 }
 .focus-shell .focus-canvas.is-dark-surface .focus-topbar .tm-tab:hover {
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
 }
 .focus-shell .focus-canvas.is-dark-surface .focus-topbar .tm-tab[aria-pressed="true"] {
   color: var(--lm-paper-accent-strong);
@@ -880,14 +880,14 @@ progress.focus-progress-ring::-moz-progress-bar {
 }
 .focus-canvas.is-dark-surface .focus-task-pill__state { color: rgba(255, 255, 255, 0.66); }
 .focus-canvas.is-dark-surface .focus-task-pill__state[data-filled='true'] { color: rgba(255, 255, 255, 0.94); }
-.focus-canvas.is-dark-surface .focus-task-pill__label { color: #ffffff; }
+.focus-canvas.is-dark-surface .focus-task-pill__label { color: var(--lm-ds-grey-1); }
 .focus-canvas.is-dark-surface .focus-task-pill__meta,
 .focus-canvas.is-dark-surface .focus-task-pill__caret { color: rgba(255, 255, 255, 0.68); }
 .focus-canvas.is-dark-surface progress.focus-progress-ring {
   --track-color: rgba(255, 255, 255, 0.2);
 }
 .focus-canvas.is-dark-surface .focus-digits {
-  color: #f9f7f3;
+  color: var(--lm-ds-grey-1);
   text-shadow: 0 2px 14px rgba(0, 0, 0, 0.28);
 }
 .focus-canvas.is-dark-surface .focus-clock-sub,
@@ -898,7 +898,7 @@ progress.focus-progress-ring::-moz-progress-bar {
 .focus-canvas.is-dark-surface .focus-primary-btn[data-running="true"] {
   background: rgba(255, 255, 255, 0.16);
   border-color: rgba(255, 255, 255, 0.28);
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
   backdrop-filter: blur(12px);
 }
 .focus-canvas.is-dark-surface .focus-primary-btn[data-running="true"]:hover {
@@ -912,7 +912,7 @@ progress.focus-progress-ring::-moz-progress-bar {
 }
 .focus-canvas.is-dark-surface .focus-ghost-btn:hover {
   background: rgba(18, 22, 24, 0.72);
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
 }
 .focus-canvas.is-dark-surface .focus-dock__bar {
   background: rgba(18, 22, 24, 0.56);
@@ -932,10 +932,10 @@ progress.focus-progress-ring::-moz-progress-bar {
 }
 .focus-canvas.is-dark-surface .focus-dock__btn:hover,
 .focus-canvas.is-dark-surface .focus-dock__mute:hover {
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
 }
 .focus-canvas.is-dark-surface .focus-dock__btn:hover .i {
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
 }
 
 /* 沉浸模式退出提示（原型 10520-10559） */
@@ -975,7 +975,7 @@ progress.focus-progress-ring::-moz-progress-bar {
 .focus-canvas.is-dark-surface .focus-immersive-hint:hover {
   opacity: 1;
   background: rgba(18, 22, 24, 0.8);
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
 }
 
 /* 轻提示（位于底部控制坞上方，原型 10572-10592） */
@@ -988,7 +988,7 @@ progress.focus-progress-ring::-moz-progress-bar {
   padding: 6px 12px;
   border-radius: 8px;
   background: rgba(27, 28, 26, 0.88);
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
   font-size: 12px;
   white-space: nowrap;
   pointer-events: none;
@@ -1146,7 +1146,7 @@ progress.focus-progress-ring::-moz-progress-bar {
   border-color: rgba(255, 255, 255, 0.12);
 }
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-pop__search input {
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
 }
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-pop__search input::placeholder {
   color: rgba(255, 255, 255, 0.5);
@@ -1155,7 +1155,7 @@ progress.focus-progress-ring::-moz-progress-bar {
   color: rgba(255, 255, 255, 0.55);
 }
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-link-btn {
-  color: color-mix(in srgb, var(--lm-paper-accent) 45%, #ffffff);
+  color: color-mix(in srgb, var(--lm-paper-accent) 45%, var(--lm-ds-grey-1));
 }
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-link-btn:hover {
   background: rgba(255, 255, 255, 0.1);
@@ -1173,10 +1173,10 @@ progress.focus-progress-ring::-moz-progress-bar {
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-bg-rotate-input {
   background: transparent;
   border: 0;
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
 }
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-stepper--compact:focus-within {
-  border-color: color-mix(in srgb, var(--lm-paper-accent) 72%, #ffffff);
+  border-color: color-mix(in srgb, var(--lm-paper-accent) 72%, var(--lm-ds-grey-1));
   background: rgba(255, 255, 255, 0.11);
 }
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-chip:hover:not(:disabled),
@@ -1184,13 +1184,13 @@ progress.focus-progress-ring::-moz-progress-bar {
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-mini-btn:hover {
   background: rgba(255, 255, 255, 0.13);
   border-color: rgba(255, 255, 255, 0.26);
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
 }
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-chip.is-active,
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-bg-card.is-active {
   background: color-mix(in srgb, var(--lm-paper-accent) 28%, rgba(18, 22, 24, 0.55));
-  border-color: color-mix(in srgb, var(--lm-paper-accent) 72%, #ffffff);
-  color: #ffffff;
+  border-color: color-mix(in srgb, var(--lm-paper-accent) 72%, var(--lm-ds-grey-1));
+  color: var(--lm-ds-grey-1);
 }
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-bg-card.is-active {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--lm-paper-accent) 55%, transparent);
@@ -1199,7 +1199,7 @@ progress.focus-progress-ring::-moz-progress-bar {
   color: rgba(255, 255, 255, 0.78);
 }
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-bg-card.is-active .focus-bg-name {
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
 }
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-step-btn,
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-volume-mute {
@@ -1207,12 +1207,12 @@ progress.focus-progress-ring::-moz-progress-bar {
 }
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-stepper output,
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-growth-grid strong {
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
 }
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-step-btn:hover:not(:disabled),
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-volume-mute:hover {
   background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
 }
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-track-row,
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-task-option {
@@ -1224,16 +1224,16 @@ progress.focus-progress-ring::-moz-progress-bar {
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-track-row:hover,
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-task-option:hover {
   background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
 }
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-track-row.is-active,
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-task-option.is-active {
   background: color-mix(in srgb, var(--lm-paper-accent) 28%, rgba(18, 22, 24, 0.55));
-  border-color: color-mix(in srgb, var(--lm-paper-accent) 68%, #ffffff);
-  color: #ffffff;
+  border-color: color-mix(in srgb, var(--lm-paper-accent) 68%, var(--lm-ds-grey-1));
+  color: var(--lm-ds-grey-1);
 }
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-track-row.is-active .i {
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
 }
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .focus-track-row__tag {
   background: rgba(255, 255, 255, 0.1);
@@ -1245,7 +1245,7 @@ progress.focus-progress-ring::-moz-progress-bar {
 }
 .focus-canvas.is-dark-surface .focus-pop:not(.focus-menu-pop) .paper-slider {
   --slider-track-color: rgba(255, 255, 255, 0.22);
-  --slider-thumb-color: #ffffff;
+  --slider-thumb-color: var(--lm-ds-grey-1);
 }
 
 .focus-pop__head {
@@ -1808,7 +1808,7 @@ progress.focus-progress-ring::-moz-progress-bar {
   border: 1px solid rgba(255, 255, 255, 0.22);
 }
 [data-color-mode="dark"] .focus-shell .focus-canvas.is-dark-surface .focus-topbar .tm-tab[aria-pressed="true"] {
-  color: #ffffff;
+  color: var(--lm-ds-grey-1);
 }
 [data-color-mode="dark"] .focus-shell .focus-canvas.is-dark-surface .focus-topbar .tm-tab[aria-pressed="true"] .i {
   color: var(--lm-paper-accent-strong);

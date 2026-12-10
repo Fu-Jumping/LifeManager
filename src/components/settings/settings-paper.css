@@ -331,6 +331,7 @@
   overflow: hidden;
 }
 
+/* 外观模式缩略图固定展示浅 / 深 / 跟随系统三种真实底色，不能跟随当前主题令牌，否则缩略图会失去区分度。 */
 .settings-paper.user-options-paper .user-options-paper__mode-swatch--light {
   background: #fbf9f6;
   border: 1px solid rgba(27, 28, 26, 0.14);

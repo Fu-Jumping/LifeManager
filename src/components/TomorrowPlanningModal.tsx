@@ -165,6 +165,7 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
     setTasks(commandResult.tasks ?? tasks);
   };
 
+    // 任务颜色预设属于用户可选调色板，保留固定色值，不随主题令牌切换。
     const PRESET_COLORS = [
         { color: '#64748b', name: '晨雾灰' },
         { color: '#faad14', name: '朝阳黄' },

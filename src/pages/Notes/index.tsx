@@ -1,10 +1,10 @@
 ﻿import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Suspense } from 'react';
 import { useCallback } from 'react';
-import { Button, Dropdown, Form, Input, Modal, message } from 'antd';
+import { Dropdown, Form, Modal, message } from 'antd';
 import type { MenuProps } from 'antd';
 import { createPortal } from 'react-dom';
-import { FigmaIcon } from '../../components/design-system';
+import { DSButton, DSInput, FigmaIcon } from '../../components/design-system';
 import type { FileNode, NoteSearchResult } from '../../global';
 import { getNotesAPI } from '../../services/notes';
 import CustomLoading from '../../components/CustomLoading';
@@ -1443,9 +1443,17 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                       : '点击下方按钮开始写下今天的第一条想法。'}
                 </p>
                 <div className="notes-empty-stage__actions">
-                  {isSearchMode ? <Button onClick={() => setSearchQuery('')}>恢复全部</Button> : null}
-                  <Button type="primary" onClick={() => openCreateModal('file')}>新建一篇笔记</Button>
-                  <Button onClick={handleImportClick}>导入 Markdown</Button>
+                  {isSearchMode ? (
+                    <DSButton htmlType="button" mode="secondary" onClick={() => setSearchQuery('')}>
+                      恢复全部
+                    </DSButton>
+                  ) : null}
+                  <DSButton htmlType="button" mode="primary" onClick={() => openCreateModal('file')}>
+                    新建一篇笔记
+                  </DSButton>
+                  <DSButton htmlType="button" mode="secondary" onClick={handleImportClick}>
+                    导入 Markdown
+                  </DSButton>
                 </div>
               </div>
             </>
@@ -1472,22 +1480,22 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
               style={workspacePanelStyle}
             >
               <div className="notes-workspace-panel-label">完整路径</div>
-              <Input
+              <DSInput
                 value={rootPath || ''}
                 readOnly
                 aria-label="工作区完整路径"
                 className="notes-workspace-panel-path"
               />
               <div className="notes-workspace-panel-actions">
-                <Button onClick={() => void handleCopyRootPath()} disabled={!rootPath}>
+                <DSButton htmlType="button" mode="secondary" onClick={() => void handleCopyRootPath()} disabled={!rootPath}>
                   复制路径
-                </Button>
-                <Button onClick={() => void handleOpenRoot()} disabled={!rootPath}>
+                </DSButton>
+                <DSButton htmlType="button" mode="secondary" onClick={() => void handleOpenRoot()} disabled={!rootPath}>
                   在资源管理器中打开
-                </Button>
-                <Button type="primary" onClick={() => void handleSwitchWorkspace()}>
+                </DSButton>
+                <DSButton htmlType="button" mode="primary" onClick={() => void handleSwitchWorkspace()}>
                   切换工作区
-                </Button>
+                </DSButton>
               </div>
             </div>,
             document.body,
@@ -1505,12 +1513,12 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         closeLabel="关闭重命名"
         dataTestId="notes-rename-paper-modal"
         footer={[
-          <Button key="cancel" onClick={() => setIsRenameModalOpen(false)}>
+          <DSButton key="cancel" htmlType="button" mode="secondary" onClick={() => setIsRenameModalOpen(false)}>
             取消
-          </Button>,
-          <Button key="submit" type="primary" onClick={handleRenameSubmit}>
+          </DSButton>,
+          <DSButton key="submit" htmlType="button" mode="primary" onClick={handleRenameSubmit}>
             保存
-          </Button>,
+          </DSButton>,
         ]}
         destroyOnHidden
       >
@@ -1521,7 +1529,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
             label="名称"
             rules={[{ required: true, message: '请输入名称' }]}
           >
-            <Input autoFocus />
+            <DSInput autoFocus />
           </Form.Item>
           </section>
         </Form>
@@ -1538,12 +1546,12 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         closeLabel={createType === 'file' ? '关闭新建笔记' : '关闭新建文件夹'}
         dataTestId="notes-create-paper-modal"
         footer={[
-          <Button key="cancel" onClick={() => setIsCreateModalOpen(false)}>
+          <DSButton key="cancel" htmlType="button" mode="secondary" onClick={() => setIsCreateModalOpen(false)}>
             取消
-          </Button>,
-          <Button key="submit" type="primary" onClick={handleCreateSubmit}>
+          </DSButton>,
+          <DSButton key="submit" htmlType="button" mode="primary" onClick={handleCreateSubmit}>
             创建
-          </Button>,
+          </DSButton>,
         ]}
         destroyOnHidden
       >
@@ -1554,7 +1562,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
             label="名称"
             rules={[{ required: true, message: '请输入名称' }]}
           >
-            <Input
+            <DSInput
               autoFocus
               placeholder={createType === 'file' ? 'My Note（自动补全 .md）' : 'My Folder'}
             />

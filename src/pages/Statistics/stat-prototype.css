@@ -188,12 +188,19 @@
   block-size: 14px;
   flex: none;
 }
-.stat-shell .wb-topbar__right .paper-btn--primary {
+.stat-shell .wb-topbar__right .lm-ds-btn--primary {
   min-block-size: 32px;
   padding: 5px 13px;
   border-radius: 8px;
   font-size: 12.5px;
   font-weight: 600;
+}
+
+.stat-shell .wb-topbar .lm-ds-ghost-btn {
+  inline-size: 28px;
+  block-size: 28px;
+  min-inline-size: 28px;
+  border-radius: 7px;
 }
 
 /* ===== 左侧维度目录（原型 3142-3223 + 十四轮覆盖 17112-17199） ===== */
@@ -1103,7 +1110,7 @@
 .paper-modal.stat-export-modal .stat-export-modal__field .ant-select {
   min-block-size: 36px;
 }
-.paper-modal.stat-export-modal .stat-export-modal__footer .paper-btn--primary {
+.paper-modal.stat-export-modal .stat-export-modal__footer .lm-ds-btn--primary {
   display: inline-flex;
   align-items: center;
   gap: 6px;

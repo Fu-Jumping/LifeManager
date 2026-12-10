@@ -159,7 +159,7 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
         left: 0,
         right: 0,
         bottom: 0,
-        background: 'linear-gradient(135deg, var(--color-bg-layout) 0%, var(--color-bg-subtle) 100%)',
+        background: 'linear-gradient(135deg, var(--lm-paper-bg) 0%, var(--lm-paper-surface-subtle) 100%)',
         zIndex: 9999,
         display: 'flex',
         flexDirection: 'column',
@@ -232,7 +232,7 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
               cx="100"
               cy="80"
               r="40"
-              fill="var(--color-primary)"
+              fill="var(--lm-paper-accent)"
               variants={leafVariants}
               style={{ transformOrigin: '100px 80px', willChange: 'transform, opacity' }}
             />
@@ -243,7 +243,7 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
               cx="70"
               cy="90"
               r="30"
-              fill="var(--color-primary-hover)"
+              fill="var(--lm-paper-accent-hover)"
               variants={leafVariants}
               style={{ transformOrigin: '70px 90px', willChange: 'transform, opacity' }}
             />
@@ -254,7 +254,7 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
               cx="130"
               cy="90"
               r="30"
-              fill="var(--color-primary-hover)"
+              fill="var(--lm-paper-accent-hover)"
               variants={leafVariants}
               style={{ transformOrigin: '130px 90px', willChange: 'transform, opacity' }}
             />
@@ -265,7 +265,7 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
               cx="100"
               cy="50"
               r="35"
-              fill="var(--color-window-btn)"
+              fill="var(--lm-paper-accent-hover)"
               variants={leafVariants}
               style={{ transformOrigin: '100px 50px', willChange: 'transform, opacity' }}
             />
@@ -293,10 +293,10 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
               src={appIconUrl}
               width={48}
               height={48}
-              style={{ borderRadius: 12, boxShadow: '0 8px 16px var(--color-shadow)' }}
+              style={{ borderRadius: 12, boxShadow: 'var(--lm-paper-shadow-card)' }}
               alt="Logo"
             />
-            <Text style={{ fontSize: 24, fontWeight: 600, color: 'var(--color-text-main)', letterSpacing: '1px' }}>
+            <Text style={{ fontSize: 24, fontWeight: 600, color: 'var(--lm-paper-text)', letterSpacing: '1px' }}>
               LifeManager
             </Text>
           </Space>
@@ -309,13 +309,13 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
           <Title
             level={2}
             style={{
-              color: 'var(--color-text-main)',
+              color: 'var(--lm-paper-text)',
               fontFamily: '"Noto Serif SC", "Songti SC", serif',
               fontWeight: 700,
               marginBottom: 8,
               fontSize: 32,
               whiteSpace: 'nowrap',
-              textShadow: '0 2px 10px var(--color-shadow)',
+              textShadow: '0 2px 10px var(--lm-paper-ink-soft)',
             }}
           >
             “{coreSpirit}”

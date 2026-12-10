@@ -24,8 +24,11 @@ import {
   FigmaIcon,
 } from './index';
 
-const ANTD_ICON_IMPORT_RE =
-  /import\s+(?:type\s+)?\{([^}]*)\}\s*from\s*['"]@ant-design\/icons['"]/g;
+const ANTD_ICON_PACKAGE = ['@ant-design', 'icons'].join('/');
+const ANTD_ICON_IMPORT_RE = new RegExp(
+  `import\\s+(?:type\\s+)?\\{([^}]*)\\}\\s*from\\s*['"]${ANTD_ICON_PACKAGE.replace('/', '\\/')}['"]`,
+  'g',
+);
 
 // 渲染进程测试里 node:fs 会被 vite-plugin-electron-renderer 别名接管，所以用 Vite 的 glob 读源码原文
 const RAW_SOURCES = import.meta.glob('/src/**/*.{ts,tsx}', {
@@ -75,12 +78,9 @@ describe('Figma design system library', () => {
     }
   });
 
-  it('maps every @ant-design/icons component used in src to a registered Figma icon', () => {
+  it('keeps zero legacy icon-package imports in src and every legacy mapping resolves to a Figma icon', () => {
     const used = collectUsedAntdIconNames();
-    expect(used.size).toBeGreaterThan(0);
-
-    const unmapped = [...used].filter((name) => !(name in ANTD_ICON_TO_FIGMA_ICON));
-    expect(unmapped).toEqual([]);
+    expect(used.size).toBe(0);
 
     for (const [antdName, figmaName] of Object.entries(ANTD_ICON_TO_FIGMA_ICON)) {
       expect(

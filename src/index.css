@@ -12,7 +12,7 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   background-color: var(--lm-sidebar-bg);
-  color: var(--color-text-main);
+  color: var(--lm-paper-text);
   transition: background-color 0.3s ease, color 0.3s ease;
   height: 100vh;
   overflow: hidden;
@@ -30,7 +30,7 @@ html.focus-floating-window-html,
 html.focus-floating-window-html body,
 body.focus-floating-window-body,
 body.focus-floating-window-body #root {
-  --floating-window-chrome-background: #6BAB84;
+  --floating-window-chrome-background: var(--lm-paper-accent);
   --floating-native-corner-radius: 8px;
 
   width: 100vw;
@@ -38,28 +38,28 @@ body.focus-floating-window-body #root {
   margin: 0;
   overflow: hidden;
   border-radius: var(--floating-native-corner-radius, 8px);
-  background: var(--floating-window-chrome-background, #6BAB84) !important;
+  background: var(--floating-window-chrome-background) !important;
 }
 
 :root {
-  --lm-passive-bubble-bg: #e6f4e2;
+  --lm-passive-bubble-bg: var(--lm-paper-accent-soft);
   --lm-passive-bubble-surface: linear-gradient(135deg, rgba(244, 252, 239, 0.98), rgba(220, 240, 217, 0.96));
-  --lm-passive-bubble-text: #225438;
+  --lm-passive-bubble-text: var(--lm-paper-accent-strong);
   --lm-passive-bubble-border: rgba(91, 145, 96, 0.38);
   --lm-passive-bubble-radius: 14px;
   --lm-passive-bubble-shadow: 0 16px 34px rgba(35, 89, 56, 0.18), 0 3px 10px rgba(35, 89, 56, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.78);
   --lm-passive-tooltip-filter: drop-shadow(0 15px 28px rgba(35, 89, 56, 0.2)) drop-shadow(0 3px 8px rgba(35, 89, 56, 0.1));
-  --lm-floating-panel-bg: color-mix(in srgb, var(--color-bg-elevated), var(--color-bg-container) 20%);
-  --lm-floating-panel-border: color-mix(in srgb, var(--color-border), #fff 12%);
-  --lm-floating-panel-text: var(--color-text-main);
+  --lm-floating-panel-bg: color-mix(in srgb, var(--lm-paper-surface-elevated), var(--lm-paper-surface) 20%);
+  --lm-floating-panel-border: color-mix(in srgb, var(--lm-paper-line), var(--lm-ds-grey-1) 12%);
+  --lm-floating-panel-text: var(--lm-paper-text);
   --lm-floating-panel-radius: 20px;
-  --lm-floating-panel-shadow: 0 18px 42px color-mix(in srgb, #000, transparent 84%);
+  --lm-floating-panel-shadow: 0 18px 42px color-mix(in srgb, var(--lm-ds-grey-10), transparent 84%);
   --lm-floating-panel-outline-shadow: inset 0 0 0 1px var(--lm-floating-panel-border);
-  --lm-primary-action-bg: #6f973f;
-  --lm-primary-action-bg-hover: #648d38;
+  --lm-primary-action-bg: var(--lm-paper-accent);
+  --lm-primary-action-bg-hover: var(--lm-paper-accent-hover);
   --lm-primary-action-border: rgba(84, 132, 56, 0.84);
   --lm-primary-action-border-hover: rgba(65, 113, 45, 0.86);
-  --lm-primary-action-text: #fff;
+  --lm-primary-action-text: var(--lm-paper-on-accent);
   --lm-primary-action-radius: 999px;
   --lm-primary-action-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.32), 0 6px 14px rgba(70, 95, 44, 0.1);
   --lm-primary-action-glow: linear-gradient(180deg, rgba(42, 103, 49, 0.18), rgba(255, 255, 255, 0.04) 55%, rgba(255, 255, 255, 0.24));
@@ -68,11 +68,11 @@ body.focus-floating-window-body #root {
   --lm-action-secondary-bg-hover: linear-gradient(180deg, rgba(255, 255, 255, 0.84), rgba(226, 255, 204, 0.62));
   --lm-action-secondary-border: rgba(207, 226, 194, 0.88);
   --lm-action-secondary-border-hover: rgba(111, 151, 63, 0.76);
-  --lm-action-secondary-text: #235f35;
+  --lm-action-secondary-text: var(--lm-paper-accent-strong);
   --lm-action-danger-bg: rgba(255, 238, 210, 0.66);
   --lm-action-danger-bg-hover: rgba(255, 224, 190, 0.74);
   --lm-action-danger-border: rgba(205, 114, 65, 0.58);
-  --lm-action-danger-text: #b94d2f;
+  --lm-action-danger-text: var(--lm-paper-danger-strong);
   --lm-action-icon-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.76), rgba(239, 250, 227, 0.58));
   --lm-action-icon-bg-hover: linear-gradient(145deg, rgba(255, 255, 255, 0.84), rgba(233, 246, 218, 0.68));
   --lm-action-icon-border: rgba(205, 226, 190, 0.9);
@@ -318,34 +318,34 @@ body.focus-floating-window-body #root {
 }
 
 .task-manager-filters .ant-radio-button-wrapper {
-  background: var(--color-bg-elevated) !important;
-  border-color: var(--color-border) !important;
-  color: var(--color-text-main) !important;
+  background: var(--lm-paper-surface-elevated) !important;
+  border-color: var(--lm-paper-line) !important;
+  color: var(--lm-paper-text) !important;
 }
 
 .task-manager-filters .ant-radio-button-wrapper:not(.ant-radio-button-wrapper-checked):hover {
-  color: var(--color-text-main) !important;
-  background: var(--color-bg-item-hover) !important;
+  color: var(--lm-paper-text) !important;
+  background: var(--lm-paper-surface-hover) !important;
 }
 
 .task-manager-filters .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled) {
-  background: var(--color-primary) !important;
-  border-color: var(--color-primary) !important;
-  color: var(--color-text-inverse) !important;
+  background: var(--lm-paper-accent) !important;
+  border-color: var(--lm-paper-accent) !important;
+  color: var(--lm-paper-text-inverse) !important;
 }
 
 .task-manager-filters .ant-radio-button-wrapper-checked:not(.ant-radio-button-wrapper-disabled):hover {
-  background: var(--color-primary-hover) !important;
-  border-color: var(--color-primary-hover) !important;
-  color: var(--color-text-inverse) !important;
+  background: var(--lm-paper-accent-hover) !important;
+  border-color: var(--lm-paper-accent-hover) !important;
+  color: var(--lm-paper-text-inverse) !important;
 }
 
 .task-manager-filters .ant-segmented {
-  background: var(--color-bg-elevated) !important;
-  border: 1px solid var(--color-border) !important;
+  background: var(--lm-paper-surface-elevated) !important;
+  border: 1px solid var(--lm-paper-line) !important;
   border-radius: 999px !important;
-  --ant-segmented-item-selected-bg: var(--color-primary) !important;
-  --ant-segmented-item-selected-color: var(--color-text-inverse) !important;
+  --ant-segmented-item-selected-bg: var(--lm-paper-accent) !important;
+  --ant-segmented-item-selected-color: var(--lm-paper-text-inverse) !important;
 }
 
 .task-manager-filters .ant-segmented-group {
@@ -353,39 +353,39 @@ body.focus-floating-window-body #root {
 }
 
 .task-manager-filters .ant-segmented-item {
-  color: var(--color-text-main) !important;
+  color: var(--lm-paper-text) !important;
   border-radius: 999px !important;
   transition: color 0.3s cubic-bezier(0.645, 0.045, 0.355, 1) !important;
 }
 
 .task-manager-filters .ant-segmented-item:hover {
-  background: var(--color-bg-item-hover) !important;
-  color: var(--color-text-main) !important;
+  background: var(--lm-paper-surface-hover) !important;
+  color: var(--lm-paper-text) !important;
 }
 
 .task-manager-filters .ant-segmented-item-selected {
-  background: var(--color-primary) !important;
-  color: var(--color-text-inverse) !important;
+  background: var(--lm-paper-accent) !important;
+  color: var(--lm-paper-text-inverse) !important;
   border-radius: 999px !important;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15) !important;
 }
 
 .task-manager-filters .ant-segmented-thumb {
-  background: var(--color-primary) !important;
+  background: var(--lm-paper-accent) !important;
   border-radius: 999px !important;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15) !important;
 }
 
 .task-manager-filters .ant-btn:not(.ant-btn-primary) {
-  background: var(--color-bg-elevated) !important;
-  border-color: var(--color-border) !important;
-  color: var(--color-text-main) !important;
+  background: var(--lm-paper-surface-elevated) !important;
+  border-color: var(--lm-paper-line) !important;
+  color: var(--lm-paper-text) !important;
 }
 
 .task-manager-filters .ant-btn:not(.ant-btn-primary):hover {
-  background: var(--color-bg-item-hover) !important;
-  border-color: var(--color-border) !important;
-  color: var(--color-text-main) !important;
+  background: var(--lm-paper-surface-hover) !important;
+  border-color: var(--lm-paper-line) !important;
+  color: var(--lm-paper-text) !important;
 }
 
 .project-detail-status-btn.ant-btn {
@@ -393,7 +393,7 @@ body.focus-floating-window-body #root {
   min-width: 112px;
   padding: 0 12px;
   border-radius: 999px;
-  box-shadow: 0 8px 18px color-mix(in srgb, #000, transparent 97%);
+  box-shadow: 0 8px 18px color-mix(in srgb, var(--lm-ds-grey-10), transparent 97%);
 }
 
 .project-detail-status-label {
@@ -412,7 +412,7 @@ body.focus-floating-window-body #root {
 .project-detail-status-btn.ant-btn:hover,
 .project-detail-status-btn.ant-btn:focus-visible,
 .project-detail-status-btn--open.ant-btn {
-  background: color-mix(in srgb, var(--color-bg-item-hover), transparent 8%) !important;
+  background: color-mix(in srgb, var(--lm-paper-surface-hover), transparent 8%) !important;
 }
 
 .project-detail-status-btn .project-detail-status-btn__content {
@@ -433,7 +433,7 @@ body.focus-floating-window-body #root {
 
 .project-detail-status-btn .project-detail-status-btn__arrow {
   font-size: 12px;
-  color: var(--color-text-tertiary);
+  color: var(--lm-paper-text-tertiary);
   transition: transform 0.2s ease;
 }
 
@@ -467,7 +467,7 @@ body.focus-floating-window-body #root {
 }
 
 .task-manager-tabs .ant-tabs-nav::before {
-  border-bottom: 1px solid var(--color-border-light) !important;
+  border-bottom: 1px solid var(--lm-paper-line) !important;
 }
 
 .task-manager-filters {
@@ -595,23 +595,23 @@ body.focus-floating-window-body #root {
   border: none !important;
   box-shadow: none !important;
   background-color: transparent !important;
-  color: var(--color-text-main) !important;
+  color: var(--lm-paper-text) !important;
 }
 
 .w-md-editor-toolbar {
   background-color: transparent !important;
-  border-bottom: 1px solid var(--color-border-light) !important;
+  border-bottom: 1px solid var(--lm-paper-line) !important;
   padding: 4px 10px !important;
-  color: var(--color-text-secondary) !important;
+  color: var(--lm-paper-text-secondary) !important;
 }
 
 .w-md-editor-toolbar li > button {
-  color: var(--color-text-secondary) !important;
+  color: var(--lm-paper-text-secondary) !important;
 }
 
 .w-md-editor-toolbar li > button:hover {
-  background-color: var(--color-item-hover) !important;
-  color: var(--color-text-main) !important;
+  background-color: var(--lm-paper-surface-hover) !important;
+  color: var(--lm-paper-text) !important;
 }
 
 .w-md-editor-content {
@@ -621,14 +621,14 @@ body.focus-floating-window-body #root {
 .wmde-markdown {
   background-color: transparent !important;
   font-family: 'Nunito', sans-serif !important;
-  color: var(--color-text-main) !important;
+  color: var(--lm-paper-text) !important;
 }
 
 /* Loading Spinner */
 .loader {
-  border: 3px solid var(--color-bg-layout);
+  border: 3px solid var(--lm-paper-bg);
   border-radius: 50%;
-  border-top: 3px solid var(--color-primary);
+  border-top: 3px solid var(--lm-paper-accent);
   width: 24px;
   height: 24px;
   -webkit-animation: spin 1s linear infinite; /* Safari */
@@ -653,7 +653,7 @@ body.focus-floating-window-body #root {
 
 .window-control-close:hover {
   background-color: rgba(213, 93, 70, 0.9) !important;
-  color: #fff8ec !important;
+  color: var(--lm-ds-grey-1) !important;
 }
 
 /* Sidebar Item Styles */
@@ -668,7 +668,7 @@ body.focus-floating-window-body #root {
 }
 
 .sidebar-item.active {
-  background-color: var(--color-primary) !important;
+  background-color: var(--lm-paper-accent) !important;
   color: white !important;
 }
 

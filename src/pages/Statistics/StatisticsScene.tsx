@@ -5,7 +5,7 @@ import dayjs from 'dayjs';
 import type { DBData } from '../../types';
 import type { StatisticsRangeType } from './exportLogic';
 import { PaperPage, paperFloatingPanelClassNames } from '../../components/paper';
-import { DSSegmented, FigmaIcon } from '../../components/design-system';
+import { DSButton, DSGhostButton, DSSegmented, FigmaIcon } from '../../components/design-system';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import { buildStatisticsViewModel } from './statisticsMetrics';
 import type { StatisticsViewModel, DistributionPoint, HeatmapCell, StatHeatWindow, StatBucket } from './statisticsMetrics';
@@ -1221,18 +1221,18 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
       <div className="stat-shell" ref={shellRef} data-testid="stat-shell">
         <header className="wb-topbar" data-testid="stat-topbar">
           <div className="wb-topbar__left">
-            <button
-              type="button"
-              className="paper-btn paper-btn--sm paper-btn--icon sidebar-toggle"
+            <DSGhostButton
+              size="sm"
+              iconOnly
+              icon="sidebar-left"
+              className="sidebar-toggle"
               data-testid="stat-toggle-left-btn"
               data-side="left"
               aria-expanded={leftOpen}
               aria-label="切换统计维度栏"
               title="切换统计维度栏"
               onClick={() => setLeftOpen((open) => !open)}
-            >
-              <FigmaIcon name="sidebar-left" size={16} className="i" aria-hidden />
-            </button>
+            />
 
             <div className="tm-tablist" role="group" aria-label="统计时间范围" ref={tablistRef} data-testid="stat-range-tabs">
               <span className="seg-thumb" aria-hidden />
@@ -1255,16 +1255,16 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
           </div>
 
           <div className="wb-topbar__right">
-            <button
-              type="button"
-              className={`paper-btn paper-btn--sm paper-btn--icon${rangeType === 'custom' ? ' is-active' : ''}`}
+            <DSGhostButton
+              size="sm"
+              iconOnly
+              icon="calendar"
+              active={rangeType === 'custom'}
               data-testid="stat-custom-range-button"
               aria-label="选择自定义区间"
               title="选择自定义区间"
               onClick={() => setRangePickerOpen(true)}
-            >
-              <FigmaIcon name="calendar" size={15} className="i" aria-hidden />
-            </button>
+            />
             <div className="stat-range-picker-host">
               <RangePicker
                 open={rangePickerOpen}
@@ -1279,16 +1279,16 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
               />
             </div>
             {/* 顶栏主按钮文案照原型原文「导出报告」（原型行 24476），不再沿用旧叫法「导出统计图」。 */}
-            <button
-              type="button"
-              className="paper-btn paper-btn--primary"
+            <DSButton
+              htmlType="button"
+              mode="primary"
               data-testid="statistics-export-button"
               onClick={onExport}
               disabled={exportLoading}
+              icon={<FigmaIcon name="download" size={15} aria-hidden />}
             >
-              <FigmaIcon name="download" size={15} className="i" aria-hidden />
               导出报告
-            </button>
+            </DSButton>
           </div>
         </header>
 

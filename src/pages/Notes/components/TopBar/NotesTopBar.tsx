@@ -1,7 +1,12 @@
 import React from 'react';
-import { Button, Dropdown, Input, Tooltip } from 'antd';
-import type { InputRef, MenuProps } from 'antd';
-import { FigmaIcon } from '../../../../components/design-system';
+import { Dropdown, Tooltip } from 'antd';
+import type { MenuProps } from 'antd';
+import {
+  DSButton,
+  DSGhostButton,
+  DSInput,
+  FigmaIcon,
+} from '../../../../components/design-system';
 import { paperFloatingPanelClassNames } from '../../../../components/paper';
 
 type Props = {
@@ -14,7 +19,7 @@ type Props = {
   onSearchChange: (value: string) => void;
   onCreateNote?: () => void;
   onImportMarkdown?: () => void;
-  searchInputRef?: React.Ref<InputRef>;
+  searchInputRef?: React.Ref<HTMLInputElement>;
   shareMenuItems?: MenuProps['items'];
   onShareMenuClick?: MenuProps['onClick'];
   shareDisabled?: boolean;
@@ -61,9 +66,8 @@ const NotesTopBar: React.FC<Props> = ({
     <div className="notes-topbar notes-figma-topbar">
       <div className="notes-topbar-left">
         <Tooltip title="后退">
-          <Button
+          <DSGhostButton
             className="notes-topbar-btn"
-            type="text"
             aria-label="后退"
             disabled={!canBack}
             onClick={onBack}
@@ -71,9 +75,8 @@ const NotesTopBar: React.FC<Props> = ({
           />
         </Tooltip>
         <Tooltip title="前进">
-          <Button
+          <DSGhostButton
             className="notes-topbar-btn"
-            type="text"
             aria-label="前进"
             disabled={!canForward}
             onClick={onForward}
@@ -81,9 +84,8 @@ const NotesTopBar: React.FC<Props> = ({
           />
         </Tooltip>
         <Tooltip title="刷新">
-          <Button
+          <DSGhostButton
             className="notes-topbar-btn"
-            type="text"
             aria-label="刷新"
             onClick={onRefresh}
             icon={<FigmaIcon name="refresh" size={16} />}
@@ -92,7 +94,7 @@ const NotesTopBar: React.FC<Props> = ({
       </div>
 
       <div className="notes-topbar-center">
-        <Input
+        <DSInput
           ref={searchInputRef}
           value={searchValue}
           onChange={(event) => onSearchChange(event.target.value)}
@@ -100,7 +102,7 @@ const NotesTopBar: React.FC<Props> = ({
           aria-label="搜索笔记"
           allowClear
           prefix={<FigmaIcon name="search" size={14} />}
-          className="notes-topbar-search notes-figma-topbar__search"
+          wrapperClassName="notes-topbar-search notes-figma-topbar__search"
         />
       </div>
 
@@ -108,23 +110,27 @@ const NotesTopBar: React.FC<Props> = ({
         {extraActions}
 
         {showCreateAction ? (
-          <Button
+          <DSButton
+            htmlType="button"
+            mode="primary"
             className="notes-topbar-action notes-topbar-action--primary"
             icon={<FigmaIcon name="file-plus" size={16} />}
             onClick={onCreateNote}
           >
             新建笔记
-          </Button>
+          </DSButton>
         ) : null}
 
         {showImportAction ? (
-          <Button
+          <DSButton
+            htmlType="button"
+            mode="secondary"
             className="notes-topbar-action"
             icon={<FigmaIcon name="file-up" size={16} />}
             onClick={onImportMarkdown}
           >
             导入 Markdown
-          </Button>
+          </DSButton>
         ) : null}
 
         {showShareAction ? (
@@ -135,9 +141,8 @@ const NotesTopBar: React.FC<Props> = ({
               classNames={{ root: paperFloatingPanelClassNames.dropdown }}
             >
               <Tooltip title="分享">
-                <Button
+                <DSGhostButton
                   className="notes-topbar-btn"
-                  type="text"
                   aria-label="分享"
                   disabled={shareDisabled}
                   icon={<FigmaIcon name="share" size={16} />}
@@ -146,9 +151,8 @@ const NotesTopBar: React.FC<Props> = ({
             </Dropdown>
           ) : (
             <Tooltip title="分享">
-              <Button
+              <DSGhostButton
                 className="notes-topbar-btn"
-                type="text"
                 aria-label="分享"
                 disabled={shareDisabled}
                 icon={<FigmaIcon name="share" size={16} />}
@@ -165,9 +169,8 @@ const NotesTopBar: React.FC<Props> = ({
               classNames={{ root: paperFloatingPanelClassNames.dropdown }}
             >
               <Tooltip title="更多">
-                <Button
+                <DSGhostButton
                   className="notes-topbar-btn"
-                  type="text"
                   aria-label="更多"
                   icon={<FigmaIcon name="more" size={16} />}
                 />
@@ -175,9 +178,8 @@ const NotesTopBar: React.FC<Props> = ({
             </Dropdown>
           ) : (
             <Tooltip title="更多">
-              <Button
+              <DSGhostButton
                 className="notes-topbar-btn"
-                type="text"
                 aria-label="更多"
                 icon={<FigmaIcon name="more" size={16} />}
               />

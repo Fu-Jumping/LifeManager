@@ -6,8 +6,8 @@ const notesCss = readFileSync(new URL('../src/pages/Notes/notes.css', import.met
 
 describe('global floating overlay styles', () => {
   it('styles tooltip and explanatory popover overlays as rounded bubbles', () => {
-    expect(indexCss).toMatch(/--lm-passive-bubble-bg:\s*#e6f4e2\s*;/);
-    expect(indexCss).toMatch(/--lm-passive-bubble-text:\s*#225438\s*;/);
+    expect(indexCss).toMatch(/--lm-passive-bubble-bg:\s*var\(--lm-paper-accent-soft\)\s*;/);
+    expect(indexCss).toMatch(/--lm-passive-bubble-text:\s*var\(--lm-paper-accent-strong\)\s*;/);
     expect(indexCss).toMatch(/--lm-passive-bubble-radius:\s*14px\s*;/);
     expect(indexCss).toMatch(
       /\.ant-tooltip,\s*\.ant-popover:not\(\.ant-popconfirm\)\s*\{[\s\S]*--antd-arrow-background-color:\s*var\(--lm-passive-bubble-bg\)\s*;/,

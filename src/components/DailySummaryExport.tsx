@@ -1,5 +1,4 @@
 import React from 'react';
-import { CheckCircleOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { FigmaIcon, type FigmaIconName } from './design-system';
 import {
@@ -54,6 +53,7 @@ interface DailySummaryExportProps {
 export type DailySummaryExportPropsForTest = DailySummaryExportProps;
 
 // 纸面图表色板：首位为纸面强调色（--lm-paper-accent），其余为低饱和的纸面中性辅助色。
+// 图表调色属于数据可视化预设，保留固定色值以保证导出长图跨主题一致。
 const CHART_COLORS = ['#2A8851', '#8C6D4F', '#4E7A9E', '#B54736', '#6F5FA8', '#3F8FA3', '#B98A2E', '#5D6B58'];
 
 // 导出小节的线性图标（统一来自 Figma 图标库），保持原温室图标各自的语义。
@@ -499,7 +499,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
                 <span className="daily-summary-export-plant-dot" />
                 <strong data-completed={isCompleted}>{habit.title}</strong>
                 <span>{record?.value ?? 0}/{habit.goal}{habit.unit}</span>
-                {isCompleted ? <CheckCircleOutlined /> : null}
+                {isCompleted ? <FigmaIcon name="check-circle" size={16} /> : null}
               </div>
             );
           })}
@@ -550,7 +550,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
         <div className="daily-summary-export-list">
           {completedTasks.map((task) => (
             <div className="daily-summary-export-row" key={task.id}>
-              <CheckCircleOutlined />
+              <FigmaIcon name="check-circle" size={16} />
               <strong data-completed="true">{task.title}</strong>
             </div>
           ))}

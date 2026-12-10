@@ -284,6 +284,19 @@
   background: var(--paper-modal-surface);
 }
 
+.paper-modal__footer .lm-ds-btn {
+  min-height: 32px;
+}
+
+.paper-compact-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  width: 100%;
+}
+
 .paper-modal__footer .ant-btn-primary {
   overflow: hidden;
   border: 1px solid var(--paper-modal-accent);

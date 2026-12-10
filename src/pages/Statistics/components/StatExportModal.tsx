@@ -1,7 +1,7 @@
 import React from 'react';
 import { Select } from 'antd';
 
-import { FigmaIcon } from '../../../components/design-system';
+import { DSButton, FigmaIcon } from '../../../components/design-system';
 import { PaperModal, paperFloatingPanelClassNames } from '../../../components/paper';
 
 // 数据统计导出弹窗（决策 S-3：弹窗壳 1:1 复刻原型 stat-export-dialog，下拉仅保留真实存在的 PNG 通道）。
@@ -28,24 +28,24 @@ const StatExportModal: React.FC<StatExportModalProps> = ({ open, exporting = fal
     fixedFooter
     footer={(
       <div className="stat-export-modal__footer">
-        <button
-          type="button"
-          className="paper-btn"
+        <DSButton
+          htmlType="button"
+          mode="secondary"
           onClick={onClose}
           disabled={exporting}
         >
           关闭
-        </button>
-        <button
-          type="button"
-          className="paper-btn paper-btn--primary"
+        </DSButton>
+        <DSButton
+          htmlType="button"
+          mode="primary"
           data-testid="stat-export-confirm"
           onClick={onConfirm}
           disabled={exporting}
+          icon={<FigmaIcon name="check" size={14} aria-hidden />}
         >
-          <FigmaIcon name="check" size={14} aria-hidden />
           {exporting ? '正在导出…' : '确认导出'}
-        </button>
+        </DSButton>
       </div>
     )}
   >
