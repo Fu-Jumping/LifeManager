@@ -1,11 +1,10 @@
 import React, { useState } from 'react';
-import { App, Input, Button, Space } from 'antd';
-import { CheckOutlined, CloseOutlined, EditOutlined } from '@ant-design/icons';
+import { App } from 'antd';
 import type { DietFavorite } from '../../../types';
 import { FEELING_LABELS, MEAL_LABELS, TAG_LABELS } from '../../../constants/diet';
-import { PaperTag } from '../../../components/paper';
+import { DSButton, DSGhostButton, DSInput, DSTag, FigmaIcon } from '../../../components/design-system';
 import { mealPeriodOf } from '../../HealthRecord/components/healthMetrics';
-import { MealPeriodIcon, ProtoStarIcon } from '../../HealthRecord/components/healthPrototypeIcons';
+import { MealPeriodIcon } from '../../HealthRecord/components/healthPrototypeIcons';
 import type useDietFavorites from './useDietFavorites';
 
 /* 常吃菜谱的两个视图（原型 fav popover 14492-14673 + 快记带 14676-14752）。
@@ -76,23 +75,32 @@ export const FavoritePopoverContent: React.FC<FavoriteRowSharedProps> = ({ api, 
       <div className="fav-list" data-testid="fav-pop-list">
         {api.favorites.length ? api.favorites.map((favorite) => (
           api.renamingId === favorite.id ? (
-            <Space.Compact key={favorite.id} style={{ width: '100%', padding: '4px 6px' }}>
-              <Input
-                size="small"
+            <div className="fav-rename-row" key={favorite.id}>
+              <DSInput
+                size="sm"
+                wrapperClassName="fav-rename-row__input"
                 value={api.renameValue}
                 maxLength={40}
                 aria-label="重命名常吃"
                 onChange={(event) => api.setRenameValue(event.target.value)}
                 onPressEnter={() => void api.commitRename(favorite)}
               />
-              <Button
-                size="small"
-                icon={<CheckOutlined />}
+              <DSButton
+                size="sm"
+                iconOnly
                 loading={api.renaming}
+                aria-label="保存常吃名称"
+                icon={<FigmaIcon name="check" size={13} className="i" aria-hidden={true} />}
                 onClick={() => void api.commitRename(favorite)}
               />
-              <Button size="small" icon={<CloseOutlined />} onClick={api.cancelRename} />
-            </Space.Compact>
+              <DSGhostButton
+                size="sm"
+                iconOnly
+                aria-label="取消重命名"
+                icon={<FigmaIcon name="close" size={13} className="i" aria-hidden={true} />}
+                onClick={api.cancelRename}
+              />
+            </div>
           ) : (
             <div className="fav-row" key={favorite.id} data-fav-id={favorite.id}>
               <button
@@ -110,7 +118,7 @@ export const FavoritePopoverContent: React.FC<FavoriteRowSharedProps> = ({ api, 
                 <span className="fav-name">
                   {favorite.name}
                   {favorite.lastUsedAt ? (
-                    <PaperTag tone="accent">最近用过</PaperTag>
+                    <DSTag size="sm">最近用过</DSTag>
                   ) : null}
                 </span>
                 <span className="fav-type">{favoriteTypeLabel(api, favorite)}</span>
@@ -134,7 +142,7 @@ export const FavoritePopoverContent: React.FC<FavoriteRowSharedProps> = ({ api, 
                   data-testid={`fav-rename-${favorite.id}`}
                   onClick={() => api.beginRename(favorite)}
                 >
-                  <EditOutlined aria-hidden="true" />
+                  <FigmaIcon name="edit" size={13} className="i" aria-hidden={true} />
                 </button>
                 <button
                   type="button"
@@ -229,5 +237,7 @@ export const DietFavoriteBandRows: React.FC<FavoriteRowSharedProps> = ({ api }) 
   );
 };
 
-/** 快记带区块头星形（原型 32229 内联星形 SVG 的复用位）。 */
-export const DietFavStarGlyph: React.FC = () => <ProtoStarIcon size={18} />;
+/** 快记带区块头星形（原型 32229 内联星形 SVG 的复用位，切到注册表 star）。 */
+export const DietFavStarGlyph: React.FC = () => (
+  <FigmaIcon name="star" size={18} className="i" aria-hidden={true} />
+);

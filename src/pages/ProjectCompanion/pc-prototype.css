@@ -113,6 +113,22 @@
   font-weight: 600;
 }
 
+.pc-shell .pc-topbar__toggle {
+  inline-size: 30px;
+  block-size: 30px;
+  padding: 0;
+  border: 1px solid var(--p-line);
+  border-radius: 8px;
+  background: var(--p-bg);
+  color: var(--p-text-2);
+}
+
+.pc-shell .pc-topbar__toggle:hover {
+  border-color: var(--p-line-strong);
+  background: var(--p-fill);
+  color: var(--p-text);
+}
+
 /* ==================== 统一两栏工作台（原型 15706-15746） ==================== */
 .pc-shell .pc-workbench {
   position: relative;
@@ -788,7 +804,7 @@
 }
 
 /* 编辑项目按钮在标题换行折行后仍保持右上角位（原型 detail head 右端）。 */
-.pc-shell .pc-detail-panel__head > .paper-btn {
+.pc-shell .pc-detail-panel__head > .pc-detail-edit-btn {
   margin-inline-start: auto;
 }
 
@@ -799,12 +815,11 @@
   flex-wrap: wrap;
 }
 
-.pc-shell .pc-note-bar__input {
+.pc-shell .pc-note-bar__field {
   flex: 1 1 220px;
   min-inline-size: 0;
-  min-block-size: 32px;
-  padding: 5px 10px;
-  border: 1px solid var(--p-line-strong);
+  height: 32px;
+  border-color: var(--p-line-strong);
   border-radius: 7px;
   background: var(--p-bg);
   color: var(--p-text);
@@ -812,7 +827,13 @@
   font-size: 12.5px;
 }
 
-.pc-shell .pc-note-bar__input:focus-visible {
+.pc-shell .pc-note-bar__field:hover:not(.lm-ds-input-wrap--disabled) {
+  border-color: var(--p-line-strong);
+}
+
+.pc-shell .pc-note-bar__field:focus-within:not(.lm-ds-input-wrap--disabled) {
+  border-color: var(--p-accent);
+  box-shadow: none;
   outline: 2px solid var(--p-accent);
   outline-offset: 1px;
 }
@@ -1521,6 +1542,12 @@
 
 .pc-shell .project-companion-paper-empty--full {
   min-height: 220px;
+}
+
+/* 沙漏插图是单色深色矢量（#1B1C1A），深色模式下会整个融进深色背景。
+   与标题栏图标同一做法反相成亮色线条；只改颜色不改尺寸，浅色模式与弹窗内压矮行距都不受影响。 */
+html[data-color-mode='dark'] .project-companion-paper-empty__icon--hourglass {
+  filter: brightness(0) invert(1);
 }
 
 /* 字体继承两条规则（铁律 8；ProjectCompanion.css 已有页根规则，此处补 pc-shell 级兜底） */

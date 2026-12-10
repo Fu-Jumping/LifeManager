@@ -1,6 +1,6 @@
 import React from 'react';
 import { FigmaIcon } from '../../components/design-system';
-import { FocusIconAa, FocusIconSpeakerOff, FocusIconSpeakerOn } from './prototypeIcons';
+import { FocusIconSpeakerOff, FocusIconSpeakerOn } from './prototypeIcons';
 import type { UseFocusTimerMediaResult } from './types';
 
 export interface FocusDockLabels {
@@ -121,7 +121,7 @@ export const FocusDock: React.FC<FocusDockProps> = ({
             title="显示设置"
             onClick={(event) => onOpenDisplayPanel(event.currentTarget)}
           >
-            <FocusIconAa />
+            <FigmaIcon name="font-size" size={14} className="i" aria-hidden={true} />
           </button>
         </div>
         <div className="focus-dock__item">

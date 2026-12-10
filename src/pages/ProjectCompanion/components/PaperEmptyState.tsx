@@ -33,7 +33,10 @@ const PaperEmptyState: React.FC<PaperEmptyStateProps> = ({
     data-paper-empty-icon={icon}
   >
     <img
-      className="project-companion-paper-empty__icon"
+      className={[
+        'project-companion-paper-empty__icon',
+        icon === 'navHourglass' ? 'project-companion-paper-empty__icon--hourglass' : '',
+      ].filter(Boolean).join(' ')}
       src={homeV1Assets[icon]}
       alt=""
       aria-hidden="true"

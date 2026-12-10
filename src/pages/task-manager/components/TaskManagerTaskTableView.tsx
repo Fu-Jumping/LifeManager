@@ -1,13 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Popconfirm, Progress, Tooltip } from 'antd';
-import {
-  AppstoreOutlined,
-  CalendarOutlined,
-  CheckCircleOutlined,
-  DeleteOutlined,
-  EditOutlined,
-  FlagOutlined,
-} from '@ant-design/icons';
+import { Popconfirm } from 'antd';
+import { DSGhostButton, FigmaIcon } from '../../../components/design-system';
 import dayjs from 'dayjs';
 import type { AppSettings, Task } from '../../../types';
 import { getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../services/projectRules';
@@ -226,7 +219,18 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
 
     return (
       <div className="task-manager-table-row__progress">
-        <Progress percent={metrics.percent} size="small" showInfo={false} />
+        <span
+          className="task-manager-progress-bar"
+          role="progressbar"
+          aria-valuenow={Math.round(metrics.percent)}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
+          <span
+            className="task-manager-progress-bar__fill"
+            style={{ width: `${metrics.percent}%` }}
+          />
+        </span>
         <span>{metrics.currentDisplay} / {metrics.totalDisplay} {metrics.unit}</span>
       </div>
     );
@@ -253,24 +257,26 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
     return (
       <div className="task-manager-table-row__actions" onClick={(event) => event.stopPropagation()}>
         {task.dateMode !== 'recurring' ? (
-          <Tooltip title={task.status === 'completed' ? '标记为未完成' : '标记为完成'}>
-            <Button
-              type="text"
-              aria-label={task.status === 'completed' ? '标记为未完成' : '标记为完成'}
-              onClick={() => {
-                const nextStatus = task.status === 'completed' ? 'todo' : 'completed';
-                void onTaskUpdate({ ...task, status: nextStatus });
-              }}
-            >
-              <CheckCircleOutlined aria-hidden="true" />
-            </Button>
-          </Tooltip>
+          <DSGhostButton
+            size="sm"
+            iconOnly
+            icon="check-circle"
+            aria-label={task.status === 'completed' ? '标记为未完成' : '标记为完成'}
+            title={task.status === 'completed' ? '标记为未完成' : '标记为完成'}
+            onClick={() => {
+              const nextStatus = task.status === 'completed' ? 'todo' : 'completed';
+              void onTaskUpdate({ ...task, status: nextStatus });
+            }}
+          />
         ) : null}
-        <Tooltip title="编辑">
-          <Button type="text" aria-label="编辑" onClick={() => onEdit(task)}>
-            <EditOutlined aria-hidden="true" />
-          </Button>
-        </Tooltip>
+        <DSGhostButton
+          size="sm"
+          iconOnly
+          icon="edit"
+          aria-label="编辑"
+          title="编辑"
+          onClick={() => onEdit(task)}
+        />
         <Popconfirm
           title="确定删除此任务吗？"
           onConfirm={(event) => {
@@ -283,11 +289,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
           okButtonProps={{ danger: true }}
           classNames={{ root: 'task-manager-paper-popconfirm' }}
         >
-          <Tooltip title="删除">
-            <Button type="text" aria-label="删除" danger>
-              <DeleteOutlined aria-hidden="true" />
-            </Button>
-          </Tooltip>
+          <DSGhostButton size="sm" iconOnly icon="trash" intent="danger" aria-label="删除" title="删除" />
         </Popconfirm>
       </div>
     );
@@ -389,7 +391,7 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
                     </div>
                     <div className="task-manager-table-row__cell" data-column-key="time">
                       <span className="task-manager-table-row__pill">
-                        <CalendarOutlined className="task-manager-table-row__meta-icon" aria-hidden="true" />
+                        <FigmaIcon name="calendar" size={14} className="task-manager-table-row__meta-icon" aria-hidden="true" />
                         <span>
                           {dateTime.date}
                           {dateTime.time ? <em>{dateTime.time}</em> : null}
@@ -399,13 +401,13 @@ const TaskManagerTaskTableView: React.FC<TaskManagerTaskTableViewProps> = ({
                     <div data-column-key="progress">{renderProgress(task)}</div>
                     <div className="task-manager-table-row__cell" data-column-key="scene">
                       <span className="task-manager-table-row__pill" style={{ '--pill-color': sceneColor || '#3c9fa0' } as React.CSSProperties}>
-                        <AppstoreOutlined className="task-manager-table-row__meta-icon" aria-hidden="true" />
+                        <FigmaIcon name="appstore" size={14} className="task-manager-table-row__meta-icon" aria-hidden="true" />
                         {getTaskSceneLabel(task)}
                       </span>
                     </div>
                     <div className="task-manager-table-row__cell" data-column-key="quadrant">
                       <span className="task-manager-table-row__pill" style={{ '--pill-color': quadrantColor || '#3383f6' } as React.CSSProperties}>
-                        <FlagOutlined className="task-manager-table-row__meta-icon" aria-hidden="true" />
+                        <FigmaIcon name="flag" size={14} className="task-manager-table-row__meta-icon" aria-hidden="true" />
                         {getTaskQuadrantLabel(task)}
                       </span>
                     </div>

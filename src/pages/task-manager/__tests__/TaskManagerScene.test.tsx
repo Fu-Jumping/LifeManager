@@ -307,7 +307,10 @@ describe('TaskManagerScene paper workbench contract', () => {
 
   it('keeps narrow calendar task chips shrinkable without horizontal overflow', () => {
     const taskListBlock = getCssBlock(sceneCss, /\.task-manager-calendar__task-list\s*\{([\s\S]*?)\n\}/);
-    const taskTitleBlock = getCssBlock(sceneCss, /\.task-manager-calendar__task span\s*\{([\s\S]*?)\n\}/);
+    const taskTitleBlock = getCssBlock(
+      sceneCss,
+      /\.task-manager-calendar__task span:not\(\.task-manager-calendar__status-dot\)\s*\{([\s\S]*?)\n\}/,
+    );
     const narrowSection = getCssSectionAfter(sceneCss, '.task-manager-calendar__date-cell {', '@media (max-width: 1300px)', '@media (max-width: 980px)');
 
     expect(taskListBlock).toContain('grid-template-columns: minmax(0, 1fr)');
@@ -319,13 +322,16 @@ describe('TaskManagerScene paper workbench contract', () => {
   it('keeps dense calendar days inside their content box without vertical spill', () => {
     const calendarContentBlock = getCssBlock(sceneCss, /\.task-manager-calendar \.ant-picker-calendar-date-content\s*\{([\s\S]*?)\n\}/);
 
-    const calendarBadgeBlock = getCssBlock(sceneCss, /\.task-manager-calendar__task \.ant-badge\s*\{([\s\S]*?)\n\}/);
+    const taskChipBlock = getCssBlock(
+      sceneCss,
+      /\.task-manager-calendar__task,\n\.task-manager-calendar__more\s*\{([\s\S]*?)\n\}/,
+    );
 
     expect(calendarContentBlock).toContain('padding: 0 8px');
     expect(calendarContentBlock).toContain('box-sizing: border-box');
-    expect(calendarBadgeBlock).toContain('line-height: 16px');
+    expect(taskChipBlock).toContain('line-height: 16px');
     const taskListBlock = getCssBlockAfter(sceneCss, '.task-manager-calendar__date-cell {', /\.task-manager-calendar__task-list\s*\{([\s\S]*?)\n\}/);
-    const moreBlock = getCssBlockAfter(sceneCss, '.task-manager-calendar__task .ant-badge {', /\.task-manager-calendar__more\s*\{([\s\S]*?)\n\}/);
+    const moreBlock = getCssBlockAfter(sceneCss, '.task-manager-calendar__task em,', /\.task-manager-calendar__more\s*\{([\s\S]*?)\n\}/);
     expect(taskListBlock).toContain('gap: 2px');
     expect(moreBlock).toContain('margin-top: 2px');
   });
@@ -504,7 +510,7 @@ describe('TaskManagerScene paper workbench contract', () => {
 
     const filterButton = screen.getByRole('button', { name: '筛选' });
     expect(filterButton).toBeInTheDocument();
-    expect(filterButton.querySelector('.ant-badge-count')).toHaveTextContent('0');
+    expect(filterButton.querySelector('.task-manager-filter-badge')).toHaveTextContent('0');
   });
 
   it('exposes session-only resizable table columns with a narrower default progress column', () => {

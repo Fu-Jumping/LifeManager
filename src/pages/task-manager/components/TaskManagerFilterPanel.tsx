@@ -1,5 +1,6 @@
 import React from 'react';
-import { Segmented, Select, Tooltip } from 'antd';
+import { Select } from 'antd';
+import { DSSegmented } from '../../../components/design-system';
 import { PROJECT_KIND_META, PROJECT_STATUS_META } from '../../../services/projectRules';
 import type { ProjectKind, ProjectStatus, TaskQuadrant, TaskScene, TaskStatus } from '../../../types';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
@@ -70,7 +71,7 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
       >
         <label className="task-manager-filter-panel__field task-manager-filter-panel__field--wide">
           <span>完成任务</span>
-          <Segmented
+          <DSSegmented
             className="task-manager-filter-panel__radio"
             options={[
               { value: 'false', label: '隐藏已完成' },
@@ -86,14 +87,14 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
         {activeView === 'kanban' ? (
           <label className="task-manager-filter-panel__field task-manager-filter-panel__field--wide">
             <span>看板分组</span>
-            <Segmented
+            <DSSegmented
               className="task-manager-filter-panel__radio"
               options={[
                 { value: 'status', label: '按状态' },
                 { value: 'scene', label: '按场景' },
               ]}
               value={kanbanGroupBy}
-              onChange={onKanbanGroupByChange}
+              onChange={(value) => onKanbanGroupByChange(value as 'status' | 'scene')}
               aria-label="看板分组"
               data-testid="task-manager-filter-kanban-group-switch"
             />
@@ -152,10 +153,10 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
             ]}
           />
         </label>
-        <Tooltip
+        <label
+          className="task-manager-filter-panel__field"
           title={projectDisabled ? '暂无项目任务' : undefined}
         >
-          <label className="task-manager-filter-panel__field">
             <span>项目类型</span>
             <Select
               allowClear
@@ -169,11 +170,10 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
               ]}
             />
           </label>
-        </Tooltip>
-        <Tooltip
+        <label
+          className="task-manager-filter-panel__field"
           title={projectDisabled ? '暂无项目任务' : undefined}
         >
-          <label className="task-manager-filter-panel__field">
             <span>项目状态</span>
             <Select
               allowClear
@@ -187,7 +187,6 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
               }))}
             />
           </label>
-        </Tooltip>
       </div>
     </div>
   );

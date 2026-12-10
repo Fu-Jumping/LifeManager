@@ -1,6 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { FigmaIcon } from '../../../components/design-system';
-import { DSButton } from '../../../components/design-system';
+import { DSButton, DSGhostButton, FigmaIcon } from '../../../components/design-system';
 import type { ProjectCompanionSectionKey } from './ProjectCompanionSections';
 import { PROJECT_COMPANION_SECTIONS } from './ProjectCompanionSections';
 
@@ -78,9 +77,11 @@ const ProjectCompanionSceneHeader: React.FC<ProjectCompanionSceneHeaderProps> = 
   return (
     <header className="wb-topbar pc-topbar" data-testid="project-companion-scene-header" data-material="paper">
       <div className="wb-topbar__left">
-        <button
-          type="button"
-          className="paper-btn paper-btn--sm paper-btn--icon sidebar-toggle"
+        <DSGhostButton
+          size="sm"
+          iconOnly
+          icon="sidebar-left"
+          className="pc-topbar__toggle sidebar-toggle"
           id="pc-toggle-left-btn"
           data-side="left"
           aria-expanded={leftOpen}
@@ -88,9 +89,7 @@ const ProjectCompanionSceneHeader: React.FC<ProjectCompanionSceneHeaderProps> = 
           title="切换左侧筛选与速览栏"
           data-testid="project-companion-left-toggle"
           onClick={onToggleLeft}
-        >
-          <FigmaIcon name="sidebar-left" size={15} aria-hidden />
-        </button>
+        />
 
         <div className="tm-tablist" role="group" aria-label="项目陪跑板块" ref={tablistRef} data-testid="project-companion-section-switch">
           <span

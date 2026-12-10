@@ -2,7 +2,6 @@ import React from 'react';
 import dayjs from 'dayjs';
 import { FigmaIcon } from '../../components/design-system';
 import { useFocusRecentResizer } from './useFocusRecentResizer';
-import { FocusIconPlusLine } from './prototypeIcons';
 import type { FocusLog } from '../../types';
 import type { FocusRecentRecordView } from './types';
 
@@ -41,7 +40,7 @@ export const FocusRecentRecords: React.FC<FocusRecentRecordsProps> = ({
         <span>最近专注</span>
         {allowManualEntry ? (
           <button type="button" className="focus-link-btn" onClick={onManualEntry} title="补录专注记录">
-            <FocusIconPlusLine />
+            <FigmaIcon name="plus" size={11} className="i" aria-hidden={true} />
             补录
           </button>
         ) : null}

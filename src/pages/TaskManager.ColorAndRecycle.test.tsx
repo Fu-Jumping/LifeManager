@@ -200,11 +200,11 @@ describe('TaskManager Color and Recycle Bin', () => {
     render(<TaskManager />);
 
     await waitFor(() => {
-      expect(document.querySelector('.task-manager-toolbar .ant-btn-primary')).toBeInTheDocument();
+      expect(document.querySelector('.task-manager-toolbar .lm-ds-btn.task-manager-toolbar__create')).toBeInTheDocument();
     });
 
     const button = document.querySelector(
-      '.task-manager-toolbar .ant-btn-primary',
+      '.task-manager-toolbar .lm-ds-btn.task-manager-toolbar__create',
     ) as HTMLButtonElement | null;
     expect(button).toBeTruthy();
     expect(button).toHaveClass('task-manager-toolbar__create');

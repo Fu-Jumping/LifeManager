@@ -102,6 +102,9 @@
 }
 
 .focus-rail-more {
+  inline-size: 30px;
+  block-size: 30px;
+  padding: 0;
   color: var(--lm-paper-text-tertiary);
   border-color: transparent;
   background: transparent;
@@ -484,10 +487,31 @@
   color: var(--lm-paper-text);
 }
 
-.focus-immersive-btn { color: var(--lm-paper-text-secondary); }
+.focus-immersive-btn {
+  inline-size: 30px;
+  block-size: 30px;
+  padding: 0;
+  color: var(--lm-paper-text-secondary);
+}
 .focus-immersive-exit { display: none; }
 .focus-immersive-btn[aria-pressed="true"] .focus-immersive-enter { display: none; }
 .focus-immersive-btn[aria-pressed="true"] .focus-immersive-exit { display: block; }
+
+.focus-topbar__toggle {
+  inline-size: 30px;
+  block-size: 30px;
+  padding: 0;
+  border: 1px solid var(--lm-paper-line);
+  border-radius: 8px;
+  background: var(--lm-paper-surface);
+  color: var(--lm-paper-text-secondary);
+}
+
+.focus-topbar__toggle:hover {
+  border-color: var(--lm-paper-line-strong);
+  background: var(--lm-paper-surface-subtle);
+  color: var(--lm-paper-text);
+}
 
 /* ---------- 中央舞台（原型 10143-10328） ---------- */
 .focus-stage {

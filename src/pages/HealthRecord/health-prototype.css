@@ -52,10 +52,21 @@
   background: var(--h-subtle);
 }
 
-.health-topbar .health-daynav .paper-btn {
+.health-topbar .health-daynav .lm-ds-btn,
+.health-topbar .health-daynav .lm-ds-ghost-btn {
   border: 0;
   background: transparent;
   min-block-size: 28px;
+}
+
+.health-topbar__toggle {
+  inline-size: 30px;
+  block-size: 30px;
+  padding: 0;
+}
+
+.health-topbar .health-csv-btn {
+  min-block-size: 30px;
 }
 
 .health-topbar .health-daynav__label {
@@ -687,6 +698,48 @@ select.chip:focus {
   align-items: center;
   gap: 8px;
   margin-inline-start: auto;
+}
+
+/* 录入条接入标准组件后的尺寸回贴（原型 13884-14008：主提交 34px、次级胶囊 28px） */
+.diet-composer .diet-submit-btn {
+  min-block-size: 34px;
+  padding-inline: 13px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.composer-actions .lm-ds-btn {
+  min-block-size: 28px;
+  padding-inline: 10px;
+  font-size: 12px;
+}
+
+.composer-block-btn {
+  inline-size: 100%;
+}
+
+/* 录入条名称输入：外层包裹壳去边框，保持原型无框单行输入观感 */
+.composer-input-wrap {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  block-size: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.composer-input-wrap:hover:not(.lm-ds-input-wrap--disabled),
+.composer-input-wrap:focus-within:not(.lm-ds-input-wrap--disabled) {
+  border: 0;
+  box-shadow: none;
+}
+
+/* 照片移除圆钮：绝对定位在照片右上角，保持圆形命中区 */
+.composer-photo-remove {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-end: 8px;
+  border-radius: 50%;
 }
 
 /* 全天餐次骨架时间线（原型 14010-14058） */
@@ -2361,7 +2414,7 @@ select.chip:focus {
     flex-wrap: wrap;
   }
 
-  .composer-input {
+  .composer-input-wrap {
     flex: 1 1 100%;
     order: -1;
   }
@@ -2622,6 +2675,19 @@ select.chip:focus {
 .fav-name .lm-ds-tag {
   margin-inline-start: 6px;
   vertical-align: 1px;
+}
+
+/* 常改名内联编辑行（原 Space.Compact 三段，改为标准输入 + 两个图标钮） */
+.fav-rename-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  inline-size: 100%;
+  padding: 4px 6px;
+}
+
+.fav-rename-row__input {
+  flex: 1 1 auto;
 }
 
 /* 常吃快记带与 popover 的 fav 空态（原型内联样式的段落化） */

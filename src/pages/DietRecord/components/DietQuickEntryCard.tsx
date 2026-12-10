@@ -1,18 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   App,
-  Button,
   Form,
   Image,
-  Input,
   InputNumber,
   Popover,
   Select,
   TimePicker,
   theme,
 } from 'antd';
-import type { InputRef } from 'antd';
-import { CameraOutlined, DeleteOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
 import {
@@ -24,14 +20,14 @@ import {
   TAG_LABELS,
 } from '../../../constants/diet';
 import { DIET_ICON_CATEGORIES } from '../../../data/dietIcons';
-import { PaperTag, paperFloatingPanelClassNames } from '../../../components/paper';
+import { paperFloatingPanelClassNames } from '../../../components/paper';
+import { DSButton, DSInput, DSTag, FigmaIcon } from '../../../components/design-system';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { useAuthorizedLocalMediaUrl } from '../../../services/mediaAuthorization';
 import type { DietFavorite, DietFeeling, DietRecord, FoodSource, MealType } from '../../../types';
 import { ICON_MAP } from '../../../utils/icons';
 import { filePathToLifeManagerFileUrl } from '../../../utils/urlUtils';
 import { useHealthToast } from '../../HealthRecord/components/HealthToastContext';
-import { ProtoStarIcon, ProtoUtensilIcon } from '../../HealthRecord/components/healthPrototypeIcons';
 import { FavoritePopoverContent } from './DietFavoriteViews';
 import useDietFavorites, { inferMealTypeByHour } from './useDietFavorites';
 
@@ -150,7 +146,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   const { message } = App.useApp();
   const { showToast } = useHealthToast();
   const { token } = theme.useToken();
-  const inputRef = useRef<InputRef | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const [imagePath, setImagePath] = useState<string | undefined>(undefined);
   const [selectedIcons, setSelectedIcons] = useState<string[]>([]);
   const [iconPickerExpanded, setIconPickerExpanded] = useState(false);
@@ -428,13 +424,13 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       >
         <div className="composer-row">
           <span className="composer-emoji" aria-hidden="true">
-            <ProtoUtensilIcon />
+            <FigmaIcon name="utensils" size={18} className="i" aria-hidden={true} />
           </span>
           <Form.Item name="name" style={{ flex: '1 1 auto', minWidth: 0, marginBottom: 0 }}>
-            <Input
+            <DSInput
               ref={inputRef}
               className="composer-input diet-quick-entry-name-input"
-              variant="borderless"
+              wrapperClassName="composer-input-wrap"
               autoComplete="off"
               placeholder="记录这一餐吃了什么…（按 Enter 快速记入）"
               aria-label="这一餐吃了什么"
@@ -472,21 +468,20 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
               aria-haspopup="dialog"
               aria-expanded={favPopoverOpen}
             >
-              <ProtoStarIcon />
+              <FigmaIcon name="star" size={14} className="i" aria-hidden={true} />
               <span>常吃 ({favoritesApi.favoriteCount})</span>
             </button>
           </Popover>
 
-          <Button
-            type="primary"
-            className="health-btn health-btn--primary"
+          <DSButton
+            className="diet-submit-btn"
             id="diet-submit-btn"
             data-testid="diet-submit-btn"
             htmlType="submit"
             loading={savingRecord}
           >
             {editingRecord ? '保存修改' : '记入饮食'}
-          </Button>
+          </DSButton>
         </div>
 
         <div className="composer-detail" id="diet-composer-detail">
@@ -548,50 +543,54 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
 
             <div className="composer-actions">
               {editingRecord ? (
-                <Button
-                  type="default"
-                  className="health-btn health-btn--quiet health-btn--xs"
+                <DSButton
+                  size="sm"
+                  mode="outlined"
+                  intent="solid"
                   onClick={() => {
                     resetCreateFlow();
                   }}
                 >
                   取消编辑
-                </Button>
+                </DSButton>
               ) : null}
-              <Button
-                type="default"
-                className="health-btn health-btn--quiet health-btn--xs"
+              <DSButton
+                size="sm"
+                mode="outlined"
+                intent="solid"
                 data-testid="diet-save-fav"
                 onClick={() => void handleSaveFavorite()}
                 loading={savingFavorite}
               >
                 ☆ {activeFavorite ? '更新常吃' : '存为常吃'}
-              </Button>
-              <Button
-                type="default"
-                className="health-btn health-btn--quiet health-btn--xs"
+              </DSButton>
+              <DSButton
+                size="sm"
+                mode="outlined"
+                intent="solid"
                 onClick={() => resetCreateFlow()}
               >
                 清空
-              </Button>
+              </DSButton>
             </div>
 
             <div className="composer-extra-section">
               <div className="composer-extra-section__head">
                 <span>餐盘 / 可视化食物</span>
                 {editingRecord || activeFavorite ? (
-                  <PaperTag tone="accent">{editingRecord ? '编辑中' : '来自常吃'}</PaperTag>
+                  <DSTag size="sm">{editingRecord ? '编辑中' : '来自常吃'}</DSTag>
                 ) : null}
               </div>
               {selectedIconPreview}
-              <Button
-                type="dashed"
-                block
+              <DSButton
+                mode="outlined"
+                intent="solid"
+                className="composer-block-btn"
                 onClick={() => setIconPickerExpanded((previous) => !previous)}
                 data-testid="diet-icon-picker-toggle"
               >
                 {iconPickerExpanded ? '收起餐盘选择' : '展开餐盘选择'}
-              </Button>
+              </DSButton>
               {iconPickerExpanded ? (
                 <div
                   data-testid="diet-icon-picker-scroll-container"
@@ -647,25 +646,26 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                     alt="diet-entry"
                     style={{ width: '100%', maxHeight: 200, objectFit: 'cover', display: 'block' }}
                   />
-                  <Button
-                    danger
-                    type="primary"
-                    shape="circle"
-                    icon={<DeleteOutlined />}
+                  <DSButton
+                    size="sm"
+                    iconOnly
+                    intent="danger"
+                    className="composer-photo-remove"
+                    icon={<FigmaIcon name="trash" size={13} className="i" aria-hidden={true} />}
                     onClick={() => setImagePath(undefined)}
-                    style={{ position: 'absolute', top: 8, right: 8 }}
                     aria-label="移除照片"
                   />
                 </div>
               ) : (
-                <Button
-                  type="dashed"
-                  icon={<CameraOutlined />}
+                <DSButton
+                  mode="outlined"
+                  intent="solid"
+                  icon={<FigmaIcon name="camera" size={14} className="i" aria-hidden={true} />}
                   onClick={() => void handleSelectImage()}
                   data-testid="diet-photo-select"
                 >
                   添加照片
-                </Button>
+                </DSButton>
               )}
             </div>
           </div>

@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DatePicker } from 'antd';
 import type { Dayjs } from 'dayjs';
-import { FigmaIcon } from '../../../components/design-system';
+import { DSButton, DSGhostButton, FigmaIcon } from '../../../components/design-system';
 import { paperFloatingPanelClassNames } from '../../../components/paper';
 import { useHealthCsvImport } from './HealthCsvContext';
 import type { HealthRecordSection } from './HealthRecordScene';
@@ -77,9 +77,11 @@ const TopbarButtons: React.FC<TopbarButtonsProps> = ({
   return (
     <>
       <div className="wb-topbar__left">
-        <button
-          type="button"
-          className="paper-btn paper-btn--sm paper-btn--icon sidebar-toggle"
+        <DSGhostButton
+          size="sm"
+          iconOnly
+          icon={<FigmaIcon name="sidebar-left" size={15} className="i" />}
+          className="health-topbar__toggle sidebar-toggle"
           id="health-toggle-left-btn"
           data-testid="health-toggle-left-btn"
           data-side="left"
@@ -87,9 +89,7 @@ const TopbarButtons: React.FC<TopbarButtonsProps> = ({
           aria-label="切换最近记录栏"
           title="切换最近记录栏"
           onClick={onToggleLeft}
-        >
-          <FigmaIcon name="sidebar-left" size={15} className="i" />
-        </button>
+        />
 
         <div className="tm-tablist" role="group" aria-label="健康记录类型" ref={tablistRef} data-testid="health-section-tabs">
           <span
@@ -131,64 +131,65 @@ const TopbarButtons: React.FC<TopbarButtonsProps> = ({
       </div>
 
       <div className="wb-topbar__right">
-        <button
-          type="button"
-          className="paper-btn paper-btn--sm health-csv-btn"
+        <DSButton
+          size="sm"
+          mode="outlined"
+          intent="solid"
+          className="health-csv-btn"
           id="health-csv-btn"
           data-testid="health-csv-btn"
           hidden={activeSection !== 'sleep'}
+          icon={<FigmaIcon name="download" size={15} className="i" />}
           onClick={openCsvImport}
         >
-          <FigmaIcon name="download" size={15} className="i" />
           <span className="health-csv-btn__text">导入 CSV</span>
-        </button>
+        </DSButton>
 
         <div className="health-daynav" role="group" aria-label="切换日期" data-testid="health-daynav">
-          <button
-            type="button"
-            className="paper-btn paper-btn--sm paper-btn--icon"
+          <DSGhostButton
+            size="sm"
+            iconOnly
+            icon={<FigmaIcon name="chevron-left" size={14} className="i" />}
             id="health-prev-day-btn"
             data-testid="health-prev-day-btn"
             aria-label="前一天"
             onClick={() => onMoveDay(-1)}
-          >
-            <FigmaIcon name="chevron-left" size={14} className="i" />
-          </button>
-          <button
-            type="button"
-            className="paper-btn paper-btn--sm health-daynav__label"
+          />
+          <DSButton
+            size="sm"
+            mode="outlined"
+            intent="solid"
+            className="health-daynav__label"
             id="health-today-btn"
             data-testid="health-today-btn"
             aria-label={`回到今天，当前查看 ${dateLabel}`}
+            icon={<FigmaIcon name="calendar" size={14} className="i" />}
             onClick={onBackToday}
           >
-            <FigmaIcon name="calendar" size={14} className="i" />
             <span id="health-date-text" data-testid="health-date-text">{dateLabel}</span>
-          </button>
-          <button
-            type="button"
-            className="paper-btn paper-btn--sm paper-btn--icon"
+          </DSButton>
+          <DSGhostButton
+            size="sm"
+            iconOnly
+            icon={<FigmaIcon name="chevron-right" size={14} className="i" />}
             id="health-next-day-btn"
             data-testid="health-next-day-btn"
             aria-label="后一天"
             onClick={() => onMoveDay(1)}
-          >
-            <FigmaIcon name="chevron-right" size={14} className="i" />
-          </button>
+          />
           {/* 决策 H-4：日历图标钮开 DatePicker 浮层保留任意日跳。
               弹层锚点为紧随其后的隐形 DatePicker 壳（sr-only 尺寸），本体不占顶栏版面（截图对比 #4/#18/#26）。 */}
-          <button
-            type="button"
-            className="paper-btn paper-btn--sm paper-btn--icon"
+          <DSGhostButton
+            size="sm"
+            iconOnly
+            icon={<FigmaIcon name="calendar" size={14} className="i" />}
             id="health-date-picker-button"
             data-testid="health-date-picker-button"
             aria-label="选择日期"
             aria-haspopup="dialog"
             aria-expanded={pickerOpen}
             onClick={() => setPickerOpen((open) => !open)}
-          >
-            <FigmaIcon name="calendar" size={14} className="i" />
-          </button>
+          />
           <span className="health-date-picker-anchor">
             <DatePicker
               value={selectedDate}
@@ -209,16 +210,18 @@ const TopbarButtons: React.FC<TopbarButtonsProps> = ({
           </span>
         </div>
 
-        <button
-          type="button"
-          className="paper-btn paper-btn--sm health-backtoday"
+        <DSButton
+          size="sm"
+          mode="outlined"
+          intent="solid"
+          className="health-backtoday"
           id="health-back-today-btn"
           data-testid="health-back-today-btn"
           hidden={isToday}
           onClick={onBackToday}
         >
           回到今天
-        </button>
+        </DSButton>
       </div>
     </>
   );

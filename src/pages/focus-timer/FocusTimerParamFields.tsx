@@ -1,5 +1,5 @@
 import React from 'react';
-import { FocusIconMinusLine, FocusIconPlusLine } from './prototypeIcons';
+import { FigmaIcon } from '../../components/design-system';
 import type { FocusTimerControllerState } from './types';
 
 const MODE_LABELS: Record<FocusTimerControllerState['mode'], string> = {
@@ -100,7 +100,7 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
               disabled={locked}
               onClick={() => onPomodoroMinutesChange?.(Math.max(POMODORO_MINUTES_MIN, pomodoroMinutes - 5))}
             >
-              <FocusIconMinusLine />
+              <FigmaIcon name="minus" size={11} className="i" aria-hidden={true} />
             </button>
             <output id="focus-pomo-val" aria-live="polite">{pomodoroMinutes}</output>
             <button
@@ -111,7 +111,7 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
               disabled={locked}
               onClick={() => onPomodoroMinutesChange?.(Math.min(POMODORO_MINUTES_MAX, pomodoroMinutes + 5))}
             >
-              <FocusIconPlusLine />
+              <FigmaIcon name="plus" size={11} className="i" aria-hidden={true} />
             </button>
           </div>
         </div>
@@ -127,7 +127,7 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
                 disabled={locked}
                 onClick={() => onPomodoroRoundsChange?.(Math.max(POMODORO_ROUNDS_MIN, pomodoroRounds - 1))}
               >
-                <FocusIconMinusLine />
+                <FigmaIcon name="minus" size={11} className="i" aria-hidden={true} />
               </button>
               <output id="focus-rounds-val" aria-live="polite">{pomodoroRounds}</output>
               <button
@@ -138,7 +138,7 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
                 disabled={locked}
                 onClick={() => onPomodoroRoundsChange?.(Math.min(POMODORO_ROUNDS_MAX, pomodoroRounds + 1))}
               >
-                <FocusIconPlusLine />
+                <FigmaIcon name="plus" size={11} className="i" aria-hidden={true} />
               </button>
             </div>
           </div>
@@ -153,7 +153,7 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
                 disabled={locked}
                 onClick={() => onPomodoroBreakChange?.(Math.max(POMODORO_BREAK_MIN, pomodoroBreakMinutes - 1))}
               >
-                <FocusIconMinusLine />
+                <FigmaIcon name="minus" size={11} className="i" aria-hidden={true} />
               </button>
               <output id="focus-break-val" aria-live="polite">{pomodoroBreakMinutes}m</output>
               <button
@@ -164,7 +164,7 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
                 disabled={locked}
                 onClick={() => onPomodoroBreakChange?.(Math.min(POMODORO_BREAK_MAX, pomodoroBreakMinutes + 1))}
               >
-                <FocusIconPlusLine />
+                <FigmaIcon name="plus" size={11} className="i" aria-hidden={true} />
               </button>
             </div>
           </div>
@@ -211,7 +211,7 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
               disabled={state.hasStarted}
               onClick={() => setCustomMinutes(Math.max(5, state.customMinutes - 5))}
             >
-              <FocusIconMinusLine />
+              <FigmaIcon name="minus" size={11} className="i" aria-hidden={true} />
             </button>
             <output id="focus-custom-val" aria-live="polite">{state.customMinutes}</output>
             <button
@@ -222,7 +222,7 @@ export const FocusTimerParamFields: React.FC<FocusTimerParamFieldsProps> = ({
               disabled={state.hasStarted}
               onClick={() => setCustomMinutes(Math.min(180, state.customMinutes + 5))}
             >
-              <FocusIconPlusLine />
+              <FigmaIcon name="plus" size={11} className="i" aria-hidden={true} />
             </button>
           </div>
         </div>

@@ -1,10 +1,9 @@
 import React from 'react';
 import { v4 as uuidv4 } from 'uuid';
-import { FigmaIcon } from '../../components/design-system';
+import { DSGhostButton, FigmaIcon } from '../../components/design-system';
 import { saveTask } from '../../commands/tasks';
 import railGlyph from '../../assets/home-v1/cards/imgImagePjTOq8OvOHhscqg9CjCdaae0H4MDyV1.png';
 import { useFocusPopover } from './focusPopover';
-import { FocusIconDots } from './prototypeIcons';
 import { FocusRecentRecords } from './FocusRecentRecords';
 import { FocusTargetRow } from './FocusTargetRow';
 import { isFocusSelectionMatch } from './focusSelection';
@@ -175,9 +174,11 @@ export const FocusLeftRail: React.FC<FocusLeftRailProps> = ({
           <img className="board-glyph focus-board-glyph" src={railGlyph} alt="" />
           <span>今日专注</span>
         </span>
-        <button
-          type="button"
-          className="paper-btn paper-btn--sm paper-btn--icon focus-rail-more"
+        <DSGhostButton
+          size="sm"
+          iconOnly
+          icon={<FigmaIcon name="more" size={15} className="i" aria-hidden={true} />}
+          className="focus-rail-more"
           id="focus-rail-more-btn"
           data-testid="focus-rail-more"
           aria-label="任务列表选项"
@@ -185,9 +186,7 @@ export const FocusLeftRail: React.FC<FocusLeftRailProps> = ({
           aria-haspopup="menu"
           aria-expanded={menuPopover.open}
           onClick={menuPopover.toggle}
-        >
-          <FocusIconDots />
-        </button>
+        />
       </div>
 
       <div

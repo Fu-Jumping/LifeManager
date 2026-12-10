@@ -19,11 +19,6 @@ vi.mock('antd', () => ({
       onChange={(event) => onChange?.(Number(event.currentTarget.value))}
     />
   ),
-  Radio: {
-    Group: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    Button: ({ children }: { children: React.ReactNode }) => <button type="button">{children}</button>,
-  },
-  Select: () => <select aria-label="字体风格" />,
   Slider: ({
     value,
     onChange,
@@ -67,15 +62,6 @@ vi.mock('antd', () => ({
       </button>
     </div>
   ),
-  Switch: ({ checked, onChange }: { checked?: boolean; onChange?: (checked: boolean) => void }) => (
-    <button type="button" aria-pressed={checked} onClick={() => onChange?.(!checked)}>
-      switch
-    </button>
-  ),
-}));
-
-vi.mock('@ant-design/icons', () => ({
-  SettingOutlined: () => <span aria-hidden="true" />,
 }));
 
 const defaultProps = {

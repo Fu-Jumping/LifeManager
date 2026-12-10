@@ -1,5 +1,5 @@
 import React from 'react';
-import { DSFocusIndicator, FigmaIcon } from '../../components/design-system';
+import { DSFocusIndicator, DSGhostButton, FigmaIcon } from '../../components/design-system';
 import { useFocusPopover } from './focusPopover';
 import { useFocusToast } from './useFocusToast';
 import { buildFocusIdleClockSub } from './focusClockSub';
@@ -187,9 +187,11 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
     >
       <header className="focus-topbar">
         <div className="focus-topbar__left">
-          <button
-            type="button"
-            className="paper-btn paper-btn--sm paper-btn--icon sidebar-toggle"
+          <DSGhostButton
+            size="sm"
+            iconOnly
+            icon={<FigmaIcon name="sidebar-left" size={16} className="i" aria-hidden={true} />}
+            className="focus-topbar__toggle sidebar-toggle"
             id="focus-toggle-left-btn"
             data-testid="focus-toggle-left"
             data-side="left"
@@ -197,9 +199,7 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
             aria-label="切换左侧目标与记录栏"
             title="切换左侧目标与记录栏"
             onClick={onToggleLeftRail}
-          >
-            <FigmaIcon name="sidebar-left" size={16} className="i" aria-hidden={true} />
-          </button>
+          />
         </div>
         <div className="focus-topbar__center">
           <div className="tm-tablist" role="group" aria-label="计时模式切换" ref={modeTablistRef} data-testid="focus-mode-tablist">
@@ -233,19 +233,23 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
               今日 {todayStats.todayMinutes} 分钟 · {todayStats.todayCount} 次完成
             </span>
           </button>
-          <button
-            type="button"
-            className="paper-btn paper-btn--sm paper-btn--icon focus-immersive-btn"
+          <DSGhostButton
+            size="sm"
+            iconOnly
+            icon={(
+              <>
+                <FocusIconImmersiveEnter className="i focus-immersive-enter" />
+                <FocusIconImmersiveExit className="i focus-immersive-exit" />
+              </>
+            )}
+            className="focus-immersive-btn"
             id="focus-immersive-btn"
             data-testid="focus-immersive-btn"
             aria-pressed="false"
             title="进入全屏专注"
             aria-label="进入全屏专注"
             onClick={onFullscreen}
-          >
-            <FocusIconImmersiveEnter className="i focus-immersive-enter" />
-            <FocusIconImmersiveExit className="i focus-immersive-exit" />
-          </button>
+          />
         </div>
       </header>
 

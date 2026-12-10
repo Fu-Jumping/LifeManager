@@ -2,9 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   Form,
   TimePicker,
-  Input,
-  Tag,
-  Button,
   message,
   Space,
   Typography,
@@ -25,10 +22,10 @@ import { isActiveSyncEntity } from '../../utils/syncFilters';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 
 import { PaperModal, paperFloatingPanelClassNames } from '../paper';
+import { DSButton, DSGhostButton, DSInput, DSTextarea } from '../design-system';
 import { GeneratedIcon } from '../generated-icons/GeneratedIcon';
 import { IconLabel } from '../generated-icons/IconLabel';
 
-const { TextArea } = Input;
 const { Text } = Typography;
 
 interface SleepRecordModalProps {
@@ -296,28 +293,28 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
         className="sleep-record-paper-modal"
         footer={[
           existingRecord ? (
-            <Button
+            <DSButton
               key="delete"
-              danger
+              mode="outlined"
+              intent="danger"
               className="sleep-record-paper-form__delete"
               onClick={() => void handleDelete()}
               loading={loading}
             >
               删除记录
-            </Button>
+            </DSButton>
           ) : null,
-          <Button key="cancel" onClick={onCancel} disabled={loading}>
+          <DSButton key="cancel" mode="outlined" intent="solid" onClick={onCancel} disabled={loading}>
             取消
-          </Button>,
-          <Button
+          </DSButton>,
+          <DSButton
             key="save"
-            type="primary"
             onClick={() => void handleSubmit()}
             loading={loading}
             disabled={!canSave || loading}
           >
             保存
-          </Button>,
+          </DSButton>,
         ]}
       >
         <div
@@ -341,7 +338,7 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                     classNames={timePickerClassNames}
                   />
                 </Form.Item>
-                <span style={{ color: 'var(--color-text-secondary)' }}>至</span>
+                <span className="sleep-record-paper-form__time-sep">至</span>
                 <Form.Item name="wakeTime" rules={[{ required: true, message: '请选择起床时间' }]}>
                   <TimePicker
                     format="HH:mm"
@@ -403,20 +400,16 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                 </div>
                 <div className="sleep-record-paper-form__tag-list">
                   {SLEEP_TAGS.filter((item) => item.type === 'negative').map((tag) => (
-                    <Tag.CheckableTag
+                    <DSGhostButton
                       key={tag.value}
-                      checked={selectedTags.includes(tag.value)}
-                      onChange={() => toggleTag(tag.value)}
-                      style={{
-                        border: selectedTags.includes(tag.value) ? '1px solid #ffccc7' : '1px solid #d9d9d9',
-                        background: selectedTags.includes(tag.value) ? '#fff1f0' : 'transparent',
-                        color: selectedTags.includes(tag.value) ? '#cf1322' : 'inherit',
-                        padding: '4px 12px',
-                      }}
+                      size="sm"
+                      active={selectedTags.includes(tag.value)}
+                      className="sleep-factor-tag sleep-factor-tag--negative"
+                      onClick={() => toggleTag(tag.value)}
                     >
                       {/* 原型 #page-health 的因素标签不带小图标（截图对比 #8），只保留文字 */}
                       {tag.label}
-                    </Tag.CheckableTag>
+                    </DSGhostButton>
                   ))}
                 </div>
               </div>
@@ -427,20 +420,16 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                 </div>
                 <div className="sleep-record-paper-form__tag-list">
                   {SLEEP_TAGS.filter((item) => item.type === 'positive').map((tag) => (
-                    <Tag.CheckableTag
+                    <DSGhostButton
                       key={tag.value}
-                      checked={selectedTags.includes(tag.value)}
-                      onChange={() => toggleTag(tag.value)}
-                      style={{
-                        border: selectedTags.includes(tag.value) ? '1px solid #b7eb8f' : '1px solid #d9d9d9',
-                        background: selectedTags.includes(tag.value) ? '#f6ffed' : 'transparent',
-                        color: selectedTags.includes(tag.value) ? '#389e0d' : 'inherit',
-                        padding: '4px 12px',
-                      }}
+                      size="sm"
+                      active={selectedTags.includes(tag.value)}
+                      className="sleep-factor-tag sleep-factor-tag--positive"
+                      onClick={() => toggleTag(tag.value)}
                     >
                       {/* 原型 #page-health 的因素标签不带小图标（截图对比 #8），只保留文字 */}
                       {tag.label}
-                    </Tag.CheckableTag>
+                    </DSGhostButton>
                   ))}
                 </div>
               </div>
@@ -485,35 +474,37 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                           label={index === 0 ? '备注' : undefined}
                           style={{ marginBottom: 0 }}
                         >
-                          <Input placeholder="例如：午饭后补眠" maxLength={60} />
+                          <DSInput placeholder="例如：午饭后补眠" maxLength={60} />
                         </Form.Item>
-                        <Button
-                          danger
+                        <DSButton
+                          mode="outlined"
+                          intent="danger"
                           onClick={() => {
                             remove(field.name);
                           }}
                           style={{ alignSelf: index === 0 ? 'end' : 'center' }}
                         >
                           删除
-                        </Button>
+                        </DSButton>
                       </div>
                     </div>
                   ))}
-                  <Button
-                    type="dashed"
+                  <DSButton
+                    mode="outlined"
+                    intent="solid"
                     className="sleep-record-paper-form__add-nap"
                     onClick={() => {
                       add({ id: uuidv4() });
                     }}
                   >
                     新增午睡
-                  </Button>
+                  </DSButton>
                 </Space>
               )}
             </Form.List>
 
             <Form.Item label="备注" name="memo" className="sleep-record-paper-form__memo">
-              <TextArea rows={2} placeholder="例如：梦醒次数多，早起偏困。" maxLength={200} />
+              <DSTextarea rows={2} placeholder="例如：梦醒次数多，早起偏困。" maxLength={200} />
             </Form.Item>
           </Form>
         </div>

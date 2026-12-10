@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Button, InputNumber, Slider, Row, Col, Space } from 'antd';
+import { InputNumber, Slider, Row, Col } from 'antd';
 import dayjs from 'dayjs';
 import {
   addWaterIntake,
@@ -13,6 +13,7 @@ import type { DailyWater, DietRecord } from '../../../types';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import { FEELING_LABELS } from '../../../constants/diet';
 import { PaperModal } from '../../../components/paper';
+import { DSButton } from '../../../components/design-system';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { useHealthToast } from '../../HealthRecord/components/HealthToastContext';
 import waterCupAsset from '../../../assets/home-v1/cards/imgImageDszeNxMpTIq2ALr6UadbQFi1COdkbG4.png';
@@ -454,12 +455,12 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         closeLabel="关闭饮水目标设置"
         dataTestId="water-goal-paper-modal"
         footer={[
-          <Button key="cancel" onClick={() => setIsGoalModalVisible(false)}>
+          <DSButton key="cancel" mode="outlined" intent="solid" onClick={() => setIsGoalModalVisible(false)}>
             取消
-          </Button>,
-          <Button key="save" type="primary" onClick={() => void applyWaterGoal(targetGoal, false)}>
+          </DSButton>,
+          <DSButton key="save" onClick={() => void applyWaterGoal(targetGoal, false)}>
             保存
-          </Button>,
+          </DSButton>,
         ]}
       >
         <div className="paper-form-stack">
@@ -476,7 +477,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                 />
               </Col>
               <Col span={8}>
-                <Space.Compact style={{ width: '100%' }}>
+                <div className="water-goal-number">
                   <InputNumber
                     min={500}
                     max={5000}
@@ -489,10 +490,8 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                     }}
                     style={{ width: '100%' }}
                   />
-                  <Button disabled style={{ pointerEvents: 'none' }}>
-                    ml
-                  </Button>
-                </Space.Compact>
+                  <span className="water-goal-number__unit">ml</span>
+                </div>
               </Col>
             </Row>
           </section>

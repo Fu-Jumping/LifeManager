@@ -1,5 +1,5 @@
 import React from 'react';
-import { App, Popover } from 'antd';
+import { Popover } from 'antd';
 import { paperFloatingPanelClassNames } from '../../../components/paper';
 import { useDietFavorites } from './useDietFavorites';
 import { DietFavoriteBandRows, DietFavStarGlyph, FavoritePopoverContent } from './DietFavoriteViews';

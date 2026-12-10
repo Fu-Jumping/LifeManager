@@ -1,8 +1,16 @@
 import React from 'react';
-import { Tag } from 'antd';
+import { DSTag, type DSTagColor } from '../../../components/design-system';
 import type { Task } from '../../../types';
 import { TASK_STATUSES } from '../../../utils/constants';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+
+const STATUS_TAG_COLOR: Record<string, DSTagColor> = {
+  default: 'grey',
+  warning: 'yellow',
+  processing: 'blue',
+  success: 'green',
+  error: 'red',
+};
 
 type TaskManagerDateTaskPopupProps = {
   dateLabel: string;
@@ -41,7 +49,7 @@ const TaskManagerDateTaskPopup: React.FC<TaskManagerDateTaskPopupProps> = ({
             >
               <strong>{task.title}</strong>
               <span>
-                <Tag color={statusMeta.color}>{statusMeta.label}</Tag>
+                <DSTag color={STATUS_TAG_COLOR[statusMeta.color] ?? 'grey'}>{statusMeta.label}</DSTag>
                 {getTaskTime(task)}
               </span>
             </button>

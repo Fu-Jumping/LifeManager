@@ -48,22 +48,33 @@
 
 /* ---- AntD 桥接：新壳内真实控件的最小适配 ---- */
 
-/* 饮水目标 / CSV 弹窗内主按钮沿用全站主题 token（paper-modal 兼容皮肤之外的兜底）。 */
-.water-goal-paper-modal .ant-btn-primary:not(.ant-btn-dangerous),
-.sleep-csv-paper-modal .ant-btn-primary:not(.ant-btn-dangerous) {
-  min-height: var(--lm-ds-size-md, 32px);
-  border-color: var(--lm-ds-theme-base, var(--lm-paper-accent));
-  border-radius: var(--lm-ds-radius-md, 8px);
-  background: var(--lm-ds-theme-base, var(--lm-paper-accent));
-  color: var(--lm-ds-theme-on-base, var(--lm-paper-text-inverse));
-  box-shadow: var(--lm-ds-shadow-comp-sm, none);
+/* 饮水目标数值输入 + 单位后缀（原 Space.Compact 组合，改为输入框与单位并排）。 */
+.water-goal-number {
+  display: flex;
+  align-items: center;
+  inline-size: 100%;
 }
 
-.water-goal-paper-modal .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):hover,
-.sleep-csv-paper-modal .ant-btn-primary:not(.ant-btn-dangerous):not(:disabled):hover {
-  border-color: var(--lm-ds-theme-base-hover, var(--lm-paper-accent-hover));
-  background: var(--lm-ds-theme-base-hover, var(--lm-paper-accent-hover));
-  color: var(--lm-ds-theme-on-base, var(--lm-paper-text-inverse));
+.water-goal-number__unit {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 32px;
+  padding-inline: 11px;
+  border: 1px solid var(--lm-paper-line);
+  border-inline-start: 0;
+  border-start-end-radius: 8px;
+  border-end-end-radius: 8px;
+  background: var(--lm-paper-surface-subtle);
+  font-family: var(--lm-paper-font);
+  font-size: 13px;
+  color: var(--lm-paper-text-secondary);
+}
+
+.water-goal-number .ant-input-number {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
 }
 
 /* CSV 弹窗两段式字段（原型 24726-24738：设备来源 / 选择 CSV 文件 各自带小标签）。 */
@@ -209,6 +220,10 @@
   flex-wrap: wrap;
 }
 
+.sleep-record-paper-form__time-sep {
+  color: var(--lm-paper-text-secondary);
+}
+
 .sleep-record-paper-form__duration {
   display: inline-flex;
   align-items: center;
@@ -291,6 +306,25 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* 影响因素可点标签（原 Tag.CheckableTag 内联配色，改用标准幽灵按钮 + 语义底色） */
+.sleep-factor-tag {
+  padding-inline: 12px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.sleep-factor-tag--negative.lm-ds-ghost-btn--active {
+  border-color: var(--lm-ds-error-border, #FEBCAB);
+  background: var(--lm-ds-error-bg, #FFF3EF);
+  color: var(--lm-ds-error-on-bg, #D92E22);
+}
+
+.sleep-factor-tag--positive.lm-ds-ghost-btn--active {
+  border-color: var(--lm-ds-theme-border, #9FDAB3);
+  background: var(--lm-ds-theme-bg, #EAF6EE);
+  color: var(--lm-ds-theme-on-bg, #2A8851);
 }
 
 .sleep-record-paper-form__nap-list {

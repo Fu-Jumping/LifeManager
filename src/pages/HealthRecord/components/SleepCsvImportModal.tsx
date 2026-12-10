@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, App, Button, Select, Space, Table } from 'antd';
+import { Alert, App, Select, Space, Table } from 'antd';
 import { saveSleepRecord } from '../../../commands/wellness';
 import { PaperModal } from '../../../components/paper';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
@@ -18,7 +18,7 @@ import type {
   SleepRecord,
 } from '../../../types';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
-import { FigmaIcon } from '../../../components/design-system';
+import { DSButton, FigmaIcon } from '../../../components/design-system';
 
 /* 睡眠 CSV 导入弹窗（原型 #health-csv-dialog 壳 24720-24745 + 现状真实解析导入流程全量迁入）。
    三来源：华为 / 小米 / 通用表格手动映射（7 列映射 + 预览）；合并写入与冲突统计保留；
@@ -189,12 +189,11 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
       dataTestId="sleep-csv-import-paper-modal"
       fixedFooter
       footer={[
-        <Button key="cancel" onClick={handleClose}>
+        <DSButton key="cancel" mode="outlined" intent="solid" onClick={handleClose}>
           取消
-        </Button>,
-        <Button
+        </DSButton>,
+        <DSButton
           key="confirm"
-          type="primary"
           icon={<FigmaIcon name="refresh" size={14} />}
           disabled={pendingDrafts.length === 0}
           loading={importing}
@@ -202,7 +201,7 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
           data-testid="sleep-csv-import-confirm"
         >
           {pendingDrafts.length > 0 ? `导入 ${pendingDrafts.length} 条记录` : '确认导入'}
-        </Button>,
+        </DSButton>,
       ]}
     >
       <div className="paper-form-stack">
@@ -314,9 +313,9 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
                     onChange={(value) => setColumnMapping((current) => ({ ...current, nightAwakenings: value }))}
                   />
                 </div>
-                <Button onClick={buildMappedPreview} data-testid="sleep-csv-build-preview">
+                <DSButton mode="outlined" intent="solid" onClick={buildMappedPreview} data-testid="sleep-csv-build-preview">
                   生成预览
-                </Button>
+                </DSButton>
               </div>
             ) : null}
 

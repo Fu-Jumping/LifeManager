@@ -1,6 +1,5 @@
 import React from 'react';
-import { Button } from 'antd';
-import { FigmaIcon } from '../../../components/design-system';
+import { DSButton, FigmaIcon } from '../../../components/design-system';
 import { homeV1Assets } from '../../../assets/home-v1/homeV1AssetManifest';
 
 type TaskManagerErrorStateProps = {
@@ -17,7 +16,7 @@ const TaskManagerErrorState: React.FC<TaskManagerErrorStateProps> = ({ onRetry }
     <img src={homeV1Assets.metricTasks} alt="" aria-hidden="true" draggable={false} />
     <strong>任务加载失败</strong>
     <p>请检查本地数据后重新加载。</p>
-    <Button icon={<FigmaIcon name="refresh" size={14} />} onClick={onRetry}>重新加载</Button>
+    <DSButton mode="secondary" icon={<FigmaIcon name="refresh" size={14} />} onClick={onRetry}>重新加载</DSButton>
   </div>
 );
 

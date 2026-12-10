@@ -1,5 +1,6 @@
 import React from 'react';
-import { InputNumber, Slider, Switch } from 'antd';
+import { InputNumber, Slider } from 'antd';
+import { DSSwitch } from '../../components/design-system';
 import type {
   FocusClockDisplayMode,
   FocusClockHourCycle,
@@ -164,7 +165,7 @@ const SizeControl: React.FC<SizeControlProps> = ({
           controls
           onChange={handleInputChange}
           style={{ width: 74 }}
-          addonAfter="px"
+          suffix="px"
         />
       </div>
     </div>
@@ -283,7 +284,7 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
     </div>
     <div className="focus-field-row">
       <span className="focus-field__label">显示秒数</span>
-      <Switch size="small" checked={showClockSeconds} onChange={onShowClockSecondsChange} aria-label="显示秒数" />
+      <DSSwitch checked={showClockSeconds} onChange={onShowClockSecondsChange} aria-label="显示秒数" />
     </div>
 
     <div className="focus-pop__divider" role="presentation" />
@@ -309,7 +310,7 @@ const FocusTimerDisplayPanel: React.FC<FocusTimerDisplayPanelProps> = ({
     />
     <div className="focus-field-row">
       <span className="focus-field__label">悬浮窗任务名</span>
-      <Switch size="small" checked={floatingShowTargetName} onChange={onFloatingShowTargetNameChange} aria-label="悬浮窗任务名" />
+      <DSSwitch checked={floatingShowTargetName} onChange={onFloatingShowTargetNameChange} aria-label="悬浮窗任务名" />
     </div>
   </div>
 );

@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { Badge, Button } from 'antd';
-import { FigmaIcon } from '../../../components/design-system';
+import { DSButton, FigmaIcon } from '../../../components/design-system';
 import { PaperPopover } from '../../../components/paper';
 import type { TaskManagerViewKey } from '../taskManagerViewMeta';
 import TaskManagerViewSwitch from './TaskManagerViewSwitch';
@@ -116,7 +115,9 @@ const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
           placement="bottomRight"
           overlayClassName="task-manager-paper-popover"
         >
-          <Button
+          <DSButton
+            mode="outlined"
+            intent="solid"
             className={`task-manager-toolbar__icon-button task-manager-toolbar__filter-button${filterOpen ? ' task-manager-toolbar__filter-button--open' : ''}`}
             aria-label="筛选"
             aria-expanded={filterOpen}
@@ -129,29 +130,31 @@ const TaskManagerToolbar: React.FC<TaskManagerToolbarProps> = ({
             <span className="task-manager-toolbar__filter-arrow" data-direction={filterOpen ? 'down' : 'right'} aria-hidden="true">
               <FigmaIcon name={filterOpen ? 'chevron-down' : 'chevron-right'} size={12} />
             </span>
-            <Badge
-              count={enabledFilterCount}
-              showZero
-              className={enabledFilterCount > 0 ? 'task-manager-filter-badge--active' : 'task-manager-filter-badge--idle'}
-            />
-          </Button>
+            <span
+              className={`task-manager-filter-badge${enabledFilterCount > 0 ? ' task-manager-filter-badge--active' : ' task-manager-filter-badge--idle'}`}
+              aria-hidden="true"
+            >
+              {enabledFilterCount}
+            </span>
+          </DSButton>
         </PaperPopover>
-        <Button
+        <DSButton
+          mode="outlined"
+          intent="solid"
           className="task-manager-toolbar__icon-button"
+          iconOnly
+          icon={<FigmaIcon name="trash" size={15} />}
           aria-label="回收站"
           title="回收站"
           onClick={onOpenRecycleBin}
-        >
-          <FigmaIcon name="trash" size={15} />
-        </Button>
-        <Button
-          type="primary"
+        />
+        <DSButton
           onClick={onAddTask}
           className="task-manager-toolbar__create"
+          icon={<FigmaIcon name="plus" size={14} />}
         >
-          <FigmaIcon name="plus" size={14} />
           新建任务
-        </Button>
+        </DSButton>
       </div>
     </div>
   );

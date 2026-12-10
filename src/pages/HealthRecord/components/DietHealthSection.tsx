@@ -8,7 +8,8 @@ import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import { CORE_MEAL_TYPES } from './healthMetrics';
 import { HEALTH_RECORD_SCROLL_TOP_EVENT } from './HealthRecordScene';
 import { MEAL_LABELS } from '../../../constants/diet';
-import { MealPeriodIcon, ProtoChartBarsIcon } from './healthPrototypeIcons';
+import { MealPeriodIcon } from './healthPrototypeIcons';
+import { FigmaIcon } from '../../../components/design-system';
 import boardDietAsset from '../../../assets/home-v1/cards/imgImageDszeNxMpTIq2ALr6UadbQFi1COdkbG3.png';
 import DietQuickEntryCard from '../../DietRecord/components/DietQuickEntryCard';
 import DietTimeline from '../../DietRecord/components/DietTimeline';
@@ -307,7 +308,7 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
             data-testid="health-goto-stat-diet"
             onClick={() => onNavigateToStatistics?.()}
           >
-            <ProtoChartBarsIcon />
+            <FigmaIcon name="bar-chart" size={15} className="i" aria-hidden={true} />
             <span>前往「数据统计 → 饮食与饮水」查看趋势与达标率</span>
             <span className="health-stat-bridge__arrow" aria-hidden="true">→</span>
           </button>

@@ -1,6 +1,5 @@
 import React from 'react';
-import { Button } from 'antd';
-import { FigmaIcon } from '../../../components/design-system';
+import { DSButton, FigmaIcon } from '../../../components/design-system';
 import { homeV1Assets } from '../../../assets/home-v1/homeV1AssetManifest';
 import type { TaskManagerViewKey } from '../taskManagerViewMeta';
 
@@ -47,9 +46,9 @@ const TaskManagerEmptyState: React.FC<TaskManagerEmptyStateProps> = ({
     />
     <p className="task-manager-empty-state__description">{description ?? EMPTY_TEXT[view]}</p>
     {onAddTask ? (
-      <Button type="primary" icon={<FigmaIcon name="plus" size={14} />} onClick={onAddTask}>
+      <DSButton icon={<FigmaIcon name="plus" size={14} />} onClick={onAddTask}>
         新建任务
-      </Button>
+      </DSButton>
     ) : null}
   </div>
 );

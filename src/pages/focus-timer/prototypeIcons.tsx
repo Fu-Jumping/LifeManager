@@ -51,37 +51,6 @@ export const FocusIconPlayShuffle: React.FC<React.SVGProps<SVGSVGElement>> = (pr
   </svg>
 );
 
-/* 三点菜单（原型 24095） */
-export const FocusIconDots: React.FC<React.SVGProps<SVGSVGElement>> = (props) => (
-  <svg {...I_SVG_PROPS} {...props}>
-    <circle cx="24" cy="48" r="5.5" fill="currentColor" />
-    <circle cx="48" cy="48" r="5.5" fill="currentColor" />
-    <circle cx="72" cy="48" r="5.5" fill="currentColor" />
-  </svg>
-);
-
-/* 「Aa」字形（原型 24189 显示设置钮） */
-export const FocusIconAa: React.FC<React.SVGProps<SVGSVGElement>> = (props) => (
-  <svg {...I_SVG_PROPS} {...props}>
-    <path d="M18 72L34 24L50 72M23 56H45" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" fill="none" />
-    <path d="M61 52C61 45 66 41 72 41C78 41 82 44 82 51V72M82 56C74 56 61 57 61 65C61 70 65 73 71 73C76 73 80 70 82 66" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" stroke="currentColor" fill="none" />
-  </svg>
-);
-
-/* 加号（补录钮 / 步进加号，原型 24112 / 24227） */
-export const FocusIconPlusLine: React.FC<React.SVGProps<SVGSVGElement>> = (props) => (
-  <svg {...I_SVG_PROPS} {...props}>
-    <path d="M15 48H81M48 15V81" strokeWidth="6" strokeLinecap="round" stroke="currentColor" fill="none" />
-  </svg>
-);
-
-/* 减号（步进减号，原型 24225） */
-export const FocusIconMinusLine: React.FC<React.SVGProps<SVGSVGElement>> = (props) => (
-  <svg {...I_SVG_PROPS} {...props}>
-    <path d="M15 48H81" strokeWidth="6" strokeLinecap="round" stroke="currentColor" fill="none" />
-  </svg>
-);
-
 /* 进入全屏：四角取景框（原型 24136，focus-immersive-enter） */
 export const FocusIconImmersiveEnter: React.FC<React.SVGProps<SVGSVGElement>> = (props) => (
   <svg {...I_SVG_PROPS} {...props}>

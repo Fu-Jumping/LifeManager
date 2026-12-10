@@ -2,7 +2,8 @@ import React from 'react';
 
 /* 原型内联 SVG 集中保留（Batch B 先例，公共约定 §1.4）。
    每个图标标注原型行号；内容 1:1 照抄 docs/design/2026-11-29-decarding-prototype.html。
-   FigmaIcon 注册表中已有同名语义图标时优先用 FigmaIcon；此处仅保留注册表缺失的原型专属小图标。 */
+   FigmaIcon 注册表中已有同名语义图标一律用 FigmaIcon；此处仅保留注册表缺失的原型专属小图标：
+   餐次四态（早/午/晚/加，注册表只有单一 sun/moon 语义）与睡眠手柄的白色实心月亮/太阳。 */
 
 const svgProps = (testLabel: string) => ({
   viewBox: '0 0 24 24',
@@ -50,38 +51,6 @@ export const MealPeriodIcon: React.FC<{ period: '早' | '午' | '晚' | '加'; s
     </svg>
   );
 };
-
-/** 常吃星形（原型 32089、32229：24 viewBox 五角星描边）。 */
-export const ProtoStarIcon: React.FC<{ size?: number }> = ({ size = 14 }) => (
-  <svg {...svgProps('star')} style={{ inlineSize: size, blockSize: size, display: 'block' }}>
-    <path
-      d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.9L12 3.5z"
-      strokeWidth={1.8}
-      strokeLinejoin="round"
-    />
-  </svg>
-);
-
-/** 录入条餐叉勺（原型 32086：96 viewBox 线性餐叉）。 */
-export const ProtoUtensilIcon: React.FC<{ size?: number }> = ({ size = 18 }) => (
-  <svg
-    viewBox="0 0 96 96"
-    aria-hidden="true"
-    focusable={false}
-    data-proto-icon="composer-utensil"
-    style={{ inlineSize: size, blockSize: size, display: 'block' }}
-  >
-    <path d="M30 12V42M42 12V42M30 42C30 49 42 49 42 42M36 42V84" strokeWidth={6} strokeLinecap="round" fill="none" stroke="currentColor" />
-    <path d="M64 84V12C72 19 76 30 76 43C76 53 71 60 64 63" strokeWidth={6} strokeLinecap="round" strokeLinejoin="round" fill="none" stroke="currentColor" />
-  </svg>
-);
-
-/** 统计跳转小柱状图（原型 32257：24 viewBox 柱状描边）。 */
-export const ProtoChartBarsIcon: React.FC<{ size?: number }> = ({ size = 15 }) => (
-  <svg {...svgProps('stat-bars')} style={{ inlineSize: size, blockSize: size, display: 'block' }} strokeWidth={1.8}>
-    <path d="M4 19h16M7 16V9m5 7V5m5 11v-4" />
-  </svg>
-);
 
 /** 睡眠手柄内白色月亮（原型 32775）。 */
 export const ProtoMoonSolidIcon: React.FC<{ size?: number }> = ({ size = 11 }) => (

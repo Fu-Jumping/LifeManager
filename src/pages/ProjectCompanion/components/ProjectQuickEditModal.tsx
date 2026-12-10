@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { DatePicker, Form, Input, Select } from 'antd';
+import { DatePicker, Form, Select } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
-import { FigmaIcon } from '../../../components/design-system';
+import { DSButton, DSInput, FigmaIcon } from '../../../components/design-system';
 import { syncProjectTask } from '../../../services/projectRules';
 import { saveTask, softDeleteTask } from '../../../commands/tasks';
 import type { Task } from '../../../types';
@@ -205,27 +205,30 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
       footer={(
         <div className="pc-dlg-foot">
           {editing ? (
-            <button type="button" className="paper-btn pc-dlg-del-btn" onClick={() => void handleDelete()}>
+            <DSButton
+              mode="outlined"
+              intent="danger"
+              className="pc-dlg-del-btn"
+              onClick={() => void handleDelete()}
+            >
               删除
-            </button>
+            </DSButton>
           ) : null}
           <div className="pc-dlg-foot__right">
-            <button type="button" className="paper-btn" onClick={onClose}>取消</button>
-            <button
-              type="button"
-              className="paper-btn paper-btn--primary"
+            <DSButton mode="outlined" intent="solid" onClick={onClose}>取消</DSButton>
+            <DSButton
               disabled={saving}
               onClick={() => void handleSave()}
             >
               保存
-            </button>
+            </DSButton>
           </div>
         </div>
       )}
     >
       <Form form={form} layout="vertical" className="paper-form-stack pc-dlg-fields">
         <Form.Item name="title" label="名称" rules={[{ required: true, message: '请输入名称' }]}>
-          <Input placeholder="例如：英语六级冲刺计划" maxLength={60} />
+          <DSInput placeholder="例如：英语六级冲刺计划" maxLength={60} />
         </Form.Item>
 
         <div className="pc-dlg-grid">
@@ -236,7 +239,7 @@ const ProjectQuickEditModal: React.FC<ProjectQuickEditModalProps> = ({
             />
           </Form.Item>
           <Form.Item name="unit" label="单位" rules={[{ required: true, message: '请输入单位' }]}>
-            <Input placeholder="套 / 分钟 / 天" maxLength={8} disabled={currentKind === '天数坚持'} />
+            <DSInput placeholder="套 / 分钟 / 天" maxLength={8} disabled={currentKind === '天数坚持'} />
           </Form.Item>
         </div>
 

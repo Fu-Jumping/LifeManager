@@ -3,7 +3,6 @@ import { InputNumber, Popconfirm } from 'antd';
 import { FigmaIcon } from '../../components/design-system';
 import LocalMediaThumbnail from '../../components/media/LocalMediaThumbnail';
 import { paperFloatingPanelClassNames } from '../../components/paper';
-import { FocusIconMinusLine, FocusIconPlusLine } from './prototypeIcons';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 
 type BackgroundItem = {
@@ -235,7 +234,7 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
                 aria-label="减少轮播间隔"
                 onClick={() => onBgTimerIntervalChange(Math.max(0.1, Math.round((bgTimerInterval - 0.5) * 10) / 10))}
               >
-                <FocusIconMinusLine />
+                <FigmaIcon name="minus" size={11} className="i" aria-hidden={true} />
               </button>
               <InputNumber
                 className="focus-bg-rotate-input"
@@ -253,7 +252,7 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
                 aria-label="增加轮播间隔"
                 onClick={() => onBgTimerIntervalChange(Math.min(60, Math.round((bgTimerInterval + 0.5) * 10) / 10))}
               >
-                <FocusIconPlusLine />
+                <FigmaIcon name="plus" size={11} className="i" aria-hidden={true} />
               </button>
             </div>
           </div>

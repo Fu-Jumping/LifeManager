@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Popconfirm } from 'antd';
 import dayjs from 'dayjs';
-import { FigmaIcon } from '../../../components/design-system';
+import { DSButton, DSGhostButton, DSInput, FigmaIcon } from '../../../components/design-system';
 import type { ProgressRecord, Task } from '../../../types';
 import PaperEmptyState from './PaperEmptyState';
 import { paperFloatingPanelClassNames } from '../../../components/paper';
@@ -265,10 +265,9 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
           title="还没有项目型任务"
           description="创建第一个项目后，这里会展示总体推进率和最近记录。"
           action={(
-            <button type="button" className="paper-btn paper-btn--primary" onClick={onCreateProject}>
-              <FigmaIcon name="plus" size={14} aria-hidden />
+            <DSButton icon={<FigmaIcon name="plus" size={14} aria-hidden />} onClick={onCreateProject}>
               创建第一个项目
-            </button>
+            </DSButton>
           )}
         />
       ) : (
@@ -377,17 +376,19 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                         <FigmaIcon name="plus" size={12} aria-hidden />
                       </button>
                     </div>
-                    <button
-                      type="button"
-                      className={`paper-btn paper-btn--sm pc-proj-advance-btn ${done ? 'is-done' : 'paper-btn--primary'}`}
+                    <DSButton
+                      size="sm"
+                      mode={done ? 'secondary' : 'primary'}
+                      className={`pc-proj-advance-btn${done ? ' is-done' : ''}`}
                       disabled={done}
                       onClick={() => void handleAdvance(task)}
                     >
                       {done ? '已完成' : '推进'}
-                    </button>
-                    <button
-                      type="button"
-                      className="paper-btn paper-btn--sm"
+                    </DSButton>
+                    <DSButton
+                      size="sm"
+                      mode="outlined"
+                      intent="solid"
                       onClick={(event) => {
                         event.stopPropagation();
                         window.dispatchEvent(new CustomEvent('start-focus-task', { detail: task }));
@@ -395,9 +396,11 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                     >
                       <FigmaIcon name="bolt" size={13} aria-hidden />
                       去专注
-                    </button>
-                    <button
-                      type="button"
+                    </DSButton>
+                    <DSGhostButton
+                      size="sm"
+                      iconOnly
+                      icon="edit"
                       className="pc-icon-btn"
                       title="编辑项目"
                       aria-label={`编辑 ${task.title}`}
@@ -405,9 +408,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                         event.stopPropagation();
                         onEditProject(task);
                       }}
-                    >
-                      <FigmaIcon name="edit" size={13} aria-hidden />
-                    </button>
+                    />
                     <Popconfirm
                       title="删除项目"
                       description="项目会移入回收站，推进记录保留。"
@@ -417,15 +418,16 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                       classNames={{ root: paperFloatingPanelClassNames.popconfirm }}
                       onConfirm={() => void handleDelete(task)}
                     >
-                      <button
-                        type="button"
+                      <DSGhostButton
+                        size="sm"
+                        iconOnly
+                        icon="trash"
+                        intent="danger"
                         className="pc-icon-btn pc-icon-btn--danger"
                         title="删除项目"
                         aria-label={`删除 ${task.title}`}
                         onClick={(event) => event.stopPropagation()}
-                      >
-                        <FigmaIcon name="trash" size={13} aria-hidden />
-                      </button>
+                      />
                     </Popconfirm>
                   </div>
                 </div>
@@ -441,10 +443,16 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                   <span>{selectedDuePrefix}已完成 {selectedMetrics?.currentDisplay ?? 0} / {selectedMetrics?.totalDisplay ?? 0} {selectedMetrics?.unit || '次'}</span>
                 </div>
                 {/* 打开项目详情弹窗（含补录 / 完整编辑 / 删除头操作）；原型编辑弹窗由行内编辑钮承担。 */}
-                <button type="button" className="paper-btn paper-btn--sm" onClick={() => onView(selectedTask)}>
+                <DSButton
+                  size="sm"
+                  mode="outlined"
+                  intent="solid"
+                  className="pc-detail-edit-btn"
+                  onClick={() => onView(selectedTask)}
+                >
                   <FigmaIcon name="edit" size={13} aria-hidden />
                   编辑项目
-                </button>
+                </DSButton>
               </div>
               <form
                 className="pc-note-bar"
@@ -481,22 +489,22 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                   </button>
                   <span className="pc-stepper__unit">{selectedMetrics?.unit || '次'}</span>
                 </div>
-                <input
-                  className="pc-note-bar__input"
+                <DSInput
+                  wrapperClassName="pc-note-bar__field"
                   type="text"
                   value={noteValue}
                   required
                   placeholder="写一句本次推进备注，例如：完成第 7 套完形与阅读"
                   onChange={(event) => setNoteValue(event.target.value)}
                 />
-                <button
-                  type="submit"
-                  className="paper-btn paper-btn--sm paper-btn--primary"
+                <DSButton
+                  htmlType="submit"
+                  size="sm"
                   disabled={selectedDone}
+                  icon={<FigmaIcon name="plus" size={13} aria-hidden />}
                 >
-                  <FigmaIcon name="plus" size={13} aria-hidden />
                   记一次推进
-                </button>
+                </DSButton>
               </form>
 
               <div className="pc-subhead">

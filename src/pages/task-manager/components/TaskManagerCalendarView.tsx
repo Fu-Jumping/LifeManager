@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Badge, Calendar, Segmented, Select } from 'antd';
+import { Calendar, Select } from 'antd';
+import { DSSegmented } from '../../../components/design-system';
 import dayjs from 'dayjs';
 import type { Dayjs } from 'dayjs';
 import type { AppSettings, Task } from '../../../types';
@@ -93,7 +94,11 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
                   onClick={() => onView(task)}
                   title={task.title}
                 >
-                  <Badge status={task.status === 'completed' ? 'success' : 'warning'} />
+                  <span
+                    className="task-manager-calendar__status-dot"
+                    data-status={task.status === 'completed' ? 'completed' : 'pending'}
+                    aria-hidden="true"
+                  />
                   <span>{task.title}</span>
                   {task.startTime ? <em>{formatTime(task.startTime, settings || undefined)}</em> : null}
                   <i>{status.label}</i>
@@ -168,7 +173,7 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
                     ))}
                   </Select>
                 </div>
-                <Segmented
+                <DSSegmented
                   options={[
                     { value: 'month', label: '月' },
                     { value: 'year', label: '年' },

@@ -1,10 +1,16 @@
 import React from 'react';
-import { Skeleton } from 'antd';
+
+const LOADING_ROWS = [0, 1, 2, 3, 4, 5];
 
 const TaskManagerLoadingState: React.FC = () => (
   <div className="task-manager-loading-state" aria-label="任务管理加载中">
-    <Skeleton active paragraph={{ rows: 6 }} title={false} />
-    <Skeleton active paragraph={{ rows: 6 }} title={false} />
+    {[0, 1].map((block) => (
+      <div className="task-manager-loading-state__block" key={block} aria-hidden="true">
+        {LOADING_ROWS.map((row) => (
+          <span className="task-manager-loading-state__line" key={row} />
+        ))}
+      </div>
+    ))}
   </div>
 );
 

@@ -1,6 +1,6 @@
 import React from 'react';
-import { Button, Popconfirm, Progress, Space, Tag, Tooltip, Typography } from 'antd';
-import { CheckCircleOutlined, DeleteOutlined, EditOutlined } from '@ant-design/icons';
+import { Popconfirm } from 'antd';
+import { DSGhostButton, DSTag } from '../../../components/design-system';
 import dayjs from 'dayjs';
 import type {
   DraggableProvidedDragHandleProps,
@@ -11,8 +11,6 @@ import { getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../s
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
 import { IconLabel } from '../../../components/generated-icons/IconLabel';
-
-const { Text } = Typography;
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -119,71 +117,79 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
         </div>
 
         <div className="task-manager-task-card__meta">
-          {task.dateMode === 'recurring' ? <Tag>重复规则</Tag> : null}
+          {task.dateMode === 'recurring' ? <DSTag>重复规则</DSTag> : null}
           {task.scene ? (
-            <Tag>
+            <DSTag>
               <IconLabel
                 name={TASK_SCENES[task.scene].iconName}
                 label={TASK_SCENES[task.scene].label}
                 size={14}
               />
-            </Tag>
+            </DSTag>
           ) : null}
           {task.quadrant && !compact ? (
-            <Tag>
+            <DSTag>
               <IconLabel
                 name={TASK_QUADRANTS[task.quadrant].iconName}
                 label={TASK_QUADRANTS[task.quadrant].label}
                 size={14}
               />
-            </Tag>
+            </DSTag>
           ) : null}
           {statusMeta && !compact ? (
-            <Tag>
+            <DSTag>
               <IconLabel name={statusMeta.iconName} label={statusMeta.label} size={14} />
-            </Tag>
+            </DSTag>
           ) : null}
-          {projectStatus ? <Tag>{PROJECT_STATUS_META[projectStatus].label}</Tag> : null}
+          {projectStatus ? <DSTag>{PROJECT_STATUS_META[projectStatus].label}</DSTag> : null}
         </div>
 
         {metrics ? (
           <div className="task-manager-task-card__progress">
-            <Progress percent={metrics.percent} size="small" showInfo={false} />
-            <Text type="secondary">
+            <span
+              className="task-manager-progress-bar"
+              role="progressbar"
+              aria-valuenow={Math.round(metrics.percent)}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <span
+                className="task-manager-progress-bar__fill"
+                style={{ width: `${metrics.percent}%` }}
+              />
+            </span>
+            <span className="task-manager-task-card__progress-label">
               {metrics.currentDisplay} / {metrics.totalDisplay} {metrics.unit}
-            </Text>
+            </span>
           </div>
         ) : null}
       </div>
 
-      <Space
-        size={0}
+      <div
         className="task-manager-task-card__actions task-manager-draggable-task-card__actions"
         onClick={stopActionEvent}
       >
         {task.dateMode !== 'recurring' ? (
-          <Tooltip title={task.status === 'completed' ? '标记为未完成' : '标记为完成'}>
-            <Button
-              type="text"
-              size="small"
-              icon={<CheckCircleOutlined />}
-              onClick={handleComplete}
-              aria-label={task.status === 'completed' ? '标记为未完成' : '标记为完成'}
-            />
-          </Tooltip>
-        ) : null}
-        <Tooltip title="编辑">
-          <Button
-            type="text"
-            size="small"
-            icon={<EditOutlined />}
-            onClick={(event) => {
-              event.stopPropagation();
-              onEdit(task);
-            }}
-            aria-label="编辑"
+          <DSGhostButton
+            size="sm"
+            iconOnly
+            icon="check-circle"
+            onClick={handleComplete}
+            title={task.status === 'completed' ? '标记为未完成' : '标记为完成'}
+            aria-label={task.status === 'completed' ? '标记为未完成' : '标记为完成'}
           />
-        </Tooltip>
+        ) : null}
+        <DSGhostButton
+          size="sm"
+          iconOnly
+          icon="edit"
+          onClick={(event) => {
+            event.stopPropagation();
+            onEdit(task);
+          }}
+          title="编辑"
+          aria-label="编辑"
+        />
         {onDelete ? (
           <Popconfirm
             title="确定删除此任务吗？"
@@ -197,12 +203,10 @@ const TaskManagerDraggableTaskCard = React.forwardRef<HTMLElement, TaskManagerDr
             okButtonProps={{ danger: true }}
             classNames={{ root: 'task-manager-paper-popconfirm' }}
           >
-            <Tooltip title="删除">
-              <Button type="text" size="small" icon={<DeleteOutlined />} danger aria-label="删除" />
-            </Tooltip>
+            <DSGhostButton size="sm" iconOnly icon="trash" intent="danger" title="删除" aria-label="删除" />
           </Popconfirm>
         ) : null}
-      </Space>
+      </div>
     </article>
   );
 });

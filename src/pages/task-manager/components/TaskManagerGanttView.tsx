@@ -1,14 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Popconfirm, Tag, Typography } from 'antd';
-import { CheckCircleOutlined, DeleteOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
+import { Popconfirm } from 'antd';
+import { DSButton, DSGhostButton, DSTag } from '../../../components/design-system';
 import dayjs from 'dayjs';
 import type { AppSettings, DBData, Task } from '../../../types';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { formatDateRange } from '../../../utils/dateFormatting';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import TaskManagerEmptyState from './TaskManagerEmptyState';
-
-const { Text } = Typography;
 
 type TaskManagerGanttViewProps = {
   tasks: Task[];
@@ -319,22 +317,33 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   return (
     <section className="task-manager-gantt">
       <div className="task-manager-gantt__controls">
-        <Button
+        <DSButton
+          mode="outlined"
+          intent="solid"
           aria-label="前30天"
           onClick={() => setUserStartDate((prev) => prev.subtract(GANTT_BACK_STEP_DAYS, 'day').startOf('day'))}
-          icon={<LeftOutlined />}
+          icon="arrow-left"
         >
           前30天
-        </Button>
-        <Button aria-label="今天" onClick={() => setUserStartDate(getDefaultGanttStartDate())}>今天</Button>
-        <Button
+        </DSButton>
+        <DSButton
+          mode="outlined"
+          intent="solid"
+          aria-label="今天"
+          onClick={() => setUserStartDate(getDefaultGanttStartDate())}
+        >
+          今天
+        </DSButton>
+        <DSButton
+          mode="outlined"
+          intent="solid"
           aria-label="后10天"
           onClick={() => setUserStartDate((prev) => prev.add(GANTT_FORWARD_STEP_DAYS, 'day').startOf('day'))}
-          icon={<RightOutlined />}
+          icon="arrow-right"
         >
           后10天
-        </Button>
-        <Text type="secondary">{formatDateRange(startDate, viewEnd, settings || undefined)}</Text>
+        </DSButton>
+        <span className="task-manager-gantt__range-label">{formatDateRange(startDate, viewEnd, settings || undefined)}</span>
       </div>
       <div
         data-testid="task-manager-gantt-scroll-container"
@@ -424,17 +433,18 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                   >
                     <div className="task-manager-gantt__row-copy">
                       <span style={{ backgroundColor: row.task.color || 'var(--lm-paper-accent)' }} />
-                      {row.isRecurring ? <Tag color="processing">重复</Tag> : null}
+                      {row.isRecurring ? <DSTag color="blue">重复</DSTag> : null}
                       <button type="button" onClick={() => onView(row.task)} title={row.task.title}>
                         {row.task.title}
                       </button>
                     </div>
                     <div className="task-manager-gantt__row-actions">
                       {!row.isRecurring ? (
-                        <Button
-                          type="text"
-                          size="small"
-                          icon={<CheckCircleOutlined />}
+                        <DSGhostButton
+                          size="sm"
+                          iconOnly
+                          icon="check-circle"
+                          title={row.task.status === 'completed' ? '标记为未完成' : '标记为完成'}
                           aria-label={row.task.status === 'completed' ? '标记为未完成' : '标记为完成'}
                           onClick={(event) => {
                             event.stopPropagation();
@@ -456,7 +466,7 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                           okButtonProps={{ danger: true }}
                           classNames={{ root: 'task-manager-paper-popconfirm' }}
                         >
-                          <Button type="text" size="small" icon={<DeleteOutlined />} aria-label="删除" danger />
+                          <DSGhostButton size="sm" iconOnly icon="trash" intent="danger" title="删除" aria-label="删除" />
                         </Popconfirm>
                       ) : null}
                     </div>
