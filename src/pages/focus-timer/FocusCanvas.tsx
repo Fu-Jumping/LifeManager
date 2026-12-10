@@ -1,5 +1,5 @@
 import React from 'react';
-import { FigmaIcon } from '../../components/design-system';
+import { DSFocusIndicator, FigmaIcon } from '../../components/design-system';
 import { useFocusPopover } from './focusPopover';
 import { useFocusToast } from './useFocusToast';
 import { buildFocusIdleClockSub } from './focusClockSub';
@@ -261,7 +261,13 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
             aria-label="切换专注目标"
             onClick={handleTaskPillClick}
           >
-            <span className="focus-task-pill__dot" aria-hidden="true" />
+            <DSFocusIndicator
+              active={state.status === 'running'}
+              size={10}
+              className="focus-task-pill__state"
+              aria-label={state.status === 'running' ? '专注进行中' : state.statusLabel}
+              data-testid="focus-pill-indicator"
+            />
             <span className="focus-task-pill__meta">{pillMeta}</span>
             <span className="focus-task-pill__label">{selectionLabel}</span>
             <FigmaIcon name="chevron-down" size={12} className="i focus-task-pill__caret" aria-hidden={true} />

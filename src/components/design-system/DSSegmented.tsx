@@ -10,6 +10,8 @@ export interface DSSegmentedOption<T extends string = string> {
   disabled?: boolean;
   ariaLabel?: string;
   testId?: string;
+  /** 页签对应的内容面板 id，用于建立 `aria-controls` 关联 */
+  ariaControls?: string;
 }
 
 export interface DSSegmentedItemProps {
@@ -21,6 +23,7 @@ export interface DSSegmentedItemProps {
   onClick?: () => void;
   ariaLabel?: string;
   testId?: string;
+  ariaControls?: string;
   tabIndex?: number;
   children?: React.ReactNode;
 }
@@ -43,6 +46,7 @@ export const DSSegmentedItem = React.forwardRef<HTMLButtonElement, DSSegmentedIt
       onClick,
       ariaLabel,
       testId,
+      ariaControls,
       tabIndex,
       children,
     },
@@ -62,6 +66,7 @@ export const DSSegmentedItem = React.forwardRef<HTMLButtonElement, DSSegmentedIt
         role="tab"
         aria-selected={selected}
         aria-label={ariaLabel}
+        aria-controls={ariaControls}
         data-testid={testId}
         disabled={disabled}
         tabIndex={tabIndex}
@@ -83,8 +88,9 @@ export const DSSegmentedItem = React.forwardRef<HTMLButtonElement, DSSegmentedIt
 
 export interface DSSegmentedProps<T extends string = string> {
   options: Array<DSSegmentedOption<T>>;
-  value: T;
-  onChange: (value: T) => void;
+  /** 允许缺省，便于 AntD `<Form.Item>` 等由外部注入 value/onChange 的场景 */
+  value?: T;
+  onChange?: (value: T) => void;
   size?: DSControlSize;
   shape?: 'square' | 'rounded';
   iconOnly?: boolean;
@@ -145,7 +151,7 @@ export function DSSegmented<T extends string = string>({
     const targetIndex = enabledIndexes[targetPosition];
     event.preventDefault();
     itemRefs.current[targetIndex]?.focus();
-    onChange(options[targetIndex].value);
+    onChange?.(options[targetIndex].value);
   };
 
   return (
@@ -181,9 +187,10 @@ export function DSSegmented<T extends string = string>({
           tabIndex={index === focusableIndex ? 0 : -1}
           ariaLabel={option.ariaLabel ?? (typeof option.label === 'string' ? option.label : undefined)}
           testId={option.testId}
+          ariaControls={option.ariaControls}
           onClick={() => {
             if (disabled || option.disabled) return;
-            onChange(option.value);
+            onChange?.(option.value);
           }}
         >
           {option.label}

@@ -209,15 +209,16 @@ describe('Figma design system library', () => {
           onChange={onSeg}
           options={[
             { value: 'day', label: '日', icon: 'calendar-day' },
-            { value: 'week', label: '周', icon: 'calendar-week-icon' },
+            { value: 'week', label: '周', icon: 'calendar-week-icon', ariaControls: 'panel-week' },
           ]}
           aria-label="视图切换"
         />
         <DSTag color="green" size="md">已完成</DSTag>
         <DSAvatar variant="text" size="medium" text="AI" />
-        <DSTimeDivider start="09:00" end="10:30" />
-        <DSCalendarWeek label="第 49 周" />
-        <DSFocusIndicator filled aria-label="专注叶子" />
+        <DSTimeDivider start="09:00" end="10:30" data-testid="ds-time-divider" />
+        <DSCalendarWeek label="第 49 周" data-testid="ds-calendar-week" />
+        <DSFocusIndicator filled label="专注进行中" data-testid="ds-focus-on" aria-label="专注叶子" />
+        <DSFocusIndicator filled={false} label="当前未专注" data-testid="ds-focus-off" />
         <DSWeeklySummaryCard title="本周复盘" subtitle="查看周总结" onClick={onWeekly} />
       </div>
     );
@@ -229,11 +230,19 @@ describe('Figma design system library', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: '日' }));
     expect(onSeg).toHaveBeenCalledWith('day');
+    expect(screen.getByRole('tab', { name: '周' })).toHaveAttribute('aria-controls', 'panel-week');
 
     expect(screen.getByText('已完成')).toHaveClass('lm-ds-tag--green', 'lm-ds-tag--md');
     expect(screen.getByText('AI')).toHaveClass('lm-ds-avatar--medium');
     expect(screen.getByText('09:00')).toBeInTheDocument();
     expect(screen.getByText('第 49 周')).toBeInTheDocument();
+    expect(screen.getByTestId('ds-time-divider')).toHaveTextContent(/09:00/);
+    expect(screen.getByTestId('ds-time-divider')).toHaveTextContent(/10:30/);
+    expect(screen.getByTestId('ds-calendar-week')).toHaveClass('lm-ds-calendar-week');
+    expect(screen.getByTestId('ds-focus-on')).toHaveAttribute('data-filled', 'true');
+    expect(screen.getByTestId('ds-focus-off')).toHaveAttribute('data-filled', 'false');
+    expect(screen.getByTestId('ds-focus-on')).toHaveTextContent('专注进行中');
+    expect(screen.getByTestId('ds-focus-off')).toHaveTextContent('当前未专注');
 
     fireEvent.click(screen.getByRole('button', { name: /本周复盘/ }));
     expect(onWeekly).toHaveBeenCalledTimes(1);

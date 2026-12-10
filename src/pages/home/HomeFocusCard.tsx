@@ -5,6 +5,7 @@ import HomeCardShell from './HomeCardShell';
 import { buildHomeDuration } from './homeModel';
 import type { HomeFocusView } from './homeModel';
 import { HomeDuration, HomePill } from './HomePrimitives';
+import { DSFocusIndicator } from '../../components/design-system';
 
 type HomeFocusCardProps = {
   view: HomeFocusView;
@@ -37,6 +38,13 @@ const HomeFocusCard: React.FC<HomeFocusCardProps> = ({ view, canRecord, onRecord
       <div className="lm-home-focus__row">
         <div className="lm-home-focus__value-block">
           <div className="lm-home-focus__value">
+            <DSFocusIndicator
+              active={view.hasRecords}
+              size={14}
+              className="lm-home-focus__indicator"
+              aria-label={view.hasRecords ? '今天已有专注记录' : '今天还没有专注记录'}
+              data-testid="home-focus-indicator"
+            />
             <HomeDuration value={view.totalDuration} size="md" />
             <img
               src={deltaDirection === 'up' ? homeV1Assets.trendUpIcon : homeV1Assets.trendDownIcon}

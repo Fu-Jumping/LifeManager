@@ -102,6 +102,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
           <HomeHero
             dateLabel={model.dateLabel}
             weekdayLabel={model.weekdayLabel}
+            weekLabel={model.weekLabel}
             currentDate={currentDate}
             pastDate={pastDate}
             viewMode={viewMode}
@@ -112,6 +113,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
             onSelectToday={onSelectToday}
             onSelectYesterday={onSelectYesterday}
             onSelectPast={onSelectPast}
+            onOpenWeek={() => onNavigate?.('7')}
           />
         )}
         cards={{

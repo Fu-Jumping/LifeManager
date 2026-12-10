@@ -3,6 +3,7 @@ import { Calendar, Popover } from 'antd';
 import dayjs from 'dayjs';
 
 import { homeV1Assets } from '../../assets/home-v1/homeV1AssetManifest';
+import { DSCalendarWeek, DSWeeklySummaryCard } from '../../components/design-system';
 import { buildHomeDuration } from './homeModel';
 import type { HomeMetrics } from './homeModel';
 import { HomeDuration } from './HomePrimitives';
@@ -10,6 +11,7 @@ import { HomeDuration } from './HomePrimitives';
 type HomeHeroProps = {
   dateLabel: string;
   weekdayLabel: string;
+  weekLabel: string;
   currentDate: string;
   pastDate: string;
   viewMode: 'today' | 'yesterday' | 'past';
@@ -20,6 +22,7 @@ type HomeHeroProps = {
   onSelectToday: () => void;
   onSelectYesterday: () => void;
   onSelectPast: (date: string) => void;
+  onOpenWeek: () => void;
 };
 
 const normalizeGreetingTitle = (value: string): string => (
@@ -29,6 +32,7 @@ const normalizeGreetingTitle = (value: string): string => (
 const HomeHero: React.FC<HomeHeroProps> = ({
   dateLabel,
   weekdayLabel,
+  weekLabel,
   currentDate,
   pastDate,
   viewMode,
@@ -39,6 +43,7 @@ const HomeHero: React.FC<HomeHeroProps> = ({
   onSelectToday,
   onSelectYesterday,
   onSelectPast,
+  onOpenWeek,
 }) => {
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const greeting = normalizeGreetingTitle(greetingTitle) || '你好';
@@ -63,69 +68,90 @@ const HomeHero: React.FC<HomeHeroProps> = ({
   return (
     <section className="lm-home-hero" data-testid="home-summary-hero">
       <div className="lm-home-hero__main">
-        <Popover
-          open={datePickerOpen}
-          onOpenChange={setDatePickerOpen}
-          trigger="click"
-          placement="bottomLeft"
-          classNames={{ root: 'paper-floating' }}
-          content={(
-            <div className="lm-home-date-popover" data-testid="home-summary-date-popover">
-              <div className="lm-home-date-modes" role="group" aria-label="切换日期">
-                <button
-                  type="button"
-                  data-testid="home-summary-view-today"
-                  aria-pressed={viewMode === 'today'}
-                  className={`lm-home-date-mode${viewMode === 'today' ? ' is-active' : ''}`}
-                  onClick={() => selectMode('today')}
-                >
-                  今日
-                </button>
-                <button
-                  type="button"
-                  data-testid="home-summary-view-yesterday"
-                  aria-pressed={viewMode === 'yesterday'}
-                  className={`lm-home-date-mode${viewMode === 'yesterday' ? ' is-active' : ''}`}
-                  onClick={() => selectMode('yesterday')}
-                >
-                  昨日
-                </button>
-                <button
-                  type="button"
-                  data-testid="home-summary-view-past"
-                  aria-pressed={viewMode === 'past'}
-                  className={`lm-home-date-mode${viewMode === 'past' ? ' is-active' : ''}`}
-                  onClick={() => setDatePickerOpen(true)}
-                >
-                  自选
-                </button>
+        <div className="lm-home-hero__topline">
+          <Popover
+            open={datePickerOpen}
+            onOpenChange={setDatePickerOpen}
+            trigger="click"
+            placement="bottomLeft"
+            classNames={{ root: 'paper-floating' }}
+            content={(
+              <div className="lm-home-date-popover" data-testid="home-summary-date-popover">
+                <div className="lm-home-date-modes" role="group" aria-label="切换日期">
+                  <button
+                    type="button"
+                    data-testid="home-summary-view-today"
+                    aria-pressed={viewMode === 'today'}
+                    className={`lm-home-date-mode${viewMode === 'today' ? ' is-active' : ''}`}
+                    onClick={() => selectMode('today')}
+                  >
+                    今日
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="home-summary-view-yesterday"
+                    aria-pressed={viewMode === 'yesterday'}
+                    className={`lm-home-date-mode${viewMode === 'yesterday' ? ' is-active' : ''}`}
+                    onClick={() => selectMode('yesterday')}
+                  >
+                    昨日
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="home-summary-view-past"
+                    aria-pressed={viewMode === 'past'}
+                    className={`lm-home-date-mode${viewMode === 'past' ? ' is-active' : ''}`}
+                    onClick={() => setDatePickerOpen(true)}
+                  >
+                    自选
+                  </button>
+                </div>
+                <Calendar
+                  fullscreen={false}
+                  value={dayjs(viewMode === 'past' ? pastDate : currentDate)}
+                  onSelect={(date) => {
+                    onSelectPast(date.format('YYYY-MM-DD'));
+                    setDatePickerOpen(false);
+                  }}
+                />
               </div>
-              <Calendar
-                fullscreen={false}
-                value={dayjs(viewMode === 'past' ? pastDate : currentDate)}
-                onSelect={(date) => {
-                  onSelectPast(date.format('YYYY-MM-DD'));
-                  setDatePickerOpen(false);
-                }}
-              />
-            </div>
-          )}
-        >
+            )}
+          >
+            <button
+              type="button"
+              className="lm-home-date-button"
+              data-testid="home-summary-date-button"
+              aria-expanded={datePickerOpen}
+              aria-label="选择日期"
+            >
+              <img src={homeV1Assets.calendarIcon} alt="" />
+              <span className="lm-home-date-button__label">
+                <span>{dateLabel}</span>
+                <span className="lm-home-date-button__weekday">{weekdayLabel}</span>
+              </span>
+              <img src={homeV1Assets.chevronDownIcon} alt="" />
+            </button>
+          </Popover>
+
           <button
             type="button"
-            className="lm-home-date-button"
-            data-testid="home-summary-date-button"
-            aria-expanded={datePickerOpen}
-            aria-label="选择日期"
+            className="lm-home-week-chip"
+            data-testid="home-week-view-entry"
+            aria-label={`打开周历，查看${weekLabel}`}
+            onClick={onOpenWeek}
           >
-            <img src={homeV1Assets.calendarIcon} alt="" />
-            <span className="lm-home-date-button__label">
-              <span>{dateLabel}</span>
-              <span className="lm-home-date-button__weekday">{weekdayLabel}</span>
-            </span>
-            <img src={homeV1Assets.chevronDownIcon} alt="" />
+            <DSCalendarWeek label={weekLabel} size={16} tone="muted" />
           </button>
-        </Popover>
+
+          <DSWeeklySummaryCard
+            title="本周总结"
+            size={16}
+            className="lm-home-week-summary"
+            aria-label="打开周历写下本周总结"
+            data-testid="home-week-review-entry"
+            onClick={onOpenWeek}
+          />
+        </div>
 
         <h1 className="lm-home-hero__title">
           <span className="lm-home-hero__title-line">{greetingLine}</span>

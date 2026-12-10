@@ -536,12 +536,8 @@
   background: var(--lm-paper-surface-subtle);
   border-color: var(--lm-paper-line-strong);
 }
-.focus-task-pill__dot {
+.focus-task-pill__state {
   flex: none;
-  inline-size: 7px;
-  block-size: 7px;
-  border-radius: 50%;
-  background: var(--lm-paper-accent);
 }
 .focus-task-pill__meta {
   flex: none;
@@ -858,6 +854,8 @@ progress.focus-progress-ring::-moz-progress-bar {
   background: rgba(18, 22, 24, 0.68);
   border-color: rgba(255, 255, 255, 0.28);
 }
+.focus-canvas.is-dark-surface .focus-task-pill__state { color: rgba(255, 255, 255, 0.66); }
+.focus-canvas.is-dark-surface .focus-task-pill__state[data-filled='true'] { color: rgba(255, 255, 255, 0.94); }
 .focus-canvas.is-dark-surface .focus-task-pill__label { color: #ffffff; }
 .focus-canvas.is-dark-surface .focus-task-pill__meta,
 .focus-canvas.is-dark-surface .focus-task-pill__caret { color: rgba(255, 255, 255, 0.68); }

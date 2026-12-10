@@ -1,4 +1,5 @@
 import React from 'react';
+import { DSFocusIndicator } from '../../components/design-system';
 import { useFocusPopover } from './focusPopover';
 import { FocusControlButtons } from './FocusControlButtons';
 import { FocusDock } from './FocusDock';
@@ -131,7 +132,13 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
       <div className="focus-fullscreen-scene__stage">
         <div className="focus-fullscreen-scene__inner">
           <span className="focus-task-pill" data-testid="focus-fullscreen-task-pill">
-            <span className="focus-task-pill__dot" aria-hidden="true" />
+            <DSFocusIndicator
+              active={state.status === 'running'}
+              size={10}
+              className="focus-task-pill__state"
+              aria-label={state.status === 'running' ? '专注进行中' : state.statusLabel}
+              data-testid="focus-fullscreen-indicator"
+            />
             <span className="focus-task-pill__meta">
               {state.cycle
                 ? (isOnBreak

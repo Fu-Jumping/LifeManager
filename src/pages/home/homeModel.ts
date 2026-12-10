@@ -1,4 +1,5 @@
 import dayjs from 'dayjs';
+import isoWeek from 'dayjs/plugin/isoWeek';
 
 import { QUALITY_OPTIONS } from '../../components/Sleep/constants';
 import { MEAL_LABELS } from '../../constants/diet';
@@ -15,6 +16,8 @@ import type {
   SleepRecord,
   Task,
 } from '../../types';
+
+dayjs.extend(isoWeek);
 
 export type HomeDurationPart = { text: string; unit: boolean };
 export type HomeDuration = { parts: HomeDurationPart[]; text: string; minutes: number };
@@ -35,6 +38,9 @@ export type HomeSleepView = {
   record: SleepRecord | null;
   duration: HomeDuration;
   rangeLabel: string;
+  /** 入睡 / 起床时刻，供 DSTimeDivider 分段呈现（无记录时为空串） */
+  bedTime: string;
+  wakeTime: string;
   qualityLabel: string | null;
   qualityTone: 'perfect' | 'good' | 'neutral' | 'bad';
   showQualitySmiley: boolean;
@@ -105,6 +111,8 @@ export type HomeMetrics = {
 export type HomeSummaryModel = {
   dateLabel: string;
   weekdayLabel: string;
+  /** 自然周周次文案，如「第 12 周」 */
+  weekLabel: string;
   username: string;
   metrics: HomeMetrics;
   sleep: HomeSleepView;
@@ -324,6 +332,8 @@ const buildSleepView = (data: DBData, currentDate: string): HomeSleepView => {
     record,
     duration: buildHomeDuration(record?.duration ?? 0),
     rangeLabel: record ? `${record.bedTime}-${record.wakeTime}` : '--:--',
+    bedTime: record?.bedTime ?? '',
+    wakeTime: record?.wakeTime ?? '',
     qualityLabel: quality?.label ?? null,
     qualityTone,
     showQualitySmiley: quality?.value === 5,
@@ -525,6 +535,7 @@ export const buildHomeSummaryModel = (
   return {
     dateLabel: `${current.year()} 年 ${current.month() + 1} 月 ${current.date()} 日`,
     weekdayLabel: HOME_WEEKDAYS[current.day()] ?? '',
+    weekLabel: `第 ${current.isoWeek()} 周`,
     username: data.settings?.general.username?.trim() ?? '',
     metrics: {
       focusMinutes: focus.totalMinutes,

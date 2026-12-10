@@ -5,6 +5,7 @@ import HomeCardShell from './HomeCardShell';
 import { buildHomeDuration } from './homeModel';
 import type { HomeSleepView } from './homeModel';
 import { HomeDuration, HomeEmpty } from './HomePrimitives';
+import { DSTimeDivider } from '../../components/design-system';
 
 type HomeSleepCardProps = {
   view: HomeSleepView;
@@ -53,7 +54,18 @@ const HomeSleepCard: React.FC<HomeSleepCardProps> = ({ view, onOpenHealth }) => 
               className="lm-home-sleep__trend"
             />
           </div>
-          <span className="lm-home-sleep__range">{view.rangeLabel}</span>
+          {view.bedTime && view.wakeTime ? (
+            <DSTimeDivider
+              start={view.bedTime}
+              end={view.wakeTime}
+              size={12}
+              className="lm-home-sleep__range"
+              aria-label="入睡与起床时刻"
+              data-testid="home-sleep-range"
+            />
+          ) : (
+            <span className="lm-home-sleep__range">{view.rangeLabel}</span>
+          )}
         </div>
 
         {view.qualityLabel ? (

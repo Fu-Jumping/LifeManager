@@ -97,6 +97,8 @@
   color: rgba(255, 255, 255, 0.9);
   backdrop-filter: blur(12px);
 }
+.focus-fullscreen-scene.is-dark-surface .focus-task-pill__state { color: rgba(255, 255, 255, 0.66); }
+.focus-fullscreen-scene.is-dark-surface .focus-task-pill__state[data-filled='true'] { color: rgba(255, 255, 255, 0.94); }
 .focus-fullscreen-scene.is-dark-surface .focus-task-pill__label { color: #ffffff; }
 .focus-fullscreen-scene.is-dark-surface .focus-task-pill__meta { color: rgba(255, 255, 255, 0.68); }
 
