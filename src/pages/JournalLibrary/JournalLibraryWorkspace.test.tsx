@@ -3,7 +3,7 @@ import React from 'react';
 import { message } from 'antd';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import JournalLibraryPage from './index';
+import JournalLibraryWorkspace from './JournalLibraryWorkspace';
 
 const readDirMock = vi.fn();
 const readFileMock = vi.fn();
@@ -133,7 +133,7 @@ const openJournalSearch = () => {
   return screen.getByRole('textbox', { name: '搜索标题或正文' });
 };
 
-describe('JournalLibraryPage', () => {
+describe('JournalLibraryWorkspace', () => {
   beforeEach(() => {
     const fixed = new RealDate(2026, 2, 18, 12, 0, 0);
     class MockDate extends RealDate {
@@ -187,7 +187,7 @@ describe('JournalLibraryPage', () => {
       content: 'today body',
     });
 
-    render(<JournalLibraryPage />);
+    render(<JournalLibraryWorkspace />);
 
     expect(await screen.findByText('选择一篇日记开始查看')).toBeInTheDocument();
     await clickOpenToday();
@@ -219,7 +219,7 @@ describe('JournalLibraryPage', () => {
       ],
     });
 
-    render(<JournalLibraryPage />);
+    render(<JournalLibraryWorkspace />);
 
     fireEvent.change(openJournalSearch(), {
       target: { value: '2026-03-17' },
@@ -245,7 +245,7 @@ describe('JournalLibraryPage', () => {
       content: 'today body',
     });
 
-    render(<JournalLibraryPage />);
+    render(<JournalLibraryWorkspace />);
 
     await clickOpenToday();
     const editor = await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 });
@@ -265,7 +265,7 @@ describe('JournalLibraryPage', () => {
       content: 'today body',
     });
 
-    render(<JournalLibraryPage />);
+    render(<JournalLibraryWorkspace />);
 
     await clickOpenToday();
     await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 });
@@ -282,7 +282,7 @@ describe('JournalLibraryPage', () => {
       content: 'today body',
     });
 
-    render(<JournalLibraryPage />);
+    render(<JournalLibraryWorkspace />);
 
     await clickOpenToday();
     await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 });
@@ -316,7 +316,7 @@ describe('JournalLibraryPage', () => {
       ],
     });
 
-    render(<JournalLibraryPage />);
+    render(<JournalLibraryWorkspace />);
 
     expect((await screen.findAllByRole('button', { name: /回到今天|打开今日日记|新建今日日记/ })).length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: '新建笔记' })).not.toBeInTheDocument();
@@ -357,7 +357,7 @@ describe('JournalLibraryPage', () => {
       data: treeWithoutToday,
     });
 
-    render(<JournalLibraryPage />);
+    render(<JournalLibraryWorkspace />);
 
     expect(await screen.findByText('选择一篇日记开始查看')).toBeInTheDocument();
 
@@ -376,7 +376,7 @@ describe('JournalLibraryPage', () => {
       data: treeWithoutToday,
     });
 
-    render(<JournalLibraryPage />);
+    render(<JournalLibraryWorkspace />);
 
     await clickOpenToday();
 
@@ -393,7 +393,7 @@ describe('JournalLibraryPage', () => {
 
     const onNavigate = vi.fn();
 
-    render(<JournalLibraryPage onNavigate={onNavigate} />);
+    render(<JournalLibraryWorkspace onNavigate={onNavigate} />);
 
     await clickOpenToday();
     const modal = await screen.findByRole('dialog');
@@ -434,7 +434,7 @@ describe('JournalLibraryPage', () => {
       },
     });
 
-    render(<JournalLibraryPage />);
+    render(<JournalLibraryWorkspace />);
 
     await clickOpenToday();
 
@@ -484,7 +484,7 @@ describe('JournalLibraryPage', () => {
       },
     });
 
-    render(<JournalLibraryPage />);
+    render(<JournalLibraryWorkspace />);
 
     await clickOpenToday();
 
@@ -531,7 +531,7 @@ describe('JournalLibraryPage', () => {
         content: 'today body',
       });
 
-    const { container } = render(<JournalLibraryPage />);
+    const { container } = render(<JournalLibraryWorkspace />);
 
     await screen.findByRole('button', { name: /打开今日日记/ });
     expect(container.querySelector('.notes-journal-notice')).toBeNull();
@@ -569,7 +569,7 @@ describe('JournalLibraryPage', () => {
   it('renders an entry back to notes and navigates there', async () => {
     const onNavigate = vi.fn();
 
-    render(<JournalLibraryPage onNavigate={onNavigate} />);
+    render(<JournalLibraryWorkspace onNavigate={onNavigate} />);
 
     const button = await screen.findByRole('button', { name: '笔记文档' });
     fireEvent.click(button);
@@ -594,7 +594,7 @@ describe('JournalLibraryPage', () => {
       content: 'today body',
     });
 
-    render(<JournalLibraryPage />);
+    render(<JournalLibraryWorkspace />);
 
     await clickOpenToday();
 

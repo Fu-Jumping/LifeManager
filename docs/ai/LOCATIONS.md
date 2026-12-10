@@ -2,9 +2,9 @@
 
 适用范围：当你已经知道想改什么，只需要最快找到入口文件
 
-最后更新时间：2026-12-09
+最后更新时间：2026-12-10
 
-> **温室拆除标注（2026-11-27）**：温室系统已整体拆除，纸面是唯一视觉基线。主弹窗用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换用 `PaperSegmentedControl`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`，全屏页集合是 `FULL_BLEED_PAGE_KEYS`。`src/styles/greenhouse.css`、`src/components/greenhouse-modal/`、`src/assets/figma-greenhouse/`、`src/assets/daily-summary-garden/`、`src/assets/generated-ui-assets/` 与旧温室 QA 脚本均已删除；下文残留的「温室 / greenhouse」字样为历史收口点叙述或已删除素材的历史说明；旧 `*-greenhouse-*` 类名/测试 id 已于 2026-11-28 收口为 paper 命名，不代表温室视觉还在。
+> **温室拆除标注（2026-11-27）**：温室系统已整体拆除，纸面是唯一视觉基线。主弹窗用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换统一切到 `DSSegmented`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`，全屏页集合是 `FULL_BLEED_PAGE_KEYS`。`src/styles/greenhouse.css`、`src/components/greenhouse-modal/`、`src/assets/figma-greenhouse/`、`src/assets/daily-summary-garden/`、`src/assets/generated-ui-assets/` 与旧温室 QA 脚本均已删除；下文残留的「温室 / greenhouse」字样为历史收口点叙述或已删除素材的历史说明；旧 `*-greenhouse-*` 类名/测试 id 已于 2026-11-28 收口为 paper 命名，不代表温室视觉还在。
 
 ## 1. 我想改导航或页面入口
 
@@ -164,7 +164,7 @@
 看：
 
 - 共享入口与切换：`src/pages/ProjectCompanion/index.tsx`、`src/pages/ProjectCompanion/ProjectCompanion.css`、`src/pages/ProjectCompanion/pc-prototype.css`（2026-12-06 Batch C 起原型 `#page-project` 1:1 样式都在此，习惯 / 重要日子子页同源；`ProjectCompanionSectionSwitch.tsx` 与两个场景独立 css 已删除）
-- 顶栏三段页签与动态新建按钮：`src/pages/ProjectCompanion/components/ProjectCompanionSceneHeader.tsx`（原型同款 tm-tablist，滑块随选中移动；`PaperSegmentedControl` 在本页退役）
+- 顶栏三段页签与动态新建按钮：`src/pages/ProjectCompanion/components/ProjectCompanionSceneHeader.tsx`（原型同款 tm-tablist，滑块随选中移动；旧的分段过渡封装已在全站退役，统一改用 `DSSegmented`）
 - 项目陪跑 section 配置：`src/pages/ProjectCompanion/components/ProjectCompanionSections.ts`
 - 左栏筛选与速览：`src/pages/ProjectCompanion/components/ProjectCompanionLeftRail.tsx`
 - 进度任务：`src/pages/ProjectCompanion/components/ProjectCompanionProgressPanel.tsx`、`src/pages/ProjectCompanion/components/ProjectCompanionProgressView.tsx`
@@ -245,9 +245,7 @@
 
 看：
 
-- `src/pages/Calendar/components/WeekView/index.tsx`
-- `src/pages/Calendar/components/WeekView/AllDayRow.tsx`
-- `src/pages/Calendar/components/WeekView/TimeGrid.tsx`
+- `src/pages/Calendar/components/WeekView/index.tsx`（2026-12-10 起周视图单文件承载表头、全天候选、时间网格与当前时间指示；旧 `AllDayRow.tsx`、`TimeGrid.tsx`、`TaskBlock.tsx`、`CourseBlock.tsx`、`CurrentTimeIndicator.tsx` 已删除）
 - `src/styles/shell.css`（共享外壳与周视图视觉；历史 `src/styles/greenhouse.css` 已随温室拆除）
 
 搜索：
@@ -404,6 +402,8 @@
 - `src/components/settings/UserOptionsDisplayTab.tsx`
 - `src/components/settings/UserOptionsFocusTab.tsx`
 - `src/shared/pomodoroSettings.ts`
+- 检查文件（2026-12-10 拆分，共 6 份 / 32 条）：`src/components/UserOptionsModal.aiSettings.core.test.tsx`、`.layout.test.tsx`、`.validation.test.tsx`、`.apiKey.test.tsx`、`.models.test.tsx`、`.providers.test.tsx`
+- 共享夹具：`src/test/userOptionsAiSettingsMocks.ts`、`src/test/userOptionsAiSettingsHarness.tsx`
 
 搜索：
 
@@ -436,8 +436,7 @@
 看：
 
 - `src/pages/Notes/index.tsx`
-- `src/pages/JournalLibrary/index.tsx`
-- `src/pages/JournalLibrary/JournalLibraryWorkspace.tsx`
+- `src/pages/JournalLibrary/JournalLibraryWorkspace.tsx`（当前唯一工作区入口；旧 `index.tsx` 外壳已于 2026-12-10 清理）
 - `src/pages/Notes/notes.css`（`.notes-paper-scene` 双栏工作台覆盖；2026-11-28 收口改名）
 - `src/services/notes.ts`
 - `src/services/journalLibrary.ts`
@@ -648,7 +647,7 @@
 - `src/services/syncHttpTransport.ts`
 - `src/services/authSessionStore.ts`
 - `src/services/deviceDiagnostics.ts`
-- `src/components/settings/UserOptionsSyncTab.tsx`
+- `src/components/UserOptionsModalContent.tsx`（同步与设备诊断 UI 内联在数据设置分区；旧 `UserOptionsSyncTab.tsx` 已删除）
 
 搜索：
 
@@ -727,9 +726,9 @@
 
 看：
 
-- 导出组件与图标运行时库：`src/components/design-system/*`（`<FigmaIcon />` 与 18 个 Figma 组件）
+- 导出组件与图标运行时库：`src/components/design-system/*`（`<FigmaIcon />` 与 18 个 `DS*` 组件：`DSButton`、`DSGhostButton`、`DSSwitch`、`DSCheckbox`、`DSCheckmark`、`DSTodoCheck`、`DSInput`、`DSInputClearAll`、`DSTextarea`、`DSTextareaResizeHandle`、`DSSegmented`、`DSSegmentedItem`、`DSTag`、`DSAvatar`、`DSTimeDivider`、`DSCalendarWeek`、`DSFocusIndicator`、`DSWeeklySummaryCard`）
 - 设计系统 tokens：`src/styles/figma-tokens.css`（Light + Emerald 1:1 对齐 Figma 变量真源，动态衔接 `--lm-paper-*`）
-- 纸面通用容器与切换组件：`src/components/paper/*`、`src/components/PaperSegmentedControl.tsx`
+- 纸面通用容器与浮层类名：`src/components/paper/*`（只保留 `PaperModal`、`PaperPage`、`PaperPopover`、`paperFloatingPanelClassNames`、`paperModalCompatClassNames`；`PaperButton` / `PaperTag` / `PaperTabs` / `PaperSegmentedControl` 已淘汰）
 - 图标同步脚本：`scripts/sync-figma-icons.mjs`（源 `.design/figma-refresh-v1/sources/home/assets/` 与 `icons/svg/`）
 - 生成后图标资产：`src/assets/figma-icons/svg/*`、`src/assets/figma-icons/iconRegistry.ts`
 - AntD 全局同步：`src/context/ThemeProvider.tsx`

@@ -1,6 +1,6 @@
 # 界面材质分层规范
 
-> **已失效标注（2026-11-27）**：温室系统已整体拆除，全站为纸面视觉基线（暖白底 `#FBF9F6`、白卡、近黑文字、暖灰线、12px 圆角；浮层为纸面白底 + 轻阴影，无玻璃、水雾、凝露、水纹）。本规范的玻璃 / 水雾 / 凝露材质语言与下方「当前落点」「基线」中列出的温室文件（`src/styles/greenhouse.css`、`src/components/greenhouse-modal/`）均已失效或删除，本文仅作历史设计记录；新的浮层与材质规范以 `docs/product/modules/*` 与 `src/styles/paper.css` / `paper-overlays.css` 为准。滑动互斥按钮（现为 `PaperSegmentedControl`）与主操作按钮的确认基线继续有效。
+> **已失效标注（2026-11-27）**：温室系统已整体拆除，全站为纸面视觉基线（暖白底 `#FBF9F6`、白卡、近黑文字、暖灰线、12px 圆角；浮层为纸面白底 + 轻阴影，无玻璃、水雾、凝露、水纹）。本规范的玻璃 / 水雾 / 凝露材质语言与下方「当前落点」「基线」中列出的温室文件（`src/styles/greenhouse.css`、`src/components/greenhouse-modal/`）均已失效或删除，本文仅作历史设计记录；新的浮层与材质规范以 `docs/product/modules/*` 与 `src/styles/paper.css` / `paper-overlays.css` 为准。滑动互斥按钮（现为 `DSSegmented`）与主操作按钮的确认基线继续有效。
 
 最后更新时间：2026-08-20（2026-11-27 标注失效）
 

@@ -2,7 +2,7 @@
 
 适用范围：本仓库所有 AI 工具（Claude / Codex / Cursor / Trae）
 
-最后更新时间：2026-12-05
+最后更新时间：2026-12-10
 
 ## 0. 阶段 6 用户硬性例外（2026-11-27）
 
@@ -149,6 +149,41 @@
 - 统计导出经导出弹窗（`StatExportModal`，决策 S-3：下拉仅真实存在的 PNG 通道）触发，不是当前横向页面截图。今日导出继续遵守每日总结导出合同；周/月/本年/自定义导出必须保留原有统计数据映射（本年走 range 模板，决策 S-2），后续若新增完整复盘长图，也必须固定 `1600px` 宽、内容驱动高度，并不得出现横向分页页码。
 - 交付前必须跑统计测试与类型检查（`npx vitest run src/pages/Statistics`、`npx tsc -b`），并用隔离数据目录的 Electron 实机核对：顶栏左右对称、7 维目录徽标随区间变化、热力图默认近 60 天原型形态 + 点选读数条 + 三档窗口切换、读数气泡、导出弹窗开/关、浅深两态无乱码。
 
+### 2.9 检查脚本日期锚定 Gate（2026-12-10 新增）
+
+- 触发条件：编写或修改 `scripts/visual-qa/*`、`scripts/eval/*`、界面自动化检查、截图回归、数据核对脚本，或任何会读写「今天 / 本周 / 星期几」的检查。
+- 硬性要求：实机与界面检查脚本严禁隐式依赖系统当前真实日期或星期。必须二选一：
+  - 在脚本入口固定锚定日期（如 `const ANCHOR_DATE = '2026-12-10'`），并把锚定值写入报告或控制台输出；
+  - 或从已有数据派生目标日期（如从数据库记录、文件名日期、任务自身日期读取），不得在断言中途再次读取「现在」。
+- 如果业务确实需要「今天」，必须在一次运行开始时读取一次，冻结为本次运行的日期常量，并写入报告；同一天重跑必须得到同样结果，跨日运行必须能从报告的锚定值复现。
+- 防复犯检查项：
+  - 交付前人工检查新增脚本中的 `new Date()`、`dayjs()`、`Date.now()`，确认没有出现在断言目标或预期值计算里；
+  - 报告必须包含本次运行的锚定日期 / 星期；没有锚定值视为检查未完成；
+  - 涉及「本周 / 本月 / 补录 / 导出」的脚本，必须在报告中写明所选区间和选择依据。
+- 关联模块：`scripts/visual-qa/*` / `scripts/eval/*` / `docs/ai/TESTING.md` / 统计导出 / 专注补录 / 周回顾。
+
+### 2.10 全站界面组件统一防回流 Gate（2026-12-10 新增）
+
+- 触发条件：新增或修改任何界面文件、样式文件、图标引用、弹窗或浮层。
+- 标准来源只有两处：
+  - 基础控件与场景原语：`src/components/design-system/` 的 18 个 `DS*` 组件与 `FigmaIcon`；
+  - 桌面容器：`src/components/paper/` 的 `PaperModal`、`PaperPage`、`PaperPopover`、`paperFloatingPanelClassNames`、`paperModalCompatClassNames`。
+- 严禁重新引入或新增：
+  - `@ant-design/icons` 业务导入（唯一允许保留的是 `src/assets/figma-icons/iconRegistry.ts` 里的官方名称映射表）；
+  - `lucide-react` 导入；
+  - `.paper-btn` 类名；
+  - `var(--color-*)` 旧颜色变量；
+  - 业务代码里的裸 AntD `<Modal>` / `<Drawer>`（`PaperModal.tsx` 内部的标准承载壳、App 全局 AI 抽屉的 `paper-modal-drawer` 承载壳除外，且不得再扩散）；
+  - 已淘汰的 `PaperButton`、`PaperTag`、`PaperTabs`、`PaperSegmentedControl` 过渡封装。
+- 防复犯检查项（交付前必须给出原始命令与输出）：
+  - `rg -n "<Modal\b|<Drawer\b" src -g "*.tsx" -g "!*.test.tsx"`：业务裸用必须为 0；
+  - `rg -n -F "@ant-design/icons" src -g "*.ts" -g "*.tsx" -g "!*.test.*"`：业务导入必须为 0；
+  - `rg -n -F "lucide-react" src -g "*.ts" -g "*.tsx" -g "!*.test.*"`：必须为 0；
+  - `rg -n "\.paper-btn|var\(--color-" src -g "*.css" -g "*.ts" -g "*.tsx" -g "!*.test.*" -g "!*.snapshot.txt"`：必须为 0；
+  - 未定义 `--lm-*` 变量必须为 0（定义来源包含 CSS、内联样式键、`setProperty` 运行时写入）；
+  - 18 个 `DS*` 组件必须全部有生产或组件内部引用，零引用闲置数为 0。
+- 关联模块：`src/components/design-system/*` / `src/components/paper/*` / `src/assets/figma-icons/*` / 全站页面与弹窗。
+
 ## 3. 台账机制（统一台账）
 
 ## 3.1 误改踩坑台账
@@ -267,6 +302,22 @@
 ## 7. 基线条目（已知坑位与偏好）
 
 ## 7.1 误改踩坑台账（初始）
+
+- 日期：2026-12-10
+- 错误现象：界面检查与数据核对脚本曾按运行当天的「今天 / 本周 / 星期几」现算目标，换一天重跑就出现目标日期漂移、样本数对不上或补录区间失效。
+- 错误方向：把「现在」当成稳定输入，没有在脚本入口冻结锚定日期，也没有把锚定值写进报告。
+- 正确做法：脚本入口固定 `ANCHOR_DATE` 或从已有数据派生目标日期；确需「今天」时只在启动时读一次并冻结，报告写明锚定日期 / 星期与区间依据。
+- 触发条件：新增或修改 `scripts/visual-qa/*`、`scripts/eval/*`、截图回归、导出 / 补录 / 周回顾检查时。
+- 防复犯检查项：检查脚本不得在断言目标里直接调用 `new Date()` / `dayjs()` / `Date.now()`；报告必须含锚定日期；跨日重跑必须可复现。
+- 关联模块：visual-qa / eval / statistics export / focus supplement / weekly review
+
+- 日期：2026-12-10
+- 错误现象：组件库统一后，历史代码里仍可能重新混入旧图标库、旧按钮类名、旧颜色变量、裸 AntD 弹窗或已淘汰的 `Paper*` 过渡封装，导致同一界面出现两套规格。
+- 错误方向：只迁移当前页面，没有建立全站防回流门禁；只靠人工记忆，没有可重复的只读扫描。
+- 正确做法：基础控件与场景原语只允许来自 `src/components/design-system/`（18 个 `DS*` + `FigmaIcon`），桌面容器只允许 `PaperModal` / `PaperPage` / `PaperPopover` 与浮层类名；交付前按 2.10 Gate 跑只读扫描并附原始输出。
+- 触发条件：新增或修改任何界面、样式、图标、弹窗或浮层时。
+- 防复犯检查项：`@ant-design/icons` 业务导入、`lucide-react`、`.paper-btn`、`var(--color-*)`、业务裸 `<Modal>` / `<Drawer>`、未定义 `--lm-*`、已淘汰 `Paper*` 封装全部为 0；`DS*` 零引用闲置为 0。
+- 关联模块：design-system / paper / figma-icons / 全站页面
 
 - 日期：2026-12-02
 - 错误现象：给左侧主导航栏增加极淡主题底色浸润后，顶部自定义标题栏仍停留在原纯白/纯炭面层色，且侧栏右侧多出一条贯通到顶的竖向分割线，把侧边栏和顶部标题栏切开，破坏了 L 形应用外壳的一体感，同时在主内容区左上圆角外侧形成多余直线。

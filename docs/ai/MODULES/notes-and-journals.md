@@ -2,7 +2,7 @@
 
 适用范围：修改 Notes 工作区、JournalLibrary、Markdown 编辑器、文件树、日记镜像链路
 
-最后更新时间：2026-11-28
+最后更新时间：2026-12-10
 
 > **温室拆除标注（2026-11-27）**：温室系统已整体拆除，Notes / JournalLibrary 现为纸面工作台（暖白底、白卡、近黑文字、暖灰线）。下文历史收口点中的温室视觉叙述为当时记录；旧 `.notes-greenhouse` 类名已于 2026-11-28 收口改名为 `.notes-paper-scene`。
 
@@ -30,8 +30,7 @@ JournalLibrary 是 `DBData.journals` 的文件化镜像与浏览器。
 
 核心入口：
 
-- `src/pages/JournalLibrary/index.tsx`
-- `src/pages/JournalLibrary/JournalLibraryWorkspace.tsx`
+- `src/pages/JournalLibrary/JournalLibraryWorkspace.tsx`（当前唯一工作区入口；旧 `index.tsx` 外壳已于 2026-12-10 清理）
 - `src/services/journalLibrary.ts`
 - `electron/journalLibrary.ts`
 
@@ -40,18 +39,16 @@ JournalLibrary 是 `DBData.journals` 的文件化镜像与浏览器。
 ### 页面与工作区
 
 - `src/pages/Notes/index.tsx`
-- `src/pages/JournalLibrary/index.tsx`
-- `src/pages/JournalLibrary/JournalLibraryWorkspace.tsx`
+- `src/pages/JournalLibrary/JournalLibraryWorkspace.tsx`（当前唯一工作区入口；旧 `index.tsx` 外壳已于 2026-12-10 清理）
 
 ### 组件
 
-- `src/pages/Notes/components/FileSidebar/FileTree.tsx`
+- `src/pages/Notes/components/FileSidebar/PrototypeFileTree.tsx`（当前生产文件树；旧 `FileTree.tsx` 已于 2026-12-10 清理）
 - `src/pages/Notes/components/Editor/MdxEditorWrapper.tsx`
 - `src/pages/Notes/components/Editor/NotesEditableMdxSurface.tsx`
 - `src/pages/Notes/components/Editor/NotesReaderSurface.tsx`
 - `src/pages/Notes/components/Editor/NotesEditorTitlebar.tsx`
 - `src/pages/Notes/components/Editor/NotesEditorStatusbar.tsx`
-- `src/pages/Notes/components/TopBar/NotesTopBar.tsx`
 
 ### 服务层
 
@@ -159,7 +156,7 @@ Markdown 文件只是镜像层，由 `electron/journalLibrary.ts` 负责：
 
 先看：
 
-- `src/pages/Notes/components/FileSidebar/FileTree.tsx`
+- `src/pages/Notes/components/FileSidebar/PrototypeFileTree.tsx`
 - `src/pages/Notes/index.tsx`
 
 ### 4.4 改日记库默认打开逻辑 / 搜索 / 保存

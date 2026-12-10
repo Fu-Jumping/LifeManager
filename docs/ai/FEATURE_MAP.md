@@ -2,9 +2,9 @@
 
 适用范围：按功能定位页面、服务、主进程文件和测试
 
-最后更新时间：2026-12-09
+最后更新时间：2026-12-10
 
-> **温室拆除标注（2026-11-27）**：温室系统（`GreenhouseModal` / `GreenhouseSegmentedControl` / 共享温室背景 / `src/components/greenhouse-modal/` / `src/styles/greenhouse.css` / `src/assets/figma-greenhouse/` / `src/assets/daily-summary-garden/` / 旧温室 QA 脚本）已整体拆除，纸面（暖白底 `#FBF9F6`、白卡、近黑文字、暖灰线、12px 圆角）是唯一视觉基线；主弹窗统一用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换用 `PaperSegmentedControl`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`。下文残留的「温室」字样分两类：带日期的历史收口点保留原叙述；旧 `*-greenhouse-*` 类名与测试 id 已于 2026-11-28 收口为 paper 命名（如 `task-edit-paper-modal`），不代表温室视觉还在。已拆除的组件、素材与脚本路径不得再引用。
+> **温室拆除标注（2026-11-27）**：温室系统（`GreenhouseModal` / `GreenhouseSegmentedControl` / 共享温室背景 / `src/components/greenhouse-modal/` / `src/styles/greenhouse.css` / `src/assets/figma-greenhouse/` / `src/assets/daily-summary-garden/` / 旧温室 QA 脚本）已整体拆除，纸面（暖白底 `#FBF9F6`、白卡、近黑文字、暖灰线、12px 圆角）是唯一视觉基线；主弹窗统一用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换统一用 `DSSegmented`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`。下文残留的「温室」字样分两类：带日期的历史收口点保留原叙述；旧 `*-greenhouse-*` 类名与测试 id 已于 2026-11-28 收口为 paper 命名（如 `task-edit-paper-modal`），不代表温室视觉还在。已拆除的组件、素材与脚本路径不得再引用。
 
 建议先读：`LOCATIONS.md`
 
@@ -35,8 +35,7 @@
 
 - 页面入口：
   - `src/pages/Notes/index.tsx`
-  - `src/pages/JournalLibrary/index.tsx`
-  - `src/pages/JournalLibrary/JournalLibraryWorkspace.tsx`
+  - `src/pages/JournalLibrary/JournalLibraryWorkspace.tsx`（App 直接加载的工作区；旧 `index.tsx` 外壳已于 2026-12-10 清理）
 - 相关服务：
   - `src/services/notes.ts`
   - `src/services/journalLibrary.ts`
@@ -173,7 +172,7 @@
   - App 页面键 `12` 属于 `FULL_BLEED_PAGE_KEYS`（历史常量 `SCENIC_PAGE_KEYS` / `SHARED_GREENHOUSE_BACKGROUND_PAGE_KEYS` 已拆除）
   - 整页为暖白纸面满铺，不再使用 `daily-summary-garden/garden-ground.png`（已删除）
   - 顶栏三段页签为 `进度项目 / 习惯打卡 / 重要日子`（2026-12-07 严格 1:1 起照原型叫法，决策 P-10 的「沿用进度任务 / 新建倒计时」已被取代），正常入口默认进度项目
-  - 项目陪跑、习惯页和倒计时页的互斥切换由顶栏 `ProjectCompanionSceneHeader` 的原型同款 tm-tablist 承担（滑块随选中移动）；`PaperSegmentedControl` 在本页退役
+  - 项目陪跑、习惯页和倒计时页的互斥切换由顶栏 `ProjectCompanionSceneHeader` 的原型同款 tm-tablist 承担（滑块随选中移动）；旧的分段过渡封装已退役，统一改用 `DSSegmented`
   - 三个子页之间切换采用局部横向滑入过渡，支持 `prefers-reduced-motion`
   - 进入项目陪跑后进度、习惯、倒计时三个子页同时挂载并保活；倒计时隐藏态通过 `active={false}` 暂停秒级 tick
   - 习惯页日期选择使用 Ant Design `DatePicker` + `paperFloatingPanelClassNames.datePicker`，不得恢复原生 `input[type=date]`
@@ -638,12 +637,12 @@
   - `src/services/syncHttpTransport.ts`
   - `src/services/deviceDiagnostics.ts`
 - 典型 UI：
-  - `src/components/settings/UserOptionsSyncTab.tsx`
-  - `src/components/UserOptionsModalContent.tsx`
+  - `src/components/UserOptionsModalContent.tsx`（同步与设备诊断 UI 内联在数据设置分区）
+  - `src/components/settings/UserOptionsDataTab.tsx`
 - 典型测试：
   - `src/services/syncManager.test.ts`
   - `src/services/deviceDiagnostics.test.ts`
-  - `src/components/UserOptionsModal.syncShell.test.tsx`
+  - `src/components/UserOptionsModal.settingsPaper.test.tsx`
 
 ## 14. 共享同步协议 Sync Contract
 
@@ -695,3 +694,18 @@
   - `vendor-mdxeditor`
   - `lazyPanels`
   - `lazyTimeUtils`
+
+## 17. 新版界面标准组件库与图标规范（2026-12-10 收口）
+
+- 唯一基础控件来源：`src/components/design-system/`
+  - 基础控件：`DSButton`、`DSGhostButton`、`DSSwitch`、`DSCheckbox`、`DSCheckmark`、`DSTodoCheck`、`DSInput`、`DSInputClearAll`、`DSTextarea`、`DSTextareaResizeHandle`、`DSSegmented`、`DSSegmentedItem`、`DSTag`、`DSAvatar`
+  - 轻量场景零件：`DSTimeDivider`、`DSCalendarWeek`、`DSFocusIndicator`、`DSWeeklySummaryCard`
+- 唯一图标入口：`FigmaIcon`（`src/components/design-system/FigmaIcon.tsx`）；名称来自 `src/assets/figma-icons/iconRegistry.ts`，SVG 资产在 `src/assets/figma-icons/svg/*`。全站禁止 `@ant-design/icons` 业务导入与 `lucide-react`。
+- 桌面容器只保留：`PaperModal`、`PaperPage`、`PaperPopover`、`paperFloatingPanelClassNames`、`paperModalCompatClassNames`；`PaperButton`、`PaperTag`、`PaperTabs`、`PaperSegmentedControl` 已淘汰。
+- 4 个轻量场景零件的真实落点：
+  - `DSTimeDivider`：`src/pages/Calendar/components/CalendarInspector.tsx`、`src/pages/home/homeModel.ts`、`src/pages/home/HomeSleepCard.tsx`
+  - `DSCalendarWeek`：`src/pages/Calendar/index.tsx`、`src/pages/home/HomeHero.tsx`
+  - `DSFocusIndicator`：`src/pages/focus-timer/FocusCanvas.tsx`、`src/pages/focus-timer/FocusFullscreenScene.tsx`、`src/pages/home/HomeFocusCard.tsx`
+  - `DSWeeklySummaryCard`：`src/pages/Calendar/components/CalendarInspector.tsx`、`src/pages/home/HomeHero.tsx`
+- AI 助手 960px 窄窗规则：左右两栏同时展开时，主栏必须保留 `min-width: min(340px, 40vw)`（`src/pages/AIAssistant/index.css`），发送按钮不得被详情栏覆盖；回归入口 `src/pages/AIAssistant/index.test.tsx` 的「keeps the send button fully clickable with both side panes open in a 960px window」。
+- 防回流门禁见 `docs/ai/GUARDRAILS.md` 2.10；交付前必须给出只读扫描原始输出（业务裸 `<Modal>` / `<Drawer>`、旧图标库、旧按钮类名、旧颜色变量、未定义 `--lm-*`、`DS*` 零引用均为 0）。

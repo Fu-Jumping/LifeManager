@@ -19,10 +19,6 @@ vi.mock('../components/Editor/NotesUndoRedo', () => ({
   NotesUndoRedo: () => null,
 }));
 
-vi.mock('../components/Editor/NotesHeadingTrigger', () => ({
-  NotesHeadingTrigger: () => null,
-}));
-
 vi.mock('@mdxeditor/editor', async () => {
   const ReactMod = await import('react');
   return {

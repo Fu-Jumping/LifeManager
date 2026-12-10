@@ -21,7 +21,7 @@ const toolbarSource = nodeFs.readFileSync('src/pages/task-manager/components/Tas
 const viewSwitchSource = nodeFs.readFileSync('src/pages/task-manager/components/TaskManagerViewSwitch.tsx', 'utf8');
 const todayProgressSource = nodeFs.readFileSync('src/pages/task-manager/components/TaskManagerTodayProgress.tsx', 'utf8');
 const tableViewSource = nodeFs.readFileSync('src/pages/task-manager/components/TaskManagerTaskTableView.tsx', 'utf8');
-const taskCardSource = nodeFs.readFileSync('src/pages/task-manager/components/TaskManagerTaskCard.tsx', 'utf8');
+const taskCardSource = nodeFs.readFileSync('src/pages/task-manager/components/TaskManagerDraggableTaskCard.tsx', 'utf8');
 
 const getCssBlock = (cssText: string, selectorPattern: RegExp) => {
   const match = cssText.match(selectorPattern);
@@ -261,12 +261,12 @@ describe('TaskManagerScene paper workbench contract', () => {
     expect(statusStripCandidate).toBeUndefined();
   });
 
-  it('keeps the legacy task card on paper surfaces without greenhouse floating panels', () => {
+  it('keeps the draggable task card on paper surfaces without greenhouse floating panels', () => {
     // 负向守卫：确认已删除的温室浮动面板引用不再出现。
     expect(taskCardSource).not.toContain('greenhouseModalFloatingPanelClassNames');
     expect(taskCardSource).not.toContain('GREENHOUSE_STATUS_LABELS');
     expect(taskCardSource).toContain("classNames={{ root: 'task-manager-paper-popconfirm' }}");
-    expect(taskCardSource).toContain("task.color || 'var(--lm-paper-accent)'");
+    expect(taskCardSource).toContain("task.color || accentColor || 'var(--lm-paper-accent)'");
   });
 
   it('uses density-first paper rows with color accents instead of greenhouse plants', () => {

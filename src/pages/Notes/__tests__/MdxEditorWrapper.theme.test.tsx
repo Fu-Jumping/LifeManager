@@ -28,15 +28,6 @@ vi.mock('../components/Editor/NotesUndoRedo', () => ({
   NotesUndoRedo: () => null,
 }));
 
-vi.mock('../components/Editor/NotesHeadingTrigger', () => ({
-  NotesHeadingTrigger: () =>
-    React.createElement('button', {
-      type: 'button',
-      className: 'notes-toolbar-heading-trigger',
-      'aria-label': '段落样式：段落',
-    }),
-}));
-
 vi.mock('@mdxeditor/editor', async () => {
   const ReactMod = await import('react');
   return {

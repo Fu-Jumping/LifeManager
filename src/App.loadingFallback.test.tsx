@@ -44,8 +44,7 @@ const mockAppDependencies = () => {
       </div>
     ),
   }));
-  vi.doMock('./components/TitlebarDate', () => ({ default: () => <div>TitlebarDate</div> }));
-  vi.doMock('./components/CustomLoading', () => ({
+    vi.doMock('./components/CustomLoading', () => ({
     default: () => <div data-testid="custom-loading">custom-loading</div>,
   }));
   vi.doMock('./services/taskScheduler', () => ({

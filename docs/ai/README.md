@@ -2,11 +2,12 @@
 
 适用范围：本仓库内的 Claude / Codex / Cursor / Trae 等所有 AI 编程工具
 
-最后更新时间：2026-11-28
+最后更新时间：2026-12-10
 
-## 1. 纸面基线说明
+## 1. 纸面与标准组件基线说明
 
 - 温室系统已拆除，纸面（暖白底 `#FBF9F6`、白卡、近黑文字、暖灰线、12px 圆角）是唯一视觉基线。
+- 2026-12-10 起，新版界面标准组件库收口完成：基础控件与场景原语统一来自 `src/components/design-system/` 的 18 个 `DS*` 组件与 `FigmaIcon`；桌面容器只保留 `PaperModal`、`PaperPage`、`PaperPopover` 与浮层类名。全站禁止回流 `@ant-design/icons`、`lucide-react`、`.paper-btn`、`var(--color-*)`、业务裸 AntD `<Modal>` / `<Drawer>` 与已淘汰的 `PaperButton` / `PaperTag` / `PaperTabs` / `PaperSegmentedControl`。
 - 2026-11-28 已完成旧温室类名/测试 id 到 paper 命名的迁移：
   - 专注场景组件已改名 `FocusTimerPaperScene`，场景 testid 已改为 `focus-paper-scene`。
   - 生产代码中的旧 greenhouse 类名/测试 id 已统一改为 paper 命名。

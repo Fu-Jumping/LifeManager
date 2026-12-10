@@ -2,7 +2,7 @@
 
 适用范围：修改强调色系统、固定浅色视觉基底、设置保存、用户选项分组与 AI 连接配置
 
-最后更新时间：2026-12-05
+最后更新时间：2026-12-10
 
 > **Figma 组件库全面对齐（2026-12-04）**：当前已落地统一 Figma 设计系统（`src/styles/figma-tokens.css` + `src/assets/figma-icons/` + `src/components/design-system/` 共 18 个组件/子组件及 `<FigmaIcon />`）。Light + Emerald 1:1 匹配 Figma 变量真源，并与 4 档外观模式（`light`/`dark`/`schedule`/`system`，含深色暖炭）× 6 套主题强调色（含 `soil` 沃土）实时衔接。`src/styles/greenhouse.css` 等历史温室资产已整体拆除。
 
@@ -37,7 +37,7 @@
 - `scripts/sync-figma-icons.mjs`（从 `.design/figma-refresh-v1/sources/` 同步并清洗 SVG 资产）
 - `src/assets/figma-icons/svg/*` 与 `src/assets/figma-icons/iconRegistry.ts`
 - `src/components/design-system/`（`<FigmaIcon />` 与全部 18 个 Figma 组件：`DSButton`、`DSGhostButton`、`DSSwitch`、`DSCheckbox`、`DSCheckmark`、`DSTodoCheck`、`DSInput`、`DSInputClearAll`、`DSTextarea`、`DSTextareaResizeHandle`、`DSSegmented`、`DSSegmentedItem`、`DSTag`、`DSAvatar`、`DSTimeDivider`、`DSCalendarWeek`、`DSFocusIndicator`、`DSWeeklySummaryCard`）
-- `src/components/paper/*` 与 `src/components/PaperSegmentedControl.tsx`（纸面通用组件桥接）
+- `src/components/paper/*`（只保留 `PaperModal`、`PaperPage`、`PaperPopover` 与浮层类名；`PaperButton` / `PaperTag` / `PaperTabs` / `PaperSegmentedControl` 已淘汰）
 
 ### 设置入口
 
@@ -186,7 +186,13 @@ AI 设置通过 `UserOptionsAiTab`：
 - `src/components/UserOptionsModal.pomodoro.test.tsx`
 - `src/components/settings/UserOptionsFocusTab.test.tsx`
 - `src/components/settings/__tests__/UserOptionsDisplayTab.zoom.test.tsx`
-- `src/components/UserOptionsModal.aiSettings.test.tsx`
+- `src/components/UserOptionsModal.aiSettings.core.test.tsx`
+- `src/components/UserOptionsModal.aiSettings.layout.test.tsx`
+- `src/components/UserOptionsModal.aiSettings.validation.test.tsx`
+- `src/components/UserOptionsModal.aiSettings.apiKey.test.tsx`
+- `src/components/UserOptionsModal.aiSettings.models.test.tsx`
+- `src/components/UserOptionsModal.aiSettings.providers.test.tsx`
+- 共享夹具：`src/test/userOptionsAiSettingsMocks.ts`、`src/test/userOptionsAiSettingsHarness.tsx`（2026-12-10 拆分，共 6 份 / 32 条；整组命令 `npx vitest run --maxWorkers=8 UserOptionsModal.aiSettings`）
 - `src/components/UserOptionsModal.lazyTabs.test.tsx`
 - `src/shared/pomodoroSettings.test.ts`
 - `src/services/syncApply.pomodoro.test.ts`

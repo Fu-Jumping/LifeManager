@@ -181,6 +181,11 @@
   --lm-ds-error-border-active: var(--lm-ds-error-6);
   --lm-ds-error-on-bg: var(--lm-ds-error-7);
 
+  /* 7.1 Info 语义通道（周总结信息条、提示类小面积强调） */
+  --lm-ds-info-base: #0C54DB;
+  --lm-ds-info-bg: #EDF5FF;
+  --lm-ds-info-border: #A2C8FF;
+
   /* 8. Tag 6 色板（Red / Green / Yellow / Blue / Purple / Grey） */
   --lm-ds-tag-red-bg: #FFF3EF;
   --lm-ds-tag-red-fg: #D92E22;
@@ -208,7 +213,9 @@
 
   /* 9. 阴影样式（Figma EFFECT styles） */
   --lm-ds-shadow-comp-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --lm-ds-shadow-comp-md: 0 2px 8px rgba(43, 37, 30, 0.08);
   --lm-ds-shadow-comp-lg: 0 4px 12px rgba(43, 37, 30, 0.08);
+  --lm-ds-shadow-overlay: 0 18px 48px rgba(43, 37, 30, 0.18);
   --lm-ds-shadow-card-sm: var(--lm-paper-shadow-card, 0 1px 2px rgba(43, 37, 30, 0.04));
   --lm-ds-shadow-card-lg: var(--lm-paper-shadow-float, 0 18px 48px rgba(43, 37, 30, 0.14));
 }
@@ -311,6 +318,10 @@ html[data-color-mode='dark'] {
   --lm-ds-error-border-active: #F06A60;
   --lm-ds-error-on-bg: #F58B82;
 
+  --lm-ds-info-base: #9FD0FC;
+  --lm-ds-info-bg: rgba(116, 185, 247, 0.16);
+  --lm-ds-info-border: rgba(116, 185, 247, 0.36);
+
   --lm-ds-tag-red-bg: rgba(240, 106, 96, 0.16);
   --lm-ds-tag-red-fg: #F58B82;
   --lm-ds-tag-red-border: rgba(240, 106, 96, 0.36);
@@ -336,5 +347,7 @@ html[data-color-mode='dark'] {
   --lm-ds-tag-grey-border: rgba(244, 240, 234, 0.16);
 
   --lm-ds-shadow-comp-sm: 0 1px 2px rgba(0, 0, 0, 0.38);
+  --lm-ds-shadow-comp-md: 0 2px 8px rgba(0, 0, 0, 0.42);
   --lm-ds-shadow-comp-lg: 0 4px 12px rgba(0, 0, 0, 0.45);
+  --lm-ds-shadow-overlay: 0 18px 48px rgba(0, 0, 0, 0.55);
 }

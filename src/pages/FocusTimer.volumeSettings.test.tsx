@@ -68,10 +68,6 @@ vi.mock('../components/SupplementaryFocusModal', () => ({
   default: () => null,
 }));
 
-vi.mock('../components/FocusQuote', () => ({
-  default: () => null,
-}));
-
 vi.mock('../components/TaskEditModal', () => ({
   default: () => null,
 }));

@@ -2,14 +2,14 @@
 
 适用范围：运行自动化测试、选择定向测试入口、完成前验证
 
-最后更新时间：2026-11-28
+最后更新时间：2026-12-10
 
 ## 0. 阶段 5 温室拆除后的验证入口（2026-11-27）
 
 温室系统已整体拆除：`GreenhouseModal` / `GreenhouseSegmentedControl` / 共享温室背景 / `src/components/greenhouse-modal/` / `src/styles/greenhouse.css` / `src/assets/figma-greenhouse/` / `src/assets/daily-summary-garden/` / 旧温室 QA 脚本均已移除，纸面（暖白底、白卡、近黑文字、暖灰线、12px 圆角）是唯一视觉基线。相关验证入口：
 
 - 共享外壳：`src/App.scenicPageLayout.test.tsx`（所有页面 scenic 满屏、无共享温室背景残留、AI 页满屏、首页仍是页面滚动）。
-- 纸面组件：`src/components/paper/Paper.test.tsx`（`PaperModal`、纸面浮层类名、`PaperSegmentedControl` 等纸面合同）。
+- 纸面组件：`src/components/paper/Paper.test.tsx`（`PaperModal`、`PaperPage`、`PaperPopover` 与纸面浮层类名合同）；基础控件统一看 `src/components/design-system/designSystem.test.tsx`。
 - 旧温室测试文件（`GreenhouseModal.test.tsx`、`figmaAssetManifest.test.ts`、`DailySummary.GardenLayout.test.tsx`、`generatedUiAssetManifest.test.ts`）已随温室拆除删除，不再作为验证入口。
 - 各页面定向测试仍按本文件既有入口执行（`src/pages/task-manager`、`src/pages/Calendar`、`src/pages/focus-timer`、`src/pages/Statistics`、`src/components/settings`、`src/pages/Notes`、`src/pages/JournalLibrary`、`src/pages/HealthRecord`、`src/pages/DietRecord`、`src/pages/ProjectCompanion` 等）。
 - 页面视觉 QA 脚本：`scripts/visual-qa/*-paper-parity.mjs` 与 `scripts/visual-qa/*-paper-electron-check.mjs`；Electron 检查必须设置 `LM_USER_DATA_DIR` 与 `LM_JOURNAL_ROOT` 隔离目录，禁止写真实 `%APPDATA%\lifemanager`。旧温室 QA 脚本（`figma-greenhouse-parity.mjs`、`greenhouse-modal-qa.mjs`）已删除，不得再引用。
@@ -327,11 +327,12 @@ node scripts/visual-qa/paper-modal-height-regression.mjs --phase=after --expect=
 
 - 用途：对 PaperModal 全量弹窗形态拍「标题区 / 按钮区高度 + 内容下方空白带」的修复前基准与修复后对比，改公共弹窗样式前留证据，改完后自动把关防止高度回退。
 - 输出目录：`artifacts/visual-qa/paper-modal-height/`，`--phase=before` 落 `before/`、`--phase=after` 落 `after/`；每套形态输出 `shots/` 截图、`report.json`、`summary.txt`。
+- 2026-12-10 多外观 / 多主题实窗总巡检：`node scripts/visual-qa/ui-ds-batch6-multitheme-shots.mjs`，覆盖浅色翠绿、深色暖炭（沃土）、浅色琥珀、浅色苍青、深色丹枫 5 套外观 × 首页/周历/任务管理/专注/健康/AI 助手 6 页，截图写入 `artifacts/quality-gate/ui-ds-batch6/screenshots/`，报告写入同目录 `multitheme-report.json`；脚本使用隔离 userData / journals，端口从 5200 起并排除 5173。
 - 隔离要求：自带隔离数据目录（`LM_USER_DATA_DIR`、`LM_JOURNAL_ROOT` 都放在 artifacts 下），不碰用户真实数据，也不占用 5173 端口。
 - 部分运行：`--only=01,05` 只跑指定形态；环境变量 `LM_REG_MODES`、`LM_REG_SIZES` 只跑部分趟次。
 - 退出码：`--phase=after --expect=fixed` 时按修复后的期望值自动把关，不合格退出码 `1`，合格 `0`。
 - 耗时：全量一次约 20 分钟。
-- 覆盖说明：33 个弹窗形态中 29 个能从界面打开并各拍三趟（1440 宽浅色、1440 宽深色、960 宽浅色）。4 个界面不可达——组件没被任何业务代码挂载（任务详情内嵌「补充」弹窗 TaskInfoModal 内、「记一笔饮食 / 编辑饮食记录」弹窗 DietEntryModal、「配置你的餐盘」弹窗 DietIconPicker、笔记「重命名」弹窗 Notes），四页复刻前后都如此，不是复刻弄丢的；日记库「今天还没有日记」弹窗只在新建今日日记失败时出现，自动化下很难复现，修复前只拍到浅色一趟。
+- 覆盖说明：历史一轮统计为 33 个弹窗形态，其中 29 个能从界面打开并各拍三趟（1440 宽浅色、1440 宽深色、960 宽浅色）。旧「记一笔饮食 / 配置你的餐盘」两个弹窗已随旧组件删除，不再计入；当前不可达项只剩任务详情内嵌「补充」弹窗（`TaskInfoModal` 内）和笔记「重命名」弹窗，复刻前后都如此，不是复刻弄丢的。日记库「今天还没有日记」弹窗只在新建今日日记失败时出现，自动化下很难复现，修复前只拍到浅色一趟。
 - 960 宽趟次注意：960 像素窗口配合全站默认 110% 缩放，有效宽度约 873 像素；专注页既有设计是有效宽度小于 900 像素时按 Esc 收起左栏——脚本量完每张弹窗后补按的 Esc 若落到专注页，会把左栏收起导致记录行点不到（13 号「专注记录详情」960 宽趟一度打不开即此原因；真实用户按真实操作走一遍可正常打开，不受影响）。脚本已改为点记录前先确认左栏处于展开状态，修正后 13 号 960 宽趟单独重跑通过。
 - 25 号「今天还没有日记」弹窗无法稳定复现，修复后状态无法自动化验证（属同一公共底板，推定同样生效）。
 - 自动把关标准（`--phase=after --expect=fixed`）：标题区不超过 84 像素、按钮区没有或不超过 72 像素、内容下方空白带小于 8 像素；上一轮已单独修过的形态与修复前基准相差不超过 2 像素。
@@ -411,6 +412,9 @@ npx vitest run --config vitest.electron.config.ts electron/db.handlers.test.ts e
 优先看：
 
 - `src/components/UserOptionsModal*.test.tsx`
+- 2026-12-10 拆分后的 AI 设置整组（6 份 / 32 条）：`src/components/UserOptionsModal.aiSettings.core.test.tsx`、`.layout.test.tsx`、`.validation.test.tsx`、`.apiKey.test.tsx`、`.models.test.tsx`、`.providers.test.tsx`
+- 共享夹具：`src/test/userOptionsAiSettingsMocks.ts`、`src/test/userOptionsAiSettingsHarness.tsx`
+- 整组命令：`npx vitest run --maxWorkers=8 UserOptionsModal.aiSettings`（实测 6 文件并行约 1 分钟内；默认 `test:renderer` 已补 `--maxWorkers=8`，避免默认满核并发让 `AIAssistant/index.test.tsx` 等重页面偶发超时）
 - Notes 主题绑定测试
 - 主题相关 snapshot / regression 测试
 

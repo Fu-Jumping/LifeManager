@@ -19,8 +19,7 @@ const mockAppDependencies = () => {
   vi.doMock('./components/SplashScreen', () => ({ default: () => null }));
   vi.doMock('./components/UserOptionsModal', () => ({ default: () => null }));
   vi.doMock('./components/UpdateNotification', () => ({ default: () => null }));
-  vi.doMock('./components/TitlebarDate', () => ({ default: () => <div>TitlebarDate</div> }));
-  vi.doMock('./services/db', () => ({
+    vi.doMock('./services/db', () => ({
     DB_UPDATED_EVENT: 'lifemanager:db-updated',
     getDB: vi.fn().mockResolvedValue({
       settings: {

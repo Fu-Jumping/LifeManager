@@ -29,11 +29,8 @@ describe('summary export lazy local imports', () => {
     document.body.innerHTML = '';
   });
 
-  it('renders WeeklySummaryExport without importing LegendPieChart', async () => {
+  it('renders WeeklySummaryExport standalone without the retired legend chart', async () => {
     mockRecharts();
-    vi.doMock('./LegendPieChart', () => {
-      throw new Error('LegendPieChart should not be imported by WeeklySummaryExport');
-    });
     vi.doMock('./MarkdownEditor', () => ({
       default: ({ value }: { value?: string }) => <div>{value || ''}</div>,
     }));
@@ -56,11 +53,8 @@ describe('summary export lazy local imports', () => {
     expect(screen.getByText('本周总结')).toBeInTheDocument();
   });
 
-  it('renders MonthlySummaryExport without importing LegendPieChart', async () => {
+  it('renders MonthlySummaryExport standalone without the retired legend chart', async () => {
     mockRecharts();
-    vi.doMock('./LegendPieChart', () => {
-      throw new Error('LegendPieChart should not be imported by MonthlySummaryExport');
-    });
 
     const { default: MonthlySummaryExport } = await import('./MonthlySummaryExport');
 

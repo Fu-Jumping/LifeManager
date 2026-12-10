@@ -4,7 +4,6 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { useCellValue, usePublisher } from '@mdxeditor/gurx';
 import MdxEditorWrapper from '../components/Editor/MdxEditorWrapper';
-import FileTree from '../components/FileSidebar/FileTree';
 import notesCss from '../notes.css.snapshot.txt?raw';
 
 vi.mock('@mdxeditor/gurx', () => ({
@@ -144,24 +143,6 @@ describe('Task7: Notes checklist evidence', () => {
     expect(screen.getByRole('button', { name: '段落' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '引用' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '标题级别' })).toBeInTheDocument();
-  });
-
-  it('keeps the file tree row structure stable without relying on inline style text', () => {
-    const { container } = render(
-      <FileTree
-        treeData={[
-          { key: 'C:\\notes\\folder', title: 'folder', isLeaf: false, type: 'directory', children: [] } as any,
-        ]}
-        activeFile={null}
-        onSelect={() => {}}
-        onRename={() => {}}
-        onDelete={() => {}}
-        onMove={() => {}}
-      />,
-    );
-    expect(container.querySelector('.notes-tree-node-row')).toBeInTheDocument();
-    expect(container.querySelector('.notes-tree-node-label')).toHaveTextContent('folder');
-    expect(container.querySelector('.notes-tree-action-slot')).toBeInTheDocument();
   });
 
   it('renders checklist fixtures for both direct and wrapped task copy rows', () => {

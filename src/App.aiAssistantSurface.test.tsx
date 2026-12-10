@@ -106,10 +106,6 @@ vi.mock('./components/UpdateNotification', () => ({
   default: () => null,
 }));
 
-vi.mock('./components/TitlebarDate', () => ({
-  default: () => <div>TitlebarDate</div>,
-}));
-
 vi.mock('./services/taskScheduler', () => ({
   checkRecurringTasks: vi.fn().mockResolvedValue(undefined),
 }));

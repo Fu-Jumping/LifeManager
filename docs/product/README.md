@@ -1,6 +1,6 @@
 # 桌面端产品说明
 
-最后更新时间：2026-05-09
+最后更新时间：2026-12-10
 
 ## 定位
 
@@ -26,6 +26,14 @@
 - 同步协议细节
 - 历史计划稿
 - 已废弃原型
+
+## 当前界面标准（2026-12-10 收口）
+
+- 全站基础控件与场景原语只来自 `src/components/design-system/`：18 个 `DS*` 组件（`DSButton`、`DSGhostButton`、`DSSwitch`、`DSCheckbox`、`DSCheckmark`、`DSTodoCheck`、`DSInput`、`DSInputClearAll`、`DSTextarea`、`DSTextareaResizeHandle`、`DSSegmented`、`DSSegmentedItem`、`DSTag`、`DSAvatar`、`DSTimeDivider`、`DSCalendarWeek`、`DSFocusIndicator`、`DSWeeklySummaryCard`）与 `FigmaIcon`。
+- 桌面容器只保留 `PaperModal`、`PaperPage`、`PaperPopover` 与浮层类名；旧的 `PaperButton`、`PaperTag`、`PaperTabs`、`PaperSegmentedControl` 已淘汰。
+- 4 个轻量场景零件的真实落点：`DSTimeDivider` 在周历详情与首页日程/睡眠卡；`DSCalendarWeek` 在周历顶栏与首页周览入口；`DSFocusIndicator` 在专注页画布/全屏与首页专注卡；`DSWeeklySummaryCard` 在周历详情与首页周回顾入口。
+- AI 助手 960px 窄窗：左右两栏同时展开时主栏保留 `min-width: min(340px, 40vw)`，发送按钮不得被右栏遮挡；回归在 `src/pages/AIAssistant/index.test.tsx`。
+- AI 设置检查已从单文件拆成 6 份 / 32 条（`UserOptionsModal.aiSettings.core/layout/validation/apiKey/models/providers.test.tsx`），共享夹具在 `src/test/userOptionsAiSettings*`；整组约 1 分钟跑完，便于日常回归。
 
 ## 阅读顺序
 

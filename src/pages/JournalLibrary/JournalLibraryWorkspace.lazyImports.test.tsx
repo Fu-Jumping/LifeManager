@@ -26,7 +26,7 @@ vi.mock('../../services/journalLibrary', () => ({
   }),
 }));
 
-describe('JournalLibraryPage lazy editor imports', () => {
+describe('JournalLibraryWorkspace lazy editor imports', () => {
   afterEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
@@ -80,9 +80,9 @@ describe('JournalLibraryPage lazy editor imports', () => {
       throw new Error('journal mdx editor should not be imported before a journal is opened');
     });
 
-    const { default: JournalLibraryPage } = await import('./index');
+    const { default: JournalLibraryWorkspace } = await import('./JournalLibraryWorkspace');
 
-    render(<JournalLibraryPage />);
+    render(<JournalLibraryWorkspace />);
 
     expect(await screen.findByText('选择一篇日记开始查看')).toBeInTheDocument();
     expect(screen.getByText('2026')).toBeInTheDocument();
@@ -113,9 +113,9 @@ describe('JournalLibraryPage lazy editor imports', () => {
       throw new Error('journal mdx editor should not be imported when no journal is selected');
     });
 
-    const { default: JournalLibraryPage } = await import('./index');
+    const { default: JournalLibraryWorkspace } = await import('./JournalLibraryWorkspace');
 
-    render(<JournalLibraryPage />);
+    render(<JournalLibraryWorkspace />);
 
     expect(await screen.findByText('还没有可查看的日记')).toBeInTheDocument();
   });
@@ -144,9 +144,9 @@ describe('JournalLibraryPage lazy editor imports', () => {
       throw new Error('journal page should not import the notes page shell');
     });
 
-    const { default: JournalLibraryPage } = await import('./index');
+    const { default: JournalLibraryWorkspace } = await import('./JournalLibraryWorkspace');
 
-    render(<JournalLibraryPage />);
+    render(<JournalLibraryWorkspace />);
 
     expect(await screen.findByText('还没有可查看的日记')).toBeInTheDocument();
   });

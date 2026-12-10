@@ -16,7 +16,6 @@ vi.mock('./pages/AIAssistant', () => ({ default: () => <div>AIAssistant</div> })
 vi.mock('./components/SplashScreen', () => ({ default: () => null }));
 vi.mock('./components/UserOptionsModal', () => ({ default: () => null }));
 vi.mock('./components/UpdateNotification', () => ({ default: () => null }));
-vi.mock('./components/TitlebarDate', () => ({ default: () => <div>TitlebarDate</div> }));
 vi.mock('./components/SidebarMenuDnd', () => ({
   default: ({ items, onNavigate }: { items: Array<{ key: string; label: React.ReactNode }>; onNavigate: (key: string) => void }) => (
     <nav>

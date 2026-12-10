@@ -1,5 +1,7 @@
 # 用户选项与强调色
 
+最后更新时间：2026-12-10
+
 > **迁移中：** 五套强调色主题与切换能力保留；纸面底色、文字和线条保持暖白中性，不随主题染绿或染紫。
 
 ## 产品定位
@@ -277,5 +279,4 @@ flowchart LR
 - `src/components/settings/UserOptionsAiTab.tsx`
 - `src/components/settings/UserOptionsDataTab.tsx`
 - `src/components/settings/UserOptionsAboutTab.tsx`
-- `src/components/settings/UserOptionsSyncTab.tsx`
 - `src/components/settings/settings-paper.css`（阶段 3C 局部纸面样式）

@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-12-09（第 4 批：接通多轮意图上下文 lastRouteId / deriveTurnContext、学业陪跑多轮历史 history、与 handleFollowupInherit 后的保守续接判定 shouldContinuePreviousIntent）
+最后更新时间：2026-12-10（第 6 批：AI 设置慢检查拆分、960px 窄窗发送按钮回归与全站标准组件防回流收口）
 
 ## 1. 模块边界
 
@@ -21,6 +21,13 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 - parse 结果现在会保留规范化报告警告，命令确认前会走共享候选校验，不再把字段级问题静默吞掉
 - 聊天助手仍必须让模型只提出候选或动作 proposal，实际写入继续走 commands / repositories
 - 低风险动作可以自动执行，但必须可撤销；中高风险动作必须确认；删除、批量、同步、账号、设备、API key 类动作默认阻断
+
+### 1.1 当前界面收口（2026-12-10）
+
+- 控件标准：AI 助手页面已全部切到 `DSButton` / `DSGhostButton` / `DSInput` / `DSTextarea` / `DSSegmented` / `DSTag` / `DSCheckbox` / `FigmaIcon`；候选卡、详情栏与确认弹层不再使用旧的 AntD Card 皮肤或 `@ant-design/icons`。
+- 960px 窄窗：左右两栏同时展开时，主栏 `min-width: min(340px, 40vw)`，输入区发送按钮必须完整可见且可点击；回归在 `src/pages/AIAssistant/index.test.tsx` 的「keeps the send button fully clickable with both side panes open in a 960px window」。
+- 设置检查拆分：AI 设置整组从单文件 1,595 行拆成 6 份（`UserOptionsModal.aiSettings.core/layout/validation/apiKey/models/providers.test.tsx`），共享夹具在 `src/test/userOptionsAiSettingsMocks.ts` 与 `src/test/userOptionsAiSettingsHarness.tsx`，32 条行为检查全部保留。
+- 历史名称说明：下文历史段落提到的 `AssistantInputPanel`、`ProviderStatusBanner`、`SleepCard`、旧 `Paper*` 过渡封装等文件只作当时决策记录；其中零生产引用的文件已在 2026-12-10 清理，不得据此恢复。
 
 ## 2. 设计稿复刻壳层（2026-10-11 二次重构，当前生效）
 
@@ -106,7 +113,7 @@ AI 助手当前已有四层，聊天 UI 已升级为正式版壳层（2026-10-11
 - 流式一致性：`runParse` / `handleRunCoach` 的 `enableStreaming` 改为直接跟随设置项 `streamingEnabled`（chat 链路本就如此），删除依赖验证记录的 `streamingAvailable` 静默降级
 - 保留不变：设置页「测试连接」与验证记录读写、能力徽章（`doesAIValidationMatchConfig` 仅喂徽章展示）、每周复盘外发确认弹层、`configured`（密钥 / baseUrl / 模型齐全性）在解析与陪跑中作为本地参数完备性静默禁用
 - 未加载守卫：仅 `settings` / `secretStatus` 尚未从主进程读回时发送会回落「AI 助手配置尚未加载完成，请稍候重试。」（挂载后即不可达）
-- `ProviderStatusBanner`（含「先测试连接，再开始解析。」文案）当前未挂载任何页面，维持独立组件不动
+- `ProviderStatusBanner` 已无生产挂载点，2026-12-10 随零引用死文件清理删除；不得为它恢复独立组件或旧提示条。
 
 测试：`index.test.tsx` 新增 2 用例（无验证记录可正常发送、未验证 + 解析失败自然展示真实错误）。
 

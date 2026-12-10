@@ -13,10 +13,6 @@ vi.mock('antd', async (importOriginal) => {
   };
 });
 
-vi.mock('../components/FocusQuote', () => ({
-  default: () => null,
-}));
-
 vi.mock('../components/SupplementaryFocusModal', () => ({
   default: () => null,
 }));
