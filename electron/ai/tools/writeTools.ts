@@ -45,6 +45,7 @@ import type {
 } from '../../../src/types/aiAgent';
 import { clampDaysCount } from '../../../src/utils/dayCountProgress';
 import { toMinutes } from '../../../src/utils/progressTime';
+import { containsSensitiveCredential } from '../memory/memoryGuards';
 import {
   captureExpectedVersions,
   classifyWriteRisk,
@@ -891,6 +892,16 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     prepare: (args, snapshot) => {
       const title = args.title as string;
       const description = args.description as string | undefined;
+      if (containsSensitiveCredential(`${title}\n${description ?? ''}`).matched) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'permission_denied',
+            '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入任务。',
+            false,
+          ),
+        };
+      }
       const scene = normalizeAIAssistantTaskScene(args.scene as TaskScene | 'habit' | undefined)
         ?? inferTaskSceneFromText(title, description)
         ?? getFallbackTaskScene();
@@ -979,6 +990,19 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     prepare: (args, snapshot) => {
       const taskId = args.taskId as string;
       const changes = args.changes as Record<string, unknown>;
+      const patchText = [changes.title, changes.description]
+        .filter((v): v is string => typeof v === 'string')
+        .join('\n');
+      if (containsSensitiveCredential(patchText).matched) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'permission_denied',
+            '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入任务字段。',
+            false,
+          ),
+        };
+      }
       const target = (snapshot.tasks ?? []).find((t) => t.id === taskId && !t.deletedAt);
       if (!target) {
         return {
@@ -2697,6 +2721,16 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     prepare: (args, snapshot, ctx, nowIso) => {
       const date = (args.date as string | undefined) ?? resolveDefaultDate(ctx, nowIso);
       const appendText = args.appendText as string;
+      if (containsSensitiveCredential(appendText).matched) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'permission_denied',
+            '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入日记。',
+            false,
+          ),
+        };
+      }
       const existing = snapshot.journals?.[date];
 
       return {
@@ -2788,6 +2822,16 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     prepare: (args, _snapshot, ctx, nowIso) => {
       const date = (args.date as string | undefined) ?? resolveDefaultDate(ctx, nowIso);
       const content = args.content as string;
+      if (containsSensitiveCredential(content).matched) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'permission_denied',
+            '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入日记。',
+            false,
+          ),
+        };
+      }
 
       return {
         ok: true,
@@ -3000,6 +3044,18 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       };
     },
     prepare: (args, snapshot, ctx, nowIso) => {
+      const reviewContent = typeof args.content === 'string' ? args.content : '';
+      const nextPlan = typeof args.nextWeekPlan === 'string' ? args.nextWeekPlan : '';
+      if (containsSensitiveCredential(`${reviewContent}\n${nextPlan}`).matched) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'permission_denied',
+            '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入周回顾。',
+            false,
+          ),
+        };
+      }
       const reviews = snapshot.weeklyReviews ?? [];
       const fallbackRange = getWeekRangeForDate(resolveDefaultDate(ctx, nowIso));
       const startDate = (args.weekStartDate as string | undefined) ?? fallbackRange.startDate;
@@ -3101,6 +3157,18 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       };
     },
     prepare: (args, snapshot, ctx, nowIso) => {
+      const reviewContent = typeof args.content === 'string' ? args.content : '';
+      const nextPlan = typeof args.nextWeekPlan === 'string' ? args.nextWeekPlan : '';
+      if (containsSensitiveCredential(`${reviewContent}\n${nextPlan}`).matched) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'permission_denied',
+            '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入周回顾。',
+            false,
+          ),
+        };
+      }
       const reviews = snapshot.weeklyReviews ?? [];
       const fallbackRange = getWeekRangeForDate(resolveDefaultDate(ctx, nowIso));
       const startDate = (args.weekStartDate as string | undefined) ?? fallbackRange.startDate;
@@ -3437,8 +3505,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     description: '为课程设置单次调课、停课或备注例外',
     label: '设置调课/停课',
     defaultRiskTier: 'tier_b',
-    parameters: buildObjectSchema(['courseId', 'date', 'action'], {
+    parameters: buildObjectSchema(['date', 'action'], {
       courseId: { type: 'string' },
+      courseName: { type: 'string' },
       date: { type: 'string' },
       action: { type: 'string', enum: [...VALID_COURSE_EXCEPTION_TYPES] },
       type: { type: 'string', enum: [...VALID_COURSE_EXCEPTION_TYPES] },
@@ -3449,8 +3518,8 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       note: { type: 'string' },
     }),
     validateArgs: (args) => {
-      if (!isNonEmptyString(args.courseId)) {
-        return { ok: false, error: 'course.setException 缺少有效 courseId' };
+      if (!isNonEmptyString(args.courseId) && !isNonEmptyString(args.courseName)) {
+        return { ok: false, error: 'course.setException 缺少有效 courseId 或 courseName' };
       }
       if (!isValidIsoDate(args.date)) {
         return { ok: false, error: 'course.setException date 必须为 YYYY-MM-DD' };
@@ -3481,7 +3550,8 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       return {
         ok: true,
         normalized: {
-          courseId: args.courseId.trim(),
+          ...(isNonEmptyString(args.courseId) ? { courseId: args.courseId.trim() } : {}),
+          ...(isNonEmptyString(args.courseName) ? { courseName: args.courseName.trim() } : {}),
           date: args.date.trim(),
           action: rawAction,
           ...(newStartTime ? { newStartTime } : {}),
@@ -3493,13 +3563,64 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       };
     },
     prepare: (args, snapshot) => {
-      const courseId = args.courseId as string;
-      const course = (snapshot.courses ?? []).find((c) => c.id === courseId && !c.deletedAt);
+      const activeCourses = (snapshot.courses ?? []).filter((c) => !c.deletedAt);
+      const courseId = args.courseId as string | undefined;
+      let course = courseId ? activeCourses.find((c) => c.id === courseId) : undefined;
+
       if (!course) {
-        return {
-          ok: false,
-          outcome: blockedOutcome('not_found', `未找到课程：${courseId}`, true),
-        };
+        const lookupName = (args.courseName as string | undefined) ?? courseId;
+        if (!lookupName) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'invalid_args',
+              'course.setException 缺少有效 courseId 或 courseName',
+              true,
+            ),
+          };
+        }
+
+        const lowerLookup = lookupName.toLowerCase();
+        const exactMatches = activeCourses.filter(
+          (c) => c.name.trim().toLowerCase() === lowerLookup,
+        );
+        if (exactMatches.length === 1) {
+          course = exactMatches[0];
+        } else if (exactMatches.length > 1) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'invalid_args',
+              `命中多门同名课程（${exactMatches.map((c) => c.name).join('、')}），请先调用 records.query({ collection: "courses" }) 获取并指定准确的 courseId。`,
+              true,
+            ),
+          };
+        } else {
+          const fuzzyMatches = activeCourses.filter((c) =>
+            c.name.toLowerCase().includes(lowerLookup),
+          );
+          if (fuzzyMatches.length === 1) {
+            course = fuzzyMatches[0];
+          } else if (fuzzyMatches.length > 1) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'invalid_args',
+                `命中多门相似课程（${fuzzyMatches.map((c) => c.name).join('、')}），请先调用 records.query({ collection: "courses" }) 获取并指定准确的 courseId。`,
+                true,
+              ),
+            };
+          } else {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'not_found',
+                `未找到课程「${lookupName}」，请先调用 records.query({ collection: "courses" }) 查看现有课程。`,
+                true,
+              ),
+            };
+          }
+        }
       }
 
       const date = args.date as string;

@@ -566,6 +566,7 @@ export const listSoftCommitmentSummaries = (input: {
   memoryRepo: AgentMemoryRepository;
   dbData?: DBData;
   nowIso?: string;
+  includeLocalOnly?: boolean;
 }): SoftCommitmentSummary[] => {
   const todayDate = resolveTodayIsoDate(input.nowIso);
   const nowMs = parseIsoMs(input.nowIso) ?? Date.now();
@@ -575,6 +576,7 @@ export const listSoftCommitmentSummaries = (input: {
     includeArchived: false,
     includeInvalidated: false,
     includeExcluded: false,
+    ...(input.includeLocalOnly !== undefined ? { includeLocalOnly: input.includeLocalOnly } : {}),
     limit: SEARCH_POOL_LIMIT,
     nowIso: input.nowIso,
   });

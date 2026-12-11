@@ -4,6 +4,7 @@ import type {
   MemoryType,
 } from '../../storage/agentMemoryRepository';
 import {
+  containsSensitiveCredential,
   hasConcreteBehavioralAnchor,
   isBarnumOrVagueStatement,
   sanitizeUserUtteranceForMemory,
@@ -912,6 +913,15 @@ export const extractAndPersistInlineMemories = async (
   const sourceDate = nowIso.slice(0, 10);
 
   for (const candidate of candidates) {
+    const candidateText = [
+      candidate.title,
+      candidate.content,
+      candidate.profileField?.valueText ?? '',
+    ].join('\n');
+    if (containsSensitiveCredential(candidateText).matched) {
+      continue;
+    }
+
     const conflictingOld = findConflictingActiveMemories(input.memoryRepo, candidate, nowIso);
     const exactMatch = conflictingOld.find((item) => isEquivalentActiveFact(item, candidate));
 

@@ -1054,5 +1054,118 @@ describe('writeTools', () => {
 
       expect(mutateSpy).not.toHaveBeenCalled();
     });
+
+    it('course.setException resolves courseName or name-in-courseId safely and blocks ambiguous or missing courses', async () => {
+      const { getTool, getDb, setDb, mutateSpy } = setupHarness();
+
+      const mathDb = structuredClone(getDb());
+      mathDb.courses = [
+        {
+          ...mathDb.courses[0],
+          id: 'course-math',
+          name: '高等数学',
+        },
+      ];
+      setDb(mathDb);
+
+      const tool = getTool('course.setException');
+
+      // 1) 传 courseName: '高等数学' -> 生成 Tier B 审批草稿并在批准后写入 courseExceptions
+      const byNamePause = await tool.execute(
+        { courseName: '高等数学', date: '2026-12-14', action: 'cancel', reason: '教师出差' },
+        createCtx({ currentToolCallId: 'c-cexp-name' }),
+      );
+      expect(byNamePause.kind).toBe('needs_approval');
+      if (byNamePause.kind === 'needs_approval') {
+        expect(byNamePause.draft.expectedVersions).toEqual([
+          { collection: 'courses', entityId: 'course-math', expectedUpdatedAt: '2026-09-01T00:00:00.000Z' },
+        ]);
+      }
+      const byNameOk = await tool.execute(
+        { courseName: '高等数学', date: '2026-12-14', action: 'cancel', reason: '教师出差' },
+        createCtx({
+          currentToolCallId: 'c-cexp-name',
+          approvedToolCallIds: new Set(['c-cexp-name']),
+        }),
+      );
+      expect(byNameOk.kind).toBe('ok');
+      expect(getDb().courseExceptions).toHaveLength(1);
+      expect(getDb().courseExceptions[0].courseId).toBe('course-math');
+
+      // 2) 直接将课名 '高等数学' 误传入 courseId -> 同样解析到 course-math 并生成 Tier B 草稿，批准后写入
+      const byIdAsNamePause = await tool.execute(
+        { courseId: '高等数学', date: '2026-12-15', action: 'note', note: '调至周四' },
+        createCtx({ currentToolCallId: 'c-cexp-idname' }),
+      );
+      expect(byIdAsNamePause.kind).toBe('needs_approval');
+      if (byIdAsNamePause.kind === 'needs_approval') {
+        expect(byIdAsNamePause.draft.expectedVersions).toEqual([
+          { collection: 'courses', entityId: 'course-math', expectedUpdatedAt: '2026-09-01T00:00:00.000Z' },
+        ]);
+      }
+      const byIdAsNameOk = await tool.execute(
+        { courseId: '高等数学', date: '2026-12-15', action: 'note', note: '调至周四' },
+        createCtx({
+          currentToolCallId: 'c-cexp-idname',
+          approvedToolCallIds: new Set(['c-cexp-idname']),
+        }),
+      );
+      expect(byIdAsNameOk.kind).toBe('ok');
+      expect(getDb().courseExceptions).toHaveLength(2);
+      expect(getDb().courseExceptions[1].courseId).toBe('course-math');
+
+      // 3) 库内同时存在「高等数学A」「高等数学B」，传模糊名称 '高等数学' -> 安全拦下并提示命中多门相似课程
+      const mutateCountBeforeBlock = mutateSpy.mock.calls.length;
+      const ambiguousDb = structuredClone(getDb());
+      ambiguousDb.courses = [
+        { ...mathDb.courses[0], id: 'course-math-a', name: '高等数学A' },
+        { ...mathDb.courses[0], id: 'course-math-b', name: '高等数学B' },
+      ];
+      setDb(ambiguousDb);
+
+      const ambiguousRes = await tool.execute(
+        { courseName: '高等数学', date: '2026-12-16', action: 'cancel' },
+        createCtx({ currentToolCallId: 'c-cexp-ambiguous' }),
+      );
+      expect(ambiguousRes).toMatchObject({
+        kind: 'blocked',
+        code: 'invalid_args',
+        recoverable: true,
+      });
+      if (ambiguousRes.kind === 'blocked') {
+        expect(ambiguousRes.message).toContain('命中多门相似课程');
+        expect(ambiguousRes.message).toContain('高等数学A');
+        expect(ambiguousRes.message).toContain('高等数学B');
+        expect(ambiguousRes.message).toContain('records.query({ collection: "courses" })');
+      }
+
+      // 4) 传不存在的课名 -> 返回 not_found 且给出 records.query({ collection: "courses" }) 引导提示
+      const notFoundRes = await tool.execute(
+        { courseName: '量子力学', date: '2026-12-16', action: 'cancel' },
+        createCtx({ currentToolCallId: 'c-cexp-notfound' }),
+      );
+      expect(notFoundRes).toMatchObject({
+        kind: 'blocked',
+        code: 'not_found',
+        recoverable: true,
+      });
+      if (notFoundRes.kind === 'blocked') {
+        expect(notFoundRes.message).toContain('未找到课程「量子力学」');
+        expect(notFoundRes.message).toContain('records.query({ collection: "courses" })');
+      }
+
+      // 5) 既不传 courseId 也不传 courseName -> 参数校验失败
+      const missingBothRes = await tool.execute(
+        { date: '2026-12-16', action: 'cancel' },
+        createCtx({ currentToolCallId: 'c-cexp-missing' }),
+      );
+      expect(missingBothRes).toMatchObject({
+        kind: 'blocked',
+        code: 'invalid_args',
+        recoverable: true,
+      });
+
+      expect(mutateSpy).toHaveBeenCalledTimes(mutateCountBeforeBlock);
+    });
   });
 });

@@ -345,6 +345,103 @@ describe('notesTools (real fs + os.tmpdir + FTS5)', () => {
     }
   });
 
+  it('notes.search hits projects/thesis-outline.md for multi-keyword query across empty FTS, unsynced FTS, and FTS LIKE fallback', async () => {
+    const thesisContent = '# 毕业论文开题提纲\n采用中文预分词与 BM25 排序实现本地全量检索。';
+    await fs.mkdir(path.join(rootDir, 'projects'), { recursive: true });
+    await fs.writeFile(
+      path.join(rootDir, 'projects', 'thesis-outline.md'),
+      thesisContent,
+      'utf8',
+    );
+
+    const query = '开题提纲 中文预分词 BM25';
+
+    // 1) 空 FTS 场景：FTS 表无任何文档，自动回退磁盘搜索一次命中
+    const ftsRepo = createFtsIndexRepository(db!);
+    const bus = createAgentToolRegistry(
+      createNotesTools({ getNotesRoot: () => rootDir, ftsRepo }),
+    );
+    const emptyFtsRes = await bus.executeToolCall(
+      { id: 'multi-empty-fts', name: 'notes.search', args: { query } },
+      makeContext(),
+    );
+    expect(emptyFtsRes.kind).toBe('ok');
+    if (emptyFtsRes.kind === 'ok') {
+      const data = emptyFtsRes.data as {
+        source: string;
+        results: Array<{ relativePath: string; excerpt: string }>;
+      };
+      expect(data.source).toBe('fs');
+      expect(data.results.map((r) => r.relativePath)).toContain('projects/thesis-outline.md');
+    }
+
+    // 2) 未同步 FTS 场景：FTS 表已索引其他无关笔记，但未索引 thesis-outline.md，仍一次命中
+    ftsRepo.upsertNoteIndex({
+      notePath: 'plans/unrelated.md',
+      title: 'unrelated',
+      content: '# 无关记录\n今天天气不错。',
+    });
+    const unsyncedFtsRes = await bus.executeToolCall(
+      { id: 'multi-unsynced-fts', name: 'notes.search', args: { query } },
+      makeContext(),
+    );
+    expect(unsyncedFtsRes.kind).toBe('ok');
+    if (unsyncedFtsRes.kind === 'ok') {
+      const data = unsyncedFtsRes.data as {
+        source: string;
+        results: Array<{ relativePath: string }>;
+      };
+      expect(data.source).toBe('fs');
+      expect(data.results.map((r) => r.relativePath)).toContain('projects/thesis-outline.md');
+    }
+
+    // 3) 多词 FTS LIKE 回退路径：当 FTS MATCH 返回 0 条且 fallbackTerms >= 2 时，仍可在 FTS 表中通过 LIKE 召回
+    db!.prepare(
+      'INSERT INTO "fts_notes" (note_path, content_hash, title, segmented_text, tags_text) VALUES (?, ?, ?, ?, ?)',
+    ).run(
+      'projects/thesis-outline.md',
+      'hash-like-fallback',
+      'thesis-outline',
+      '毕业论文开题提纲采用中文预分词方法与排序检索',
+      '',
+    );
+    const likeFallbackFtsRes = await bus.executeToolCall(
+      { id: 'multi-like-fallback-fts', name: 'notes.search', args: { query } },
+      makeContext(),
+    );
+    expect(likeFallbackFtsRes.kind).toBe('ok');
+    if (likeFallbackFtsRes.kind === 'ok') {
+      const data = likeFallbackFtsRes.data as {
+        source: string;
+        results: Array<{ relativePath: string; matchSource: string }>;
+      };
+      expect(data.source).toBe('fts');
+      expect(data.results[0]?.relativePath).toBe('projects/thesis-outline.md');
+      expect(data.results[0]?.matchSource).toBe('like');
+    }
+
+    // 4) 完整同步 FTS 索引后走 FTS5 BM25 命中
+    ftsRepo.upsertNoteIndex({
+      notePath: 'projects/thesis-outline.md',
+      title: 'thesis-outline',
+      content: thesisContent,
+    });
+    const syncedFtsRes = await bus.executeToolCall(
+      { id: 'multi-synced-fts', name: 'notes.search', args: { query } },
+      makeContext(),
+    );
+    expect(syncedFtsRes.kind).toBe('ok');
+    if (syncedFtsRes.kind === 'ok') {
+      const data = syncedFtsRes.data as {
+        source: string;
+        results: Array<{ relativePath: string; matchSource: string }>;
+      };
+      expect(data.source).toBe('fts');
+      expect(data.results[0]?.relativePath).toBe('projects/thesis-outline.md');
+      expect(data.results[0]?.matchSource).toBe('fts');
+    }
+  });
+
   it('Tier B write tools require approval, populate expectedContentHash, persist changes, and sync FTS5', async () => {
     const ftsRepo = createFtsIndexRepository(db!);
     const bus = createAgentToolRegistry(

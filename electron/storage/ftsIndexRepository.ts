@@ -751,7 +751,7 @@ export const createFtsIndexRepository = (db: Database.Database): FtsIndexReposit
 
     const shouldRunLikeFallback =
       fallbackTerms.length > 0 &&
-      ((results.length === 0 && (isShortExactQuery(options.query) || ftsQuery === null || fallbackTerms.length <= 2)) ||
+      ((results.length === 0 && (isShortExactQuery(options.query) || ftsQuery === null || fallbackTerms.length >= 1)) ||
         (isSingleCharacterChineseQuery(options.query) && results.length < limit));
 
     if (shouldRunLikeFallback) {

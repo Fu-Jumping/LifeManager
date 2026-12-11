@@ -258,11 +258,32 @@ const getSearchExcerpt = (content: string, matchIndex: number): string => {
   return `${sliceStart > 0 ? '...' : ''}${snippet}${sliceEnd < content.length ? '...' : ''}`;
 };
 
+const SEARCH_TOKEN_SPLIT_REGEX = /[\s,，。、;；:：/|+]+/;
+
+interface ScoredNoteSearchResult extends NoteSearchResult {
+  hitScore: number;
+}
+
+const tokenizeSearchQuery = (normalizedQuery: string): string[] => {
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+
+  for (const part of normalizedQuery.split(SEARCH_TOKEN_SPLIT_REGEX)) {
+    const token = part.trim();
+    if (!token || seen.has(token)) continue;
+    seen.add(token);
+    tokens.push(token);
+  }
+
+  return tokens;
+};
+
 const collectSearchResults = async (
   dirPath: string,
   rootPath: string,
   normalizedQuery: string,
-): Promise<NoteSearchResult[]> => {
+  tokens: readonly string[],
+): Promise<ScoredNoteSearchResult[]> => {
   const entries = await fs.readdir(dirPath, { withFileTypes: true });
   entries.sort((left, right) => {
     if (left.isDirectory() && !right.isDirectory()) return -1;
@@ -270,7 +291,10 @@ const collectSearchResults = async (
     return left.name.localeCompare(right.name);
   });
 
-  const results: NoteSearchResult[] = [];
+  const results: ScoredNoteSearchResult[] = [];
+  const requiredTokenHits = tokens.length >= 2
+    ? Math.max(2, Math.ceil(tokens.length * 0.6))
+    : 0;
 
   for (const entry of entries) {
     if (entry.name.startsWith('.')) continue;
@@ -279,7 +303,7 @@ const collectSearchResults = async (
     const fullPath = path.join(dirPath, entry.name);
 
     if (entry.isDirectory()) {
-      results.push(...await collectSearchResults(fullPath, rootPath, normalizedQuery));
+      results.push(...await collectSearchResults(fullPath, rootPath, normalizedQuery, tokens));
       continue;
     }
 
@@ -289,7 +313,45 @@ const collectSearchResults = async (
     const titleMatches = normalizedTitle.includes(normalizedQuery);
     const contentMatchIndex = normalizedContent.indexOf(normalizedQuery);
 
-    if (!titleMatches && contentMatchIndex < 0) {
+    if (titleMatches || contentMatchIndex >= 0) {
+      results.push({
+        path: fullPath,
+        title: entry.name,
+        relativePath: path.relative(rootPath, fullPath),
+        matchType: titleMatches ? 'title' : 'content',
+        excerpt: getSearchExcerpt(content, Math.max(contentMatchIndex, 0)),
+        hitScore: tokens.length >= 2 ? tokens.length + 1 : 1,
+      });
+      continue;
+    }
+
+    if (tokens.length < 2) {
+      continue;
+    }
+
+    let hitCount = 0;
+    let titleTokenMatched = false;
+    let earliestContentMatchIndex = -1;
+
+    for (const token of tokens) {
+      const inTitle = normalizedTitle.includes(token);
+      const tokenContentIndex = normalizedContent.indexOf(token);
+      const inContent = tokenContentIndex >= 0;
+
+      if (!inTitle && !inContent) {
+        continue;
+      }
+
+      hitCount += 1;
+      if (inTitle) {
+        titleTokenMatched = true;
+      }
+      if (inContent && (earliestContentMatchIndex < 0 || tokenContentIndex < earliestContentMatchIndex)) {
+        earliestContentMatchIndex = tokenContentIndex;
+      }
+    }
+
+    if (hitCount < tokens.length && hitCount < requiredTokenHits) {
       continue;
     }
 
@@ -297,8 +359,9 @@ const collectSearchResults = async (
       path: fullPath,
       title: entry.name,
       relativePath: path.relative(rootPath, fullPath),
-      matchType: titleMatches ? 'title' : 'content',
-      excerpt: getSearchExcerpt(content, Math.max(contentMatchIndex, 0)),
+      matchType: titleTokenMatched ? 'title' : 'content',
+      excerpt: getSearchExcerpt(content, Math.max(earliestContentMatchIndex, 0)),
+      hitScore: hitCount,
     });
   }
 
@@ -316,17 +379,29 @@ export const searchNotes = async (
   }
 
   const limit = Math.max(1, Math.floor(options?.limit ?? 50));
-  const results = await collectSearchResults(rootPath, rootPath, trimmedQuery);
+  const tokens = tokenizeSearchQuery(trimmedQuery);
+  const results = await collectSearchResults(rootPath, rootPath, trimmedQuery, tokens);
 
   return results
     .sort((left, right) => {
+      if (left.hitScore !== right.hitScore) {
+        return right.hitScore - left.hitScore;
+      }
+
       if (left.matchType !== right.matchType) {
         return left.matchType === 'title' ? -1 : 1;
       }
 
       return left.relativePath.localeCompare(right.relativePath);
     })
-    .slice(0, limit);
+    .slice(0, limit)
+    .map((item): NoteSearchResult => ({
+      path: item.path,
+      title: item.title,
+      relativePath: item.relativePath,
+      matchType: item.matchType,
+      excerpt: item.excerpt,
+    }));
 };
 
 export const buildFileTree = async (dirPath: string): Promise<FileNode[]> => {

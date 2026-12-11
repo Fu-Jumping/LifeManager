@@ -237,6 +237,7 @@ export interface SearchMemoriesOptions {
   includeArchived?: boolean;
   includeInvalidated?: boolean;
   includeExcluded?: boolean;
+  includeLocalOnly?: boolean;
   limit?: number;
   nowIso?: string;
 }
@@ -452,6 +453,7 @@ const computeRecencyScore = (item: MemoryItem, nowMs: number): number => {
 export interface AgentMemoryRepository {
   getProfileFields: (options?: {
     includeExcluded?: boolean;
+    includeLocalOnly?: boolean;
     category?: string;
   }) => UserProfileField[];
   getProfileField: (fieldKey: string) => UserProfileField | null;
@@ -534,6 +536,7 @@ export const createAgentMemoryRepository = (
 
   const getProfileFields = (options?: {
     includeExcluded?: boolean;
+    includeLocalOnly?: boolean;
     category?: string;
   }): UserProfileField[] => {
     const clauses: string[] = [];
@@ -541,6 +544,9 @@ export const createAgentMemoryRepository = (
 
     if (!options?.includeExcluded) {
       clauses.push(`privacy_level != 'excluded_from_ai'`);
+    }
+    if (options?.includeLocalOnly === false) {
+      clauses.push(`privacy_level != 'local_only'`);
     }
     if (typeof options?.category === 'string' && options.category.trim().length > 0) {
       clauses.push('category = ?');
@@ -1190,6 +1196,9 @@ export const createAgentMemoryRepository = (
     }
     if (!options?.includeExcluded) {
       filterClauses.push(`m.privacy_level != 'excluded_from_ai'`);
+    }
+    if (options?.includeLocalOnly === false) {
+      filterClauses.push(`m.privacy_level != 'local_only'`);
     }
     if (Array.isArray(options?.domains) && options.domains.length > 0) {
       const placeholders = options.domains.map(() => '?').join(', ');

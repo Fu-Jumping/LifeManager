@@ -296,6 +296,13 @@ const matchesStatusFilter = (
   }
 };
 
+const TASK_SCENE_ZH_ALIASES: Record<string, string> = {
+  study: '学习',
+  work: '工作',
+  life: '生活',
+  health: '健康',
+};
+
 const collectSearchableText = (
   collection: QueryableCollection,
   item: Record<string, unknown>,
@@ -307,8 +314,11 @@ const collectSearchableText = (
       .join(' ');
 
   switch (collection) {
-    case 'tasks':
-      return pick(item.title, item.description, item.scene, item.quadrant);
+    case 'tasks': {
+      const sceneAlias =
+        typeof item.scene === 'string' ? TASK_SCENE_ZH_ALIASES[item.scene] : undefined;
+      return pick(item.title, item.description, item.scene, sceneAlias, item.quadrant);
+    }
     case 'habits':
       return pick(item.title, item.unit);
     case 'habitRecords':
@@ -330,7 +340,7 @@ const collectSearchableText = (
     case 'courseExceptions':
       return pick(item.reason, item.note, item.type);
     case 'progressRecords':
-      return pick(item.note, item.taskId);
+      return pick(item.title, item.note, item.unit, item.taskId);
     case 'weeklyReviews':
       return pick(item.content, item.nextWeekPlan);
   }

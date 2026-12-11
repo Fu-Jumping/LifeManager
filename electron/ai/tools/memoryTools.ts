@@ -10,6 +10,7 @@ import {
   listSoftCommitmentSummaries,
   MAX_ACTIVE_SOFT_COMMITMENTS,
 } from '../memory/softCommitments';
+import { containsSensitiveCredential } from '../memory/memoryGuards';
 import { freezeToolDefinitions } from '../toolSchemaFreeze';
 import { computeIdempotencyKey } from './hitlGate';
 import type {
@@ -341,6 +342,15 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
         );
       }
 
+      const credentialCheck = containsSensitiveCredential(`${titleRes.value}\n${contentRes.value}`);
+      if (credentialCheck.matched) {
+        return blockedOutcome(
+          'permission_denied',
+          '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入长期记忆（即便是仅本地展示也不允许）。',
+          false,
+        );
+      }
+
       const saved = deps.memoryRepo.addMemoryItem({
         memoryType,
         domain: domainRes.value,
@@ -432,6 +442,15 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           'validation_error',
           '软承诺内容过于笼统或属于巴纳姆式泛化描述，请写明具体可落地的小约定。',
           true,
+        );
+      }
+
+      const credentialCheck = containsSensitiveCredential(`${titleRes.value}\n${contentRes.value}`);
+      if (credentialCheck.matched) {
+        return blockedOutcome(
+          'permission_denied',
+          '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入软承诺。',
+          false,
         );
       }
 
@@ -747,6 +766,17 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           'validation_error',
           '画像建议值过于空泛或属于巴纳姆式笼统描述，请给出具体可核查的表述。',
           true,
+        );
+      }
+
+      const credentialCheck = containsSensitiveCredential(
+        `${proposedValueRes.value}\n${rationaleRes.value}`,
+      );
+      if (credentialCheck.matched) {
+        return blockedOutcome(
+          'permission_denied',
+          '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入个人画像。',
+          false,
         );
       }
 

@@ -757,4 +757,60 @@ describe('readTools', () => {
       expect(data.entries.map((e) => e.date)).toEqual(['2026-10-18']);
     }
   });
+
+  it('records.query matches Chinese task scene aliases (e.g. 学习 -> study) and progressRecords titles', async () => {
+    const snapshot = buildSampleSnapshot();
+    snapshot.tasks.push({
+      id: 't-study-scene',
+      title: '高数错题整理',
+      status: 'todo',
+      scene: 'study',
+      planDate: '2026-10-18',
+      dateMode: 'single',
+      isDailyPlan: true,
+      estimatedTime: 60,
+      timeSpent: 0,
+      createdAt: ISO,
+      updatedAt: ISO,
+    });
+    snapshot.progressRecords.push({
+      id: 'pr-title-1',
+      title: '毕业论文进度',
+      unitType: 'count',
+      currentValue: 45,
+      targetValue: 100,
+      unit: '%',
+      date: '2026-10-18',
+      createdAt: ISO,
+    } as DBData['progressRecords'][number]);
+    const bus = createAgentToolRegistry(createReadTools({ getSnapshot: () => snapshot }));
+
+    const studyTasks = await bus.executeToolCall(
+      {
+        id: 'q-scene-zh',
+        name: 'records.query',
+        args: { collection: 'tasks', keyword: '学习' },
+      },
+      makeContext(),
+    );
+    expect(studyTasks.kind).toBe('ok');
+    if (studyTasks.kind === 'ok') {
+      const items = (studyTasks.data as { items: Array<{ id: string }> }).items;
+      expect(items.map((item) => item.id)).toContain('t-study-scene');
+    }
+
+    const thesisProgress = await bus.executeToolCall(
+      {
+        id: 'q-prog-title',
+        name: 'records.query',
+        args: { collection: 'progressRecords', keyword: '毕业论文' },
+      },
+      makeContext(),
+    );
+    expect(thesisProgress.kind).toBe('ok');
+    if (thesisProgress.kind === 'ok') {
+      const items = (thesisProgress.data as { items: Array<{ id: string }> }).items;
+      expect(items.map((item) => item.id)).toContain('pr-title-1');
+    }
+  });
 });

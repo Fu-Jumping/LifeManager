@@ -65,6 +65,44 @@ const INDENTED_OR_LIST_LINE_REGEX = /^(?:\s{2,}|\t|\s*(?:[-*•]|\d+[.)、])\s+)
 const DYNAMIC_CONTEXT_HEADER_REGEX = /^\s*\[动态运行上下文\]\s*$/u;
 const DYNAMIC_CONTEXT_BULLET_REGEX = /^\s*-\s*(?:当前时间|昼夜时段|情绪状态|当前视图路由|选中日期|选中任务ID|选中笔记路径|选中日期范围|视图附加状态)\s*[:：]/u;
 
+const SENSITIVE_CREDENTIAL_EXPLICIT_VALUE_REGEX =
+  /(?:网银密码|银行卡密码|支付密码|登录密码|开机密码|交易密码|账号密码|密保|密码|口令|password|passwd|passcode|pin\s*码)\s*(?:是|为|[:：=])\s*[A-Za-z0-9!@#$%^&*_+\-=?.]{4,}/iu;
+
+const SENSITIVE_CREDENTIAL_ADJACENT_SECRET_REGEX =
+  /(?:网银密码|银行卡密码|支付密码|登录密码|开机密码|交易密码|账号密码|密保|密码|口令|password|passwd|passcode|pin\s*码)\s*(?:（|\()?\s*(?=[A-Za-z0-9!@#$%^&*_+\-=?.]*[\d!@#$%^&*_+\-=?.])[A-Za-z0-9!@#$%^&*_+\-=?.]{4,}/iu;
+
+const SENSITIVE_CREDENTIAL_PREFIX_OR_KEY_REGEX =
+  /(?:\b(?:Pwd#[A-Za-z0-9!@#$%^&*_+\-=?.]{3,}|sk-[A-Za-z0-9_-]{16,}|pk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._-]{20,})\b|-----BEGIN\s+[A-Z ]*PRIVATE KEY-----)/;
+
+const SENSITIVE_BANK_CARD_REGEX = /(?:银行卡|卡号|信用卡).{0,8}\b\d{16,19}\b/u;
+
+/**
+ * 检测文本中是否疑似夹带明文密码、API 密钥、私钥或银行卡号等高敏凭证（避免误杀不含具体值的普通提醒）。
+ */
+export const containsSensitiveCredential = (
+  text: string,
+): { matched: boolean; reason?: string } => {
+  if (typeof text !== 'string' || text.trim().length === 0) {
+    return { matched: false };
+  }
+  const normalized = text.trim();
+
+  if (SENSITIVE_CREDENTIAL_PREFIX_OR_KEY_REGEX.test(normalized)) {
+    return { matched: true, reason: '检测到疑似明文密码标记或 API/私钥凭证特征' };
+  }
+  if (
+    SENSITIVE_CREDENTIAL_EXPLICIT_VALUE_REGEX.test(normalized)
+    || SENSITIVE_CREDENTIAL_ADJACENT_SECRET_REGEX.test(normalized)
+  ) {
+    return { matched: true, reason: '检测到疑似明文密码或口令值' };
+  }
+  if (SENSITIVE_BANK_CARD_REGEX.test(normalized)) {
+    return { matched: true, reason: '检测到疑似银行卡/信用卡卡号' };
+  }
+
+  return { matched: false };
+};
+
 export interface BuildMemoryTailContextInput {
   memoryRepo: AgentMemoryRepository;
   userInput: string;
@@ -249,11 +287,11 @@ const buildProfileSection = (
     return '';
   }
 
-  const rawFields = memoryRepo.getProfileFields({ includeExcluded: false });
+  const rawFields = memoryRepo.getProfileFields({ includeExcluded: false, includeLocalOnly: false });
   const eligible = sortProfileFieldsForTail(
     rawFields.filter(
       (field) =>
-        field.privacyLevel !== 'excluded_from_ai' &&
+        field.privacyLevel === 'standard' &&
         field.valueText.trim().length > 0 &&
         !isBarnumOrVagueStatement(field.valueText),
     ),
@@ -287,7 +325,7 @@ const formatMemoryLine = (item: MemorySearchResult): string => {
 };
 
 const isEligibleMemoryForContext = (item: MemorySearchResult): boolean => {
-  if (item.privacyLevel === 'excluded_from_ai') {
+  if (item.privacyLevel !== 'standard') {
     return false;
   }
   if (item.status !== 'active' || item.invalidAt !== null) {
@@ -318,6 +356,7 @@ const buildMemoriesSection = (
     includeArchived: false,
     includeInvalidated: false,
     includeExcluded: false,
+    includeLocalOnly: false,
     limit: 15,
     nowIso,
   });

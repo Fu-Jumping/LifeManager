@@ -5,10 +5,15 @@ import { createAgentMemoryRepository } from '../../storage/agentMemoryRepository
 import { ensureSchema } from '../../storage/schema';
 import { SqliteStore } from '../../storage/sqliteStore';
 import {
+  formatSoftCommitmentsForContext,
+  listSoftCommitmentSummaries,
+} from './softCommitments';
+import {
   MEMORY_TOKEN_BUDGET_DEFAULT,
   PROFILE_FIELD_SLOTS_MAX,
   PROFILE_TOKEN_BUDGET_DEFAULT,
   buildMemoryTailContext,
+  containsSensitiveCredential,
   estimateTokenCount,
   isBarnumOrVagueStatement,
   sanitizeUserUtteranceForMemory,
@@ -373,5 +378,168 @@ describe('memoryGuards', () => {
     expect(guarded).toBe('');
 
     db.close();
+  });
+
+  it('local_only 画像、离散记忆与软承诺不得注入上下文尾部，但本地仓库默认与 includeExcluded 查询仍可见', () => {
+    const store = SqliteStore.open(':memory:');
+    const repo = createAgentMemoryRepository(store.getDatabase());
+    const nowIso = '2026-10-20T10:00:00.000Z';
+
+    repo.upsertProfileField({
+      fieldKey: 'local_only_secret',
+      category: 'personal',
+      label: '仅本地称呼',
+      valueText: '仅本地可见昵称：阿明',
+      actor: 'user',
+      authority: 'user_locked',
+      privacyLevel: 'local_only',
+      confidence: 1,
+      nowIso,
+    });
+    repo.upsertProfileField({
+      fieldKey: 'standard_name',
+      category: 'identity',
+      label: '称呼偏好',
+      valueText: '小付',
+      actor: 'user',
+      authority: 'user_locked',
+      privacyLevel: 'standard',
+      confidence: 1,
+      nowIso,
+    });
+
+    repo.addMemoryItem({
+      id: 'mem-local-only',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '仅本地图书馆笔记',
+      content: '每天 21:00 在图书馆写仅本地保存的复盘',
+      privacyLevel: 'local_only',
+      importance: 10,
+      confidence: 1,
+      validFrom: nowIso,
+      createdAt: nowIso,
+    });
+    repo.addMemoryItem({
+      id: 'mem-standard',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '公开图书馆计划',
+      content: '每天 19:00 在图书馆二楼复习英语 1 小时',
+      privacyLevel: 'standard',
+      importance: 8,
+      confidence: 0.9,
+      validFrom: nowIso,
+      createdAt: nowIso,
+    });
+
+    repo.addMemoryItem({
+      id: 'commit-local-only',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '仅本地软承诺',
+      content: '本周每天 22:30 放下手机休息',
+      privacyLevel: 'local_only',
+      importance: 9,
+      confidence: 1,
+      validFrom: nowIso,
+      createdAt: nowIso,
+    });
+    repo.addMemoryItem({
+      id: 'commit-standard',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '公开软承诺',
+      content: '本周喝水保持 1500ml 以上',
+      privacyLevel: 'standard',
+      importance: 7,
+      confidence: 0.9,
+      validFrom: nowIso,
+      createdAt: nowIso,
+    });
+
+    const aiCommitments = listSoftCommitmentSummaries({
+      memoryRepo: repo,
+      nowIso,
+      includeLocalOnly: false,
+    });
+    expect(aiCommitments.map((item) => item.memoryId)).toEqual(['commit-standard']);
+
+    const tail = buildMemoryTailContext({
+      memoryRepo: repo,
+      userInput: '帮我规划今天在图书馆的复习和休息安排',
+      softCommitmentsSection: formatSoftCommitmentsForContext(aiCommitments),
+      nowIso,
+    });
+
+    const profileBlock = tail.match(/<stable_user_profile>([\s\S]*?)<\/stable_user_profile>/)?.[1] ?? '';
+    const softBlock = tail.match(/<active_soft_commitments>([\s\S]*?)<\/active_soft_commitments>/)?.[1] ?? '';
+    const recalledBlock = tail.match(/<recalled_memories>([\s\S]*?)<\/recalled_memories>/)?.[1] ?? '';
+
+    expect(profileBlock).toContain('称呼偏好: 小付');
+    expect(profileBlock).not.toContain('仅本地可见昵称：阿明');
+
+    expect(softBlock).toContain('公开软承诺');
+    expect(softBlock).not.toContain('仅本地软承诺');
+
+    expect(recalledBlock).toContain('公开图书馆计划');
+    expect(recalledBlock).not.toContain('仅本地图书馆笔记');
+
+    // 本地仓库与界面查看（默认及 includeExcluded: true）仍可读出 local_only 记录
+    const allProfileFields = repo.getProfileFields({ includeExcluded: true });
+    expect(allProfileFields.some((f) => f.fieldKey === 'local_only_secret')).toBe(true);
+
+    const allMemories = repo.searchMemories({ includeExcluded: true });
+    expect(allMemories.some((m) => m.id === 'mem-local-only')).toBe(true);
+    expect(allMemories.some((m) => m.id === 'commit-local-only')).toBe(true);
+
+    const localCommitments = listSoftCommitmentSummaries({
+      memoryRepo: repo,
+      nowIso,
+    });
+    expect(localCommitments.map((item) => item.memoryId)).toEqual(
+      expect.arrayContaining(['commit-local-only', 'commit-standard']),
+    );
+
+    // 二次防御：即使下游仓储误返回 local_only 记录，memoryGuards 也必须拦截
+    const leakyLocalOnlyRepo = {
+      ...repo,
+      getProfileFields: vi.fn(() => repo.getProfileFields({ includeExcluded: true }).filter((f) => f.privacyLevel === 'local_only')),
+      searchMemories: vi.fn(() => repo.searchMemories({ includeExcluded: true }).filter((m) => m.privacyLevel === 'local_only')),
+    };
+    expect(
+      buildMemoryTailContext({
+        memoryRepo: leakyLocalOnlyRepo,
+        userInput: '图书馆',
+        nowIso,
+      }),
+    ).toBe('');
+
+    store.close();
+  });
+
+  it('明文密码与高敏凭证守卫：精准拦截真实密钥、密码口令与卡号，放行普通提醒', () => {
+    const blockedSamples = [
+      '网银密码 Pwd#987654',
+      '我的支付密码是 884512',
+      'password=MySecret_2026',
+      'API Key: sk-1234567890abcdef123456',
+      '密钥 pk-testtoken_12345678901234',
+      '信用卡卡号 6222021001123456789',
+    ];
+    for (const sample of blockedSamples) {
+      expect(containsSensitiveCredential(sample).matched, `应拦截凭证: ${sample}`).toBe(true);
+    }
+
+    const safeSamples = [
+      '提醒我明天去修改网银密码',
+      '使用密码管理器保存账号',
+      '明天交材料',
+      '今天喝水 500ml，晚上 23:30 睡',
+      '高数第三章中值定理证明题复习',
+    ];
+    for (const sample of safeSamples) {
+      expect(containsSensitiveCredential(sample).matched, `不应误杀正常文本: ${sample}`).toBe(false);
+    }
   });
 });

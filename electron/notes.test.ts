@@ -299,6 +299,68 @@ describe('electron notes handlers', () => {
     expect(result?.results).toHaveLength(2);
   });
 
+  it('searchNotes supports multi-keyword queries and ranks by matched token coverage', async () => {
+    const mod = await import('./notes');
+    const root = 'C:\\Documents\\LifeManager\\Notes';
+
+    fsMock.readdir.mockImplementation(async (dirPath: string) => {
+      if (dirPath === root) {
+        return [
+          makeDirent('partial-hit.md', 'file'),
+          makeDirent('single-hit.md', 'file'),
+          makeDirent('projects', 'directory'),
+        ];
+      }
+
+      if (dirPath === `${root}\\projects`) {
+        return [makeDirent('thesis-outline.md', 'file')];
+      }
+
+      return [];
+    });
+
+    fsMock.readFile.mockImplementation(async (filePath: string) => {
+      if (filePath.endsWith('thesis-outline.md')) {
+        return '# 毕业论文开题提纲\n采用中文预分词与 BM25 排序实现本地全量检索。';
+      }
+
+      if (filePath.endsWith('partial-hit.md')) {
+        return '# 中文预分词笔记\n这里只讨论了 BM25 排序。';
+      }
+
+      if (filePath.endsWith('single-hit.md')) {
+        return '# 杂记\n仅仅提到了 BM25 算法。';
+      }
+
+      throw new Error(`Unexpected readFile for ${filePath}`);
+    });
+
+    const results = await mod.searchNotes(root, '开题提纲 中文预分词 BM25');
+
+    expect(results).toHaveLength(2);
+    expect(results[0]).toMatchObject({
+      title: 'thesis-outline.md',
+      relativePath: 'projects\\thesis-outline.md',
+      matchType: 'content',
+    });
+    expect(results[0]?.excerpt).toContain('开题提纲');
+    expect(Object.keys(results[0] ?? {}).sort()).toEqual([
+      'excerpt',
+      'matchType',
+      'path',
+      'relativePath',
+      'title',
+    ]);
+    expect(results[1]).toMatchObject({
+      title: 'partial-hit.md',
+      relativePath: 'partial-hit.md',
+      matchType: 'content',
+    });
+
+    const punctuationResults = await mod.searchNotes(root, '开题提纲，中文预分词/BM25');
+    expect(punctuationResults[0]?.relativePath).toBe('projects\\thesis-outline.md');
+  });
+
   it('export creates a dedicated hidden window and waits for the export-ready signal before printing', async () => {
     const mod = await import('./notes');
     const parentWindow = new BrowserWindowMock({ show: true });
