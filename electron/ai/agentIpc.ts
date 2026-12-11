@@ -141,6 +141,7 @@ export const createAIAgentService = (
   // 仅在本次 resume 生命周期内暂存预期版本号，支撑重启后跨 mutateDB 队列的二次同步 OCC 检查。
   const resumeVersionsByKey = new Map<string, AgentExpectedVersion[]>();
   const resumeVersionsByToolCallId = new Map<string, AgentExpectedVersion[]>();
+  const resumeIdempotencyKeyByToolCallId = new Map<string, string>();
   const committedExecutionKeys = new Set<string>();
   const skillStatesByRun = new Map<string, RunSkillState>();
   const incognitoRunIds = new Set<string>();
@@ -225,6 +226,27 @@ export const createAIAgentService = (
       hasExecutedIdempotencyKey: (key) => committedExecutionKeys.has(key),
     });
 
+    const recordCommittedExecution = (ctx: {
+      currentToolCallId?: string;
+      approvedToolCallIds?: ReadonlySet<string>;
+      approvedIdempotencyKeys?: ReadonlySet<string>;
+    }): void => {
+      const callId = ctx.currentToolCallId ?? '';
+      if (!callId || !ctx.approvedToolCallIds?.has(callId)) {
+        return;
+      }
+      const exactKey = resumeIdempotencyKeyByToolCallId.get(callId);
+      if (exactKey) {
+        committedExecutionKeys.add(exactKey);
+        return;
+      }
+      if (ctx.approvedIdempotencyKeys && ctx.approvedIdempotencyKeys.size === 1) {
+        for (const onlyKey of ctx.approvedIdempotencyKeys) {
+          committedExecutionKeys.add(onlyKey);
+        }
+      }
+    };
+
     const wrappedWriteTools = writeTools.map((tool) => ({
       ...tool,
       execute: async (
@@ -233,12 +255,7 @@ export const createAIAgentService = (
       ) => {
         const outcome = await tool.execute(args, ctx);
         if (outcome.kind === 'ok') {
-          const matchedApproved = ctx.approvedToolCallIds?.has(ctx.currentToolCallId ?? '');
-          if (matchedApproved) {
-            for (const key of ctx.approvedIdempotencyKeys ?? []) {
-              committedExecutionKeys.add(key);
-            }
-          }
+          recordCommittedExecution(ctx);
         }
         return outcome;
       },
@@ -256,14 +273,7 @@ export const createAIAgentService = (
             : ctx;
         const outcome = await tool.execute(args, effectiveCtx);
         if (outcome.kind === 'ok') {
-          const matchedApproved = effectiveCtx.approvedToolCallIds?.has(
-            effectiveCtx.currentToolCallId ?? '',
-          );
-          if (matchedApproved) {
-            for (const key of effectiveCtx.approvedIdempotencyKeys ?? []) {
-              committedExecutionKeys.add(key);
-            }
-          }
+          recordCommittedExecution(effectiveCtx);
         }
         return outcome;
       },
@@ -431,8 +441,13 @@ export const createAIAgentService = (
     const loadedDrafts = pending ? parsePendingActionsFromStateJson(pending.stateJson) : [];
     const registeredKeys: string[] = [];
     const registeredCallIds: string[] = [];
+    const registeredIdempotencyCallIds: string[] = [];
 
     for (const draft of loadedDrafts) {
+      if (draft.toolCallId && draft.idempotencyKey) {
+        resumeIdempotencyKeyByToolCallId.set(draft.toolCallId, draft.idempotencyKey);
+        registeredIdempotencyCallIds.push(draft.toolCallId);
+      }
       if (Array.isArray(draft.expectedVersions) && draft.expectedVersions.length > 0) {
         if (draft.idempotencyKey) {
           resumeVersionsByKey.set(draft.idempotencyKey, draft.expectedVersions);
@@ -464,6 +479,9 @@ export const createAIAgentService = (
       }
       for (const callId of registeredCallIds) {
         resumeVersionsByToolCallId.delete(callId);
+      }
+      for (const callId of registeredIdempotencyCallIds) {
+        resumeIdempotencyKeyByToolCallId.delete(callId);
       }
     }
   };

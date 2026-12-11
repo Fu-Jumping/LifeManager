@@ -1096,4 +1096,115 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
       store.close();
     }
   });
+
+  it('executes multiple approved Tier B tools in a single resume batch cleanly without false duplicate_idempotency', async () => {
+    const { store, notesRoot, mutateDB } = await setupRealEnvironment();
+
+    try {
+      const memoryRepo = createAgentMemoryRepository(store.getDatabase());
+      const obsoleteMemory = memoryRepo.addMemoryItem({
+        memoryType: 'episodic',
+        domain: 'study',
+        title: '旧版自习室位置',
+        content: '去年常去一楼自习室',
+        validFrom: '2026-12-01T08:00:00.000Z',
+        importance: 4,
+        actor: 'user',
+      });
+
+      const { registry } = createStubRegistry([
+        () => ({
+          surface: 'chat-completions',
+          message: 'batch-two-tier-b',
+          text: '',
+          toolCalls: [
+            {
+              id: 'call-batch-tasks',
+              name: 'tasks.batch_reschedule',
+              argumentsRaw: JSON.stringify({
+                items: [
+                  { taskId: 'task-1', planDate: '2026-12-16' },
+                  { taskId: 'task-2', planDate: '2026-12-16' },
+                ],
+              }),
+              argumentsParsed: {
+                items: [
+                  { taskId: 'task-1', planDate: '2026-12-16' },
+                  { taskId: 'task-2', planDate: '2026-12-16' },
+                ],
+              },
+            },
+            {
+              id: 'call-forget-mem',
+              name: 'memory.forget',
+              argumentsRaw: JSON.stringify({ memoryId: obsoleteMemory.id, reason: '清理旧位置记忆' }),
+              argumentsParsed: { memoryId: obsoleteMemory.id, reason: '清理旧位置记忆' },
+            },
+          ],
+          finishReason: 'tool_calls',
+        }),
+        (req) => {
+          const toolMessages = req.messages.filter((m) => m.role === 'tool');
+          expect(toolMessages).toHaveLength(2);
+          expect(toolMessages[0].content).toContain('"ok":true');
+          expect(toolMessages[1].content).toContain('"forgotten":true');
+          return {
+            surface: 'chat-completions',
+            message: 'batch-done',
+            text: '两项待确认操作已同时执行完成。',
+            toolCalls: [],
+            finishReason: 'stop',
+          };
+        },
+      ]);
+
+      const service = createAIAgentService({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => 'sk-test-key',
+        registry,
+        now: () => '2026-12-11T16:00:00.000Z',
+      });
+
+      const paused = await service.run({
+        runId: 'run-multi-tier-b',
+        sessionId: 'session-multi-tier-b',
+        assistantMessageId: 'msg-multi-tier-b',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        input: '顺延两个任务并彻底忘掉旧自习室记忆',
+      });
+
+      expect(paused.status).toBe('awaiting_approval');
+      expect(paused.pendingActions).toHaveLength(2);
+
+      const resumed = await service.resume({
+        runId: 'run-multi-tier-b',
+        approvedToolCallIds: ['call-batch-tasks', 'call-forget-mem'],
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+      });
+
+      expect(resumed.ok).toBe(true);
+      expect(resumed.status).toBe('completed');
+      expect(store.data.tasks.find((t) => t.id === 'task-1')?.planDate).toBe('2026-12-16');
+      expect(memoryRepo.getMemoryItem(obsoleteMemory.id)).toBeNull();
+
+      // 同一 runId 再次重复恢复必须被拒绝
+      const secondResume = await service.resume({
+        runId: 'run-multi-tier-b',
+        approvedToolCallIds: ['call-batch-tasks', 'call-forget-mem'],
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+      });
+      expect(secondResume.ok).toBe(false);
+    } finally {
+      store.close();
+    }
+  });
 });
