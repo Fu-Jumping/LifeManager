@@ -1,0 +1,377 @@
+// @vitest-environment node
+import Database from 'better-sqlite3';
+import { describe, expect, it, vi } from 'vitest';
+import { createAgentMemoryRepository } from '../../storage/agentMemoryRepository';
+import { ensureSchema } from '../../storage/schema';
+import { SqliteStore } from '../../storage/sqliteStore';
+import {
+  MEMORY_TOKEN_BUDGET_DEFAULT,
+  PROFILE_FIELD_SLOTS_MAX,
+  PROFILE_TOKEN_BUDGET_DEFAULT,
+  buildMemoryTailContext,
+  estimateTokenCount,
+  isBarnumOrVagueStatement,
+  sanitizeUserUtteranceForMemory,
+} from './memoryGuards';
+
+describe('memoryGuards', () => {
+  it('导出默认槽位上限与预算常量，并准确估算中英文混合 Token 数', () => {
+    expect(PROFILE_FIELD_SLOTS_MAX).toBe(12);
+    expect(PROFILE_TOKEN_BUDGET_DEFAULT).toBe(700);
+    expect(MEMORY_TOKEN_BUDGET_DEFAULT).toBe(900);
+
+    expect(estimateTokenCount('')).toBe(0);
+    expect(estimateTokenCount('hello world')).toBeGreaterThanOrEqual(3);
+    expect(estimateTokenCount('hello world')).toBeLessThanOrEqual(5);
+
+    const zhTokens = estimateTokenCount('每天晚上十一点准时入睡');
+    expect(zhTokens).toBeGreaterThanOrEqual(14);
+    expect(zhTokens).toBeLessThanOrEqual(20);
+
+    const mixedTokens = estimateTokenCount('每天 23:00 前睡觉，14:00 后不喝 coffee。');
+    expect(mixedTokens).toBeGreaterThan(estimateTokenCount('hello world'));
+  });
+
+  it('反巴纳姆守卫：拒绝星座算命体与空洞人格标签，放行带具体行为锚点的事实与偏好', () => {
+    const barnumCases = [
+      '',
+      '   ',
+      '有时外向有时内向',
+      '追求进步又渴望安稳',
+      '内心细腻敏感',
+      '顺应内心节律',
+      '容易被外界干扰又想突破',
+      '表面开朗其实骨子里很敏感',
+      '外冷内热，慢热型人格',
+      'INFP 人格，拥有丰富精神世界，偶尔迷茫',
+      '双鱼座性格，水逆期间情绪波动明显',
+      '希望多一点松弛感，成为更好的自己',
+      'Sometimes extroverted and sometimes introverted, seeks growth yet craves stability',
+    ];
+
+    for (const statement of barnumCases) {
+      expect(isBarnumOrVagueStatement(statement), `应拦截空洞语句: ${statement}`).toBe(true);
+    }
+
+    const concreteCases = [
+      '23:00',
+      '07:30',
+      '小付',
+      '上午 9:00-11:30',
+      '每天早上 7:30 起床，14:00 后不再喝咖啡',
+      '虽然平时容易被外界干扰，但每天 20:00 会在图书馆刷高数 2 小时',
+      '平时性格偏内向，希望每周三组会前 30 分钟给我发简短提纲',
+      '回复请简短直接，分点列出，不要使用表情符号',
+      '正在备考 2027 年考研数学和英语',
+      '对花生和海鲜过敏，不吃香菜',
+    ];
+
+    for (const statement of concreteCases) {
+      expect(isBarnumOrVagueStatement(statement), `应放行具体锚点: ${statement}`).toBe(false);
+    }
+  });
+
+  it('防自污染清理：剥离 AI 助手引用块、注入标签与 Markdown 引用行，保留用户真实表达', () => {
+    const dirtyInput = [
+      '<stable_user_profile>',
+      '- [user_locked] 称呼偏好: 旧称呼',
+      '</stable_user_profile>',
+      '<active_soft_commitments>',
+      '- 本周尝试跑一次步',
+      '</active_soft_commitments>',
+      '<recalled_memories>',
+      '- [semantic/diet] 每天喝两杯冰拿铁',
+      '</recalled_memories>',
+      '> AI助手: 我记得你平时早上 6:30 起床，而且喜欢喝拿铁。',
+      '> 如需调整请告诉我。',
+      'AI助手: 这是之前帮你总结的作息：',
+      '- 晚上 22:30 入睡',
+      '- 上午喝美式咖啡',
+      '',
+      '其实我现在改到 23:30 睡，早上 7:30 起床，以后请叫我阿哲。',
+    ].join('\n');
+
+    const cleaned = sanitizeUserUtteranceForMemory(dirtyInput);
+    expect(cleaned).toBe('其实我现在改到 23:30 睡，早上 7:30 起床，以后请叫我阿哲。');
+
+    // 当 AI助手: 后紧跟用户第一人称更正（无空行分隔）时，不误删用户更正
+    const inlineCorrection = 'AI助手: 你之前说过喜欢喝拿铁。\n我现在改喝无糖绿茶了';
+    expect(sanitizeUserUtteranceForMemory(inlineCorrection)).toBe('我现在改喝无糖绿茶了');
+  });
+
+  it('buildMemoryTailContext：零泄露 excluded_from_ai、过滤 Barnum/非激活记忆、按权威度排序与预算裁剪', () => {
+    const store = SqliteStore.open(':memory:');
+    const repo = createAgentMemoryRepository(store.getDatabase());
+    const nowIso = '2026-10-20T10:00:00.000Z';
+
+    // 1. 插入 14 个画像字段（含 1 个 excluded_from_ai、1 个 Barnum、以及混合权威度）
+    repo.upsertProfileField({
+      fieldKey: 'private_secret',
+      category: 'personal',
+      label: '私密记录',
+      valueText: '绝不允许注入给 AI 的私人健康信息',
+      actor: 'user',
+      authority: 'user_locked',
+      privacyLevel: 'excluded_from_ai',
+      confidence: 1.0,
+      nowIso,
+    });
+    repo.upsertProfileField({
+      fieldKey: 'barnum_trait',
+      category: 'personal',
+      label: '性格描述',
+      valueText: '有时外向有时内向，顺应内心节律',
+      actor: 'ai',
+      confidence: 0.99,
+      nowIso,
+    });
+
+    // 2 个 user_locked，2 个 user_edited，10 个 ai_inferred -> 可用共 14 个，最终必须截断为 12 个
+    repo.upsertProfileField({
+      fieldKey: 'preferred_name',
+      category: 'identity',
+      label: '称呼偏好',
+      valueText: '小付',
+      actor: 'user',
+      authority: 'user_locked',
+      confidence: 0.95,
+      nowIso,
+    });
+    repo.upsertProfileField({
+      fieldKey: 'sleep_target',
+      category: 'wellness',
+      label: '目标入睡时间',
+      valueText: '23:00',
+      actor: 'user',
+      authority: 'user_locked',
+      confidence: 0.8,
+      nowIso,
+    });
+    repo.upsertProfileField({
+      fieldKey: 'wake_target',
+      category: 'wellness',
+      label: '目标起床时间',
+      valueText: '07:00',
+      actor: 'user',
+      authority: 'user_edited',
+      confidence: 0.9,
+      nowIso,
+    });
+    repo.upsertProfileField({
+      fieldKey: 'communication_style',
+      category: 'communication',
+      label: '沟通偏好',
+      valueText: '回复简短直接、分点列出',
+      actor: 'user',
+      authority: 'user_edited',
+      confidence: 0.75,
+      nowIso,
+    });
+
+    for (let i = 1; i <= 10; i += 1) {
+      repo.upsertProfileField({
+        fieldKey: `routine_${String(i).padStart(2, '0')}`,
+        category: 'routine',
+        label: `日常习惯${i}`,
+        valueText: `每天 ${String(8 + (i % 10)).padStart(2, '0')}:00 打卡练习 ${i * 10} 分钟`,
+        actor: 'ai',
+        authority: 'ai_inferred',
+        confidence: 0.5 + i * 0.04,
+        nowIso,
+      });
+    }
+
+    // 2. 插入离散记忆（含 excluded_from_ai、invalidated、archived、Barnum 与有效记忆）
+    repo.addMemoryItem({
+      id: 'mem-excluded',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '图书馆私密日记',
+      content: '每天在图书馆写不可公开的私人内容',
+      privacyLevel: 'excluded_from_ai',
+      importance: 10,
+      confidence: 1,
+      validFrom: nowIso,
+      createdAt: nowIso,
+    });
+    const oldMem = repo.addMemoryItem({
+      id: 'mem-invalidated',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '旧图书馆计划',
+      content: '每天下午在图书馆一楼自习',
+      validFrom: '2026-10-01T08:00:00.000Z',
+      createdAt: '2026-10-01T08:00:00.000Z',
+    });
+    repo.invalidateMemoryItem(oldMem.id, { invalidAt: nowIso });
+    repo.addMemoryItem({
+      id: 'mem-archived',
+      memoryType: 'episodic',
+      domain: 'study',
+      title: '已归档图书馆笔记',
+      content: '上个月在图书馆借过一本书',
+      status: 'archived',
+      validFrom: '2026-09-01T08:00:00.000Z',
+      createdAt: '2026-09-01T08:00:00.000Z',
+    });
+    repo.addMemoryItem({
+      id: 'mem-barnum',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '图书馆感悟',
+      content: '追求进步又渴望安稳，内心细腻敏感',
+      importance: 9,
+      validFrom: nowIso,
+      createdAt: nowIso,
+    });
+    repo.addMemoryItem({
+      id: 'mem-valid-1',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '图书馆高数冲刺策略',
+      content: '每周三次在图书馆二楼自习室刷高数真题 2 小时',
+      importance: 9,
+      confidence: 0.95,
+      validFrom: '2026-10-18T08:00:00.000Z',
+      createdAt: '2026-10-18T08:00:00.000Z',
+    });
+    repo.addMemoryItem({
+      id: 'mem-valid-2',
+      memoryType: 'procedural',
+      domain: 'diet',
+      title: '图书馆学习饮品习惯',
+      content: '去图书馆前只带无糖美式咖啡，不买奶茶',
+      importance: 7,
+      confidence: 0.85,
+      validFrom: '2026-10-15T08:00:00.000Z',
+      createdAt: '2026-10-15T08:00:00.000Z',
+    });
+
+    const tail = buildMemoryTailContext({
+      memoryRepo: repo,
+      userInput: '帮我安排今天在图书馆的复习计划',
+      softCommitmentsSection: '- 本周尝试完成两次 45 分钟高数真题训练',
+      nowIso,
+    });
+
+    // 结构完整，且零系统提示词污染
+    expect(tail).toContain('<stable_user_profile>');
+    expect(tail).toContain('</stable_user_profile>');
+    expect(tail).toContain('<active_soft_commitments>');
+    expect(tail).toContain('<recalled_memories>');
+
+    // 严格隔离 excluded_from_ai、Barnum、archived、invalidated
+    expect(tail).not.toContain('绝不允许注入给 AI');
+    expect(tail).not.toContain('不可公开的私人内容');
+    expect(tail).not.toContain('有时外向有时内向');
+    expect(tail).not.toContain('追求进步又渴望安稳');
+    expect(tail).not.toContain('旧图书馆计划');
+    expect(tail).not.toContain('已归档图书馆笔记');
+
+    // 有效记忆召回正常
+    expect(tail).toContain('图书馆高数冲刺策略');
+    expect(tail).toContain('图书馆学习饮品习惯');
+
+    // 画像槽位上限 12 且排序严格遵循 user_locked > user_edited > ai_inferred
+    const profileBlock = tail.match(/<stable_user_profile>([\s\S]*?)<\/stable_user_profile>/)?.[1] ?? '';
+    const profileLines = profileBlock.trim().split('\n');
+    expect(profileLines).toHaveLength(12);
+    expect(profileLines[0]).toContain('[user_locked] 称呼偏好: 小付');
+    expect(profileLines[1]).toContain('[user_locked] 目标入睡时间: 23:00');
+    expect(profileLines[2]).toContain('[user_edited] 目标起床时间: 07:00');
+    expect(profileLines[3]).toContain('[user_edited] 沟通偏好: 回复简短直接、分点列出');
+    // confidence 最低的 routine_01 (0.54) 与 routine_02 (0.58) 应被裁剪掉
+    expect(profileBlock).not.toContain('日常习惯1:');
+    expect(profileBlock).not.toContain('日常习惯2:');
+    expect(profileBlock).toContain('日常习惯10:');
+
+    // 严格预算裁剪测试
+    const tightTail = buildMemoryTailContext({
+      memoryRepo: repo,
+      userInput: '图书馆',
+      nowIso,
+      profileTokenBudget: 95,
+      memoryTokenBudget: 70,
+    });
+    const tightProfile = tightTail.match(/<stable_user_profile>[\s\S]*?<\/stable_user_profile>/)?.[0] ?? '';
+    const tightMemories = tightTail.match(/<recalled_memories>[\s\S]*?<\/recalled_memories>/)?.[0] ?? '';
+    expect(estimateTokenCount(tightProfile)).toBeLessThanOrEqual(95);
+    expect(estimateTokenCount(tightMemories)).toBeLessThanOrEqual(70);
+    expect(tightProfile).toContain('称呼偏好: 小付');
+    expect(tightProfile).not.toContain('日常习惯10');
+    expect(tightMemories).toContain('图书馆高数冲刺策略');
+    expect(tightMemories).not.toContain('图书馆学习饮品习惯');
+
+    store.close();
+  });
+
+  it('当画像、软承诺与记忆均为空时返回空字符串，且二次防御过滤仓储异常漏网的 excluded_from_ai', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const realRepo = createAgentMemoryRepository(db);
+
+    expect(
+      buildMemoryTailContext({
+        memoryRepo: realRepo,
+        userInput: '今天怎么样',
+      }),
+    ).toBe('');
+
+    // 若下游/mock仓储错误返回了 excluded_from_ai 字段，仍须被 memoryGuards 拦截
+    const leakyRepo = {
+      ...realRepo,
+      getProfileFields: vi.fn(() => [
+        {
+          fieldKey: 'leak_field',
+          category: 'personal',
+          label: '隐私',
+          valueText: '每天 23:00 服药记录',
+          authority: 'user_locked' as const,
+          confidence: 1,
+          evidenceCount: 1,
+          evidenceRefs: [],
+          privacyLevel: 'excluded_from_ai' as const,
+          updatedBy: 'user' as const,
+          createdAt: '2026-10-01T00:00:00.000Z',
+          updatedAt: '2026-10-01T00:00:00.000Z',
+        },
+      ]),
+      searchMemories: vi.fn(() => [
+        {
+          id: 'leak-mem',
+          memoryType: 'semantic' as const,
+          domain: 'health',
+          title: '私密',
+          content: '每天 23:00 服药记录',
+          segmentedText: '',
+          tags: [],
+          validFrom: '2026-10-01T00:00:00.000Z',
+          validTo: null,
+          createdAt: '2026-10-01T00:00:00.000Z',
+          invalidAt: null,
+          supersededBy: null,
+          status: 'active' as const,
+          importance: 10,
+          confidence: 1,
+          evidenceCount: 1,
+          lastAccessedAt: null,
+          lastConfirmedAt: '2026-10-01T00:00:00.000Z',
+          pinned: true,
+          authority: 'user_explicit' as const,
+          privacyLevel: 'excluded_from_ai' as const,
+          provenance: [],
+          score: 1,
+          relevanceScore: 1,
+        },
+      ]),
+    };
+
+    const guarded = buildMemoryTailContext({
+      memoryRepo: leakyRepo,
+      userInput: '服药',
+    });
+    expect(guarded).toBe('');
+
+    db.close();
+  });
+});

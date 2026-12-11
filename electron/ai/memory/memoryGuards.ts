@@ -1,0 +1,389 @@
+import type {
+  AgentMemoryRepository,
+  MemorySearchResult,
+  ProfileAuthority,
+  UserProfileField,
+} from '../../storage/agentMemoryRepository';
+
+export const PROFILE_FIELD_SLOTS_MAX = 12;
+export const PROFILE_TOKEN_BUDGET_DEFAULT = 700;
+export const MEMORY_TOKEN_BUDGET_DEFAULT = 900;
+
+const CJK_HANZI_REGEX = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g;
+const FULLWIDTH_PUNCT_REGEX = /[\u3000-\u303f\uff00-\uffef]/g;
+const MEANINGFUL_CHAR_REGEX = /[\u3400-\u4dbf\u4e00-\u9fffA-Za-z0-9]/;
+
+const AUTHORITY_RANK: Record<ProfileAuthority, number> = {
+  user_locked: 3,
+  user_edited: 2,
+  ai_inferred: 1,
+};
+
+const STRONG_CONCRETE_ANCHOR_PATTERNS: readonly RegExp[] = [
+  /(?:^|[^\d])\d{1,2}[:：]\d{2}(?:[^\d]|$)/,
+  /(?:早上|早晨|清晨|上午|中午|下午|傍晚|晚上|夜间|夜里|凌晨|半夜)\s*\d{1,2}\s*点(?:\s*(?:半|\d{1,2}\s*分))?/u,
+  /(?:^|[^\d])(?:[01]?\d|2[0-3])\s*点(?:\s*(?:半|\d{1,2}\s*分))?(?:前|后|左右|整|准时|准点|睡|起|喝|吃|开|去|开始|结束)/u,
+  /\d+(?:\.\d+)?\s*(?:小时|分钟|min|hrs?|hours?|minutes?|公里|km|米|ml|毫升|升|克|kg|斤|公斤|kcal|千卡|大卡|页|道题|题|章|篇|次|组|杯)/iu,
+  /\b(?:19|20)\d{2}[-/年]\d{1,2}/,
+  /\d{1,2}月\d{1,2}[日号]/,
+  /(?:每?周[一二三四五六日天]|工作日|周末)(?:早上|早晨|上午|中午|下午|傍晚|晚上|晚)?(?:去|在|做|写|跑|练|复盘|开|学|看|整理|固定)/u,
+  /(?:叫我|称呼我|喊我|昵称|\bcall\s+me\b)/iu,
+  /(?:简短|简洁|精炼|直接给结论|先给结论|分点|列清单|列表|表格|Markdown|少用感叹号|不要表情|不用emoji|用中文|用英文|\bconcise\b|\bbullet\b)/iu,
+  /(?:咖啡|美式|拿铁|摩卡|卡布|咖啡因|绿茶|红茶|乌龙茶|奶茶|戒糖|控糖|少油|少盐|不吃辣|香菜|花生|海鲜|牛奶|乳糖|麸质|过敏|不耐受|素食|生酮|轻食|夜宵|\bcoffee\b|\bcaffeine\b|\blatte\b|\bamericano\b|\ballergy\b|\blactose\b)/iu,
+  /(?:考研|考公|四级|六级|雅思|托福|GRE|GMAT|法考|CPA|教资|期末|期中|高数|线代|概率论|微积分|数据结构|毕业论文|开题报告|毕设|答辩|面试|周报|LeetCode|TypeScript|React|Python|LifeManager|图书馆|自习室|实验室|操场|健身房|跑步|慢跑|游泳|骑行|力量训练|拉伸|瑜伽|冥想|番茄钟|弹钢琴|练琴)/iu,
+];
+
+const BARNUM_OR_VAGUE_PATTERNS: readonly RegExp[] = [
+  /(?:有时|有时候|偶尔).{0,14}(?:外向|内向|开朗|沉默|社恐|社牛|果断|犹豫|自信|自卑|积极|消极|独立|依赖|理性|感性|早睡|晚睡).{0,14}(?:有时|有时候|但|却|又).{0,14}(?:外向|内向|开朗|沉默|社恐|社牛|果断|犹豫|自信|自卑|积极|消极|独立|依赖|理性|感性|早睡|晚睡)/u,
+  /(?:外向|内向|理性|感性|开朗|敏感|果断|犹豫|坚强|脆弱|自信|自卑).{0,8}(?:与|和|又|但|却|兼备|并存|之间)/u,
+  /(?:追求|渴望|向往)(?:进步|成长|自由|完美|卓越|成功).{0,10}(?:又|但|却|同时).{0,10}(?:渴望|害怕|需要|追求)?(?:安稳|安定|舒适|稳定|确定|平静|松弛)/u,
+  /(?:既|一方面).{1,16}(?:又|也|另一方面|同时).{1,16}(?:渴望|追求|向往|害怕|焦虑|妥协|突破)/u,
+  /(?:容易被|容易受).{0,12}(?:外界|他人|环境|情绪)?(?:干扰|影响|左右).{0,12}(?:又想|但想|也想|渴望)(?:突破|改变|坚持|专注|成长)/u,
+  /(?:表面|外表|看起来).{1,16}(?:其实|内心|实际|骨子里).{1,16}/u,
+  /(?:外冷内热|外柔内刚|嘴硬心软|刀子嘴豆腐心)/u,
+  /(?:内心(?:细腻|敏感|柔软|丰富|强大|脆弱|平静|笃定|世界)|心思细腻|敏感(?:且|而|又)?(?:独立|多疑|善良)|温柔(?:而|且)?坚定|慢热型?(?:人格)?|完美主义(?:倾向|人格|者)?|讨好型人格|回避型|焦虑型依恋)/u,
+  /(?:顺应(?:内心|自然|生命)?(?:的)?节律|跟随内心(?:的声音)?|忠于自己|与自己和解|寻找内心的平静|保持内心的?松弛|精神世界丰富|有自己(?:的)?小宇宙|成为更好的自己|对未知充满好奇|富有同理心|共情能力强|重情重义|直觉敏锐|天生的思考者)/u,
+  /(?:渴望自由与松弛感|多一点松弛感|追求自我成长|注重生活品质|生活态度积极|热爱生活但偶尔迷茫|对未来充满期待|偶尔会感到迷茫|渴望被理解)/u,
+  /(?:星座|水逆|塔罗|运势|星盘|上升星座|太阳星座|命中注定|宇宙能量|磁场|\bMBTI\b|\b(?:INFP|INFJ|INTJ|INTP|ENFP|ENFJ|ENTP|ENTJ|ISFP|ISFJ|ISTP|ISTJ|ESFP|ESFJ|ESTP|ESTJ)\b)/iu,
+  /(?:性格|人格|脾气|气质|心态)(?:比较|偏|很|十分|非常)?(?:温和|善良|细腻|敏感|开朗|内向|外向|复杂|矛盾|佛系|多愁善感|慢热)/u,
+  /^(?:暂无|待定|不知道|一般般|还好|还行|随便|都可以|\bTBD\b|\bN\/A\b|\bnone\b)$/iu,
+  /\b(?:sometimes\s+extrovert(?:ed)?\s+(?:and|sometimes)\s+introvert(?:ed)?|extrovert(?:ed)?\s+and\s+introvert(?:ed)?|seeks?\s+(?:growth|progress)\s+(?:yet|while|and)\s+crav(?:e|es|ing)\s+stability|sensitive\s+(?:on\s+the\s+inside|soul)|follow(?:s|ing)?\s+inner\s+rhythm|easily\s+(?:distracted|affected)\s+by\s+(?:others|outside|external)\s+(?:yet|but)\s+wants?\s+(?:a\s+)?breakthrough|unused\s+capacity|horoscope|zodiac|astrolog)/i,
+];
+
+const RECALLED_MEMORIES_BLOCK_REGEX = /<recalled_memories\b[^>]*>[\s\S]*?<\/recalled_memories>/gi;
+const RECALLED_MEMORIES_UNCLOSED_REGEX = /<recalled_memories\b[^>]*>[\s\S]*$/gi;
+const STABLE_PROFILE_BLOCK_REGEX = /<stable_user_profile\b[^>]*>[\s\S]*?<\/stable_user_profile>/gi;
+const STABLE_PROFILE_UNCLOSED_REGEX = /<stable_user_profile\b[^>]*>[\s\S]*$/gi;
+const SOFT_COMMITMENTS_BLOCK_REGEX = /<active_soft_commitments\b[^>]*>[\s\S]*?<\/active_soft_commitments>/gi;
+const SOFT_COMMITMENTS_UNCLOSED_REGEX = /<active_soft_commitments\b[^>]*>[\s\S]*$/gi;
+const ASSISTANT_PREFIX_REGEX = /^\s*(?:AI\s*助手|智能助手|Assistant)\s*[:：](.*)$/iu;
+const USER_TURN_RESET_REGEX =
+  /^\s*(?:用户|我|User)\s*[:：]|^\s*(?:其实|不对|不是|纠正|补充|另外|顺便|我现在|我目前|我其实|我以后|以后叫我|请叫我)/u;
+const CONTINUATION_ENDING_REGEX = /[,，、:：]$/u;
+const SENTENCE_TERMINATOR_REGEX = /[。！？.!?]$/u;
+const INDENTED_OR_LIST_LINE_REGEX = /^(?:\s{2,}|\t|\s*(?:[-*•]|\d+[.)、])\s+)/u;
+const DYNAMIC_CONTEXT_HEADER_REGEX = /^\s*\[动态运行上下文\]\s*$/u;
+const DYNAMIC_CONTEXT_BULLET_REGEX = /^\s*-\s*(?:当前时间|昼夜时段|情绪状态|当前视图路由|选中日期|选中任务ID|选中笔记路径|选中日期范围|视图附加状态)\s*[:：]/u;
+
+export interface BuildMemoryTailContextInput {
+  memoryRepo: AgentMemoryRepository;
+  userInput: string;
+  softCommitmentsSection?: string;
+  nowIso?: string;
+  profileTokenBudget?: number;
+  memoryTokenBudget?: number;
+}
+
+/**
+ * 轻量级中英文混合 Token 估算器（CJK 汉字约 1.5 token/字，全角标点 1 token，其余字符约 3.5 字符/token）。
+ */
+export const estimateTokenCount = (text: string): number => {
+  if (typeof text !== 'string' || text.length === 0) {
+    return 0;
+  }
+
+  const cjkMatches = text.match(CJK_HANZI_REGEX);
+  const cjkCount = cjkMatches ? cjkMatches.length : 0;
+  const fullwidthMatches = text.match(FULLWIDTH_PUNCT_REGEX);
+  const fullwidthCount = fullwidthMatches ? fullwidthMatches.length : 0;
+  const otherCount = Math.max(0, text.length - cjkCount - fullwidthCount);
+
+  return Math.ceil(cjkCount * 1.5 + fullwidthCount + otherCount / 3.5);
+};
+
+/**
+ * 判断文本是否包含明确的行为锚点（具体时钟、量化时长/频次、具体习惯对象、命名或沟通规则）。
+ */
+export const hasConcreteBehavioralAnchor = (text: string): boolean => {
+  if (typeof text !== 'string') {
+    return false;
+  }
+  const normalized = text.trim();
+  if (!normalized) {
+    return false;
+  }
+  return STRONG_CONCRETE_ANCHOR_PATTERNS.some((pattern) => pattern.test(normalized));
+};
+
+/**
+ * 巴纳姆效应 / 空洞星座算命体守卫：
+ * 拦截“有时外向有时内向”“追求进步又渴望安稳”“内心细腻敏感”“顺应内心节律”等无具体行为锚点的空洞标签。
+ */
+export const isBarnumOrVagueStatement = (text: string): boolean => {
+  if (typeof text !== 'string') {
+    return true;
+  }
+  const normalized = text.trim();
+  if (!normalized || !MEANINGFUL_CHAR_REGEX.test(normalized)) {
+    return true;
+  }
+
+  if (hasConcreteBehavioralAnchor(normalized)) {
+    return false;
+  }
+
+  return BARNUM_OR_VAGUE_PATTERNS.some((pattern) => pattern.test(normalized));
+};
+
+/**
+ * 剥离用户输入中夹带的助手引用块、注入记忆标签与 Markdown 引用行，防止模型自污染循环。
+ */
+export const sanitizeUserUtteranceForMemory = (text: string): string => {
+  if (typeof text !== 'string' || text.trim().length === 0) {
+    return '';
+  }
+
+  let cleaned = text
+    .replace(/\r\n?/g, '\n')
+    .replace(RECALLED_MEMORIES_BLOCK_REGEX, '\n')
+    .replace(RECALLED_MEMORIES_UNCLOSED_REGEX, '\n')
+    .replace(STABLE_PROFILE_BLOCK_REGEX, '\n')
+    .replace(STABLE_PROFILE_UNCLOSED_REGEX, '\n')
+    .replace(SOFT_COMMITMENTS_BLOCK_REGEX, '\n')
+    .replace(SOFT_COMMITMENTS_UNCLOSED_REGEX, '\n');
+
+  const lines = cleaned.split('\n');
+  const keptLines: string[] = [];
+  let inAssistantBlock = false;
+  let assistantExpectsBody = false;
+  let inDynamicContext = false;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+
+    if (DYNAMIC_CONTEXT_HEADER_REGEX.test(line)) {
+      inDynamicContext = true;
+      continue;
+    }
+
+    if (inDynamicContext) {
+      if (trimmed.length === 0) {
+        inDynamicContext = false;
+        keptLines.push('');
+        continue;
+      }
+      if (DYNAMIC_CONTEXT_BULLET_REGEX.test(line)) {
+        continue;
+      }
+      inDynamicContext = false;
+    }
+
+    // 剥离任何 Markdown 引用行（`> ...`）
+    if (/^\s*>/.test(line)) {
+      continue;
+    }
+
+    const assistantMatch = line.match(ASSISTANT_PREFIX_REGEX);
+    if (assistantMatch) {
+      const remainder = (assistantMatch[1] ?? '').trim();
+      inAssistantBlock = true;
+      assistantExpectsBody =
+        remainder.length === 0 ||
+        CONTINUATION_ENDING_REGEX.test(remainder) ||
+        !SENTENCE_TERMINATOR_REGEX.test(remainder);
+      continue;
+    }
+
+    if (inAssistantBlock) {
+      if (trimmed.length === 0) {
+        inAssistantBlock = false;
+        assistantExpectsBody = false;
+        keptLines.push('');
+        continue;
+      }
+
+      if (USER_TURN_RESET_REGEX.test(line)) {
+        inAssistantBlock = false;
+        assistantExpectsBody = false;
+      } else if (INDENTED_OR_LIST_LINE_REGEX.test(line) || assistantExpectsBody) {
+        assistantExpectsBody =
+          CONTINUATION_ENDING_REGEX.test(trimmed) ||
+          (!SENTENCE_TERMINATOR_REGEX.test(trimmed) && !INDENTED_OR_LIST_LINE_REGEX.test(line));
+        continue;
+      } else {
+        inAssistantBlock = false;
+        assistantExpectsBody = false;
+      }
+    }
+
+    keptLines.push(line);
+  }
+
+  cleaned = keptLines
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  return cleaned;
+};
+
+const sortProfileFieldsForTail = (fields: readonly UserProfileField[]): UserProfileField[] =>
+  [...fields].sort((left, right) => {
+    const rankDiff = AUTHORITY_RANK[right.authority] - AUTHORITY_RANK[left.authority];
+    if (rankDiff !== 0) {
+      return rankDiff;
+    }
+    if (Math.abs(right.confidence - left.confidence) > 1e-9) {
+      return right.confidence - left.confidence;
+    }
+    if (right.evidenceCount !== left.evidenceCount) {
+      return right.evidenceCount - left.evidenceCount;
+    }
+    const updatedDiff = right.updatedAt.localeCompare(left.updatedAt);
+    if (updatedDiff !== 0) {
+      return updatedDiff;
+    }
+    return left.fieldKey.localeCompare(right.fieldKey);
+  });
+
+const formatProfileLine = (field: UserProfileField): string => {
+  const label = field.label.trim() || field.fieldKey;
+  return `- [${field.authority}] ${label}: ${field.valueText.trim()}`;
+};
+
+const buildProfileSection = (
+  memoryRepo: AgentMemoryRepository,
+  profileTokenBudget: number,
+): string => {
+  if (profileTokenBudget <= 0) {
+    return '';
+  }
+
+  const rawFields = memoryRepo.getProfileFields({ includeExcluded: false });
+  const eligible = sortProfileFieldsForTail(
+    rawFields.filter(
+      (field) =>
+        field.privacyLevel !== 'excluded_from_ai' &&
+        field.valueText.trim().length > 0 &&
+        !isBarnumOrVagueStatement(field.valueText),
+    ),
+  ).slice(0, PROFILE_FIELD_SLOTS_MAX);
+
+  if (eligible.length === 0) {
+    return '';
+  }
+
+  const selectedLines: string[] = [];
+  for (const field of eligible) {
+    const line = formatProfileLine(field);
+    const candidateLines = [...selectedLines, line];
+    const candidateBlock = `<stable_user_profile>\n${candidateLines.join('\n')}\n</stable_user_profile>`;
+    if (estimateTokenCount(candidateBlock) <= profileTokenBudget) {
+      selectedLines.push(line);
+    }
+  }
+
+  if (selectedLines.length === 0) {
+    return '';
+  }
+
+  return `<stable_user_profile>\n${selectedLines.join('\n')}\n</stable_user_profile>`;
+};
+
+const formatMemoryLine = (item: MemorySearchResult): string => {
+  const datePart = item.validFrom.slice(0, 10);
+  const pinnedPart = item.pinned ? ', pinned' : '';
+  return `- [${item.memoryType}/${item.domain} | ${datePart}${pinnedPart}] ${item.title.trim()}: ${item.content.trim()}`;
+};
+
+const isEligibleMemoryForContext = (item: MemorySearchResult): boolean => {
+  if (item.privacyLevel === 'excluded_from_ai') {
+    return false;
+  }
+  if (item.status !== 'active' || item.invalidAt !== null) {
+    return false;
+  }
+  if (isBarnumOrVagueStatement(item.content)) {
+    return false;
+  }
+  if (isBarnumOrVagueStatement(item.title) && !hasConcreteBehavioralAnchor(item.content)) {
+    return false;
+  }
+  return true;
+};
+
+const buildMemoriesSection = (
+  memoryRepo: AgentMemoryRepository,
+  userInput: string,
+  nowIso: string | undefined,
+  memoryTokenBudget: number,
+): string => {
+  if (memoryTokenBudget <= 0) {
+    return '';
+  }
+
+  const sanitizedQuery = sanitizeUserUtteranceForMemory(userInput);
+  const results = memoryRepo.searchMemories({
+    query: sanitizedQuery,
+    includeArchived: false,
+    includeInvalidated: false,
+    includeExcluded: false,
+    limit: 15,
+    nowIso,
+  });
+
+  const eligible = results.filter(isEligibleMemoryForContext);
+  if (eligible.length === 0) {
+    return '';
+  }
+
+  const selectedLines: string[] = [];
+  for (const item of eligible) {
+    const line = formatMemoryLine(item);
+    const candidateLines = [...selectedLines, line];
+    const candidateBlock = `<recalled_memories>\n${candidateLines.join('\n')}\n</recalled_memories>`;
+    if (estimateTokenCount(candidateBlock) <= memoryTokenBudget) {
+      selectedLines.push(line);
+    }
+  }
+
+  if (selectedLines.length === 0) {
+    return '';
+  }
+
+  return `<recalled_memories>\n${selectedLines.join('\n')}\n</recalled_memories>`;
+};
+
+const buildSoftCommitmentsSection = (softCommitmentsSection?: string): string => {
+  if (typeof softCommitmentsSection !== 'string') {
+    return '';
+  }
+  const trimmed = softCommitmentsSection.trim();
+  if (!trimmed) {
+    return '';
+  }
+
+  const unwrapped = trimmed
+    .replace(/^<active_soft_commitments\b[^>]*>/i, '')
+    .replace(/<\/active_soft_commitments>$/i, '')
+    .trim();
+
+  if (!unwrapped) {
+    return '';
+  }
+
+  return `<active_soft_commitments>\n${unwrapped}\n</active_soft_commitments>`;
+};
+
+/**
+ * 组装用户轮次尾部记忆上下文（严禁拼入系统提示词前缀，保持 Prompt Cache 稳定）。
+ * 严格隔离 `excluded_from_ai` 与 Barnum 话术，按优先级与 Token 预算裁剪。
+ */
+export const buildMemoryTailContext = (input: BuildMemoryTailContextInput): string => {
+  const profileTokenBudget =
+    typeof input.profileTokenBudget === 'number' && Number.isFinite(input.profileTokenBudget)
+      ? Math.max(0, Math.floor(input.profileTokenBudget))
+      : PROFILE_TOKEN_BUDGET_DEFAULT;
+  const memoryTokenBudget =
+    typeof input.memoryTokenBudget === 'number' && Number.isFinite(input.memoryTokenBudget)
+      ? Math.max(0, Math.floor(input.memoryTokenBudget))
+      : MEMORY_TOKEN_BUDGET_DEFAULT;
+
+  const sections = [
+    buildProfileSection(input.memoryRepo, profileTokenBudget),
+    buildSoftCommitmentsSection(input.softCommitmentsSection),
+    buildMemoriesSection(input.memoryRepo, input.userInput, input.nowIso, memoryTokenBudget),
+  ].filter((section) => section.length > 0);
+
+  return sections.join('\n\n');
+};

@@ -1420,6 +1420,15 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       };
     },
     execute: async (args, ctx) => {
+      if (ctx.incognito === true) {
+        return {
+          kind: 'blocked',
+          code: 'permission_denied',
+          message: '无痕模式下禁止读取历史记忆。',
+          recoverable: false,
+        };
+      }
+
       if (!deps.memoryRepo) {
         return {
           kind: 'ok',
@@ -1485,7 +1494,16 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
         },
       };
     },
-    execute: async (args) => {
+    execute: async (args, ctx) => {
+      if (ctx.incognito === true) {
+        return {
+          kind: 'blocked',
+          code: 'permission_denied',
+          message: '无痕模式下禁止读取用户画像。',
+          recoverable: false,
+        };
+      }
+
       if (!deps.memoryRepo) {
         return {
           kind: 'ok',

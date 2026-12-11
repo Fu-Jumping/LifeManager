@@ -1,0 +1,627 @@
+// @vitest-environment node
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { DBData } from '../../../src/types';
+import {
+  createAgentMemoryRepository,
+  type AgentMemoryRepository,
+} from '../../storage/agentMemoryRepository';
+import { SqliteStore } from '../../storage/sqliteStore';
+import { MAX_ACTIVE_SOFT_COMMITMENTS } from '../memory/softCommitments';
+import { createMemoryTools } from './memoryTools';
+import type { AgentToolContext } from './toolContract';
+import { createAgentToolRegistry } from './toolRegistry';
+
+const NOW_ISO = '2026-12-11T10:00:00.000Z';
+
+const openStores: SqliteStore[] = [];
+
+const createHarness = () => {
+  const store = SqliteStore.open(':memory:');
+  openStores.push(store);
+  const memoryRepo = createAgentMemoryRepository(store.getDatabase());
+  return { store, memoryRepo };
+};
+
+const makeContext = (
+  overrides: Partial<AgentToolContext> & { incognito?: boolean } = {},
+): AgentToolContext & { incognito?: boolean } => ({
+  runId: 'run-mem-1',
+  sessionId: 'session-mem-1',
+  nowIso: NOW_ISO,
+  userInput: '帮我记住这件事',
+  ...overrides,
+});
+
+afterEach(() => {
+  while (openStores.length > 0) {
+    openStores.pop()?.close();
+  }
+});
+
+describe('memoryTools', () => {
+  it('registers all 5 schema-frozen memory tools cleanly with expected risk tiers', () => {
+    const { memoryRepo } = createHarness();
+    const tools = createMemoryTools({ memoryRepo });
+    const bus = createAgentToolRegistry(tools);
+
+    const defs = bus.listDefinitions();
+    expect(defs.map((d) => d.name)).toEqual([
+      'memory.forget',
+      'memory.list_commitments',
+      'memory.save_commitment',
+      'memory.save_fact',
+      'profile.propose_update',
+    ]);
+    for (const def of defs) {
+      expect(Object.isFrozen(def)).toBe(true);
+      expect(Object.isFrozen(def.parameters)).toBe(true);
+    }
+
+    expect(bus.getTool('memory.save_fact')?.riskTier).toBe('tier_a');
+    expect(bus.getTool('memory.save_fact')?.readOnly).toBe(false);
+    expect(bus.getTool('memory.save_commitment')?.riskTier).toBe('tier_a');
+    expect(bus.getTool('memory.save_commitment')?.readOnly).toBe(false);
+    expect(bus.getTool('memory.list_commitments')?.riskTier).toBe('tier_a');
+    expect(bus.getTool('memory.list_commitments')?.readOnly).toBe(true);
+    expect(bus.getTool('memory.forget')?.riskTier).toBe('tier_b');
+    expect(bus.getTool('memory.forget')?.readOnly).toBe(false);
+    expect(bus.getTool('profile.propose_update')?.riskTier).toBe('tier_a');
+    expect(bus.getTool('profile.propose_update')?.readOnly).toBe(false);
+  });
+
+  it('memory.save_fact saves concrete facts and rejects empty or Barnum statements', async () => {
+    const { memoryRepo } = createHarness();
+    const bus = createAgentToolRegistry(createMemoryTools({ memoryRepo }));
+
+    const okOutcome = await bus.executeToolCall(
+      {
+        id: 'call-fact-1',
+        name: 'memory.save_fact',
+        args: {
+          domain: 'study',
+          title: '图书馆夜间专注效率高',
+          content: '每周二、周四晚 19:00-21:00 在图书馆四楼自习效率最高，通常能连贯专注 60 分钟。',
+          memoryType: 'semantic',
+          tags: ['图书馆', '专注'],
+          importance: 8,
+          privacyLevel: 'standard',
+        },
+      },
+      makeContext(),
+    );
+    expect(okOutcome.kind).toBe('ok');
+    if (okOutcome.kind === 'ok') {
+      const data = okOutcome.data as { saved: boolean; memoryId: string };
+      expect(data.saved).toBe(true);
+      const stored = memoryRepo.getMemoryItem(data.memoryId);
+      expect(stored).not.toBeNull();
+      expect(stored?.authority).toBe('ai_inferred');
+      expect(stored?.importance).toBe(8);
+      expect(stored?.tags).toEqual(['图书馆', '专注']);
+    }
+
+    const emptyOutcome = await bus.executeToolCall(
+      {
+        id: 'call-fact-empty',
+        name: 'memory.save_fact',
+        args: { domain: 'study', title: '空内容测试', content: '   ' },
+      },
+      makeContext(),
+    );
+    expect(emptyOutcome).toMatchObject({ kind: 'blocked', code: 'validation_error' });
+
+    const barnumFallbackOutcome = await bus.executeToolCall(
+      {
+        id: 'call-fact-barnum',
+        name: 'memory.save_fact',
+        args: {
+          domain: 'personality',
+          title: '性格特征',
+          content: '你有时候很外向，有时候又很内向，有很多潜力还没有发挥出来。',
+        },
+      },
+      makeContext(),
+    );
+    expect(barnumFallbackOutcome).toMatchObject({ kind: 'blocked', code: 'validation_error' });
+
+    // Custom injected Barnum guard override works without cross-track import
+    const customBus = createAgentToolRegistry(
+      createMemoryTools({
+        memoryRepo,
+        isBarnumStatement: (text) => text.includes('自定义泛化语句'),
+      }),
+    );
+    const customBlocked = await customBus.executeToolCall(
+      {
+        id: 'call-fact-custom-barnum',
+        name: 'memory.save_fact',
+        args: {
+          domain: 'life',
+          title: '泛化观察',
+          content: '这是一句自定义泛化语句',
+        },
+      },
+      makeContext(),
+    );
+    expect(customBlocked).toMatchObject({ kind: 'blocked', code: 'validation_error' });
+    expect(memoryRepo.searchMemories({ includeExcluded: true, limit: 20 })).toHaveLength(1);
+  });
+
+  it('memory.save_commitment enforces the 3 active soft commitment cap and memory.list_commitments reads summaries', async () => {
+    const { store, memoryRepo } = createHarness();
+    store.data.waterRecords = [
+      {
+        id: 'w-today',
+        date: '2026-12-11',
+        amount: 2000,
+        goal: 2000,
+        goalUpdatedAt: NOW_ISO,
+        intakes: [],
+        createdAt: NOW_ISO,
+        updatedAt: NOW_ISO,
+      },
+    ];
+
+    const bus = createAgentToolRegistry(
+      createMemoryTools({
+        memoryRepo,
+        getSnapshot: () => store.data,
+      }),
+    );
+
+    const commitments = [
+      { title: '每天喝够 2000ml 水', content: '上午下午各接一大杯温水' },
+      { title: '23:30 前放下手机休息', content: '睡前半小时把手机放到客厅' },
+      { title: '午饭后散步 10 分钟', content: '饭后下楼呼吸新鲜空气' },
+    ];
+
+    const savedIds: string[] = [];
+    for (let i = 0; i < commitments.length; i += 1) {
+      const res = await bus.executeToolCall(
+        {
+          id: `call-sc-${i}`,
+          name: 'memory.save_commitment',
+          args: commitments[i],
+        },
+        makeContext(),
+      );
+      expect(res.kind).toBe('ok');
+      if (res.kind === 'ok') {
+        const data = res.data as { memoryId: string; commitment: { memoryType: string; domain: string } };
+        expect(data.commitment.memoryType).toBe('procedural');
+        expect(data.commitment.domain).toBe('soft_commitment');
+        savedIds.push(data.memoryId);
+      }
+    }
+
+    // 4th active soft commitment must be blocked with validation_error
+    const fourth = await bus.executeToolCall(
+      {
+        id: 'call-sc-4',
+        name: 'memory.save_commitment',
+        args: {
+          title: '第四项承诺',
+          content: '每天背 20 个新单词',
+        },
+      },
+      makeContext(),
+    );
+    expect(fourth).toMatchObject({ kind: 'blocked', code: 'validation_error' });
+    if (fourth.kind === 'blocked') {
+      expect(fourth.message).toContain(String(MAX_ACTIVE_SOFT_COMMITMENTS));
+    }
+
+    const listOutcome = await bus.executeToolCall(
+      { id: 'call-list-sc', name: 'memory.list_commitments', args: {} },
+      makeContext(),
+    );
+    expect(listOutcome.kind).toBe('ok');
+    if (listOutcome.kind === 'ok') {
+      const data = listOutcome.data as {
+        available: boolean;
+        total: number;
+        commitments: Array<{ memoryId: string; title: string; statusLabel: string }>;
+      };
+      expect(data.available).toBe(true);
+      expect(data.total).toBe(3);
+      const waterSummary = data.commitments.find((c) => c.title.includes('2000ml'));
+      expect(waterSummary?.statusLabel).toBe('recently_met');
+      expect(listOutcome.summary).toContain('3 项');
+    }
+
+    // Archiving one frees up capacity for a new commitment
+    memoryRepo.updateMemoryItem(savedIds[2], { status: 'archived' });
+    const afterArchive = await bus.executeToolCall(
+      {
+        id: 'call-sc-after-archive',
+        name: 'memory.save_commitment',
+        args: {
+          title: '每天背 20 个英语单词',
+          content: '通勤时用手机看一小会儿单词卡片',
+        },
+      },
+      makeContext(),
+    );
+    expect(afterArchive.kind).toBe('ok');
+
+    // Excluded active commitment still counts toward the 3-item cap
+    if (afterArchive.kind === 'ok') {
+      const archivedData = afterArchive.data as { memoryId: string };
+      memoryRepo.updateMemoryItem(archivedData.memoryId, { privacyLevel: 'excluded_from_ai' });
+      const blockedByExcludedCount = await bus.executeToolCall(
+        {
+          id: 'call-sc-excluded-cap',
+          name: 'memory.save_commitment',
+          args: {
+            title: '超限第四项承诺',
+            content: '不应绕过 3 项上限',
+          },
+        },
+        makeContext(),
+      );
+      expect(blockedByExcludedCount).toMatchObject({ kind: 'blocked', code: 'validation_error' });
+    }
+  });
+
+  it('degrades safely when memoryRepo is null while still respecting incognito first', async () => {
+    const nullBus = createAgentToolRegistry(createMemoryTools({ memoryRepo: null }));
+
+    const listNull = await nullBus.executeToolCall(
+      { id: 'null-list', name: 'memory.list_commitments', args: {} },
+      makeContext(),
+    );
+    expect(listNull).toMatchObject({
+      kind: 'ok',
+      data: { available: false, commitments: [], total: 0 },
+    });
+
+    const writeNull = await nullBus.executeToolCall(
+      {
+        id: 'null-save',
+        name: 'memory.save_fact',
+        args: { domain: 'study', title: '测试', content: '测试内容' },
+      },
+      makeContext(),
+    );
+    expect(writeNull).toMatchObject({ kind: 'blocked', code: 'error' });
+
+    const incognitoNull = await nullBus.executeToolCall(
+      { id: 'null-inc', name: 'memory.list_commitments', args: {} },
+      makeContext({ incognito: true }),
+    );
+    expect(incognitoNull).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+  });
+
+  it('memory.forget requires Tier B HITL approval first and then permanently forgets with audit log', async () => {
+    const { memoryRepo } = createHarness();
+    const added = memoryRepo.addMemoryItem({
+      id: 'mem-forget-target',
+      memoryType: 'semantic',
+      domain: 'diet',
+      title: '晚上不喝冰美式',
+      content: '下午四点后喝咖啡容易影响当晚入睡',
+      provenance: [
+        {
+          sourceType: 'journal',
+          sourceId: '2026-12-08',
+          sourceDate: '2026-12-08',
+          sourceExcerpt: '下午五点喝了美式结果两点才睡着',
+        },
+      ],
+    });
+
+    const bus = createAgentToolRegistry(createMemoryTools({ memoryRepo }));
+
+    // 1st call: must pause with needs_approval (Tier B)
+    const firstCall = await bus.executeToolCall(
+      {
+        id: 'call-forget-1',
+        name: 'memory.forget',
+        args: { memoryId: added.id, reason: '作息已调整，不再需要保留这条记录' },
+      },
+      makeContext(),
+    );
+    expect(firstCall.kind).toBe('needs_approval');
+    expect(memoryRepo.getMemoryItem(added.id)).not.toBeNull();
+    if (firstCall.kind === 'needs_approval') {
+      expect(firstCall.draft.toolName).toBe('memory.forget');
+      expect(firstCall.draft.riskTier).toBe('tier_b');
+      expect(firstCall.draft.label).toContain('晚上不喝冰美式');
+      expect(firstCall.draft.summary).toContain('晚上不喝冰美式');
+      expect(firstCall.draft.idempotencyKey.length).toBeGreaterThan(0);
+    }
+
+    // 2nd call with approvedToolCallIds -> executes cascade forget + writes audit log
+    const approvedCall = await bus.executeToolCall(
+      {
+        id: 'call-forget-1',
+        name: 'memory.forget',
+        args: { memoryId: added.id, reason: '作息已调整，不再需要保留这条记录' },
+      },
+      makeContext({ approvedToolCallIds: new Set(['call-forget-1']) }),
+    );
+    expect(approvedCall).toMatchObject({
+      kind: 'ok',
+      data: { forgotten: true, memoryId: added.id },
+    });
+    expect(memoryRepo.getMemoryItem(added.id)).toBeNull();
+
+    const audits = memoryRepo.listAuditLogs({
+      targetTable: 'memory_items',
+      targetId: added.id,
+    });
+    expect(audits[0]).toMatchObject({
+      action: 'forget',
+      actor: 'user',
+      reason: '作息已调整，不再需要保留这条记录',
+    });
+
+    // Approved forget on non-existent ID returns not_found
+    const missingCall = await bus.executeToolCall(
+      {
+        id: 'call-forget-missing',
+        name: 'memory.forget',
+        args: { memoryId: 'mem-non-existent' },
+      },
+      makeContext({ approvedToolCallIds: new Set(['call-forget-missing']) }),
+    );
+    expect(missingCall).toMatchObject({ kind: 'blocked', code: 'not_found' });
+
+    // Approval via approvedIdempotencyKeys also succeeds
+    const secondItem = memoryRepo.addMemoryItem({
+      id: 'mem-forget-idem',
+      memoryType: 'semantic',
+      domain: 'life',
+      title: '测试幂等键遗忘',
+      content: '用于验证 approvedIdempotencyKeys 放行',
+    });
+    const draftRes = await bus.executeToolCall(
+      { id: 'call-forget-idem', name: 'memory.forget', args: { memoryId: secondItem.id } },
+      makeContext(),
+    );
+    expect(draftRes.kind).toBe('needs_approval');
+    if (draftRes.kind === 'needs_approval') {
+      const idemApproved = await bus.executeToolCall(
+        { id: 'call-forget-idem', name: 'memory.forget', args: { memoryId: secondItem.id } },
+        makeContext({ approvedIdempotencyKeys: new Set([draftRes.draft.idempotencyKey]) }),
+      );
+      expect(idemApproved).toMatchObject({
+        kind: 'ok',
+        data: { forgotten: true, memoryId: secondItem.id },
+      });
+      expect(memoryRepo.getMemoryItem(secondItem.id)).toBeNull();
+    }
+  });
+
+  it('profile.propose_update never overwrites user_locked fields, surfaces pending/cooldown, and blocks Barnum/excluded fields', async () => {
+    const { memoryRepo } = createHarness();
+    memoryRepo.upsertProfileField({
+      fieldKey: 'sleep_target',
+      category: 'wellness',
+      label: '目标入睡时间',
+      valueText: '23:00',
+      actor: 'user',
+      authority: 'user_locked',
+      privacyLevel: 'standard',
+      nowIso: '2026-12-01T10:00:00.000Z',
+    });
+    memoryRepo.upsertProfileField({
+      fieldKey: 'private_diary_key',
+      category: 'personal',
+      label: '私密备注',
+      valueText: '绝不给 AI 读取',
+      actor: 'user',
+      authority: 'user_locked',
+      privacyLevel: 'excluded_from_ai',
+      nowIso: '2026-12-01T10:00:00.000Z',
+    });
+
+    const bus = createAgentToolRegistry(createMemoryTools({ memoryRepo }));
+
+    const proposalRes = await bus.executeToolCall(
+      {
+        id: 'call-prop-1',
+        name: 'profile.propose_update',
+        args: {
+          fieldKey: 'sleep_target',
+          proposedValue: '23:30',
+          rationale: '近两周实际入睡时间稳定在 23:25 左右，微调目标更容易达成',
+          confidence: 0.85,
+          evidenceRefs: [
+            { sourceType: 'sleep', sourceId: 'sl-week-49', date: '2026-12-10' },
+          ],
+        },
+      },
+      makeContext(),
+    );
+    expect(proposalRes.kind).toBe('ok');
+    let proposalId = '';
+    if (proposalRes.kind === 'ok') {
+      const data = proposalRes.data as {
+        created: boolean;
+        proposal: { id: string; currentValue: string; proposedValue: string; status: string };
+      };
+      expect(data.created).toBe(true);
+      expect(data.proposal.currentValue).toBe('23:00');
+      expect(data.proposal.proposedValue).toBe('23:30');
+      expect(data.proposal.status).toBe('pending');
+      proposalId = data.proposal.id;
+    }
+
+    // Locked field must stay untouched
+    const lockedField = memoryRepo.getProfileField('sleep_target');
+    expect(lockedField?.valueText).toBe('23:00');
+    expect(lockedField?.authority).toBe('user_locked');
+
+    // Duplicate pending proposal surfaces created: false, reason: 'already_pending'
+    const dupRes = await bus.executeToolCall(
+      {
+        id: 'call-prop-dup',
+        name: 'profile.propose_update',
+        args: {
+          fieldKey: 'sleep_target',
+          proposedValue: '23:30',
+          rationale: '再次尝试提交相同建议',
+        },
+      },
+      makeContext(),
+    );
+    expect(dupRes).toMatchObject({
+      kind: 'ok',
+      data: { created: false, reason: 'already_pending' },
+    });
+    if (dupRes.kind === 'ok') {
+      expect(dupRes.summary).toContain('already_pending');
+    }
+
+    // Reject proposal -> cooldown blocks subsequent proposal for the same field
+    memoryRepo.resolveProfileProposal(proposalId, 'rejected', {
+      cooldownDays: 14,
+      nowIso: NOW_ISO,
+    });
+
+    const cooldownRes = await bus.executeToolCall(
+      {
+        id: 'call-prop-cool',
+        name: 'profile.propose_update',
+        args: {
+          fieldKey: 'sleep_target',
+          proposedValue: '23:45',
+          rationale: '冷却期内再次建议',
+        },
+      },
+      makeContext({ nowIso: '2026-12-12T10:00:00.000Z' }),
+    );
+    expect(cooldownRes).toMatchObject({
+      kind: 'ok',
+      data: { created: false, reason: 'cooldown' },
+    });
+    if (cooldownRes.kind === 'ok') {
+      expect(cooldownRes.summary).toContain('cooldown');
+    }
+
+    // Barnum & empty proposedValue -> validation_error
+    const barnumProp = await bus.executeToolCall(
+      {
+        id: 'call-prop-barnum',
+        name: 'profile.propose_update',
+        args: {
+          fieldKey: 'personality_note',
+          proposedValue: '你表面看似随和其实内心很敏感，是个完美主义的人',
+          rationale: '泛化观察',
+        },
+      },
+      makeContext(),
+    );
+    expect(barnumProp).toMatchObject({ kind: 'blocked', code: 'validation_error' });
+
+    // excluded_from_ai profile field -> permission_denied
+    const excludedProp = await bus.executeToolCall(
+      {
+        id: 'call-prop-excluded',
+        name: 'profile.propose_update',
+        args: {
+          fieldKey: 'private_diary_key',
+          proposedValue: '尝试改写私密字段',
+          rationale: '测试隔离',
+        },
+      },
+      makeContext(),
+    );
+    expect(excludedProp).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+  });
+
+  it('blocks ALL 5 tools with permission_denied and ZERO DB reads/writes in incognito mode', async () => {
+    const { store, memoryRepo } = createHarness();
+
+    const spiedRepo: AgentMemoryRepository = {
+      getProfileFields: vi.fn(memoryRepo.getProfileFields),
+      getProfileField: vi.fn(memoryRepo.getProfileField),
+      upsertProfileField: vi.fn(memoryRepo.upsertProfileField),
+      setProfileFieldLock: vi.fn(memoryRepo.setProfileFieldLock),
+      proposeProfileRevision: vi.fn(memoryRepo.proposeProfileRevision),
+      listProfileProposals: vi.fn(memoryRepo.listProfileProposals),
+      resolveProfileProposal: vi.fn(memoryRepo.resolveProfileProposal),
+      addMemoryItem: vi.fn(memoryRepo.addMemoryItem),
+      getMemoryItem: vi.fn(memoryRepo.getMemoryItem),
+      updateMemoryItem: vi.fn(memoryRepo.updateMemoryItem),
+      invalidateMemoryItem: vi.fn(memoryRepo.invalidateMemoryItem),
+      forgetMemoryItem: vi.fn(memoryRepo.forgetMemoryItem),
+      searchMemories: vi.fn(memoryRepo.searchMemories),
+      listAuditLogs: vi.fn(memoryRepo.listAuditLogs),
+    };
+    const getSnapshotSpy = vi.fn((): DBData => store.data);
+
+    const busCtxIncognito = createAgentToolRegistry(
+      createMemoryTools({
+        memoryRepo: spiedRepo,
+        getSnapshot: getSnapshotSpy,
+      }),
+    );
+
+    const calls = [
+      {
+        id: 'inc-1',
+        name: 'memory.save_fact',
+        args: { domain: 'study', title: '测试', content: '无痕模式下不应写入' },
+      },
+      {
+        id: 'inc-2',
+        name: 'memory.save_commitment',
+        args: { title: '测试承诺', content: '无痕模式下不应写入' },
+      },
+      {
+        id: 'inc-3',
+        name: 'memory.list_commitments',
+        args: {},
+      },
+      {
+        id: 'inc-4',
+        name: 'memory.forget',
+        args: { memoryId: 'mem-any' },
+      },
+      {
+        id: 'inc-5',
+        name: 'profile.propose_update',
+        args: { fieldKey: 'sleep_target', proposedValue: '23:30', rationale: '测试' },
+      },
+    ];
+
+    for (const call of calls) {
+      const res = await busCtxIncognito.executeToolCall(
+        call,
+        makeContext({ incognito: true, approvedToolCallIds: new Set([call.id]) }),
+      );
+      expect(res).toMatchObject({
+        kind: 'blocked',
+        code: 'permission_denied',
+        recoverable: false,
+      });
+    }
+
+    // Also test deps.isIncognito() callback path
+    const busDepsIncognito = createAgentToolRegistry(
+      createMemoryTools({
+        memoryRepo: spiedRepo,
+        getSnapshot: getSnapshotSpy,
+        isIncognito: () => true,
+      }),
+    );
+    for (const call of calls) {
+      const res = await busDepsIncognito.executeToolCall(
+        call,
+        makeContext({ approvedToolCallIds: new Set([call.id]) }),
+      );
+      expect(res).toMatchObject({
+        kind: 'blocked',
+        code: 'permission_denied',
+        recoverable: false,
+      });
+    }
+
+    expect(getSnapshotSpy).not.toHaveBeenCalled();
+    for (const fn of Object.values(spiedRepo)) {
+      expect(fn).not.toHaveBeenCalled();
+    }
+  });
+});

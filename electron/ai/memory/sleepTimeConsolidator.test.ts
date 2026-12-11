@@ -1,0 +1,349 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest';
+import type { DBData } from '../../../src/types';
+import { createAgentMemoryRepository } from '../../storage/agentMemoryRepository';
+import { SqliteStore } from '../../storage/sqliteStore';
+import { consolidateOfflineMemories } from './sleepTimeConsolidator';
+
+const createEmptyDBData = (overrides: Partial<DBData> = {}): DBData => ({
+  tasks: [],
+  taskOccurrences: [],
+  habits: [],
+  habitRecords: [],
+  focusLogs: [],
+  progressRecords: [],
+  countdowns: [],
+  journals: {},
+  dailyStats: [],
+  courses: [],
+  courseExceptions: [],
+  semesters: [],
+  weeklyReviews: [],
+  sleepRecords: [],
+  dietRecords: [],
+  dietFavorites: [],
+  waterRecords: [],
+  reflectionLetters: [],
+  ...overrides,
+});
+
+describe('sleepTimeConsolidator', () => {
+  it('多日证据阈值（>= 3 个不同日期）提升为 semantic/log_derived 并保留双时间轴 validFrom', () => {
+    const store = SqliteStore.open(':memory:');
+    const repo = createAgentMemoryRepository(store.getDatabase());
+    const consolidateTime = '2026-10-25T16:45:00.000Z';
+
+    const dbData = createEmptyDBData({
+      journals: {
+        // 超出 lookbackDays=30 的历史日记（9月1日）不应被扫描
+        '2026-09-01': {
+          date: '2026-09-01',
+          lifeLog: '晚上 23:00 睡觉。在图书馆复习高数。',
+        },
+        // 窗口内 2026-10-02（最早出现日）
+        '2026-10-02': {
+          date: '2026-10-02',
+          lifeLog: '晚上 23:00 准时睡觉。下午在图书馆复习高数真题。',
+        },
+        // 仅出现 2 次的事实不应晋升（10-03 与 10-05）
+        '2026-10-03': {
+          date: '2026-10-03',
+          lifeLog: '早上 6:30 起床。晚饭后在小区散步 30 分钟。',
+        },
+        '2026-10-05': {
+          date: '2026-10-05',
+          lifeLog: '23:00 入睡。晚上在小区散步 30 分钟。',
+        },
+        // 同日（10-05）重复提及起床不算第 2 个不同日期 -> 仅 1 天
+        // 第 3 次出现散步（10-09）与第 2 次复习高数
+        '2026-10-09': {
+          date: '2026-10-09',
+          lifeLog: '去图书馆复习高数。晚饭后去小区散步 30 分钟。',
+        },
+      },
+      weeklyReviews: [
+        // 已软删除周复盘应被跳过
+        {
+          id: 'wr-deleted',
+          startDate: '2026-10-01',
+          endDate: '2026-10-07',
+          content: '早上 6:30 起床，晚上 23:00 睡觉',
+          createdAt: '2026-10-07T20:00:00.000Z',
+          updatedAt: '2026-10-07T20:00:00.000Z',
+          deletedAt: '2026-10-08T10:00:00.000Z',
+        },
+        // 有效周复盘（endDate 2026-10-14 贡献第 3 个不同日期给 23:00 睡觉与高数）
+        {
+          id: 'wr-1',
+          startDate: '2026-10-08',
+          endDate: '2026-10-14',
+          content: '本周保持 23:00 睡觉作息，持续在图书馆复习高数。',
+          nextWeekPlan: '下周继续刷高数真题。',
+          createdAt: '2026-10-14T21:00:00.000Z',
+          updatedAt: '2026-10-14T21:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    });
+
+    const result = consolidateOfflineMemories({
+      dbData,
+      memoryRepo: repo,
+      lookbackDays: 30,
+      decayAfterDays: 30,
+      nowIso: consolidateTime,
+    });
+
+    expect(result.scannedJournals).toBe(4);
+    expect(result.scannedReviews).toBe(1);
+    expect(result.promotedSemantic).toBe(3);
+    expect(result.ranAt).toBe(consolidateTime);
+
+    const semantics = repo.searchMemories({
+      memoryTypes: ['semantic'],
+      includeExcluded: false,
+      limit: 20,
+      nowIso: consolidateTime,
+    });
+
+    // 1. 23:00 入睡（10-02, 10-05, 10-14 三个不同日期）-> validFrom 取最早业务日 2026-10-02T00:00:00.000Z
+    const sleepMem = semantics.find((m) => m.domain === 'sleep' && m.content.includes('23:00'));
+    expect(sleepMem).toBeDefined();
+    expect(sleepMem?.authority).toBe('log_derived');
+    expect(sleepMem?.validFrom).toBe('2026-10-02T00:00:00.000Z');
+    expect(sleepMem?.createdAt).toBe(consolidateTime);
+    expect(sleepMem?.validFrom).not.toBe(sleepMem?.createdAt);
+    expect(sleepMem?.provenance.length).toBe(3);
+
+    // 2. 高数（10-02, 10-09, 10-14）
+    const mathMem = semantics.find((m) => m.domain === 'study' && m.content.includes('高数'));
+    expect(mathMem).toBeDefined();
+    expect(mathMem?.authority).toBe('log_derived');
+    expect(mathMem?.validFrom).toBe('2026-10-02T00:00:00.000Z');
+
+    // 3. 通用具象习惯（散步 30 分钟：10-03, 10-05, 10-09）
+    const walkMem = semantics.find((m) => m.content.includes('散步'));
+    expect(walkMem).toBeDefined();
+    expect(walkMem?.authority).toBe('log_derived');
+    expect(walkMem?.validFrom).toBe('2026-10-03T00:00:00.000Z');
+
+    // 仅 1 天出现的 6:30 起床不得被提升
+    expect(semantics.some((m) => m.content.includes('06:30'))).toBe(false);
+
+    // 再次幂等执行：不得产生重复 semantic 记忆
+    const secondRun = consolidateOfflineMemories({
+      dbData,
+      memoryRepo: repo,
+      lookbackDays: 30,
+      decayAfterDays: 30,
+      nowIso: '2026-10-26T08:00:00.000Z',
+    });
+    expect(secondRun.promotedSemantic).toBe(0);
+
+    store.close();
+  });
+
+  it('拒绝巴纳姆空洞日记语句；对 user_locked 与 excluded_from_ai 严格保护并遵守冷却期', () => {
+    const store = SqliteStore.open(':memory:');
+    const repo = createAgentMemoryRepository(store.getDatabase());
+
+    // user_locked 的 sleep_target
+    repo.upsertProfileField({
+      fieldKey: 'sleep_target',
+      category: 'wellness',
+      label: '目标入睡时间',
+      valueText: '22:00',
+      actor: 'user',
+      authority: 'user_locked',
+      nowIso: '2026-10-01T08:00:00.000Z',
+    });
+
+    // excluded_from_ai 的 wake_target
+    repo.upsertProfileField({
+      fieldKey: 'wake_target',
+      category: 'wellness',
+      label: '目标起床时间',
+      valueText: '06:00',
+      actor: 'user',
+      authority: 'user_locked',
+      privacyLevel: 'excluded_from_ai',
+      nowIso: '2026-10-01T08:00:00.000Z',
+    });
+
+    const dbData = createEmptyDBData({
+      journals: {
+        '2026-10-10': {
+          date: '2026-10-10',
+          lifeLog: '有时外向有时内向，追求进步又渴望安稳。晚上 23:30 睡觉，早上 07:30 起床。',
+        },
+        '2026-10-12': {
+          date: '2026-10-12',
+          lifeLog: '内心细腻敏感，顺应内心节律。23:30 睡觉，早上 07:30 起床。',
+        },
+        '2026-10-15': {
+          date: '2026-10-15',
+          lifeLog: '容易被外界干扰又想突破。坚持 23:30 入睡，07:30 起床。',
+        },
+      },
+    });
+
+    const r1 = consolidateOfflineMemories({
+      dbData,
+      memoryRepo: repo,
+      nowIso: '2026-10-20T10:00:00.000Z',
+    });
+
+    // 巴纳姆语句被全部拦截；仅有 sleep_target 与 wake_target 两条结构化规律
+    expect(r1.extractedFacts).toBe(2);
+    expect(r1.proposedProfileUpdates).toBe(1);
+    expect(r1.skippedExcluded).toBe(1);
+
+    // user_locked 字段绝不被 AI 自动覆写
+    expect(repo.getProfileField('sleep_target')?.valueText).toBe('22:00');
+    expect(repo.getProfileField('wake_target')?.valueText).toBe('06:00');
+
+    const pending = repo.listProfileProposals('pending');
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.fieldKey).toBe('sleep_target');
+    expect(pending[0]?.proposedValue).toBe('23:30');
+
+    // 拒绝提案并进入 14 天冷却期
+    repo.resolveProfileProposal(pending[0]!.id, 'rejected', {
+      nowIso: '2026-10-20T12:00:00.000Z',
+      cooldownDays: 14,
+    });
+
+    // 冷却期内再运行整固：不重复出提案
+    const r2 = consolidateOfflineMemories({
+      dbData,
+      memoryRepo: repo,
+      nowIso: '2026-10-28T10:00:00.000Z',
+    });
+    expect(r2.proposedProfileUpdates).toBe(0);
+
+    // 冷却期结束后（> 14 天）再次运行：允许重新出提案
+    const r3 = consolidateOfflineMemories({
+      dbData,
+      memoryRepo: repo,
+      lookbackDays: 30,
+      nowIso: '2026-11-05T10:00:00.000Z',
+    });
+    expect(r3.proposedProfileUpdates).toBe(1);
+
+    store.close();
+  });
+
+  it('艾宾浩斯遗忘衰减归档：过期低重要性记忆归档，豁免 pinned、高重要性与近期访问记忆', () => {
+    const store = SqliteStore.open(':memory:');
+    const repo = createAgentMemoryRepository(store.getDatabase());
+    const nowIso = '2026-10-30T12:00:00.000Z';
+
+    // 1. 应归档：importance=3, pinned=false, lastConfirmedAt 45 天前, lastAccessedAt=null
+    repo.addMemoryItem({
+      id: 'mem-decay-target',
+      memoryType: 'episodic',
+      domain: 'lifestyle',
+      title: '某天喝了一杯柠檬水',
+      content: '45 天前在楼下买过一杯柠檬水',
+      importance: 3,
+      pinned: false,
+      validFrom: '2026-09-15T00:00:00.000Z',
+      createdAt: '2026-09-15T00:00:00.000Z',
+      lastConfirmedAt: '2026-09-15T00:00:00.000Z',
+      lastAccessedAt: null,
+    });
+
+    // 2. 豁免：虽然 importance=2 且创建时间 60 天前，但 lastAccessedAt 在 5 天前
+    repo.addMemoryItem({
+      id: 'mem-recent-accessed',
+      memoryType: 'episodic',
+      domain: 'lifestyle',
+      title: '常用自习室座位号',
+      content: '二楼靠窗 12 号座位有插座',
+      importance: 2,
+      pinned: false,
+      validFrom: '2026-08-30T00:00:00.000Z',
+      createdAt: '2026-08-30T00:00:00.000Z',
+      lastConfirmedAt: '2026-08-30T00:00:00.000Z',
+      lastAccessedAt: '2026-10-25T10:00:00.000Z',
+    });
+
+    // 3. 豁免：pinned=true，即使 importance=2 且 60 天未访问
+    repo.addMemoryItem({
+      id: 'mem-pinned-exempt',
+      memoryType: 'semantic',
+      domain: 'identity',
+      title: '置顶身份记忆',
+      content: '每天早上 7:00 服用维生素 D',
+      importance: 2,
+      pinned: true,
+      validFrom: '2026-08-30T00:00:00.000Z',
+      createdAt: '2026-08-30T00:00:00.000Z',
+      lastConfirmedAt: '2026-08-30T00:00:00.000Z',
+      lastAccessedAt: null,
+    });
+
+    // 4. 豁免：importance >= 9（重要度 9），即使 60 天未访问且未置顶
+    repo.addMemoryItem({
+      id: 'mem-high-importance-9',
+      memoryType: 'semantic',
+      domain: 'diet',
+      title: '严重花生过敏',
+      content: '对花生严重过敏，严禁任何含花生食品',
+      importance: 9,
+      pinned: false,
+      validFrom: '2026-08-30T00:00:00.000Z',
+      createdAt: '2026-08-30T00:00:00.000Z',
+      lastConfirmedAt: '2026-08-30T00:00:00.000Z',
+      lastAccessedAt: null,
+    });
+
+    // 5. 豁免：importance = 6（边界 >= 6 不归档）
+    repo.addMemoryItem({
+      id: 'mem-importance-6',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '英语六级词汇书偏好',
+      content: '习惯使用乱序版词书每日背 30 个单词',
+      importance: 6,
+      pinned: false,
+      validFrom: '2026-08-30T00:00:00.000Z',
+      createdAt: '2026-08-30T00:00:00.000Z',
+      lastConfirmedAt: '2026-08-30T00:00:00.000Z',
+      lastAccessedAt: null,
+    });
+
+    // 6. 豁免：importance=3 但仅 10 天前创建（未超 decayAfterDays=30）
+    repo.addMemoryItem({
+      id: 'mem-fresh-low',
+      memoryType: 'episodic',
+      domain: 'lifestyle',
+      title: '上周借了书',
+      content: '上周二借了一本《概率论习题集》',
+      importance: 3,
+      pinned: false,
+      validFrom: '2026-10-20T00:00:00.000Z',
+      createdAt: '2026-10-20T00:00:00.000Z',
+      lastConfirmedAt: '2026-10-20T00:00:00.000Z',
+      lastAccessedAt: null,
+    });
+
+    const result = consolidateOfflineMemories({
+      dbData: createEmptyDBData(),
+      memoryRepo: repo,
+      lookbackDays: 30,
+      decayAfterDays: 30,
+      nowIso,
+    });
+
+    expect(result.archivedByDecay).toBe(1);
+    expect(repo.getMemoryItem('mem-decay-target')?.status).toBe('archived');
+    expect(repo.getMemoryItem('mem-recent-accessed')?.status).toBe('active');
+    expect(repo.getMemoryItem('mem-pinned-exempt')?.status).toBe('active');
+    expect(repo.getMemoryItem('mem-high-importance-9')?.status).toBe('active');
+    expect(repo.getMemoryItem('mem-importance-6')?.status).toBe('active');
+    expect(repo.getMemoryItem('mem-fresh-low')?.status).toBe('active');
+
+    store.close();
+  });
+});

@@ -1,0 +1,435 @@
+// @vitest-environment node
+import { afterEach, describe, expect, it } from 'vitest';
+import type { DBData } from '../../../src/types';
+import { createAgentMemoryRepository } from '../../storage/agentMemoryRepository';
+import { SqliteStore } from '../../storage/sqliteStore';
+import {
+  formatSoftCommitmentsForContext,
+  listSoftCommitmentSummaries,
+  MAX_ACTIVE_SOFT_COMMITMENTS,
+} from './softCommitments';
+
+const NOW_ISO = '2026-12-11T10:00:00.000Z';
+const FORBIDDEN_PUNITIVE_WORDS = [
+  '偷懒',
+  '违约',
+  '失败',
+  '拉胯',
+  '惩罚',
+  '责备',
+  '拖延',
+  '差劲',
+  '不合格',
+] as const;
+
+const openStores: SqliteStore[] = [];
+
+const createMemoryTestHarness = () => {
+  const store = SqliteStore.open(':memory:');
+  openStores.push(store);
+  const memoryRepo = createAgentMemoryRepository(store.getDatabase());
+  return { store, memoryRepo };
+};
+
+afterEach(() => {
+  while (openStores.length > 0) {
+    openStores.pop()?.close();
+  }
+});
+
+describe('softCommitments', () => {
+  it('enforces the 3-item active cap sorted by validity and recency while filtering inactive/excluded items', () => {
+    const { memoryRepo } = createMemoryTestHarness();
+
+    // 4 valid active soft commitments with staggered timestamps
+    memoryRepo.addMemoryItem({
+      id: 'sc-oldest',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '最早的散步约定',
+      content: '晚饭后下楼散步 15 分钟',
+      validFrom: '2026-12-01T08:00:00.000Z',
+      createdAt: '2026-12-01T08:00:00.000Z',
+      lastConfirmedAt: '2026-12-01T08:00:00.000Z',
+    });
+    memoryRepo.addMemoryItem({
+      id: 'sc-second',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '每天喝够 2000ml 水',
+      content: '上午下午各接满一大杯温水',
+      validFrom: '2026-12-08T08:00:00.000Z',
+      createdAt: '2026-12-08T08:00:00.000Z',
+      lastConfirmedAt: '2026-12-08T08:00:00.000Z',
+    });
+    memoryRepo.addMemoryItem({
+      id: 'sc-third',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '23:30 前放下手机准备休息',
+      content: '23:30 前把手机放到书桌充电',
+      validFrom: '2026-12-09T08:00:00.000Z',
+      createdAt: '2026-12-09T08:00:00.000Z',
+      lastConfirmedAt: '2026-12-09T08:00:00.000Z',
+    });
+    memoryRepo.addMemoryItem({
+      id: 'sc-newest',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '睡前写几句日记',
+      content: '每天睡前记录今天一件小事',
+      validFrom: '2026-12-10T08:00:00.000Z',
+      createdAt: '2026-12-10T08:00:00.000Z',
+      lastConfirmedAt: '2026-12-10T08:00:00.000Z',
+    });
+
+    // Past-due item with newer timestamp should rank behind still-valid items
+    memoryRepo.addMemoryItem({
+      id: 'sc-past-due',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '过期窗口承诺',
+      content: '上周试行的小目标',
+      validFrom: '2026-12-10T12:00:00.000Z',
+      validTo: '2026-12-10',
+      createdAt: '2026-12-10T12:00:00.000Z',
+      lastConfirmedAt: '2026-12-10T12:00:00.000Z',
+    });
+
+    // Excluded / archived / invalidated items must not appear
+    memoryRepo.addMemoryItem({
+      id: 'sc-excluded',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '仅本地保密约定',
+      content: '不要展示给 AI',
+      privacyLevel: 'excluded_from_ai',
+      createdAt: '2026-12-11T09:00:00.000Z',
+      lastConfirmedAt: '2026-12-11T09:00:00.000Z',
+    });
+    memoryRepo.addMemoryItem({
+      id: 'sc-archived',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '已归档承诺',
+      content: '已完成的旧承诺',
+      status: 'archived',
+      createdAt: '2026-12-11T09:30:00.000Z',
+      lastConfirmedAt: '2026-12-11T09:30:00.000Z',
+    });
+    const inv = memoryRepo.addMemoryItem({
+      id: 'sc-invalidated',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '已失效承诺',
+      content: '被取代的约定',
+      createdAt: '2026-12-11T09:40:00.000Z',
+      lastConfirmedAt: '2026-12-11T09:40:00.000Z',
+    });
+    memoryRepo.invalidateMemoryItem(inv.id, { invalidAt: '2026-12-11T09:50:00.000Z' });
+
+    expect(MAX_ACTIVE_SOFT_COMMITMENTS).toBe(3);
+
+    const summaries = listSoftCommitmentSummaries({
+      memoryRepo,
+      nowIso: NOW_ISO,
+    });
+
+    expect(summaries).toHaveLength(3);
+    expect(summaries.map((item) => item.memoryId)).toEqual([
+      'sc-newest',
+      'sc-third',
+      'sc-second',
+    ]);
+  });
+
+  it('inspects dbData across tasks, habits, focusLogs, sleepRecords, waterRecords, and journals to produce non-punitive follow-up states', () => {
+    const { store, memoryRepo } = createMemoryTestHarness();
+
+    memoryRepo.addMemoryItem({
+      id: 'sc-sleep',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '23:30 前放下手机早睡',
+      content: '尽量在 23:30 前入睡照顾休息质量',
+      tags: ['sleep'],
+      validFrom: '2026-12-06T08:00:00.000Z',
+      createdAt: '2026-12-06T08:00:00.000Z',
+      lastConfirmedAt: '2026-12-06T08:00:00.000Z',
+    });
+    memoryRepo.addMemoryItem({
+      id: 'sc-task-due',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '完成线性代数作业',
+      content: '把第三章错题顺一遍',
+      validFrom: '2026-12-10T08:00:00.000Z',
+      validTo: '2026-12-12',
+      createdAt: '2026-12-10T08:00:00.000Z',
+      lastConfirmedAt: '2026-12-10T08:00:00.000Z',
+    });
+    memoryRepo.addMemoryItem({
+      id: 'sc-nudge',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '每周拉伸放松肩颈',
+      content: '久坐后花 5 分钟舒展肩颈',
+      validFrom: '2026-12-04T08:00:00.000Z',
+      createdAt: '2026-12-04T08:00:00.000Z',
+      lastConfirmedAt: '2026-12-04T08:00:00.000Z',
+    });
+
+    const dbData: DBData = {
+      ...store.data,
+      sleepRecords: [
+        {
+          id: 'sl-1',
+          date: '2026-12-11',
+          bedTime: '23:12',
+          wakeTime: '07:05',
+          duration: 473,
+          quality: 4,
+          tags: [],
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+      ],
+      tasks: [
+        {
+          id: 't-1',
+          title: '线性代数作业第三章',
+          status: 'todo',
+          planDate: '2026-12-12',
+          isDailyPlan: false,
+          timeSpent: 0,
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+      ],
+    };
+
+    const firstPass = listSoftCommitmentSummaries({
+      memoryRepo,
+      dbData,
+      nowIso: NOW_ISO,
+    });
+    const byId = new Map(firstPass.map((item) => [item.memoryId, item]));
+
+    expect(byId.get('sc-sleep')?.statusLabel).toBe('recently_met');
+    expect(byId.get('sc-task-due')?.statusLabel).toBe('due_soon');
+    expect(byId.get('sc-task-due')?.dueDate).toBe('2026-12-12');
+    expect(byId.get('sc-nudge')?.statusLabel).toBe('gentle_nudge');
+
+    for (const item of firstPass) {
+      expect(item.followUpHint.trim().length).toBeGreaterThan(0);
+      for (const word of FORBIDDEN_PUNITIVE_WORDS) {
+        expect(item.followUpHint).not.toContain(word);
+      }
+    }
+
+    const contextBlock = formatSoftCommitmentsForContext(firstPass);
+    expect(contextBlock).toContain('23:30 前放下手机早睡');
+    expect(contextBlock).toContain('近期已达成');
+    expect(contextBlock).toContain('临近窗口');
+    expect(contextBlock).toContain('温和轻提醒');
+    for (const word of FORBIDDEN_PUNITIVE_WORDS) {
+      expect(contextBlock).not.toContain(word);
+    }
+    expect(formatSoftCommitmentsForContext([])).toBe('');
+  });
+
+  it('detects completion from habitRecords, focusLogs, waterRecords, journals, and handles late bedtime without false recently_met', () => {
+    const { store, memoryRepo } = createMemoryTestHarness();
+
+    memoryRepo.addMemoryItem({
+      id: 'sc-water',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '每天喝够 2000ml 水',
+      content: '保持平稳饮水',
+      validFrom: '2026-12-09T08:00:00.000Z',
+      createdAt: '2026-12-09T08:00:00.000Z',
+      lastConfirmedAt: '2026-12-09T08:00:00.000Z',
+    });
+    memoryRepo.addMemoryItem({
+      id: 'sc-habit',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '早上坚持英语阅读',
+      content: '每天早晨看一小段英文',
+      validFrom: '2026-12-09T08:00:00.000Z',
+      createdAt: '2026-12-09T08:00:00.000Z',
+      lastConfirmedAt: '2026-12-09T08:00:00.000Z',
+    });
+    memoryRepo.addMemoryItem({
+      id: 'sc-journal',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '睡前写几句日记',
+      content: '写一两句今日感受',
+      validFrom: '2026-12-09T08:00:00.000Z',
+      createdAt: '2026-12-09T08:00:00.000Z',
+      lastConfirmedAt: '2026-12-09T08:00:00.000Z',
+    });
+
+    const dbData: DBData = {
+      ...store.data,
+      habits: [
+        {
+          id: 'h-eng',
+          title: '英语阅读',
+          type: 'time',
+          goal: 20,
+          unit: '分钟',
+          frequency: { type: 'daily' },
+          archived: false,
+          createdAt: NOW_ISO,
+        },
+      ],
+      habitRecords: [
+        {
+          id: 'hr-1',
+          habitId: 'h-eng',
+          date: '2026-12-11',
+          value: 20,
+          completed: true,
+        },
+      ],
+      waterRecords: [
+        {
+          id: 'w-1',
+          date: '2026-12-11',
+          amount: 2100,
+          goal: 2000,
+          goalUpdatedAt: NOW_ISO,
+          intakes: [],
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+      ],
+      journals: {
+        '2026-12-10': {
+          date: '2026-12-10',
+          lifeLog: '今晚心情平静，整理了书桌。',
+        },
+      },
+    };
+
+    const summaries = listSoftCommitmentSummaries({ memoryRepo, dbData, nowIso: NOW_ISO });
+    expect(summaries.every((item) => item.statusLabel === 'recently_met')).toBe(true);
+
+    // Replace with focusLog + late bedtime + newly active commitment
+    memoryRepo.forgetMemoryItem('sc-water');
+    memoryRepo.forgetMemoryItem('sc-habit');
+    memoryRepo.forgetMemoryItem('sc-journal');
+
+    memoryRepo.addMemoryItem({
+      id: 'sc-focus',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '在图书馆专注高数练习',
+      content: '每轮专注做题 30 分钟',
+      validFrom: '2026-12-10T08:00:00.000Z',
+      createdAt: '2026-12-10T08:00:00.000Z',
+      lastConfirmedAt: '2026-12-10T08:00:00.000Z',
+    });
+    memoryRepo.addMemoryItem({
+      id: 'sc-late-sleep',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '23:00 前早睡',
+      content: '23:00 前躺下休息',
+      validFrom: '2026-12-06T08:00:00.000Z',
+      createdAt: '2026-12-06T08:00:00.000Z',
+      lastConfirmedAt: '2026-12-06T08:00:00.000Z',
+    });
+    memoryRepo.addMemoryItem({
+      id: 'sc-fresh',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '午饭后晒太阳 10 分钟',
+      content: '中午走到阳台透透气',
+      validFrom: '2026-12-10T10:00:00.000Z',
+      createdAt: '2026-12-10T10:00:00.000Z',
+      lastConfirmedAt: '2026-12-10T10:00:00.000Z',
+    });
+
+    const secondDb: DBData = {
+      ...store.data,
+      focusLogs: [
+        {
+          id: 'fl-1',
+          date: '2026-12-11',
+          startTime: '09:00',
+          endTime: '09:40',
+          duration: 40,
+          tag: '高数',
+          content: '图书馆高数练习',
+        },
+      ],
+      sleepRecords: [
+        {
+          id: 'sl-late',
+          date: '2026-12-11',
+          bedTime: '01:20',
+          wakeTime: '08:30',
+          duration: 430,
+          quality: 3,
+          tags: [],
+          createdAt: NOW_ISO,
+          updatedAt: NOW_ISO,
+        },
+      ],
+    };
+
+    const secondPass = listSoftCommitmentSummaries({
+      memoryRepo,
+      dbData: secondDb,
+      nowIso: NOW_ISO,
+    });
+    const secondMap = new Map(secondPass.map((item) => [item.memoryId, item]));
+    expect(secondMap.get('sc-focus')?.statusLabel).toBe('recently_met');
+    expect(secondMap.get('sc-late-sleep')?.statusLabel).toBe('gentle_nudge');
+    expect(secondMap.get('sc-fresh')?.statusLabel).toBe('active');
+    for (const item of secondPass) {
+      for (const word of FORBIDDEN_PUNITIVE_WORDS) {
+        expect(item.followUpHint).not.toContain(word);
+      }
+    }
+
+    // Completed task also triggers recently_met
+    memoryRepo.forgetMemoryItem('sc-focus');
+    memoryRepo.addMemoryItem({
+      id: 'sc-task-done',
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '完成高数第三章作业',
+      content: '做完第三章课后习题',
+      validFrom: '2026-12-09T08:00:00.000Z',
+      createdAt: '2026-12-09T08:00:00.000Z',
+      lastConfirmedAt: '2026-12-09T08:00:00.000Z',
+    });
+    const thirdDb: DBData = {
+      ...store.data,
+      tasks: [
+        {
+          id: 't-done',
+          title: '高数第三章作业',
+          status: 'completed',
+          isDailyPlan: true,
+          timeSpent: 45,
+          createdAt: '2026-12-09T08:00:00.000Z',
+          updatedAt: NOW_ISO,
+        },
+      ],
+    };
+    const thirdPass = listSoftCommitmentSummaries({
+      memoryRepo,
+      dbData: thirdDb,
+      nowIso: NOW_ISO,
+    });
+    const doneSummary = thirdPass.find((item) => item.memoryId === 'sc-task-done');
+    expect(doneSummary?.statusLabel).toBe('recently_met');
+    expect(doneSummary?.followUpHint).toContain('高数第三章作业');
+  });
+});
