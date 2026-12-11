@@ -47,6 +47,8 @@ import type {
   AgentResumeInput,
   AgentRunInput,
   AgentRunResult,
+  AgentUndoInput,
+  AgentUndoResult,
 } from '../src/types/aiAgent';
 import type {
   AgentMemoryCenterSnapshot,
@@ -163,6 +165,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('ai:agent-reject', input),
   aiAgentListPending: (sessionId?: string): Promise<AgentPendingRunSummary[]> =>
     ipcRenderer.invoke('ai:agent-pending-list', sessionId),
+  aiAgentUndo: (input: AgentUndoInput): Promise<AgentUndoResult> =>
+    ipcRenderer.invoke('ai:agent-undo', input),
   aiMemoryGetSnapshot: (query?: MemorySnapshotQueryInput): Promise<AgentMemoryCenterSnapshot> =>
     ipcRenderer.invoke('ai:memory-snapshot', query),
   aiProfileUpsert: (req: ProfileFieldUpsertRequest): Promise<ProfileFieldMutationResult> =>

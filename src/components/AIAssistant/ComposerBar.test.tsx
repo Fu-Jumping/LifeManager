@@ -106,6 +106,22 @@ describe('ComposerBar', () => {
     expect(onToggleIncognito).toHaveBeenCalledTimes(1);
   });
 
+  it('prevents premature blur on send button mousedown and submits draft cleanly on click', () => {
+    const handlers = renderComposer({ value: '' });
+    const textbox = screen.getByRole('textbox', { name: 'AI 输入' });
+    fireEvent.focus(textbox);
+    fireEvent.change(textbox, { target: { value: '点击发送按钮测试' } });
+
+    const sendBtn = screen.getByRole('button', { name: '发送' });
+    const mouseDownEvt = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    sendBtn.dispatchEvent(mouseDownEvt);
+    expect(mouseDownEvt.defaultPrevented).toBe(true);
+
+    fireEvent.click(sendBtn);
+    expect(handlers.onSend).toHaveBeenCalledWith('点击发送按钮测试');
+    expect(textbox).toHaveValue('');
+  });
+
   it('marks incognito toggle pressed and active when incognito is true', () => {
     const onToggleIncognito = vi.fn();
     renderComposer({ incognito: true, onToggleIncognito });

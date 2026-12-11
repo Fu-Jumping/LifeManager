@@ -10,7 +10,7 @@ import {
   type ChatCollectionReadRequest,
   type ChatCollectionsSnapshot,
 } from '../../shared/ai/chatCollections';
-import type { AgentRunInput, AgentRunResult } from '../../types/aiAgent';
+import type { AgentRunInput, AgentRunResult, AgentUndoInput } from '../../types/aiAgent';
 import type { AgentMemoryCenterSnapshot } from '../../types/aiMemory';
 import type { AIChatStreamEvent } from '../../types/aiStream';
 
@@ -430,6 +430,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
       aiAgentResume: aiAgentResumeMock,
       aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'r', status: 'rejected', message: 'ok' })),
       aiAgentListPending: vi.fn(async () => [...pendingRunsStore]),
+      aiAgentUndo: vi.fn(async () => ({ ok: true, message: '已撤销' })),
       aiStreamSubscribe: vi.fn((runId: string, cb: (evt: AIChatStreamEvent) => void) => {
         subscribers.set(runId, cb);
         return () => subscribers.delete(runId);
@@ -533,5 +534,274 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
     expect(aiAgentRunMock.mock.calls[2]?.[0]?.incognito).toBe(true);
     expect(aiAgentRunMock.mock.calls[2]?.[0]?.history).toEqual([]);
     expect(await screen.findByText('无痕模式下未读取任何历史记忆。')).toBeInTheDocument();
+  });
+
+  it('syncs configured model after delayed settings load when no session exists yet (ISS-010)', async () => {
+    let resolveSettings: ((value: unknown) => void) | null = null;
+    readSettingsSnapshotMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveSettings = resolve;
+      }),
+    );
+
+    const dbSnapshot: ChatCollectionsSnapshot & Record<string, unknown> = {
+      tasks: [],
+      taskOccurrences: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      dietFavorites: [],
+      waterRecords: [],
+      reflectionLetters: [],
+      aiChatSessions: [],
+      aiChatMessages: [],
+      aiActionProposals: [],
+      aiActionExecutions: [],
+      aiMemoryCards: [],
+      settings: { general: {}, interface: {}, ai: {} },
+    };
+
+    const aiAgentRunMock = vi.fn(async (input: AgentRunInput): Promise<AgentRunResult> => ({
+      ok: true,
+      status: 'completed',
+      runId: input.runId ?? 'run-iss010',
+      sessionId: input.sessionId,
+      assistantMessageId: input.assistantMessageId,
+      route: 'fast_path',
+      emotionLevel: 'neutral',
+      circadianWindow: 'morning',
+      replyText: '模型同步正常。',
+      toolTrace: [],
+      usageSummary: { promptTokens: 5, completionTokens: 5, cachedInputTokens: 0, steps: 1, durationMs: 2 },
+      error: null,
+    }));
+
+    (window as unknown as { electronAPI: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => dbSnapshot),
+      dbUpdate: vi.fn(async () => dbSnapshot),
+      dbChatRead: vi.fn(async (request: ChatCollectionReadRequest) =>
+        readFromChatCollections(dbSnapshot, request)),
+      dbChatMutate: vi.fn(async (mutation: ChatCollectionMutation) => {
+        const applied = applyChatCollectionMutation(dbSnapshot, mutation);
+        Object.assign(dbSnapshot, applied.snapshot);
+        return {
+          ok: true,
+          changedKeys: applied.changedKeys,
+          collections: applied.collections,
+        };
+      }),
+      aiAgentRun: aiAgentRunMock,
+      aiAgentResume: vi.fn(async () => ({ ok: true })),
+      aiAgentReject: vi.fn(async () => ({ ok: true })),
+      aiAgentListPending: vi.fn(async () => []),
+      aiAgentUndo: vi.fn(async () => ({ ok: true, message: 'ok' })),
+      aiStreamSubscribe: vi.fn(() => () => undefined),
+      aiMemoryGetSnapshot: vi.fn(async () => memorySnapshotState),
+      aiProfileUpsert: vi.fn(async () => ({ ok: true })),
+      aiProfileSetLock: vi.fn(async () => ({ ok: true })),
+      aiProfileResolveProposal: vi.fn(async () => ({ ok: true })),
+      aiMemoryUpdate: vi.fn(async () => ({ ok: true })),
+      aiMemoryForget: vi.fn(async () => ({ ok: true, forgotten: true })),
+      aiMemoryConsolidate: vi.fn(async () => ({
+        scannedJournals: 0,
+        scannedReviews: 0,
+        extractedFacts: 0,
+        promotedSemantic: 0,
+        proposedProfileUpdates: 0,
+        archivedByDecay: 0,
+        skippedExcluded: 0,
+        ranAt: '2026-12-11T10:00:00.000Z',
+      })),
+    };
+
+    renderAgentPage();
+
+    // 在配置尚未返回前，让会话生命周期先完成一轮空库水合
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    await act(async () => {
+      resolveSettings?.({
+        general: { theme: 'paper', weekStartsOn: 'monday', defaultPage: 'daily-summary' },
+        interface: {},
+        ai: {
+          providerPreset: 'siliconflow',
+          baseUrl: 'https://api.siliconflow.cn/v1',
+          model: 'deepseek-ai/DeepSeek-V4.1-Flash',
+          enableStreaming: false,
+          allowWellnessWrites: true,
+        },
+      });
+    });
+
+    expect(await screen.findByText(/deepseek-ai\/DeepSeek-V4\.1-Flash/)).toBeInTheDocument();
+
+    const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
+    await act(async () => {
+      fireEvent.change(textbox, { target: { value: '确认当前模型' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+
+    await waitFor(() => {
+      expect(aiAgentRunMock).toHaveBeenCalledTimes(1);
+    });
+    expect(aiAgentRunMock.mock.calls[0]?.[0]?.model).toBe('deepseek-ai/DeepSeek-V4.1-Flash');
+  });
+
+  it('wires Tier A undoToken into top undo banner and Inspector History tab (ISS-012)', async () => {
+    const undoToken = JSON.stringify({
+      version: 1,
+      toolName: 'water.setAmount',
+      entityType: 'waterRecord',
+      entityId: '2026-12-11',
+      action: 'update',
+      previousRecord: { id: 'w-1', date: '2026-12-11', amount: 500, createdAt: '2026-12-11T08:00:00.000Z', updatedAt: '2026-12-11T08:00:00.000Z' },
+    });
+
+    const dbSnapshot: ChatCollectionsSnapshot & Record<string, unknown> = {
+      tasks: [],
+      taskOccurrences: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      dietFavorites: [],
+      waterRecords: [],
+      reflectionLetters: [],
+      aiChatSessions: [],
+      aiChatMessages: [],
+      aiActionProposals: [],
+      aiActionExecutions: [],
+      aiMemoryCards: [],
+      settings: { general: {}, interface: {}, ai: {} },
+    };
+
+    const aiAgentUndoMock = vi.fn(async (_input: AgentUndoInput) => ({
+      ok: true,
+      message: '已恢复今日饮水记录至 500ml',
+    }));
+
+    (window as unknown as { electronAPI: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => dbSnapshot),
+      dbUpdate: vi.fn(async () => dbSnapshot),
+      dbChatRead: vi.fn(async (request: ChatCollectionReadRequest) =>
+        readFromChatCollections(dbSnapshot, request)),
+      dbChatMutate: vi.fn(async (mutation: ChatCollectionMutation) => {
+        const applied = applyChatCollectionMutation(dbSnapshot, mutation);
+        Object.assign(dbSnapshot, applied.snapshot);
+        return {
+          ok: true,
+          changedKeys: applied.changedKeys,
+          collections: applied.collections,
+        };
+      }),
+      aiAgentRun: vi.fn(async (input: AgentRunInput): Promise<AgentRunResult> => ({
+        ok: true,
+        status: 'completed',
+        runId: input.runId ?? 'run-iss012',
+        sessionId: input.sessionId,
+        assistantMessageId: input.assistantMessageId,
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '已将今日饮水更新为 850ml。',
+        toolTrace: [
+          {
+            toolCallId: 'call-water-tier-a',
+            toolName: 'water.setAmount',
+            step: 1,
+            riskTier: 'tier_a',
+            status: 'succeeded',
+            argumentSummary: 'date=2026-12-11, amount=850',
+            resultSummary: '已将今日饮水量记录为 850ml',
+            undoToken,
+            durationMs: 4,
+          },
+        ],
+        usageSummary: { promptTokens: 12, completionTokens: 10, cachedInputTokens: 0, steps: 1, durationMs: 4 },
+        error: null,
+      })),
+      aiAgentResume: vi.fn(async () => ({ ok: true })),
+      aiAgentReject: vi.fn(async () => ({ ok: true })),
+      aiAgentListPending: vi.fn(async () => []),
+      aiAgentUndo: aiAgentUndoMock,
+      aiStreamSubscribe: vi.fn(() => () => undefined),
+      aiMemoryGetSnapshot: vi.fn(async () => memorySnapshotState),
+      aiProfileUpsert: vi.fn(async () => ({ ok: true })),
+      aiProfileSetLock: vi.fn(async () => ({ ok: true })),
+      aiProfileResolveProposal: vi.fn(async () => ({ ok: true })),
+      aiMemoryUpdate: vi.fn(async () => ({ ok: true })),
+      aiMemoryForget: vi.fn(async () => ({ ok: true, forgotten: true })),
+      aiMemoryConsolidate: vi.fn(async () => ({
+        scannedJournals: 0,
+        scannedReviews: 0,
+        extractedFacts: 0,
+        promotedSemantic: 0,
+        proposedProfileUpdates: 0,
+        archivedByDecay: 0,
+        skippedExcluded: 0,
+        ranAt: '2026-12-11T10:00:00.000Z',
+      })),
+    };
+
+    renderAgentPage();
+
+    const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
+    await act(async () => {
+      fireEvent.change(textbox, { target: { value: '我刚刚喝了 350ml 水' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+
+    const immediateUndoBtn = await screen.findByRole('button', { name: '立即撤销' });
+    expect(immediateUndoBtn).toBeInTheDocument();
+
+    // 若右侧工作台折叠则先展开，再切换到历史页签验证生成了可撤销记录
+    const workbenchToggle = screen.getByTestId('ai-topbar-inspector-toggle');
+    if (workbenchToggle.getAttribute('aria-expanded') === 'false') {
+      await act(async () => {
+        fireEvent.click(workbenchToggle);
+      });
+    }
+    await act(async () => {
+      fireEvent.click(screen.getByRole('tab', { name: /历史/ }));
+    });
+    expect(await screen.findByTestId('ai-inspector-history-undo-agent-exec:call-water-tier-a')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(immediateUndoBtn);
+    });
+
+    await waitFor(() => {
+      expect(aiAgentUndoMock).toHaveBeenCalledWith(expect.objectContaining({
+        undoToken,
+        toolName: 'water.setAmount',
+      }));
+    });
+    expect(screen.queryByRole('button', { name: '立即撤销' })).not.toBeInTheDocument();
+    expect(await screen.findByTestId('ai-inspector-history-undone-agent-exec:call-water-tier-a')).toBeInTheDocument();
   });
 });

@@ -12,6 +12,8 @@ import type {
   AgentResumeInput,
   AgentRunInput,
   AgentRunResult,
+  AgentUndoInput,
+  AgentUndoResult,
 } from '../../src/types/aiAgent';
 import { getMainDB, getMainSqliteDatabase, mutateMainDB } from '../db';
 import { ensureRootExists, resolvePathInRoot } from '../notes';
@@ -58,6 +60,7 @@ import {
 import type { RunSkillState } from './skills/skillTypes';
 import { sendAIStreamDelta, type AIStreamDeltaKind } from './streamBridge';
 import { verifyExpectedVersions } from './tools/hitlGate';
+import { executeAgentUndoToken } from './tools/agentUndo';
 import { createMemoryTools } from './tools/memoryTools';
 import { createNotesTools } from './tools/notesTools';
 import { createReadTools } from './tools/readTools';
@@ -75,6 +78,7 @@ export const AI_AGENT_IPC_CHANNELS = {
   resume: 'ai:agent-resume',
   reject: 'ai:agent-reject',
   listPending: 'ai:agent-pending-list',
+  undo: 'ai:agent-undo',
 } as const;
 
 export interface CreateAIAgentServiceDeps {
@@ -103,6 +107,7 @@ export interface AIAgentService {
   resume: (input: AgentResumeInput) => Promise<AgentRunResult>;
   reject: (input: AgentRejectInput) => Promise<AgentRejectResult>;
   listPending: (sessionId?: string) => AgentPendingRunSummary[];
+  undo: (input: AgentUndoInput) => Promise<AgentUndoResult>;
   getToolBus: () => AgentToolBus;
 }
 
@@ -530,11 +535,18 @@ export const createAIAgentService = (
     }));
   };
 
+  const undo = async (input: AgentUndoInput): Promise<AgentUndoResult> =>
+    executeAgentUndoToken(input, {
+      mutateDB,
+      now,
+    });
+
   return {
     run,
     resume,
     reject,
     listPending,
+    undo,
     getToolBus: () => ensureReposBundle().toolBus,
   };
 };
@@ -548,6 +560,7 @@ export const setupAIAgent = (deps?: CreateAIAgentServiceDeps): AIAgentService =>
   ipcMain.removeHandler?.(AI_AGENT_IPC_CHANNELS.resume);
   ipcMain.removeHandler?.(AI_AGENT_IPC_CHANNELS.reject);
   ipcMain.removeHandler?.(AI_AGENT_IPC_CHANNELS.listPending);
+  ipcMain.removeHandler?.(AI_AGENT_IPC_CHANNELS.undo);
 
   ipcMain.handle(AI_AGENT_IPC_CHANNELS.run, (_event, input: AgentRunInput) =>
     activeAgentService!.run(input));
@@ -560,6 +573,9 @@ export const setupAIAgent = (deps?: CreateAIAgentServiceDeps): AIAgentService =>
 
   ipcMain.handle(AI_AGENT_IPC_CHANNELS.listPending, (_event, sessionId?: string) =>
     activeAgentService!.listPending(sessionId));
+
+  ipcMain.handle(AI_AGENT_IPC_CHANNELS.undo, (_event, input: AgentUndoInput) =>
+    activeAgentService!.undo(input));
 
   return activeAgentService;
 };

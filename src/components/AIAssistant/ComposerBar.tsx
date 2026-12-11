@@ -266,6 +266,10 @@ export const ComposerBar = memo(function ComposerBar ({
               aria-label="发送"
               aria-busy={busy}
               data-busy={busy || undefined}
+              onMouseDown={(event) => {
+                // 阻止按下发送键瞬间触发输入框 onBlur 引起父级重渲染，从而中断同一次鼠标 click。
+                event.preventDefault();
+              }}
               onClick={submitDraft}
             >
               <SendIcon size={16} strokeWidth={2.4} />

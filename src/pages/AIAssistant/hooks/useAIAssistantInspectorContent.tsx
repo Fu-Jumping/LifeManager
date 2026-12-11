@@ -64,6 +64,7 @@ export interface UseAIAssistantInspectorContentOptions {
   chatInspectorSelection: AIInspectorSelection | null;
   chatCloseInspector: () => void;
   handleInspectorTabSelect: (tab: AIInspectorTab) => void;
+  onUndoExecution: (executionId: string) => Promise<void>;
   candidateActions: ReturnType<typeof useAIAssistantCandidateActions>;
   memoryAndCoach: ReturnType<typeof useAIAssistantMemoryAndCoach>;
 }
@@ -89,6 +90,7 @@ export function useAIAssistantInspectorContent({
   chatInspectorSelection,
   chatCloseInspector,
   handleInspectorTabSelect,
+  onUndoExecution,
   candidateActions,
   memoryAndCoach,
 }: UseAIAssistantInspectorContentOptions) {
@@ -252,6 +254,18 @@ export function useAIAssistantInspectorContent({
         <Space size={6}>
           {item.undoneAt ? (
             <Tag data-testid={`ai-inspector-history-undone-${item.id}`}>已撤销</Tag>
+          ) : item.undoAvailable ? (
+            <button
+              type="button"
+              className="aiwb-btn aiwb-btn--undo"
+              data-testid={`ai-inspector-history-undo-${item.id}`}
+              disabled={interactionBusy}
+              onClick={() => {
+                void onUndoExecution(item.id);
+              }}
+            >
+              撤销
+            </button>
           ) : null}
           <Text type="secondary">{formatDateTimeLabel(item.executedAt)}</Text>
         </Space>
@@ -261,7 +275,7 @@ export function useAIAssistantInspectorContent({
           </Card>
   ) : (
     <p className="ai-inspector-empty">暂无执行记录</p>
-  )), [mergedExecutionHistoryItems]);
+  )), [interactionBusy, mergedExecutionHistoryItems, onUndoExecution]);
 
   // 侧边栏#2 数据侧：从消息流聚合 citations 块（查看内容 chip / 联网搜索来源），
   // 传给 InspectorPanel 的依据页签做 citationId 通用证据定位。

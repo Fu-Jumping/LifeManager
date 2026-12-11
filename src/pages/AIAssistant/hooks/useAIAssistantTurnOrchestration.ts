@@ -21,6 +21,7 @@ import {
   rejectAgentRun,
   resumeAgentRun,
   runAgentTurnThroughBridge,
+  undoAgentActionViaBridge,
 } from '../../../services/aiAgentBridge';
 import type {
   AIAssistantAutoActionExecutionHistoryItem,
@@ -52,7 +53,7 @@ import type {
   AIProviderPreset,
   AISecretStatus,
 } from '../../../shared/ai/providerTypes';
-import type { AgentPendingRunSummary } from '../../../types/aiAgent';
+import type { AgentPendingRunSummary, AgentToolTraceItem } from '../../../types/aiAgent';
 import type {
   AgentWorkbenchStateDelta,
   AgentWorkbenchStateSnapshot,
@@ -85,6 +86,56 @@ import {
   type CandidateUiMeta,
   type ChatPersistTurnBundle,
 } from '../utils/aiAssistantPageHelpers';
+
+const buildAgentUndoableExecutions = (
+  toolTrace: AgentToolTraceItem[] | undefined,
+  nowIso: string,
+): {
+  executions: AIActionExecution[];
+  latestTierAAutoAction: AIAssistantUndoableAutoAction | null;
+} => {
+  if (!Array.isArray(toolTrace) || toolTrace.length === 0) {
+    return { executions: [], latestTierAAutoAction: null };
+  }
+  const executions: AIActionExecution[] = [];
+  let latestTierAAutoAction: AIAssistantUndoableAutoAction | null = null;
+
+  for (const item of toolTrace) {
+    if (item.status !== 'succeeded' || !item.undoToken?.trim()) {
+      continue;
+    }
+    const summary = (item.resultSummary || item.argumentSummary || item.toolName).trim();
+    const executionId = `agent-exec:${item.toolCallId}`;
+    const execution: AIActionExecution = {
+      id: executionId,
+      proposalId: `agent-call:${item.toolCallId}`,
+      executedAt: nowIso,
+      executor: item.riskTier === 'tier_a' ? 'auto' : 'user-confirmed',
+      commandName: item.toolName,
+      resultSummary: summary,
+      undoAvailable: true,
+      undoPayload: {
+        kind: 'agent.undoToken',
+        undoToken: item.undoToken,
+        toolName: item.toolName,
+      },
+    };
+    executions.push(execution);
+    if (item.riskTier === 'tier_a') {
+      latestTierAAutoAction = {
+        id: executionId,
+        kind: 'agent-undo-token',
+        label: summary,
+        executionId,
+        toolName: item.toolName,
+        undoToken: item.undoToken,
+        executedAt: nowIso,
+      };
+    }
+  }
+
+  return { executions, latestTierAAutoAction };
+};
 
 export interface UseAIAssistantTurnOrchestrationOptions {
   settings: AppSettings | null;
@@ -514,9 +565,25 @@ export function useAIAssistantTurnOrchestration({
         applyChatClarifications(nextClarifications);
       }
 
+      const agentExecBundle = buildAgentUndoableExecutions(
+        bridgeOut.result.toolTrace,
+        new Date().toISOString(),
+      );
+      if (agentExecBundle.executions.length > 0) {
+        const seen = new Set(agentExecBundle.executions.map((item) => item.id));
+        setPersistedChatExecutions((current) => [
+          ...agentExecBundle.executions,
+          ...current.filter((item) => !seen.has(item.id)),
+        ]);
+      }
+      if (agentExecBundle.latestTierAAutoAction) {
+        setLatestUndoableAction(agentExecBundle.latestTierAAutoAction);
+      }
+
       const persisted = await persistChatTurnResult({
         userMessage: bridgeOut.userMessage,
         assistantMessage: bridgeOut.assistantMessage,
+        ...(agentExecBundle.executions.length > 0 ? { executions: agentExecBundle.executions } : {}),
         ...(nextClarifications.length > 0 ? { clarifications: nextClarifications } : {}),
       });
 
@@ -830,12 +897,51 @@ export function useAIAssistantTurnOrchestration({
       });
     },
     onUndoExecution: async (executionId) => {
-      const execution = chatController.executions.find((item) => item.id === executionId);
+      const execution =
+        chatController.executions.find((item) => item.id === executionId)
+        ?? persistedChatExecutions.find((item) => item.id === executionId);
       if (!execution || execution.undoneAt) {
         return;
       }
 
       try {
+        const agentUndoPayload = execution.undoPayload as
+          | { kind?: string; undoToken?: string; toolName?: string }
+          | undefined;
+        if (agentUndoPayload?.kind === 'agent.undoToken' && agentUndoPayload.undoToken) {
+          const undoRes = await undoAgentActionViaBridge({
+            undoToken: agentUndoPayload.undoToken,
+            toolName: agentUndoPayload.toolName || execution.commandName,
+            summary: execution.resultSummary,
+          });
+          if (!undoRes.ok) {
+            throw new Error(undoRes.message || '撤销智能体操作失败');
+          }
+          const undone: AIActionExecution = {
+            ...execution,
+            undoAvailable: false,
+            undoneAt: new Date().toISOString(),
+          };
+          await aiChatRepository.saveExecution(undone);
+          chatController.hydrate({
+            executions: chatController.executions.some((item) => item.id === executionId)
+              ? chatController.executions.map((item) => (item.id === executionId ? undone : item))
+              : [undone, ...chatController.executions],
+          });
+          setPersistedChatExecutions((current) =>
+            current.some((item) => item.id === executionId)
+              ? current.map((item) => (item.id === executionId ? undone : item))
+              : [undone, ...current]);
+          setLatestUndoableAction((current) =>
+            current
+            && (current.id === executionId
+              || (current.kind === 'agent-undo-token' && current.executionId === executionId))
+              ? null
+              : current);
+          setWriteFeedback({ type: 'success', text: undoRes.message || '已撤销该动作' });
+          return;
+        }
+
         const undone = await undoAIActionExecution(execution);
         await aiChatRepository.saveExecution(undone);
         await aiChatRepository.updateProposalStatus(execution.proposalId, {
@@ -853,9 +959,14 @@ export function useAIAssistantTurnOrchestration({
             item.id === execution.proposalId
               ? { ...item, status: 'undone' }
               : item)),
-          executions: chatController.executions.map((item) => (
-            item.id === executionId ? undone : item)),
+          executions: chatController.executions.some((item) => item.id === executionId)
+            ? chatController.executions.map((item) => (item.id === executionId ? undone : item))
+            : [undone, ...chatController.executions],
         });
+        setPersistedChatExecutions((current) =>
+          current.some((item) => item.id === executionId)
+            ? current.map((item) => (item.id === executionId ? undone : item))
+            : current);
         setWriteFeedback({ type: 'success', text: '已撤销该动作' });
       } catch (error) {
         const failureText = error instanceof Error ? error.message : '撤销失败';
@@ -1068,6 +1179,26 @@ export function useAIAssistantTurnOrchestration({
     }
 
     if (res.ok && res.status === 'completed') {
+      const agentExecBundle = buildAgentUndoableExecutions(
+        res.toolTrace,
+        new Date().toISOString(),
+      );
+      if (agentExecBundle.executions.length > 0) {
+        for (const exec of agentExecBundle.executions) {
+          await aiChatRepository.saveExecution(exec).catch(() => undefined);
+        }
+        const seen = new Set(agentExecBundle.executions.map((item) => item.id));
+        chatController.hydrate({
+          executions: [
+            ...agentExecBundle.executions,
+            ...chatController.executions.filter((item) => !seen.has(item.id)),
+          ],
+        });
+        setPersistedChatExecutions((current) => [
+          ...agentExecBundle.executions,
+          ...current.filter((item) => !seen.has(item.id)),
+        ]);
+      }
       setWriteFeedback({ type: 'success', text: '已确认并执行选定操作' });
       if (!incognitoRef.current) {
         onMemoryChangedRef.current?.();

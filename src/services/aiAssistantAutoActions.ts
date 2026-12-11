@@ -5,6 +5,7 @@ import { saveWeeklyReview, softDeleteWeeklyReview } from '../commands/weeklyRevi
 import { rankTaskUpdateTargets } from '../components/AIAssistant/taskUpdateTargetSuggestions';
 import { journalRepository } from '../repositories/journalRepository';
 import { weeklyReviewRepository } from '../repositories/weeklyReviewRepository';
+import { undoAgentActionViaBridge } from './aiAgentBridge';
 import { isProjectTask } from './projectRules';
 import type { Task, TaskStatus, WeeklyReview } from '../types';
 import type {
@@ -78,6 +79,15 @@ export type AIAssistantUndoableAutoAction =
       endDate: string;
       previousReview: WeeklyReview | null;
       createdReviewId: string;
+      executedAt: string;
+    }
+  | {
+      id: string;
+      kind: 'agent-undo-token';
+      label: string;
+      executionId: string;
+      toolName: string;
+      undoToken: string;
       executedAt: string;
     };
 
@@ -340,6 +350,18 @@ export const undoAIAssistantAutoAction = async (
       lifeLog: action.previousLifeLog,
       showInLibrary: action.previousShowInLibrary,
     });
+    return;
+  }
+
+  if (action.kind === 'agent-undo-token') {
+    const res = await undoAgentActionViaBridge({
+      undoToken: action.undoToken,
+      toolName: action.toolName,
+      summary: action.label,
+    });
+    if (!res.ok) {
+      throw new Error(res.message || '撤销智能体操作失败');
+    }
     return;
   }
 

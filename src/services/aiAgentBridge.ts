@@ -17,6 +17,8 @@ import type {
   AgentRunInput,
   AgentRunResult,
   AgentToolTraceItem,
+  AgentUndoInput,
+  AgentUndoResult,
 } from '../types/aiAgent';
 import type {
   AgentMemoryCenterSnapshot,
@@ -549,6 +551,19 @@ export const listPendingAgentRuns = async (
     return [];
   }
   return api.aiAgentListPending(sessionId);
+};
+
+export const undoAgentActionViaBridge = async (
+  input: AgentUndoInput,
+): Promise<AgentUndoResult> => {
+  const api = getElectronAPIWithAIStream();
+  if (!api || typeof api.aiAgentUndo !== 'function') {
+    return {
+      ok: false,
+      message: 'Agent 撤销桥接不可用',
+    };
+  }
+  return api.aiAgentUndo(input);
 };
 
 export const getMemoryCenterSnapshot = async (

@@ -189,6 +189,7 @@ export const EXECUTION_HISTORY_KIND_RULES: ReadonlyArray<{
   { match: (commandName) => commandName === 'journal.appendDailySummary', kind: 'daily-summary-append' },
   { match: (commandName) => commandName.startsWith('weeklyReview.'), kind: 'weekly-review-append' },
   { match: (commandName) => commandName.startsWith('task.'), kind: 'task-status-update' },
+  { match: (commandName) => commandName.includes('.'), kind: 'agent-undo-token' },
 ];
 
 export const resolveExecutionHistoryKind = (

@@ -353,12 +353,6 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     onError: handleMemoryCenterError,
   });
 
-  useEffect(() => {
-    if (!chatModel && normalizedModel) {
-      setChatModel(normalizedModel);
-    }
-  }, [chatModel, normalizedModel]);
-
   const {
     chatController,
     pendingAgentRuns,
@@ -461,6 +455,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     handleQuickPhrase,
     handleEditUserMessage,
   } = useAIAssistantSessionLifecycle({
+    settingsLoaded: settings !== null,
     normalizedModel,
     effectiveActiveDate,
     chatTopicKeys,
@@ -606,6 +601,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     chatMessages: chatController.messages,
     chatExecutions: chatController.executions,
     chatHydrate: chatController.hydrate,
+    chatUndoExecution: chatController.undoExecution,
     setChatComposerText: chatController.setComposerText,
     removePoolCandidatesByEntity,
     setAutoActionHistory,
@@ -647,6 +643,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     chatInspectorSelection: chatController.inspectorSelection,
     chatCloseInspector: chatController.closeInspector,
     handleInspectorTabSelect,
+    onUndoExecution: chatController.undoExecution,
     candidateActions,
     memoryAndCoach,
   });

@@ -619,7 +619,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
               data-testid="ai-profile-add-toggle"
               onClick={() => setIsAddFormOpen((open) => !open)}
             >
-              + 新增偏好字段
+              新增偏好字段
             </DSButton>
           </span>
         </header>

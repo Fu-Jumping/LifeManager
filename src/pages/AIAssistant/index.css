@@ -2087,6 +2087,7 @@ button.aiwb-trace__steprow:focus-visible {
 
 .aiwb-send svg {
   display: block;
+  pointer-events: none;
 }
 
 /* ---------- 规格 AREA-21：启动态（2026-10-12 升级：大问候 + 图标快捷卡） ---------- */

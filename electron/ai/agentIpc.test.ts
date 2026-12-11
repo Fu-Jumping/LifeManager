@@ -1207,4 +1207,70 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
       store.close();
     }
   });
+
+  it('registers ai:agent-undo IPC handler and rolls back water.setAmount via undoToken', async () => {
+    const { store, notesRoot, mutateDB } = await setupRealEnvironment();
+    try {
+      const { registry } = createStubRegistry([
+        () => ({
+          surface: 'chat-completions',
+          message: 'tier-a-water',
+          text: '',
+          toolCalls: [
+            {
+              id: 'call-water-undo',
+              name: 'water.setAmount',
+              argumentsRaw: JSON.stringify({ date: '2026-12-11', amount: 850 }),
+              argumentsParsed: { date: '2026-12-11', amount: 850 },
+            },
+          ],
+          finishReason: 'tool_calls',
+        }),
+        () => ({
+          surface: 'chat-completions',
+          message: 'water-done',
+          text: '已记录今日饮水 850ml。',
+          toolCalls: [],
+          finishReason: 'stop',
+        }),
+      ]);
+
+      setupAIAgent({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => 'sk-test-key',
+        registry,
+        now: () => '2026-12-11T16:30:00.000Z',
+      });
+
+      expect(handlers.has(AI_AGENT_IPC_CHANNELS.undo)).toBe(true);
+
+      const result = await handlers.get(AI_AGENT_IPC_CHANNELS.run)!({}, {
+        runId: 'run-water-undo-ipc',
+        sessionId: 'session-water-undo-ipc',
+        assistantMessageId: 'msg-water-undo-ipc',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        input: '记录今天喝水 850ml',
+      });
+
+      expect(result.status).toBe('completed');
+      const waterTrace = result.toolTrace.find((t: { toolName: string }) => t.toolName === 'water.setAmount');
+      expect(waterTrace?.undoToken).toBeTruthy();
+      expect(store.data.waterRecords.find((r) => r.date === '2026-12-11')?.amount).toBe(850);
+
+      const undoRes = await handlers.get(AI_AGENT_IPC_CHANNELS.undo)!({}, {
+        undoToken: waterTrace.undoToken,
+        toolName: 'water.setAmount',
+        summary: '已设置饮水 850ml',
+      });
+      expect(undoRes.ok).toBe(true);
+      expect(store.data.waterRecords.find((r) => r.date === '2026-12-11')?.amount ?? 0).toBe(0);
+    } finally {
+      store.close();
+    }
+  });
 });

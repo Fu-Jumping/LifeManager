@@ -162,3 +162,15 @@ export interface AgentPendingRunSummary {
   createdAt: string;
   updatedAt: string;
 }
+
+export interface AgentUndoInput {
+  undoToken: string;
+  toolName?: string;
+  summary?: string;
+}
+
+export interface AgentUndoResult {
+  ok: boolean;
+  message: string;
+  changedKeys?: string[];
+}

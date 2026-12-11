@@ -6,6 +6,8 @@ import type {
   AgentResumeInput,
   AgentRunInput,
   AgentRunResult,
+  AgentUndoInput,
+  AgentUndoResult,
 } from './aiAgent';
 import type {
   AgentMemoryCenterSnapshot,
@@ -124,6 +126,7 @@ export interface ElectronAPIWithAIStream
   aiAgentResume?: (input: AgentResumeInput) => Promise<AgentRunResult>;
   aiAgentReject?: (input: AgentRejectInput) => Promise<AgentRejectResult>;
   aiAgentListPending?: (sessionId?: string) => Promise<AgentPendingRunSummary[]>;
+  aiAgentUndo?: (input: AgentUndoInput) => Promise<AgentUndoResult>;
   aiMemoryGetSnapshot?: (query?: MemorySnapshotQueryInput) => Promise<AgentMemoryCenterSnapshot>;
   aiProfileUpsert?: (req: ProfileFieldUpsertRequest) => Promise<ProfileFieldMutationResult>;
   aiProfileSetLock?: (req: ProfileSetLockRequest) => Promise<ProfileFieldMutationResult>;

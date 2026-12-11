@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import {
   readAIChatActiveSessionId,
   readAIChatSidebarCollapsed,
@@ -27,6 +27,7 @@ import {
 } from '../utils/aiAssistantPageHelpers';
 
 export interface UseAIAssistantSessionLifecycleOptions {
+  settingsLoaded?: boolean;
   normalizedModel: string;
   effectiveActiveDate: string;
   chatTopicKeys: string[];
@@ -57,6 +58,7 @@ export interface UseAIAssistantSessionLifecycleOptions {
 }
 
 export function useAIAssistantSessionLifecycle({
+  settingsLoaded = false,
   normalizedModel,
   effectiveActiveDate,
   chatTopicKeys,
@@ -82,15 +84,31 @@ export function useAIAssistantSessionLifecycle({
   const [sidebarOpen, setSidebarOpen] = useState(() => !readAIChatSidebarCollapsed());
   // 聚焦信号：快捷入口预填 / 引用回填后把焦点送回输入框。
   const [composerFocusSignal, setComposerFocusSignal] = useState(0);
+  const hasExplicitSessionModelRef = useRef(false);
+  const userSelectedModelRef = useRef(false);
 
   useEffect(() => {
-    if (!chatModel && normalizedModel) {
-      setChatModel(normalizedModel);
+    if (!normalizedModel || hasExplicitSessionModelRef.current || userSelectedModelRef.current) {
+      return;
     }
-  }, [chatModel, normalizedModel, setChatModel]);
+    setChatModel(normalizedModel);
+    setActiveChatSession((current) => (
+      current
+        ? {
+            ...current,
+            runtimeSettings: {
+              ...normalizeChatRuntimeSettings(current.runtimeSettings, chatRuntimeSettings),
+              model: normalizedModel,
+            },
+          }
+        : current
+    ));
+  }, [chatRuntimeSettings, normalizedModel, setActiveChatSession, setChatModel]);
 
   useEffect(() => {
     let cancelled = false;
+    hasExplicitSessionModelRef.current = false;
+    userSelectedModelRef.current = false;
 
     const hydrateChatState = async () => {
       try {
@@ -100,8 +118,8 @@ export function useAIAssistantSessionLifecycle({
         const pointerSession = pointerSessionId
           ? sessions.find((session) => session.id === pointerSessionId && !session.archivedAt)
           : null;
-        const selectedSession = pointerSession
-          ?? selectActiveChatSession(sessions, chatTopicKeys)
+        const persistedSession = pointerSession ?? selectActiveChatSession(sessions, chatTopicKeys) ?? null;
+        const selectedSession = persistedSession
           ?? createTransientAIChatSession({
             topicKey: chatTopicKey,
             activeDate: effectiveActiveDate,
@@ -125,7 +143,20 @@ export function useAIAssistantSessionLifecycle({
           chatRuntimeSettings,
         );
         const nextToolState = normalizeChatToolState(selectedSession.toolState);
-        setChatModel(nextRuntimeSettings.model);
+        const persistedModel = persistedSession?.runtimeSettings?.model?.trim() ?? '';
+        if (persistedSession && persistedModel) {
+          hasExplicitSessionModelRef.current = true;
+          setChatModel(nextRuntimeSettings.model);
+        } else if (settingsLoaded && normalizedModel) {
+          hasExplicitSessionModelRef.current = false;
+          setChatModel(normalizedModel);
+        } else {
+          // 设置尚未读完且无持久化会话：勿把回退默认值 gpt-4.1-mini 锁死到 chatModel。
+          hasExplicitSessionModelRef.current = false;
+          if (!userSelectedModelRef.current) {
+            setChatModel('');
+          }
+        }
         setChatReasoningEffort(nextRuntimeSettings.reasoningEffort ?? 'default');
         setChatToolState(nextToolState);
         chatController.hydrate({
@@ -210,6 +241,8 @@ export function useAIAssistantSessionLifecycle({
         session.runtimeSettings,
         chatRuntimeSettings,
       );
+      hasExplicitSessionModelRef.current = Boolean(session.runtimeSettings?.model?.trim());
+      userSelectedModelRef.current = false;
       setChatModel(nextRuntimeSettings.model);
       setChatReasoningEffort(nextRuntimeSettings.reasoningEffort ?? 'default');
       setChatToolState(normalizeChatToolState(session.toolState));
@@ -241,6 +274,11 @@ export function useAIAssistantSessionLifecycle({
       runtimeSettings: chatRuntimeSettings,
       toolState: chatToolState,
     });
+    hasExplicitSessionModelRef.current = false;
+    userSelectedModelRef.current = false;
+    if (normalizedModel) {
+      setChatModel(normalizedModel);
+    }
     setActiveChatSession(nextSession);
     applyChatClarifications([]);
     chatController.hydrate({
@@ -266,6 +304,7 @@ export function useAIAssistantSessionLifecycle({
   }, [chatController.setComposerText, setInput]);
 
   const handleChatModelChange = useCallback((model: string) => {
+    userSelectedModelRef.current = true;
     setChatModel(model);
     void persistChatSessionPatch({
       runtimeSettings: {

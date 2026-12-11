@@ -108,6 +108,7 @@ export interface UseAIAssistantCandidateActionsOptions {
     messages?: AIChatMessage[];
     executions?: AIActionExecution[];
   }) => void;
+  chatUndoExecution?: (executionId: string) => Promise<void>;
   setChatComposerText: (text: string) => void;
   removePoolCandidatesByEntity: (kind: 'tasks' | 'taskUpdates', label: string) => void;
   setAutoActionHistory: Dispatch<SetStateAction<AIAssistantAutoActionExecutionHistoryItem[]>>;
@@ -157,6 +158,7 @@ export function useAIAssistantCandidateActions({
   chatMessages,
   chatExecutions,
   chatHydrate,
+  chatUndoExecution,
   setChatComposerText,
   removePoolCandidatesByEntity,
   setAutoActionHistory,
@@ -346,6 +348,11 @@ export function useAIAssistantCandidateActions({
     }
 
     try {
+      if (latestUndoableAction.kind === 'agent-undo-token' && chatUndoExecution) {
+        await chatUndoExecution(latestUndoableAction.executionId);
+        setLatestUndoableAction(null);
+        return;
+      }
       await undoAIAssistantAutoAction(latestUndoableAction);
       if (latestUndoableAction.kind === 'task-status-update') {
         const nextTasks = await taskRepository.readAll();
