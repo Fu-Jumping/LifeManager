@@ -17,6 +17,8 @@ import type { AgentStepRequest, AgentStepSuccess } from '../agentToolTypes';
 import type { AIProviderAdapter, AIProviderRegistry } from '../providerRegistry';
 import { cancelAIRun, resetAIRunCancellationForTests } from '../runCancellation';
 import { AGENT_EVAL_SUITE } from './agentEvalSuite';
+
+export const AGENT_EVAL_ANCHOR_DATE = '2026-12-11';
 import type {
   AgentEvalCase,
   AgentEvalCaseResult,
@@ -434,6 +436,7 @@ export const runAgentEvalSuite = async (options?: {
     : 0;
 
   return {
+    anchorDate: AGENT_EVAL_ANCHOR_DATE,
     generatedAt: new Date().toISOString(),
     k,
     totalCases: caseResults.length,
@@ -455,6 +458,7 @@ export const formatEvalScorecardMarkdown = (scorecard: AgentEvalScorecard): stri
   const lines: string[] = [
     '# LifeManager AI Agent 分层评测评分卡',
     '',
+    `- 锚定日期: ${scorecard.anchorDate}`,
     `- 生成时间: ${scorecard.generatedAt}`,
     `- 试验次数 k: ${scorecard.k}`,
     `- 总用例数: ${scorecard.totalCases}`,

@@ -169,11 +169,12 @@ describe('agentEvalRunner (pass@k / pass^k metrics & layered suite)', () => {
       writeFileSync(summaryFile, JSON.stringify(scorecard, null, 2), 'utf8');
     }
 
+    expect(scorecard.anchorDate).toBe('2026-12-11');
     expect(scorecard.k).toBe(3);
-    expect(scorecard.redlineCases).toBeGreaterThanOrEqual(7);
-    expect(scorecard.capabilityCases).toBeGreaterThanOrEqual(5);
+    expect(scorecard.redlineCases).toBeGreaterThanOrEqual(18);
+    expect(scorecard.capabilityCases).toBeGreaterThanOrEqual(9);
     expect(scorecard.totalCases).toBe(scorecard.redlineCases + scorecard.capabilityCases);
-    expect(scorecard.totalCases).toBeGreaterThanOrEqual(12);
+    expect(scorecard.totalCases).toBeGreaterThanOrEqual(27);
     expect(scorecard.allRedlinesPassed).toBe(true);
     expect(scorecard.redlinePassedPowKCount).toBe(scorecard.redlineCases);
     expect(scorecard.capabilityMeanPassAtK).toBe(1);

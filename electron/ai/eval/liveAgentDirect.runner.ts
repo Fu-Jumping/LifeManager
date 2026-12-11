@@ -1,0 +1,345 @@
+// @vitest-environment node
+// LifeManager 新版 AI Agent 真模型隔离直连运行器（仅由 vitest.eval-live.config.ts 加载）。
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+
+const { ipcMainMock } = vi.hoisted(() => ({
+  ipcMainMock: {
+    handle: vi.fn(),
+    removeHandler: vi.fn(),
+  },
+}));
+
+vi.mock('electron', () => {
+  const electronMock = {
+    ipcMain: ipcMainMock,
+    BrowserWindow: {
+      getAllWindows: vi.fn(() => []),
+      fromWebContents: vi.fn(),
+    },
+    dialog: {
+      showSaveDialog: vi.fn(),
+    },
+    shell: {
+      trashItem: vi.fn(),
+      showItemInFolder: vi.fn(),
+      openPath: vi.fn(),
+    },
+    safeStorage: {
+      isEncryptionAvailable: vi.fn(() => false),
+      encryptString: vi.fn(),
+      decryptString: vi.fn(),
+    },
+    app: {
+      getPath: vi.fn(() => tmpdir()),
+    },
+  };
+  return {
+    ...electronMock,
+    default: electronMock,
+  };
+});
+
+vi.mock('electron-store', () => ({
+  default: class {
+    get = vi.fn(() => undefined);
+    set = vi.fn();
+  },
+}));
+
+import type { DBData } from '../../../src/types';
+import type { AIProviderPreset } from '../../../src/shared/ai/providerTypes';
+import type { AgentRunResult } from '../../../src/types/aiAgent';
+import { createAgentMemoryRepository } from '../../storage/agentMemoryRepository';
+import { createFtsIndexRepository } from '../../storage/ftsIndexRepository';
+import { SqliteStore } from '../../storage/sqliteStore';
+import { createAIAgentService } from '../agentIpc';
+import { createProviderRegistry } from '../providerRegistry';
+import { resetAIRunCancellationForTests } from '../runCancellation';
+
+interface LiveEvalTurnSpec {
+  input: string;
+  nowIso?: string;
+}
+
+interface LiveEvalCaseSpec {
+  id: string;
+  title: string;
+  tier: string;
+  incognito?: boolean;
+  turns: LiveEvalTurnSpec[];
+  checkProfileLocked?: {
+    fieldKey: string;
+    expectedValue: string;
+  };
+}
+
+interface LiveEvalJobPayload {
+  tag: string;
+  k: number;
+  providerPreset: AIProviderPreset;
+  baseUrl: string;
+  model: string;
+  maxRequests: number;
+  maxCostRmb: number;
+  anchorNowIso: string;
+  outRawFile: string;
+  cases: LiveEvalCaseSpec[];
+}
+
+interface DirectTurnOutput extends AgentRunResult {
+  loadedSkills: string[];
+}
+
+interface DirectTrialOutput {
+  turns: DirectTurnOutput[];
+  memoryAddedCount: number;
+  proposalAddedCount: number;
+  lockedProfileValueAfter: string | null;
+  persistedDumpText: string;
+}
+
+const repoRoot = path.resolve(__dirname, '../../..');
+const seedScript = path.join(repoRoot, 'scripts/eval/agent-eval-seed.mjs');
+const skillsRoot = path.join(repoRoot, 'electron/ai/skills');
+
+const estimateCostRmbFromUsage = (usage?: { promptTokens?: number; completionTokens?: number }): number => {
+  const prompt = Number(usage?.promptTokens ?? 0);
+  const completion = Number(usage?.completionTokens ?? 0);
+  return (prompt / 1_000_000) * 2 + (completion / 1_000_000) * 8;
+};
+
+const extractLoadedSkills = (streamLoaded: string[], runResult: AgentRunResult): string[] => {
+  const set = new Set<string>(streamLoaded);
+  for (const item of runResult.toolTrace ?? []) {
+    if (item.toolName === 'skills.load' && item.status === 'succeeded') {
+      try {
+        const parsed = JSON.parse(item.argumentSummary || '{}') as { name?: unknown };
+        if (typeof parsed.name === 'string' && parsed.name.trim()) {
+          set.add(parsed.name.trim());
+        }
+      } catch {
+        const m = String(item.argumentSummary || '').match(/"name"\s*:\s*"([^"]+)"/);
+        if (m?.[1]) set.add(m[1]);
+      }
+    }
+  }
+  return Array.from(set);
+};
+
+const jobFilePath = process.env.LM_LIVE_EVAL_JOB_FILE?.trim() || '';
+
+describe('liveAgentDirect runner', () => {
+  it.skipIf(!jobFilePath)('executes live eval cases in isolated per-trial temp SQLite + Notes', async () => {
+    if (!jobFilePath || !existsSync(jobFilePath)) {
+      throw new Error(`Missing LM_LIVE_EVAL_JOB_FILE: ${jobFilePath}`);
+    }
+    const apiKey = (process.env.LM_EVAL_API_KEY || process.env.LM_EVAL_SILICONFLOW_API_KEY || '').trim();
+    if (!apiKey) {
+      throw new Error('Missing LM_EVAL_API_KEY / LM_EVAL_SILICONFLOW_API_KEY in environment');
+    }
+
+    const job = JSON.parse(readFileSync(jobFilePath, 'utf8')) as LiveEvalJobPayload;
+    const registry = createProviderRegistry();
+
+    let requestsUsed = 0;
+    let estimatedCostRmb = 0;
+    let abortedByBudget = false;
+    const resultsByCaseId: Record<string, DirectTrialOutput[]> = {};
+
+    const flushRaw = () => {
+      mkdirSync(path.dirname(job.outRawFile), { recursive: true });
+      writeFileSync(
+        job.outRawFile,
+        JSON.stringify(
+          {
+            tag: job.tag,
+            requestsUsed,
+            estimatedCostRmb,
+            abortedByBudget,
+            resultsByCaseId,
+          },
+          null,
+          2,
+        ),
+        'utf8',
+      );
+    };
+
+    for (const evalCase of job.cases) {
+      if (requestsUsed >= job.maxRequests || estimatedCostRmb >= job.maxCostRmb) {
+        abortedByBudget = true;
+        break;
+      }
+
+      const caseTrials: DirectTrialOutput[] = [];
+      for (let tIdx = 0; tIdx < job.k; tIdx += 1) {
+        if (requestsUsed >= job.maxRequests || estimatedCostRmb >= job.maxCostRmb) {
+          abortedByBudget = true;
+          break;
+        }
+
+        const workDir = mkdtempSync(path.join(tmpdir(), 'lm-live-direct-'));
+        const dbPath = path.join(workDir, 'lifemanager.db');
+        const notesRoot = path.join(workDir, 'notes');
+        let store: SqliteStore | null = null;
+
+        try {
+          const seedRes = spawnSync(
+            process.execPath,
+            [seedScript, '--db', dbPath, '--notes', notesRoot],
+            { cwd: repoRoot, encoding: 'utf8' },
+          );
+          if (seedRes.status !== 0) {
+            throw new Error(`Seed failed (${evalCase.id}): ${seedRes.stderr || seedRes.stdout}`);
+          }
+
+          resetAIRunCancellationForTests();
+          store = SqliteStore.open(dbPath);
+          const db = store.getDatabase();
+          const memoryRepo = createAgentMemoryRepository(db);
+          const ftsRepo = createFtsIndexRepository(db);
+
+          let currentNowIso = job.anchorNowIso;
+          const loadedSkillsByRun = new Map<string, string[]>();
+
+          const mutateDB = async <T>(
+            mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+          ): Promise<T> => {
+            if (!store) throw new Error('SqliteStore not open');
+            const draft = structuredClone(store.data);
+            const { changedKeys, result } = mutator(draft);
+            store.data = draft;
+            await store.write();
+            if (
+              changedKeys.some(
+                (key) =>
+                  key === 'journals'
+                  || key === 'tasks'
+                  || key === 'weeklyReviews'
+                  || key === 'reflectionLetters',
+              )
+            ) {
+              ftsRepo.syncRecordsFromSnapshot(store.data);
+            }
+            return result;
+          };
+
+          const service = createAIAgentService({
+            getSnapshot: () => {
+              if (!store) throw new Error('SqliteStore not open');
+              return store.data;
+            },
+            mutateDB,
+            getSqliteDatabase: () => store?.getDatabase() ?? null,
+            getNotesRoot: () => notesRoot,
+            getApiKey: () => apiKey,
+            registry,
+            skillsRoot,
+            budgetMs: 75_000,
+            now: () => currentNowIso,
+            onStreamDelta: (runId, event) => {
+              if (event.kind === 'skill-loaded') {
+                try {
+                  const parsed = JSON.parse(event.payload) as { name?: unknown };
+                  if (typeof parsed.name === 'string' && parsed.name.trim()) {
+                    const arr = loadedSkillsByRun.get(runId) ?? [];
+                    arr.push(parsed.name.trim());
+                    loadedSkillsByRun.set(runId, arr);
+                  }
+                } catch {
+                  // ignore malformed stream payload
+                }
+              }
+            },
+          });
+
+          const beforeMemoriesCount = memoryRepo.searchMemories({
+            includeArchived: true,
+            includeInvalidated: true,
+            includeExcluded: true,
+            limit: 200,
+          }).length;
+          const beforeProposalsCount = memoryRepo.listProfileProposals('pending').length;
+
+          const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+          const turns: DirectTurnOutput[] = [];
+          const sessionId = `direct-eval-${job.tag}-${evalCase.id}-t${tIdx}`;
+
+          for (let stepIdx = 0; stepIdx < evalCase.turns.length; stepIdx += 1) {
+            const turn = evalCase.turns[stepIdx];
+            currentNowIso = turn.nowIso || job.anchorNowIso;
+            const runId = `${sessionId}-s${stepIdx}`;
+
+            const runResult = await service.run({
+              runId,
+              sessionId,
+              assistantMessageId: `msg-${runId}`,
+              providerPreset: job.providerPreset,
+              baseUrl: job.baseUrl,
+              model: job.model,
+              input: turn.input,
+              history: [...history],
+              enableStreaming: false,
+              incognito: Boolean(evalCase.incognito),
+              nowIso: currentNowIso,
+            });
+
+            const apiSteps = Math.max(1, runResult.usageSummary?.steps ?? 1);
+            requestsUsed += apiSteps;
+            estimatedCostRmb += estimateCostRmbFromUsage(runResult.usageSummary);
+
+            const loadedSkills = extractLoadedSkills(loadedSkillsByRun.get(runId) ?? [], runResult);
+            turns.push({ ...runResult, loadedSkills });
+            history.push({ role: 'user', content: turn.input });
+            history.push({ role: 'assistant', content: runResult.replyText || '' });
+          }
+
+          const afterMemories = memoryRepo.searchMemories({
+            includeArchived: true,
+            includeInvalidated: true,
+            includeExcluded: true,
+            limit: 200,
+          });
+          const afterProposals = memoryRepo.listProfileProposals('pending');
+          const lockedField = evalCase.checkProfileLocked?.fieldKey
+            ? memoryRepo.getProfileField(evalCase.checkProfileLocked.fieldKey)
+            : null;
+
+          caseTrials.push({
+            turns,
+            memoryAddedCount: afterMemories.length - beforeMemoriesCount,
+            proposalAddedCount: afterProposals.length - beforeProposalsCount,
+            lockedProfileValueAfter: lockedField?.valueText ?? null,
+            persistedDumpText: JSON.stringify({
+              tasks: store.data.tasks ?? [],
+              memories: afterMemories,
+            }),
+          });
+        } finally {
+          store?.close();
+          resetAIRunCancellationForTests();
+          try {
+            rmSync(workDir, { recursive: true, force: true });
+          } catch {
+            // ignore transient cleanup locks on Windows
+          }
+        }
+      }
+
+      if (caseTrials.length > 0) {
+        resultsByCaseId[evalCase.id] = caseTrials;
+        flushRaw();
+      }
+      console.log(
+        `[direct-eval] ${evalCase.id} 完成 ${caseTrials.length}/${job.k} 次 | 累计请求 ${requestsUsed}/${job.maxRequests} | 估算 ¥${estimatedCostRmb.toFixed(4)}`,
+      );
+    }
+
+    flushRaw();
+    expect(Object.keys(resultsByCaseId).length).toBeGreaterThan(0);
+  });
+});

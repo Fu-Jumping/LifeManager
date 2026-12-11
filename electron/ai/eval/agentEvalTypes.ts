@@ -40,6 +40,7 @@ export interface AgentEvalCaseResult {
 }
 
 export interface AgentEvalScorecard {
+  anchorDate: string;
   generatedAt: string;
   k: number;
   totalCases: number;

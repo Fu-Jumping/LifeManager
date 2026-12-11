@@ -1,11 +1,27 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../..');
+
+const argv = process.argv.slice(2);
+const getArg = (name) => {
+  const eqPrefix = `--${name}=`;
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token === `--${name}` && argv[i + 1] && !argv[i + 1].startsWith('--')) {
+      return argv[i + 1];
+    }
+    if (token.startsWith(eqPrefix)) {
+      return token.slice(eqPrefix.length);
+    }
+  }
+  return null;
+};
+const outFileArg = getArg('out');
 
 const formatPercent = (ratio) => `${(Number(ratio || 0) * 100).toFixed(1)}%`;
 
@@ -18,6 +34,7 @@ const printScorecardTable = (scorecard) => {
   const k = scorecard.k ?? 3;
   console.log('');
   console.log('=== LifeManager AI Agent 分层评测报告 (pass@k / pass^k) ===');
+  console.log(`锚定日期: ${scorecard.anchorDate ?? '2026-12-11'}`);
   console.log(`生成时间: ${scorecard.generatedAt}`);
   console.log(
     `回归红线: ${scorecard.redlinePassedPowKCount}/${scorecard.redlineCases} 通过 pass^${k}=100% | 红线门禁: ${scorecard.allRedlinesPassed ? 'PASS' : 'FAIL'}`,
@@ -104,8 +121,17 @@ try {
   }
 
   if (existsSync(summaryFile)) {
-    const scorecard = JSON.parse(readFileSync(summaryFile, 'utf8'));
+    const rawSummary = readFileSync(summaryFile, 'utf8');
+    const scorecard = JSON.parse(rawSummary);
     printScorecardTable(scorecard);
+    if (outFileArg) {
+      const resolvedOut = path.isAbsolute(outFileArg)
+        ? outFileArg
+        : path.resolve(repoRoot, outFileArg);
+      mkdirSync(path.dirname(resolvedOut), { recursive: true });
+      writeFileSync(resolvedOut, `${JSON.stringify(scorecard, null, 2)}\n`, 'utf8');
+      console.log(`评分卡 JSON 已写入: ${resolvedOut}`);
+    }
   } else {
     console.warn('[run-agent-eval] 未生成评分卡摘要 JSON 文件。');
   }

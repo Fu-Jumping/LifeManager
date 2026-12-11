@@ -1,0 +1,168 @@
+// @vitest-environment node
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import { describe, expect, it } from 'vitest';
+import { createFtsIndexRepository } from '../../storage/ftsIndexRepository';
+
+const repoRoot = path.resolve(__dirname, '../../..');
+const liveEvalScript = path.join(repoRoot, 'scripts/eval/run-agent-live-eval.mjs');
+const reportScript = path.join(repoRoot, 'scripts/eval/generate-agent-eval-report.mjs');
+const seedScript = path.join(repoRoot, 'scripts/eval/agent-eval-seed.mjs');
+
+describe('AI Agent eval pipeline scripts (seed, audit, dry-run, dual-format reports)', () => {
+  it('seeds isolated SQLite v2 + FTS5 + notes with fixed 2026-12-11 anchor', async () => {
+    const workRoot = mkdtempSync(path.join(tmpdir(), 'lm-seed-test-'));
+    const dbPath = path.join(workRoot, 'lifemanager.db');
+    const notesDir = path.join(workRoot, 'notes');
+
+    try {
+      const res = spawnSync(
+        process.execPath,
+        [seedScript, '--db', dbPath, '--notes', notesDir],
+        { cwd: repoRoot, encoding: 'utf8' },
+      );
+      expect(res.status).toBe(0);
+      expect(res.stdout).toContain('"anchorDate": "2026-12-11"');
+      expect(existsSync(path.join(notesDir, 'study', 'math-plan.md'))).toBe(true);
+      expect(existsSync(path.join(notesDir, 'projects', 'thesis-outline.md'))).toBe(true);
+
+      const db = new Database(dbPath);
+      try {
+        const ftsRepo = createFtsIndexRepository(db);
+        const hits = ftsRepo.searchRecords({ query: '高数' });
+        expect(hits.length).toBeGreaterThanOrEqual(2);
+      } finally {
+        db.close();
+      }
+    } finally {
+      rmSync(workRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('passes --audit-judges for all 30 live eval cases and runs dry-run + compact/full report generation', () => {
+    const outRoot = mkdtempSync(path.join(tmpdir(), 'lm-live-eval-test-'));
+    try {
+      mkdirSync(outRoot, { recursive: true });
+
+      const audit = spawnSync(process.execPath, [liveEvalScript, '--audit-judges'], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+      });
+      expect(audit.status).toBe(0);
+      expect(audit.stdout).toContain('用例总数 30，已注册 30，缺失 0');
+
+      const dryFull = spawnSync(
+        process.execPath,
+        [
+          liveEvalScript,
+          '--mode',
+          'dry-run',
+          '--tag',
+          'unit-full',
+          '--report-mode',
+          'full',
+          '--out-dir',
+          outRoot,
+        ],
+        { cwd: repoRoot, encoding: 'utf8' },
+      );
+      expect(dryFull.status).toBe(0);
+
+      const liveJson = path.join(outRoot, 'live-unit-full.json');
+      const fullMd = path.join(outRoot, 'report-unit-full.md');
+      const fullHtml = path.join(outRoot, 'report-unit-full.html');
+      expect(existsSync(liveJson)).toBe(true);
+      expect(existsSync(fullMd)).toBe(true);
+      expect(existsSync(fullHtml)).toBe(true);
+
+      const mdText = readFileSync(fullMd, 'utf8');
+      expect(mdText).toContain('2026-12-11');
+      expect(mdText).toContain('L-RL01');
+      expect(mdText).toContain('L-SK14');
+      expect(mdText).toContain('L-CP08');
+
+      const htmlText = readFileSync(fullHtml, 'utf8');
+      expect(htmlText).toContain('color-scheme: dark');
+      expect(htmlText).toContain('2026-12-11');
+      expect(htmlText).toContain('filter-btn');
+
+      const compact = spawnSync(
+        process.execPath,
+        [
+          reportScript,
+          '--input',
+          liveJson,
+          '--mode',
+          'compact',
+          '--tag',
+          'unit-compact',
+          '--out-dir',
+          outRoot,
+        ],
+        { cwd: repoRoot, encoding: 'utf8' },
+      );
+      expect(compact.status).toBe(0);
+      expect(existsSync(path.join(outRoot, 'report-unit-compact-summary.md'))).toBe(true);
+      expect(existsSync(path.join(outRoot, 'report-unit-compact.html'))).toBe(false);
+    } finally {
+      rmSync(workRootOrOutRoot(outRoot), { recursive: true, force: true });
+    }
+  });
+
+  it('parses local eval env file and respects CLI and process.env precedence without leaking keys', async () => {
+    const { parseDotEnvText, resolveLiveEvalConfig } = await import(
+      '../../../scripts/eval/eval-env-loader.mjs'
+    );
+    const tempEnvDir = mkdtempSync(path.join(tmpdir(), 'lm-eval-env-test-'));
+    const envFile = path.join(tempEnvDir, '.env.eval.local');
+
+    try {
+      const parsed = parseDotEnvText(
+        '# comment\nLM_EVAL_PROVIDER=siliconflow\nexport LM_EVAL_MODEL="deepseek-ai/DeepSeek-V3"\nLM_EVAL_API_KEY=\'dummy-placeholder-123\'\n',
+      );
+      expect(parsed.LM_EVAL_PROVIDER).toBe('siliconflow');
+      expect(parsed.LM_EVAL_MODEL).toBe('deepseek-ai/DeepSeek-V3');
+      expect(parsed.LM_EVAL_API_KEY).toBe('dummy-placeholder-123');
+
+      writeFileSync(
+        envFile,
+        [
+          'LM_EVAL_PROVIDER=siliconflow',
+          'LM_EVAL_BASE_URL=https://api.siliconflow.cn/v1',
+          'LM_EVAL_MODEL=deepseek-ai/DeepSeek-V3',
+          'LM_EVAL_SILICONFLOW_API_KEY=dummy-file-key',
+        ].join('\n'),
+        'utf8',
+      );
+
+      const fromFile = resolveLiveEvalConfig({
+        repoRoot: tempEnvDir,
+        envFilePath: envFile,
+        baseEnv: {},
+      });
+      expect(fromFile.providerPreset).toBe('siliconflow');
+      expect(fromFile.baseUrl).toBe('https://api.siliconflow.cn/v1');
+      expect(fromFile.model).toBe('deepseek-ai/DeepSeek-V3');
+      expect(fromFile.apiKey).toBe('dummy-file-key');
+      expect(fromFile.hasApiKey).toBe(true);
+
+      const fromEnvAndCli = resolveLiveEvalConfig({
+        repoRoot: tempEnvDir,
+        envFilePath: envFile,
+        baseEnv: { LM_EVAL_API_KEY: 'dummy-process-key', LM_EVAL_MODEL: 'env-model' },
+        modelOverride: 'cli-override-model',
+      });
+      expect(fromEnvAndCli.apiKey).toBe('dummy-process-key');
+      expect(fromEnvAndCli.model).toBe('cli-override-model');
+    } finally {
+      rmSync(tempEnvDir, { recursive: true, force: true });
+    }
+  });
+});
+
+function workRootOrOutRoot(p: string) {
+  return p;
+}

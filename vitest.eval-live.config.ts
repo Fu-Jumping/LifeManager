@@ -1,0 +1,12 @@
+import { defineConfig } from 'vitest/config';
+
+// 隔离直连真模型评测专用配置（使用 .runner.ts 后缀，与 npm run test:electron 的 *.test.ts 完全物理隔离）
+export default defineConfig({
+  test: {
+    environment: 'node',
+    globals: true,
+    include: ['electron/ai/eval/liveAgentDirect.runner.ts'],
+    testTimeout: 1_800_000,
+    hookTimeout: 120_000,
+  },
+});
