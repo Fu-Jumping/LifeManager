@@ -16,7 +16,7 @@ import { normalizePomodoroSettings } from '../shared/pomodoroSettings';
 import { saveSettings } from '../commands/settings';
 import { resolveStartupAppearance } from '../shared/startupTheme';
 import type { DBData, AppSettings } from '../types';
-import type { AuthSessionInput } from '../types/auth';
+import type { BackupRendererPrefs } from '../types/backup';
 import type {
     AIConnectionValidationResult,
     AIModelDiscoveryResult,
@@ -27,11 +27,8 @@ import { getAIProviderPreset, isPlaceholderProviderBaseUrl } from '../shared/ai/
 import { resolveAIEndpointProfile } from '../shared/ai/endpointProfile';
 import appIconUrl from '../assets/logo.ico';
 import { useCoreSpirit } from '../hooks/useAphorism';
-import { syncManager } from '../services/syncManager';
-import { compareSyncCursorPosition } from '../types/sync';
 import { DEFAULT_AVATAR } from '../constants/assets';
 import { getSelectedDirFromMediaSelect, normalizeExportDir } from '../utils/exportPath';
-import { authSessionStore } from '../services/authSessionStore';
 import {
     aiConnectionValidationService,
     doesAIValidationMatchConfig,
@@ -40,10 +37,6 @@ import { aiModelDiscoveryService } from '../services/aiModelDiscovery';
 import { aiSecretStore } from '../services/aiSecretStore';
 import { getElectronAPIWithAIStream } from '../types/aiStream';
 import type { AIWebSearchSettingsConfig } from '../types/aiStream';
-import {
-    deviceDiagnosticsService,
-    type RegisteredDeviceDiagnostics,
-} from '../services/deviceDiagnostics';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 
 import { PaperModal, paperFloatingPanelClassNames } from './paper';
@@ -112,205 +105,43 @@ const confirmModalClassNames = {
     className: 'settings-paper-confirm',
 };
 
-const formatSyncTime = (value?: string | null): string =>
-    value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '从未';
+const RENDERER_PREF_STORAGE_KEYS: ReadonlyArray<[keyof BackupRendererPrefs, string]> = [
+    ['dailyJournalTemplate', 'dailyJournalTemplate'],
+    ['focusSettings', 'focusSettings'],
+    ['sidebarOrder', 'sidebarOrder'],
+    ['sidebarOrderVersion', 'sidebarOrderVersion'],
+    ['sidebarCollapsed', 'sidebarCollapsed'],
+    ['notesShowTags', 'notes_show_tags'],
+    ['customBackgrounds', 'customBackgrounds'],
+    ['customNoises', 'customNoises'],
+];
 
-const formatAuthPhaseLabel = (
-    syncShellState: Awaited<ReturnType<typeof syncManager.getShellState>> | null,
-): string => {
-    switch (syncShellState?.authPhase) {
-        case 'active':
-            return '已登录';
-        case 'refresh-needed':
-            return '待刷新';
-        case 'expired':
-            return '已过期';
-        case 'empty':
-        default:
-            return '未登录';
-    }
-};
-
-const formatDeviceCursorSummary = (
-    device: RegisteredDeviceDiagnostics,
-): string =>
-    device.syncCursor
-        ? `${formatSyncTime(device.syncCursor.updatedAfter)} · ${device.syncCursor.lastSeenId ?? '无记录 ID'}`
-        : '尚未记录游标';
-
-const formatDeviceNames = (
-    devices: RegisteredDeviceDiagnostics[],
-): string => devices.map((device) => device.deviceId).join('、');
-
-const canLoadDeviceDiagnostics = (
-    syncShellState: Awaited<ReturnType<typeof syncManager.getShellState>> | null,
-): boolean =>
-    Boolean(
-        syncShellState?.serverConfigured
-        && syncShellState.authPhase !== 'empty'
-        && syncShellState.authPhase !== 'expired',
-    );
-
-const getCurrentRegisteredDevice = (
-    registeredDevices: RegisteredDeviceDiagnostics[],
-    deviceId: string | undefined,
-): RegisteredDeviceDiagnostics | null =>
-    deviceId
-        ? registeredDevices.find((device) => device.deviceId === deviceId) ?? null
-        : null;
-
-const getRemoteDeviceAheadOfCurrent = (
-    registeredDevices: RegisteredDeviceDiagnostics[],
-    currentDeviceId: string | undefined,
-): RegisteredDeviceDiagnostics | null => {
-    const currentDevice = getCurrentRegisteredDevice(registeredDevices, currentDeviceId);
-
-    return registeredDevices.reduce<RegisteredDeviceDiagnostics | null>((bestMatch, device) => {
-        if (device.deviceId === currentDeviceId || !device.syncCursor) {
-            return bestMatch;
+const collectSafeRendererPrefs = (): BackupRendererPrefs => {
+    const collected: BackupRendererPrefs = {};
+    for (const [prefKey, storageKey] of RENDERER_PREF_STORAGE_KEYS) {
+        try {
+            const value = localStorage.getItem(storageKey);
+            if (typeof value === 'string') {
+                collected[prefKey] = value;
+            }
+        } catch {
+            // Ignore localStorage access errors in restricted environments.
         }
+    }
+    return collected;
+};
 
-        if (compareSyncCursorPosition(device.syncCursor, currentDevice?.syncCursor) <= 0) {
-            return bestMatch;
+const applyRestoredRendererPrefs = (prefs?: BackupRendererPrefs): void => {
+    if (!prefs) return;
+    for (const [prefKey, storageKey] of RENDERER_PREF_STORAGE_KEYS) {
+        const value = prefs[prefKey];
+        if (typeof value !== 'string') continue;
+        try {
+            localStorage.setItem(storageKey, value);
+        } catch {
+            // Ignore localStorage write errors.
         }
-
-        if (!bestMatch || compareSyncCursorPosition(device.syncCursor, bestMatch.syncCursor) > 0) {
-            return device;
-        }
-
-        return bestMatch;
-    }, null);
-};
-
-const getCurrentDeviceWithoutCursor = (
-    registeredDevices: RegisteredDeviceDiagnostics[],
-    currentDeviceId: string | undefined,
-): RegisteredDeviceDiagnostics | null => {
-    const currentDevice = getCurrentRegisteredDevice(registeredDevices, currentDeviceId);
-
-    return currentDevice && !currentDevice.syncCursor
-        ? currentDevice
-        : null;
-};
-
-const getRemoteDevicesWithoutCursor = (
-    registeredDevices: RegisteredDeviceDiagnostics[],
-    currentDeviceId: string | undefined,
-): RegisteredDeviceDiagnostics[] =>
-    registeredDevices.filter((device) =>
-        device.deviceId !== currentDeviceId
-        && !device.syncCursor);
-
-const getDevicesWithStaleHeartbeat = (
-    registeredDevices: RegisteredDeviceDiagnostics[],
-    currentDeviceId: string | undefined,
-): RegisteredDeviceDiagnostics[] => {
-    const latestHeartbeat = registeredDevices.reduce<number | null>((latest, device) => {
-        if (!device.lastSeenAt) {
-            return latest;
-        }
-
-        const currentValue = dayjs(device.lastSeenAt).valueOf();
-        return latest === null || currentValue > latest
-            ? currentValue
-            : latest;
-    }, null);
-
-    if (latestHeartbeat === null) {
-        return [];
     }
-
-    const staleThresholdMs = 7 * 24 * 60 * 60 * 1000;
-
-    return registeredDevices.filter((device) =>
-        device.deviceId !== currentDeviceId
-        && Boolean(device.lastSeenAt)
-        && latestHeartbeat - dayjs(device.lastSeenAt as string).valueOf() >= staleThresholdMs);
-};
-
-const parseRequiredStringField = (
-    value: unknown,
-    fieldName: string,
-): string => {
-    if (typeof value !== 'string' || !value.trim()) {
-        throw new Error(`${fieldName} 必须是非空字符串`);
-    }
-
-    return value.trim();
-};
-
-const parseOptionalStringField = (
-    value: unknown,
-    fieldName: string,
-): string | null | undefined => {
-    if (value === undefined) {
-        return undefined;
-    }
-
-    if (value === null) {
-        return null;
-    }
-
-    if (typeof value !== 'string') {
-        throw new Error(`${fieldName} 必须是字符串或 null`);
-    }
-
-    const normalized = value.trim();
-    return normalized ? normalized : null;
-};
-
-const parseAuthSessionInput = (rawValue: string): AuthSessionInput => {
-    if (!rawValue.trim()) {
-        throw new Error('请先填写登录态 JSON');
-    }
-
-    let parsed: unknown;
-    try {
-        parsed = JSON.parse(rawValue);
-    } catch {
-        throw new Error('登录态 JSON 解析失败，请检查格式');
-    }
-
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error('登录态 JSON 必须是对象');
-    }
-
-    const input = parsed as Record<string, unknown>;
-    const scopeInput = input.scope;
-    let scope: string[] | undefined;
-
-    if (scopeInput !== undefined) {
-        if (!Array.isArray(scopeInput) || scopeInput.some((item) => typeof item !== 'string')) {
-            throw new Error('scope 必须是字符串数组');
-        }
-
-        scope = scopeInput
-            .map((item) => item.trim())
-            .filter(Boolean);
-    }
-
-    const refreshToken = parseOptionalStringField(input.refreshToken, 'refreshToken');
-    const expiresAt = parseOptionalStringField(input.expiresAt, 'expiresAt');
-    const tokenType = parseOptionalStringField(input.tokenType, 'tokenType');
-    const result: AuthSessionInput = {
-        userId: parseRequiredStringField(input.userId, 'userId'),
-        accessToken: parseRequiredStringField(input.accessToken, 'accessToken'),
-    };
-
-    if (refreshToken !== undefined) {
-        result.refreshToken = refreshToken;
-    }
-    if (expiresAt !== undefined) {
-        result.expiresAt = expiresAt;
-    }
-    if (tokenType !== undefined) {
-        result.tokenType = tokenType;
-    }
-    if (scope !== undefined) {
-        result.scope = scope;
-    }
-
-    return result;
 };
 
 const isUserOptionsSectionKey = (tab: string): tab is UserOptionsSectionKey =>
@@ -366,15 +197,6 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const programmaticScrollTimeoutRef = useRef<number | null>(null);
     const scrollAnimationFrameRef = useRef<number | null>(null);
     const [appVersion, setAppVersion] = useState<string>('2.3.0');
-    const [syncShellState, setSyncShellState] = useState<Awaited<ReturnType<typeof syncManager.getShellState>> | null>(null);
-    const [registeredDevices, setRegisteredDevices] = useState<RegisteredDeviceDiagnostics[]>([]);
-    const [deviceDiagnosticsLoading, setDeviceDiagnosticsLoading] = useState(false);
-    const [deviceDiagnosticsError, setDeviceDiagnosticsError] = useState<string | null>(null);
-    const [deviceDiagnosticsReloadToken, setDeviceDiagnosticsReloadToken] = useState(0);
-    const [removingDeviceId, setRemovingDeviceId] = useState<string | null>(null);
-    const [syncing, setSyncing] = useState(false);
-    const [authActionLoading, setAuthActionLoading] = useState(false);
-    const [authSessionDraft, setAuthSessionDraft] = useState('');
     const [aiSecretStatus, setAiSecretStatus] = useState<AISecretStatus | null>(null);
     const [aiSecretLoading, setAiSecretLoading] = useState(false);
     // 联网搜索配置面：enabled/provider/endpoint 走设备本地配置槽，key 走 secretStore 独立槽。
@@ -429,7 +251,6 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         if (visible) {
             setActiveTab(normalizedInitialTab);
             void fetchSettings();
-            void fetchSyncShellState();
             void fetchAISecretStatus();
             void fetchAIWebSearchConfig();
             void (async () => {
@@ -444,14 +265,6 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             form.resetFields();
             setAvatarUrl(undefined);
             setSettings(null);
-            setSyncShellState(null);
-            setRegisteredDevices([]);
-            setDeviceDiagnosticsError(null);
-            setDeviceDiagnosticsLoading(false);
-            setDeviceDiagnosticsReloadToken(0);
-            setRemovingDeviceId(null);
-            setAuthActionLoading(false);
-            setAuthSessionDraft('');
             setAiSecretStatus(null);
             setAiSecretLoading(false);
             setAiKeyDraft('');
@@ -497,60 +310,6 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             window.clearTimeout(aiModelDiscoveryTimerRef.current);
         }
     }, []);
-
-    useEffect(() => {
-        if (!visible) {
-            return;
-        }
-
-        if (!canLoadDeviceDiagnostics(syncShellState)) {
-            setRegisteredDevices([]);
-            setDeviceDiagnosticsError(null);
-            setDeviceDiagnosticsLoading(false);
-            return;
-        }
-
-        let cancelled = false;
-        setDeviceDiagnosticsLoading(true);
-        setDeviceDiagnosticsError(null);
-
-        void (async () => {
-            try {
-                const devices = await deviceDiagnosticsService.listDevices();
-                if (cancelled) {
-                    return;
-                }
-
-                setRegisteredDevices(devices);
-            } catch (error) {
-                if (cancelled) {
-                    return;
-                }
-
-                console.error('Failed to load device diagnostics', error);
-                setRegisteredDevices([]);
-                setDeviceDiagnosticsError(
-                    error instanceof Error && error.message.trim()
-                        ? error.message
-                        : '设备诊断加载失败',
-                );
-            } finally {
-                if (!cancelled) {
-                    setDeviceDiagnosticsLoading(false);
-                }
-            }
-        })();
-
-        return () => {
-            cancelled = true;
-        };
-    }, [
-        visible,
-        syncShellState?.authPhase,
-        syncShellState?.serverConfigured,
-        syncShellState?.lastSuccessfulSyncAt,
-        deviceDiagnosticsReloadToken,
-    ]);
 
     useEffect(() => {
         if (!visible || !settings || !aiValidationResult) {
@@ -644,7 +403,6 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     showSplashScreen: currentSettings.interface.showSplashScreen,
                     buttonSfxEnabled: currentSettings.interface.buttonSfxEnabled ?? true,
                     closeAction: currentSettings.interface.closeAction ?? 'ask',
-                    syncServerBaseUrl: currentSettings.sync.serverBaseUrl,
                     aiProviderPreset: currentAiSettings.providerPreset,
                     aiBaseUrl: currentAiSettings.baseUrl,
                     aiModel: currentAiSettings.model,
@@ -657,16 +415,6 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             message.error('设置加载失败');
         } finally {
             setLoading(false);
-        }
-    };
-
-    const fetchSyncShellState = async () => {
-        try {
-            const nextState = await syncManager.getShellState();
-            setSyncShellState(nextState);
-        } catch (error) {
-            console.error('Failed to load sync shell state', error);
-            setSyncShellState(null);
         }
     };
 
@@ -989,6 +737,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         }
 
         const containerRect = scrollContainer.getBoundingClientRect();
+        if (scrollContainer.clientHeight === 0 && containerRect.height === 0) {
+            return;
+        }
         const activationLine = containerRect.top + (scrollContainer.clientHeight * 0.34);
         let nextActiveSection: UserOptionsSectionKey = USER_OPTIONS_SECTION_KEYS[0];
 
@@ -1064,96 +815,6 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
 
         return () => window.cancelAnimationFrame(frame);
     }, [normalizedInitialTab, scrollToOptionsSection, visible]);
-
-    const handleRefreshDeviceDiagnostics = () => {
-        if (deviceDiagnosticsLoading) {
-            return;
-        }
-
-        setDeviceDiagnosticsReloadToken((current) => current + 1);
-    };
-
-    const handleRemoveDevice = (deviceId: string) => {
-        modal.confirm({
-            ...confirmModalClassNames,
-            title: '确认移除这台设备？',
-            content: `移除后，这台设备需要重新登记后才能继续同步。`,
-            okText: '确认移除',
-            cancelText: '取消',
-            okType: 'danger',
-            onOk: async () => {
-                try {
-                    setRemovingDeviceId(deviceId);
-                    await deviceDiagnosticsService.removeDevice(
-                        deviceId,
-                        syncShellState?.deviceId,
-                    );
-                    message.success(`已移除设备 ${deviceId}`);
-                    setDeviceDiagnosticsReloadToken((current) => current + 1);
-                } catch (error) {
-                    console.error('Failed to remove device', error);
-                    message.error(
-                        error instanceof Error && error.message.trim()
-                            ? error.message
-                            : '设备移除失败',
-                    );
-                    throw error;
-                } finally {
-                    setRemovingDeviceId(null);
-                }
-
-                return undefined;
-            },
-        });
-    };
-
-    const handleResetCurrentDeviceRegistration = (deviceId: string) => {
-        modal.confirm({
-            ...confirmModalClassNames,
-            title: '确认重置当前设备登记？',
-            content: `重置后，本机下次手动同步会重新登记设备 ${deviceId}。`,
-            okText: '确认重置',
-            cancelText: '取消',
-            onOk: async () => {
-                try {
-                    await syncManager.resetDeviceRegistration();
-                    await fetchSyncShellState();
-                    message.success('已重置当前设备登记，下次手动同步会自动重新注册');
-                } catch (error) {
-                    console.error('Failed to reset current device registration', error);
-                    message.error(
-                        error instanceof Error && error.message.trim()
-                            ? error.message
-                            : '当前设备登记重置失败',
-                    );
-                    throw error;
-                }
-
-                return undefined;
-            },
-        });
-    };
-
-    const currentDeviceWithoutCursor = getCurrentDeviceWithoutCursor(
-        registeredDevices,
-        syncShellState?.deviceId,
-    );
-    const currentDeviceMissingFromRegisteredList = Boolean(
-        syncShellState?.devicePhase === 'registered'
-        && !getCurrentRegisteredDevice(registeredDevices, syncShellState?.deviceId),
-    );
-    const remoteDeviceAheadOfCurrent = getRemoteDeviceAheadOfCurrent(
-        registeredDevices,
-        syncShellState?.deviceId,
-    );
-    const remoteDevicesWithoutCursor = getRemoteDevicesWithoutCursor(
-        registeredDevices,
-        syncShellState?.deviceId,
-    );
-    const devicesWithStaleHeartbeat = getDevicesWithStaleHeartbeat(
-        registeredDevices,
-        syncShellState?.deviceId,
-    );
 
     const buildSettingsFromValues = (values: Record<string, any>): AppSettings => {
         const base = settings ?? DEFAULT_SETTINGS;
@@ -1269,10 +930,6 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     tomorrowTasks: values.showDailySummaryTomorrowTasks ?? base.dailySummary.sections.tomorrowTasks,
                 },
             },
-            sync: {
-                ...base.sync,
-                serverBaseUrl: values.syncServerBaseUrl ?? base.sync.serverBaseUrl,
-            },
             ai: {
                 ...baseAi,
                 providerPreset: nextAiProviderPreset,
@@ -1349,14 +1006,12 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             const result = await saveSettings(newSettings);
             setSettings(result.settings);
             form.setFieldValue('exportPath', normalizeExportDir(result.settings.general.exportPath));
-            form.setFieldValue('syncServerBaseUrl', result.settings.sync.serverBaseUrl);
             form.setFieldValue('aiProviderPreset', result.settings.ai.providerPreset);
             form.setFieldValue('aiBaseUrl', result.settings.ai.baseUrl);
             form.setFieldValue('aiModel', result.settings.ai.model);
             form.setFieldValue('aiEnableStreaming', result.settings.ai.enableStreaming);
             form.setFieldValue('aiAllowWellnessWrites', result.settings.ai.allowWellnessWrites);
             setAiValidationResult(result.settings.ai.lastValidation ?? null);
-            await fetchSyncShellState();
             message.success('设置已保存');
             onClose();
             return true;
@@ -1480,22 +1135,137 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         return false;
     };
 
+    const exportLegacyJsonBlob = async () => {
+        const data = await getDB();
+        const json = JSON.stringify(data, null, 2);
+        const blob = new Blob([json], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `lifemanager-backup-${dayjs().format('YYYYMMDD-HHmmss')}.json`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+    };
+
     const handleExport = async () => {
         try {
-            const data = await getDB();
-            const json = JSON.stringify(data, null, 2);
-            const blob = new Blob([json], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `lifemanager-backup-${dayjs().format('YYYYMMDD-HHmmss')}.json`;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
+            const configuredDir = normalizeExportDir(form.getFieldValue('exportPath')) || undefined;
+            if (window.electronAPI?.backupExportPackage) {
+                const result = await window.electronAPI.backupExportPackage({
+                    defaultDir: configuredDir,
+                    rendererPrefs: collectSafeRendererPrefs(),
+                });
+                if (result.canceled) {
+                    return;
+                }
+                message.success(`完整备份已保存至：${result.filePath ?? ''}（不含 AI 接口密钥）`);
+                return;
+            }
+            await exportLegacyJsonBlob();
             message.success('数据导出成功');
         } catch (error) {
-            message.error('数据导出失败');
+            message.error(
+                error instanceof Error && error.message.trim()
+                    ? `完整备份导出失败：${error.message}`
+                    : '数据导出失败',
+            );
+        }
+    };
+
+    const handleExportJson = async () => {
+        try {
+            const configuredDir = normalizeExportDir(form.getFieldValue('exportPath')) || undefined;
+            if (window.electronAPI?.backupExportJson) {
+                const result = await window.electronAPI.backupExportJson({
+                    defaultDir: configuredDir,
+                });
+                if (result.canceled) {
+                    return;
+                }
+                message.success(`JSON 备份已保存至：${result.filePath ?? ''}`);
+                return;
+            }
+            await exportLegacyJsonBlob();
+            message.success('JSON 数据导出成功');
+        } catch (error) {
+            message.error(
+                error instanceof Error && error.message.trim()
+                    ? `JSON 备份导出失败：${error.message}`
+                    : 'JSON 导出失败',
+            );
+        }
+    };
+
+    const handlePickAndImport = async () => {
+        const pickAndInspect = window.electronAPI?.backupPickAndInspect;
+        const restorePackage = window.electronAPI?.backupRestorePackage;
+        if (!pickAndInspect || !restorePackage) {
+            message.warning('完整备份导入仅在桌面端可用');
+            return;
+        }
+
+        try {
+            const inspection = await pickAndInspect();
+            if (!inspection) {
+                return;
+            }
+
+            if (!inspection.valid) {
+                message.error(inspection.error || '备份文件校验失败，无法导入');
+                return;
+            }
+
+            const kindLabel = inspection.kind === 'zip' ? '完整压缩备份包 (.zip)' : 'JSON 快照文件 (.json)';
+            const exportedLabel = inspection.exportedAt
+                ? dayjs(inspection.exportedAt).format('YYYY-MM-DD HH:mm:ss')
+                : '未记录';
+            const summary = inspection.summary;
+
+            modal.confirm({
+                ...confirmModalClassNames,
+                title: '确认从备份文件恢复？',
+                content: (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div>备份类型：{kindLabel}</div>
+                        <div>导出时间：{exportedLabel}</div>
+                        {summary && (
+                            <div>
+                                数据概览：任务 {summary.tasks} 项 · 习惯 {summary.habits} 项 · 日记 {summary.journals} 篇 · 专注 {summary.focusLogs} 条 · 长期记忆 {summary.memoryItems} 条 · 笔记 {summary.notesFiles} 个
+                            </div>
+                        )}
+                        {inspection.warnings.length > 0 && (
+                            <div style={{ color: 'var(--lm-ds-warning-base, #D97706)' }}>
+                                注意：{inspection.warnings.join('；')}
+                            </div>
+                        )}
+                        <div>覆盖前会自动在本机备份目录生成恢复前应急备份。</div>
+                        <div style={{ color: 'var(--lm-ds-label-secondary, var(--lm-paper-text-secondary))', fontSize: 12 }}>
+                            AI 接口密钥因本机系统加密绑定未随备份迁移，换机恢复后请到 AI 助手设置重新填写保存。
+                        </div>
+                    </div>
+                ),
+                okText: '确认恢复',
+                cancelText: '取消',
+                okType: 'danger',
+                onOk: async () => {
+                    const restored = await restorePackage({
+                        filePath: inspection.filePath,
+                    });
+                    applyRestoredRendererPrefs(restored.rendererPrefs);
+                    message.success(
+                        `数据恢复完成（恢复前应急备份已保存至 ${restored.preRestoreBackupPath}），页面即将刷新`,
+                    );
+                    setTimeout(() => window.location.reload(), 1500);
+                },
+            });
+        } catch (error) {
+            message.error(
+                error instanceof Error && error.message.trim()
+                    ? `备份校验或恢复失败：${error.message}`
+                    : '备份导入失败，请确认文件完整有效',
+            );
         }
     };
 
@@ -1590,93 +1360,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         }
     };
 
-    const handleToggleSyncEnabled = async (checked: boolean) => {
-        try {
-            await syncManager.setSyncEnabled(checked);
-            await fetchSyncShellState();
-            message.success(checked ? '已开启同步开关' : '已关闭同步开关');
-        } catch (error) {
-            console.error('Failed to update sync switch', error);
-            message.error('同步开关更新失败');
-        }
-    };
-
-    const handleManualSync = () => {
-        if (syncing) {
-            return;
-        }
-
-        void (async () => {
-            try {
-                setSyncing(true);
-                const result = await syncManager.syncNow();
-                await fetchSyncShellState();
-                message.success(
-                    `同步完成：推送 ${result.pushedCount} 条，拉取 ${result.pulledCount} 条，应用 ${result.appliedCount} 条`,
-                );
-            } catch (error) {
-                console.error('Manual sync failed', error);
-                const errorMessage =
-                    error instanceof Error && error.message.trim()
-                        ? error.message
-                        : '手动同步失败';
-                message.error(errorMessage);
-            } finally {
-                setSyncing(false);
-            }
-        })();
-    };
-
-    const handleImportAuthSession = () => {
-        if (authActionLoading) {
-            return;
-        }
-
-        void (async () => {
-            try {
-                setAuthActionLoading(true);
-                const authSessionInput = parseAuthSessionInput(authSessionDraft);
-                await authSessionStore.save(authSessionInput);
-                await fetchSyncShellState();
-                setAuthSessionDraft('');
-                message.success('登录态已导入');
-            } catch (error) {
-                console.error('Failed to import auth session', error);
-                message.error(
-                    error instanceof Error && error.message.trim()
-                        ? error.message
-                        : '登录态导入失败',
-                );
-            } finally {
-                setAuthActionLoading(false);
-            }
-        })();
-    };
-
-    const handleClearAuthSession = () => {
-        if (authActionLoading || syncShellState?.authPhase === 'empty') {
-            return;
-        }
-
-        void (async () => {
-            try {
-                setAuthActionLoading(true);
-                await authSessionStore.clear();
-                await fetchSyncShellState();
-                setAuthSessionDraft('');
-                message.success('登录态已清除');
-            } catch (error) {
-                console.error('Failed to clear auth session', error);
-                message.error(
-                    error instanceof Error && error.message.trim()
-                        ? error.message
-                        : '登录态清除失败',
-                );
-            } finally {
-                setAuthActionLoading(false);
-            }
-        })();
-    };
+    const useNativeBackupImport = Boolean(
+        window.electronAPI?.backupPickAndInspect && window.electronAPI?.backupRestorePackage,
+    );
 
     const sections: Array<{
         key: UserOptionsSectionKey;
@@ -1998,7 +1684,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                             label="Tavily API Key"
                             extra={
                                 aiWebSearchKeyStatus === null
-                                    ? '密钥只保存在本机加密存储，不会进入云同步。'
+                                    ? '密钥只保存在本机加密存储。'
                                     : (aiWebSearchKeyStatus
                                         ? '已保存密钥（只保存在本机加密存储）。输入新密钥后点击保存可更换。'
                                         : '尚未保存密钥；未保存密钥时联网搜索不可用。')
@@ -2053,6 +1739,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                         form={form}
                         onSelectExportPath={handleSelectExportPath}
                         onExport={handleExport}
+                        onExportJson={handleExportJson}
+                        onPickAndImport={handlePickAndImport}
+                        useNativeImport={useNativeBackupImport}
                         onImport={handleImport}
                         onClearData={handleClearData}
                     />

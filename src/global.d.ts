@@ -1,9 +1,5 @@
 // src/global.d.ts
 import type {
-  AuthSessionInput,
-  AuthSessionSnapshot,
-} from './types/auth';
-import type {
   DBData,
   DailyJournal,
   FocusFloatingDebugSnapshot,
@@ -12,11 +8,11 @@ import type {
   FocusFloatingWindowResizeDelta,
 } from './types';
 import type {
-  SyncApplyResult,
-  SyncRecordEnvelope,
-  SyncStatePatch,
-  SyncStateSnapshot,
-} from './types/sync';
+  BackupExportResult,
+  BackupInspectionResult,
+  BackupRendererPrefs,
+  BackupRestoreResult,
+} from './types/backup';
 import type {
   AIModelDiscoveryInput,
   AIModelDiscoveryResult,
@@ -182,14 +178,13 @@ declare global {
       ) => (() => void);
       dbReplaceAll?: (snapshot: Partial<DBData>) => Promise<DBData>;
       dbClearAll?: (opts?: { keepSettings?: boolean }) => Promise<DBData>;
-      dbApplySyncRecords?: (
-        records: SyncRecordEnvelope[],
-      ) => Promise<SyncApplyResult>;
-      authSessionRead?: () => Promise<AuthSessionSnapshot>;
-      authSessionSave?: (
-        session: AuthSessionInput,
-      ) => Promise<AuthSessionSnapshot>;
-      authSessionClear?: () => Promise<AuthSessionSnapshot>;
+      backupExportPackage?: (options?: {
+        defaultDir?: string;
+        rendererPrefs?: BackupRendererPrefs;
+      }) => Promise<BackupExportResult>;
+      backupExportJson?: (options?: { defaultDir?: string }) => Promise<BackupExportResult>;
+      backupPickAndInspect?: () => Promise<BackupInspectionResult | null>;
+      backupRestorePackage?: (payload: { filePath: string }) => Promise<BackupRestoreResult>;
       aiSecretReadStatus?: () => Promise<AISecretStatus>;
       aiSecretRead?: () => Promise<AISecretValueSnapshot>;
       aiSecretSave?: (apiKey: string) => Promise<AISecretStatus>;
@@ -238,8 +233,6 @@ declare global {
       }>;
       getStartupThemeSnapshot?: () => StartupThemeSnapshot | null;
       getStartupSnapshot?: () => StartupSnapshot | null;
-      syncStateRead?: () => Promise<SyncStateSnapshot>;
-      syncStateUpdate?: (patch: SyncStatePatch) => Promise<SyncStateSnapshot>;
       getAppVersion?: () => Promise<string>;
       selectMedia?: (opts: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => Promise<{ canceled: boolean; filePaths: string[]; baseDir: string | null }>;
       authorizeMediaPaths?: (filePaths: string[]) => Promise<string[]>;

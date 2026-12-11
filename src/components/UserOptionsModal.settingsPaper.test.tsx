@@ -5,26 +5,6 @@ import { App as AntdApp } from 'antd';
 import * as settingsCommands from '../commands/settings';
 import { normalizeSettings } from '../shared/settings';
 
-vi.mock('../services/syncManager', () => ({
-  syncManager: {
-    getShellState: vi.fn(async () => ({
-      deviceId: 'settings-paper-device',
-      syncEnabled: false,
-      pendingOutboxCount: 0,
-      lastPullAt: null,
-      lastPushAt: null,
-      lastSuccessfulSyncAt: null,
-      deviceRegisteredAt: null,
-      serverConfigured: false,
-      authPhase: 'empty',
-      devicePhase: 'anonymous',
-      canSync: false,
-    })),
-    setSyncEnabled: vi.fn(),
-    syncNow: vi.fn(),
-  },
-}));
-
 const SETTINGS_SOURCE = 'src/components/UserOptionsModalContent.tsx';
 const PAPER_CSS_SOURCE = 'src/components/settings/settings-paper.css';
 const DISPLAY_TAB_SOURCE = 'src/components/settings/UserOptionsDisplayTab.tsx';

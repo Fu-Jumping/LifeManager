@@ -31,6 +31,9 @@ interface UserOptionsDataTabProps {
   form: FormInstance;
   onSelectExportPath: () => void | Promise<void>;
   onExport: () => void | Promise<void>;
+  onExportJson?: () => void | Promise<void>;
+  onPickAndImport?: () => void | Promise<void>;
+  useNativeImport?: boolean;
   onImport: UploadProps['beforeUpload'];
   onClearData: () => void;
 }
@@ -39,6 +42,9 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
   form,
   onSelectExportPath,
   onExport,
+  onExportJson,
+  onPickAndImport,
+  useNativeImport = false,
   onImport,
   onClearData,
 }) => {
@@ -84,14 +90,21 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
           <div style={settingsCardStyle}>
             <div style={settingsCardRowStyle}>
               <div style={settingsCardCopyStyle}>
-                <div style={{ fontWeight: 600, color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>导出备份</div>
+                <div style={{ fontWeight: 600, color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>导出完整备份</div>
                 <div style={{ fontSize: 12, color: 'var(--lm-ds-label-secondary, var(--lm-paper-text-secondary))' }}>
-                  把当前全部数据保存成 JSON 备份文件。
+                  打包全部本地数据、笔记工作区及常用偏好（.zip），不含 AI 接口密钥。
                 </div>
               </div>
-              <DSButton intent="solid" mode="outlined" icon="download" onClick={() => void onExport()}>
-                立即导出
-              </DSButton>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <DSButton intent="solid" mode="outlined" icon="download" onClick={() => void onExport()}>
+                  导出完整备份
+                </DSButton>
+                {onExportJson && (
+                  <DSButton intent="solid" mode="outlined" icon="file-text" onClick={() => void onExportJson()}>
+                    导出 JSON
+                  </DSButton>
+                )}
+              </div>
             </div>
           </div>
 
@@ -100,12 +113,18 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
               <div style={settingsCardCopyStyle}>
                 <div style={{ fontWeight: 600, color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>导入备份</div>
                 <div style={{ fontSize: 12, color: 'var(--lm-ds-label-secondary, var(--lm-paper-text-secondary))' }}>
-                  从备份文件恢复数据，会覆盖当前内容。
+                  支持完整备份包（.zip）或 JSON 快照恢复；导入前会自动保留一份本机应急备份。
                 </div>
               </div>
-              <Upload beforeUpload={onImport} showUploadList={false} accept=".json">
-                <DSButton intent="solid" mode="outlined" icon="upload">选择文件</DSButton>
-              </Upload>
+              {useNativeImport && onPickAndImport ? (
+                <DSButton intent="solid" mode="outlined" icon="upload" onClick={() => void onPickAndImport()}>
+                  选择备份文件
+                </DSButton>
+              ) : (
+                <Upload beforeUpload={onImport} showUploadList={false} accept=".json">
+                  <DSButton intent="solid" mode="outlined" icon="upload">选择文件</DSButton>
+                </Upload>
+              )}
             </div>
           </div>
         </section>

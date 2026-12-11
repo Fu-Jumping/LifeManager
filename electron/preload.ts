@@ -1,6 +1,5 @@
 // electron/preload.ts
 import * as electron from 'electron';
-import type { AuthSessionInput } from '../src/types/auth';
 import type {
   AIModelDiscoveryInput,
   AIModelDiscoveryResult,
@@ -21,10 +20,11 @@ import type {
   AIReflectionLetterResponse,
 } from '../src/types/ai';
 import type {
-  SyncApplyResult,
-  SyncRecordEnvelope,
-  SyncStatePatch,
-} from '../src/types/sync';
+  BackupExportResult,
+  BackupInspectionResult,
+  BackupRendererPrefs,
+  BackupRestoreResult,
+} from '../src/types/backup';
 import type {
   DBData,
   FocusFloatingDebugSnapshot,
@@ -101,12 +101,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   dbReplaceAll: (snapshot: any) => ipcRenderer.invoke('db:replace-all', snapshot),
   dbClearAll: (opts?: { keepSettings?: boolean }) => ipcRenderer.invoke('db:clear-all', opts),
-  dbApplySyncRecords: (records: SyncRecordEnvelope[]): Promise<SyncApplyResult> =>
-    ipcRenderer.invoke('db:apply-sync-records', records),
-  authSessionRead: () => ipcRenderer.invoke('auth-session:read'),
-  authSessionSave: (session: AuthSessionInput) =>
-    ipcRenderer.invoke('auth-session:save', session),
-  authSessionClear: () => ipcRenderer.invoke('auth-session:clear'),
+  backupExportPackage: (options?: {
+    defaultDir?: string;
+    rendererPrefs?: BackupRendererPrefs;
+  }): Promise<BackupExportResult> =>
+    ipcRenderer.invoke('backup:export-package', options),
+  backupExportJson: (options?: { defaultDir?: string }): Promise<BackupExportResult> =>
+    ipcRenderer.invoke('backup:export-json', options),
+  backupPickAndInspect: (): Promise<BackupInspectionResult | null> =>
+    ipcRenderer.invoke('backup:pick-and-inspect'),
+  backupRestorePackage: (payload: { filePath: string }): Promise<BackupRestoreResult> =>
+    ipcRenderer.invoke('backup:restore-package', payload),
   aiSecretReadStatus: () => ipcRenderer.invoke('ai-secret:status'),
   aiSecretRead: (): Promise<AISecretValueSnapshot> => ipcRenderer.invoke('ai-secret:read'),
   aiSecretSave: (apiKey: string) => ipcRenderer.invoke('ai-secret:save', apiKey),
@@ -194,9 +199,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('ai:web-search-config:read'),
   aiWebSearchSaveConfig: (config: AIWebSearchConfig): Promise<AIWebSearchConfig | null> =>
     ipcRenderer.invoke('ai:web-search-config:save', config),
-  syncStateRead: () => ipcRenderer.invoke('sync-state:read'),
-  syncStateUpdate: (patch: SyncStatePatch) =>
-    ipcRenderer.invoke('sync-state:update', patch),
   getAppVersion: () => ipcRenderer.invoke('app:get-version'),
   // Media selection and file authorization expose local desktop capabilities only.
   selectMedia: (opts: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => ipcRenderer.invoke('media:select', opts),

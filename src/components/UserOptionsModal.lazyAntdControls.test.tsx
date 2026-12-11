@@ -41,7 +41,6 @@ const { saveSettingsMock, settingsMock } = vi.hoisted(() => ({
         tomorrowTasks: true,
       },
     },
-    sync: { serverBaseUrl: undefined },
     ai: {
       providerPreset: 'openai',
       baseUrl: 'https://api.openai.com/v1',
@@ -56,34 +55,6 @@ const { saveSettingsMock, settingsMock } = vi.hoisted(() => ({
 
 vi.mock('../commands/settings', () => ({
   saveSettings: saveSettingsMock,
-}));
-
-vi.mock('../services/syncManager', () => ({
-  syncManager: {
-    getShellState: vi.fn(async () => ({
-      deviceId: 'device-1',
-      syncEnabled: false,
-      pendingOutboxCount: 0,
-      lastPullAt: null,
-      lastPushAt: null,
-      lastSuccessfulSyncAt: null,
-      deviceRegisteredAt: null,
-      serverConfigured: false,
-      authPhase: 'empty',
-      devicePhase: 'anonymous',
-      canSync: false,
-    })),
-    setSyncEnabled: vi.fn(),
-    syncNow: vi.fn(),
-    resetDeviceRegistration: vi.fn(),
-  },
-}));
-
-vi.mock('../services/deviceDiagnostics', () => ({
-  deviceDiagnosticsService: {
-    listDevices: vi.fn(async () => []),
-    removeDevice: vi.fn(async () => undefined),
-  },
 }));
 
 vi.mock('../services/db', () => ({

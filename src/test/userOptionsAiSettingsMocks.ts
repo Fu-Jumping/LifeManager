@@ -216,27 +216,6 @@ export const createSettingsCommandsMock = () => ({
   saveSettings: userOptionsAiSettingsMocks.saveSettings,
 });
 
-export const createSyncManagerMock = () => ({
-  syncManager: {
-    getShellState: vi.fn(async () => ({
-      deviceId: 'device-1',
-      syncEnabled: false,
-      pendingOutboxCount: 0,
-      lastPullAt: null,
-      lastPushAt: null,
-      lastSuccessfulSyncAt: null,
-      deviceRegisteredAt: null,
-      serverConfigured: false,
-      authPhase: 'empty',
-      devicePhase: 'anonymous',
-      canSync: false,
-    })),
-    setSyncEnabled: vi.fn(),
-    syncNow: vi.fn(),
-    resetDeviceRegistration: vi.fn(),
-  },
-});
-
 export const createDbModuleMock = () => {
   const settings = {
     general: {
@@ -282,7 +261,6 @@ export const createDbModuleMock = () => {
         tomorrowTasks: true,
       },
     },
-    sync: { serverBaseUrl: undefined },
     ai: {
       providerPreset: 'openai',
       baseUrl: 'https://api.openai.com/v1',
@@ -323,17 +301,3 @@ export const createDbModuleMock = () => {
     replaceAllData: vi.fn(async () => ({})),
   };
 };
-
-export const createDeviceDiagnosticsMock = () => ({
-  deviceDiagnosticsService: {
-    listDevices: vi.fn(async () => []),
-    removeDevice: vi.fn(async () => undefined),
-  },
-});
-
-export const createAuthSessionStoreMock = () => ({
-  authSessionStore: {
-    save: vi.fn(async () => ({ session: null, updatedAt: null })),
-    clear: vi.fn(async () => ({ session: null, updatedAt: null })),
-  },
-});

@@ -4,7 +4,6 @@ import type { BrowserWindow as ElectronBrowserWindow } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { setupAuthSession } from './authSession';
 import { setupAiSecretStore } from './ai/secretStore';
 import { setupAIRunCancellation } from './ai/runCancellation';
 import { setupAIStreamBridge } from './ai/streamBridge';
@@ -18,10 +17,32 @@ import { setupAIMemory } from './ai/memoryIpc';
 import { setupAIModelDiscovery } from './ai/modelDiscovery';
 import { setupAIInputParsing } from './ai/parseInput';
 import { setupAIProviderValidation } from './ai/providerValidation';
-import { getMainDB, setupDB, updateMainDBUiZoomFactor } from './db';
-import { setupSyncState } from './syncState';
-import { setupJournalLibraryHandlers } from './journalLibrary';
-import { setupNotesHandlers } from './notes';
+import { createBackupService } from './backup/backupService';
+import {
+  getMainDB,
+  getMainSqliteDatabase,
+  normalizeImportedDBSnapshot,
+  replaceAllDBData,
+  setupDB,
+  swapMainSqliteFile,
+  updateMainDBUiZoomFactor,
+} from './db';
+import {
+  getJournalRoot,
+  reconcileJournalLibraryMirror,
+  setupJournalLibraryHandlers,
+} from './journalLibrary';
+import {
+  getNotesRoot,
+  isMarkdownFileName,
+  setupNotesHandlers,
+} from './notes';
+import {
+  createFtsIndexRepository,
+  type FtsNoteIndexInput,
+} from './storage/ftsIndexRepository';
+import { FOCUS_FLOATING_WINDOW_DISPLAY_KEY } from './focusFloatingWindow';
+import type { BackupRendererPrefs, BackupSafeStorePrefs } from '../src/types/backup';
 import { UPDATES_ENABLED } from './features';
 import {
   DEFAULT_ZOOM_FACTOR,
@@ -112,6 +133,7 @@ if (UPDATES_ENABLED) {
 
 let windowIpcRegistered = false;
 let focusIpcRegistered = false;
+let backupIpcRegistered = false;
 let mainWindow: ElectronBrowserWindow | null = null;
 let notificationManager: ReturnType<typeof createNotificationManager> | null = null;
 let trayManager: ReturnType<typeof createTrayManager> | null = null;
@@ -664,13 +686,10 @@ if (acquiredSingleInstanceLock) {
   setupLifemanagerFileProtocol(readExtraRoots);
   registerWindowIpc();
   registerFocusIpc();
+  registerBackupIpc();
   const createdWindow = createWindow();
   markMainStartupTrace('lm:main:window-created');
 
-  await Promise.all([
-    setupAuthSession(),
-    setupSyncState(),
-  ]);
   setupAiSecretStore();
   setupAIRunCancellation();
   setupAIStreamBridge({ getWindow: () => mainWindow });
@@ -876,6 +895,198 @@ if (acquiredSingleInstanceLock) {
   ipcMain.on('lifemanager:focus-reminder-sync', (_event, payload: FocusReminderStatePayload) => {
     notificationManager?.syncFocusReminderState(payload);
   });
+
+  function registerBackupIpc() {
+    if (backupIpcRegistered) return;
+    backupIpcRegistered = true;
+
+    const WEB_SEARCH_CONFIG_KEY = 'ai.webSearch.config';
+    const NOTES_META_DIR = '.lifemanager';
+    const NOTES_META_FILE = 'note-meta.json';
+
+    const formatBackupTimestamp = (date: Date = new Date()): string => {
+      const pad = (value: number) => String(value).padStart(2, '0');
+      return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+    };
+
+    const collectNotesForFts = async (notesRoot: string): Promise<FtsNoteIndexInput[]> => {
+      const tagsByPosixRel = new Map<string, string[]>();
+      const metaPath = path.join(notesRoot, NOTES_META_DIR, NOTES_META_FILE);
+      try {
+        const metaRaw = await fs.promises.readFile(metaPath, 'utf-8');
+        const parsedMeta = JSON.parse(metaRaw) as { docs?: Record<string, { tags?: unknown }> };
+        if (parsedMeta?.docs && typeof parsedMeta.docs === 'object') {
+          for (const [docKey, metaEntry] of Object.entries(parsedMeta.docs)) {
+            const posixKey = docKey.replace(/\\/g, '/');
+            const tags = Array.isArray(metaEntry?.tags)
+              ? metaEntry.tags.filter((tag): tag is string => typeof tag === 'string')
+              : [];
+            tagsByPosixRel.set(posixKey, tags);
+          }
+        }
+      } catch {
+        // note-meta.json is optional; proceed with empty tags.
+      }
+
+      const collected: FtsNoteIndexInput[] = [];
+      const walk = async (currentDir: string) => {
+        let entries: fs.Dirent[];
+        try {
+          entries = await fs.promises.readdir(currentDir, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const entry of entries) {
+          if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
+          const fullPath = path.join(currentDir, entry.name);
+          if (entry.isDirectory()) {
+            await walk(fullPath);
+            continue;
+          }
+          if (!entry.isFile() || !isMarkdownFileName(entry.name)) continue;
+          try {
+            const content = await fs.promises.readFile(fullPath, 'utf-8');
+            const relPosix = path.relative(notesRoot, fullPath).split(path.sep).join('/');
+            collected.push({
+              notePath: relPosix,
+              title: entry.name.replace(/\.md$/i, ''),
+              content,
+              tags: tagsByPosixRel.get(relPosix) ?? [],
+            });
+          } catch {
+            // Skip unreadable markdown files during rebuild.
+          }
+        }
+      };
+
+      await walk(notesRoot);
+      return collected;
+    };
+
+    const backupService = createBackupService({
+      getUserDataDir: () => app.getPath('userData'),
+      getNotesRoot,
+      getAppVersion: () => app.getVersion(),
+      getSqliteDatabase: getMainSqliteDatabase,
+      getLegacySnapshot: () => getMainDB().data,
+      normalizeSnapshot: normalizeImportedDBSnapshot,
+      swapMainSqliteFile,
+      replaceAllLegacySnapshot: async (snapshot) => {
+        await replaceAllDBData(getMainDB(), snapshot);
+      },
+      reconcileJournalMirror: async () => {
+        await reconcileJournalLibraryMirror(getJournalRoot(), getMainDB().data.journals || {});
+      },
+      syncFtsAfterRestore: async () => {
+        const sqliteDb = getMainSqliteDatabase();
+        if (!sqliteDb) return;
+        const ftsRepo = createFtsIndexRepository(sqliteDb);
+        ftsRepo.syncRecordsFromSnapshot(getMainDB().data);
+        const notes = await collectNotesForFts(getNotesRoot());
+        ftsRepo.syncNotesBatch(notes);
+      },
+      readSafeStorePrefs: () => ({
+        aiWebSearchConfig: store.get(WEB_SEARCH_CONFIG_KEY),
+        focusFloatingWindowDisplay: store.get(FOCUS_FLOATING_WINDOW_DISPLAY_KEY),
+      }),
+      writeSafeStorePrefs: (prefs: BackupSafeStorePrefs) => {
+        if (prefs.aiWebSearchConfig !== undefined) {
+          store.set(WEB_SEARCH_CONFIG_KEY, prefs.aiWebSearchConfig);
+        }
+        if (prefs.focusFloatingWindowDisplay !== undefined) {
+          store.set(FOCUS_FLOATING_WINDOW_DISPLAY_KEY, prefs.focusFloatingWindowDisplay);
+        }
+      },
+    });
+
+    const resolveTargetBackupPath = async (
+      defaultDir: string | undefined,
+      extension: 'zip' | 'json',
+    ): Promise<string | null> => {
+      const fileName = `lifemanager-backup-${formatBackupTimestamp()}.${extension}`;
+      const normalizedDefaultDir = typeof defaultDir === 'string' ? defaultDir.trim() : '';
+      if (normalizedDefaultDir) {
+        return path.join(path.resolve(normalizedDefaultDir), fileName);
+      }
+
+      const lastPath = store.get('lastExportPath');
+      const defaultDialogPath =
+        typeof lastPath === 'string' && lastPath.trim()
+          ? path.join(lastPath, fileName)
+          : fileName;
+      const filterName = extension === 'zip' ? 'LifeManager 完整备份包' : 'JSON 备份文件';
+      const { canceled, filePath: dialogPath } = await dialog.showSaveDialog({
+        defaultPath: defaultDialogPath,
+        filters: [
+          { name: filterName, extensions: [extension] },
+          { name: 'All Files', extensions: ['*'] },
+        ],
+      });
+      if (canceled || !dialogPath) {
+        return null;
+      }
+
+      const expectedSuffix = `.${extension}`;
+      const resolvedPath = dialogPath.toLowerCase().endsWith(expectedSuffix)
+        ? dialogPath
+        : `${dialogPath}${expectedSuffix}`;
+      store.set('lastExportPath', path.dirname(resolvedPath));
+      return resolvedPath;
+    };
+
+    ipcMain.handle(
+      'backup:export-package',
+      async (
+        _event,
+        options?: { defaultDir?: string; rendererPrefs?: BackupRendererPrefs },
+      ) => {
+        const targetPath = await resolveTargetBackupPath(options?.defaultDir, 'zip');
+        if (!targetPath) {
+          return { canceled: true, secretsExcluded: true as const };
+        }
+        return backupService.exportBackupPackage({
+          targetPath,
+          rendererPrefs: options?.rendererPrefs,
+        });
+      },
+    );
+
+    ipcMain.handle(
+      'backup:export-json',
+      async (_event, options?: { defaultDir?: string }) => {
+        const targetPath = await resolveTargetBackupPath(options?.defaultDir, 'json');
+        if (!targetPath) {
+          return { canceled: true, secretsExcluded: true as const };
+        }
+        return backupService.exportJsonSnapshot({ targetPath });
+      },
+    );
+
+    ipcMain.handle('backup:pick-and-inspect', async () => {
+      const { canceled, filePaths } = await dialog.showOpenDialog({
+        properties: ['openFile'],
+        filters: [
+          { name: 'LifeManager 备份文件', extensions: ['zip', 'json'] },
+          { name: 'All Files', extensions: ['*'] },
+        ],
+      });
+      if (canceled || !Array.isArray(filePaths) || filePaths.length === 0) {
+        return null;
+      }
+      return backupService.inspectBackupFile(filePaths[0]);
+    });
+
+    ipcMain.handle(
+      'backup:restore-package',
+      async (_event, payload: { filePath: string }) => {
+        const filePath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : '';
+        if (!filePath) {
+          throw new Error('请选择有效的备份文件路径');
+        }
+        return backupService.restoreBackupFile(filePath);
+      },
+    );
+  }
 
   function setupLifemanagerFileProtocol (readExtraRootsForProtocol: () => string[]) {
   protocol.handle('lifemanager-file', async (request) => {

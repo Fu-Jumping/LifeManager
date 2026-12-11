@@ -18,24 +18,9 @@ vi.mock('../commands/settings', async () => {
   return createSettingsCommandsMock();
 });
 
-vi.mock('../services/syncManager', async () => {
-  const { createSyncManagerMock } = await import('../test/userOptionsAiSettingsMocks');
-  return createSyncManagerMock();
-});
-
 vi.mock('../services/db', async () => {
   const { createDbModuleMock } = await import('../test/userOptionsAiSettingsMocks');
   return createDbModuleMock();
-});
-
-vi.mock('../services/deviceDiagnostics', async () => {
-  const { createDeviceDiagnosticsMock } = await import('../test/userOptionsAiSettingsMocks');
-  return createDeviceDiagnosticsMock();
-});
-
-vi.mock('../services/authSessionStore', async () => {
-  const { createAuthSessionStoreMock } = await import('../test/userOptionsAiSettingsMocks');
-  return createAuthSessionStoreMock();
 });
 
 vi.mock('./settings/UserOptionsDisplayTab', () => ({ default: () => null }));

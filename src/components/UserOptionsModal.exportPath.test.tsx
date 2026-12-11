@@ -30,26 +30,6 @@ vi.mock('@hello-pangea/dnd', () => ({
   }, { isDragging: false }),
 }));
 
-vi.mock('../services/syncManager', () => ({
-  syncManager: {
-    getShellState: vi.fn(async () => ({
-      deviceId: 'device-1',
-      syncEnabled: false,
-      pendingOutboxCount: 0,
-      lastPullAt: null,
-      lastPushAt: null,
-      lastSuccessfulSyncAt: null,
-      deviceRegisteredAt: null,
-      serverConfigured: false,
-      authPhase: 'empty',
-      devicePhase: 'anonymous',
-      canSync: false,
-    })),
-    setSyncEnabled: vi.fn(),
-    syncNow: vi.fn(),
-  },
-}));
-
 vi.mock('../services/db', () => {
   const settings = {
     general: {
@@ -95,7 +75,6 @@ vi.mock('../services/db', () => {
         tomorrowTasks: true,
       },
     },
-    sync: { serverBaseUrl: undefined },
   };
 
   return {

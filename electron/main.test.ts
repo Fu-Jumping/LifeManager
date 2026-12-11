@@ -35,6 +35,7 @@ const appMock = {
     if (name === 'userData') return 'C:\\UserData';
     return 'C:\\Documents';
   }),
+  getVersion: vi.fn(() => '2.3.0'),
   isPackaged: false,
 };
 
@@ -193,10 +194,6 @@ vi.mock('electron-store', () => ({
   },
 }));
 
-vi.mock('./authSession', () => ({
-  setupAuthSession: vi.fn(async () => {}),
-}));
-
 vi.mock('./ai/secretStore', () => ({
   setupAiSecretStore: vi.fn(),
 }));
@@ -248,6 +245,7 @@ vi.mock('./ai/memoryIpc', () => ({
 vi.mock('./db', () => ({
   getMainDB: vi.fn(() => ({
     data: {
+      journals: {},
       settings: {
         general: {},
         interface: {},
@@ -255,19 +253,23 @@ vi.mock('./db', () => ({
     },
     write: vi.fn(async () => {}),
   })),
+  getMainSqliteDatabase: vi.fn(() => null),
+  normalizeImportedDBSnapshot: vi.fn((raw: unknown) => raw),
+  replaceAllDBData: vi.fn(async (_db: unknown, snapshot: unknown) => snapshot),
   setupDB: vi.fn(async () => {}),
+  swapMainSqliteFile: vi.fn(async () => {}),
   updateMainDBUiZoomFactor: vi.fn(async () => null),
 }));
 
-vi.mock('./syncState', () => ({
-  setupSyncState: vi.fn(async () => {}),
-}));
-
 vi.mock('./journalLibrary', () => ({
+  getJournalRoot: vi.fn(() => 'C:\\Documents\\LifeManager\\Journals'),
+  reconcileJournalLibraryMirror: vi.fn(async () => ({ removedFiles: 0, writtenFiles: 0 })),
   setupJournalLibraryHandlers: vi.fn(),
 }));
 
 vi.mock('./notes', () => ({
+  getNotesRoot: vi.fn(() => 'C:\\Documents\\LifeManager\\Notes'),
+  isMarkdownFileName: vi.fn((name: string) => name.toLowerCase().endsWith('.md')),
   setupNotesHandlers: vi.fn(),
 }));
 

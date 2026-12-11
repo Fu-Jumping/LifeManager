@@ -42,34 +42,6 @@ describe('UserOptionsModal lightweight time utils bootstrap', () => {
       default: () => <div data-testid="user-options-about-tab" />,
     }));
 
-    vi.doMock('../services/syncManager', () => ({
-      syncManager: {
-        getShellState: vi.fn(async () => ({
-          deviceId: 'device-1',
-          syncEnabled: false,
-          pendingOutboxCount: 0,
-          lastPullAt: null,
-          lastPushAt: null,
-          lastSuccessfulSyncAt: null,
-          deviceRegisteredAt: null,
-          serverConfigured: false,
-          authPhase: 'empty',
-          devicePhase: 'anonymous',
-          canSync: false,
-        })),
-        setSyncEnabled: vi.fn(),
-        syncNow: vi.fn(),
-        resetDeviceRegistration: vi.fn(),
-      },
-    }));
-
-    vi.doMock('../services/deviceDiagnostics', () => ({
-      deviceDiagnosticsService: {
-        listDevices: vi.fn(async () => []),
-        removeDevice: vi.fn(async () => undefined),
-      },
-    }));
-
     vi.doMock('../commands/settings', () => ({
       saveSettings: vi.fn(async (settings) => ({ settings })),
     }));
@@ -110,7 +82,6 @@ describe('UserOptionsModal lightweight time utils bootstrap', () => {
             tomorrowTasks: true,
           },
         },
-        sync: { serverBaseUrl: undefined },
       };
 
       return {

@@ -3,26 +3,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { App as AntdApp } from 'antd';
 import UserOptionsModal from './UserOptionsModal';
 
-vi.mock('../services/syncManager', () => ({
-  syncManager: {
-    getShellState: vi.fn(async () => ({
-      deviceId: 'device-1',
-      syncEnabled: false,
-      pendingOutboxCount: 0,
-      lastPullAt: null,
-      lastPushAt: null,
-      lastSuccessfulSyncAt: null,
-      deviceRegisteredAt: null,
-      serverConfigured: false,
-      authPhase: 'empty',
-      devicePhase: 'anonymous',
-      canSync: false,
-    })),
-    setSyncEnabled: vi.fn(),
-    syncNow: vi.fn(),
-  },
-}));
-
 vi.mock('@hello-pangea/dnd', () => ({
   DragDropContext: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   Droppable: ({ children, droppableId }: any) => children({
@@ -74,7 +54,6 @@ vi.mock('../services/db', async (importOriginal) => {
         tomorrowTasks: true,
       },
     },
-    sync: { serverBaseUrl: undefined },
   };
 
   return {
