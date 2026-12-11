@@ -421,8 +421,7 @@
   - `src/pages/Statistics/components/StatExportModal.test.tsx`
 - 视觉 QA：
   - `scripts/visual-qa/statistics-decarding-electron-check.mjs`（隔离数据目录 Electron 实机验收，2026-12-06 Batch C 新增；31 项检查覆盖 7 维目录 / 热力图双形态与窗口切换 / 导出 PNG 真实落盘 / 窄屏抽屉 / 深浅两态；报告落 `artifacts/visual-qa/statistics-decarding-check/`）
-  - `scripts/visual-qa/statistics-paper-parity.mjs --base-url <renderer-only 服务地址>`（网页对照脚本，旧选择器待适配后复跑）
-  - 截图输出：`artifacts/visual-qa/statistics-paper/`（截图与 metadata，覆盖 `1180x860`、`1920x1080`、`2048x1216`）
+  - `scripts/visual-qa/decarding-batch-c-electron-check.mjs`（隔离数据目录四页去卡片化批量实机验收，覆盖专注 / 健康 / 项目 / 统计）
 
 ## 9. 饮食 / 饮水 / 睡眠
 
@@ -472,7 +471,7 @@
   - `src/components/Sleep/*.test.tsx`
 - 视觉 QA：
   - `scripts/visual-qa/health-paper-parity.mjs --base-url <renderer-only 服务地址>`
-  - `scripts/visual-qa/health-paper-electron-check.mjs`（Electron 检查，需隔离数据目录）
+  - `scripts/visual-qa/decarding-batch-c-electron-check.mjs`（隔离数据目录 Electron 四页去卡片化批量实机验收，覆盖专注 / 健康 / 项目 / 统计）
 - 适合搜索的关键词：
   - `health-record-figma-scene`
   - `health-sleep-layout`

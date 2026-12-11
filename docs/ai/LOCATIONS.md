@@ -217,7 +217,7 @@
 - `src/pages/Statistics/exportLogic.ts`（today/week/month/year/custom 导出目标）
 - `src/pages/Statistics/components/StatExportModal.tsx`（导出弹窗，仅 PNG 通道）
 - `src/constants/sleepFactors.ts`（睡眠影响因素常量，导出链与派生共用）
-- 视觉 QA：`scripts/visual-qa/statistics-paper-parity.mjs`（温室素材已拆除，不再有 Figma 资产清单）
+- 视觉 QA：`scripts/visual-qa/statistics-decarding-electron-check.mjs`、`scripts/visual-qa/decarding-batch-c-electron-check.mjs`（温室素材已拆除，不再有 Figma 资产清单）
 
 搜索：
 
@@ -370,7 +370,7 @@
 - `src/pages/DietRecord/components/DietFavoritesPanel.tsx`
 - `src/pages/DietRecord/components/DietTimeline.tsx`
 - `src/pages/DietRecord/components/WaterTracker.tsx`
-- 视觉 QA：`scripts/visual-qa/health-paper-parity.mjs`、`scripts/visual-qa/health-paper-electron-check.mjs`
+- 视觉 QA：`scripts/visual-qa/health-paper-parity.mjs`、`scripts/visual-qa/decarding-batch-c-electron-check.mjs`
 
 搜索：
 

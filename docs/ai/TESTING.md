@@ -249,15 +249,11 @@ node scripts/visual-qa/statistics-decarding-electron-check.mjs
 
 隔离数据目录的 Electron 实机验收（2026-12-06 Batch C 新增）：自动注入真实数据并核对 31 项——7 维目录与徽标、四页签时段分布非空（本周/本月/本年）、热力图 60 天默认形态与三档窗口切换、点选读数条、入睡分布区间口径、顶栏对称实测、左栏收起、读数气泡、导出弹窗确认后 PNG 真实落盘到隔离目录（`LifeManager_Statistics_today_*` 命名合同）、AI 悬浮球共存、1180×860 窄屏抽屉与遮罩、无横向溢出、乱码守卫、深色渲染、无控制台错误。报告与截图落 `artifacts/visual-qa/statistics-decarding-check/`。
 
-网页视觉对照脚本（需 dev 渲染实例，选择器待适配后复跑）：
+四页去卡片化批量实机验收（含统计页多尺寸、深浅两态与重启持久化，详见 `3.4.2`）：
 
 ```powershell
-$env:LM_RENDERER_ONLY='1'
-npx vite --host 127.0.0.1 --port 5180 --strictPort
-node scripts/visual-qa/statistics-paper-parity.mjs --base-url http://127.0.0.1:5180
+node scripts/visual-qa/decarding-batch-c-electron-check.mjs
 ```
-
-脚本输出到 `artifacts/visual-qa/statistics-paper/`。metadata 需要记录统计场景根 `statistics-figma-scene`、纸面白面背景、左栏暖白分层、无玻璃模糊浮盒、无温室装饰与温室素材请求、顶栏左右对称、7 维目录徽标随区间变化、热力图默认近 60 天原型形态（20 列 60 格、末格今天、点选读数条）与三档窗口切换、读数气泡显隐、导出弹窗开/关、白名单滚动容器瞬态滚动条。
 
 ### 3.4.1 HealthRecord / 健康记录
 
@@ -330,9 +326,9 @@ node scripts/visual-qa/paper-modal-height-regression.mjs --phase=after --expect=
 - 部分运行：`--only=01,05` 只跑指定形态；环境变量 `LM_REG_MODES`、`LM_REG_SIZES` 只跑部分趟次。
 - 退出码：`--phase=after --expect=fixed` 时按修复后的期望值自动把关，不合格退出码 `1`，合格 `0`。
 - 耗时：全量一次约 20 分钟。
-- 覆盖说明：历史一轮统计为 33 个弹窗形态，其中 29 个能从界面打开并各拍三趟（1440 宽浅色、1440 宽深色、960 宽浅色）。旧「记一笔饮食 / 配置你的餐盘」两个弹窗已随旧组件删除，不再计入；当前不可达项只剩任务详情内嵌「补充」弹窗（`TaskInfoModal` 内）和笔记「重命名」弹窗，复刻前后都如此，不是复刻弄丢的。日记库「今天还没有日记」弹窗只在新建今日日记失败时出现，自动化下很难复现，修复前只拍到浅色一趟。
+- 覆盖说明：脚本当前覆盖 29 个可触发弹窗形态，均各拍三趟（1440 宽浅色、1440 宽深色、960 宽浅色）。已退役不可达项（`#03` 任务详情内嵌补充、`#26` 笔记重命名、`#31a`/`#31b` `DietEntryModal`、`#32` `DietIconPicker`）已从脚本移除，不再计入。
 - 960 宽趟次注意：960 像素窗口配合全站默认 110% 缩放，有效宽度约 873 像素；专注页既有设计是有效宽度小于 900 像素时按 Esc 收起左栏——脚本量完每张弹窗后补按的 Esc 若落到专注页，会把左栏收起导致记录行点不到（13 号「专注记录详情」960 宽趟一度打不开即此原因；真实用户按真实操作走一遍可正常打开，不受影响）。脚本已改为点记录前先确认左栏处于展开状态，修正后 13 号 960 宽趟单独重跑通过。
-- 25 号「今天还没有日记」弹窗无法稳定复现，修复后状态无法自动化验证（属同一公共底板，推定同样生效）。
+- 25 号「今天还没有日记」弹窗现通过主进程 `ipcMain` 临时 stub 让 `journal-library:upsert-entry` 返回 `{ success: false, error: 'QA simulated failure' }`（仅在该形态期间生效、不落库且清理阶段恢复），三趟均可稳定触发并自动化验收（不再依赖占住 `lifemanager.db` 或替换日记目录）。
 - 自动把关标准（`--phase=after --expect=fixed`）：标题区不超过 84 像素、按钮区没有或不超过 72 像素、内容下方空白带小于 8 像素；上一轮已单独修过的形态与修复前基准相差不超过 2 像素。
 
 ### 3.5 FocusTimer / 专注悬浮窗
@@ -548,7 +544,7 @@ $env:LM_RENDERER_ONLY='1'
 npx vite --host 127.0.0.1 --port 5180 --strictPort
 ```
 
-- 截图脚本可对这个 renderer-only 进程执行（按页面选择 `*-paper-parity.mjs`，如 `task-manager-paper-parity.mjs`、`statistics-paper-parity.mjs`、`health-paper-parity.mjs`、`project-companion-paper-parity.mjs`、`calendar-paper-parity.mjs`、`notes-paper-parity.mjs`、`settings-paper-parity.mjs`、`focus-timer-paper-parity.mjs`）：
+- 截图脚本可对这个 renderer-only 进程执行（按页面选择 `*-paper-parity.mjs`，如 `task-manager-paper-parity.mjs`、`health-paper-parity.mjs`、`project-companion-paper-parity.mjs`、`calendar-paper-parity.mjs`、`notes-paper-parity.mjs`、`settings-paper-parity.mjs`、`focus-timer-paper-parity.mjs`）：
 
 ```powershell
 node scripts/visual-qa/task-manager-paper-parity.mjs --base-url http://127.0.0.1:5180

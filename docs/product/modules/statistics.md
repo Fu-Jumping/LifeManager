@@ -1,5 +1,7 @@
 # 数据统计
 
+最后更新时间：2026-12-11
+
 ## 产品定位
 
 `数据统计` 负责把一段时间内的专注、任务、习惯、项目、睡眠和饮食数据转成可扫读的复盘视图。它不是报表仓库，而是用户回看"最近怎么样"的入口。
@@ -55,5 +57,4 @@
 - `src/pages/Statistics/components/StatExportModal.tsx`
 - `src/pages/Statistics/statisticsScrollContracts.ts`
 - `scripts/visual-qa/statistics-decarding-electron-check.mjs`（隔离桌面验收）
-- `scripts/visual-qa/statistics-paper-parity.mjs`（网页对照验收）
 - `scripts/visual-qa/decarding-batch-c-electron-check.mjs`（四页批量实机验收）
