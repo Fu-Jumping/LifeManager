@@ -22,8 +22,19 @@ const shotsDir = path.join(repoRoot, 'artifacts', 'quality-gate', 'ui-ds-batch6'
 const reportPath = path.join(repoRoot, 'artifacts', 'quality-gate', 'ui-ds-batch6', 'multitheme-report.json');
 const logPath = path.join(runtimeDir, 'dev.log');
 
-const NPM_CLI_PATH = 'E:/software/develop/envs/nodejs-24.11.1/node_modules/npm/bin/npm-cli.js';
-const NODE_BIN_FALLBACK = 'E:/software/develop/envs/nodejs-24.11.1/node.exe';
+const NODE_BIN = process.execPath;
+const resolveNpmCliPath = () => {
+  if (process.env.npm_execpath?.endsWith('npm-cli.js') && existsSync(process.env.npm_execpath)) {
+    return process.env.npm_execpath;
+  }
+  const execDir = path.dirname(NODE_BIN);
+  const candidates = [
+    path.join(execDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    path.join(execDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+  ];
+  return candidates.find((candidate) => existsSync(candidate)) ?? null;
+};
+const NPM_CLI_PATH = resolveNpmCliPath();
 const PORT_SCAN_START = 5200;
 const PORTS_TO_EXCLUDE = [5173];
 const GLOBAL_DEADLINE_MS = 420_000;
@@ -152,7 +163,9 @@ const capturePage = async (page, scenario, pageDef) => {
 };
 
 try {
-  if (!existsSync(NPM_CLI_PATH)) throw new Error(`npm-cli.js 不存在：${NPM_CLI_PATH}`);
+  if (!NPM_CLI_PATH || !existsSync(NPM_CLI_PATH)) {
+    throw new Error(`未找到 npm-cli.js（当前 Node：${NODE_BIN}，请通过 npm 运行或确认 Node 目录附带 npm-cli.js）`);
+  }
   mkdirSync(userDataDir, { recursive: true });
   mkdirSync(journalRoot, { recursive: true });
   mkdirSync(shotsDir, { recursive: true });
@@ -165,7 +178,7 @@ try {
   const logStream = createWriteStream(logPath, { encoding: 'utf8' });
   const appUrl = `http://127.0.0.1:${vitePort}`;
   child = spawn(
-    existsSync(NODE_BIN_FALLBACK) ? NODE_BIN_FALLBACK : process.execPath,
+    NODE_BIN,
     [NPM_CLI_PATH, 'run', 'dev', '--', '--port', String(vitePort), '--strictPort'],
     {
       cwd: repoRoot,

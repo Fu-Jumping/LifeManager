@@ -33,8 +33,19 @@ const journalRoot = path.join(outDir, 'journals');
 const logPath = path.join(outDir, 'dev-launch.log');
 const evidencePath = path.join(outDir, 'evidence.json');
 
-const NPM_CLI_PATH = 'E:/software/develop/envs/nodejs-24.11.1/node_modules/npm/bin/npm-cli.js';
-const NODE_BIN_FALLBACK = 'E:/software/develop/envs/nodejs-24.11.1/node.exe';
+const NODE_BIN = process.execPath;
+const resolveNpmCliPath = () => {
+  if (process.env.npm_execpath?.endsWith('npm-cli.js') && existsSync(process.env.npm_execpath)) {
+    return process.env.npm_execpath;
+  }
+  const execDir = path.dirname(NODE_BIN);
+  const candidates = [
+    path.join(execDir, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    path.join(execDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+  ];
+  return candidates.find((candidate) => existsSync(candidate)) ?? null;
+};
+const NPM_CLI_PATH = resolveNpmCliPath();
 const PORT_SCAN_START = 5200; // 从 5200 起向上扫描，天然避开 5173；再显式排除一次兜底
 const PORTS_TO_EXCLUDE = [5173];
 const GLOBAL_DEADLINE_MS = 420_000; // 整个冒烟的硬上限，超时杀进程树按失败收尾
@@ -96,8 +107,8 @@ let browser = null;
 const deadlineAt = Date.now() + GLOBAL_DEADLINE_MS;
 
 try {
-  if (!existsSync(NPM_CLI_PATH)) {
-    throw new Error(`npm-cli.js 不存在：${NPM_CLI_PATH}`);
+  if (!NPM_CLI_PATH || !existsSync(NPM_CLI_PATH)) {
+    throw new Error(`未找到 npm-cli.js（当前 Node：${NODE_BIN}，请通过 npm 运行或确认 Node 目录附带 npm-cli.js）`);
   }
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(userDataDir, { recursive: true });
@@ -116,7 +127,7 @@ try {
   const extraArgs = (process.env.LM_VITE_EXTRA_ARGS ?? '').split(' ').filter(Boolean);
 
   child = spawn(
-    existsSync(NODE_BIN_FALLBACK) ? NODE_BIN_FALLBACK : process.execPath,
+    NODE_BIN,
     [NPM_CLI_PATH, 'run', 'dev', '--', '--port', String(vitePort), '--strictPort', ...extraArgs],
     {
       cwd: repoRoot,
@@ -136,7 +147,7 @@ try {
   child.stdout.on('data', (chunk) => logStream.write(chunk));
   child.stderr.on('data', (chunk) => logStream.write(chunk));
   child.on('exit', (code) => appendLog(`npm run dev 进程退出，code=${code}`));
-  appendLog(`spawn: ${existsSync(NODE_BIN_FALLBACK) ? NODE_BIN_FALLBACK : process.execPath} ${NPM_CLI_PATH} run dev -- --port ${vitePort} --strictPort`);
+  appendLog(`spawn: ${NODE_BIN} ${NPM_CLI_PATH} run dev -- --port ${vitePort} --strictPort`);
   appendLog(`env: LM_USER_DATA_DIR=${userDataDir} LM_JOURNAL_ROOT=${journalRoot} LM_ELECTRON_EXTRA_ARGS=--remote-debugging-port=${cdpPort}`);
 
   // 全局看门狗：到点强杀自己启动的进程树，让挂起的连接/等待失败，进入失败收尾

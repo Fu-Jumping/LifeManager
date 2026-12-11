@@ -100,6 +100,10 @@ export default defineConfig({
   // vite-plugin-electron 注入的 VITE_DEV_SERVER_URL 也是同一字面地址。
   server: {
     host: '127.0.0.1',
+    watch: {
+      // 忽略 QA 隔离运行时产物、设计原稿与打包输出目录，防止 Windows 下监听 Electron 锁定的 Cookies 等文件触发 EBUSY
+      ignored: ['**/artifacts/**', '**/.design/**', '**/.figma/**', '**/release/**'],
+    },
   },
   plugins: [
     react(),

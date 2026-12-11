@@ -1,7 +1,7 @@
-// 全站通用弹窗（PaperModal）高度回归量尺：计划清单 33 个弹窗形态中 27 个逐个打开（截图 + 机器量高），
-//   6 个经核实「界面操作不可达」（无任何正常入口，见 STATES 里的 unreachableReason），默认跳过并如实记录：
-//   03 任务详情内嵌补充弹窗、25 今天还没有日记（创建失败态）、26 重命名弹窗、31a/31b 饮食记录弹窗、32 餐盘图标弹窗。
-//   （这些弹窗组件本身存在且样式补丁存在，但当前版本没有任何界面路径能打开它们；不得为拍弹窗改产品代码。）
+// 全站通用弹窗（PaperModal）高度回归量尺：29 个有效弹窗形态逐个打开（截图 + 机器量高）：
+//   已移除退役不可达的旧形态（03 任务详情内嵌补充弹窗、26 笔记重命名弹窗、31a/31b 饮食记录弹窗、32 餐盘图标弹窗）；
+//   25 号「今天还没有日记（创建失败态）」通过主进程 ipcMain 临时 stub（journal-library:upsert-entry 返回模拟失败）确定性触发。
+//   （不得为拍弹窗改产品代码。）
 // 用途：全站统一修复（docs/plans/2026-12-07-paper-modal-global-height-fix-plan.md）前各拍一套留底、修复后对比。
 // 做法：照 decarding-batch-c-electron-check.mjs 的成熟套路——构建产物 + NODE_ENV=production 启动，
 //   LM_USER_DATA_DIR / LM_JOURNAL_ROOT 指到 artifacts 下自己的隔离目录，绝不读写 %APPDATA%\lifemanager；
@@ -18,7 +18,7 @@
 // 迭代可用 --only=01,05 只跑部分形态（输出会清空重建，谨慎用于正式留底）。
 import { _electron as electron } from 'playwright';
 import { readFileSync } from 'node:fs';
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -377,21 +377,34 @@ const measureTopShell = (page) => page.evaluate(() => {
   };
 });
 
-/* ---------------- 文件写权限拒绝（25 号形态要用） ---------------- */
+/* ---------------- 25 号形态专用：主进程 IPC 模拟新建失败 ---------------- */
 
-// icacls 临时拒绝/恢复某文件的「写数据」（WD）权限，只作用于本脚本沙箱目录里的文件。
-const icaclsDenyWrite = (target) => new Promise((resolve) => {
-  const child = spawn('icacls', [target, '/deny', '*S-1-1-0:(WD,AD)'], { stdio: 'ignore' });
-  child.on('exit', () => resolve());
-  child.on('error', () => resolve());
-});
-const icaclsRestore = (target) => new Promise((resolve) => {
-  const child = spawn('icacls', [target, '/remove:d', '*S-1-1-0'], { stdio: 'ignore' });
-  child.on('exit', () => resolve());
-  child.on('error', () => resolve());
-});
-const denyWriteAccess = (target) => icaclsDenyWrite(target);
-const allowWriteAccess = (target) => icaclsRestore(target);
+const setJournalUpsertFailureStub = async (app, shouldFail) => {
+  if (!app) throw new Error('25 号形态需要 Electron app 实例注入 ipcMain stub');
+  await app.evaluate(({ ipcMain }, fail) => {
+    const channel = 'journal-library:upsert-entry';
+    globalThis.__lmQaFailJournalUpsert = Boolean(fail);
+    if (globalThis.__lmQaJournalUpsertPatched) return;
+    const invokeHandlers = ipcMain._invokeHandlers;
+    const orig = invokeHandlers instanceof Map ? invokeHandlers.get(channel) : null;
+    if (orig) {
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, async (event, ...args) => {
+        if (globalThis.__lmQaFailJournalUpsert) {
+          return { success: false, error: 'QA simulated failure' };
+        }
+        return orig.call(ipcMain, event, ...args);
+      });
+      globalThis.__lmQaJournalUpsertPatched = true;
+    } else if (fail) {
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, async () => ({
+        success: false,
+        error: 'QA simulated failure',
+      }));
+    }
+  }, shouldFail);
+};
 
 /* ---------------- 关闭残留弹层 ---------------- */
 
@@ -553,7 +566,7 @@ const seedData = (page) => page.evaluate(async () => {
   window.localStorage.setItem('focusTimerLastMode', 'pomodoro');
 });
 
-/* ---------------- 33 个弹窗形态定义 ----------------
+/* ---------------- 29 个弹窗形态定义 ----------------
  * patched=true 表示上一轮已单独修过（修后外观应保持不变，不作紧凑断言）。
  * waitTestId：弹窗本体有专属 data-testid 的直接等它；没有的等「可见外壳数量」。
  */
@@ -574,21 +587,6 @@ const STATES = [
       await gotoPage(page, 'daily');
       await page.getByTestId('home-task-qa-t1').locator('button').first().click();
       await waitTestId(page, 'task-info-paper-modal');
-    },
-  },
-  {
-    // 2026-12-07 核实：详情弹窗的「补录」分支要求任务是进度模式+时长类型，但这类任务在所有挂载点
-    // （每日总结/专注/日历/周复盘）都会先按 isProjectTask 分流到进度详情弹窗；而详情内的「编辑」
-    // 也会先关闭详情再开编辑弹窗，不存在「详情原地刷新出补录」的正常路径。界面操作不可达，脚本
-    // 默认跳过并如实记录；其内嵌补充弹窗与 09（进度详情内嵌补充）是同族同尺寸档形态。
-    num: '03', id: 'task-info-supplement', name: '任务详情内嵌补充弹窗', page: 'daily', patched: false,
-    unreachableReason: '「补录」分支要求进度模式+时长类型，但这类任务全站都会路由到进度详情弹窗（09），详情内编辑又会先关闭详情，界面操作不可达',
-    run: async (page) => {
-      await gotoPage(page, 'daily');
-      await page.getByTestId('home-task-qa-t6').locator('button').first().click();
-      await waitTestId(page, 'task-info-paper-modal');
-      await page.getByTestId('task-info-paper-modal').getByRole('button', { name: /补\s*录/ }).first().click();
-      await waitShellCount(page, 2);
     },
   },
   {
@@ -847,8 +845,7 @@ const STATES = [
   },
   {
     num: '25', id: 'journal-empty', name: '今天还没有日记（日记库空状态）', page: 'journal', patched: false,
-    unreachableReason: '只在新建立即失败时出现；当前空库路径不再稳定触发，自动化下无法可靠复现（见 docs/ai/TESTING.md）',
-    run: async (page) => {
+    run: async (page, { app }) => {
       // 侧栏默认没有「日记库」入口（App.tsx 过滤了 key 10），入口在笔记页顶部的「日记库」页签。
       // 空弹窗不是自动弹：要点「新建今日日记」且创建失败才弹。
       await gotoPage(page, 'notes');
@@ -859,12 +856,9 @@ const STATES = [
         { label: '日记库页签' },
       );
       await page.getByTestId('journal-library-workbench').waitFor({ state: 'visible', timeout: 30_000 });
-      // 确定性逼出「创建失败 → 弹窗」：把日记根目录换成同名「文件」。
-      // 点「新建今日日记」后：主库写入照常成功，但「创建后同步目录树」在根目录不可用时返回失败，
-      // createTodayJournal 返回失败 → 弹出「今天还没有日记」。只动本脚本的沙箱目录。
-      await rm(journalRoot, { recursive: true, force: true });
-      await writeFile(journalRoot, '', 'utf8');
-      await page.waitForTimeout(300);
+      // 通过主进程 ipcMain 临时 stub 让 journal-library:upsert-entry 返回模拟失败，
+      // 既不创建今日日记文件也不改内存 db.data.journals，三趟都能确定性弹出「今天还没有日记」。
+      await setJournalUpsertFailureStub(app, true);
       // 弹窗等待前允许重试一次点击
       const emptyShell = page.locator('.paper-modal__shell', { hasText: '今天还没有日记' }).first();
       for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -882,15 +876,14 @@ const STATES = [
         }
       }
     },
-    cleanup: async () => {
-      // 删掉占位文件、把日记根目录建回来，保证后续趟次环境一致
-      await rm(journalRoot, { recursive: true, force: true });
-      await mkdir(journalRoot, { recursive: true });
+    cleanup: async (page, { app }) => {
+      await setJournalUpsertFailureStub(app, false);
+      await closeAnyOverlay(page);
     },
   },
   {
     num: '27', id: 'notes-create', name: '新建笔记', page: 'notes', patched: false,
-    // cleanup 里点「创建」真建一条笔记，供 26 重命名用
+    // cleanup 里点「创建」验证实际新建笔记
     run: async (page) => {
       await gotoPage(page, 'notes');
       // 上一个形态（25）可能把笔记页停在「日记库」页签，先切回「笔记文档」页签
@@ -954,33 +947,6 @@ const STATES = [
     },
   },
   {
-    // 2026-12-07 核实：当前文件树组件的「重命名」菜单走行内改名（startRename），
-    // 打开 notes-rename-paper-modal 的 onRename 回调在现用组件里没有任何调用点，弹窗不可达。
-    num: '26', id: 'notes-rename', name: '重命名', page: 'notes', patched: false,
-    unreachableReason: '重命名弹窗的触发回调在现用文件树组件中无调用点（菜单走行内改名），界面不可达',
-    run: async (page) => {
-      await gotoPage(page, 'notes');
-      const row = page.locator('.notes-doc-row').first();
-      await row.waitFor({ state: 'visible', timeout: 20_000 });
-      await row.hover();
-      const more = row.locator('[aria-label="更多操作"]').first();
-      await clickResilient(
-        page,
-        (options) => more.click(options),
-        '.notes-doc-row [aria-label="更多操作"]',
-        { label: '更多操作', forceAfterRetry: false },
-      );
-      await page.waitForTimeout(500);
-      await clickResilient(
-        page,
-        (options) => page.getByRole('menuitem', { name: '重命名' }).first().click(options),
-        'li[role="menuitem"]',
-        { label: '重命名菜单项', forceAfterRetry: false, domText: '重命名' },
-      );
-      await waitTestId(page, 'notes-rename-paper-modal');
-    },
-  },
-  {
     num: '28', id: 'pc-quick-create', name: '新建 / 编辑项目', page: 'project', patched: true,
     run: async (page) => {
       await gotoPage(page, 'project');
@@ -1009,44 +975,6 @@ const STATES = [
     },
   },
   {
-    // 2026-12-07 核实：DietEntryModal 组件在全应用没有任何挂载点（健康页饮食页签用的是快速记录卡
-    // 与时间线的行内编辑，独立饮食页=健康页）；2026-12-09 组件文件已随第 1 批死代码清理删除，
-    // 脚本默认跳过并如实记录。
-    num: '31a', id: 'diet-composer', name: '记一笔饮食', page: 'health', patched: true,
-    unreachableReason: 'DietEntryModal 组件已删除（原全应用无挂载点），界面不可达',
-    run: async (page) => {
-      await gotoPage(page, 'health');
-      await page.getByTestId('health-tab-diet').click();
-      await page.getByTestId('diet-quick-entry-card').locator('input, textarea').first().click();
-      await waitTestId(page, 'diet-entry-paper-modal');
-    },
-  },
-  {
-    num: '31b', id: 'diet-edit', name: '编辑饮食记录', page: 'health', patched: true,
-    unreachableReason: '同 31a：DietEntryModal 已删除，界面不可达',
-    run: async (page) => {
-      await gotoPage(page, 'health');
-      await page.getByTestId('health-tab-diet').click();
-      const row = page.getByTestId('diet-timeline-row').first();
-      await row.hover();
-      await row.locator('.tl-act[data-act="edit"], button:has-text("编辑")').first().click({ timeout: 6_000 });
-      await waitTestId(page, 'diet-entry-paper-modal');
-    },
-  },
-  {
-    // DietIconPicker 只被 DietEntryModal 引用；两者均已于 2026-12-09 随第 1 批死代码清理删除
-    num: '32', id: 'diet-icon-picker', name: '配置你的餐盘（图标多选）', page: 'health', patched: true,
-    unreachableReason: 'DietIconPicker 与 DietEntryModal 均已删除，全应用无挂载点，界面不可达',
-    run: async (page) => {
-      await gotoPage(page, 'health');
-      await page.getByTestId('health-tab-diet').click();
-      await page.getByTestId('diet-quick-entry-card').locator('input, textarea').first().click();
-      await waitTestId(page, 'diet-entry-paper-modal');
-      await page.locator('[title="点击配置餐盘图标"]').first().click();
-      await waitTestId(page, 'diet-icon-picker-paper-modal');
-    },
-  },
-  {
     num: '33', id: 'water-goal', name: '设置每日饮水目标', page: 'health', patched: true,
     run: async (page) => {
       await gotoPage(page, 'health');
@@ -1057,18 +985,18 @@ const STATES = [
   },
 ];
 
-// 执行顺序：日记库空状态放在笔记之前无所谓；notes-create(27) 必须先于 notes-rename(26)。
+// 执行顺序：25 号日记库空状态与 27 号新建笔记互不依赖。
 const RUN_ORDER = [
-  '01', '02', '03', '04', '05',
+  '01', '02', '04', '05',
   '06', '07', '23', '24',
   '08', '09', '28', '10', '11',
   '12', '13',
-  '14', '30', '31a', '31b', '32', '33',
+  '14', '30', '33',
   '29',
   '17', '19', '20', '21', '22', '18',
   '15', '16',
   '25',
-  '27', '26',
+  '27',
 ];
 
 const enabledStates = () => {
@@ -1180,14 +1108,15 @@ const withStateTimeout = async (label, fn) => {
   }
 };
 
-const runStateOnce = async (page, stateDef, { mode, sizeLabel }) => {
+const runStateOnce = async (page, stateDef, pass) => {
+  const { mode, sizeLabel } = pass;
   const shotName = `${stateDef.num}-${stateDef.id}-${mode}-${sizeLabel}.png`;
   const shotPath = path.join(shotsDir, shotName);
   const label = `${stateDef.num} ${stateDef.name} ${mode} ${sizeLabel}`;
   markProgress(`拍摄 ${label}`);
   console.log(`[modal-height-qa] 拍摄 ${label}`);
 
-  await stateDef.run(page);
+  await stateDef.run(page, pass);
   await page.waitForTimeout(450);
   const metrics = await measureTopShell(page);
   if (!metrics) throw new Error('弹窗外壳不可见，量不到高度');
@@ -1285,9 +1214,6 @@ const main = async () => {
   await mkdir(shotsDir, { recursive: true });
   await mkdir(userDataDir, { recursive: true });
   await mkdir(journalRoot, { recursive: true });
-  // 占住 SQLite 数据库路径（同名目录）：应用启动时打不开 SQLite 会自动回退到可写的 JSON 库
-  // （electron/db.ts 的既有回退逻辑，不改产品代码），25 号形态靠临时占住 JSON 库文件逼出「写入失败」。
-  await mkdir(path.join(userDataDir, 'lifemanager.db'), { recursive: true });
   // 笔记库默认根是用户真实的「文档\LifeManager\Notes」，必须先建好隔离目录再重定向
   await mkdir(notesRoot, { recursive: true });
 
@@ -1335,7 +1261,7 @@ const main = async () => {
     await page.getByTestId('home-summary-page').waitFor({ state: 'visible', timeout: 90_000 });
 
     for (const pass of PASSES) {
-      const passCtx = { ...pass, today };
+      const passCtx = { ...pass, today, app };
       await page.setViewportSize({ width: pass.width, height: pass.height });
       await page.waitForTimeout(400);
       markProgress(`切换主题 ${pass.mode} ${pass.sizeLabel}`);
