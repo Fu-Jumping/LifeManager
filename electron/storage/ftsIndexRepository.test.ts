@@ -1,0 +1,362 @@
+// @vitest-environment node
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import { afterAll, describe, expect, it } from 'vitest';
+import type { DBData } from '../../src/types';
+import { ensureSchema } from './schema';
+import { SqliteStore } from './sqliteStore';
+import { createFtsIndexRepository } from './ftsIndexRepository';
+
+const ISO = '2026-10-18T08:00:00.000Z';
+
+const tempDirs: string[] = [];
+
+const makeTempDbPath = (): string => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'lm-fts-repo-'));
+  tempDirs.push(dir);
+  return path.join(dir, 'lifemanager.db');
+};
+
+afterAll(() => {
+  for (const dir of tempDirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Windows 句柄延迟释放时忽略清理错误
+    }
+  }
+});
+
+const buildEmptyDbData = (): DBData => ({
+  tasks: [],
+  taskOccurrences: [],
+  habits: [],
+  habitRecords: [],
+  focusLogs: [],
+  progressRecords: [],
+  countdowns: [],
+  journals: {},
+  dailyStats: [],
+  courses: [],
+  courseExceptions: [],
+  semesters: [],
+  weeklyReviews: [],
+  sleepRecords: [],
+  dietRecords: [],
+  dietFavorites: [],
+  waterRecords: [],
+  aiMemoryCards: [],
+  aiChatSessions: [],
+  aiChatMessages: [],
+  aiActionProposals: [],
+  aiActionExecutions: [],
+  aiAssistantProfiles: [],
+  aiExternalToolConfigs: [],
+  reflectionLetters: [],
+});
+
+const buildSampleSnapshot = (): DBData => ({
+  ...buildEmptyDbData(),
+  journals: {
+    '2026-10-10': {
+      date: '2026-10-10',
+      lifeLog: '今天记得多喝水，下午去图书馆自习，顺便整理高数笔记。',
+      mood: '充实',
+      updatedAt: ISO,
+    },
+    '2026-10-12': {
+      date: '2026-10-12',
+      lifeLog: '昨晚有点失眠，焦虑感偏强，白天睡眠质量不太好。',
+      mood: '疲惫',
+      updatedAt: ISO,
+    },
+    '2026-10-15': {
+      date: '2026-10-15',
+      lifeLog: '今天喝了一杯水，睡眠恢复正常了，早睡早起很有帮助。',
+      mood: '平静',
+      updatedAt: ISO,
+    },
+    '2026-10-18': {
+      date: '2026-10-18',
+      lifeLog: '周末只做了简单拉伸和散步，看了看美术馆展览。',
+      updatedAt: ISO,
+    },
+  },
+  tasks: [
+    {
+      id: 'task-math-1',
+      title: '完成高数 (第3章) 习题作业',
+      description: '重点复习极限与导数应用，周三前交。',
+      status: 'todo',
+      planDate: '2026-10-14',
+      dateMode: 'single',
+      isDailyPlan: true,
+      timeSpent: 0,
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+    {
+      id: 'task-react-1',
+      title: '优化 React 列表性能',
+      description: '排查 React 渲染性能瓶颈，减少无效重渲染。',
+      status: 'in_review',
+      planDate: '2026-10-16',
+      dateMode: 'single',
+      isDailyPlan: false,
+      timeSpent: 40,
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+    {
+      id: 'task-deleted',
+      title: '已删除高数任务',
+      description: '这条已软删除不应进入索引',
+      status: 'todo',
+      planDate: '2026-10-16',
+      dateMode: 'single',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: ISO,
+      updatedAt: ISO,
+      deletedAt: ISO,
+    },
+  ],
+  weeklyReviews: [
+    {
+      id: 'wr-1',
+      startDate: '2026-10-12',
+      endDate: '2026-10-18',
+      content: '本周整体睡眠与专注改善明显，高数练习进度追平。',
+      nextWeekPlan: '保持每天喝水习惯并推进 React 性能重构。',
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+  ],
+  reflectionLetters: [
+    {
+      id: 'rl-1',
+      weekStart: '2026-10-05',
+      weekEnd: '2026-10-11',
+      generatedAt: ISO,
+      observations: [
+        {
+          dimension: 'sleep',
+          text: '上周后期偶发失眠与焦虑，建议睡前远离屏幕。',
+          dataStatus: 'sufficient',
+          evidence: ['2026-10-10'],
+        },
+      ],
+      suggestedAction: {
+        title: '建立固定睡前放松仪式',
+        status: 'suggested',
+      },
+      encouragement: '稳住节奏，已经比前一周好很多了。',
+      privacyLevel: 'S1-local',
+      derivedFrom: ['sleep'],
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+  ],
+});
+
+describe('ftsIndexRepository', () => {
+  it('增量同步 records：content_hash 跳过未变更文档，识别新增/更新/删除并过滤 deletedAt', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createFtsIndexRepository(db);
+
+    const snapshot = buildSampleSnapshot();
+    const first = repo.syncRecordsFromSnapshot(snapshot);
+    expect(first).toEqual({ inserted: 8, updated: 0, skipped: 0, deleted: 0 });
+
+    const second = repo.syncRecordsFromSnapshot(snapshot);
+    expect(second).toEqual({ inserted: 0, updated: 0, skipped: 8, deleted: 0 });
+
+    // 修改一篇日记、新增一个任务、移除一篇周复盘
+    snapshot.journals['2026-10-18'] = {
+      date: '2026-10-18',
+      lifeLog: '周末改写：去图书馆借了两本算法书。',
+      updatedAt: ISO,
+    };
+    snapshot.tasks.push({
+      id: 'task-new',
+      title: '背诵英语单词',
+      status: 'todo',
+      planDate: '2026-10-19',
+      dateMode: 'single',
+      isDailyPlan: true,
+      timeSpent: 0,
+      createdAt: ISO,
+      updatedAt: ISO,
+    });
+    snapshot.weeklyReviews = [];
+
+    const third = repo.syncRecordsFromSnapshot(snapshot);
+    expect(third).toEqual({ inserted: 1, updated: 1, skipped: 6, deleted: 1 });
+
+    db.close();
+  });
+
+  it('实测中文 1 字/2 字/长词/中英混合与特殊字符注入搜索（records & notes）', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createFtsIndexRepository(db);
+
+    repo.syncRecordsFromSnapshot(buildSampleSnapshot());
+    repo.syncNotesBatch([
+      {
+        notePath: 'study/math.md',
+        title: '高数第3章笔记',
+        content: '连续函数与洛必达法则，去图书馆做题时重点看这一章。',
+        tags: ['高数', '笔记'],
+      },
+      {
+        notePath: 'tech/react-perf.md',
+        title: 'React 性能优化备忘',
+        content: '使用 React.memo 与虚拟列表，避免长列表卡顿。失眠夜里别改核心代码。',
+        tags: ['React', '前端'],
+      },
+      {
+        notePath: 'life/sleep.md',
+        title: '改善睡眠与焦虑记录',
+        content: '晚上喝水别太多，记录失眠原因和缓解焦虑的方法。',
+        tags: ['健康'],
+      },
+    ]);
+
+    // 1 字：「水」（覆盖「喝了一杯水」FTS 命中以及「多喝水」LIKE 保底召回）
+    const waterResults = repo.searchRecords({ query: '水' });
+    expect(waterResults.map((r) => r.recordKey)).toEqual(
+      expect.arrayContaining(['journal:2026-10-15', 'journal:2026-10-10']),
+    );
+    expect(waterResults.every((r) => r.excerpt.includes('水'))).toBe(true);
+
+    // 2 字：「高数」「睡眠」「失眠」「焦虑」「笔记」
+    expect(repo.searchRecords({ query: '高数' }).map((r) => r.recordKey)).toContain('task:task-math-1');
+    expect(repo.searchRecords({ query: '睡眠' }).map((r) => r.recordKey)).toContain(
+      'journal:2026-10-12',
+    );
+    expect(repo.searchRecords({ query: '失眠' }).map((r) => r.recordKey)).toEqual(
+      expect.arrayContaining(['journal:2026-10-12', 'reflectionLetter:rl-1']),
+    );
+    expect(repo.searchRecords({ query: '焦虑' }).map((r) => r.recordKey)).toContain(
+      'journal:2026-10-12',
+    );
+    expect(repo.searchNotes({ query: '笔记' }).map((n) => n.notePath)).toContain('study/math.md');
+
+    // 长词：「图书馆」不应误命中仅有「馆」字的「美术馆」
+    const libRecords = repo.searchRecords({ query: '图书馆' });
+    expect(libRecords.map((r) => r.recordKey)).toEqual(['journal:2026-10-10']);
+    expect(repo.searchNotes({ query: '图书馆' }).map((n) => n.notePath)).toEqual(['study/math.md']);
+
+    // 中英混合：「React 性能」
+    const reactRecords = repo.searchRecords({ query: 'React 性能' });
+    expect(reactRecords.map((r) => r.recordKey)).toContain('task:task-react-1');
+    const reactNotes = repo.searchNotes({ query: 'React 性能' });
+    expect(reactNotes[0]?.notePath).toBe('tech/react-perf.md');
+
+    // 特殊字符注入：「高数 (第3章) -OR *」绝不报 FTS5 syntax error
+    const specialRecords = repo.searchRecords({ query: '高数 (第3章) -OR *' });
+    expect(specialRecords[0]?.recordKey).toBe('task:task-math-1');
+    const specialNotes = repo.searchNotes({ query: '高数 (第3章) -OR *' });
+    expect(specialNotes[0]?.notePath).toBe('study/math.md');
+
+    // 纯操作符与 SQL LIKE 通配符注入返回空或安全执行
+    expect(repo.searchRecords({ query: '() * : " ^ - AND OR NOT NEAR' })).toEqual([]);
+    expect(repo.searchRecords({ query: '%_\\' })).toEqual([]);
+
+    db.close();
+  });
+
+  it('日期区间筛选、来源类型筛选与 BM25 相关性排序', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createFtsIndexRepository(db);
+
+    repo.syncRecordsFromSnapshot(buildSampleSnapshot());
+    repo.syncNotesBatch([
+      {
+        notePath: 'low-rank.md',
+        title: '日常杂记',
+        content: '今天顺便提了一下睡眠两个字。',
+      },
+      {
+        notePath: 'high-rank.md',
+        title: '睡眠改善与睡眠质量跟踪',
+        content: '深度分析睡眠规律、睡眠时长与睡眠环境对恢复的影响。',
+        tags: ['睡眠'],
+      },
+    ]);
+
+    // 标题命中 + 多次词频应排在前面
+    const rankedNotes = repo.searchNotes({ query: '睡眠' });
+    expect(rankedNotes.map((n) => n.notePath)).toEqual(['high-rank.md', 'low-rank.md']);
+    expect(rankedNotes[0]!.score).toBeGreaterThan(rankedNotes[1]!.score);
+
+    // 日期区间筛选：只查 2026-10-13 ~ 2026-10-18 之间的「睡眠」
+    const rangeFiltered = repo.searchRecords({
+      query: '睡眠',
+      startDate: '2026-10-13',
+      endDate: '2026-10-18',
+    });
+    expect(rangeFiltered.map((r) => r.recordKey)).toEqual(['journal:2026-10-15']);
+
+    // 来源筛选：只查 reflectionLetter 中的「失眠」
+    const sourceFiltered = repo.searchRecords({
+      query: '失眠',
+      sourceTypes: ['reflectionLetter'],
+    });
+    expect(sourceFiltered.map((r) => r.recordKey)).toEqual(['reflectionLetter:rl-1']);
+
+    db.close();
+  });
+
+  it('笔记单条 upsert/update/remove 与跨连接反查实体表原文摘录', async () => {
+    const dbPath = makeTempDbPath();
+    const store = SqliteStore.open(dbPath);
+    store.data = buildSampleSnapshot();
+    await store.write();
+
+    const repo1 = createFtsIndexRepository(store.getDatabase());
+    repo1.syncRecordsFromSnapshot(store.data);
+    expect(
+      repo1.upsertNoteIndex({
+        notePath: 'daily/plan.md',
+        title: '计划',
+        content: '早起背英语',
+        tags: ['英语'],
+      }),
+    ).toEqual({ action: 'inserted' });
+    expect(
+      repo1.upsertNoteIndex({
+        notePath: 'daily/plan.md',
+        title: '计划',
+        content: '早起背英语',
+        tags: ['英语'],
+      }),
+    ).toEqual({ action: 'skipped' });
+    expect(
+      repo1.upsertNoteIndex({
+        notePath: 'daily/plan.md',
+        title: '计划',
+        content: '早起背诵考研词汇',
+        tags: ['考研'],
+      }),
+    ).toEqual({ action: 'updated' });
+    store.close();
+
+    // 重开后新仓库实例未持有内存缓存，仍能反查 journals/tasks 原文摘录并删除笔记索引
+    const reopened = SqliteStore.open(dbPath);
+    const repo2 = createFtsIndexRepository(reopened.getDatabase());
+    const found = repo2.searchRecords({ query: '图书馆' });
+    expect(found[0]?.excerpt).toContain('下午去图书馆自习');
+
+    expect(repo2.searchNotes({ query: '考研' })).toHaveLength(1);
+    expect(repo2.removeNoteIndex('daily/plan.md')).toBe(true);
+    expect(repo2.removeNoteIndex('daily/plan.md')).toBe(false);
+    expect(repo2.searchNotes({ query: '考研' })).toEqual([]);
+    reopened.close();
+  });
+});

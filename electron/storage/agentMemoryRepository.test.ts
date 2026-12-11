@@ -1,0 +1,378 @@
+// @vitest-environment node
+import Database from 'better-sqlite3';
+import { describe, expect, it } from 'vitest';
+import { ensureSchema } from './schema';
+import { createAgentMemoryRepository } from './agentMemoryRepository';
+
+describe('agentMemoryRepository', () => {
+  it('画像用户锁保护：user_locked 与 user_edited 拒绝 AI 覆盖，仅 user 或解锁后可写', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createAgentMemoryRepository(db);
+
+    // 1. 用户手动创建个人画像字段（默认为 user_edited）
+    const createdByUser = repo.upsertProfileField({
+      fieldKey: 'sleep_target',
+      category: 'wellness',
+      label: '目标入睡时间',
+      valueText: '23:00',
+      actor: 'user',
+      privacyLevel: 'standard',
+      nowIso: '2026-10-10T10:00:00.000Z',
+    });
+    expect(createdByUser.ok).toBe(true);
+    expect(createdByUser.field.authority).toBe('user_edited');
+
+    // 2. AI 尝试覆盖 user_edited：必须被拒绝，原值不变且不产生误写审计
+    const auditBeforeBlocked = repo.listAuditLogs({ targetTable: 'user_profile_fields' }).length;
+    const blockedEdited = repo.upsertProfileField({
+      fieldKey: 'sleep_target',
+      category: 'wellness',
+      label: '目标入睡时间',
+      valueText: '01:30',
+      actor: 'ai',
+      confidence: 0.9,
+      nowIso: '2026-10-11T10:00:00.000Z',
+    });
+    expect(blockedEdited).toMatchObject({
+      ok: false,
+      blockedByUserLock: true,
+      field: { valueText: '23:00', authority: 'user_edited' },
+    });
+    expect(repo.listAuditLogs({ targetTable: 'user_profile_fields' })).toHaveLength(
+      auditBeforeBlocked,
+    );
+
+    // 3. 锁定后 AI 仍被拒绝，user 本人仍可更新并保持 user_locked
+    const locked = repo.setProfileFieldLock('sleep_target', true, '2026-10-12T10:00:00.000Z');
+    expect(locked?.authority).toBe('user_locked');
+
+    const blockedLocked = repo.upsertProfileField({
+      fieldKey: 'sleep_target',
+      category: 'wellness',
+      label: '目标入睡时间',
+      valueText: '00:30',
+      actor: 'ai',
+    });
+    expect(blockedLocked.ok).toBe(false);
+    expect(blockedLocked.blockedByUserLock).toBe(true);
+
+    const updatedByUser = repo.upsertProfileField({
+      fieldKey: 'sleep_target',
+      category: 'wellness',
+      label: '目标入睡时间',
+      valueText: '22:45',
+      actor: 'user',
+    });
+    expect(updatedByUser.ok).toBe(true);
+    expect(updatedByUser.field.valueText).toBe('22:45');
+    expect(updatedByUser.field.authority).toBe('user_locked');
+
+    // 4. 用户解锁后，允许 AI 重新写入（authority 转为 ai_inferred）
+    const unlocked = repo.setProfileFieldLock('sleep_target', false, '2026-10-13T10:00:00.000Z');
+    expect(unlocked?.authority).toBe('ai_inferred');
+
+    const updatedByAi = repo.upsertProfileField({
+      fieldKey: 'sleep_target',
+      category: 'wellness',
+      label: '目标入睡时间',
+      valueText: '23:15',
+      actor: 'ai',
+      confidence: 0.85,
+      nowIso: '2026-10-14T10:00:00.000Z',
+    });
+    expect(updatedByAi.ok).toBe(true);
+    expect(updatedByAi.field.valueText).toBe('23:15');
+    expect(updatedByAi.field.authority).toBe('ai_inferred');
+
+    // 5. 隐私过滤：excluded_from_ai 默认不可见
+    repo.upsertProfileField({
+      fieldKey: 'secret_note',
+      category: 'personal',
+      label: '私人标记',
+      valueText: '仅本地保留',
+      actor: 'user',
+      privacyLevel: 'excluded_from_ai',
+    });
+    expect(repo.getProfileFields().map((f) => f.fieldKey)).toEqual(['sleep_target']);
+    expect(repo.getProfileFields({ includeExcluded: true }).map((f) => f.fieldKey)).toEqual([
+      'secret_note',
+      'sleep_target',
+    ]);
+
+    db.close();
+  });
+
+  it('修订提案流：拒绝进入冷却期不重复出提案，冷却期后可重提，采纳时更新/解锁画像', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createAgentMemoryRepository(db);
+
+    repo.upsertProfileField({
+      fieldKey: 'study_peak_hours',
+      category: 'study',
+      label: '高效学习时段',
+      valueText: '上午 9:00-11:30',
+      actor: 'user',
+      authority: 'user_locked',
+      nowIso: '2026-10-01T08:00:00.000Z',
+    });
+
+    // 提出修订提案 1
+    const p1 = repo.proposeProfileRevision({
+      id: 'prop-1',
+      fieldKey: 'study_peak_hours',
+      proposedValue: '晚上 20:00-23:00',
+      rationale: '近两周夜间高数专注时长占比更高',
+      evidenceRefs: [{ sourceType: 'focus', sourceId: 'f1', date: '2026-10-05' }],
+      confidence: 0.78,
+      nowIso: '2026-10-10T08:00:00.000Z',
+    });
+    expect(p1.created).toBe(true);
+    expect(repo.listProfileProposals('pending')).toHaveLength(1);
+
+    // 用户拒绝：设置 7 天冷却期
+    const rejected = repo.resolveProfileProposal('prop-1', 'rejected', {
+      nowIso: '2026-10-10T09:00:00.000Z',
+      cooldownDays: 7,
+    });
+    expect(rejected.ok).toBe(true);
+    expect(rejected.proposal?.status).toBe('rejected');
+    expect(rejected.proposal?.cooldownUntil).toBe('2026-10-17T09:00:00.000Z');
+
+    // 重复 resolve 同一提案应返回 already_resolved
+    const secondResolve = repo.resolveProfileProposal('prop-1', 'accepted');
+    expect(secondResolve.ok).toBe(false);
+    expect(secondResolve.reason).toBe('already_resolved');
+
+    // 冷却期内（10-15）不得重复出提案
+    const blockedByCooldown = repo.proposeProfileRevision({
+      id: 'prop-2',
+      fieldKey: 'study_peak_hours',
+      proposedValue: '下午 14:00-17:00',
+      rationale: '新观察',
+      evidenceRefs: [{ sourceType: 'focus', sourceId: 'f2', date: '2026-10-14' }],
+      confidence: 0.82,
+      nowIso: '2026-10-15T08:00:00.000Z',
+    });
+    expect(blockedByCooldown.created).toBe(false);
+    if (!blockedByCooldown.created) {
+      expect(blockedByCooldown.reason).toBe('cooldown');
+    }
+
+    // 冷却期过后（10-18）可以重新出提案，并采纳写入画像（即使原字段被 user_locked）
+    const p3 = repo.proposeProfileRevision({
+      id: 'prop-3',
+      fieldKey: 'study_peak_hours',
+      proposedValue: '晚上 20:00-22:30',
+      rationale: '近一周稳定集中在夜间',
+      evidenceRefs: [{ sourceType: 'focus', sourceId: 'f3', date: '2026-10-17' }],
+      confidence: 0.9,
+      nowIso: '2026-10-18T08:00:00.000Z',
+    });
+    expect(p3.created).toBe(true);
+
+    const accepted = repo.resolveProfileProposal('prop-3', 'accepted', {
+      nowIso: '2026-10-18T09:00:00.000Z',
+    });
+    expect(accepted.ok).toBe(true);
+    expect(accepted.proposal?.status).toBe('accepted');
+    expect(accepted.field?.valueText).toBe('晚上 20:00-22:30');
+    expect(accepted.field?.authority).toBe('user_edited');
+
+    db.close();
+  });
+
+  it('离散记忆双时间轴非破坏性失效与中文检索重排/隐私过滤', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createAgentMemoryRepository(db);
+
+    const oldGoal = repo.addMemoryItem({
+      id: 'mem-old',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '图书馆高数复习计划（旧）',
+      content: '每天晚上在图书馆复习高数第2章',
+      tags: ['高数', '图书馆'],
+      validFrom: '2026-09-01T08:00:00.000Z',
+      createdAt: '2026-09-01T08:00:00.000Z',
+      lastConfirmedAt: '2026-09-01T08:00:00.000Z',
+      importance: 6,
+      confidence: 0.7,
+      provenance: [
+        {
+          sourceType: 'journal',
+          sourceId: 'journal:2026-09-01',
+          sourceDate: '2026-09-01',
+          sourceExcerpt: '今晚去图书馆刷高数题',
+        },
+      ],
+    });
+    expect(oldGoal.provenance).toHaveLength(1);
+
+    const newGoal = repo.addMemoryItem({
+      id: 'mem-new',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '图书馆高数冲刺策略（新）',
+      content: '每周三次去图书馆二楼自习室刷高数真题，高数错题当日复盘',
+      tags: ['高数', '图书馆', '策略'],
+      validFrom: '2026-10-16T08:00:00.000Z',
+      createdAt: '2026-10-16T08:00:00.000Z',
+      lastConfirmedAt: '2026-10-17T08:00:00.000Z',
+      importance: 9,
+      confidence: 0.95,
+      provenance: [
+        {
+          sourceType: 'weeklyReview',
+          sourceId: 'wr-1',
+          sourceDate: '2026-10-16',
+          sourceExcerpt: '去图书馆刷高数真题效率最高',
+        },
+      ],
+    });
+
+    // 非破坏性失效旧记忆
+    const invalidated = repo.invalidateMemoryItem(oldGoal.id, {
+      supersededBy: newGoal.id,
+      invalidAt: '2026-10-16T08:00:00.000Z',
+      reason: '已被冲刺策略替代',
+    });
+    expect(invalidated?.status).toBe('invalidated');
+    expect(invalidated?.invalidAt).toBe('2026-10-16T08:00:00.000Z');
+    expect(invalidated?.supersededBy).toBe(newGoal.id);
+
+    // 再添加一条高干扰但低重要/低相关记忆与一条 excluded_from_ai 记忆
+    repo.addMemoryItem({
+      id: 'mem-low',
+      memoryType: 'episodic',
+      domain: 'study',
+      title: '顺便路过图书馆',
+      content: '今天只路过门口看了一眼',
+      tags: ['散步'],
+      validFrom: '2026-08-01T08:00:00.000Z',
+      createdAt: '2026-08-01T08:00:00.000Z',
+      lastConfirmedAt: '2026-08-01T08:00:00.000Z',
+      importance: 2,
+      confidence: 0.4,
+    });
+    repo.addMemoryItem({
+      id: 'mem-secret',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '图书馆隐私日志',
+      content: '不应该暴露给 AI 检索',
+      privacyLevel: 'excluded_from_ai',
+      importance: 10,
+      confidence: 1,
+      validFrom: '2026-10-18T08:00:00.000Z',
+      createdAt: '2026-10-18T08:00:00.000Z',
+    });
+
+    // 默认检索：不包含失效记忆与 excluded_from_ai；且 mem-new 综合分高于 mem-low
+    const defaultResults = repo.searchMemories({
+      query: '图书馆',
+      nowIso: '2026-10-18T08:00:00.000Z',
+    });
+    expect(defaultResults.map((r) => r.id)).toEqual(['mem-new', 'mem-low']);
+    expect(defaultResults[0]!.score).toBeGreaterThan(defaultResults[1]!.score);
+
+    // 更新 mem-low 内容后，FTS 索引应同步生效
+    repo.updateMemoryItem('mem-low', {
+      title: '调整睡眠作息',
+      content: '不再讨论自习室，专注记录睡眠时间',
+      tags: ['睡眠'],
+    });
+    expect(repo.searchMemories({ query: '图书馆', nowIso: '2026-10-18T08:00:00.000Z' }).map((r) => r.id)).toEqual([
+      'mem-new',
+    ]);
+    expect(repo.searchMemories({ query: '睡眠', nowIso: '2026-10-18T08:00:00.000Z' }).map((r) => r.id)).toEqual([
+      'mem-low',
+    ]);
+
+    // includeInvalidated + includeExcluded 可追踪历史演化链与受限记录
+    const allWithHistory = repo.searchMemories({
+      query: '图书馆',
+      includeInvalidated: true,
+      includeExcluded: true,
+      nowIso: '2026-10-18T08:00:00.000Z',
+    });
+    expect(allWithHistory.map((r) => r.id)).toEqual(
+      expect.arrayContaining(['mem-old', 'mem-new', 'mem-secret']),
+    );
+    expect(repo.getMemoryItem('mem-old')?.provenance).toHaveLength(1);
+
+    // 危险字符查询不得抛错
+    expect(() =>
+      repo.searchMemories({ query: '高数 (图书馆) -旧 * OR :', nowIso: '2026-10-18T08:00:00.000Z' }),
+    ).not.toThrow();
+
+    db.close();
+  });
+
+  it('一键遗忘彻底清理主表、出处表、FTS 索引且检索不可见', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createAgentMemoryRepository(db);
+
+    const base = repo.addMemoryItem({
+      id: 'mem-base',
+      memoryType: 'procedural',
+      domain: 'wellness',
+      title: '晚上喝水太晚影响睡眠',
+      content: '睡前两小时少喝水以免夜醒',
+      tags: ['喝水', '睡眠'],
+      provenance: [
+        {
+          sourceType: 'sleepRecord',
+          sourceId: 'sleep-1',
+          sourceDate: '2026-10-10',
+          sourceExcerpt: '夜醒 2 次',
+        },
+      ],
+    });
+    const successor = repo.addMemoryItem({
+      id: 'mem-next',
+      memoryType: 'procedural',
+      domain: 'wellness',
+      title: '白天均匀补水',
+      content: '上午和下午完成饮水目标',
+    });
+    repo.invalidateMemoryItem(successor.id, { supersededBy: base.id });
+
+    // 执行一键遗忘 base（即使它曾被 successor.superseded_by 引用）
+    const forgotten = repo.forgetMemoryItem(base.id, '用户主动清除该记忆');
+    expect(forgotten).toBe(true);
+    expect(repo.forgetMemoryItem(base.id)).toBe(false);
+
+    expect(repo.getMemoryItem(base.id)).toBeNull();
+    expect(
+      repo.searchMemories({
+        query: '喝水',
+        includeArchived: true,
+        includeInvalidated: true,
+        includeExcluded: true,
+      }),
+    ).toEqual([]);
+
+    const ftsCount = (
+      db
+        .prepare('SELECT COUNT(*) AS n FROM "memory_items_fts" WHERE memory_id = ?')
+        .get(base.id) as { n: number }
+    ).n;
+    const provCount = (
+      db
+        .prepare('SELECT COUNT(*) AS n FROM "memory_provenance" WHERE memory_id = ?')
+        .get(base.id) as { n: number }
+    ).n;
+    expect(ftsCount).toBe(0);
+    expect(provCount).toBe(0);
+
+    // 审计日志留下遗忘凭证
+    const logs = repo.listAuditLogs({ targetTable: 'memory_items', targetId: base.id });
+    expect(logs.some((log) => log.action === 'forget')).toBe(true);
+
+    db.close();
+  });
+});

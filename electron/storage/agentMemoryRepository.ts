@@ -1,0 +1,1375 @@
+/**
+ * AI Agent 个人画像与离散记忆仓库（覆盖 `user_profile_fields`、`profile_revision_proposals`、
+ * `memory_items`、`memory_provenance`、`memory_audit_log`、`memory_items_fts`）。
+ *
+ * 设计要点：
+ * - 用户锁保护：`authority` 为 `'user_locked'` 或 `'user_edited'` 的画像字段严禁 AI 自动覆盖；
+ *   AI 只能通过 `proposeProfileRevision` 提交修订提案，且同一字段在被拒冷却期内不重复出提案。
+ * - 双时间轴非破坏性失效：记忆过期/被取代时置 `invalid_at` + `status = 'invalidated'` 与
+ *   `superseded_by`，保留演化历史与出处；用户一键遗忘则单事务物理级联删除主体、出处与 FTS 索引。
+ * - 混合重排检索：`0.50 * normalizedRelevance + 0.20 * recency + 0.15 * importanceNorm + 0.15 * confidence`。
+ */
+import { randomUUID } from 'node:crypto';
+import type Database from 'better-sqlite3';
+import {
+  buildFtsMatchQuery,
+  extractFallbackSearchTerms,
+  segmentForFtsIndex,
+} from './zhSegmenter';
+
+export type ProfileAuthority = 'user_locked' | 'user_edited' | 'ai_inferred';
+export type MemoryAuthority = 'user_explicit' | 'user_edited' | 'ai_inferred' | 'log_derived';
+export type PrivacyLevel = 'standard' | 'local_only' | 'excluded_from_ai';
+export type ProfileActor = 'user' | 'ai';
+export type ProposalStatus = 'pending' | 'accepted' | 'rejected' | 'expired';
+export type MemoryType = 'episodic' | 'semantic' | 'procedural';
+export type MemoryStatus = 'active' | 'archived' | 'invalidated';
+
+export interface EvidenceRef {
+  sourceType: string;
+  sourceId: string;
+  date?: string;
+  excerpt?: string;
+  label?: string;
+}
+
+export interface UserProfileField {
+  fieldKey: string;
+  category: string;
+  label: string;
+  valueText: string;
+  authority: ProfileAuthority;
+  confidence: number;
+  evidenceCount: number;
+  evidenceRefs: EvidenceRef[];
+  privacyLevel: PrivacyLevel;
+  updatedBy: ProfileActor;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UpsertProfileFieldInput {
+  fieldKey: string;
+  category: string;
+  label: string;
+  valueText: string;
+  actor: ProfileActor;
+  authority?: ProfileAuthority;
+  confidence?: number;
+  evidenceCount?: number;
+  evidenceRefs?: readonly EvidenceRef[];
+  privacyLevel?: PrivacyLevel;
+  reason?: string;
+  nowIso?: string;
+}
+
+export type UpsertProfileFieldResult =
+  | {
+      ok: true;
+      blockedByUserLock: false;
+      field: UserProfileField;
+    }
+  | {
+      ok: false;
+      blockedByUserLock: true;
+      field: UserProfileField;
+    };
+
+export interface ProfileRevisionProposal {
+  id: string;
+  fieldKey: string;
+  currentValue: string | null;
+  proposedValue: string;
+  rationale: string;
+  evidenceRefs: EvidenceRef[];
+  confidence: number;
+  status: ProposalStatus;
+  cooldownUntil: string | null;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface ProposeProfileRevisionInput {
+  id?: string;
+  fieldKey: string;
+  currentValue?: string | null;
+  proposedValue: string;
+  rationale: string;
+  evidenceRefs: readonly EvidenceRef[];
+  confidence: number;
+  nowIso?: string;
+}
+
+export type ProposeProfileRevisionResult =
+  | {
+      created: true;
+      proposal: ProfileRevisionProposal;
+    }
+  | {
+      created: false;
+      reason: 'cooldown' | 'already_pending';
+      cooldownUntil?: string | null;
+      proposal: ProfileRevisionProposal | null;
+    };
+
+export interface ResolveProfileProposalOptions {
+  nowIso?: string;
+  cooldownDays?: number;
+  category?: string;
+  label?: string;
+}
+
+export interface ResolveProfileProposalResult {
+  ok: boolean;
+  reason?: 'not_found' | 'already_resolved';
+  proposal: ProfileRevisionProposal | null;
+  field: UserProfileField | null;
+}
+
+export interface MemoryProvenanceInput {
+  sourceType: string;
+  sourceId: string;
+  sourceDate: string;
+  sourceExcerpt?: string | null;
+  createdAt?: string;
+}
+
+export interface MemoryProvenanceRecord extends MemoryProvenanceInput {
+  id: number;
+  memoryId: string;
+  sourceExcerpt: string | null;
+  createdAt: string;
+}
+
+export interface MemoryItem {
+  id: string;
+  memoryType: MemoryType;
+  domain: string;
+  title: string;
+  content: string;
+  segmentedText: string;
+  tags: string[];
+  validFrom: string;
+  validTo: string | null;
+  createdAt: string;
+  invalidAt: string | null;
+  supersededBy: string | null;
+  status: MemoryStatus;
+  importance: number;
+  confidence: number;
+  evidenceCount: number;
+  lastAccessedAt: string | null;
+  lastConfirmedAt: string;
+  pinned: boolean;
+  authority: MemoryAuthority;
+  privacyLevel: PrivacyLevel;
+}
+
+export interface MemoryItemWithProvenance extends MemoryItem {
+  provenance: MemoryProvenanceRecord[];
+}
+
+export interface AddMemoryItemInput {
+  id?: string;
+  memoryType: MemoryType;
+  domain: string;
+  title: string;
+  content: string;
+  tags?: readonly string[];
+  validFrom?: string;
+  validTo?: string | null;
+  createdAt?: string;
+  status?: Exclude<MemoryStatus, 'invalidated'>;
+  importance?: number;
+  confidence?: number;
+  evidenceCount?: number;
+  lastAccessedAt?: string | null;
+  lastConfirmedAt?: string;
+  pinned?: boolean;
+  authority?: MemoryAuthority;
+  privacyLevel?: PrivacyLevel;
+  provenance?: readonly MemoryProvenanceInput[];
+  actor?: string;
+  reason?: string;
+}
+
+export interface UpdateMemoryItemPatch {
+  memoryType?: MemoryType;
+  domain?: string;
+  title?: string;
+  content?: string;
+  tags?: readonly string[];
+  validFrom?: string;
+  validTo?: string | null;
+  status?: MemoryStatus;
+  importance?: number;
+  confidence?: number;
+  evidenceCount?: number;
+  lastAccessedAt?: string | null;
+  lastConfirmedAt?: string;
+  pinned?: boolean;
+  authority?: MemoryAuthority;
+  privacyLevel?: PrivacyLevel;
+  actor?: string;
+  reason?: string;
+  nowIso?: string;
+}
+
+export interface InvalidateMemoryItemOptions {
+  supersededBy?: string | null;
+  invalidAt?: string;
+  reason?: string;
+  actor?: string;
+}
+
+export type ForgetMemoryOptions =
+  | string
+  | {
+      reason?: string;
+      actor?: string;
+      nowIso?: string;
+    };
+
+export interface SearchMemoriesOptions {
+  query?: string;
+  domains?: readonly string[];
+  memoryTypes?: readonly MemoryType[];
+  includeArchived?: boolean;
+  includeInvalidated?: boolean;
+  includeExcluded?: boolean;
+  limit?: number;
+  nowIso?: string;
+}
+
+export interface MemorySearchResult extends MemoryItemWithProvenance {
+  score: number;
+  relevanceScore: number;
+}
+
+export interface MemoryAuditLogEntry {
+  id: number;
+  targetTable: string;
+  targetId: string;
+  action: string;
+  actor: string;
+  beforeJson: string | null;
+  afterJson: string | null;
+  reason: string | null;
+  createdAt: string;
+}
+
+interface RawProfileFieldRow {
+  field_key: string;
+  category: string;
+  label: string;
+  value_text: string;
+  authority: ProfileAuthority;
+  confidence: number;
+  evidence_count: number;
+  evidence_refs_json: string;
+  privacy_level: PrivacyLevel;
+  updated_by: ProfileActor;
+  created_at: string;
+  updated_at: string;
+}
+
+interface RawProposalRow {
+  id: string;
+  field_key: string;
+  current_value: string | null;
+  proposed_value: string;
+  rationale: string;
+  evidence_refs_json: string;
+  confidence: number;
+  status: ProposalStatus;
+  cooldown_until: string | null;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+interface RawMemoryItemRow {
+  id: string;
+  memory_type: MemoryType;
+  domain: string;
+  title: string;
+  content: string;
+  segmented_text: string;
+  tags_json: string;
+  valid_from: string;
+  valid_to: string | null;
+  created_at: string;
+  invalid_at: string | null;
+  superseded_by: string | null;
+  status: MemoryStatus;
+  importance: number;
+  confidence: number;
+  evidence_count: number;
+  last_accessed_at: string | null;
+  last_confirmed_at: string;
+  pinned: number;
+  authority: MemoryAuthority;
+  privacy_level: PrivacyLevel;
+  rank_score?: number;
+}
+
+interface RawProvenanceRow {
+  id: number;
+  memory_id: string;
+  source_type: string;
+  source_id: string;
+  source_date: string;
+  source_excerpt: string | null;
+  created_at: string;
+}
+
+interface RawAuditLogRow {
+  id: number;
+  target_table: string;
+  target_id: string;
+  action: string;
+  actor: string;
+  before_json: string | null;
+  after_json: string | null;
+  reason: string | null;
+  created_at: string;
+}
+
+const DEFAULT_COOLDOWN_DAYS = 14;
+const DEFAULT_SEARCH_LIMIT = 20;
+const MAX_SEARCH_LIMIT = 200;
+const MS_PER_DAY = 86_400_000;
+const SINGLE_HANZI_REGEX = /^[\u3400-\u4dbf\u4e00-\u9fff]$/;
+
+const clamp01 = (value: number | undefined, fallback: number): number => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(1, Math.max(0, value));
+};
+
+const clampImportance = (value: number | undefined, fallback = 5): number => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(10, Math.max(1, Math.round(value)));
+};
+
+const parseJsonArray = <T>(raw: string): T[] => {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+};
+
+const escapeLikePattern = (term: string): string =>
+  term.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
+
+const mapProfileRow = (row: RawProfileFieldRow): UserProfileField => ({
+  fieldKey: row.field_key,
+  category: row.category,
+  label: row.label,
+  valueText: row.value_text,
+  authority: row.authority,
+  confidence: row.confidence,
+  evidenceCount: row.evidence_count,
+  evidenceRefs: parseJsonArray<EvidenceRef>(row.evidence_refs_json),
+  privacyLevel: row.privacy_level,
+  updatedBy: row.updated_by,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+});
+
+const mapProposalRow = (row: RawProposalRow): ProfileRevisionProposal => ({
+  id: row.id,
+  fieldKey: row.field_key,
+  currentValue: row.current_value,
+  proposedValue: row.proposed_value,
+  rationale: row.rationale,
+  evidenceRefs: parseJsonArray<EvidenceRef>(row.evidence_refs_json),
+  confidence: row.confidence,
+  status: row.status,
+  cooldownUntil: row.cooldown_until,
+  createdAt: row.created_at,
+  resolvedAt: row.resolved_at,
+});
+
+const mapProvenanceRow = (row: RawProvenanceRow): MemoryProvenanceRecord => ({
+  id: row.id,
+  memoryId: row.memory_id,
+  sourceType: row.source_type,
+  sourceId: row.source_id,
+  sourceDate: row.source_date,
+  sourceExcerpt: row.source_excerpt,
+  createdAt: row.created_at,
+});
+
+const mapMemoryRow = (
+  row: RawMemoryItemRow,
+  provenance: MemoryProvenanceRecord[],
+): MemoryItemWithProvenance => ({
+  id: row.id,
+  memoryType: row.memory_type,
+  domain: row.domain,
+  title: row.title,
+  content: row.content,
+  segmentedText: row.segmented_text,
+  tags: parseJsonArray<string>(row.tags_json),
+  validFrom: row.valid_from,
+  validTo: row.valid_to,
+  createdAt: row.created_at,
+  invalidAt: row.invalid_at,
+  supersededBy: row.superseded_by,
+  status: row.status,
+  importance: row.importance,
+  confidence: row.confidence,
+  evidenceCount: row.evidence_count,
+  lastAccessedAt: row.last_accessed_at,
+  lastConfirmedAt: row.last_confirmed_at,
+  pinned: row.pinned === 1,
+  authority: row.authority,
+  privacyLevel: row.privacy_level,
+  provenance,
+});
+
+const mapAuditLogRow = (row: RawAuditLogRow): MemoryAuditLogEntry => ({
+  id: row.id,
+  targetTable: row.target_table,
+  targetId: row.target_id,
+  action: row.action,
+  actor: row.actor,
+  beforeJson: row.before_json,
+  afterJson: row.after_json,
+  reason: row.reason,
+  createdAt: row.created_at,
+});
+
+const computeRecencyScore = (item: MemoryItem, nowMs: number): number => {
+  const refIso = item.lastConfirmedAt || item.validFrom || item.createdAt;
+  const refMs = Date.parse(refIso);
+  if (!Number.isFinite(refMs)) return 0.5;
+  const ageDays = Math.max(0, (nowMs - refMs) / MS_PER_DAY);
+  return 1 / (1 + ageDays / 30);
+};
+
+export interface AgentMemoryRepository {
+  getProfileFields: (options?: {
+    includeExcluded?: boolean;
+    category?: string;
+  }) => UserProfileField[];
+  getProfileField: (fieldKey: string) => UserProfileField | null;
+  upsertProfileField: (input: UpsertProfileFieldInput) => UpsertProfileFieldResult;
+  setProfileFieldLock: (
+    fieldKey: string,
+    locked: boolean,
+    nowIso?: string,
+  ) => UserProfileField | null;
+  proposeProfileRevision: (
+    input: ProposeProfileRevisionInput,
+  ) => ProposeProfileRevisionResult;
+  listProfileProposals: (status?: ProposalStatus) => ProfileRevisionProposal[];
+  resolveProfileProposal: (
+    id: string,
+    decision: 'accepted' | 'rejected',
+    options?: ResolveProfileProposalOptions,
+  ) => ResolveProfileProposalResult;
+  addMemoryItem: (input: AddMemoryItemInput) => MemoryItemWithProvenance;
+  getMemoryItem: (id: string) => MemoryItemWithProvenance | null;
+  updateMemoryItem: (
+    id: string,
+    patch: UpdateMemoryItemPatch,
+  ) => MemoryItemWithProvenance | null;
+  invalidateMemoryItem: (
+    id: string,
+    options?: InvalidateMemoryItemOptions,
+  ) => MemoryItemWithProvenance | null;
+  forgetMemoryItem: (id: string, reasonOrOptions?: ForgetMemoryOptions) => boolean;
+  searchMemories: (options?: SearchMemoriesOptions) => MemorySearchResult[];
+  listAuditLogs: (options?: {
+    targetTable?: string;
+    targetId?: string;
+    limit?: number;
+  }) => MemoryAuditLogEntry[];
+}
+
+export const createAgentMemoryRepository = (
+  db: Database.Database,
+): AgentMemoryRepository => {
+  // 确保外键约束生效（如 memory_provenance.memory_id ON DELETE CASCADE）
+  db.pragma('foreign_keys = ON');
+
+  const insertAuditStmt = db.prepare(`
+    INSERT INTO "memory_audit_log" (
+      target_table, target_id, action, actor, before_json, after_json, reason, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const writeAudit = (entry: {
+    targetTable: string;
+    targetId: string;
+    action: string;
+    actor: string;
+    before: unknown;
+    after: unknown;
+    reason?: string | null;
+    createdAt: string;
+  }): void => {
+    insertAuditStmt.run(
+      entry.targetTable,
+      entry.targetId,
+      entry.action,
+      entry.actor,
+      entry.before === null || entry.before === undefined ? null : JSON.stringify(entry.before),
+      entry.after === null || entry.after === undefined ? null : JSON.stringify(entry.after),
+      entry.reason ?? null,
+      entry.createdAt,
+    );
+  };
+
+  const selectProfileFieldStmt = db.prepare(
+    'SELECT * FROM "user_profile_fields" WHERE field_key = ?',
+  );
+
+  const getProfileField = (fieldKey: string): UserProfileField | null => {
+    const row = selectProfileFieldStmt.get(fieldKey) as RawProfileFieldRow | undefined;
+    return row ? mapProfileRow(row) : null;
+  };
+
+  const getProfileFields = (options?: {
+    includeExcluded?: boolean;
+    category?: string;
+  }): UserProfileField[] => {
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+
+    if (!options?.includeExcluded) {
+      clauses.push(`privacy_level != 'excluded_from_ai'`);
+    }
+    if (typeof options?.category === 'string' && options.category.trim().length > 0) {
+      clauses.push('category = ?');
+      params.push(options.category.trim());
+    }
+
+    const whereClause = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const rows = db
+      .prepare(`SELECT * FROM "user_profile_fields" ${whereClause} ORDER BY category ASC, field_key ASC`)
+      .all(...params) as RawProfileFieldRow[];
+    return rows.map(mapProfileRow);
+  };
+
+  const upsertProfileField = (input: UpsertProfileFieldInput): UpsertProfileFieldResult => {
+    const nowIso = input.nowIso ?? new Date().toISOString();
+
+    const execute = db.transaction((): UpsertProfileFieldResult => {
+      const existingRow = selectProfileFieldStmt.get(input.fieldKey) as
+        | RawProfileFieldRow
+        | undefined;
+      const existing = existingRow ? mapProfileRow(existingRow) : null;
+
+      if (
+        input.actor !== 'user' &&
+        existing !== null &&
+        (existing.authority === 'user_locked' || existing.authority === 'user_edited')
+      ) {
+        return {
+          ok: false,
+          blockedByUserLock: true,
+          field: existing,
+        };
+      }
+
+      const nextAuthority: ProfileAuthority =
+        input.actor === 'user'
+          ? input.authority === 'user_locked' || input.authority === 'user_edited'
+            ? input.authority
+            : existing?.authority === 'user_locked'
+              ? 'user_locked'
+              : 'user_edited'
+          : 'ai_inferred';
+
+      const evidenceRefs = [...(input.evidenceRefs ?? existing?.evidenceRefs ?? [])];
+      const evidenceCount = Math.max(
+        1,
+        input.evidenceCount ?? (evidenceRefs.length > 0 ? evidenceRefs.length : existing?.evidenceCount ?? 1),
+      );
+      const confidence = clamp01(input.confidence, existing?.confidence ?? 0.6);
+      const privacyLevel: PrivacyLevel =
+        input.privacyLevel ?? existing?.privacyLevel ?? 'standard';
+      const createdAt = existing?.createdAt ?? nowIso;
+
+      db.prepare(`
+        INSERT INTO "user_profile_fields" (
+          field_key, category, label, value_text, authority, confidence,
+          evidence_count, evidence_refs_json, privacy_level, updated_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(field_key) DO UPDATE SET
+          category = excluded.category,
+          label = excluded.label,
+          value_text = excluded.value_text,
+          authority = excluded.authority,
+          confidence = excluded.confidence,
+          evidence_count = excluded.evidence_count,
+          evidence_refs_json = excluded.evidence_refs_json,
+          privacy_level = excluded.privacy_level,
+          updated_by = excluded.updated_by,
+          updated_at = excluded.updated_at
+      `).run(
+        input.fieldKey,
+        input.category,
+        input.label,
+        input.valueText,
+        nextAuthority,
+        confidence,
+        evidenceCount,
+        JSON.stringify(evidenceRefs),
+        privacyLevel,
+        input.actor,
+        createdAt,
+        nowIso,
+      );
+
+      const updated = mapProfileRow(selectProfileFieldStmt.get(input.fieldKey) as RawProfileFieldRow);
+      writeAudit({
+        targetTable: 'user_profile_fields',
+        targetId: input.fieldKey,
+        action: existing ? 'update' : 'create',
+        actor: input.actor,
+        before: existing,
+        after: updated,
+        reason: input.reason ?? null,
+        createdAt: nowIso,
+      });
+
+      return {
+        ok: true,
+        blockedByUserLock: false,
+        field: updated,
+      };
+    });
+
+    return execute();
+  };
+
+  const setProfileFieldLock = (
+    fieldKey: string,
+    locked: boolean,
+    nowIso = new Date().toISOString(),
+  ): UserProfileField | null => {
+    const execute = db.transaction((): UserProfileField | null => {
+      const existingRow = selectProfileFieldStmt.get(fieldKey) as RawProfileFieldRow | undefined;
+      if (!existingRow) return null;
+
+      const existing = mapProfileRow(existingRow);
+      const nextAuthority: ProfileAuthority = locked ? 'user_locked' : 'ai_inferred';
+
+      db.prepare(`
+        UPDATE "user_profile_fields"
+        SET authority = ?, updated_by = 'user', updated_at = ?
+        WHERE field_key = ?
+      `).run(nextAuthority, nowIso, fieldKey);
+
+      const updated = mapProfileRow(selectProfileFieldStmt.get(fieldKey) as RawProfileFieldRow);
+      writeAudit({
+        targetTable: 'user_profile_fields',
+        targetId: fieldKey,
+        action: locked ? 'lock' : 'unlock',
+        actor: 'user',
+        before: existing,
+        after: updated,
+        reason: locked ? 'User locked profile field' : 'User unlocked profile field',
+        createdAt: nowIso,
+      });
+      return updated;
+    });
+
+    return execute();
+  };
+
+  const selectProposalByIdStmt = db.prepare(
+    'SELECT * FROM "profile_revision_proposals" WHERE id = ?',
+  );
+
+  const proposeProfileRevision = (
+    input: ProposeProfileRevisionInput,
+  ): ProposeProfileRevisionResult => {
+    const nowIso = input.nowIso ?? new Date().toISOString();
+
+    const execute = db.transaction((): ProposeProfileRevisionResult => {
+      const coolingRow = db
+        .prepare(`
+          SELECT * FROM "profile_revision_proposals"
+          WHERE field_key = ? AND status = 'rejected'
+            AND cooldown_until IS NOT NULL AND cooldown_until > ?
+          ORDER BY cooldown_until DESC
+          LIMIT 1
+        `)
+        .get(input.fieldKey, nowIso) as RawProposalRow | undefined;
+
+      if (coolingRow) {
+        return {
+          created: false,
+          reason: 'cooldown',
+          cooldownUntil: coolingRow.cooldown_until,
+          proposal: mapProposalRow(coolingRow),
+        };
+      }
+
+      const pendingRow = db
+        .prepare(`
+          SELECT * FROM "profile_revision_proposals"
+          WHERE field_key = ? AND status = 'pending' AND proposed_value = ?
+          ORDER BY created_at DESC
+          LIMIT 1
+        `)
+        .get(input.fieldKey, input.proposedValue) as RawProposalRow | undefined;
+
+      if (pendingRow) {
+        return {
+          created: false,
+          reason: 'already_pending',
+          proposal: mapProposalRow(pendingRow),
+        };
+      }
+
+      const existingProfile = getProfileField(input.fieldKey);
+      const proposalId = input.id ?? `prop_${randomUUID()}`;
+      const currentValue =
+        input.currentValue !== undefined ? input.currentValue : existingProfile?.valueText ?? null;
+      const confidence = clamp01(input.confidence, 0.7);
+      const evidenceRefsJson = JSON.stringify(input.evidenceRefs);
+
+      db.prepare(`
+        INSERT INTO "profile_revision_proposals" (
+          id, field_key, current_value, proposed_value, rationale,
+          evidence_refs_json, confidence, status, cooldown_until, created_at, resolved_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, NULL)
+      `).run(
+        proposalId,
+        input.fieldKey,
+        currentValue,
+        input.proposedValue,
+        input.rationale,
+        evidenceRefsJson,
+        confidence,
+        nowIso,
+      );
+
+      const created = mapProposalRow(selectProposalByIdStmt.get(proposalId) as RawProposalRow);
+      writeAudit({
+        targetTable: 'profile_revision_proposals',
+        targetId: proposalId,
+        action: 'propose',
+        actor: 'ai',
+        before: null,
+        after: created,
+        reason: input.rationale,
+        createdAt: nowIso,
+      });
+
+      return {
+        created: true,
+        proposal: created,
+      };
+    });
+
+    return execute();
+  };
+
+  const listProfileProposals = (status?: ProposalStatus): ProfileRevisionProposal[] => {
+    const rows = status
+      ? (db
+          .prepare(
+            'SELECT * FROM "profile_revision_proposals" WHERE status = ? ORDER BY created_at DESC',
+          )
+          .all(status) as RawProposalRow[])
+      : (db
+          .prepare('SELECT * FROM "profile_revision_proposals" ORDER BY created_at DESC')
+          .all() as RawProposalRow[]);
+    return rows.map(mapProposalRow);
+  };
+
+  const resolveProfileProposal = (
+    id: string,
+    decision: 'accepted' | 'rejected',
+    options?: ResolveProfileProposalOptions,
+  ): ResolveProfileProposalResult => {
+    const nowIso = options?.nowIso ?? new Date().toISOString();
+
+    const execute = db.transaction((): ResolveProfileProposalResult => {
+      const existingRow = selectProposalByIdStmt.get(id) as RawProposalRow | undefined;
+      if (!existingRow) {
+        return { ok: false, reason: 'not_found', proposal: null, field: null };
+      }
+
+      const existing = mapProposalRow(existingRow);
+      if (existing.status !== 'pending') {
+        return {
+          ok: false,
+          reason: 'already_resolved',
+          proposal: existing,
+          field: getProfileField(existing.fieldKey),
+        };
+      }
+
+      if (decision === 'rejected') {
+        const cooldownDays =
+          typeof options?.cooldownDays === 'number' &&
+          Number.isFinite(options.cooldownDays) &&
+          options.cooldownDays >= 0
+            ? options.cooldownDays
+            : DEFAULT_COOLDOWN_DAYS;
+        const baseMs = Date.parse(nowIso);
+        const cooldownUntil = new Date(
+          (Number.isFinite(baseMs) ? baseMs : Date.now()) + cooldownDays * MS_PER_DAY,
+        ).toISOString();
+
+        db.prepare(`
+          UPDATE "profile_revision_proposals"
+          SET status = 'rejected', cooldown_until = ?, resolved_at = ?
+          WHERE id = ?
+        `).run(cooldownUntil, nowIso, id);
+
+        const updated = mapProposalRow(selectProposalByIdStmt.get(id) as RawProposalRow);
+        writeAudit({
+          targetTable: 'profile_revision_proposals',
+          targetId: id,
+          action: 'reject',
+          actor: 'user',
+          before: existing,
+          after: updated,
+          reason: `Rejected with ${cooldownDays}d cooldown`,
+          createdAt: nowIso,
+        });
+
+        return { ok: true, proposal: updated, field: null };
+      }
+
+      // decision === 'accepted': 更新提案状态，同时解锁/写入画像字段
+      db.prepare(`
+        UPDATE "profile_revision_proposals"
+        SET status = 'accepted', resolved_at = ?
+        WHERE id = ?
+      `).run(nowIso, id);
+
+      const updatedProposal = mapProposalRow(selectProposalByIdStmt.get(id) as RawProposalRow);
+      writeAudit({
+        targetTable: 'profile_revision_proposals',
+        targetId: id,
+        action: 'accept',
+        actor: 'user',
+        before: existing,
+        after: updatedProposal,
+        reason: 'User accepted profile revision proposal',
+        createdAt: nowIso,
+      });
+
+      const currentFieldRow = selectProfileFieldStmt.get(existing.fieldKey) as
+        | RawProfileFieldRow
+        | undefined;
+      const currentField = currentFieldRow ? mapProfileRow(currentFieldRow) : null;
+
+      const upsertResult = upsertProfileField({
+        fieldKey: existing.fieldKey,
+        category: currentField?.category ?? options?.category ?? 'general',
+        label: currentField?.label ?? options?.label ?? existing.fieldKey,
+        valueText: existing.proposedValue,
+        actor: 'user',
+        authority: 'user_edited',
+        confidence: existing.confidence,
+        evidenceCount: Math.max(
+          currentField?.evidenceCount ?? 1,
+          existing.evidenceRefs.length,
+        ),
+        evidenceRefs: existing.evidenceRefs,
+        privacyLevel: currentField?.privacyLevel ?? 'standard',
+        reason: `Accepted revision proposal ${id}`,
+        nowIso,
+      });
+
+      return {
+        ok: true,
+        proposal: updatedProposal,
+        field: upsertResult.field,
+      };
+    });
+
+    return execute();
+  };
+
+  const selectMemoryByIdStmt = db.prepare('SELECT * FROM "memory_items" WHERE id = ?');
+  const selectProvenanceByMemoryStmt = db.prepare(
+    'SELECT * FROM "memory_provenance" WHERE memory_id = ? ORDER BY id ASC',
+  );
+
+  const loadProvenanceMap = (memoryIds: readonly string[]): Map<string, MemoryProvenanceRecord[]> => {
+    const map = new Map<string, MemoryProvenanceRecord[]>();
+    if (memoryIds.length === 0) return map;
+
+    const placeholders = memoryIds.map(() => '?').join(', ');
+    const rows = db
+      .prepare(`SELECT * FROM "memory_provenance" WHERE memory_id IN (${placeholders}) ORDER BY id ASC`)
+      .all(...memoryIds) as RawProvenanceRow[];
+
+    for (const row of rows) {
+      const list = map.get(row.memory_id) ?? [];
+      list.push(mapProvenanceRow(row));
+      map.set(row.memory_id, list);
+    }
+    return map;
+  };
+
+  const getMemoryItem = (id: string): MemoryItemWithProvenance | null => {
+    const row = selectMemoryByIdStmt.get(id) as RawMemoryItemRow | undefined;
+    if (!row) return null;
+    const provRows = selectProvenanceByMemoryStmt.all(id) as RawProvenanceRow[];
+    return mapMemoryRow(row, provRows.map(mapProvenanceRow));
+  };
+
+  const addMemoryItem = (input: AddMemoryItemInput): MemoryItemWithProvenance => {
+    const nowIso = input.createdAt ?? new Date().toISOString();
+    const id = input.id ?? `mem_${randomUUID()}`;
+    const validFrom = input.validFrom ?? nowIso;
+    const lastConfirmedAt = input.lastConfirmedAt ?? nowIso;
+    const tags = [...(input.tags ?? [])].map((tag) => tag.trim()).filter((tag) => tag.length > 0);
+    const segmentedText = segmentForFtsIndex(`${input.title}\n${input.content}`);
+    const tagsText = segmentForFtsIndex(tags.join(' '));
+    const provenanceInputs = [...(input.provenance ?? [])];
+    const evidenceCount = Math.max(1, input.evidenceCount ?? provenanceInputs.length);
+
+    const execute = db.transaction((): MemoryItemWithProvenance => {
+      db.prepare(`
+        INSERT INTO "memory_items" (
+          id, memory_type, domain, title, content, segmented_text, tags_json,
+          valid_from, valid_to, created_at, invalid_at, superseded_by, status,
+          importance, confidence, evidence_count, last_accessed_at, last_confirmed_at,
+          pinned, authority, privacy_level, embedding_blob
+        ) VALUES (
+          ?, ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, NULL, NULL, ?,
+          ?, ?, ?, ?, ?,
+          ?, ?, ?, NULL
+        )
+      `).run(
+        id,
+        input.memoryType,
+        input.domain,
+        input.title,
+        input.content,
+        segmentedText,
+        JSON.stringify(tags),
+        validFrom,
+        input.validTo ?? null,
+        nowIso,
+        input.status ?? 'active',
+        clampImportance(input.importance),
+        clamp01(input.confidence, 0.7),
+        evidenceCount,
+        input.lastAccessedAt ?? null,
+        lastConfirmedAt,
+        input.pinned ? 1 : 0,
+        input.authority ?? 'ai_inferred',
+        input.privacyLevel ?? 'standard',
+      );
+
+      const insertProvStmt = db.prepare(`
+        INSERT INTO "memory_provenance" (
+          memory_id, source_type, source_id, source_date, source_excerpt, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      for (const prov of provenanceInputs) {
+        insertProvStmt.run(
+          id,
+          prov.sourceType,
+          prov.sourceId,
+          prov.sourceDate,
+          prov.sourceExcerpt ?? null,
+          prov.createdAt ?? nowIso,
+        );
+      }
+
+      db.prepare(
+        'INSERT INTO "memory_items_fts" (memory_id, segmented_text, tags_text) VALUES (?, ?, ?)',
+      ).run(id, segmentedText, tagsText);
+
+      const created = getMemoryItem(id)!;
+      writeAudit({
+        targetTable: 'memory_items',
+        targetId: id,
+        action: 'create',
+        actor: input.actor ?? 'ai',
+        before: null,
+        after: created,
+        reason: input.reason ?? null,
+        createdAt: nowIso,
+      });
+
+      return created;
+    });
+
+    return execute();
+  };
+
+  const updateMemoryItem = (
+    id: string,
+    patch: UpdateMemoryItemPatch,
+  ): MemoryItemWithProvenance | null => {
+    const nowIso = patch.nowIso ?? new Date().toISOString();
+
+    const execute = db.transaction((): MemoryItemWithProvenance | null => {
+      const existing = getMemoryItem(id);
+      if (!existing) return null;
+
+      const nextTitle = patch.title ?? existing.title;
+      const nextContent = patch.content ?? existing.content;
+      const nextTags =
+        patch.tags !== undefined
+          ? [...patch.tags].map((tag) => tag.trim()).filter((tag) => tag.length > 0)
+          : existing.tags;
+      const nextSegmented = segmentForFtsIndex(`${nextTitle}\n${nextContent}`);
+      const nextTagsText = segmentForFtsIndex(nextTags.join(' '));
+
+      db.prepare(`
+        UPDATE "memory_items"
+        SET
+          memory_type = ?,
+          domain = ?,
+          title = ?,
+          content = ?,
+          segmented_text = ?,
+          tags_json = ?,
+          valid_from = ?,
+          valid_to = ?,
+          status = ?,
+          importance = ?,
+          confidence = ?,
+          evidence_count = ?,
+          last_accessed_at = ?,
+          last_confirmed_at = ?,
+          pinned = ?,
+          authority = ?,
+          privacy_level = ?
+        WHERE id = ?
+      `).run(
+        patch.memoryType ?? existing.memoryType,
+        patch.domain ?? existing.domain,
+        nextTitle,
+        nextContent,
+        nextSegmented,
+        JSON.stringify(nextTags),
+        patch.validFrom ?? existing.validFrom,
+        patch.validTo !== undefined ? patch.validTo : existing.validTo,
+        patch.status ?? existing.status,
+        patch.importance !== undefined
+          ? clampImportance(patch.importance, existing.importance)
+          : existing.importance,
+        patch.confidence !== undefined
+          ? clamp01(patch.confidence, existing.confidence)
+          : existing.confidence,
+        patch.evidenceCount !== undefined
+          ? Math.max(1, patch.evidenceCount)
+          : existing.evidenceCount,
+        patch.lastAccessedAt !== undefined ? patch.lastAccessedAt : existing.lastAccessedAt,
+        patch.lastConfirmedAt ?? existing.lastConfirmedAt,
+        (patch.pinned ?? existing.pinned) ? 1 : 0,
+        patch.authority ?? existing.authority,
+        patch.privacyLevel ?? existing.privacyLevel,
+        id,
+      );
+
+      db.prepare('DELETE FROM "memory_items_fts" WHERE memory_id = ?').run(id);
+      db.prepare(
+        'INSERT INTO "memory_items_fts" (memory_id, segmented_text, tags_text) VALUES (?, ?, ?)',
+      ).run(id, nextSegmented, nextTagsText);
+
+      const updated = getMemoryItem(id)!;
+      writeAudit({
+        targetTable: 'memory_items',
+        targetId: id,
+        action: 'update',
+        actor: patch.actor ?? 'ai',
+        before: existing,
+        after: updated,
+        reason: patch.reason ?? null,
+        createdAt: nowIso,
+      });
+
+      return updated;
+    });
+
+    return execute();
+  };
+
+  const invalidateMemoryItem = (
+    id: string,
+    options?: InvalidateMemoryItemOptions,
+  ): MemoryItemWithProvenance | null => {
+    const invalidAt = options?.invalidAt ?? new Date().toISOString();
+
+    const execute = db.transaction((): MemoryItemWithProvenance | null => {
+      const existing = getMemoryItem(id);
+      if (!existing) return null;
+
+      db.prepare(`
+        UPDATE "memory_items"
+        SET
+          invalid_at = ?,
+          status = 'invalidated',
+          superseded_by = COALESCE(?, superseded_by)
+        WHERE id = ?
+      `).run(invalidAt, options?.supersededBy ?? null, id);
+
+      const updated = getMemoryItem(id)!;
+      writeAudit({
+        targetTable: 'memory_items',
+        targetId: id,
+        action: 'invalidate',
+        actor: options?.actor ?? 'ai',
+        before: existing,
+        after: updated,
+        reason: options?.reason ?? null,
+        createdAt: invalidAt,
+      });
+
+      return updated;
+    });
+
+    return execute();
+  };
+
+  const forgetMemoryItem = (
+    id: string,
+    reasonOrOptions?: ForgetMemoryOptions,
+  ): boolean => {
+    const resolvedOptions =
+      typeof reasonOrOptions === 'string'
+        ? { reason: reasonOrOptions }
+        : reasonOrOptions ?? {};
+    const nowIso = resolvedOptions.nowIso ?? new Date().toISOString();
+
+    const execute = db.transaction((): boolean => {
+      const existing = getMemoryItem(id);
+      if (!existing) return false;
+
+      // 清除其他记忆对它的 superseded_by 引用，避免外键阻止彻底遗忘
+      db.prepare('UPDATE "memory_items" SET superseded_by = NULL WHERE superseded_by = ?').run(id);
+      db.prepare('DELETE FROM "memory_items_fts" WHERE memory_id = ?').run(id);
+      db.prepare('DELETE FROM "memory_provenance" WHERE memory_id = ?').run(id);
+      db.prepare('DELETE FROM "memory_items" WHERE id = ?').run(id);
+
+      writeAudit({
+        targetTable: 'memory_items',
+        targetId: id,
+        action: 'forget',
+        actor: resolvedOptions.actor ?? 'user',
+        before: existing,
+        after: null,
+        reason: resolvedOptions.reason ?? 'User requested forget',
+        createdAt: nowIso,
+      });
+
+      return true;
+    });
+
+    return execute();
+  };
+
+  const searchMemories = (options?: SearchMemoriesOptions): MemorySearchResult[] => {
+    const limit = Math.max(
+      1,
+      Math.min(MAX_SEARCH_LIMIT, Math.trunc(options?.limit ?? DEFAULT_SEARCH_LIMIT)),
+    );
+    const nowIso = options?.nowIso ?? new Date().toISOString();
+    const parsedNowMs = Date.parse(nowIso);
+    const nowMs = Number.isFinite(parsedNowMs) ? parsedNowMs : Date.now();
+
+    const filterClauses: string[] = [];
+    const filterParams: unknown[] = [];
+
+    if (!options?.includeInvalidated) {
+      filterClauses.push(`m.invalid_at IS NULL AND m.status != 'invalidated'`);
+    }
+    if (!options?.includeArchived) {
+      filterClauses.push(`m.status != 'archived'`);
+    }
+    if (!options?.includeExcluded) {
+      filterClauses.push(`m.privacy_level != 'excluded_from_ai'`);
+    }
+    if (Array.isArray(options?.domains) && options.domains.length > 0) {
+      const placeholders = options.domains.map(() => '?').join(', ');
+      filterClauses.push(`m.domain IN (${placeholders})`);
+      filterParams.push(...options.domains);
+    }
+    if (Array.isArray(options?.memoryTypes) && options.memoryTypes.length > 0) {
+      const placeholders = options.memoryTypes.map(() => '?').join(', ');
+      filterClauses.push(`m.memory_type IN (${placeholders})`);
+      filterParams.push(...options.memoryTypes);
+    }
+
+    const baseFilterSql = filterClauses.length > 0 ? filterClauses.join(' AND ') : '1 = 1';
+    const rawQuery = options?.query;
+    const hasQueryString = typeof rawQuery === 'string' && rawQuery.trim().length > 0;
+
+    let candidates: Array<{ row: RawMemoryItemRow; source: 'fts' | 'like' | 'browse' }> = [];
+
+    if (!hasQueryString) {
+      const browseRows = db
+        .prepare(`
+          SELECT m.*
+          FROM "memory_items" AS m
+          WHERE ${baseFilterSql}
+          ORDER BY m.pinned DESC, m.last_confirmed_at DESC, m.valid_from DESC
+          LIMIT ?
+        `)
+        .all(...filterParams, limit * 3) as RawMemoryItemRow[];
+      candidates = browseRows.map((row) => ({ row, source: 'browse' }));
+    } else {
+      const ftsQuery = buildFtsMatchQuery(rawQuery);
+      const fallbackTerms = extractFallbackSearchTerms(rawQuery);
+      if (ftsQuery === null && fallbackTerms.length === 0) {
+        return [];
+      }
+
+      const seenIds = new Set<string>();
+      const candidatePoolLimit = Math.max(limit * 4, 60);
+
+      if (ftsQuery !== null) {
+        const ftsRows = db
+          .prepare(`
+            SELECT m.*, bm25(memory_items_fts, 0.0, 2.0, 1.5) AS rank_score
+            FROM "memory_items_fts" AS f
+            JOIN "memory_items" AS m ON m.id = f.memory_id
+            WHERE memory_items_fts MATCH ? AND ${baseFilterSql}
+            ORDER BY rank_score ASC
+            LIMIT ?
+          `)
+          .all(ftsQuery, ...filterParams, candidatePoolLimit) as RawMemoryItemRow[];
+
+        for (const row of ftsRows) {
+          seenIds.add(row.id);
+          candidates.push({ row, source: 'fts' });
+        }
+      }
+
+      const isSingleHanzi = SINGLE_HANZI_REGEX.test(rawQuery.trim());
+      const isShort = rawQuery.trim().replace(/\s+/g, '').length <= 2;
+      if (
+        fallbackTerms.length > 0 &&
+        ((candidates.length === 0 && (isShort || ftsQuery === null || fallbackTerms.length <= 2)) ||
+          isSingleHanzi)
+      ) {
+        const longerTerms = fallbackTerms.filter((term) => term.length >= 2);
+        const likeTerms = longerTerms.length > 0 ? longerTerms.slice(0, 6) : fallbackTerms.slice(0, 4);
+        const likeOrParts: string[] = [];
+        const likeParams: unknown[] = [];
+
+        for (const term of likeTerms) {
+          const pattern = `%${escapeLikePattern(term)}%`;
+          likeOrParts.push(
+            `(m.title LIKE ? ESCAPE '\\' OR m.content LIKE ? ESCAPE '\\' OR m.segmented_text LIKE ? ESCAPE '\\')`,
+          );
+          likeParams.push(pattern, pattern, pattern);
+        }
+
+        const likeRows = db
+          .prepare(`
+            SELECT m.*
+            FROM "memory_items" AS m
+            WHERE (${likeOrParts.join(' OR ')}) AND ${baseFilterSql}
+            LIMIT ?
+          `)
+          .all(...likeParams, ...filterParams, candidatePoolLimit) as RawMemoryItemRow[];
+
+        for (const row of likeRows) {
+          if (seenIds.has(row.id)) continue;
+          seenIds.add(row.id);
+          candidates.push({ row, source: 'like' });
+        }
+      }
+    }
+
+    if (candidates.length === 0) return [];
+
+    const ftsCandidates = candidates.filter((c) => c.source === 'fts');
+    const maxFtsMag = ftsCandidates.reduce((maxVal, entry) => {
+      const mag = Math.max(0, -(entry.row.rank_score ?? 0));
+      return Math.max(maxVal, mag);
+    }, 0);
+    const hasLikeMixed = candidates.some((c) => c.source === 'like');
+    const provMap = loadProvenanceMap(candidates.map((c) => c.row.id));
+
+    const scored: MemorySearchResult[] = candidates.map((entry) => {
+      const provenance = provMap.get(entry.row.id) ?? [];
+      const item = mapMemoryRow(entry.row, provenance);
+
+      let normalizedRelevance = 0;
+      if (entry.source === 'fts') {
+        const mag = Math.max(0, -(entry.row.rank_score ?? 0));
+        const ratio = maxFtsMag > 0 ? mag / maxFtsMag : 1;
+        normalizedRelevance = hasLikeMixed ? 0.5 + 0.5 * ratio : ratio;
+      } else if (entry.source === 'like') {
+        normalizedRelevance = ftsCandidates.length > 0 ? 0.25 : 0.7;
+      }
+
+      const recency = computeRecencyScore(item, nowMs);
+      const importanceNorm = clampImportance(item.importance) / 10;
+      const confidence = clamp01(item.confidence, 0.7);
+      const score =
+        0.5 * normalizedRelevance + 0.2 * recency + 0.15 * importanceNorm + 0.15 * confidence;
+
+      return {
+        ...item,
+        score,
+        relevanceScore: normalizedRelevance,
+      };
+    });
+
+    scored.sort((left, right) => {
+      if (Math.abs(right.score - left.score) > 1e-9) {
+        return right.score - left.score;
+      }
+      if (right.pinned !== left.pinned) {
+        return right.pinned ? 1 : -1;
+      }
+      return right.validFrom.localeCompare(left.validFrom);
+    });
+
+    return scored.slice(0, limit);
+  };
+
+  const listAuditLogs = (options?: {
+    targetTable?: string;
+    targetId?: string;
+    limit?: number;
+  }): MemoryAuditLogEntry[] => {
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+    if (options?.targetTable) {
+      clauses.push('target_table = ?');
+      params.push(options.targetTable);
+    }
+    if (options?.targetId) {
+      clauses.push('target_id = ?');
+      params.push(options.targetId);
+    }
+    const whereClause = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const limit = Math.max(1, Math.min(500, Math.trunc(options?.limit ?? 100)));
+    const rows = db
+      .prepare(`SELECT * FROM "memory_audit_log" ${whereClause} ORDER BY id DESC LIMIT ?`)
+      .all(...params, limit) as RawAuditLogRow[];
+    return rows.map(mapAuditLogRow);
+  };
+
+  return {
+    getProfileFields,
+    getProfileField,
+    upsertProfileField,
+    setProfileFieldLock,
+    proposeProfileRevision,
+    listProfileProposals,
+    resolveProfileProposal,
+    addMemoryItem,
+    getMemoryItem,
+    updateMemoryItem,
+    invalidateMemoryItem,
+    forgetMemoryItem,
+    searchMemories,
+    listAuditLogs,
+  };
+};

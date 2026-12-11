@@ -1,0 +1,236 @@
+/**
+ * AI Agent 挂起运行与审批恢复断点仓库（`agent_pending_runs`）。
+ *
+ * 设计要点：
+ * - 保存审批中断时的可恢复上下文（`state_json`、`expected_versions_json`、`idempotency_key`、`expires_at`）。
+ * - 使用 SQLite 原子条件更新 `WHERE run_id = ? AND status = ?`（并校验 `changes === 1`）
+ *   实现互斥状态迁移，确保并发恢复请求绝不双重执行。
+ */
+import type Database from 'better-sqlite3';
+
+export type PendingRunStatus = 'awaiting_approval' | 'resumed' | 'rejected' | 'expired';
+
+export interface AgentPendingRun {
+  runId: string;
+  sessionId: string;
+  assistantMessageId: string;
+  stateJson: string;
+  expectedVersions: unknown[];
+  idempotencyKey: string | null;
+  status: PendingRunStatus;
+  expiresAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SavePendingRunInput {
+  runId: string;
+  sessionId: string;
+  assistantMessageId: string;
+  stateJson: string | Record<string, unknown>;
+  expectedVersions?: readonly unknown[];
+  idempotencyKey?: string | null;
+  status?: PendingRunStatus;
+  expiresAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface TransitionRunStatusResult {
+  ok: boolean;
+  transitioned: boolean;
+  reason?: 'not_found' | 'status_mismatch';
+  run: AgentPendingRun | null;
+}
+
+interface RawPendingRunRow {
+  run_id: string;
+  session_id: string;
+  assistant_message_id: string;
+  state_json: string;
+  expected_versions_json: string;
+  idempotency_key: string | null;
+  status: PendingRunStatus;
+  expires_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
+
+const computeDefaultExpiresAt = (createdAt: string): string => {
+  const baseMs = Date.parse(createdAt);
+  return new Date((Number.isFinite(baseMs) ? baseMs : Date.now()) + DEFAULT_TTL_MS).toISOString();
+};
+
+const parseExpectedVersions = (raw: string): unknown[] => {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+const mapPendingRunRow = (row: RawPendingRunRow): AgentPendingRun => ({
+  runId: row.run_id,
+  sessionId: row.session_id,
+  assistantMessageId: row.assistant_message_id,
+  stateJson: row.state_json,
+  expectedVersions: parseExpectedVersions(row.expected_versions_json),
+  idempotencyKey: row.idempotency_key,
+  status: row.status,
+  expiresAt: row.expires_at,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+});
+
+export interface AgentPendingRunRepository {
+  savePendingRun: (input: SavePendingRunInput) => AgentPendingRun;
+  getPendingRun: (runId: string) => AgentPendingRun | null;
+  listAwaitingRuns: (sessionId?: string) => AgentPendingRun[];
+  transitionRunStatus: (
+    runId: string,
+    expectedStatus: PendingRunStatus,
+    nextStatus: PendingRunStatus,
+    updatedAt?: string,
+  ) => TransitionRunStatusResult;
+  expireStaleRuns: (nowIso?: string) => number;
+  hasIdempotencyKey: (idempotencyKey: string) => boolean;
+}
+
+export const createAgentPendingRunRepository = (
+  db: Database.Database,
+): AgentPendingRunRepository => {
+  const selectByIdStmt = db.prepare('SELECT * FROM "agent_pending_runs" WHERE run_id = ?');
+  const selectAwaitingAllStmt = db.prepare(`
+    SELECT * FROM "agent_pending_runs"
+    WHERE status = 'awaiting_approval'
+    ORDER BY created_at DESC
+  `);
+  const selectAwaitingBySessionStmt = db.prepare(`
+    SELECT * FROM "agent_pending_runs"
+    WHERE status = 'awaiting_approval' AND session_id = ?
+    ORDER BY created_at DESC
+  `);
+  const upsertStmt = db.prepare(`
+    INSERT INTO "agent_pending_runs" (
+      run_id, session_id, assistant_message_id, state_json, expected_versions_json,
+      idempotency_key, status, expires_at, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(run_id) DO UPDATE SET
+      session_id = excluded.session_id,
+      assistant_message_id = excluded.assistant_message_id,
+      state_json = excluded.state_json,
+      expected_versions_json = excluded.expected_versions_json,
+      idempotency_key = excluded.idempotency_key,
+      status = excluded.status,
+      expires_at = excluded.expires_at,
+      updated_at = excluded.updated_at
+  `);
+  const transitionStmt = db.prepare(`
+    UPDATE "agent_pending_runs"
+    SET status = ?, updated_at = ?
+    WHERE run_id = ? AND status = ?
+  `);
+  const expireStmt = db.prepare(`
+    UPDATE "agent_pending_runs"
+    SET status = 'expired', updated_at = ?
+    WHERE status = 'awaiting_approval' AND expires_at <= ?
+  `);
+  const hasIdempotencyStmt = db.prepare(
+    'SELECT 1 AS found FROM "agent_pending_runs" WHERE idempotency_key = ? LIMIT 1',
+  );
+
+  const getPendingRun = (runId: string): AgentPendingRun | null => {
+    const row = selectByIdStmt.get(runId) as RawPendingRunRow | undefined;
+    return row ? mapPendingRunRow(row) : null;
+  };
+
+  const savePendingRun = (input: SavePendingRunInput): AgentPendingRun => {
+    const createdAt = input.createdAt ?? new Date().toISOString();
+    const updatedAt = input.updatedAt ?? createdAt;
+    const expiresAt = input.expiresAt ?? computeDefaultExpiresAt(createdAt);
+    const serializedState =
+      typeof input.stateJson === 'string' ? input.stateJson : JSON.stringify(input.stateJson);
+    const expectedVersionsJson = JSON.stringify(input.expectedVersions ?? []);
+    const status: PendingRunStatus = input.status ?? 'awaiting_approval';
+    const idempotencyKey =
+      typeof input.idempotencyKey === 'string' && input.idempotencyKey.trim().length > 0
+        ? input.idempotencyKey.trim()
+        : null;
+
+    upsertStmt.run(
+      input.runId,
+      input.sessionId,
+      input.assistantMessageId,
+      serializedState,
+      expectedVersionsJson,
+      idempotencyKey,
+      status,
+      expiresAt,
+      createdAt,
+      updatedAt,
+    );
+
+    return getPendingRun(input.runId)!;
+  };
+
+  const listAwaitingRuns = (sessionId?: string): AgentPendingRun[] => {
+    const rows =
+      typeof sessionId === 'string' && sessionId.trim().length > 0
+        ? (selectAwaitingBySessionStmt.all(sessionId.trim()) as RawPendingRunRow[])
+        : (selectAwaitingAllStmt.all() as RawPendingRunRow[]);
+    return rows.map(mapPendingRunRow);
+  };
+
+  const transitionRunStatus = (
+    runId: string,
+    expectedStatus: PendingRunStatus,
+    nextStatus: PendingRunStatus,
+    updatedAt = new Date().toISOString(),
+  ): TransitionRunStatusResult => {
+    const execute = db.transaction((): TransitionRunStatusResult => {
+      const result = transitionStmt.run(nextStatus, updatedAt, runId, expectedStatus);
+      const current = getPendingRun(runId);
+
+      if (result.changes === 1) {
+        return {
+          ok: true,
+          transitioned: true,
+          run: current,
+        };
+      }
+
+      return {
+        ok: false,
+        transitioned: false,
+        reason: current === null ? 'not_found' : 'status_mismatch',
+        run: current,
+      };
+    });
+
+    return execute();
+  };
+
+  const expireStaleRuns = (nowIso = new Date().toISOString()): number => {
+    const result = expireStmt.run(nowIso, nowIso);
+    return result.changes;
+  };
+
+  const hasIdempotencyKey = (idempotencyKey: string): boolean => {
+    if (typeof idempotencyKey !== 'string' || idempotencyKey.trim().length === 0) {
+      return false;
+    }
+    return hasIdempotencyStmt.get(idempotencyKey.trim()) !== undefined;
+  };
+
+  return {
+    savePendingRun,
+    getPendingRun,
+    listAwaitingRuns,
+    transitionRunStatus,
+    expireStaleRuns,
+    hasIdempotencyKey,
+  };
+};

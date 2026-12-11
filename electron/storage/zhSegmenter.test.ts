@@ -1,0 +1,140 @@
+// @vitest-environment node
+import Database from 'better-sqlite3';
+import { describe, expect, it } from 'vitest';
+import {
+  buildFtsMatchQuery,
+  extractFallbackSearchTerms,
+  segmentForFtsIndex,
+  tokenizeForSearch,
+} from './zhSegmenter';
+
+describe('zhSegmenter', () => {
+  it('tokenizeForSearch 对中文、英文小写、数字提取词元并跳过标点空白', () => {
+    expect(tokenizeForSearch('')).toEqual([]);
+    expect(tokenizeForSearch('   \t\n  ')).toEqual([]);
+    expect(tokenizeForSearch('！@#￥%……&*（）—')).toEqual([]);
+
+    const mixed = tokenizeForSearch('React 19 性能优化，第3章！');
+    expect(mixed).toContain('react');
+    expect(mixed).toContain('19');
+    expect(mixed).toContain('性能');
+    expect(mixed).toContain('优化');
+    expect(mixed).toContain('第');
+    expect(mixed).toContain('3');
+    expect(mixed).toContain('章');
+  });
+
+  it('tokenizeForSearch 对连续 ≥3 汉字保留完整切词并额外生成 2 字滑窗二元组', () => {
+    const libraryTokens = tokenizeForSearch('图书馆');
+    expect(libraryTokens).toContain('图书');
+    expect(libraryTokens).toContain('馆');
+    expect(libraryTokens).toContain('书馆');
+
+    const sleepTokens = tokenizeForSearch('睡眠质量');
+    expect(sleepTokens).toContain('睡眠');
+    expect(sleepTokens).toContain('质量');
+    expect(sleepTokens).toContain('眠质');
+
+    const attentionTokens = tokenizeForSearch('注意力');
+    expect(attentionTokens).toContain('注意力');
+    expect(attentionTokens).toContain('注意');
+    expect(attentionTokens).toContain('意力');
+
+    const mathTokens = tokenizeForSearch('高数作业');
+    expect(mathTokens).toContain('高数');
+    expect(mathTokens).toContain('作业');
+  });
+
+  it('segmentForFtsIndex 保留跨句词频并补出连续汉字滑窗词元', () => {
+    const segmented = segmentForFtsIndex('睡眠很重要，改善睡眠质量，去图书馆看书');
+    const tokens = segmented.split(/\s+/);
+    expect(tokens.filter((token) => token === '睡眠').length).toBeGreaterThanOrEqual(2);
+    expect(tokens).toContain('眠质');
+    expect(tokens).toContain('书馆');
+    expect(tokens).toContain('图书');
+  });
+
+  it('buildFtsMatchQuery 对空查询、纯标点和纯布尔关键字返回 null', () => {
+    expect(buildFtsMatchQuery('')).toBeNull();
+    expect(buildFtsMatchQuery('   ')).toBeNull();
+    expect(buildFtsMatchQuery('() * : " ^ - ！@#￥%')).toBeNull();
+    expect(buildFtsMatchQuery('AND OR NOT NEAR')).toBeNull();
+    expect(buildFtsMatchQuery('  AND * (OR) -NOT ^NEAR:  ')).toBeNull();
+  });
+
+  it('buildFtsMatchQuery 支持 1/2/3+ 字与中英混合，并彻底剥离危险 FTS5 符号与操作符', () => {
+    expect(buildFtsMatchQuery('水')).toBe('"水"');
+    expect(buildFtsMatchQuery('睡眠')).toBe('"睡眠"');
+    expect(buildFtsMatchQuery('高数')).toBe('"高数" OR ("高" AND "数")');
+    expect(buildFtsMatchQuery('React 性能')).toBe('"react" OR "性能"');
+
+    const sanitized = buildFtsMatchQuery('高数 (作业) -复习 OR *');
+    expect(sanitized).not.toBeNull();
+    expect(sanitized).not.toContain('*');
+    expect(sanitized).not.toContain('-');
+    expect(sanitized).toContain('"作业"');
+    expect(sanitized).toContain('"复习"');
+    expect(sanitized).toContain('"高数"');
+
+    // 在真实 SQLite FTS5 引擎上验证绝不报 syntax error
+    const db = new Database(':memory:');
+    db.exec(
+      "CREATE VIRTUAL TABLE docs USING fts5(id UNINDEXED, body, tokenize = 'unicode61 remove_diacritics 2')",
+    );
+    db.prepare('INSERT INTO docs VALUES (?, ?)').run(
+      '1',
+      segmentForFtsIndex('今晚去图书馆复习高数作业，注意睡眠质量，学习 React 19 性能优化'),
+    );
+    db.prepare('INSERT INTO docs VALUES (?, ?)').run(
+      '2',
+      segmentForFtsIndex('只提到一个美术馆和数字'),
+    );
+
+    const queries = [
+      '高数 (作业) -复习 OR *',
+      '高数 (第3章) -OR *',
+      '图书馆',
+      '睡眠质量',
+      'React 性能',
+      '高数',
+      '注意',
+      '"hello":^ -world*',
+    ];
+
+    for (const raw of queries) {
+      const ftsQuery = buildFtsMatchQuery(raw);
+      expect(ftsQuery).not.toBeNull();
+      const rows = db
+        .prepare('SELECT id, bm25(docs) AS score FROM docs WHERE docs MATCH ? ORDER BY score')
+        .all(ftsQuery!) as Array<{ id: string; score: number }>;
+      expect(Array.isArray(rows)).toBe(true);
+      if (raw !== '"hello":^ -world*') {
+        expect(rows[0]?.id).toBe('1');
+      }
+    }
+
+    // 搜「图书馆」不应被仅有「馆」字的「美术馆」误召回
+    const libRows = db
+      .prepare('SELECT id FROM docs WHERE docs MATCH ?')
+      .all(buildFtsMatchQuery('图书馆')!) as Array<{ id: string }>;
+    expect(libRows.map((row) => row.id)).toEqual(['1']);
+
+    db.close();
+  });
+
+  it('buildFtsMatchQuery 对超长重复输入做词元预算上限保护', () => {
+    const repeated = Array.from({ length: 80 }, (_, index) => `word${index}`).join(' ');
+    const query = buildFtsMatchQuery(repeated);
+    expect(query).not.toBeNull();
+    const parts = query!.split(' OR ');
+    expect(parts.length).toBeLessThanOrEqual(24);
+  });
+
+  it('extractFallbackSearchTerms 提取干净的短词元用于 LIKE 降级', () => {
+    expect(extractFallbackSearchTerms('高数 (第3章) -OR *')).toContain('高数');
+    expect(extractFallbackSearchTerms('高数')).toEqual(['高数']);
+    expect(extractFallbackSearchTerms('图书馆')).not.toContain('馆');
+    expect(extractFallbackSearchTerms('水')).toEqual(['水']);
+    expect(extractFallbackSearchTerms('AND OR NOT *')).toEqual([]);
+  });
+});

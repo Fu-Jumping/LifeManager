@@ -1,0 +1,806 @@
+/**
+ * FTS5 全文检索增量同步与查询仓库（覆盖 `fts_records` 与 `fts_notes`）。
+ *
+ * 设计要点：
+ * - 以 `sha256` content_hash 增量对齐 `journals` / `tasks` / `weeklyReviews` / `reflectionLetters`
+ *   及 Markdown 笔记索引，跳过未变更文档、按 `rowid` 主键删除已移除记录，单事务保持原子性。
+ * - 查询统一优先通过 `buildFtsMatchQuery` 走 SQLite FTS5 + `bm25()` 权重排序；
+ *   对于 1–2 字极短中文或纯精确短词，若 FTS 未命中（或单字子串被整词包裹未拆出）则安全降级
+ *   参数化 `LIKE ... ESCAPE '\'` 保底，绝不拼接任何未经转义的 SQL 片段。
+ */
+import { createHash } from 'node:crypto';
+import type Database from 'better-sqlite3';
+import type {
+  DailyJournal,
+  DBData,
+  ReflectionLetter,
+  Task,
+  WeeklyReview,
+} from '../../src/types';
+import {
+  buildFtsMatchQuery,
+  extractFallbackSearchTerms,
+  segmentForFtsIndex,
+} from './zhSegmenter';
+
+export type FtsRecordSourceType = 'journal' | 'task' | 'weeklyReview' | 'reflectionLetter';
+
+export interface FtsSyncStats {
+  inserted: number;
+  updated: number;
+  skipped: number;
+  deleted: number;
+}
+
+export interface FtsRecordSearchOptions {
+  query: string;
+  sourceTypes?: readonly FtsRecordSourceType[];
+  startDate?: string;
+  endDate?: string;
+  limit?: number;
+}
+
+export interface FtsRecordSearchResult {
+  recordKey: string;
+  sourceType: FtsRecordSourceType;
+  recordDate: string;
+  title: string;
+  excerpt: string;
+  score: number;
+  matchSource: 'fts' | 'like';
+}
+
+export interface FtsNoteIndexInput {
+  notePath: string;
+  title: string;
+  content: string;
+  tags?: readonly string[];
+}
+
+export interface FtsNoteSearchOptions {
+  query: string;
+  limit?: number;
+}
+
+export interface FtsNoteSearchResult {
+  notePath: string;
+  title: string;
+  excerpt: string;
+  tags: string[];
+  score: number;
+  matchSource: 'fts' | 'like';
+}
+
+interface PreparedRecordDoc {
+  recordKey: string;
+  sourceType: FtsRecordSourceType;
+  recordDate: string;
+  title: string;
+  rawText: string;
+  segmentedText: string;
+  contentHash: string;
+}
+
+interface PreparedNoteDoc {
+  notePath: string;
+  title: string;
+  content: string;
+  tags: string[];
+  segmentedText: string;
+  tagsText: string;
+  contentHash: string;
+}
+
+interface ExistingRecordRow {
+  rowid: number;
+  record_key: string;
+  content_hash: string;
+}
+
+interface ExistingNoteRow {
+  rowid: number;
+  note_path: string;
+  content_hash: string;
+}
+
+interface FtsRecordQueryRow {
+  record_key: string;
+  source_type: FtsRecordSourceType;
+  record_date: string;
+  title: string;
+  segmented_text: string;
+  rank_score?: number;
+}
+
+interface FtsNoteQueryRow {
+  note_path: string;
+  title: string;
+  segmented_text: string;
+  tags_text: string;
+  rank_score?: number;
+}
+
+const DEFAULT_LIMIT = 20;
+const MAX_LIMIT = 200;
+const LIKE_FALLBACK_SCORE = 0.01;
+const SINGLE_HANZI_REGEX = /^[\u3400-\u4dbf\u4e00-\u9fff]$/;
+const SHORT_QUERY_MAX_LEN = 2;
+
+const sha256 = (parts: readonly unknown[]): string =>
+  createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+
+const escapeLikePattern = (term: string): string =>
+  term.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
+
+const clampLimit = (limit: number | undefined): number => {
+  if (typeof limit !== 'number' || !Number.isFinite(limit)) return DEFAULT_LIMIT;
+  return Math.max(1, Math.min(MAX_LIMIT, Math.trunc(limit)));
+};
+
+const extractJournalRawText = (journal: DailyJournal): string =>
+  [journal.lifeLog ?? '', journal.mood ?? ''].filter((part) => part.trim().length > 0).join('\n');
+
+const extractTaskRawText = (task: Task): string =>
+  [task.title ?? '', task.description ?? ''].filter((part) => part.trim().length > 0).join('\n');
+
+const extractWeeklyReviewRawText = (review: WeeklyReview): string =>
+  [review.content ?? '', review.nextWeekPlan ?? '']
+    .filter((part) => part.trim().length > 0)
+    .join('\n');
+
+const extractReflectionLetterRawText = (letter: ReflectionLetter): string => {
+  const parts: string[] = [];
+  if (Array.isArray(letter.observations)) {
+    for (const obs of letter.observations) {
+      if (typeof obs?.text === 'string' && obs.text.trim().length > 0) {
+        parts.push(obs.text.trim());
+      }
+    }
+  }
+  if (letter.suggestedAction) {
+    if (typeof letter.suggestedAction.title === 'string' && letter.suggestedAction.title.trim()) {
+      parts.push(letter.suggestedAction.title.trim());
+    }
+    if (typeof letter.suggestedAction.note === 'string' && letter.suggestedAction.note.trim()) {
+      parts.push(letter.suggestedAction.note.trim());
+    }
+    if (
+      typeof letter.suggestedAction.rewrittenTitle === 'string' &&
+      letter.suggestedAction.rewrittenTitle.trim()
+    ) {
+      parts.push(letter.suggestedAction.rewrittenTitle.trim());
+    }
+  }
+  if (
+    letter.lastWeekReview &&
+    typeof letter.lastWeekReview.comment === 'string' &&
+    letter.lastWeekReview.comment.trim()
+  ) {
+    parts.push(letter.lastWeekReview.comment.trim());
+  }
+  if (typeof letter.encouragement === 'string' && letter.encouragement.trim()) {
+    parts.push(letter.encouragement.trim());
+  }
+  return parts.join('\n');
+};
+
+const collectRecordDocs = (data: Partial<DBData>): PreparedRecordDoc[] => {
+  const docs: PreparedRecordDoc[] = [];
+
+  for (const [dateKey, journal] of Object.entries(data.journals ?? {})) {
+    if (!journal) continue;
+    const rawText = extractJournalRawText(journal);
+    if (rawText.length === 0) continue;
+    const recordDate = journal.date || dateKey;
+    const title = journal.mood ? `日记 ${recordDate} (${journal.mood})` : `日记 ${recordDate}`;
+    docs.push({
+      recordKey: `journal:${recordDate}`,
+      sourceType: 'journal',
+      recordDate,
+      title,
+      rawText,
+      segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
+      contentHash: sha256(['journal', recordDate, title, rawText]),
+    });
+  }
+
+  for (const task of data.tasks ?? []) {
+    if (!task || task.deletedAt) continue;
+    const rawText = extractTaskRawText(task);
+    if (rawText.length === 0) continue;
+    const recordDate = task.planDate || task.startDate || (task.createdAt ? task.createdAt.slice(0, 10) : '');
+    const title = task.title ?? '';
+    docs.push({
+      recordKey: `task:${task.id}`,
+      sourceType: 'task',
+      recordDate,
+      title,
+      rawText,
+      segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
+      contentHash: sha256(['task', recordDate, title, rawText]),
+    });
+  }
+
+  for (const review of data.weeklyReviews ?? []) {
+    if (!review || review.deletedAt) continue;
+    const rawText = extractWeeklyReviewRawText(review);
+    if (rawText.length === 0) continue;
+    const recordDate = review.startDate ?? '';
+    const title = `周复盘 ${review.startDate} ~ ${review.endDate}`;
+    docs.push({
+      recordKey: `weeklyReview:${review.id}`,
+      sourceType: 'weeklyReview',
+      recordDate,
+      title,
+      rawText,
+      segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
+      contentHash: sha256(['weeklyReview', recordDate, title, rawText]),
+    });
+  }
+
+  for (const letter of data.reflectionLetters ?? []) {
+    if (!letter || letter.deletedAt) continue;
+    const rawText = extractReflectionLetterRawText(letter);
+    if (rawText.length === 0) continue;
+    const recordDate = letter.weekStart ?? '';
+    const title = `一周回顾信 ${letter.weekStart} ~ ${letter.weekEnd}`;
+    docs.push({
+      recordKey: `reflectionLetter:${letter.id}`,
+      sourceType: 'reflectionLetter',
+      recordDate,
+      title,
+      rawText,
+      segmentedText: segmentForFtsIndex(`${title}\n${rawText}`),
+      contentHash: sha256(['reflectionLetter', recordDate, title, rawText]),
+    });
+  }
+
+  return docs;
+};
+
+const buildExcerpt = (
+  rawText: string,
+  terms: readonly string[],
+  fallbackText: string,
+  maxLength = 160,
+): string => {
+  const compact = rawText.replace(/\s+/g, ' ').trim();
+  const source = compact.length > 0 ? compact : fallbackText.replace(/\s+/g, ' ').trim();
+  if (source.length === 0) return '';
+  if (source.length <= maxLength) return source;
+
+  const lower = source.toLowerCase();
+  const sortedTerms = [...terms]
+    .filter((term) => term.length > 0)
+    .sort((left, right) => right.length - left.length);
+
+  let matchIndex = -1;
+  for (const term of sortedTerms) {
+    const foundIndex = lower.indexOf(term.toLowerCase());
+    if (foundIndex >= 0) {
+      matchIndex = foundIndex;
+      break;
+    }
+  }
+
+  if (matchIndex < 0) {
+    return `${source.slice(0, maxLength)}...`;
+  }
+
+  const start = Math.max(0, matchIndex - 40);
+  const end = Math.min(source.length, start + maxLength);
+  const prefix = start > 0 ? '...' : '';
+  const suffix = end < source.length ? '...' : '';
+  return `${prefix}${source.slice(start, end)}${suffix}`;
+};
+
+const isSingleCharacterChineseQuery = (rawQuery: string): boolean =>
+  SINGLE_HANZI_REGEX.test(rawQuery.trim());
+
+const isShortExactQuery = (rawQuery: string): boolean => {
+  const compact = rawQuery.trim().replace(/\s+/g, '');
+  return compact.length > 0 && compact.length <= SHORT_QUERY_MAX_LEN;
+};
+
+const pickLikeTerms = (terms: readonly string[]): string[] => {
+  const longer = terms.filter((term) => term.length >= 2);
+  if (longer.length > 0) return longer.slice(0, 6);
+  return terms.slice(0, 4);
+};
+
+const normalizeFtsRankScore = (rankScore: number | undefined): number => {
+  if (typeof rankScore !== 'number' || !Number.isFinite(rankScore)) return 0.5;
+  const magnitude = Math.max(0, -rankScore);
+  // 保持严格单调：-bm25 越大，结果越接近 1
+  return magnitude > 0 ? magnitude : 0.05;
+};
+
+const readEntityRawTextFallback = (
+  db: Database.Database,
+  recordKey: string,
+): string | null => {
+  const separator = recordKey.indexOf(':');
+  if (separator <= 0) return null;
+  const sourceType = recordKey.slice(0, separator);
+  const keyId = recordKey.slice(separator + 1);
+  if (keyId.length === 0) return null;
+
+  try {
+    if (sourceType === 'journal') {
+      const row = db
+        .prepare('SELECT payload FROM "journals" WHERE date = ?')
+        .get(keyId) as { payload: string } | undefined;
+      if (!row) return null;
+      return extractJournalRawText(JSON.parse(row.payload) as DailyJournal);
+    }
+
+    const tableMap: Record<string, string> = {
+      task: 'tasks',
+      weeklyReview: 'weeklyReviews',
+      reflectionLetter: 'reflectionLetters',
+    };
+    const tableName = tableMap[sourceType];
+    if (!tableName) return null;
+
+    const row = db
+      .prepare(`SELECT payload FROM "${tableName}" WHERE ext_id = ?`)
+      .get(keyId) as { payload: string } | undefined;
+    if (!row) return null;
+    const parsed = JSON.parse(row.payload) as unknown;
+    if (sourceType === 'task') return extractTaskRawText(parsed as Task);
+    if (sourceType === 'weeklyReview') return extractWeeklyReviewRawText(parsed as WeeklyReview);
+    return extractReflectionLetterRawText(parsed as ReflectionLetter);
+  } catch {
+    return null;
+  }
+};
+
+export interface FtsIndexRepository {
+  syncRecordsFromSnapshot: (data: Partial<DBData>) => FtsSyncStats;
+  upsertNoteIndex: (input: FtsNoteIndexInput) => { action: 'inserted' | 'updated' | 'skipped' };
+  removeNoteIndex: (notePath: string) => boolean;
+  syncNotesBatch: (notes: readonly FtsNoteIndexInput[]) => FtsSyncStats;
+  searchRecords: (options: FtsRecordSearchOptions) => FtsRecordSearchResult[];
+  searchNotes: (options: FtsNoteSearchOptions) => FtsNoteSearchResult[];
+}
+
+export const createFtsIndexRepository = (db: Database.Database): FtsIndexRepository => {
+  const recordRawCache = new Map<string, string>();
+  const noteRawCache = new Map<string, { content: string; tags: string[] }>();
+
+  const selectExistingRecordsStmt = db.prepare(
+    'SELECT rowid, record_key, content_hash FROM "fts_records"',
+  );
+  const deleteRecordByRowIdStmt = db.prepare('DELETE FROM "fts_records" WHERE rowid = ?');
+  const insertRecordStmt = db.prepare(`
+    INSERT INTO "fts_records" (
+      record_key, source_type, record_date, content_hash, title, segmented_text
+    ) VALUES (?, ?, ?, ?, ?, ?)
+  `);
+
+  const selectExistingNotesStmt = db.prepare(
+    'SELECT rowid, note_path, content_hash FROM "fts_notes"',
+  );
+  const selectNoteByPathStmt = db.prepare(
+    'SELECT rowid, content_hash FROM "fts_notes" WHERE note_path = ?',
+  );
+  const deleteNoteByRowIdStmt = db.prepare('DELETE FROM "fts_notes" WHERE rowid = ?');
+  const insertNoteStmt = db.prepare(`
+    INSERT INTO "fts_notes" (
+      note_path, content_hash, title, segmented_text, tags_text
+    ) VALUES (?, ?, ?, ?, ?)
+  `);
+
+  const prepareNoteDoc = (input: FtsNoteIndexInput): PreparedNoteDoc => {
+    const normalizedTags = (input.tags ?? [])
+      .map((tag) => tag.trim())
+      .filter((tag) => tag.length > 0);
+    const title = input.title.trim();
+    const content = input.content ?? '';
+    return {
+      notePath: input.notePath,
+      title,
+      content,
+      tags: normalizedTags,
+      segmentedText: segmentForFtsIndex(`${title}\n${content}`),
+      tagsText: segmentForFtsIndex(normalizedTags.join(' ')),
+      contentHash: sha256([title, content, normalizedTags]),
+    };
+  };
+
+  const syncRecordsFromSnapshot = (data: Partial<DBData>): FtsSyncStats => {
+    const docs = collectRecordDocs(data);
+
+    const runSync = db.transaction((): FtsSyncStats => {
+      const existingRows = selectExistingRecordsStmt.all() as ExistingRecordRow[];
+      const existingByKey = new Map<string, ExistingRecordRow>();
+      for (const row of existingRows) {
+        existingByKey.set(row.record_key, row);
+      }
+
+      let inserted = 0;
+      let updated = 0;
+      let skipped = 0;
+      let deleted = 0;
+
+      for (const doc of docs) {
+        recordRawCache.set(doc.recordKey, doc.rawText);
+        const existing = existingByKey.get(doc.recordKey);
+
+        if (existing) {
+          existingByKey.delete(doc.recordKey);
+          if (existing.content_hash === doc.contentHash) {
+            skipped += 1;
+            continue;
+          }
+          deleteRecordByRowIdStmt.run(existing.rowid);
+          insertRecordStmt.run(
+            doc.recordKey,
+            doc.sourceType,
+            doc.recordDate,
+            doc.contentHash,
+            doc.title,
+            doc.segmentedText,
+          );
+          updated += 1;
+        } else {
+          insertRecordStmt.run(
+            doc.recordKey,
+            doc.sourceType,
+            doc.recordDate,
+            doc.contentHash,
+            doc.title,
+            doc.segmentedText,
+          );
+          inserted += 1;
+        }
+      }
+
+      for (const [staleKey, staleRow] of existingByKey) {
+        deleteRecordByRowIdStmt.run(staleRow.rowid);
+        recordRawCache.delete(staleKey);
+        deleted += 1;
+      }
+
+      return { inserted, updated, skipped, deleted };
+    });
+
+    return runSync();
+  };
+
+  const upsertNoteIndex = (
+    input: FtsNoteIndexInput,
+  ): { action: 'inserted' | 'updated' | 'skipped' } => {
+    const doc = prepareNoteDoc(input);
+    const runUpsert = db.transaction((): { action: 'inserted' | 'updated' | 'skipped' } => {
+      noteRawCache.set(doc.notePath, { content: doc.content, tags: doc.tags });
+      const existing = selectNoteByPathStmt.all(doc.notePath) as Array<{
+        rowid: number;
+        content_hash: string;
+      }>;
+
+      if (existing.length === 1 && existing[0]!.content_hash === doc.contentHash) {
+        return { action: 'skipped' };
+      }
+
+      if (existing.length > 0) {
+        for (const row of existing) {
+          deleteNoteByRowIdStmt.run(row.rowid);
+        }
+        insertNoteStmt.run(doc.notePath, doc.contentHash, doc.title, doc.segmentedText, doc.tagsText);
+        return { action: 'updated' };
+      }
+
+      insertNoteStmt.run(doc.notePath, doc.contentHash, doc.title, doc.segmentedText, doc.tagsText);
+      return { action: 'inserted' };
+    });
+
+    return runUpsert();
+  };
+
+  const removeNoteIndex = (notePath: string): boolean => {
+    const runDelete = db.transaction((): boolean => {
+      noteRawCache.delete(notePath);
+      const existing = selectNoteByPathStmt.all(notePath) as Array<{ rowid: number }>;
+      if (existing.length === 0) return false;
+      for (const row of existing) {
+        deleteNoteByRowIdStmt.run(row.rowid);
+      }
+      return true;
+    });
+
+    return runDelete();
+  };
+
+  const syncNotesBatch = (notes: readonly FtsNoteIndexInput[]): FtsSyncStats => {
+    const docs = notes.map(prepareNoteDoc);
+
+    const runBatch = db.transaction((): FtsSyncStats => {
+      const existingRows = selectExistingNotesStmt.all() as ExistingNoteRow[];
+      const existingByPath = new Map<string, ExistingNoteRow>();
+      for (const row of existingRows) {
+        existingByPath.set(row.note_path, row);
+      }
+
+      let inserted = 0;
+      let updated = 0;
+      let skipped = 0;
+      let deleted = 0;
+
+      for (const doc of docs) {
+        noteRawCache.set(doc.notePath, { content: doc.content, tags: doc.tags });
+        const existing = existingByPath.get(doc.notePath);
+
+        if (existing) {
+          existingByPath.delete(doc.notePath);
+          if (existing.content_hash === doc.contentHash) {
+            skipped += 1;
+            continue;
+          }
+          deleteNoteByRowIdStmt.run(existing.rowid);
+          insertNoteStmt.run(
+            doc.notePath,
+            doc.contentHash,
+            doc.title,
+            doc.segmentedText,
+            doc.tagsText,
+          );
+          updated += 1;
+        } else {
+          insertNoteStmt.run(
+            doc.notePath,
+            doc.contentHash,
+            doc.title,
+            doc.segmentedText,
+            doc.tagsText,
+          );
+          inserted += 1;
+        }
+      }
+
+      for (const [stalePath, staleRow] of existingByPath) {
+        deleteNoteByRowIdStmt.run(staleRow.rowid);
+        noteRawCache.delete(stalePath);
+        deleted += 1;
+      }
+
+      return { inserted, updated, skipped, deleted };
+    });
+
+    return runBatch();
+  };
+
+  const resolveRecordExcerpt = (row: FtsRecordQueryRow, terms: readonly string[]): string => {
+    const cached = recordRawCache.get(row.record_key);
+    const rawText = cached ?? readEntityRawTextFallback(db, row.record_key) ?? '';
+    return buildExcerpt(rawText, terms, row.segmented_text || row.title);
+  };
+
+  const resolveNotePresentation = (
+    row: FtsNoteQueryRow,
+    terms: readonly string[],
+  ): { excerpt: string; tags: string[] } => {
+    const cached = noteRawCache.get(row.note_path);
+    const rawContent = cached?.content ?? '';
+    const tags = cached?.tags ?? row.tags_text.split(/\s+/).filter((tag) => tag.length > 0);
+    return {
+      excerpt: buildExcerpt(rawContent, terms, row.segmented_text || row.title),
+      tags,
+    };
+  };
+
+  const buildRecordFilterClauses = (
+    options: FtsRecordSearchOptions,
+  ): { clauses: string[]; params: unknown[] } => {
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+
+    if (Array.isArray(options.sourceTypes) && options.sourceTypes.length > 0) {
+      const placeholders = options.sourceTypes.map(() => '?').join(', ');
+      clauses.push(`source_type IN (${placeholders})`);
+      params.push(...options.sourceTypes);
+    }
+
+    if (typeof options.startDate === 'string' && options.startDate.trim().length > 0) {
+      clauses.push(`record_date != '' AND record_date >= ?`);
+      params.push(options.startDate.trim());
+    }
+
+    if (typeof options.endDate === 'string' && options.endDate.trim().length > 0) {
+      clauses.push(`record_date != '' AND record_date <= ?`);
+      params.push(options.endDate.trim());
+    }
+
+    return { clauses, params };
+  };
+
+  const searchRecords = (options: FtsRecordSearchOptions): FtsRecordSearchResult[] => {
+    const limit = clampLimit(options.limit);
+    const ftsQuery = buildFtsMatchQuery(options.query);
+    const fallbackTerms = extractFallbackSearchTerms(options.query);
+
+    if (ftsQuery === null && fallbackTerms.length === 0) {
+      return [];
+    }
+
+    const { clauses: filterClauses, params: filterParams } = buildRecordFilterClauses(options);
+    const results: FtsRecordSearchResult[] = [];
+    const seenKeys = new Set<string>();
+
+    if (ftsQuery !== null) {
+      const whereParts = ['fts_records MATCH ?', ...filterClauses];
+      const sql = `
+        SELECT
+          record_key,
+          source_type,
+          record_date,
+          title,
+          segmented_text,
+          bm25(fts_records, 0.0, 0.0, 0.0, 0.0, 3.0, 1.0) AS rank_score
+        FROM "fts_records"
+        WHERE ${whereParts.join(' AND ')}
+        ORDER BY rank_score ASC, record_date DESC
+        LIMIT ?
+      `;
+      const rows = db
+        .prepare(sql)
+        .all(ftsQuery, ...filterParams, limit) as FtsRecordQueryRow[];
+
+      for (const row of rows) {
+        seenKeys.add(row.record_key);
+        results.push({
+          recordKey: row.record_key,
+          sourceType: row.source_type,
+          recordDate: row.record_date,
+          title: row.title,
+          excerpt: resolveRecordExcerpt(row, fallbackTerms),
+          score: normalizeFtsRankScore(row.rank_score),
+          matchSource: 'fts',
+        });
+      }
+    }
+
+    const shouldRunLikeFallback =
+      fallbackTerms.length > 0 &&
+      ((results.length === 0 && (isShortExactQuery(options.query) || ftsQuery === null || fallbackTerms.length <= 2)) ||
+        (isSingleCharacterChineseQuery(options.query) && results.length < limit));
+
+    if (shouldRunLikeFallback) {
+      const likeTerms = pickLikeTerms(fallbackTerms);
+      if (likeTerms.length > 0) {
+        const likeOrParts: string[] = [];
+        const likeParams: unknown[] = [];
+        for (const term of likeTerms) {
+          const pattern = `%${escapeLikePattern(term)}%`;
+          likeOrParts.push(`(title LIKE ? ESCAPE '\\' OR segmented_text LIKE ? ESCAPE '\\')`);
+          likeParams.push(pattern, pattern);
+        }
+
+        const whereParts = [`(${likeOrParts.join(' OR ')})`, ...filterClauses];
+        const sql = `
+          SELECT record_key, source_type, record_date, title, segmented_text
+          FROM "fts_records"
+          WHERE ${whereParts.join(' AND ')}
+          ORDER BY record_date DESC
+          LIMIT ?
+        `;
+        const likeRows = db
+          .prepare(sql)
+          .all(...likeParams, ...filterParams, limit) as FtsRecordQueryRow[];
+
+        for (const row of likeRows) {
+          if (seenKeys.has(row.record_key)) continue;
+          seenKeys.add(row.record_key);
+          results.push({
+            recordKey: row.record_key,
+            sourceType: row.source_type,
+            recordDate: row.record_date,
+            title: row.title,
+            excerpt: resolveRecordExcerpt(row, fallbackTerms),
+            score: LIKE_FALLBACK_SCORE,
+            matchSource: 'like',
+          });
+          if (results.length >= limit) break;
+        }
+      }
+    }
+
+    return results.slice(0, limit);
+  };
+
+  const searchNotes = (options: FtsNoteSearchOptions): FtsNoteSearchResult[] => {
+    const limit = clampLimit(options.limit);
+    const ftsQuery = buildFtsMatchQuery(options.query);
+    const fallbackTerms = extractFallbackSearchTerms(options.query);
+
+    if (ftsQuery === null && fallbackTerms.length === 0) {
+      return [];
+    }
+
+    const results: FtsNoteSearchResult[] = [];
+    const seenPaths = new Set<string>();
+
+    if (ftsQuery !== null) {
+      const sql = `
+        SELECT
+          note_path,
+          title,
+          segmented_text,
+          tags_text,
+          bm25(fts_notes, 0.0, 0.0, 5.0, 1.0, 3.0) AS rank_score
+        FROM "fts_notes"
+        WHERE fts_notes MATCH ?
+        ORDER BY rank_score ASC
+        LIMIT ?
+      `;
+      const rows = db.prepare(sql).all(ftsQuery, limit) as FtsNoteQueryRow[];
+
+      for (const row of rows) {
+        seenPaths.add(row.note_path);
+        const presentation = resolveNotePresentation(row, fallbackTerms);
+        results.push({
+          notePath: row.note_path,
+          title: row.title,
+          excerpt: presentation.excerpt,
+          tags: presentation.tags,
+          score: normalizeFtsRankScore(row.rank_score),
+          matchSource: 'fts',
+        });
+      }
+    }
+
+    const shouldRunLikeFallback =
+      fallbackTerms.length > 0 &&
+      ((results.length === 0 && (isShortExactQuery(options.query) || ftsQuery === null || fallbackTerms.length <= 2)) ||
+        (isSingleCharacterChineseQuery(options.query) && results.length < limit));
+
+    if (shouldRunLikeFallback) {
+      const likeTerms = pickLikeTerms(fallbackTerms);
+      if (likeTerms.length > 0) {
+        const likeOrParts: string[] = [];
+        const likeParams: unknown[] = [];
+        for (const term of likeTerms) {
+          const pattern = `%${escapeLikePattern(term)}%`;
+          likeOrParts.push(
+            `(title LIKE ? ESCAPE '\\' OR segmented_text LIKE ? ESCAPE '\\' OR tags_text LIKE ? ESCAPE '\\')`,
+          );
+          likeParams.push(pattern, pattern, pattern);
+        }
+
+        const sql = `
+          SELECT note_path, title, segmented_text, tags_text
+          FROM "fts_notes"
+          WHERE ${likeOrParts.join(' OR ')}
+          LIMIT ?
+        `;
+        const likeRows = db.prepare(sql).all(...likeParams, limit) as FtsNoteQueryRow[];
+
+        for (const row of likeRows) {
+          if (seenPaths.has(row.note_path)) continue;
+          seenPaths.add(row.note_path);
+          const presentation = resolveNotePresentation(row, fallbackTerms);
+          results.push({
+            notePath: row.note_path,
+            title: row.title,
+            excerpt: presentation.excerpt,
+            tags: presentation.tags,
+            score: LIKE_FALLBACK_SCORE,
+            matchSource: 'like',
+          });
+          if (results.length >= limit) break;
+        }
+      }
+    }
+
+    return results.slice(0, limit);
+  };
+
+  return {
+    syncRecordsFromSnapshot,
+    upsertNoteIndex,
+    removeNoteIndex,
+    syncNotesBatch,
+    searchRecords,
+    searchNotes,
+  };
+};

@@ -1,0 +1,249 @@
+/**
+ * 零编译中文预分词与 FTS5 安全查询构建器（Node 24 内置 Intl.Segmenter）。
+ *
+ * 设计要点：
+ * - 不引入任何 C++ 原生分词包（零 nodejieba / 零平台编译风险），使用 Node 内置
+ *   `Intl.Segmenter('zh-CN', { granularity: 'word' })` 执行基础分词。
+ * - 对连续汉字片段（≥2 字）额外补充 2 字滑窗二元组（如「图书馆」→ 保留「图书」「馆」
+ *   并补出「书馆」；「睡眠质量」→ 保留「睡眠」「质量」并补出「眠质」；「高数」补出「高数」），
+ *   兼顾 1/2/3+ 字查询精确命中与完整词 BM25 重排优势。
+ * - 对查询构造层提供 FTS5 保留符号与布尔运算符剥离/转义，彻底防止用户输入特殊符号触发
+ *   `fts5: syntax error`。
+ */
+
+const wordSegmenter = new Intl.Segmenter('zh-CN', { granularity: 'word' });
+
+const HANZI_CHAR_REGEX = /[\u3400-\u4dbf\u4e00-\u9fff]/;
+const HANZI_RUN_REGEX = /[\u3400-\u4dbf\u4e00-\u9fff]+/g;
+const FTS5_RESERVED_SYMBOLS_REGEX = /["*:()\-^]/g;
+const FTS5_BOOLEAN_OPERATOR_REGEX = /^(AND|OR|NOT|NEAR)$/;
+
+const MAX_QUERY_TERMS = 24;
+
+const isHanziRun = (text: string): boolean => {
+  if (text.length === 0) return false;
+  for (const ch of text) {
+    if (!HANZI_CHAR_REGEX.test(ch)) return false;
+  }
+  return true;
+};
+
+const addUnique = (target: string[], seen: Set<string>, token: string): void => {
+  if (token.length === 0 || seen.has(token)) return;
+  seen.add(token);
+  target.push(token);
+};
+
+const collectWordLikeSegments = (text: string): string[] => {
+  const result: string[] = [];
+  for (const part of wordSegmenter.segment(text)) {
+    if (!part.isWordLike) continue;
+    const trimmed = part.segment.trim();
+    if (trimmed.length > 0) {
+      result.push(trimmed);
+    }
+  }
+  return result;
+};
+
+/**
+ * 提取检索词元（去重并保持首次出现顺序）：
+ * - 中文词元、英文单词（小写）与数字；跳过标点与纯空白。
+ * - 对连续 ≥3 个汉字片段额外生成 2 字滑窗二元组（同时也对被拆成单字的 2 字连续汉字补出整词），
+ *   同时保留 `Intl.Segmenter` 的完整切词。
+ */
+export const tokenizeForSearch = (text: string): string[] => {
+  if (typeof text !== 'string' || text.trim().length === 0) {
+    return [];
+  }
+
+  const tokens: string[] = [];
+  const seen = new Set<string>();
+
+  for (const seg of collectWordLikeSegments(text)) {
+    addUnique(tokens, seen, seg.toLowerCase());
+  }
+
+  for (const match of text.matchAll(HANZI_RUN_REGEX)) {
+    const run = match[0];
+    if (run.length < 2) continue;
+    for (let index = 0; index <= run.length - 2; index += 1) {
+      addUnique(tokens, seen, run.slice(index, index + 2));
+    }
+  }
+
+  return tokens;
+};
+
+/**
+ * 生成写入 FTS5 `unicode61 remove_diacritics 2'` 影子列的分词文本：
+ * 保留跨句自然词频（TF）供 BM25 重排，并在连续汉字片段内补充未被完整切出的 2 字滑窗词元。
+ */
+export const segmentForFtsIndex = (text: string): string => {
+  if (typeof text !== 'string' || text.trim().length === 0) {
+    return '';
+  }
+
+  const output: string[] = [];
+
+  for (const seg of collectWordLikeSegments(text)) {
+    const normalized = seg.toLowerCase();
+    output.push(normalized);
+
+    if (isHanziRun(normalized) && normalized.length >= 3) {
+      for (let index = 0; index <= normalized.length - 2; index += 1) {
+        output.push(normalized.slice(index, index + 2));
+      }
+    }
+  }
+
+  // 针对未被整词合并但紧邻的汉字片段（如「高数作业」中的「高」「数」，或「图书馆」跨词边界「书馆」），
+  // 补充该连续汉字串内未作为完整 segment 出现过的 2 字滑窗词元。
+  for (const match of text.matchAll(HANZI_RUN_REGEX)) {
+    const run = match[0];
+    if (run.length < 2) continue;
+    const localSegments = new Set(collectWordLikeSegments(run));
+    for (let index = 0; index <= run.length - 2; index += 1) {
+      const bigram = run.slice(index, index + 2);
+      if (!localSegments.has(bigram)) {
+        output.push(bigram);
+      }
+    }
+  }
+
+  return output.join(' ');
+};
+
+const stripReservedFromRaw = (rawQuery: string): string =>
+  rawQuery
+    .replace(FTS5_RESERVED_SYMBOLS_REGEX, ' ')
+    .split(/\s+/)
+    .filter((chunk) => chunk.length > 0 && !FTS5_BOOLEAN_OPERATOR_REGEX.test(chunk))
+    .join(' ');
+
+const quoteFtsToken = (token: string): string => `"${token.replace(/"/g, '""')}"`;
+
+/**
+ * 从原始用户输入中提取用于参数化 LIKE 降级保底与摘录高亮的干净检索词。
+ * 自动剥离 FTS5 保留符号与独立大写布尔关键词，避免误把运算符当检索词。
+ */
+export const extractFallbackSearchTerms = (rawQuery: string): string[] => {
+  if (typeof rawQuery !== 'string') return [];
+  const sanitized = stripReservedFromRaw(rawQuery);
+  if (sanitized.trim().length === 0) return [];
+
+  const terms: string[] = [];
+  const seen = new Set<string>();
+
+  for (const seg of collectWordLikeSegments(sanitized)) {
+    if (FTS5_BOOLEAN_OPERATOR_REGEX.test(seg)) continue;
+    if (isHanziRun(seg)) continue;
+    const cleaned = seg.replace(FTS5_RESERVED_SYMBOLS_REGEX, '').trim().toLowerCase();
+    if (cleaned.length > 0) {
+      addUnique(terms, seen, cleaned);
+    }
+  }
+
+  for (const match of sanitized.matchAll(HANZI_RUN_REGEX)) {
+    const run = match[0];
+    if (run.length === 1) {
+      addUnique(terms, seen, run);
+      continue;
+    }
+
+    if (run.length <= 6) {
+      addUnique(terms, seen, run);
+    }
+    for (const seg of collectWordLikeSegments(run)) {
+      if (seg.length >= 2) {
+        addUnique(terms, seen, seg);
+      }
+    }
+    for (let index = 0; index <= run.length - 2; index += 1) {
+      addUnique(terms, seen, run.slice(index, index + 2));
+    }
+  }
+
+  return terms.slice(0, MAX_QUERY_TERMS);
+};
+
+/**
+ * 将用户输入安全转换为 SQLite FTS5 `MATCH` 表达式；
+ * 空查询、纯标点或纯 FTS5 运算符返回 `null`。
+ */
+export const buildFtsMatchQuery = (rawQuery: string): string | null => {
+  if (typeof rawQuery !== 'string') return null;
+
+  const sanitized = stripReservedFromRaw(rawQuery);
+  if (sanitized.trim().length === 0) return null;
+
+  const clauses: string[] = [];
+  const seenClauses = new Set<string>();
+  let totalTokenBudget = 0;
+
+  const pushClause = (clause: string, tokenCost = 1): void => {
+    if (totalTokenBudget >= MAX_QUERY_TERMS) return;
+    if (seenClauses.has(clause)) return;
+    seenClauses.add(clause);
+    clauses.push(clause);
+    totalTokenBudget += tokenCost;
+  };
+
+  for (const part of wordSegmenter.segment(sanitized)) {
+    if (!part.isWordLike) continue;
+    const rawSeg = part.segment.trim();
+    if (rawSeg.length === 0 || FTS5_BOOLEAN_OPERATOR_REGEX.test(rawSeg)) continue;
+
+    // 汉字部分由连续汉字块统一按完整词+二元组构造，避免 2+ 字词被拆碎成孤立单字误召回。
+    if (isHanziRun(rawSeg)) {
+      if (rawSeg.length >= 3) {
+        const cleaned = rawSeg.replace(FTS5_RESERVED_SYMBOLS_REGEX, '');
+        if (cleaned.length > 0) {
+          pushClause(quoteFtsToken(cleaned));
+        }
+      }
+      continue;
+    }
+
+    const cleaned = rawSeg.replace(FTS5_RESERVED_SYMBOLS_REGEX, '').toLowerCase();
+    if (cleaned.length > 0) {
+      pushClause(quoteFtsToken(cleaned));
+    }
+  }
+
+  for (const match of sanitized.matchAll(HANZI_RUN_REGEX)) {
+    const run = match[0];
+    if (run.length === 1) {
+      pushClause(quoteFtsToken(run));
+      continue;
+    }
+
+    if (run.length === 2) {
+      const segs = collectWordLikeSegments(run);
+      if (segs.length === 1 && segs[0] === run) {
+        pushClause(quoteFtsToken(run));
+      } else {
+        // 如「高数」被 Intl.Segmenter 拆为 ['高', '数']：优先匹配整词「高数」，并允许同句「高 AND 数」组合。
+        const combo = `(${quoteFtsToken(run[0]!)} AND ${quoteFtsToken(run[1]!)})`;
+        pushClause(`${quoteFtsToken(run)} OR ${combo}`, 2);
+      }
+      continue;
+    }
+
+    // 连续 ≥3 字汉字片段：保留 Intl.Segmenter 产生的多字词 + 全部 2 字滑窗词元（排除单字碎片噪音）。
+    for (const seg of collectWordLikeSegments(run)) {
+      if (seg.length >= 2) {
+        pushClause(quoteFtsToken(seg));
+      }
+    }
+    for (let index = 0; index <= run.length - 2; index += 1) {
+      pushClause(quoteFtsToken(run.slice(index, index + 2)));
+    }
+  }
+
+  if (clauses.length === 0) {
+    return null;
+  }
+
+  return clauses.join(' OR ');
+};

@@ -14,9 +14,13 @@ import {
   MAP_COLLECTIONS,
   SCHEMA_DDL,
   SCHEMA_VERSION,
+  V2_ENTITY_TABLE_NAMES,
+  V2_FTS_SHADOW_PREFIXES,
+  V2_FTS_TABLE_NAMES,
   ensureSchema,
   readSchemaVersion,
 } from './schema';
+import { createAgentMemoryRepository } from './agentMemoryRepository';
 import {
   decodeEntityRows,
   decodeJournals,
@@ -578,23 +582,150 @@ describe('schema 常量与建表', () => {
     expect(new Set(DB_COLLECTIONS).size).toBe(26);
   });
 
-  it('SCHEMA_DDL 含 27 张 CREATE TABLE（meta + settings_kv + journals + 24 实体表）', () => {
+  it('SCHEMA_DDL 含 33 张 CREATE TABLE 与 3 张 CREATE VIRTUAL TABLE（27 v1 + 6 v2 实体 + 3 v2 FTS）', () => {
     const createTables = SCHEMA_DDL.filter((ddl) => ddl.startsWith('CREATE TABLE'));
-    expect(createTables).toHaveLength(27);
+    const createVirtualTables = SCHEMA_DDL.filter((ddl) => ddl.startsWith('CREATE VIRTUAL TABLE'));
+    expect(createTables).toHaveLength(33);
+    expect(createVirtualTables).toHaveLength(3);
   });
 
-  it('ensureSchema 在全新空库建齐 27 张表并写入 schema_version=1', () => {
+  it('ensureSchema 在全新空库建齐 36 张逻辑表并写入 schema_version=2', () => {
     const db = new Database(':memory:');
     expect(readSchemaVersion(db)).toBeNull();
+    expect(SCHEMA_VERSION).toBe(2);
 
     ensureSchema(db);
 
-    const tables = db
+    const rawTables = db
       .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
       .all() as Array<{ name: string }>;
-    expect(tables).toHaveLength(27);
-    expect(readSchemaVersion(db)).toBe(SCHEMA_VERSION);
+    const logicalTables = rawTables
+      .map((row) => row.name)
+      .filter((name) => !V2_FTS_SHADOW_PREFIXES.some((prefix) => name.startsWith(prefix)));
+
+    expect(logicalTables).toHaveLength(36);
+    expect(new Set(logicalTables)).toEqual(
+      new Set([
+        ...DB_COLLECTIONS.map((collection) => (collection === 'settings' ? 'settings_kv' : collection)),
+        'meta',
+        ...V2_ENTITY_TABLE_NAMES,
+        ...V2_FTS_TABLE_NAMES,
+      ]),
+    );
+    expect(readSchemaVersion(db)).toBe(2);
     db.close();
+  });
+
+  it('v1 含旧 aiMemoryCards 库升级 v2：幂等迁移未删除条目、保留原表不变并支持中文检索', () => {
+    const dbPath = makeTempDbPath();
+    const v1Db = new Database(dbPath);
+    // 手工构建仅含 v1 27 表的老版本库（schema_version = 1）
+    const v1Ddl = SCHEMA_DDL.filter((ddl) => {
+      if (ddl.startsWith('CREATE VIRTUAL TABLE')) return false;
+      return !V2_ENTITY_TABLE_NAMES.some((tableName) => ddl.includes(`"${tableName}"`));
+    });
+    for (const ddl of v1Ddl) {
+      v1Db.exec(ddl);
+    }
+    v1Db.prepare(`INSERT INTO meta (key, value) VALUES ('schema_version', '1')`).run();
+
+    const activeGoalCard = {
+      id: 'legacy-mem-goal',
+      kind: 'long_term_goal',
+      title: '考研数学冲刺目标',
+      summary: '每天上午去图书馆做两套高数真题并整理错题本',
+      confidence: 0.88,
+      riskLevel: 'low',
+      sourceRefs: [
+        {
+          sourceType: 'journal',
+          sourceId: 'journal:2026-10-10',
+          label: '日记',
+          date: '2026-10-10',
+          excerpt: '确定每天上午高数强化安排',
+        },
+      ],
+      status: 'active',
+      createdAt: '2026-10-10T08:00:00.000Z',
+      updatedAt: '2026-10-12T08:00:00.000Z',
+      deletedAt: null,
+      lastConfirmedAt: '2026-10-12T08:00:00.000Z',
+      lastUsedAt: null,
+    };
+    const routineCard = {
+      id: 'legacy-mem-routine',
+      kind: 'routine',
+      title: '睡前远离屏幕习惯',
+      summary: '晚上十一点后不看手机改善睡眠质量',
+      confidence: 0.75,
+      riskLevel: 'medium',
+      sourceRefs: [],
+      status: 'archived',
+      createdAt: '2026-10-08T08:00:00.000Z',
+      updatedAt: '2026-10-09T08:00:00.000Z',
+      deletedAt: null,
+      lastConfirmedAt: null,
+      lastUsedAt: null,
+    };
+    const deletedCard = {
+      id: 'legacy-mem-deleted',
+      kind: 'recurring_blocker',
+      title: '已删除记忆卡',
+      summary: '这条旧卡已被用户删除不应迁入 v2',
+      confidence: 0.5,
+      riskLevel: 'low',
+      sourceRefs: [],
+      status: 'active',
+      createdAt: '2026-10-01T08:00:00.000Z',
+      updatedAt: '2026-10-01T08:00:00.000Z',
+      deletedAt: '2026-10-05T08:00:00.000Z',
+      lastConfirmedAt: null,
+      lastUsedAt: null,
+    };
+
+    const insertLegacy = v1Db.prepare(
+      'INSERT INTO "aiMemoryCards" (ext_id, date, status, type, payload) VALUES (?, NULL, ?, ?, ?)',
+    );
+    insertLegacy.run(activeGoalCard.id, activeGoalCard.status, activeGoalCard.kind, JSON.stringify(activeGoalCard));
+    insertLegacy.run(routineCard.id, routineCard.status, routineCard.kind, JSON.stringify(routineCard));
+    insertLegacy.run(deletedCard.id, deletedCard.status, deletedCard.kind, JSON.stringify(deletedCard));
+    v1Db.close();
+
+    // 首次用 v2 代码打开升级
+    const store1 = SqliteStore.open(dbPath);
+    const db1 = store1.getDatabase();
+    expect(readSchemaVersion(db1)).toBe(2);
+
+    // 原 aiMemoryCards 表完好保留 3 条
+    const legacyCount = (db1.prepare('SELECT COUNT(*) AS n FROM "aiMemoryCards"').get() as { n: number }).n;
+    expect(legacyCount).toBe(3);
+
+    // v2 memory_items 仅迁入未删除的 2 条，且类型映射与中文检索生效
+    const repo = createAgentMemoryRepository(db1);
+    const migratedGoal = repo.getMemoryItem('legacy-mem-goal');
+    expect(migratedGoal?.memoryType).toBe('semantic');
+    expect(migratedGoal?.provenance).toHaveLength(1);
+    expect(repo.getMemoryItem('legacy-mem-routine')?.memoryType).toBe('procedural');
+    expect(repo.getMemoryItem('legacy-mem-routine')?.status).toBe('archived');
+    expect(repo.getMemoryItem('legacy-mem-deleted')).toBeNull();
+
+    const searchRes = repo.searchMemories({ query: '图书馆高数', nowIso: '2026-10-18T08:00:00.000Z' });
+    expect(searchRes.map((r) => r.id)).toEqual(['legacy-mem-goal']);
+
+    const migrationLogs = repo.listAuditLogs({
+      targetTable: 'memory_items',
+      targetId: 'v1_to_v2_migration',
+    });
+    expect(migrationLogs).toHaveLength(1);
+    store1.close();
+
+    // 重复打开幂等：不报错、memory_items 行数不翻倍
+    const store2 = SqliteStore.open(dbPath);
+    const db2 = store2.getDatabase();
+    expect(readSchemaVersion(db2)).toBe(2);
+    const itemCount = (db2.prepare('SELECT COUNT(*) AS n FROM "memory_items"').get() as { n: number }).n;
+    expect(itemCount).toBe(2);
+    store2.close();
   });
 
   it('ensureSchema 幂等重放：重复调用不报错、不产生重复对象', () => {
@@ -896,10 +1027,24 @@ describe('SqliteStore', () => {
     expect(() => SqliteStore.open(path.join(missingParent, 'lifemanager.db'))).toThrow();
   });
 
-  it('close 后 write 拒绝', async () => {
+  it('close 后 write 与 getDatabase 均拒绝，且 write() 不清除 v2 扩展表数据', async () => {
     const store = SqliteStore.open(':memory:');
+    const db = store.getDatabase();
+    const repo = createAgentMemoryRepository(db);
+    repo.addMemoryItem({
+      id: 'keep-across-write',
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '保留记忆',
+      content: '全量快照写入不应影响 v2 表',
+    });
+
+    await store.write();
+    expect(repo.getMemoryItem('keep-across-write')).not.toBeNull();
+
     store.close();
     expect(() => store.close()).not.toThrow();
+    expect(() => store.getDatabase()).toThrow(/SqliteStore is closed/);
     await expect(store.write()).rejects.toThrow();
   });
 

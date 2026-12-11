@@ -210,6 +210,14 @@ export class SqliteStore implements StoreHandle {
     persist();
   }
 
+  /** 获取底层数据库连接，供 v2 扩展仓库共用同库事务；若已关闭则抛错。 */
+  getDatabase(): Database.Database {
+    if (!this.db.open) {
+      throw new Error('SqliteStore is closed');
+    }
+    return this.db;
+  }
+
   /** 关闭连接；幂等（重复关闭为 no-op）。 */
   close(): void {
     if (this.db.open) {

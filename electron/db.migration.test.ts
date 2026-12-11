@@ -11,7 +11,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
-import { DB_COLLECTIONS } from './storage/schema';
+import {
+  DB_COLLECTIONS,
+  V2_ENTITY_TABLE_NAMES,
+  V2_FTS_SHADOW_PREFIXES,
+  V2_FTS_TABLE_NAMES,
+} from './storage/schema';
 import { countCollections, migrateJsonToSqlite, verifyMigration } from './storage/jsonMigrator';
 
 /* ------------------------------------------------------------------ */
@@ -454,10 +459,18 @@ describe('setupDB backend 选择', () => {
     const tables = probe
       .prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
       .all() as Array<{ name: string }>;
-    // 27 张表 = 26 个集合表 + meta
-    expect(tables).toHaveLength(27);
-    expect(new Set(tables.map((table) => table.name))).toEqual(
-      new Set([...DB_COLLECTIONS.map((collection) => (collection === 'settings' ? 'settings_kv' : collection)), 'meta']),
+    const logicalTables = tables
+      .map((table) => table.name)
+      .filter((name) => !V2_FTS_SHADOW_PREFIXES.some((prefix) => name.startsWith(prefix)));
+    // 36 张逻辑表 = 26 个集合表 + meta + 6 张 v2 常规表 + 3 张 v2 FTS5 虚拟表
+    expect(logicalTables).toHaveLength(36);
+    expect(new Set(logicalTables)).toEqual(
+      new Set([
+        ...DB_COLLECTIONS.map((collection) => (collection === 'settings' ? 'settings_kv' : collection)),
+        'meta',
+        ...V2_ENTITY_TABLE_NAMES,
+        ...V2_FTS_TABLE_NAMES,
+      ]),
     );
 
     const habitPayloads = probe

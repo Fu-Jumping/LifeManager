@@ -1,0 +1,137 @@
+// @vitest-environment node
+import Database from 'better-sqlite3';
+import { describe, expect, it } from 'vitest';
+import { ensureSchema } from './schema';
+import { createAgentPendingRunRepository } from './agentPendingRunRepository';
+
+describe('agentPendingRunRepository', () => {
+  it('保存断点、默认 24 小时过期时间与按会话查询待审批列表', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createAgentPendingRunRepository(db);
+
+    const saved1 = repo.savePendingRun({
+      runId: 'run-1',
+      sessionId: 'sess-a',
+      assistantMessageId: 'msg-1',
+      stateJson: { step: 2, toolCalls: ['create_task'] },
+      expectedVersions: [{ collection: 'tasks', version: 4 }],
+      idempotencyKey: 'idem-run-1',
+      createdAt: '2026-10-18T08:00:00.000Z',
+    });
+
+    expect(saved1.status).toBe('awaiting_approval');
+    expect(saved1.expiresAt).toBe('2026-10-19T08:00:00.000Z');
+    expect(saved1.expectedVersions).toEqual([{ collection: 'tasks', version: 4 }]);
+    expect(JSON.parse(saved1.stateJson)).toEqual({ step: 2, toolCalls: ['create_task'] });
+
+    repo.savePendingRun({
+      runId: 'run-2',
+      sessionId: 'sess-b',
+      assistantMessageId: 'msg-2',
+      stateJson: '{"step":1}',
+      createdAt: '2026-10-18T09:00:00.000Z',
+    });
+
+    expect(repo.getPendingRun('run-1')?.idempotencyKey).toBe('idem-run-1');
+    expect(repo.getPendingRun('missing')).toBeNull();
+    expect(repo.listAwaitingRuns().map((r) => r.runId)).toEqual(['run-2', 'run-1']);
+    expect(repo.listAwaitingRuns('sess-a').map((r) => r.runId)).toEqual(['run-1']);
+
+    expect(repo.hasIdempotencyKey('idem-run-1')).toBe(true);
+    expect(repo.hasIdempotencyKey('unknown-key')).toBe(false);
+    expect(repo.hasIdempotencyKey('   ')).toBe(false);
+
+    db.close();
+  });
+
+  it('原子状态流转防并发双重恢复与缺失检查', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createAgentPendingRunRepository(db);
+
+    repo.savePendingRun({
+      runId: 'run-race',
+      sessionId: 'sess-1',
+      assistantMessageId: 'msg-10',
+      stateJson: '{}',
+      createdAt: '2026-10-18T10:00:00.000Z',
+    });
+
+    // 第一次从 awaiting_approval → resumed 成功
+    const first = repo.transitionRunStatus(
+      'run-race',
+      'awaiting_approval',
+      'resumed',
+      '2026-10-18T10:01:00.000Z',
+    );
+    expect(first.ok).toBe(true);
+    expect(first.transitioned).toBe(true);
+    expect(first.run?.status).toBe('resumed');
+    expect(first.run?.updatedAt).toBe('2026-10-18T10:01:00.000Z');
+
+    // 第二次并发尝试再次从 awaiting_approval → resumed 或 rejected 必须失败
+    const second = repo.transitionRunStatus(
+      'run-race',
+      'awaiting_approval',
+      'resumed',
+      '2026-10-18T10:01:01.000Z',
+    );
+    expect(second.ok).toBe(false);
+    expect(second.transitioned).toBe(false);
+    expect(second.reason).toBe('status_mismatch');
+    expect(second.run?.status).toBe('resumed');
+
+    // 不存在的 runId 返回 not_found
+    const missing = repo.transitionRunStatus('run-none', 'awaiting_approval', 'rejected');
+    expect(missing).toEqual({
+      ok: false,
+      transitioned: false,
+      reason: 'not_found',
+      run: null,
+    });
+
+    db.close();
+  });
+
+  it('批量过期 stale runs：仅过期 awaiting_approval 且 expires_at <= nowIso 的条目', () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const repo = createAgentPendingRunRepository(db);
+
+    repo.savePendingRun({
+      runId: 'run-expired-1',
+      sessionId: 'sess-1',
+      assistantMessageId: 'm1',
+      stateJson: '{}',
+      createdAt: '2026-10-17T08:00:00.000Z',
+      expiresAt: '2026-10-18T08:00:00.000Z',
+    });
+    repo.savePendingRun({
+      runId: 'run-still-valid',
+      sessionId: 'sess-1',
+      assistantMessageId: 'm2',
+      stateJson: '{}',
+      createdAt: '2026-10-18T08:00:00.000Z',
+      expiresAt: '2026-10-19T08:00:00.000Z',
+    });
+    repo.savePendingRun({
+      runId: 'run-already-resumed',
+      sessionId: 'sess-1',
+      assistantMessageId: 'm3',
+      stateJson: '{}',
+      status: 'resumed',
+      createdAt: '2026-10-17T08:00:00.000Z',
+      expiresAt: '2026-10-18T08:00:00.000Z',
+    });
+
+    const expiredCount = repo.expireStaleRuns('2026-10-18T08:00:00.000Z');
+    expect(expiredCount).toBe(1);
+    expect(repo.getPendingRun('run-expired-1')?.status).toBe('expired');
+    expect(repo.getPendingRun('run-still-valid')?.status).toBe('awaiting_approval');
+    expect(repo.getPendingRun('run-already-resumed')?.status).toBe('resumed');
+    expect(repo.listAwaitingRuns().map((r) => r.runId)).toEqual(['run-still-valid']);
+
+    db.close();
+  });
+});
