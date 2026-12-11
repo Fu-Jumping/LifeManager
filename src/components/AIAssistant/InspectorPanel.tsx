@@ -1,14 +1,15 @@
-import { memo, useEffect, useId } from 'react';
+import { memo, useEffect, useId, useState } from 'react';
 import { ActionProposalCards } from './ActionProposalCards';
 import {
   AgentPendingApprovalCard,
   type AgentPendingApprovalApproveInput,
 } from './AgentPendingApprovalCard';
+import { ProfileAndMemoryPanel } from './ProfileAndMemoryPanel';
 import { ReflectionLetterBody } from '../reflection-letter/ReflectionLetterBody';
 import { buildCandidateSummaryRows } from './chatCardUtils';
 import { aiAssistantRenderCounters } from './useAIChatController';
 import { applyUserWorkbenchEdit, type WorkbenchUserEditAction } from './workbenchSync';
-import { DSCheckbox, DSInput, DSTextarea } from '../design-system';
+import { DSButton, DSCheckbox, DSInput, DSTextarea } from '../design-system';
 import {
   BoltIcon,
   ChevronsLeftIcon,
@@ -16,10 +17,19 @@ import {
   ClipboardIcon,
   ClockIcon,
   FileTextIcon,
+  MemoryStackIcon,
 } from './aiWorkbenchIcons';
 import type { AIInspectorSelection } from './useAIChatController';
 import type { ReflectionLetter } from '../../types';
 import type { AgentPendingRunSummary } from '../../types/aiAgent';
+import type {
+  AgentMemoryCenterSnapshot,
+  MemoryItemForgetRequest,
+  MemoryItemUpdateRequest,
+  ProfileFieldUpsertRequest,
+  ProfileResolveProposalRequest,
+  ProfileSetLockRequest,
+} from '../../types/aiMemory';
 import type {
   AgentWorkbenchArtifact,
   AgentWorkbenchStateDelta,
@@ -95,6 +105,17 @@ export interface InspectorPanelProps {
     delta: AgentWorkbenchStateDelta,
     nextState: AgentWorkbenchStateSnapshot,
   ) => void;
+  memorySnapshot?: AgentMemoryCenterSnapshot | null;
+  memoryLoading?: boolean;
+  incognito?: boolean;
+  onRefreshMemory?: () => void | Promise<void>;
+  onConsolidateMemory?: () => void | Promise<void>;
+  consolidatingMemory?: boolean;
+  onResolveProfileProposal?: (req: ProfileResolveProposalRequest) => void | Promise<void>;
+  onUpsertProfileField?: (req: ProfileFieldUpsertRequest) => void | Promise<void>;
+  onSetProfileLock?: (req: ProfileSetLockRequest) => void | Promise<void>;
+  onUpdateMemoryItem?: (req: MemoryItemUpdateRequest) => void | Promise<void>;
+  onForgetMemoryItem?: (req: MemoryItemForgetRequest) => void | Promise<void>;
 }
 
 const TAB_LABELS: Record<AIInspectorSelection['tab'], string> = {
@@ -584,12 +605,27 @@ export const InspectorPanel = memo(function InspectorPanel ({
   onRefreshAgentConflict,
   workbenchState,
   onWorkbenchEdit,
+  memorySnapshot,
+  memoryLoading,
+  incognito,
+  onRefreshMemory,
+  onConsolidateMemory,
+  consolidatingMemory,
+  onResolveProfileProposal,
+  onUpsertProfileField,
+  onSetProfileLock,
+  onUpdateMemoryItem,
+  onForgetMemoryItem,
 }: InspectorPanelProps) {
   // 渲染计数观察（流式#2 验收线）：effect 仅在面板真实提交渲染时执行，
   // memo 命中跳过渲染时不触发；副作用收敛在 effect 期满足纯渲染约束。
   useEffect(() => {
     aiAssistantRenderCounters.inspectorPanel += 1;
   });
+  const [evidenceViewOverride, setEvidenceViewOverride] = useState<{
+    citationId: string | undefined;
+    view: 'evidence' | 'memory';
+  } | null>(null);
   const activeKey = selection?.tab ?? 'candidates';
   // 定位字段指向已处理 / 不存在的提案时回退全量列表，避免「有提案却显示空态」。
   const selectedProposal = selection?.proposalId
@@ -622,6 +658,171 @@ export const InspectorPanel = memo(function InspectorPanel ({
   );
   const hasEvidenceWorkbenchArtifact = Boolean(
     workbenchArtifact && isEvidenceWorkbenchKind(workbenchArtifact.kind),
+  );
+
+  const roundEvidenceContent: ReactNode = selectedLetter ? (
+    <article
+      className="weekly-reflection-letter ai-inspector-letter"
+      data-testid={`ai-inspector-reflection-letter-${selectedLetter.id}`}
+    >
+      <header className="weekly-reflection-letter-header">
+        <h4>本周复盘</h4>
+        <p>
+          {`${selectedLetter.weekStart} 至 ${selectedLetter.weekEnd}`}
+          {selectedLetter.providerModel ? ` · 由 ${selectedLetter.providerModel} 生成` : ''}
+        </p>
+      </header>
+      <ReflectionLetterBody
+        letter={selectedLetter}
+        testIdPrefix={`ai-inspector-reflection-${selectedLetter.id}`}
+      />
+      <p className="aiwb-empty" style={{ textAlign: 'left' }}>
+        复盘内容只保存在本机（数据分级 S1），不会进入云同步。
+      </p>
+    </article>
+  ) : selectedCitation ? (
+    <article
+      className="aiwb-card aiwb-fieldcard--info"
+      data-testid={`ai-inspector-citation-${selectedCitation.evidenceId}`}
+    >
+      <div className="aiwb-card__main">
+        <span className="aiwb-card__icon">
+          <FileTextIcon size={16} strokeWidth={2.1} />
+        </span>
+        <div className="aiwb-card__spacer">
+          <span className="aiwb-card__title">{selectedCitation.label}</span>
+        </div>
+      </div>
+      <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal', paddingTop: 6 }}>
+        <span>来源类型：{CITATION_SOURCE_TYPE_LABELS[selectedCitation.sourceType] ?? selectedCitation.sourceType}</span>
+        {selectedCitation.date ? <span> · {selectedCitation.date}</span> : null}
+      </p>
+      {selectedCitation.excerpt ? (
+        <p className="aiwb-card__subtitle" style={{ whiteSpace: 'pre-wrap', paddingTop: 6 }}>
+          {selectedCitation.excerpt}
+        </p>
+      ) : null}
+      {/^https?:\/\//u.test(selectedCitation.sourceId) ? (
+        <p className="aiwb-card__subtitle" style={{ paddingTop: 6 }}>
+          <a href={selectedCitation.sourceId} target="_blank" rel="noreferrer noopener">
+            {selectedCitation.sourceId}
+          </a>
+        </p>
+      ) : null}
+    </article>
+  ) : hasEvidenceWorkbenchArtifact && workbenchArtifact ? (
+    <div className="aiwb-card-stack">
+      <WorkbenchEvidenceArtifactView artifact={workbenchArtifact} />
+      {evidenceContent ?? null}
+    </div>
+  ) : (
+    evidenceContent ?? <p className="aiwb-empty">{EMPTY_HINTS.evidence}</p>
+  );
+
+  const hasMemoryPanel = memorySnapshot !== undefined || Boolean(memoryLoading);
+  const pendingProposalCount = (memorySnapshot?.pendingProposals ?? []).filter(
+    (item) => item.status === 'pending',
+  ).length;
+  const defaultEvidenceView: 'evidence' | 'memory' =
+    selectedLetter
+    || selectedCitation
+    || hasEvidenceWorkbenchArtifact
+    || (citations?.length ?? 0) > 0
+      ? 'evidence'
+      : 'memory';
+  const activeEvidenceView: 'evidence' | 'memory' =
+    evidenceViewOverride && evidenceViewOverride.citationId === selection?.citationId
+      ? evidenceViewOverride.view
+      : defaultEvidenceView;
+
+  const evidenceTabContent: ReactNode = hasMemoryPanel ? (
+    <div className="aiwb-card-stack">
+      <div
+        role="group"
+        aria-label="依据视图切换"
+        data-testid="ai-inspector-evidence-switcher"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+          gap: 6,
+        }}
+      >
+        <DSButton
+          size="sm"
+          intent={activeEvidenceView === 'evidence' ? 'themed' : 'solid'}
+          mode={activeEvidenceView === 'evidence' ? 'secondary' : 'outlined'}
+          icon={<FileTextIcon size={13} />}
+          aria-pressed={activeEvidenceView === 'evidence'}
+          data-testid="ai-inspector-evidence-view-evidence"
+          onClick={() =>
+            setEvidenceViewOverride({
+              citationId: selection?.citationId,
+              view: 'evidence',
+            })
+          }
+        >
+          本轮依据
+        </DSButton>
+        <DSButton
+          size="sm"
+          intent={activeEvidenceView === 'memory' ? 'themed' : 'solid'}
+          mode={activeEvidenceView === 'memory' ? 'secondary' : 'outlined'}
+          icon={<MemoryStackIcon size={13} />}
+          aria-pressed={activeEvidenceView === 'memory'}
+          data-testid="ai-inspector-evidence-view-memory"
+          onClick={() =>
+            setEvidenceViewOverride({
+              citationId: selection?.citationId,
+              view: 'memory',
+            })
+          }
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <span>画像与记忆</span>
+            {pendingProposalCount > 0 ? (
+              <span
+                data-testid="ai-inspector-memory-proposal-badge"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  minWidth: 16,
+                  height: 16,
+                  padding: '0 5px',
+                  borderRadius: 9999,
+                  background: 'var(--awb-warn)',
+                  color: '#fff',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  lineHeight: '16px',
+                }}
+              >
+                {pendingProposalCount}
+              </span>
+            ) : null}
+          </span>
+        </DSButton>
+      </div>
+      {activeEvidenceView === 'memory' ? (
+        <ProfileAndMemoryPanel
+          snapshot={memorySnapshot ?? null}
+          loading={memoryLoading}
+          incognito={incognito}
+          onRefresh={onRefreshMemory}
+          onConsolidate={onConsolidateMemory}
+          consolidating={consolidatingMemory}
+          onResolveProposal={onResolveProfileProposal}
+          onUpsertProfile={onUpsertProfileField}
+          onSetProfileLock={onSetProfileLock}
+          onUpdateMemory={onUpdateMemoryItem}
+          onForgetMemory={onForgetMemoryItem}
+        />
+      ) : (
+        roundEvidenceContent
+      )}
+    </div>
+  ) : (
+    roundEvidenceContent
   );
 
   const tabBodies: Record<AIInspectorSelection['tab'], ReactNode> = {
@@ -676,64 +877,7 @@ export const InspectorPanel = memo(function InspectorPanel ({
     ) : (
       <p className="aiwb-empty">{EMPTY_HINTS.actions}</p>
     ),
-    evidence: selectedLetter ? (
-      <article
-        className="weekly-reflection-letter ai-inspector-letter"
-        data-testid={`ai-inspector-reflection-letter-${selectedLetter.id}`}
-      >
-        <header className="weekly-reflection-letter-header">
-          <h4>本周复盘</h4>
-          <p>
-            {`${selectedLetter.weekStart} 至 ${selectedLetter.weekEnd}`}
-            {selectedLetter.providerModel ? ` · 由 ${selectedLetter.providerModel} 生成` : ''}
-          </p>
-        </header>
-        <ReflectionLetterBody
-          letter={selectedLetter}
-          testIdPrefix={`ai-inspector-reflection-${selectedLetter.id}`}
-        />
-        <p className="aiwb-empty" style={{ textAlign: 'left' }}>
-          复盘内容只保存在本机（数据分级 S1），不会进入云同步。
-        </p>
-      </article>
-    ) : selectedCitation ? (
-      <article
-        className="aiwb-card aiwb-fieldcard--info"
-        data-testid={`ai-inspector-citation-${selectedCitation.evidenceId}`}
-      >
-        <div className="aiwb-card__main">
-          <span className="aiwb-card__icon">
-            <FileTextIcon size={16} strokeWidth={2.1} />
-          </span>
-          <div className="aiwb-card__spacer">
-            <span className="aiwb-card__title">{selectedCitation.label}</span>
-          </div>
-        </div>
-        <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal', paddingTop: 6 }}>
-          <span>来源类型：{CITATION_SOURCE_TYPE_LABELS[selectedCitation.sourceType] ?? selectedCitation.sourceType}</span>
-          {selectedCitation.date ? <span> · {selectedCitation.date}</span> : null}
-        </p>
-        {selectedCitation.excerpt ? (
-          <p className="aiwb-card__subtitle" style={{ whiteSpace: 'pre-wrap', paddingTop: 6 }}>
-            {selectedCitation.excerpt}
-          </p>
-        ) : null}
-        {/^https?:\/\//u.test(selectedCitation.sourceId) ? (
-          <p className="aiwb-card__subtitle" style={{ paddingTop: 6 }}>
-            <a href={selectedCitation.sourceId} target="_blank" rel="noreferrer noopener">
-              {selectedCitation.sourceId}
-            </a>
-          </p>
-        ) : null}
-      </article>
-    ) : hasEvidenceWorkbenchArtifact && workbenchArtifact ? (
-      <div className="aiwb-card-stack">
-        <WorkbenchEvidenceArtifactView artifact={workbenchArtifact} />
-        {evidenceContent ?? null}
-      </div>
-    ) : (
-      evidenceContent ?? <p className="aiwb-empty">{EMPTY_HINTS.evidence}</p>
-    ),
+    evidence: evidenceTabContent,
     history: historyContent ?? (
       <p className="aiwb-empty">{EMPTY_HINTS.history}</p>
     ),

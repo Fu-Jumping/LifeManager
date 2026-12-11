@@ -1,0 +1,368 @@
+import type Database from 'better-sqlite3';
+import * as electron from 'electron';
+import type { DBData } from '../../src/types';
+import type {
+  AgentMemoryCenterSnapshot,
+  MemoryConsolidateRequest,
+  MemoryConsolidationResult,
+  MemoryForgetResult,
+  MemoryItemForgetRequest,
+  MemoryItemMutationResult,
+  MemoryItemUpdateRequest,
+  MemorySnapshotQueryInput,
+  ProfileFieldMutationResult,
+  ProfileFieldUpsertRequest,
+  ProfileProposalResolveResultView,
+  ProfileResolveProposalRequest,
+  ProfileSetLockRequest,
+} from '../../src/types/aiMemory';
+import { getMainDB, getMainSqliteDatabase } from '../db';
+import {
+  createAgentMemoryRepository,
+  type AgentMemoryRepository,
+} from '../storage/agentMemoryRepository';
+import { consolidateOfflineMemories } from './memory/sleepTimeConsolidator';
+import { listSoftCommitmentSummaries } from './memory/softCommitments';
+
+const { ipcMain } = electron;
+
+export const AI_MEMORY_IPC_CHANNELS = {
+  snapshot: 'ai:memory-snapshot',
+  profileUpsert: 'ai:profile-upsert',
+  profileSetLock: 'ai:profile-set-lock',
+  profileResolveProposal: 'ai:profile-resolve-proposal',
+  memoryUpdate: 'ai:memory-update',
+  memoryForget: 'ai:memory-forget',
+  memoryConsolidate: 'ai:memory-consolidate',
+} as const;
+
+export interface CreateAIMemoryServiceDeps {
+  getSnapshot?: () => DBData;
+  getSqliteDatabase?: () => Database.Database | null;
+  now?: () => string;
+}
+
+export interface AIMemoryService {
+  getSnapshot: (query?: MemorySnapshotQueryInput) => AgentMemoryCenterSnapshot;
+  upsertProfileField: (req: ProfileFieldUpsertRequest) => ProfileFieldMutationResult;
+  setProfileLock: (req: ProfileSetLockRequest) => ProfileFieldMutationResult;
+  resolveProfileProposal: (req: ProfileResolveProposalRequest) => ProfileProposalResolveResultView;
+  updateMemoryItem: (req: MemoryItemUpdateRequest) => MemoryItemMutationResult;
+  forgetMemoryItem: (req: MemoryItemForgetRequest) => MemoryForgetResult;
+  consolidate: (req?: MemoryConsolidateRequest) => MemoryConsolidationResult;
+}
+
+export const createAIMemoryService = (
+  deps: CreateAIMemoryServiceDeps = {},
+): AIMemoryService => {
+  const getDbSnapshot = deps.getSnapshot ?? (() => getMainDB().data as DBData);
+  const getSqliteDb = deps.getSqliteDatabase ?? getMainSqliteDatabase;
+  const now = deps.now ?? (() => new Date().toISOString());
+
+  let cachedDb: Database.Database | null = null;
+  let cachedRepo: AgentMemoryRepository | null = null;
+
+  const ensureMemoryRepo = (): AgentMemoryRepository | null => {
+    const db = getSqliteDb();
+    if (!db) {
+      cachedDb = null;
+      cachedRepo = null;
+      return null;
+    }
+    if (cachedDb === db && cachedRepo) {
+      return cachedRepo;
+    }
+    cachedDb = db;
+    cachedRepo = createAgentMemoryRepository(db);
+    return cachedRepo;
+  };
+
+  const getSnapshot = (query?: MemorySnapshotQueryInput): AgentMemoryCenterSnapshot => {
+    const nowIso = now();
+    const repo = ensureMemoryRepo();
+    if (!repo) {
+      return {
+        generatedAt: nowIso,
+        profileFields: [],
+        pendingProposals: [],
+        memories: [],
+        softCommitments: [],
+      };
+    }
+
+    const dbData = getDbSnapshot();
+    const memories = repo.searchMemories({
+      ...(query?.query ? { query: query.query } : {}),
+      ...(query?.domains && query.domains.length > 0 ? { domains: query.domains } : {}),
+      ...(query?.memoryTypes && query.memoryTypes.length > 0
+        ? { memoryTypes: query.memoryTypes }
+        : {}),
+      includeArchived: query?.includeArchived ?? true,
+      includeExcluded: query?.includeExcluded ?? true,
+      includeInvalidated: false,
+      limit: query?.limit ?? 100,
+      nowIso,
+    });
+
+    return {
+      generatedAt: nowIso,
+      profileFields: repo.getProfileFields({ includeExcluded: true }),
+      pendingProposals: repo.listProfileProposals('pending'),
+      memories: memories.map((item) => ({ ...item })),
+      softCommitments: listSoftCommitmentSummaries({
+        memoryRepo: repo,
+        dbData,
+        nowIso,
+      }),
+    };
+  };
+
+  const upsertProfileField = (req: ProfileFieldUpsertRequest): ProfileFieldMutationResult => {
+    const repo = ensureMemoryRepo();
+    if (!repo) {
+      return { ok: false, error: '记忆数据库未就绪' };
+    }
+
+    const fieldKey = req.fieldKey?.trim() ?? '';
+    const label = req.label?.trim() ?? '';
+    const valueText = req.valueText?.trim() ?? '';
+    const category = req.category?.trim() || 'custom';
+
+    if (!fieldKey || !label || !valueText) {
+      return { ok: false, error: '画像字段标识、名称与内容不能为空' };
+    }
+
+    const res = repo.upsertProfileField({
+      fieldKey,
+      category,
+      label,
+      valueText,
+      actor: 'user',
+      authority: req.lock ? 'user_locked' : 'user_edited',
+      ...(req.privacyLevel ? { privacyLevel: req.privacyLevel } : {}),
+      reason: 'User updated profile field from Memory Center',
+      nowIso: now(),
+    });
+
+    return {
+      ok: res.ok,
+      field: res.field,
+    };
+  };
+
+  const setProfileLock = (req: ProfileSetLockRequest): ProfileFieldMutationResult => {
+    const repo = ensureMemoryRepo();
+    if (!repo) {
+      return { ok: false, error: '记忆数据库未就绪' };
+    }
+
+    const fieldKey = req.fieldKey?.trim() ?? '';
+    if (!fieldKey) {
+      return { ok: false, error: '画像字段标识不能为空' };
+    }
+
+    const updated = repo.setProfileFieldLock(fieldKey, Boolean(req.locked), now());
+    if (!updated) {
+      return { ok: false, error: '未找到对应的画像字段', field: null };
+    }
+    return { ok: true, field: updated };
+  };
+
+  const resolveProfileProposal = (
+    req: ProfileResolveProposalRequest,
+  ): ProfileProposalResolveResultView => {
+    const repo = ensureMemoryRepo();
+    if (!repo) {
+      return {
+        ok: false,
+        reason: 'unavailable',
+        proposal: null,
+        field: null,
+      };
+    }
+
+    const nowIso = now();
+    const pendingMatch = repo
+      .listProfileProposals('pending')
+      .find((item) => item.id === req.proposalId);
+    const fieldBeforeResolve = pendingMatch
+      ? repo.getProfileField(pendingMatch.fieldKey)
+      : null;
+    const wasLocked = fieldBeforeResolve?.authority === 'user_locked';
+
+    const resolved = repo.resolveProfileProposal(req.proposalId, req.decision, {
+      nowIso,
+      ...(req.cooldownDays !== undefined ? { cooldownDays: req.cooldownDays } : {}),
+      ...(req.category ? { category: req.category } : {}),
+      ...(req.label ? { label: req.label } : {}),
+    });
+
+    const editedValue = typeof req.editedValueText === 'string'
+      ? req.editedValueText.trim()
+      : '';
+
+    if (
+      resolved.ok
+      && req.decision === 'accepted'
+      && editedValue.length > 0
+      && resolved.proposal
+    ) {
+      const baseField = resolved.field ?? repo.getProfileField(resolved.proposal.fieldKey);
+      const upserted = repo.upsertProfileField({
+        fieldKey: resolved.proposal.fieldKey,
+        category: baseField?.category ?? req.category ?? 'preference',
+        label: baseField?.label ?? req.label ?? resolved.proposal.fieldKey,
+        valueText: editedValue,
+        actor: 'user',
+        authority: wasLocked ? 'user_locked' : 'user_edited',
+        privacyLevel: baseField?.privacyLevel ?? 'standard',
+        evidenceRefs: resolved.proposal.evidenceRefs,
+        confidence: 1,
+        reason: 'User edited and accepted profile proposal',
+        nowIso,
+      });
+      return {
+        ok: true,
+        proposal: resolved.proposal,
+        field: upserted.field,
+      };
+    }
+
+    if (resolved.ok && req.decision === 'accepted' && wasLocked && resolved.proposal) {
+      const relocked = repo.setProfileFieldLock(resolved.proposal.fieldKey, true, nowIso);
+      return {
+        ok: true,
+        proposal: resolved.proposal,
+        field: relocked ?? resolved.field,
+      };
+    }
+
+    return {
+      ok: resolved.ok,
+      ...(resolved.reason ? { reason: resolved.reason } : {}),
+      proposal: resolved.proposal,
+      field: resolved.field,
+    };
+  };
+
+  const updateMemoryItem = (req: MemoryItemUpdateRequest): MemoryItemMutationResult => {
+    const repo = ensureMemoryRepo();
+    if (!repo) {
+      return { ok: false, error: '记忆数据库未就绪' };
+    }
+
+    const updated = repo.updateMemoryItem(req.id, {
+      ...(req.title !== undefined ? { title: req.title.trim() } : {}),
+      ...(req.content !== undefined ? { content: req.content.trim() } : {}),
+      ...(req.privacyLevel !== undefined ? { privacyLevel: req.privacyLevel } : {}),
+      ...(req.pinned !== undefined ? { pinned: req.pinned } : {}),
+      ...(req.status !== undefined ? { status: req.status } : {}),
+      ...(req.tags !== undefined ? { tags: req.tags } : {}),
+      actor: 'user',
+      reason: 'User updated memory item from Memory Center',
+      nowIso: now(),
+    });
+
+    if (!updated) {
+      return { ok: false, error: '未找到对应记忆条目', memory: null };
+    }
+
+    return { ok: true, memory: updated };
+  };
+
+  const forgetMemoryItem = (req: MemoryItemForgetRequest): MemoryForgetResult => {
+    const repo = ensureMemoryRepo();
+    if (!repo) {
+      return { ok: false, forgotten: false, error: '记忆数据库未就绪' };
+    }
+
+    const forgotten = repo.forgetMemoryItem(req.id, {
+      actor: 'user',
+      reason: req.reason?.trim() || 'User forgot memory from Memory Center',
+      nowIso: now(),
+    });
+
+    return {
+      ok: forgotten,
+      forgotten,
+      ...(!forgotten ? { error: '未找到对应记忆条目' } : {}),
+    };
+  };
+
+  const consolidate = (req?: MemoryConsolidateRequest): MemoryConsolidationResult => {
+    const nowIso = req?.nowIso ?? now();
+    const repo = ensureMemoryRepo();
+    if (!repo) {
+      return {
+        scannedJournals: 0,
+        scannedReviews: 0,
+        extractedFacts: 0,
+        promotedSemantic: 0,
+        proposedProfileUpdates: 0,
+        archivedByDecay: 0,
+        skippedExcluded: 0,
+        ranAt: nowIso,
+      };
+    }
+
+    return consolidateOfflineMemories({
+      dbData: getDbSnapshot(),
+      memoryRepo: repo,
+      ...(req?.lookbackDays !== undefined ? { lookbackDays: req.lookbackDays } : {}),
+      ...(req?.decayAfterDays !== undefined ? { decayAfterDays: req.decayAfterDays } : {}),
+      nowIso,
+    });
+  };
+
+  return {
+    getSnapshot,
+    upsertProfileField,
+    setProfileLock,
+    resolveProfileProposal,
+    updateMemoryItem,
+    forgetMemoryItem,
+    consolidate,
+  };
+};
+
+let activeMemoryService: AIMemoryService | null = null;
+
+export const setupAIMemory = (deps?: CreateAIMemoryServiceDeps): AIMemoryService => {
+  activeMemoryService = createAIMemoryService(deps);
+
+  for (const channel of Object.values(AI_MEMORY_IPC_CHANNELS)) {
+    ipcMain.removeHandler?.(channel);
+  }
+
+  ipcMain.handle(
+    AI_MEMORY_IPC_CHANNELS.snapshot,
+    (_event, query?: MemorySnapshotQueryInput) => activeMemoryService!.getSnapshot(query),
+  );
+  ipcMain.handle(
+    AI_MEMORY_IPC_CHANNELS.profileUpsert,
+    (_event, req: ProfileFieldUpsertRequest) => activeMemoryService!.upsertProfileField(req),
+  );
+  ipcMain.handle(
+    AI_MEMORY_IPC_CHANNELS.profileSetLock,
+    (_event, req: ProfileSetLockRequest) => activeMemoryService!.setProfileLock(req),
+  );
+  ipcMain.handle(
+    AI_MEMORY_IPC_CHANNELS.profileResolveProposal,
+    (_event, req: ProfileResolveProposalRequest) =>
+      activeMemoryService!.resolveProfileProposal(req),
+  );
+  ipcMain.handle(
+    AI_MEMORY_IPC_CHANNELS.memoryUpdate,
+    (_event, req: MemoryItemUpdateRequest) => activeMemoryService!.updateMemoryItem(req),
+  );
+  ipcMain.handle(
+    AI_MEMORY_IPC_CHANNELS.memoryForget,
+    (_event, req: MemoryItemForgetRequest) => activeMemoryService!.forgetMemoryItem(req),
+  );
+  ipcMain.handle(
+    AI_MEMORY_IPC_CHANNELS.memoryConsolidate,
+    (_event, req?: MemoryConsolidateRequest) => activeMemoryService!.consolidate(req),
+  );
+
+  return activeMemoryService;
+};

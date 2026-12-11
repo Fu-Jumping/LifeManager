@@ -7,6 +7,21 @@ import type {
   AgentRunInput,
   AgentRunResult,
 } from './aiAgent';
+import type {
+  AgentMemoryCenterSnapshot,
+  MemoryConsolidateRequest,
+  MemoryConsolidationResult,
+  MemoryForgetResult,
+  MemoryItemForgetRequest,
+  MemoryItemMutationResult,
+  MemoryItemUpdateRequest,
+  MemorySnapshotQueryInput,
+  ProfileFieldMutationResult,
+  ProfileFieldUpsertRequest,
+  ProfileProposalResolveResultView,
+  ProfileResolveProposalRequest,
+  ProfileSetLockRequest,
+} from './aiMemory';
 
 // 渲染进程流事件合同（与主进程 electron/ai/streamBridge.ts 的 AIStreamDeltaPayload 同形）。
 // 主进程 → 渲染进程经 'ai:stream-delta' 通道按 runId 关联推送；事件丢失只影响
@@ -109,6 +124,15 @@ export interface ElectronAPIWithAIStream
   aiAgentResume?: (input: AgentResumeInput) => Promise<AgentRunResult>;
   aiAgentReject?: (input: AgentRejectInput) => Promise<AgentRejectResult>;
   aiAgentListPending?: (sessionId?: string) => Promise<AgentPendingRunSummary[]>;
+  aiMemoryGetSnapshot?: (query?: MemorySnapshotQueryInput) => Promise<AgentMemoryCenterSnapshot>;
+  aiProfileUpsert?: (req: ProfileFieldUpsertRequest) => Promise<ProfileFieldMutationResult>;
+  aiProfileSetLock?: (req: ProfileSetLockRequest) => Promise<ProfileFieldMutationResult>;
+  aiProfileResolveProposal?: (
+    req: ProfileResolveProposalRequest,
+  ) => Promise<ProfileProposalResolveResultView>;
+  aiMemoryUpdate?: (req: MemoryItemUpdateRequest) => Promise<MemoryItemMutationResult>;
+  aiMemoryForget?: (req: MemoryItemForgetRequest) => Promise<MemoryForgetResult>;
+  aiMemoryConsolidate?: (req?: MemoryConsolidateRequest) => Promise<MemoryConsolidationResult>;
 }
 
 /** 读取带流式扩展的 electronAPI 视图（安全降级：缺失字段走旧路径）。 */

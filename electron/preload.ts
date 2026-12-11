@@ -49,6 +49,21 @@ import type {
   AgentRunResult,
 } from '../src/types/aiAgent';
 import type {
+  AgentMemoryCenterSnapshot,
+  MemoryConsolidateRequest,
+  MemoryConsolidationResult,
+  MemoryForgetResult,
+  MemoryItemForgetRequest,
+  MemoryItemMutationResult,
+  MemoryItemUpdateRequest,
+  MemorySnapshotQueryInput,
+  ProfileFieldMutationResult,
+  ProfileFieldUpsertRequest,
+  ProfileProposalResolveResultView,
+  ProfileResolveProposalRequest,
+  ProfileSetLockRequest,
+} from '../src/types/aiMemory';
+import type {
   ChatCollectionMutateResult,
   ChatCollectionMutation,
   ChatCollectionReadRequest,
@@ -143,6 +158,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('ai:agent-reject', input),
   aiAgentListPending: (sessionId?: string): Promise<AgentPendingRunSummary[]> =>
     ipcRenderer.invoke('ai:agent-pending-list', sessionId),
+  aiMemoryGetSnapshot: (query?: MemorySnapshotQueryInput): Promise<AgentMemoryCenterSnapshot> =>
+    ipcRenderer.invoke('ai:memory-snapshot', query),
+  aiProfileUpsert: (req: ProfileFieldUpsertRequest): Promise<ProfileFieldMutationResult> =>
+    ipcRenderer.invoke('ai:profile-upsert', req),
+  aiProfileSetLock: (req: ProfileSetLockRequest): Promise<ProfileFieldMutationResult> =>
+    ipcRenderer.invoke('ai:profile-set-lock', req),
+  aiProfileResolveProposal: (
+    req: ProfileResolveProposalRequest,
+  ): Promise<ProfileProposalResolveResultView> =>
+    ipcRenderer.invoke('ai:profile-resolve-proposal', req),
+  aiMemoryUpdate: (req: MemoryItemUpdateRequest): Promise<MemoryItemMutationResult> =>
+    ipcRenderer.invoke('ai:memory-update', req),
+  aiMemoryForget: (req: MemoryItemForgetRequest): Promise<MemoryForgetResult> =>
+    ipcRenderer.invoke('ai:memory-forget', req),
+  aiMemoryConsolidate: (req?: MemoryConsolidateRequest): Promise<MemoryConsolidationResult> =>
+    ipcRenderer.invoke('ai:memory-consolidate', req),
   aiCancelRun: (runId: string): Promise<boolean> =>
     ipcRenderer.invoke('ai:cancel-run', runId),
   // 流式 delta 订阅（runId 关联）：返回退订函数，模式对齐 focusSessionSubscribe。

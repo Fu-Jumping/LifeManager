@@ -91,6 +91,8 @@ export interface AgentLoopDeps {
     ctx?: { runId: string; sessionId: string },
   ) => Promise<VerifyExpectedVersionsResult>;
   getDynamicAllowedTools?: (runId: string) => ReadonlySet<string> | undefined;
+  /** 动态记忆与画像上下文（仅拼在用户轮次尾部，绝不修改静态 systemPrompt）。 */
+  memoryTailContext?: string;
   onStreamDelta?: (
     runId: string,
     event: { kind: AIStreamDeltaKind; payload: string },
@@ -122,6 +124,7 @@ interface AgentPendingCheckpointState {
     maxSteps?: number;
     complexMode?: boolean;
     isProactiveSuggestion?: boolean;
+    incognito?: boolean;
     activeViewContext?: AgentActiveViewContext;
     nowIso: string;
     route: AgentRouteDecision;
@@ -666,6 +669,7 @@ interface LoopExecutionState {
   activeViewContext?: AgentActiveViewContext;
   allowedTools?: string[];
   isProactiveSuggestion?: boolean;
+  incognito?: boolean;
   route: AgentRouteDecision;
   emotionLevel: AgentEmotionLevel;
   circadianWindow: AgentCircadianWindow;
@@ -941,6 +945,7 @@ const executeAgentLoopSteps = async (
       activeViewContext: state.activeViewContext,
       allowedTools: allowedToolsSet,
       isProactiveSuggestion: state.isProactiveSuggestion,
+      ...(state.incognito ? { incognito: true } : {}),
     };
 
     const processSingleToolCall = async (
@@ -1352,6 +1357,7 @@ const executeAgentLoopSteps = async (
           ...(state.isProactiveSuggestion !== undefined
             ? { isProactiveSuggestion: state.isProactiveSuggestion }
             : {}),
+          ...(state.incognito ? { incognito: true } : {}),
           ...(state.activeViewContext ? { activeViewContext: state.activeViewContext } : {}),
           nowIso: state.nowIso,
           route: state.route,
@@ -1596,8 +1602,16 @@ export const runAgentLoop = async (
         });
       }
 
+      const normalizedMemoryTail =
+        input.incognito !== true && typeof deps.memoryTailContext === 'string'
+          ? deps.memoryTailContext.trim()
+          : '';
+
       if (perception.route === 'fast_path') {
         const tailBlocks = [perception.dynamicTailContext];
+        if (normalizedMemoryTail) {
+          tailBlocks.push(normalizedMemoryTail);
+        }
         if (perception.fastPathGuidance) {
           tailBlocks.push(`[响应指引]\n${perception.fastPathGuidance}`);
         }
@@ -1726,11 +1740,15 @@ export const runAgentLoop = async (
       ).tools;
 
       const maxSteps = Math.max(1, input.maxSteps ?? (input.complexMode ? 15 : 8));
+      const loopTailBlocks = [perception.dynamicTailContext];
+      if (normalizedMemoryTail) {
+        loopTailBlocks.push(normalizedMemoryTail);
+      }
       const initialMessages: AgentMessage[] = [
         ...historyMessages,
         {
           role: 'user',
-          content: `${normalizedInput}\n\n${perception.dynamicTailContext}`,
+          content: `${normalizedInput}\n\n${loopTailBlocks.join('\n\n')}`,
         },
       ];
 
@@ -1743,6 +1761,7 @@ export const runAgentLoop = async (
           activeViewContext: input.activeViewContext,
           allowedTools: normalizedAllowedTools,
           isProactiveSuggestion: input.isProactiveSuggestion,
+          incognito: input.incognito === true,
           route: perception.route,
           emotionLevel: perception.emotionLevel,
           circadianWindow: perception.circadianWindow,
@@ -2075,6 +2094,7 @@ export const resumeAgentLoop = async (
         approvedToolCallIds: approvedSet,
         approvedIdempotencyKeys,
         isProactiveSuggestion: checkpoint.inputContext.isProactiveSuggestion,
+        ...(checkpoint.inputContext.incognito ? { incognito: true } : {}),
       };
 
       const workingTrace = [...checkpoint.toolTrace];
@@ -2396,6 +2416,7 @@ export const resumeAgentLoop = async (
           activeViewContext: checkpoint.inputContext.activeViewContext,
           allowedTools: normalizedAllowedTools,
           isProactiveSuggestion: checkpoint.inputContext.isProactiveSuggestion,
+          incognito: checkpoint.inputContext.incognito === true,
           route,
           emotionLevel,
           circadianWindow,

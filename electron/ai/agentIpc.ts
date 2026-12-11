@@ -34,6 +34,15 @@ import {
   runAgentLoop,
 } from './agent/agentLoop';
 import { analyzeTier0Perception } from './agent/tier0Perception';
+import { extractAndPersistInlineMemories } from './memory/inlineMemoryExtractor';
+import {
+  buildMemoryTailContext,
+  isBarnumOrVagueStatement,
+} from './memory/memoryGuards';
+import {
+  formatSoftCommitmentsForContext,
+  listSoftCommitmentSummaries,
+} from './memory/softCommitments';
 import { createProviderRegistry, type AIProviderRegistry } from './providerRegistry';
 import { getAiSecretStore } from './secretStore';
 import {
@@ -45,6 +54,7 @@ import {
 import type { RunSkillState } from './skills/skillTypes';
 import { sendAIStreamDelta, type AIStreamDeltaKind } from './streamBridge';
 import { verifyExpectedVersions } from './tools/hitlGate';
+import { createMemoryTools } from './tools/memoryTools';
 import { createNotesTools } from './tools/notesTools';
 import { createReadTools } from './tools/readTools';
 import { createSignatureTools } from './tools/signatureTools';
@@ -133,6 +143,7 @@ export const createAIAgentService = (
   const resumeVersionsByToolCallId = new Map<string, AgentExpectedVersion[]>();
   const committedExecutionKeys = new Set<string>();
   const skillStatesByRun = new Map<string, RunSkillState>();
+  const incognitoRunIds = new Set<string>();
 
   const getOrCreateRunSkillState = (runId: string): RunSkillState => {
     let state = skillStatesByRun.get(runId);
@@ -164,6 +175,12 @@ export const createAIAgentService = (
       memoryRepo,
       webSearch: webSearchService,
       now,
+    });
+
+    const memoryTools = createMemoryTools({
+      memoryRepo,
+      getSnapshot,
+      isBarnumStatement: isBarnumOrVagueStatement,
     });
 
     const notesTools = createNotesTools({
@@ -227,12 +244,38 @@ export const createAIAgentService = (
       },
     }));
 
+    const wrappedMemoryTools = memoryTools.map((tool) => ({
+      ...tool,
+      execute: async (
+        args: Record<string, unknown>,
+        ctx: Parameters<typeof tool.execute>[1],
+      ) => {
+        const effectiveCtx =
+          ctx.incognito === true || incognitoRunIds.has(ctx.runId)
+            ? { ...ctx, incognito: true }
+            : ctx;
+        const outcome = await tool.execute(args, effectiveCtx);
+        if (outcome.kind === 'ok') {
+          const matchedApproved = effectiveCtx.approvedToolCallIds?.has(
+            effectiveCtx.currentToolCallId ?? '',
+          );
+          if (matchedApproved) {
+            for (const key of effectiveCtx.approvedIdempotencyKeys ?? []) {
+              committedExecutionKeys.add(key);
+            }
+          }
+        }
+        return outcome;
+      },
+    }));
+
     const toolBus = createAgentToolRegistry([
       ...readTools,
       ...notesTools,
       ...signatureTools,
       ...skillTools,
       ...wrappedWriteTools,
+      ...wrappedMemoryTools,
     ]);
 
     cachedBundle = {
@@ -296,6 +339,11 @@ export const createAIAgentService = (
       ? input.runId.trim()
       : randomUUID();
     const resolvedNowIso = input.nowIso ?? now();
+    const isIncognito = input.incognito === true;
+    if (isIncognito) {
+      incognitoRunIds.add(runId);
+    }
+
     const perception = analyzeTier0Perception(input.input, {
       activeViewContext: input.activeViewContext,
       nowIso: resolvedNowIso,
@@ -303,8 +351,27 @@ export const createAIAgentService = (
     });
     skillStatesByRun.set(runId, createRunSkillState(perception.emotionLevel));
 
+    let memoryTailContext: string | undefined;
+    if (!isIncognito && bundle.memoryRepo) {
+      const commitments = listSoftCommitmentSummaries({
+        memoryRepo: bundle.memoryRepo,
+        dbData: getSnapshot(),
+        nowIso: resolvedNowIso,
+      });
+      const softCommitmentsSection = formatSoftCommitmentsForContext(commitments);
+      const assembled = buildMemoryTailContext({
+        memoryRepo: bundle.memoryRepo,
+        userInput: input.input,
+        softCommitmentsSection,
+        nowIso: resolvedNowIso,
+      });
+      if (assembled) {
+        memoryTailContext = assembled;
+      }
+    }
+
     try {
-      return await runAgentLoop(
+      const result = await runAgentLoop(
         {
           ...input,
           runId,
@@ -320,6 +387,7 @@ export const createAIAgentService = (
             const state = skillStatesByRun.get(activeRunId);
             return state ? getEffectiveAllowedTools(state) ?? undefined : undefined;
           },
+          ...(memoryTailContext ? { memoryTailContext } : {}),
           onStreamDelta: emitDelta,
           systemPrompt: deps.systemPrompt ?? defaultSystemPrompt,
           budgetMs: deps.budgetMs,
@@ -327,8 +395,33 @@ export const createAIAgentService = (
           createId: deps.createId,
         },
       );
+
+      if (
+        !isIncognito
+        && bundle.memoryRepo
+        && perception.emotionLevel !== 'crisis'
+        && (result.status === 'completed'
+          || result.status === 'awaiting_approval'
+          || result.status === 'clarify_required')
+      ) {
+        try {
+          await extractAndPersistInlineMemories({
+            memoryRepo: bundle.memoryRepo,
+            userInput: input.input,
+            sessionId: input.sessionId,
+            messageId: result.assistantMessageId,
+            incognito: false,
+            nowIso: resolvedNowIso,
+          });
+        } catch (error) {
+          console.error('[AgentIPC InlineMemory] Failed to extract inline memories:', error);
+        }
+      }
+
+      return result;
     } finally {
       skillStatesByRun.delete(runId);
+      incognitoRunIds.delete(runId);
     }
   };
 

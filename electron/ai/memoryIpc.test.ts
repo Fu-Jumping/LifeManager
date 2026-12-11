@@ -1,0 +1,257 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest';
+import type { DBData } from '../../src/types';
+import { createAgentMemoryRepository } from '../storage/agentMemoryRepository';
+import { SqliteStore } from '../storage/sqliteStore';
+import {
+  AI_MEMORY_IPC_CHANNELS,
+  createAIMemoryService,
+  setupAIMemory,
+} from './memoryIpc';
+
+const { handleMock, removeHandlerMock } = vi.hoisted(() => ({
+  handleMock: vi.fn(),
+  removeHandlerMock: vi.fn(),
+}));
+
+vi.mock('electron', () => {
+  const electronMock = {
+    ipcMain: {
+      handle: handleMock,
+      removeHandler: removeHandlerMock,
+    },
+    BrowserWindow: {
+      getAllWindows: vi.fn(() => []),
+      fromWebContents: vi.fn(),
+    },
+    app: {
+      getPath: vi.fn(() => ''),
+    },
+  };
+  return {
+    ...electronMock,
+    default: electronMock,
+  };
+});
+
+const createEmptyDBData = (overrides: Partial<DBData> = {}): DBData => ({
+  tasks: [],
+  taskOccurrences: [],
+  habits: [],
+  habitRecords: [],
+  focusLogs: [],
+  progressRecords: [],
+  countdowns: [],
+  journals: {},
+  dailyStats: [],
+  courses: [],
+  courseExceptions: [],
+  semesters: [],
+  weeklyReviews: [],
+  sleepRecords: [],
+  dietRecords: [],
+  dietFavorites: [],
+  waterRecords: [],
+  reflectionLetters: [],
+  ...overrides,
+});
+
+const buildSampleDB = (): DBData =>
+  createEmptyDBData({
+    journals: {
+      '2026-12-01': {
+        date: '2026-12-01',
+        lifeLog: '每天早上7点起床去图书馆复习高数，上午专注效率最高。',
+        mood: 'focused',
+        updatedAt: '2026-12-01T22:00:00.000Z',
+      },
+      '2026-12-03': {
+        date: '2026-12-03',
+        lifeLog: '早上7点起床去图书馆复习高数，下午做真题。',
+        mood: 'focused',
+        updatedAt: '2026-12-03T22:00:00.000Z',
+      },
+      '2026-12-06': {
+        date: '2026-12-06',
+        lifeLog: '早上7点起床在图书馆复习高数，晚上十一点前休息。',
+        mood: 'calm',
+        updatedAt: '2026-12-06T22:00:00.000Z',
+      },
+    },
+  });
+
+describe('memoryIpc', () => {
+  it('supports snapshot, user-locked profile upsert/lock, edited proposal accept, and cooldown reject', () => {
+    const store = SqliteStore.open(':memory:');
+    const sqliteDb = store.getDatabase();
+    const repo = createAgentMemoryRepository(sqliteDb);
+    const fixedNow = '2026-12-10T10:00:00.000Z';
+
+    const service = createAIMemoryService({
+      getSnapshot: buildSampleDB,
+      getSqliteDatabase: () => sqliteDb,
+      now: () => fixedNow,
+    });
+
+    const createdField = service.upsertProfileField({
+      fieldKey: 'wake_schedule',
+      category: 'routine',
+      label: '起床作息',
+      valueText: '每天 07:00 起床',
+      privacyLevel: 'standard',
+      lock: true,
+    });
+    expect(createdField.ok).toBe(true);
+    expect(createdField.field?.authority).toBe('user_locked');
+
+    repo.addMemoryItem({
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '晚上十一点前放下手机',
+      content: '每周尽量做到三次十一点前休息',
+      validFrom: fixedNow,
+      actor: 'user',
+    });
+
+    const p1 = repo.proposeProfileRevision({
+      fieldKey: 'wake_schedule',
+      proposedValue: '每天 06:30 起床',
+      rationale: '连续三次早起',
+      evidenceRefs: [{ sourceType: 'journal', sourceId: '2026-12-06', date: '2026-12-06' }],
+      confidence: 0.85,
+      nowIso: fixedNow,
+    });
+    expect(p1.created).toBe(true);
+
+    const snapshot = service.getSnapshot();
+    expect(snapshot.profileFields).toHaveLength(1);
+    expect(snapshot.pendingProposals).toHaveLength(1);
+    expect(snapshot.softCommitments).toHaveLength(1);
+    expect(snapshot.memories).toHaveLength(1);
+
+    // 采纳并手动改写提案，保留用户锁状态
+    const accepted = service.resolveProfileProposal({
+      proposalId: p1.proposal!.id,
+      decision: 'accepted',
+      editedValueText: '每天 06:45 起床',
+    });
+    expect(accepted.ok).toBe(true);
+    expect(accepted.field?.valueText).toBe('每天 06:45 起床');
+    expect(accepted.field?.authority).toBe('user_locked');
+
+    // 解锁后提交第二个提案并拒绝，确认进入 14 天冷却
+    const unlocked = service.setProfileLock({ fieldKey: 'wake_schedule', locked: false });
+    expect(unlocked.ok).toBe(true);
+    expect(unlocked.field?.authority).toBe('ai_inferred');
+
+    const p2 = repo.proposeProfileRevision({
+      fieldKey: 'wake_schedule',
+      proposedValue: '改为夜猫子作息',
+      rationale: '近期晚睡一次',
+      evidenceRefs: [{ sourceType: 'journal', sourceId: '2026-12-09', date: '2026-12-09' }],
+      confidence: 0.5,
+      nowIso: fixedNow,
+    });
+    const rejected = service.resolveProfileProposal({
+      proposalId: p2.proposal!.id,
+      decision: 'rejected',
+      cooldownDays: 14,
+    });
+    expect(rejected.ok).toBe(true);
+    expect(rejected.proposal?.status).toBe('rejected');
+
+    const cooldownBlocked = repo.proposeProfileRevision({
+      fieldKey: 'wake_schedule',
+      proposedValue: '再次提议夜猫子作息',
+      rationale: '测试冷却',
+      evidenceRefs: [{ sourceType: 'journal', sourceId: '2026-12-10', date: '2026-12-10' }],
+      confidence: 0.6,
+      nowIso: '2026-12-12T10:00:00.000Z',
+    });
+    expect(cooldownBlocked.created).toBe(false);
+    expect(cooldownBlocked.reason).toBe('cooldown');
+
+    store.close();
+  });
+
+  it('supports updating privacy/pinning, forgetting memory items, and offline consolidation', () => {
+    const dbData = buildSampleDB();
+    const store = SqliteStore.open(':memory:');
+    const sqliteDb = store.getDatabase();
+    const repo = createAgentMemoryRepository(sqliteDb);
+    const fixedNow = '2026-12-10T10:00:00.000Z';
+
+    const service = createAIMemoryService({
+      getSnapshot: () => dbData,
+      getSqliteDatabase: () => sqliteDb,
+      now: () => fixedNow,
+    });
+
+    const item = repo.addMemoryItem({
+      memoryType: 'episodic',
+      domain: 'study',
+      title: '图书馆二楼安静座位',
+      content: '喜欢坐在靠窗位置背单词',
+      validFrom: fixedNow,
+      actor: 'user',
+    });
+
+    const updated = service.updateMemoryItem({
+      id: item.id,
+      pinned: true,
+      privacyLevel: 'excluded_from_ai',
+    });
+    expect(updated.ok).toBe(true);
+    expect(updated.memory?.pinned).toBe(true);
+    expect(updated.memory?.privacyLevel).toBe('excluded_from_ai');
+
+    const consolidation = service.consolidate({ lookbackDays: 30, nowIso: fixedNow });
+    expect(consolidation.scannedJournals).toBe(3);
+
+    const forgot = service.forgetMemoryItem({ id: item.id, reason: '不再需要该记录' });
+    expect(forgot).toEqual({ ok: true, forgotten: true });
+    expect(repo.getMemoryItem(item.id)).toBeNull();
+
+    store.close();
+  });
+
+  it('degrades gracefully when SQLite is unavailable and registers all 7 IPC handlers', () => {
+    handleMock.mockClear();
+    removeHandlerMock.mockClear();
+
+    const service = setupAIMemory({
+      getSnapshot: () => createEmptyDBData(),
+      getSqliteDatabase: () => null,
+      now: () => '2026-12-10T12:00:00.000Z',
+    });
+
+    const snapshot = service.getSnapshot();
+    expect(snapshot.profileFields).toEqual([]);
+    expect(snapshot.pendingProposals).toEqual([]);
+    expect(snapshot.memories).toEqual([]);
+    expect(snapshot.softCommitments).toEqual([]);
+
+    expect(
+      service.upsertProfileField({
+        fieldKey: 'k',
+        category: 'c',
+        label: 'l',
+        valueText: 'v',
+      }).ok,
+    ).toBe(false);
+    expect(service.setProfileLock({ fieldKey: 'k', locked: true }).ok).toBe(false);
+    expect(service.resolveProfileProposal({ proposalId: 'p', decision: 'accepted' }).ok).toBe(false);
+    expect(service.updateMemoryItem({ id: 'm', pinned: true }).ok).toBe(false);
+    expect(service.forgetMemoryItem({ id: 'm' })).toEqual({
+      ok: false,
+      forgotten: false,
+      error: '记忆数据库未就绪',
+    });
+    expect(service.consolidate().scannedJournals).toBe(0);
+
+    for (const channel of Object.values(AI_MEMORY_IPC_CHANNELS)) {
+      expect(removeHandlerMock).toHaveBeenCalledWith(channel);
+      expect(handleMock).toHaveBeenCalledWith(channel, expect.any(Function));
+    }
+  });
+});

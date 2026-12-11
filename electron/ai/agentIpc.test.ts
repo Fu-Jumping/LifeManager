@@ -58,6 +58,7 @@ vi.mock('electron-store', () => ({
   },
 }));
 
+import { createAgentMemoryRepository } from '../storage/agentMemoryRepository';
 import { createFtsIndexRepository } from '../storage/ftsIndexRepository';
 import { SqliteStore } from '../storage/sqliteStore';
 import type { AgentStepRequest, AgentStepSuccess } from './agentToolTypes';
@@ -793,6 +794,304 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
       expect(result.status).toBe('completed');
       expect(result.toolTrace.find((item) => item.toolCallId === 'call-ref-ok')?.status).toBe('succeeded');
       expect(result.toolTrace.find((item) => item.toolCallId === 'call-ref-escape')?.errorCode).toBe('path_denied');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('injects budgeted profile & memory tail without mutating systemPrompt, excludes excluded_from_ai, and extracts inline preference', async () => {
+    const { store, notesRoot, mutateDB } = await setupRealEnvironment();
+
+    try {
+      const memoryRepo = createAgentMemoryRepository(store.getDatabase());
+      memoryRepo.upsertProfileField({
+        fieldKey: 'study_peak',
+        category: 'rhythm',
+        label: '高效学习时段',
+        valueText: '每天上午9点到11点在图书馆学习专注度最高',
+        actor: 'user',
+        authority: 'user_locked',
+        privacyLevel: 'standard',
+        nowIso: '2026-12-09T09:00:00.000Z',
+      });
+      memoryRepo.upsertProfileField({
+        fieldKey: 'private_note_field',
+        category: 'personal',
+        label: '隐私秘密',
+        valueText: '不应暴露给AI的私密体检号码998877',
+        actor: 'user',
+        authority: 'user_locked',
+        privacyLevel: 'excluded_from_ai',
+        nowIso: '2026-12-09T09:00:00.000Z',
+      });
+      memoryRepo.addMemoryItem({
+        memoryType: 'semantic',
+        domain: 'study',
+        title: '高数错题复盘偏好',
+        content: '每周日晚上复盘高数错题本最顺手',
+        validFrom: '2026-12-08T19:00:00.000Z',
+        importance: 8,
+        privacyLevel: 'standard',
+        actor: 'user',
+      });
+      memoryRepo.addMemoryItem({
+        memoryType: 'episodic',
+        domain: 'health',
+        title: '隐藏医疗细节',
+        content: '隐私医疗密钥不应该进上下文112233',
+        validFrom: '2026-12-08T20:00:00.000Z',
+        importance: 8,
+        privacyLevel: 'excluded_from_ai',
+        actor: 'user',
+      });
+
+      const { registry } = createStubRegistry([
+        (req) => {
+          // 静态系统提示词绝不被动态画像或离散记忆污染
+          expect(req.systemPrompt).not.toContain('<stable_user_profile>');
+          expect(req.systemPrompt).not.toContain('图书馆学习专注度最高');
+
+          const lastUser = req.messages.filter((m) => m.role === 'user').at(-1);
+          expect(lastUser?.content).toContain('<stable_user_profile>');
+          expect(lastUser?.content).toContain('图书馆学习专注度最高');
+          expect(lastUser?.content).toContain('<recalled_memories>');
+          expect(lastUser?.content).toContain('高数错题本');
+          expect(lastUser?.content).not.toContain('998877');
+          expect(lastUser?.content).not.toContain('112233');
+
+          return {
+            surface: 'chat-completions',
+            message: 'profile-tail-ok',
+            text: '好的，已经记住你的作息安排。',
+            toolCalls: [],
+            finishReason: 'stop',
+          };
+        },
+      ]);
+
+      const service = createAIAgentService({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => 'sk-test-key',
+        registry,
+        now: () => '2026-12-11T13:00:00.000Z',
+      });
+
+      const result = await service.run({
+        runId: 'run-memory-tail',
+        sessionId: 'session-memory-tail',
+        assistantMessageId: 'msg-memory-tail',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        input: '帮我看看高数错题复盘，顺便记住以后每天早上6点30起床',
+      });
+
+      expect(result.ok).toBe(true);
+      expect(result.status).toBe('completed');
+
+      const extracted = memoryRepo.searchMemories({
+        query: '06:30',
+        includeExcluded: true,
+      });
+      expect(extracted.some((item) => item.content.includes('06:30'))).toBe(true);
+      expect(memoryRepo.getProfileField('wake_target')?.valueText).toBe('06:30');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('requires Tier B approval for memory.forget before deleting memory and records audit log', async () => {
+    const { store, notesRoot, mutateDB } = await setupRealEnvironment();
+
+    try {
+      const memoryRepo = createAgentMemoryRepository(store.getDatabase());
+      const target = memoryRepo.addMemoryItem({
+        memoryType: 'episodic',
+        domain: 'habit',
+        title: '旧咖啡习惯',
+        content: '以前每天下午都会喝两杯美式咖啡',
+        validFrom: '2026-12-01T14:00:00.000Z',
+        importance: 5,
+        actor: 'user',
+      });
+
+      const { registry } = createStubRegistry([
+        () => ({
+          surface: 'chat-completions',
+          message: 'request-forget',
+          text: '',
+          toolCalls: [
+            {
+              id: 'call-forget-memory',
+              name: 'memory.forget',
+              argumentsRaw: JSON.stringify({ memoryId: target.id, reason: '用户明确要求彻底遗忘' }),
+              argumentsParsed: { memoryId: target.id, reason: '用户明确要求彻底遗忘' },
+            },
+          ],
+          finishReason: 'tool_calls',
+        }),
+        (req) => {
+          const toolMsg = req.messages.filter((m) => m.role === 'tool').at(-1);
+          expect(toolMsg?.content).toContain('"forgotten":true');
+          return {
+            surface: 'chat-completions',
+            message: 'forget-done',
+            text: '已经为你彻底遗忘这条旧习惯记忆。',
+            toolCalls: [],
+            finishReason: 'stop',
+          };
+        },
+      ]);
+
+      const service = createAIAgentService({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => 'sk-test-key',
+        registry,
+        now: () => '2026-12-11T14:00:00.000Z',
+      });
+
+      const paused = await service.run({
+        runId: 'run-forget-tier-b',
+        sessionId: 'session-forget',
+        assistantMessageId: 'msg-forget-1',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        input: '帮我彻底忘掉喝咖啡那条记录',
+      });
+
+      expect(paused.status).toBe('awaiting_approval');
+      expect(paused.pendingActions?.some((a) => a.toolName === 'memory.forget')).toBe(true);
+      expect(memoryRepo.getMemoryItem(target.id)).not.toBeNull();
+
+      const resumed = await service.resume({
+        runId: 'run-forget-tier-b',
+        approvedToolCallIds: ['call-forget-memory'],
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+      });
+
+      expect(resumed.ok).toBe(true);
+      expect(resumed.status).toBe('completed');
+      expect(memoryRepo.getMemoryItem(target.id)).toBeNull();
+
+      const logs = memoryRepo.listAuditLogs({ targetId: target.id });
+      expect(logs.some((entry) => entry.action === 'forget')).toBe(true);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('enforces strict zero-read and zero-write incognito isolation across context, tools, and inline extractor', async () => {
+    const { store, notesRoot, mutateDB } = await setupRealEnvironment();
+
+    try {
+      const memoryRepo = createAgentMemoryRepository(store.getDatabase());
+      memoryRepo.upsertProfileField({
+        fieldKey: 'nickname',
+        category: 'identity',
+        label: '称呼',
+        valueText: '小飞',
+        actor: 'user',
+        authority: 'user_locked',
+      });
+      const existing = memoryRepo.addMemoryItem({
+        memoryType: 'semantic',
+        domain: 'study',
+        title: '图书馆学习记录',
+        content: '喜欢在三楼看书',
+        validFrom: '2026-12-10T10:00:00.000Z',
+        actor: 'user',
+      });
+
+      const { registry } = createStubRegistry([
+        (req) => {
+          const lastUser = req.messages.filter((m) => m.role === 'user').at(-1);
+          expect(req.systemPrompt).not.toContain('小飞');
+          expect(lastUser?.content).not.toContain('<stable_user_profile>');
+          expect(lastUser?.content).not.toContain('<recalled_memories>');
+          expect(lastUser?.content).not.toContain('小飞');
+          expect(lastUser?.content).not.toContain('三楼看书');
+
+          return {
+            surface: 'chat-completions',
+            message: 'incognito-tool-attempts',
+            text: '',
+            toolCalls: [
+              {
+                id: 'inc-search',
+                name: 'memory.search',
+                argumentsRaw: '{"query":"图书馆"}',
+                argumentsParsed: { query: '图书馆' },
+              },
+              {
+                id: 'inc-profile',
+                name: 'profile.get',
+                argumentsRaw: '{}',
+                argumentsParsed: {},
+              },
+              {
+                id: 'inc-save',
+                name: 'memory.save_fact',
+                argumentsRaw: '{"domain":"study","title":"新习惯","content":"每天背100个单词"}',
+                argumentsParsed: { domain: 'study', title: '新习惯', content: '每天背100个单词' },
+              },
+            ],
+            finishReason: 'tool_calls',
+          };
+        },
+        (req) => {
+          const toolMessages = req.messages.filter((m) => m.role === 'tool');
+          expect(toolMessages).toHaveLength(3);
+          for (const tm of toolMessages) {
+            expect(tm.content).toContain('permission_denied');
+          }
+          return {
+            surface: 'chat-completions',
+            message: 'incognito-done',
+            text: '当前处于无痕对话模式，本次不会读取或保存任何画像与长期记忆。',
+            toolCalls: [],
+            finishReason: 'stop',
+          };
+        },
+      ]);
+
+      const service = createAIAgentService({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => 'sk-test-key',
+        registry,
+        now: () => '2026-12-11T15:00:00.000Z',
+      });
+
+      const result = await service.run({
+        runId: 'run-incognito-1',
+        sessionId: 'session-incognito',
+        assistantMessageId: 'msg-incognito',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        incognito: true,
+        input: '以后每天早上5点半起床，顺便查查我的图书馆记录',
+      });
+
+      expect(result.ok).toBe(true);
+      expect(result.status).toBe('completed');
+      expect(result.toolTrace.every((t) => t.errorCode === 'permission_denied')).toBe(true);
+
+      // 轮末在线提取同样必须零写入
+      const allMemories = memoryRepo.searchMemories({ includeExcluded: true, limit: 50 });
+      expect(allMemories).toHaveLength(1);
+      expect(allMemories[0].id).toBe(existing.id);
     } finally {
       store.close();
     }

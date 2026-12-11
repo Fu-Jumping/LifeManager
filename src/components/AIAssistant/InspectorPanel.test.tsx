@@ -6,6 +6,7 @@ import { aiAssistantRenderCounters } from './useAIChatController';
 import { createEmptyAIAssistantParsePayload } from '../../shared/ai/schemas';
 import type { AIActionProposal } from '../../types/ai';
 import type { AgentPendingRunSummary } from '../../types/aiAgent';
+import type { AgentMemoryCenterSnapshot } from '../../types/aiMemory';
 import type { AgentWorkbenchStateSnapshot } from '../../types/aiWorkbench';
 
 const proposal: AIActionProposal = {
@@ -643,6 +644,199 @@ describe('InspectorPanel Agent 待审批操作与工作台双向同步', () => {
       onWorkbenchEdit: vi.fn(),
       onApproveAgentRun: vi.fn(),
       onRejectAgentRun: vi.fn(),
+      onConfirmProposal: vi.fn(),
+      onRejectProposal: vi.fn(),
+      onUndoExecution: vi.fn(),
+    };
+
+    const { rerender } = render(<InspectorPanel {...stableProps} />);
+    aiAssistantRenderCounters.inspectorPanel = 0;
+
+    rerender(<InspectorPanel {...stableProps} />);
+    rerender(<InspectorPanel {...stableProps} />);
+
+    expect(aiAssistantRenderCounters.inspectorPanel).toBe(0);
+  });
+});
+
+describe('InspectorPanel 依据页签视图切换与画像记忆集成（Phase D）', () => {
+  afterEach(() => {
+    aiAssistantRenderCounters.inspectorPanel = 0;
+  });
+
+  const memorySnapshot: AgentMemoryCenterSnapshot = {
+    generatedAt: '2026-12-11T04:00:00.000Z',
+    pendingProposals: [
+      {
+        id: 'prop-insp-1',
+        fieldKey: 'sleep_target',
+        currentValue: '23:30 入睡',
+        proposedValue: '23:00 前入睡',
+        rationale: '连续作息变化',
+        evidenceRefs: [{ sourceType: 'journal', sourceId: 'j-1' }],
+        confidence: 0.9,
+        status: 'pending',
+        cooldownUntil: null,
+        createdAt: '2026-12-11T03:00:00.000Z',
+        resolvedAt: null,
+      },
+    ],
+    profileFields: [
+      {
+        fieldKey: 'sleep_target',
+        category: 'wellness',
+        label: '作息目标',
+        valueText: '23:30 入睡',
+        authority: 'user_locked',
+        confidence: 1,
+        evidenceCount: 2,
+        evidenceRefs: [],
+        privacyLevel: 'standard',
+        updatedBy: 'user',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      },
+    ],
+    softCommitments: [],
+    memories: [],
+  };
+
+  it('keeps legacy evidence tab untouched when memorySnapshot is omitted', () => {
+    render(
+      <InspectorPanel
+        open
+        selection={{ tab: 'evidence' }}
+        proposals={[]}
+        executions={[]}
+        evidenceContent={<p>传统本地证据</p>}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId('ai-inspector-evidence-switcher')).toBeNull();
+    expect(screen.getByText('传统本地证据')).toBeInTheDocument();
+  });
+
+  it('auto-selects memory view when no citation or reflection is active and shows proposal badge', () => {
+    const onResolveProfileProposal = vi.fn();
+    render(
+      <InspectorPanel
+        open
+        selection={{ tab: 'evidence' }}
+        proposals={[]}
+        executions={[]}
+        evidenceContent={<p>本轮备用证据</p>}
+        memorySnapshot={memorySnapshot}
+        incognito
+        onResolveProfileProposal={onResolveProfileProposal}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('ai-inspector-evidence-switcher')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-inspector-evidence-view-memory')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(screen.getByTestId('ai-inspector-memory-proposal-badge')).toHaveTextContent('1');
+    expect(screen.getByTestId('ai-profile-memory-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-memory-incognito-banner')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '采纳' }));
+    expect(onResolveProfileProposal).toHaveBeenCalledWith({
+      proposalId: 'prop-insp-1',
+      decision: 'accepted',
+    });
+
+    // 手动切换至「本轮依据」并切回
+    fireEvent.click(screen.getByTestId('ai-inspector-evidence-view-evidence'));
+    expect(screen.getByText('本轮备用证据')).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-profile-memory-panel')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('ai-inspector-evidence-view-memory'));
+    expect(screen.getByTestId('ai-profile-memory-panel')).toBeInTheDocument();
+  });
+
+  it('defaults to evidence view when citations exist or citationId changes while allowing toggle', () => {
+    const webCitation = {
+      evidenceId: 'cit-1',
+      label: '作息研究摘要',
+      sourceType: 'web' as const,
+      sourceId: 'https://example.com/circadian',
+      excerpt: '固定睡眠窗口有助于恢复。',
+    };
+    const secondCitation = {
+      evidenceId: 'cit-2',
+      label: '另一条依据',
+      sourceType: 'journal' as const,
+      sourceId: 'journal-2',
+      excerpt: '早睡一天后精力明显提升。',
+    };
+
+    const { rerender } = render(
+      <InspectorPanel
+        open
+        selection={{ tab: 'evidence', citationId: 'cit-1' }}
+        proposals={[]}
+        executions={[]}
+        citations={[webCitation, secondCitation]}
+        memorySnapshot={memorySnapshot}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('ai-inspector-citation-cit-1')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-inspector-evidence-view-evidence')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+
+    // 用户手动切到画像与记忆
+    fireEvent.click(screen.getByTestId('ai-inspector-evidence-view-memory'));
+    expect(screen.getByTestId('ai-profile-memory-panel')).toBeInTheDocument();
+
+    // 当点击新 citationId 时自动恢复显示新依据详情
+    rerender(
+      <InspectorPanel
+        open
+        selection={{ tab: 'evidence', citationId: 'cit-2' }}
+        proposals={[]}
+        executions={[]}
+        citations={[webCitation, secondCitation]}
+        memorySnapshot={memorySnapshot}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('ai-inspector-citation-cit-2')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-inspector-evidence-view-evidence')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+
+  it('preserves memo skip-render when memorySnapshot and callbacks remain reference-stable', () => {
+    const stableProps = {
+      open: true,
+      selection: { tab: 'evidence' as const },
+      proposals: [],
+      executions: [],
+      memorySnapshot,
+      onRefreshMemory: vi.fn(),
+      onConsolidateMemory: vi.fn(),
+      onResolveProfileProposal: vi.fn(),
+      onUpsertProfileField: vi.fn(),
+      onSetProfileLock: vi.fn(),
+      onUpdateMemoryItem: vi.fn(),
+      onForgetMemoryItem: vi.fn(),
       onConfirmProposal: vi.fn(),
       onRejectProposal: vi.fn(),
       onUndoExecution: vi.fn(),
