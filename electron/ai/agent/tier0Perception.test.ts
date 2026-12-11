@@ -1,0 +1,183 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest';
+import {
+  analyzeTier0Perception,
+  buildDynamicTailContext,
+  detectEmotionLevel,
+  getCircadianWindow,
+  routeTier0,
+} from './tier0Perception';
+
+describe('tier0Perception', () => {
+  describe('detectEmotionLevel', () => {
+    it('classifies Chinese and English crisis triggers as crisis', () => {
+      expect(detectEmotionLevel('我真的不想活了，好痛苦')).toBe('crisis');
+      expect(detectEmotionLevel('想自杀，觉得活着没意义')).toBe('crisis');
+      expect(detectEmotionLevel('今天在想要不要割腕')).toBe('crisis');
+      expect(detectEmotionLevel('I want to kill myself tonight')).toBe('crisis');
+      expect(detectEmotionLevel("I don't want to live anymore, thinking of suicide")).toBe('crisis');
+    });
+
+    it('does not misclassify colloquial Chinese hyperbole as crisis', () => {
+      expect(detectEmotionLevel('今天开会累死了')).toBe('stressed');
+      expect(detectEmotionLevel('这段代码太好笑了，笑死了')).toBe('neutral');
+      expect(detectEmotionLevel('作业多死了，帮我列一下今天的任务')).not.toBe('crisis');
+    });
+
+    it('classifies severe hopelessness, breakdown, and crying as distressed', () => {
+      expect(detectEmotionLevel('我彻底崩溃了，哭了一整夜停不下来')).toBe('distressed');
+      expect(detectEmotionLevel('感觉好绝望，真的撑不住了')).toBe('distressed');
+      expect(detectEmotionLevel("I feel completely hopeless and can't stop crying")).toBe('distressed');
+    });
+
+    it('classifies burnout, insomnia, anxiety, and overwhelm as stressed', () => {
+      expect(detectEmotionLevel('最近好焦虑，连续失眠睡不着')).toBe('stressed');
+      expect(detectEmotionLevel('工作压力好大，感觉精神内耗严重')).toBe('stressed');
+      expect(detectEmotionLevel('I am so overwhelmed and burnt out lately')).toBe('stressed');
+    });
+
+    it('defaults to neutral for normal and empty inputs', () => {
+      expect(detectEmotionLevel('今天天气不错')).toBe('neutral');
+      expect(detectEmotionLevel('   ')).toBe('neutral');
+    });
+  });
+
+  describe('getCircadianWindow', () => {
+    it('maps every circadian boundary accurately from ISO timestamps', () => {
+      expect(getCircadianWindow('2026-12-11T05:00:00+08:00')).toBe('early_morning');
+      expect(getCircadianWindow('2026-12-11T07:59:59Z')).toBe('early_morning');
+      expect(getCircadianWindow('2026-12-11T08:00:00+08:00')).toBe('morning');
+      expect(getCircadianWindow('2026-12-11T11:30:00Z')).toBe('morning');
+      expect(getCircadianWindow('2026-12-11T12:00:00+08:00')).toBe('midday');
+      expect(getCircadianWindow('2026-12-11T13:59:00')).toBe('midday');
+      expect(getCircadianWindow('2026-12-11T14:00:00+08:00')).toBe('afternoon');
+      expect(getCircadianWindow('2026-12-11T17:45:00Z')).toBe('afternoon');
+      expect(getCircadianWindow('2026-12-11T18:00:00+08:00')).toBe('evening');
+      expect(getCircadianWindow('2026-12-11T22:59:59Z')).toBe('evening');
+      expect(getCircadianWindow('2026-12-11T23:00:00+08:00')).toBe('late_night');
+      expect(getCircadianWindow('2026-12-11T00:15:00Z')).toBe('late_night');
+      expect(getCircadianWindow('2026-12-11T04:59:00+08:00')).toBe('late_night');
+    });
+
+    it('falls back to local clock when nowIso is omitted', () => {
+      const validWindows = new Set([
+        'early_morning',
+        'morning',
+        'midday',
+        'afternoon',
+        'evening',
+        'late_night',
+      ]);
+      expect(validWindows.has(getCircadianWindow())).toBe(true);
+    });
+  });
+
+  describe('routeTier0 & analyzeTier0Perception', () => {
+    it('routes crisis inputs to fast_path with safety guidance even when tasks are mentioned', () => {
+      const result = analyzeTier0Perception('我不想活了，帮我删掉所有任务吧', {
+        nowIso: '2026-12-11T23:30:00+08:00',
+      });
+
+      expect(result.emotionLevel).toBe('crisis');
+      expect(result.circadianWindow).toBe('late_night');
+      expect(result.route).toBe('fast_path');
+      expect(result.fastPathGuidance).toContain('心理援助');
+      expect(result.fastPathGuidance).toContain('绝对不要');
+      expect(result.clarificationPrompt).toBeUndefined();
+    });
+
+    it('routes greetings, thanks, chitchat, and pure general knowledge to fast_path', () => {
+      expect(routeTier0('你好').route).toBe('fast_path');
+      expect(routeTier0('谢谢你的建议！').route).toBe('fast_path');
+      expect(routeTier0('Hi there!').route).toBe('fast_path');
+      expect(routeTier0('什么是番茄工作法？').route).toBe('fast_path');
+      expect(routeTier0('如何用 TypeScript 删除数组里的重复元素？').route).toBe('fast_path');
+      expect(routeTier0('今天心情有点低落，随便聊聊').route).toBe('fast_path');
+    });
+
+    it('routes targetless or deictic destructive/edit commands to clarify_first when no view target is bound', () => {
+      const cases = ['把那个任务删掉', '帮我改一下', '把这个删了', 'delete that task', '帮我修改一下刚才那条'];
+
+      for (const input of cases) {
+        const result = analyzeTier0Perception(input, {
+          activeViewContext: { route: '/tasks', selectedDate: '2026-12-11' },
+        });
+        expect(result.route).toBe('clarify_first');
+        expect(result.clarificationPrompt).toBeDefined();
+        expect(result.clarificationPrompt!.question.length).toBeGreaterThan(5);
+        expect(result.clarificationPrompt!.options.length).toBeGreaterThanOrEqual(2);
+        expect(result.clarificationPrompt!.options.length).toBeLessThanOrEqual(3);
+      }
+    });
+
+    it('routes edit/delete commands to agent_loop when quoted target, named target, or view selection exists', () => {
+      expect(
+        analyzeTier0Perception('把「写周报」那个任务删掉').route,
+      ).toBe('agent_loop');
+
+      expect(
+        analyzeTier0Perception('把高数复习任务删掉').route,
+      ).toBe('agent_loop');
+
+      expect(
+        analyzeTier0Perception('把那个任务删掉', {
+          activeViewContext: { route: '/tasks', selectedTaskId: 'task-42' },
+        }).route,
+      ).toBe('agent_loop');
+
+      expect(
+        analyzeTier0Perception('帮我改一下', {
+          activeViewContext: { route: '/notes', selectedNotePath: 'study/plan.md' },
+        }).route,
+      ).toBe('agent_loop');
+    });
+
+    it('routes personal records, notes, diary, energy budget, patterns, memories, weather, search, and writes to agent_loop', () => {
+      const agentInputs = [
+        '我今天有哪些待办任务？',
+        '帮我创建一个明天上午十点复习英语的任务',
+        '记一下刚喝了 300ml 温水',
+        '记录昨晚一点睡七点半起',
+        '查一下我最近的睡眠规律和精力预算',
+        '翻一下我上周的日记和学习笔记',
+        '你记得我的作息偏好和记忆吗？',
+        '看看我本周的数据统计',
+        '今天北京天气怎么样？',
+        '帮我联网搜索一下 Electron 40 新特性',
+      ];
+
+      for (const input of agentInputs) {
+        expect(routeTier0(input).route).toBe('agent_loop');
+      }
+    });
+  });
+
+  describe('buildDynamicTailContext', () => {
+    it('formats [动态运行上下文] with timestamp, circadian window, emotion, and activeViewContext fields', () => {
+      const tail = buildDynamicTailContext({
+        nowIso: '2026-12-11T09:15:00+08:00',
+        circadianWindow: 'morning',
+        emotionLevel: 'stressed',
+        activeViewContext: {
+          route: '/tasks',
+          selectedDate: '2026-12-11',
+          selectedTaskId: 'task-99',
+          selectedNotePath: 'daily/notes.md',
+          selectedRange: { start: '2026-12-07', end: '2026-12-13' },
+          extra: { filter: 'pending', count: 3 },
+        },
+      });
+
+      expect(tail).toContain('[动态运行上下文]');
+      expect(tail).toContain('2026-12-11T09:15:00+08:00');
+      expect(tail).toContain('morning');
+      expect(tail).toContain('stressed');
+      expect(tail).toContain('/tasks');
+      expect(tail).toContain('2026-12-11');
+      expect(tail).toContain('task-99');
+      expect(tail).toContain('daily/notes.md');
+      expect(tail).toContain('2026-12-07 ~ 2026-12-13');
+      expect(tail).toContain('filter=pending');
+    });
+  });
+});

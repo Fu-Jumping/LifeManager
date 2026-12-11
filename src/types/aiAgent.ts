@@ -1,0 +1,163 @@
+import type { AIProviderPreset, AIValidationSurface } from '../shared/ai/providerTypes';
+import type { AIModelReasoningEffort } from './ai';
+
+export type AgentEmotionLevel = 'neutral' | 'stressed' | 'distressed' | 'crisis';
+
+export type AgentRouteDecision = 'fast_path' | 'clarify_first' | 'agent_loop';
+
+export type AgentCircadianWindow =
+  | 'early_morning'
+  | 'morning'
+  | 'midday'
+  | 'afternoon'
+  | 'evening'
+  | 'late_night';
+
+export type AgentToolRiskTier = 'read' | 'tier_a' | 'tier_b' | 'tier_c';
+
+export interface AgentActiveViewContext {
+  route: string;
+  selectedDate?: string;
+  selectedTaskId?: string;
+  selectedNotePath?: string;
+  selectedRange?: {
+    start: string;
+    end: string;
+  };
+  extra?: Record<string, string | number | boolean>;
+}
+
+export interface AgentExpectedVersion {
+  collection: string;
+  entityId: string;
+  expectedUpdatedAt?: string | null;
+  expectedContentHash?: string | null;
+  notePath?: string;
+}
+
+export interface AgentPendingActionDraft {
+  toolCallId: string;
+  toolName: string;
+  riskTier: 'tier_b';
+  label: string;
+  summary: string;
+  args: Record<string, unknown>;
+  expectedVersions: AgentExpectedVersion[];
+  idempotencyKey: string;
+}
+
+export interface AgentToolTraceItem {
+  toolCallId: string;
+  toolName: string;
+  step: number;
+  riskTier: AgentToolRiskTier;
+  status: 'succeeded' | 'awaiting_approval' | 'blocked' | 'failed';
+  fromCache?: boolean;
+  argumentSummary: string;
+  resultSummary?: string;
+  undoToken?: string;
+  errorCode?: string;
+  errorMessage?: string;
+  durationMs: number;
+}
+
+export interface AgentClarificationPrompt {
+  question: string;
+  options: string[];
+}
+
+export interface AgentUsageSummary {
+  promptTokens: number;
+  completionTokens: number;
+  cachedInputTokens: number;
+  steps: number;
+  durationMs: number;
+}
+
+export interface AgentRunError {
+  code: string;
+  message: string;
+  retryable: boolean;
+  statusCode?: number;
+}
+
+export type AgentRunStatus =
+  | 'completed'
+  | 'awaiting_approval'
+  | 'clarify_required'
+  | 'cancelled'
+  | 'error';
+
+export interface AgentRunInput {
+  runId?: string;
+  sessionId: string;
+  assistantMessageId: string;
+  providerPreset: AIProviderPreset;
+  baseUrl?: string;
+  model?: string;
+  input: string;
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  enableStreaming?: boolean;
+  reasoningEffort?: AIModelReasoningEffort;
+  activeViewContext?: AgentActiveViewContext;
+  allowedTools?: string[];
+  maxSteps?: number;
+  complexMode?: boolean;
+  isProactiveSuggestion?: boolean;
+  nowIso?: string;
+}
+
+export interface AgentRunResult {
+  ok: boolean;
+  status: AgentRunStatus;
+  runId: string;
+  sessionId: string;
+  assistantMessageId: string;
+  route: AgentRouteDecision;
+  emotionLevel: AgentEmotionLevel;
+  circadianWindow: AgentCircadianWindow;
+  surface?: AIValidationSurface;
+  replyText: string;
+  reasoning?: string;
+  toolTrace: AgentToolTraceItem[];
+  pendingActions?: AgentPendingActionDraft[];
+  clarificationPrompt?: AgentClarificationPrompt;
+  usageSummary: AgentUsageSummary;
+  error?: AgentRunError | null;
+}
+
+export interface AgentResumeInput {
+  runId: string;
+  approvedToolCallIds?: string[];
+  modifiedArgsByToolCallId?: Record<string, Record<string, unknown>>;
+  providerPreset: AIProviderPreset;
+  baseUrl?: string;
+  model?: string;
+  enableStreaming?: boolean;
+  reasoningEffort?: AIModelReasoningEffort;
+  nowIso?: string;
+}
+
+export interface AgentRejectInput {
+  runId: string;
+  reason?: string;
+  nowIso?: string;
+}
+
+export interface AgentRejectResult {
+  ok: boolean;
+  runId: string;
+  status: 'rejected' | 'not_found' | 'status_mismatch' | 'expired';
+  message: string;
+}
+
+export interface AgentPendingRunSummary {
+  runId: string;
+  sessionId: string;
+  assistantMessageId: string;
+  status: 'awaiting_approval' | 'resumed' | 'rejected' | 'expired';
+  pendingActions: AgentPendingActionDraft[];
+  expiresAt: string;
+  createdAt: string;
+  updatedAt: string;
+}

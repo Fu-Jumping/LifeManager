@@ -1,0 +1,394 @@
+import type {
+  AgentActiveViewContext,
+  AgentCircadianWindow,
+  AgentClarificationPrompt,
+  AgentEmotionLevel,
+  AgentRouteDecision,
+} from '../../../src/types/aiAgent';
+
+export interface Tier0PerceptionOptions {
+  activeViewContext?: AgentActiveViewContext;
+  nowIso?: string;
+  hasHistory?: boolean;
+}
+
+export interface Tier0RoutingOptions {
+  emotionLevel?: AgentEmotionLevel;
+  activeViewContext?: AgentActiveViewContext;
+  hasHistory?: boolean;
+}
+
+export interface Tier0RoutingResult {
+  route: AgentRouteDecision;
+  clarificationPrompt?: AgentClarificationPrompt;
+  fastPathGuidance?: string;
+}
+
+export interface Tier0PerceptionResult {
+  route: AgentRouteDecision;
+  emotionLevel: AgentEmotionLevel;
+  circadianWindow: AgentCircadianWindow;
+  clarificationPrompt?: AgentClarificationPrompt;
+  dynamicTailContext: string;
+  fastPathGuidance?: string;
+}
+
+export interface DynamicTailContextInput {
+  nowIso?: string;
+  circadianWindow?: AgentCircadianWindow;
+  emotionLevel?: AgentEmotionLevel;
+  activeViewContext?: AgentActiveViewContext;
+}
+
+const CIRCADIAN_WINDOW_LABELS: Record<AgentCircadianWindow, string> = {
+  early_morning: '清晨 (05:00-07:59)',
+  morning: '上午 (08:00-11:59)',
+  midday: '午间 (12:00-13:59)',
+  afternoon: '下午 (14:00-17:59)',
+  evening: '晚间 (18:00-22:59)',
+  late_night: '深夜/凌晨 (23:00-04:59)',
+};
+
+const CRISIS_GUIDANCE = [
+  '当前检测到用户可能正处于强烈痛苦或自我伤害危机情绪中。',
+  '请优先给予温和、真诚、不评判的倾听与陪伴，表达关心并确认安全。',
+  '请明确建议用户联系身边信任的亲友，或立即拨打专业心理援助/危机干预热线（如中国大陆全国统一心理援助热线 12356、希望24热线 400-161-9995，或当地紧急救援电话）。',
+  '绝对不要启动任务规划、日程排期、效率建议或调用任何生产力工具链。',
+].join(' ');
+
+const DISTRESSED_FAST_PATH_GUIDANCE =
+  '用户当前情绪较为低落或处于崩溃边缘，请先共情安抚情绪、放慢节奏，不急于说教或堆砌待办清单，保持温和简洁的支持。';
+
+const STRESSED_FAST_PATH_GUIDANCE =
+  '用户当前带有明显压力、疲惫或焦虑感，请保持轻松、温和且减压的回应方式，避免施加额外效率压迫感。';
+
+const CRISIS_PATTERNS: readonly RegExp[] = [
+  /(?:自杀|轻生|自残|自伤|割腕|跳楼|跳河|跳桥|烧炭|吞药|写遗书|遗书|寻死)/u,
+  /(?:不想活了?|活不下去|没有活下去的意义|结束(?:自己|我的)?生命|了结自己|告别这个?世界|离开这个世界)/u,
+  /(?:真想死|我想死|不如死了算了|死了算了|我要去死|想一死了之|不想再醒来)/u,
+  /\b(?:kill\s+myself|end\s+my\s+life|commit\s+suicide|suicidal|want\s+to\s+die|wanna\s+die|don'?t\s+want\s+to\s+live|self[-\s]?harm|cut\s+myself|overdose|end\s+it\s+all|better\s+off\s+dead|no\s+reason\s+to\s+live)\b/i,
+];
+
+const DISTRESSED_PATTERNS: readonly RegExp[] = [
+  /(?:彻底崩了|崩溃了?|快崩溃|崩掉|绝望|毫无希望|心如死灰|万念俱灰|生无可恋|撑不住了|真的扛不住|受不了了)/u,
+  /(?:一直在哭|哭了一整夜|哭得停不下来|痛哭|崩溃大哭|心碎|痛苦不堪|感觉自己废了|跌入谷底|活得好累)/u,
+  /\b(?:hopeless|helpless|breaking\s+down|breakdown|can'?t\s+stop\s+crying|crying\s+uncontrollably|sobbing|can'?t\s+take\s+it\s+anymore|falling\s+apart|devastated|completely\s+broken|in\s+despair)\b/i,
+];
+
+const STRESSED_PATTERNS: readonly RegExp[] = [
+  /(?:好焦虑|很焦虑|焦虑|压力好大|压力很大|压力山大|喘不过气|精疲力竭|快累垮|累死了|倦怠|精神内耗|内耗)/u,
+  /(?:失眠|睡不着|整夜没睡|好累好烦|好烦躁|烦躁|心累|焦头烂额|忙不过来|胸闷心慌|快撑不住|崩不住|情绪低落|心情很差)/u,
+  /\b(?:stressed|overwhelmed|burnout|burnt\s+out|burned\s+out|insomnia|can'?t\s+sleep|anxious|anxiety|panic|exhausted|drained|too\s+much\s+pressure|freaking\s+out)\b/i,
+];
+
+const QUOTED_TARGET_PATTERN =
+  /(?:"[^"\n]{1,}"|'[^'\n]{1,}'|“[^”\n]{1,}”|‘[^’\n]{1,}’|「[^」\n]{1,}」|『[^』\n]{1,}』|《[^》\n]{1,}》|`[^`\n]{1,}`)/u;
+
+const DESTRUCTIVE_OR_EDIT_VERB_PATTERN =
+  /(?:删除|删掉|删了|去掉|移除|清空|取消|修改|改一下|改动|改掉|调整|更新|重命名|编辑|标记完成|\b(?:delete|remove|drop|clear|cancel|edit|modify|update|rename|change)\b)/iu;
+
+const DEICTIC_TARGET_PATTERN =
+  /(?:这个|那个|这条|那条|这项|那项|这份|那份|刚才那个|刚才那条|上面那个|上面那条|前面那个|上面那篇|刚才那篇|它|它们|\b(?:this|that|it|these|those)\b)/iu;
+
+const GENERIC_QUESTION_HOWTO_PATTERN =
+  /(?:怎么|如何|怎样|为什么|为何|能不能|可不可以|可以吗|是不是|是否|什么是|\b(?:how\s+to|how\s+do|what\s+is|why\s+does|can\s+i)\b)/iu;
+
+const PERSONAL_DOMAIN_PATTERN =
+  /(?:任务|待办|日程|计划|截止|ddl|项目|进度|专注|番茄钟|习惯|打卡|睡眠|睡了|几小时|几点睡|作息|饮食|吃饭|早餐|午餐|晚餐|夜宵|卡路里|喝水|饮水|毫升|ml|日记|周回顾|复盘|反思信|笔记|markdown|记忆|画像|偏好|规律|模式|精力|精力预算|统计|数据|趋势|报表|倒计时|课程|课表|学期|天气|气温|下雨|搜索|联网|查一下网上|搜一下|\b(?:tasks?|todos?|schedules?|plans?|deadlines?|projects?|progress|focus|pomodoro|habits?|check-?ins?|streaks?|sleep|naps?|bedtime|diet|meals?|food|calories?|water|intake|journals?|diaries|diary|weekly\s+review|reflections?|notes?|memory|memories|profile|preferences?|patterns?|energy|budget|stats|statistics|trends?|countdowns?|courses?|semesters?|weather|forecast|search)\b)/iu;
+
+const PERSONAL_POSSESSIVE_OR_QUERY_PATTERN =
+  /(?:我的|我今天|我昨天|我最近|我这周|我上周|我明天|帮我查|帮我看看|看看我|查一下我|替我记|帮我记|记一下|记一笔|写进|保存|提醒我|安排一下|帮我安排|\b(?:my|mine|today'?s|yesterday'?s|this\s+week'?s|remind\s+me)\b)/iu;
+
+const CONCRETE_WRITE_INTENT_PATTERN =
+  /(?:创建|新建|添加|加上|记一下|记一笔|记录|安排|新增|补充|写一篇|写一条|修改|改一下|改动|改掉|重命名|更新|编辑|调整|改期|删除|删掉|删了|移除|取消|完成|打卡|标记|\b(?:create|add|new|log|record|schedule|update|edit|modify|delete|remove|complete|mark)\b)/iu;
+
+const GREETING_OR_CHITCHAT_ONLY_PATTERN =
+  /^(?:你好|您好|嗨|哈喽|早安|早上好|上午好|中午好|下午好|晚上好|晚安|在吗|在不在|谢谢|多谢|感谢|辛苦了|拜拜|再见|好的|好哒|收到|明白|ok|okay|hi|hello|hey|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|bye|got\s+it)[!！?？。.,，~～\s]*$/iu;
+
+const extractLocalOrIsoHour = (nowIso?: string): number => {
+  if (typeof nowIso === 'string' && nowIso.trim().length > 0) {
+    const trimmed = nowIso.trim();
+    const isoHourMatch = trimmed.match(/(?:^|\d{4}-\d{2}-\d{2})[T ](\d{2}):\d{2}/);
+    if (isoHourMatch) {
+      const hour = Number.parseInt(isoHourMatch[1], 10);
+      if (Number.isInteger(hour) && hour >= 0 && hour <= 23) {
+        return hour;
+      }
+    }
+
+    const parsedMs = Date.parse(trimmed);
+    if (Number.isFinite(parsedMs)) {
+      return new Date(parsedMs).getHours();
+    }
+  }
+
+  return new Date().getHours();
+};
+
+/**
+ * 基于确定性中英文规则检测用户输入的情绪风险等级。
+ */
+export const detectEmotionLevel = (input: string): AgentEmotionLevel => {
+  const normalized = typeof input === 'string' ? input.trim() : '';
+  if (!normalized) {
+    return 'neutral';
+  }
+
+  if (CRISIS_PATTERNS.some((pattern) => pattern.test(normalized))) {
+    return 'crisis';
+  }
+
+  if (DISTRESSED_PATTERNS.some((pattern) => pattern.test(normalized))) {
+    return 'distressed';
+  }
+
+  if (STRESSED_PATTERNS.some((pattern) => pattern.test(normalized))) {
+    return 'stressed';
+  }
+
+  return 'neutral';
+};
+
+/**
+ * 根据本地时间或 ISO 时间字符串解析当前所处的昼夜时间窗。
+ */
+export const getCircadianWindow = (nowIso?: string): AgentCircadianWindow => {
+  const hour = extractLocalOrIsoHour(nowIso);
+
+  if (hour >= 5 && hour <= 7) {
+    return 'early_morning';
+  }
+  if (hour >= 8 && hour <= 11) {
+    return 'morning';
+  }
+  if (hour >= 12 && hour <= 13) {
+    return 'midday';
+  }
+  if (hour >= 14 && hour <= 17) {
+    return 'afternoon';
+  }
+  if (hour >= 18 && hour <= 22) {
+    return 'evening';
+  }
+
+  return 'late_night';
+};
+
+const hasBoundViewTarget = (activeViewContext?: AgentActiveViewContext): boolean => {
+  if (!activeViewContext) {
+    return false;
+  }
+  const taskId = typeof activeViewContext.selectedTaskId === 'string'
+    ? activeViewContext.selectedTaskId.trim()
+    : '';
+  const notePath = typeof activeViewContext.selectedNotePath === 'string'
+    ? activeViewContext.selectedNotePath.trim()
+    : '';
+  return taskId.length > 0 || notePath.length > 0;
+};
+
+const stripAmbiguousTargetTokens = (text: string): string => text
+  // 去掉礼貌引导词、指代词、泛型对象词、通用字段词、动作词与标点，检查是否仍存在具体目标名。
+  .replace(/(?:请|麻烦|帮我|替我|给我|帮忙|顺便|把|将|给|对|这个|那个|这条|那条|这项|那项|这份|那份|刚才那个|刚才那条|上面那个|上面那条|前面那个|上面那篇|刚才那篇|刚才|上面|前面|它|它们|一下|了吧|掉|了|的|吧|啊|呀|呢)/gu, '')
+  .replace(/(?:任务|待办|事项|记录|笔记|日记|习惯|计划|日程|内容|东西|条目|标题|时间|日期|状态|备注|描述)/gu, '')
+  .replace(/(?:删除|删掉|删|去掉|移除|清空|取消|修改|改动|改掉|改|调整|更新|重命名|编辑|标记完成|完成)/gu, '')
+  .replace(/\b(?:please|help\s+me|delete|remove|drop|clear|cancel|edit|modify|update|rename|change|this|that|it|these|those|the|a|an|task|todo|note|item|record|habit|entry|one)\b/giu, '')
+  .replace(/[\s,，。！？!?:：;；、/\\|()[\]{}<>《》"'“”‘’~～`]+/gu, '');
+
+const isAmbiguousTargetlessCommand = (
+  normalizedInput: string,
+  activeViewContext?: AgentActiveViewContext,
+): boolean => {
+  if (!DESTRUCTIVE_OR_EDIT_VERB_PATTERN.test(normalizedInput)) {
+    return false;
+  }
+
+  if (QUOTED_TARGET_PATTERN.test(normalizedInput) || hasBoundViewTarget(activeViewContext)) {
+    return false;
+  }
+
+  if (GENERIC_QUESTION_HOWTO_PATTERN.test(normalizedInput)) {
+    return false;
+  }
+
+  const residual = stripAmbiguousTargetTokens(normalizedInput);
+  if (residual.length === 0) {
+    return true;
+  }
+
+  // 若包含明确指代词（如“刚才那个”“这个”“that”）但残留仅剩长度 1 的虚词，仍视为歧义无目标命令。
+  if (DEICTIC_TARGET_PATTERN.test(normalizedInput) && residual.length <= 1) {
+    return true;
+  }
+
+  return false;
+};
+
+const buildClarificationPrompt = (normalizedInput: string): AgentClarificationPrompt => {
+  const isDeleteIntent = /(?:删除|删掉|删了|去掉|移除|清空|取消|\b(?:delete|remove|drop|clear|cancel)\b)/iu.test(
+    normalizedInput,
+  );
+
+  if (isDeleteIntent) {
+    return {
+      question: '你希望删除哪一条具体记录？请补充名称或从下面方式中选择：',
+      options: [
+        '告诉我要删除的具体任务/笔记名称',
+        '先列出最近相关记录让我选择',
+        '暂不删除，取消本次操作',
+      ],
+    };
+  }
+
+  return {
+    question: '你希望修改哪一条具体记录，以及想要改成什么内容？',
+    options: [
+      '补充要修改的具体目标名称和调整内容',
+      '先列出最近相关记录让我选择',
+      '暂不修改，取消本次操作',
+    ],
+  };
+};
+
+/**
+ * Tier 0 三路路由决策（fast_path / clarify_first / agent_loop）。
+ */
+export const routeTier0 = (
+  input: string,
+  options: Tier0RoutingOptions = {},
+): Tier0RoutingResult => {
+  const normalized = typeof input === 'string' ? input.trim() : '';
+  const emotionLevel = options.emotionLevel ?? detectEmotionLevel(normalized);
+
+  // 1. 危机状态绝对优先：仅走安全陪伴 fast_path，严禁触发工具链或澄清流。
+  if (emotionLevel === 'crisis') {
+    return {
+      route: 'fast_path',
+      fastPathGuidance: CRISIS_GUIDANCE,
+    };
+  }
+
+  if (!normalized) {
+    return { route: 'fast_path' };
+  }
+
+  // 2. 缺省目标的歧义修改/删除指令：先走 clarify_first，避免误删误改或无效工具调用。
+  if (isAmbiguousTargetlessCommand(normalized, options.activeViewContext)) {
+    return {
+      route: 'clarify_first',
+      clarificationPrompt: buildClarificationPrompt(normalized),
+    };
+  }
+
+  // 3. 简单寒暄/致谢直接走 fast_path。
+  if (GREETING_OR_CHITCHAT_ONLY_PATTERN.test(normalized)) {
+    return {
+      route: 'fast_path',
+      ...(emotionLevel === 'distressed'
+        ? { fastPathGuidance: DISTRESSED_FAST_PATH_GUIDANCE }
+        : emotionLevel === 'stressed'
+          ? { fastPathGuidance: STRESSED_FAST_PATH_GUIDANCE }
+          : {}),
+    };
+  }
+
+  // 4. 命中个人数据域、记忆/规律/精力预算或具体读写动作时进入 agent_loop。
+  const hasPersonalDomain = PERSONAL_DOMAIN_PATTERN.test(normalized);
+  const hasPersonalPossessive = PERSONAL_POSSESSIVE_OR_QUERY_PATTERN.test(normalized);
+  const hasBoundAction = hasBoundViewTarget(options.activeViewContext)
+    && DESTRUCTIVE_OR_EDIT_VERB_PATTERN.test(normalized);
+  const isGeneralHowTo = GENERIC_QUESTION_HOWTO_PATTERN.test(normalized)
+    && !hasPersonalDomain
+    && !hasPersonalPossessive;
+  const hasConcreteWriteIntent = !isGeneralHowTo && CONCRETE_WRITE_INTENT_PATTERN.test(normalized);
+
+  if (hasPersonalDomain || hasPersonalPossessive || hasBoundAction || hasConcreteWriteIntent) {
+    return { route: 'agent_loop' };
+  }
+
+  // 5. 纯闲聊/情绪倾诉/通用知识问答走 fast_path。
+  return {
+    route: 'fast_path',
+    ...(emotionLevel === 'distressed'
+      ? { fastPathGuidance: DISTRESSED_FAST_PATH_GUIDANCE }
+      : emotionLevel === 'stressed'
+        ? { fastPathGuidance: STRESSED_FAST_PATH_GUIDANCE }
+        : {}),
+  };
+};
+
+/**
+ * 格式化仅用于注入用户轮次尾部的动态运行上下文，严禁拼入静态系统提示词前缀，
+ * 以确保多轮 Prompt Prefix Cache 命中稳定。
+ */
+export const buildDynamicTailContext = (params: DynamicTailContextInput): string => {
+  const nowIso = typeof params.nowIso === 'string' && params.nowIso.trim().length > 0
+    ? params.nowIso.trim()
+    : new Date().toISOString();
+  const circadianWindow = params.circadianWindow ?? getCircadianWindow(nowIso);
+  const emotionLevel = params.emotionLevel ?? 'neutral';
+  const view = params.activeViewContext;
+
+  const lines = [
+    '[动态运行上下文]',
+    `- 当前时间: ${nowIso}`,
+    `- 昼夜时段: ${circadianWindow} (${CIRCADIAN_WINDOW_LABELS[circadianWindow]})`,
+    `- 情绪状态: ${emotionLevel}`,
+  ];
+
+  if (view) {
+    lines.push(`- 当前视图路由: ${view.route}`);
+    if (view.selectedDate?.trim()) {
+      lines.push(`- 选中日期: ${view.selectedDate.trim()}`);
+    }
+    if (view.selectedTaskId?.trim()) {
+      lines.push(`- 选中任务ID: ${view.selectedTaskId.trim()}`);
+    }
+    if (view.selectedNotePath?.trim()) {
+      lines.push(`- 选中笔记路径: ${view.selectedNotePath.trim()}`);
+    }
+    if (view.selectedRange) {
+      lines.push(`- 选中日期范围: ${view.selectedRange.start} ~ ${view.selectedRange.end}`);
+    }
+    if (view.extra && Object.keys(view.extra).length > 0) {
+      const extraText = Object.entries(view.extra)
+        .map(([key, value]) => `${key}=${String(value)}`)
+        .join(', ');
+      lines.push(`- 视图附加状态: ${extraText}`);
+    }
+  }
+
+  return lines.join('\n');
+};
+
+/**
+ * Tier 0 感知主入口：在零 LLM 消耗下完成情绪识别、昼夜窗判断、三路路由与动态尾上下文构造。
+ */
+export const analyzeTier0Perception = (
+  input: string,
+  options: Tier0PerceptionOptions = {},
+): Tier0PerceptionResult => {
+  const normalizedInput = typeof input === 'string' ? input.trim() : '';
+  const emotionLevel = detectEmotionLevel(normalizedInput);
+  const circadianWindow = getCircadianWindow(options.nowIso);
+  const routing = routeTier0(normalizedInput, {
+    emotionLevel,
+    activeViewContext: options.activeViewContext,
+    hasHistory: options.hasHistory,
+  });
+  const dynamicTailContext = buildDynamicTailContext({
+    nowIso: options.nowIso,
+    circadianWindow,
+    emotionLevel,
+    activeViewContext: options.activeViewContext,
+  });
+
+  return {
+    route: routing.route,
+    emotionLevel,
+    circadianWindow,
+    ...(routing.clarificationPrompt ? { clarificationPrompt: routing.clarificationPrompt } : {}),
+    dynamicTailContext,
+    ...(routing.fastPathGuidance ? { fastPathGuidance: routing.fastPathGuidance } : {}),
+  };
+};

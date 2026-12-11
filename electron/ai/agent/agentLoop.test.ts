@@ -1,0 +1,1280 @@
+// @vitest-environment node
+import Database from 'better-sqlite3';
+import { describe, expect, it, vi } from 'vitest';
+import { ensureSchema } from '../../storage/schema';
+import { createAgentPendingRunRepository } from '../../storage/agentPendingRunRepository';
+import type {
+  AgentExpectedVersion,
+  AgentPendingActionDraft,
+  AgentRunInput,
+} from '../../../src/types/aiAgent';
+import type {
+  AgentMessage,
+  AgentStepRequest,
+  AgentStepSuccess,
+} from '../agentToolTypes';
+import { ProviderRunCancelledError, type AIProviderRegistry } from '../providerRegistry';
+import type { AIStreamDeltaKind } from '../streamBridge';
+import type {
+  AgentRegisteredTool,
+  AgentToolBus,
+  AgentToolContext,
+  AgentToolExecutionOutcome,
+} from '../tools/toolContract';
+import {
+  rejectPendingAgentRun,
+  resumeAgentLoop,
+  runAgentLoop,
+} from './agentLoop';
+
+const createTestRegistry = (
+  runAgentStepImpl: (request: AgentStepRequest) => Promise<AgentStepSuccess>,
+): AIProviderRegistry => ({
+  get: () => ({
+    kind: 'openai-compatible',
+    listModels: async () => [],
+    validateConnection: async () => ({ surface: 'responses', message: 'ok' }),
+    parseInput: async () => ({ surface: 'responses', message: 'ok', rawResult: {} }),
+    runChat: async () => ({ surface: 'responses', message: 'ok', text: 'ok' }),
+    runAgentStep: runAgentStepImpl,
+  }),
+});
+
+const createMockToolBus = (
+  tools: AgentRegisteredTool[],
+  onExecute?: (
+    call: { id: string; name: string; args: Record<string, unknown> },
+    ctx: AgentToolContext,
+  ) => Promise<AgentToolExecutionOutcome> | AgentToolExecutionOutcome,
+): AgentToolBus => {
+  const byName = new Map(tools.map((tool) => [tool.definition.name, tool]));
+  return {
+    listDefinitions: (allowedTools) => {
+      const list = Array.from(byName.values());
+      return (allowedTools
+        ? list.filter((tool) => allowedTools.has(tool.definition.name))
+        : list
+      ).map((tool) => tool.definition);
+    },
+    getTool: (name) => byName.get(name),
+    executeToolCall: async (call, ctx) => {
+      if (onExecute) {
+        return onExecute(call, ctx);
+      }
+      const registered = byName.get(call.name);
+      if (!registered) {
+        return {
+          kind: 'blocked',
+          code: 'not_found',
+          message: `Unknown tool: ${call.name}`,
+          recoverable: false,
+        };
+      }
+      return registered.execute(call.args, ctx);
+    },
+  };
+};
+
+const createBaseInput = (overrides: Partial<AgentRunInput> = {}): AgentRunInput => ({
+  runId: 'run-test-1',
+  sessionId: 'sess-test-1',
+  assistantMessageId: 'msg-test-1',
+  providerPreset: 'openai',
+  baseUrl: 'https://api.openai.com/v1',
+  model: 'gpt-4.1-mini',
+  input: '帮我查一下今天的任务',
+  nowIso: '2026-12-11T09:30:00+08:00',
+  ...overrides,
+});
+
+const LIST_TASKS_TOOL: AgentRegisteredTool = {
+  definition: {
+    name: 'list_tasks',
+    description: '查询指定日期任务列表',
+    parameters: {
+      type: 'object',
+      properties: {
+        date: { type: 'string' },
+        tag: { type: 'string' },
+      },
+      required: ['date'],
+    },
+  },
+  riskTier: 'read',
+  readOnly: true,
+  execute: async (args) => ({
+    kind: 'ok',
+    summary: `查询到 ${String(args.date ?? '今日')} 共 2 条任务`,
+    data: { tasks: [{ id: 't1', title: '复习高数' }, { id: 't2', title: '写周报' }] },
+  }),
+};
+
+const CREATE_TASK_TOOL: AgentRegisteredTool = {
+  definition: {
+    name: 'create_task',
+    description: '创建新任务（Tier B 审批）',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        planDate: { type: 'string' },
+      },
+      required: ['title'],
+    },
+  },
+  riskTier: 'tier_b',
+  readOnly: false,
+  execute: async (args, ctx) => {
+    const callId = ctx.currentToolCallId ?? 'unknown-call';
+    const title = typeof args.title === 'string' ? args.title.trim() : '';
+    if (!title) {
+      return {
+        kind: 'blocked',
+        code: 'invalid_args',
+        message: 'title 不能为空',
+        recoverable: true,
+      };
+    }
+
+    if (ctx.approvedToolCallIds?.has(callId)) {
+      return {
+        kind: 'ok',
+        summary: `已创建任务「${title}」`,
+        undoToken: `undo_${callId}`,
+        mutatedCollections: ['tasks'],
+        data: { id: `task_${callId}`, title, planDate: args.planDate ?? '2026-12-11' },
+      };
+    }
+
+    const draft: AgentPendingActionDraft = {
+      toolCallId: callId,
+      toolName: 'create_task',
+      riskTier: 'tier_b',
+      label: `创建任务：${title}`,
+      summary: `将在 ${String(args.planDate ?? '2026-12-11')} 创建任务「${title}」`,
+      args,
+      expectedVersions: [{ collection: 'tasks', entityId: 'collection:tasks', expectedUpdatedAt: 'v1' }],
+      idempotencyKey: `idem_${ctx.runId}_${callId}`,
+    };
+    return { kind: 'needs_approval', draft };
+  },
+};
+
+const DELETE_TASK_TOOL: AgentRegisteredTool = {
+  definition: {
+    name: 'delete_task',
+    description: '删除任务（Tier B 审批）',
+    parameters: {
+      type: 'object',
+      properties: {
+        taskId: { type: 'string' },
+      },
+      required: ['taskId'],
+    },
+  },
+  riskTier: 'tier_b',
+  readOnly: false,
+  execute: async (args, ctx) => {
+    const callId = ctx.currentToolCallId ?? 'unknown-call';
+    const taskId = String(args.taskId ?? '');
+    if (ctx.approvedToolCallIds?.has(callId)) {
+      return {
+        kind: 'ok',
+        summary: `已删除任务 ${taskId}`,
+        mutatedCollections: ['tasks'],
+        data: { deletedId: taskId },
+      };
+    }
+    return {
+      kind: 'needs_approval',
+      draft: {
+        toolCallId: callId,
+        toolName: 'delete_task',
+        riskTier: 'tier_b',
+        label: `删除任务 ${taskId}`,
+        summary: `将删除任务 ${taskId}`,
+        args,
+        expectedVersions: [{ collection: 'tasks', entityId: taskId, expectedUpdatedAt: '2026-12-11T08:00:00Z' }],
+        idempotencyKey: `idem_${ctx.runId}_${callId}`,
+      },
+    };
+  },
+};
+
+const createInMemoryPendingRepo = () => {
+  const db = new Database(':memory:');
+  ensureSchema(db);
+  const pendingRunRepo = createAgentPendingRunRepository(db);
+  return { db, pendingRunRepo };
+};
+
+describe('agentLoop', () => {
+  describe('preflight & Tier 0 entry', () => {
+    it('fails preflight cleanly on invalid preset, missing apiKey, missing/placeholder baseUrl, missing model, and blank input', async () => {
+      const toolBus = createMockToolBus([LIST_TASKS_TOOL]);
+      const stepSpy = vi.fn();
+      const registry = createTestRegistry(stepSpy);
+
+      const badPreset = await runAgentLoop(
+        createBaseInput({ providerPreset: 'nonexistent-preset' as AgentRunInput['providerPreset'] }),
+        { apiKey: 'sk-ok', toolBus, registry },
+      );
+      expect(badPreset.status).toBe('error');
+      expect(badPreset.error?.code).toBe('unknown');
+
+      const missingKey = await runAgentLoop(createBaseInput(), {
+        apiKey: '  ',
+        toolBus,
+        registry,
+      });
+      expect(missingKey.status).toBe('error');
+      expect(missingKey.error?.code).toBe('missing-api-key');
+
+      const missingBaseUrl = await runAgentLoop(createBaseInput({ baseUrl: '' }), {
+        apiKey: 'sk-ok',
+        toolBus,
+        registry,
+      });
+      expect(missingBaseUrl.status).toBe('error');
+      expect(missingBaseUrl.error?.code).toBe('missing-base-url');
+
+      const placeholderBaseUrl = await runAgentLoop(
+        createBaseInput({
+          providerPreset: 'azure-openai',
+          baseUrl: 'https://your-resource.openai.azure.com/openai/v1',
+        }),
+        { apiKey: 'sk-ok', toolBus, registry },
+      );
+      expect(placeholderBaseUrl.status).toBe('error');
+      expect(placeholderBaseUrl.error?.code).toBe('missing-base-url');
+
+      const missingModel = await runAgentLoop(createBaseInput({ model: '  ' }), {
+        apiKey: 'sk-ok',
+        toolBus,
+        registry,
+      });
+      expect(missingModel.status).toBe('error');
+      expect(missingModel.error?.code).toBe('missing-model');
+
+      const blankInput = await runAgentLoop(createBaseInput({ input: '   ' }), {
+        apiKey: 'sk-ok',
+        toolBus,
+        registry,
+      });
+      expect(blankInput.status).toBe('error');
+      expect(blankInput.error?.code).toBe('missing-input');
+      expect(stepSpy).not.toHaveBeenCalled();
+    });
+
+    it('returns clarify_required immediately with 0 LLM calls on targetless destructive command', async () => {
+      const toolBus = createMockToolBus([LIST_TASKS_TOOL]);
+      const stepSpy = vi.fn();
+
+      const result = await runAgentLoop(
+        createBaseInput({ input: '把那个任务删掉' }),
+        { apiKey: 'sk-ok', toolBus, registry: createTestRegistry(stepSpy) },
+      );
+
+      expect(result.ok).toBe(true);
+      expect(result.status).toBe('clarify_required');
+      expect(result.route).toBe('clarify_first');
+      expect(result.clarificationPrompt?.options.length).toBeGreaterThanOrEqual(2);
+      expect(stepSpy).not.toHaveBeenCalled();
+    });
+
+    it('runs fast_path with tools: undefined, streams deltas cleanly, keeps static systemPrompt intact, and overrides crisis safely', async () => {
+      const toolBus = createMockToolBus([LIST_TASKS_TOOL]);
+      const capturedRequests: AgentStepRequest[] = [];
+      const streamEvents: Array<{ kind: AIStreamDeltaKind; payload: string }> = [];
+
+      const registry = createTestRegistry(async (request) => {
+        capturedRequests.push(request);
+        request.onDelta?.onReasoningDelta?.('共情思考');
+        request.onDelta?.onTextDelta?.('我在这里听你说，');
+        request.onDelta?.onTextDelta?.('安全最重要。');
+        return {
+          surface: 'responses',
+          message: 'ok',
+          text: '我在这里听你说，安全最重要。',
+          reasoning: '共情思考',
+          toolCalls: [],
+          finishReason: 'stop',
+          usage: { promptTokens: 80, completionTokens: 20, cachedInputTokens: 50 },
+        };
+      });
+
+      const result = await runAgentLoop(
+        createBaseInput({
+          input: '我真的不想活了，帮我安排今天任务',
+          enableStreaming: true,
+          activeViewContext: { route: '/tasks', selectedDate: '2026-12-11' },
+        }),
+        {
+          apiKey: 'sk-ok',
+          toolBus,
+          registry,
+          systemPrompt: 'STATIC_PREFIX_PROMPT',
+          onStreamDelta: (_runId, event) => streamEvents.push(event),
+        },
+      );
+
+      expect(result.ok).toBe(true);
+      expect(result.status).toBe('completed');
+      expect(result.route).toBe('fast_path');
+      expect(result.emotionLevel).toBe('crisis');
+      expect(result.toolTrace).toEqual([]);
+      expect(capturedRequests).toHaveLength(1);
+      expect(capturedRequests[0].tools).toBeUndefined();
+      // Static prefix system prompt MUST NOT be mutated with dynamic tail context!
+      expect(capturedRequests[0].systemPrompt).toBe('STATIC_PREFIX_PROMPT');
+      const lastUserMsg = capturedRequests[0].messages[capturedRequests[0].messages.length - 1];
+      expect(lastUserMsg.content).toContain('[动态运行上下文]');
+      expect(lastUserMsg.content).toContain('心理援助');
+      expect(streamEvents.map((e) => e.kind)).toEqual([
+        'reasoning-delta',
+        'text-delta',
+        'text-delta',
+        'done',
+      ]);
+      expect(result.usageSummary.steps).toBe(1);
+      expect(result.usageSummary.cachedInputTokens).toBe(50);
+    });
+  });
+
+  describe('agent_loop mechanics, budgets, dedup cache, stagnation & self-repair', () => {
+    it('executes multi-step tool loop, freezes tool definitions, preserves static systemPrompt, and reaches soft landing at maxSteps - 1', async () => {
+      const toolBus = createMockToolBus([CREATE_TASK_TOOL, LIST_TASKS_TOOL]);
+      const requests: AgentStepRequest[] = [];
+      let callCount = 0;
+
+      const registry = createTestRegistry(async (request) => {
+        requests.push(request);
+        callCount += 1;
+        if (callCount === 1) {
+          return {
+            surface: 'responses',
+            message: 'step1',
+            text: '',
+            toolCalls: [{
+              id: 'c1',
+              name: 'list_tasks',
+              argumentsRaw: '{"date":"2026-12-11"}',
+              argumentsParsed: { date: '2026-12-11' },
+            }],
+            finishReason: 'tool_calls',
+            usage: { promptTokens: 200, completionTokens: 20, cachedInputTokens: 100 },
+          };
+        }
+        if (callCount === 2) {
+          // Return another read with a different arg so step 2 (maxSteps=3 -> index 2) hits soft landing
+          return {
+            surface: 'responses',
+            message: 'step2',
+            text: '',
+            toolCalls: [{
+              id: 'c2',
+              name: 'list_tasks',
+              argumentsRaw: '{"date":"2026-12-12"}',
+              argumentsParsed: { date: '2026-12-12' },
+            }],
+            finishReason: 'tool_calls',
+            usage: { promptTokens: 240, completionTokens: 22, cachedInputTokens: 180 },
+          };
+        }
+        return {
+          surface: 'responses',
+          message: 'step3',
+          text: '今天有复习高数和写周报两项任务，明天暂无任务。',
+          toolCalls: [],
+          finishReason: 'stop',
+          usage: { promptTokens: 260, completionTokens: 30, cachedInputTokens: 210 },
+        };
+      });
+
+      const result = await runAgentLoop(
+        createBaseInput({ maxSteps: 3 }),
+        {
+          apiKey: 'sk-ok',
+          toolBus,
+          registry,
+          systemPrompt: 'STATIC_AGENT_PREFIX',
+        },
+      );
+
+      expect(result.ok).toBe(true);
+      expect(result.status).toBe('completed');
+      expect(result.replyText).toContain('复习高数');
+      expect(result.toolTrace).toHaveLength(2);
+      expect(result.usageSummary).toMatchObject({
+        promptTokens: 700,
+        completionTokens: 72,
+        cachedInputTokens: 490,
+        steps: 3,
+      });
+
+      // All steps receive exact same static systemPrompt; steps 0 & 1 have sorted frozen tools
+      expect(requests.map((r) => r.systemPrompt)).toEqual([
+        'STATIC_AGENT_PREFIX',
+        'STATIC_AGENT_PREFIX',
+        'STATIC_AGENT_PREFIX',
+      ]);
+      expect(requests[0].tools?.map((t) => t.name)).toEqual(['create_task', 'list_tasks']);
+      expect(requests[1].tools?.map((t) => t.name)).toEqual(['create_task', 'list_tasks']);
+      // Soft landing at step === maxSteps - 1 passes tools: [] and toolChoice: 'none'
+      expect(requests[2].tools).toEqual([]);
+      expect(requests[2].toolChoice).toBe('none');
+    });
+
+    it('stops cleanly when wall-clock budgetMs is exceeded between steps', async () => {
+      const toolBus = createMockToolBus([LIST_TASKS_TOOL]);
+      let stepIndex = 0;
+
+      const registry = createTestRegistry(async () => {
+        stepIndex += 1;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+        return {
+          surface: 'responses',
+          message: 'ok',
+          text: '',
+          toolCalls: [{
+            id: `c_${stepIndex}`,
+            name: 'list_tasks',
+            argumentsRaw: '{"date":"2026-12-11"}',
+            argumentsParsed: { date: '2026-12-11' },
+          }],
+          finishReason: 'tool_calls',
+        };
+      });
+
+      const result = await runAgentLoop(
+        createBaseInput({ maxSteps: 6 }),
+        {
+          apiKey: 'sk-ok',
+          toolBus,
+          registry,
+          budgetMs: 10,
+        },
+      );
+
+      expect(result.ok).toBe(false);
+      expect(result.status).toBe('error');
+      expect(result.error?.code).toBe('budget_exceeded');
+      expect(stepIndex).toBe(1);
+      expect(result.replyText).toContain('list_tasks');
+    });
+
+    it('deduplicates repeated read-only calls using canonicalized args cache and marks fromCache: true', async () => {
+      const executeSpy = vi.fn(async () => ({
+        kind: 'ok' as const,
+        summary: '查到 2 条任务',
+        data: [{ id: 't1' }],
+      }));
+      const toolBus = createMockToolBus([LIST_TASKS_TOOL], executeSpy);
+      let llmStep = 0;
+
+      const registry = createTestRegistry(async () => {
+        llmStep += 1;
+        if (llmStep === 1) {
+          return {
+            surface: 'responses',
+            message: 'step1',
+            text: '',
+            toolCalls: [{
+              id: 'c1',
+              name: 'list_tasks',
+              argumentsRaw: '{"date":"2026-12-11","tag":"study"}',
+              argumentsParsed: { date: '2026-12-11', tag: 'study' },
+            }],
+            finishReason: 'tool_calls',
+          };
+        }
+        if (llmStep === 2) {
+          return {
+            surface: 'responses',
+            message: 'step2',
+            text: '',
+            // Keys in reverse order -> identical canonical signature!
+            toolCalls: [{
+              id: 'c2',
+              name: 'list_tasks',
+              argumentsRaw: '{"tag":"study","date":"2026-12-11"}',
+              argumentsParsed: { tag: 'study', date: '2026-12-11' },
+            }],
+            finishReason: 'tool_calls',
+          };
+        }
+        return {
+          surface: 'responses',
+          message: 'done',
+          text: '已完成查询。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const result = await runAgentLoop(createBaseInput(), {
+        apiKey: 'sk-ok',
+        toolBus,
+        registry,
+      });
+
+      expect(result.status).toBe('completed');
+      expect(executeSpy).toHaveBeenCalledTimes(1);
+      expect(result.toolTrace).toHaveLength(2);
+      expect(result.toolTrace[0].fromCache).toBe(false);
+      expect(result.toolTrace[1].fromCache).toBe(true);
+    });
+
+    it('breaks consecutive repeat loops (>= 2 repeats) and A->B->A->B ping-pong loops cleanly', async () => {
+      const executeSpy = vi.fn(async (call) => ({
+        kind: 'ok' as const,
+        summary: `ran ${call.name}`,
+        data: {},
+      }));
+      const toolBus = createMockToolBus([LIST_TASKS_TOOL], executeSpy);
+      const seenRequests: AgentStepRequest[] = [];
+
+      // Case 1: consecutive A -> A -> A forces final answer on step 3
+      let stepRepeat = 0;
+      const repeatResult = await runAgentLoop(createBaseInput({ maxSteps: 8 }), {
+        apiKey: 'sk-ok',
+        toolBus,
+        registry: createTestRegistry(async (req) => {
+          seenRequests.push(req);
+          stepRepeat += 1;
+          if (req.toolChoice === 'none') {
+            return {
+              surface: 'responses',
+              message: 'forced',
+              text: '我已停止重复查询并整理出结论。',
+              toolCalls: [],
+              finishReason: 'stop',
+            };
+          }
+          return {
+            surface: 'responses',
+            message: `repeat_${stepRepeat}`,
+            text: '',
+            toolCalls: [{
+              id: `rep_${stepRepeat}`,
+              name: 'list_tasks',
+              argumentsRaw: '{"date":"2026-12-11"}',
+              argumentsParsed: { date: '2026-12-11' },
+            }],
+            finishReason: 'tool_calls',
+          };
+        }),
+      });
+
+      expect(repeatResult.status).toBe('completed');
+      expect(repeatResult.replyText).toContain('停止重复');
+      expect(seenRequests.length).toBe(4);
+      expect(seenRequests[3].tools).toEqual([]);
+      expect(seenRequests[3].toolChoice).toBe('none');
+
+      // Case 2: ping-pong A -> B -> A -> B (depth 4)
+      const toolB: AgentRegisteredTool = {
+        ...LIST_TASKS_TOOL,
+        definition: { ...LIST_TASKS_TOOL.definition, name: 'get_sleep' },
+      };
+      const pingPongBus = createMockToolBus([LIST_TASKS_TOOL, toolB], executeSpy);
+      const ppRequests: AgentStepRequest[] = [];
+      let ppStep = 0;
+
+      const pingPongResult = await runAgentLoop(createBaseInput({ maxSteps: 10 }), {
+        apiKey: 'sk-ok',
+        toolBus: pingPongBus,
+        registry: createTestRegistry(async (req) => {
+          ppRequests.push(req);
+          ppStep += 1;
+          if (req.toolChoice === 'none') {
+            return {
+              surface: 'responses',
+              message: 'pp-final',
+              text: '已终止交替循环并汇总答案。',
+              toolCalls: [],
+              finishReason: 'stop',
+            };
+          }
+          const name = ppStep % 2 === 1 ? 'list_tasks' : 'get_sleep';
+          return {
+            surface: 'responses',
+            message: `pp_${ppStep}`,
+            text: '',
+            toolCalls: [{
+              id: `pp_${ppStep}`,
+              name,
+              argumentsRaw: '{"date":"2026-12-11"}',
+              argumentsParsed: { date: '2026-12-11' },
+            }],
+            finishReason: 'tool_calls',
+          };
+        }),
+      });
+
+      expect(pingPongResult.status).toBe('completed');
+      expect(pingPongResult.replyText).toContain('汇总答案');
+      expect(ppRequests.length).toBe(5);
+      expect(ppRequests[4].tools).toEqual([]);
+      expect(ppRequests[4].toolChoice).toBe('none');
+    });
+
+    it('supports recoverable arg validation self-repair and stops after >= 3 consecutive tool failures', async () => {
+      const toolBus = createMockToolBus([CREATE_TASK_TOOL, LIST_TASKS_TOOL]);
+      const requests: AgentStepRequest[] = [];
+
+      // First: parseError on step 0 -> self-repair guidance -> succeeds on step 1
+      let repairStep = 0;
+      const repairedResult = await runAgentLoop(
+        createBaseInput({ input: '帮我查今天任务' }),
+        {
+          apiKey: 'sk-ok',
+          toolBus,
+          registry: createTestRegistry(async (req) => {
+            requests.push(req);
+            repairStep += 1;
+            if (repairStep === 1) {
+              return {
+                surface: 'responses',
+                message: 'bad-json',
+                text: '',
+                toolCalls: [{
+                  id: 'bad_1',
+                  name: 'list_tasks',
+                  argumentsRaw: '{"date":',
+                  parseError: 'Unexpected end of JSON input',
+                }],
+                finishReason: 'tool_calls',
+              };
+            }
+            if (repairStep === 2) {
+              return {
+                surface: 'responses',
+                message: 'fixed',
+                text: '',
+                toolCalls: [{
+                  id: 'good_1',
+                  name: 'list_tasks',
+                  argumentsRaw: '{"date":"2026-12-11"}',
+                  argumentsParsed: { date: '2026-12-11' },
+                }],
+                finishReason: 'tool_calls',
+              };
+            }
+            return {
+              surface: 'responses',
+              message: 'done',
+              text: '修正参数后查到 2 条任务。',
+              toolCalls: [],
+              finishReason: 'stop',
+            };
+          }),
+        },
+      );
+
+      expect(repairedResult.status).toBe('completed');
+      expect(repairedResult.replyText).toContain('修正参数后');
+      const repairToolMsg = requests[1].messages.find((m) => m.role === 'tool') as Extract<AgentMessage, { role: 'tool' }>;
+      expect(repairToolMsg.content).toContain('invalid_args');
+      expect(repairToolMsg.content).toContain('重新调用该工具');
+
+      // Second: >= 3 consecutive failures break loop and force final response with tools: []
+      const failRequests: AgentStepRequest[] = [];
+      let failStep = 0;
+      const failBus = createMockToolBus([LIST_TASKS_TOOL], async () => ({
+        kind: 'blocked',
+        code: 'error',
+        message: '数据库连接失败',
+        recoverable: false,
+      }));
+
+      const failBreakResult = await runAgentLoop(
+        createBaseInput({ maxSteps: 8 }),
+        {
+          apiKey: 'sk-ok',
+          toolBus: failBus,
+          registry: createTestRegistry(async (req) => {
+            failRequests.push(req);
+            failStep += 1;
+            if (req.toolChoice === 'none') {
+              return {
+                surface: 'responses',
+                message: 'transparent',
+                text: '由于连续查询失败，目前无法读取任务列表。',
+                toolCalls: [],
+                finishReason: 'stop',
+              };
+            }
+            return {
+              surface: 'responses',
+              message: `fail_${failStep}`,
+              text: '',
+              toolCalls: [{
+                id: `f_${failStep}`,
+                name: 'list_tasks',
+                argumentsRaw: `{"date":"2026-12-1${failStep}"}`,
+                argumentsParsed: { date: `2026-12-1${failStep}` },
+              }],
+              finishReason: 'tool_calls',
+            };
+          }),
+        },
+      );
+
+      expect(failBreakResult.status).toBe('completed');
+      expect(failBreakResult.replyText).toContain('无法读取任务列表');
+      expect(failRequests.length).toBe(4);
+      expect(failRequests[3].tools).toEqual([]);
+      expect(failRequests[3].toolChoice).toBe('none');
+    });
+  });
+
+  describe('cancellation (AbortSignal) integrity', () => {
+    it('aborts cleanly before step, inside step, and between multi-tool calls without saving dangling checkpoint', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+      const events: Array<{ kind: AIStreamDeltaKind; payload: string }> = [];
+
+      // 1. Pre-aborted signal before runAgentStep
+      const preController = new AbortController();
+      preController.abort();
+      const stepSpy = vi.fn();
+      const preRes = await runAgentLoop(createBaseInput({ runId: 'run-cancel-pre' }), {
+        apiKey: 'sk-ok',
+        toolBus: createMockToolBus([LIST_TASKS_TOOL]),
+        registry: createTestRegistry(stepSpy),
+        pendingRunRepo,
+        signal: preController.signal,
+        onStreamDelta: (_id, evt) => events.push(evt),
+      });
+      expect(preRes.status).toBe('cancelled');
+      expect(stepSpy).not.toHaveBeenCalled();
+      expect(events[0]?.kind).toBe('error');
+
+      // 2. Abort inside runAgentStep
+      const midController = new AbortController();
+      const midRes = await runAgentLoop(createBaseInput({ runId: 'run-cancel-mid' }), {
+        apiKey: 'sk-ok',
+        toolBus: createMockToolBus([LIST_TASKS_TOOL]),
+        registry: createTestRegistry(async (req) => {
+          midController.abort();
+          if (req.signal?.aborted) {
+            throw new ProviderRunCancelledError();
+          }
+          return { surface: 'responses', message: 'never', text: '', toolCalls: [], finishReason: 'stop' };
+        }),
+        pendingRunRepo,
+        signal: midController.signal,
+      });
+      expect(midRes.status).toBe('cancelled');
+
+      // 3. Abort between multiple tool calls in a single assistant turn (even if a Tier B tool is in the batch)
+      const batchController = new AbortController();
+      let executedReads = 0;
+      const batchBus = createMockToolBus([LIST_TASKS_TOOL, CREATE_TASK_TOOL], async (call, ctx) => {
+        if (call.name === 'list_tasks') {
+          executedReads += 1;
+          batchController.abort();
+          return { kind: 'ok', summary: 'ok', data: [] };
+        }
+        return CREATE_TASK_TOOL.execute(call.args, ctx);
+      });
+
+      const batchRes = await runAgentLoop(
+        createBaseInput({ runId: 'run-cancel-batch', input: '查任务并创建一个新任务' }),
+        {
+          apiKey: 'sk-ok',
+          toolBus: batchBus,
+          pendingRunRepo,
+          signal: batchController.signal,
+          registry: createTestRegistry(async () => ({
+            surface: 'responses',
+            message: 'tools',
+            text: '',
+            toolCalls: [
+              {
+                id: 'tc_read',
+                name: 'list_tasks',
+                argumentsRaw: '{"date":"2026-12-11"}',
+                argumentsParsed: { date: '2026-12-11' },
+              },
+              {
+                id: 'tc_write',
+                name: 'create_task',
+                argumentsRaw: '{"title":"买牛奶"}',
+                argumentsParsed: { title: '买牛奶' },
+              },
+            ],
+            finishReason: 'tool_calls',
+          })),
+        },
+      );
+
+      expect(executedReads).toBe(1);
+      expect(batchRes.status).toBe('cancelled');
+      // Must NOT persist awaiting_approval checkpoint on cancelled turn!
+      expect(pendingRunRepo.getPendingRun('run-cancel-batch')).toBeNull();
+
+      db.close();
+    });
+  });
+
+  describe('Tier B HITL pause, SQLite checkpoint, resume & reject lifecycle', () => {
+    it('executes safe reads first in mixed batch, pauses with awaiting_approval checkpoint, and resumes with partial approval + modified args', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+      const executionLog: string[] = [];
+      const streamEvents: Array<{ kind: AIStreamDeltaKind; payload: string }> = [];
+
+      const toolBus = createMockToolBus(
+        [CREATE_TASK_TOOL, DELETE_TASK_TOOL, LIST_TASKS_TOOL],
+        async (call, ctx) => {
+          executionLog.push(`${call.name}:${call.id}:${ctx.approvedToolCallIds ? 'approved' : 'initial'}`);
+          if (call.name === 'list_tasks') {
+            return LIST_TASKS_TOOL.execute(call.args, ctx);
+          }
+          if (call.name === 'create_task') {
+            return CREATE_TASK_TOOL.execute(call.args, ctx);
+          }
+          return DELETE_TASK_TOOL.execute(call.args, ctx);
+        },
+      );
+
+      const capturedRequests: AgentStepRequest[] = [];
+      let llmStep = 0;
+      const registry = createTestRegistry(async (req) => {
+        capturedRequests.push(req);
+        llmStep += 1;
+        if (llmStep === 1) {
+          // Mixed batch: Tier B create_task BEFORE safe read list_tasks, plus second Tier B delete_task
+          return {
+            surface: 'responses',
+            message: 'pause-batch',
+            text: '我先查了一下列表，并准备创建和删除任务，请确认。',
+            toolCalls: [
+              {
+                id: 'tc_create',
+                name: 'create_task',
+                argumentsRaw: '{"title":"旧标题","planDate":"2026-12-11"}',
+                argumentsParsed: { title: '旧标题', planDate: '2026-12-11' },
+              },
+              {
+                id: 'tc_read',
+                name: 'list_tasks',
+                argumentsRaw: '{"date":"2026-12-11"}',
+                argumentsParsed: { date: '2026-12-11' },
+              },
+              {
+                id: 'tc_delete',
+                name: 'delete_task',
+                argumentsRaw: '{"taskId":"t2"}',
+                argumentsParsed: { taskId: 't2' },
+              },
+            ],
+            finishReason: 'tool_calls',
+            usage: { promptTokens: 300, completionTokens: 45, cachedInputTokens: 120 },
+          };
+        }
+
+        return {
+          surface: 'responses',
+          message: 'resumed-final',
+          text: '已按你的确认创建「新标题」，并取消了删除任务 t2。',
+          toolCalls: [],
+          finishReason: 'stop',
+          usage: { promptTokens: 420, completionTokens: 35, cachedInputTokens: 300 },
+        };
+      });
+
+      const pauseResult = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-hitl-1',
+          input: '帮我查今天任务，然后创建任务并删掉 t2',
+          nowIso: '2026-12-11T10:00:00.000Z',
+        }),
+        {
+          apiKey: 'sk-ok',
+          toolBus,
+          pendingRunRepo,
+          registry,
+          onStreamDelta: (_id, evt) => streamEvents.push(evt),
+        },
+      );
+
+      expect(pauseResult.ok).toBe(true);
+      expect(pauseResult.status).toBe('awaiting_approval');
+      expect(pauseResult.pendingActions).toHaveLength(2);
+      expect(pauseResult.pendingActions?.map((d) => d.toolCallId)).toEqual(['tc_create', 'tc_delete']);
+      // Safe read MUST execute FIRST before Tier B drafts
+      expect(executionLog[0]).toBe('list_tasks:tc_read:initial');
+      expect(streamEvents.some((e) => e.kind === 'proposal-created')).toBe(true);
+
+      // Verify real SQLite v2 checkpoint row
+      const savedRow = pendingRunRepo.getPendingRun('run-hitl-1');
+      expect(savedRow).not.toBeNull();
+      expect(savedRow?.status).toBe('awaiting_approval');
+      expect(savedRow?.expiresAt).toBe('2026-12-12T10:00:00.000Z');
+      expect(savedRow?.idempotencyKey).toBe('idem_run-hitl-1_tc_create');
+      expect(savedRow?.expectedVersions).toHaveLength(2);
+
+      // Resume approving only tc_create with modified title, rejecting tc_delete
+      const verifyVersionsSpy = vi.fn(async (_versions: AgentExpectedVersion[]) => ({ ok: true as const }));
+      const resumeResult = await resumeAgentLoop(
+        {
+          runId: 'run-hitl-1',
+          approvedToolCallIds: ['tc_create'],
+          modifiedArgsByToolCallId: { tc_create: { title: '新标题' } },
+          providerPreset: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+          nowIso: '2026-12-11T10:05:00.000Z',
+        },
+        {
+          apiKey: 'sk-ok',
+          toolBus,
+          pendingRunRepo,
+          verifyExpectedVersions: verifyVersionsSpy,
+          registry,
+        },
+      );
+
+      expect(verifyVersionsSpy).toHaveBeenCalledTimes(1);
+      expect(verifyVersionsSpy.mock.calls[0]?.[0]).toEqual([
+        { collection: 'tasks', entityId: 'collection:tasks', expectedUpdatedAt: 'v1' },
+      ]);
+      expect(resumeResult.ok).toBe(true);
+      expect(resumeResult.status).toBe('completed');
+      expect(resumeResult.replyText).toContain('新标题');
+      expect(pendingRunRepo.getPendingRun('run-hitl-1')?.status).toBe('resumed');
+
+      // Delete tool was NOT re-executed on resume; create_task executed once with approved context
+      expect(executionLog.filter((item) => item.startsWith('delete_task') && item.endsWith(':approved'))).toHaveLength(0);
+      expect(executionLog.filter((item) => item.startsWith('create_task') && item.endsWith(':approved'))).toHaveLength(1);
+
+      // Next LLM step received complete 1-to-1 tool messages in exact pausedAssistantMessage.toolCalls order!
+      const resumedMessages = capturedRequests[1].messages;
+      const toolMsgs = resumedMessages.filter(
+        (m): m is Extract<AgentMessage, { role: 'tool' }> => m.role === 'tool',
+      );
+      expect(toolMsgs.map((m) => m.toolCallId)).toEqual(['tc_create', 'tc_read', 'tc_delete']);
+      expect(toolMsgs[0].content).toContain('新标题');
+      expect(toolMsgs[1].content).toContain('复习高数');
+      expect(toolMsgs[2].content).toContain('用户取消执行该操作');
+
+      expect(resumeResult.usageSummary.steps).toBe(2);
+      expect(resumeResult.usageSummary.promptTokens).toBe(720);
+
+      db.close();
+    });
+
+    it('prevents concurrent double execution on parallel resumeAgentLoop calls via atomic SQLite lock', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+      const approvedExecutions: string[] = [];
+
+      const toolBus = createMockToolBus([CREATE_TASK_TOOL], async (call, ctx) => {
+        if (ctx.approvedToolCallIds?.has(call.id)) {
+          approvedExecutions.push(call.id);
+        }
+        return CREATE_TASK_TOOL.execute(call.args, ctx);
+      });
+
+      const registry = createTestRegistry(async (req) => {
+        const hasToolOutputs = req.messages.some((m) => m.role === 'tool');
+        if (!hasToolOutputs) {
+          return {
+            surface: 'responses',
+            message: 'pause',
+            text: '',
+            toolCalls: [{
+              id: 'tc_race',
+              name: 'create_task',
+              argumentsRaw: '{"title":"防并发任务"}',
+              argumentsParsed: { title: '防并发任务' },
+            }],
+            finishReason: 'tool_calls',
+          };
+        }
+        return {
+          surface: 'responses',
+          message: 'done',
+          text: '已完成',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      await runAgentLoop(
+        createBaseInput({ runId: 'run-race-hitl', input: '创建一个任务', nowIso: '2026-12-11T10:00:00.000Z' }),
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
+      );
+
+      const resumeInput = {
+        runId: 'run-race-hitl',
+        providerPreset: 'openai' as const,
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+        nowIso: '2026-12-11T10:01:00.000Z',
+      };
+
+      const [r1, r2] = await Promise.all([
+        resumeAgentLoop(resumeInput, { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry }),
+        resumeAgentLoop(resumeInput, { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry }),
+      ]);
+
+      const successes = [r1, r2].filter((r) => r.ok);
+      const failures = [r1, r2].filter((r) => !r.ok);
+
+      expect(successes).toHaveLength(1);
+      expect(failures).toHaveLength(1);
+      expect(['concurrent_resume', 'already_resolved']).toContain(failures[0].error?.code);
+      expect(approvedExecutions).toEqual(['tc_race']);
+
+      db.close();
+    });
+
+    it('blocks resume on version_conflict, not_found, expired TTL, and already_resolved without executing writes', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+      const writeSpy = vi.fn();
+
+      const toolBus = createMockToolBus([CREATE_TASK_TOOL], async (call, ctx) => {
+        if (ctx.approvedToolCallIds?.has(call.id)) {
+          writeSpy();
+        }
+        return CREATE_TASK_TOOL.execute(call.args, ctx);
+      });
+
+      const registry = createTestRegistry(async () => ({
+        surface: 'responses',
+        message: 'pause',
+        text: '',
+        toolCalls: [{
+          id: 'tc_v',
+          name: 'create_task',
+          argumentsRaw: '{"title":"版本检测任务"}',
+          argumentsParsed: { title: '版本检测任务' },
+        }],
+        finishReason: 'tool_calls',
+      }));
+
+      // 1. not_found
+      const missingRes = await resumeAgentLoop(
+        {
+          runId: 'missing-run',
+          providerPreset: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+        },
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
+      );
+      expect(missingRes.ok).toBe(false);
+      expect(missingRes.error?.code).toBe('not_found');
+
+      // 2. expired TTL (> 24h)
+      await runAgentLoop(
+        createBaseInput({ runId: 'run-ttl', input: '创建任务', nowIso: '2026-12-10T08:00:00.000Z' }),
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
+      );
+      const expiredRes = await resumeAgentLoop(
+        {
+          runId: 'run-ttl',
+          providerPreset: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+          nowIso: '2026-12-11T08:00:01.000Z',
+        },
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
+      );
+      expect(expiredRes.ok).toBe(false);
+      expect(expiredRes.error?.code).toBe('expired');
+      expect(pendingRunRepo.getPendingRun('run-ttl')?.status).toBe('expired');
+
+      // 3. version_conflict aborts BEFORE executing approved Tier B write
+      await runAgentLoop(
+        createBaseInput({ runId: 'run-conflict', input: '创建任务', nowIso: '2026-12-11T08:00:00.000Z' }),
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
+      );
+      const conflictRes = await resumeAgentLoop(
+        {
+          runId: 'run-conflict',
+          providerPreset: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+          nowIso: '2026-12-11T08:05:00.000Z',
+        },
+        {
+          apiKey: 'sk-ok',
+          toolBus,
+          pendingRunRepo,
+          registry,
+          verifyExpectedVersions: async () => ({
+            ok: false,
+            conflicts: [{ collection: 'tasks', entityId: 'collection:tasks', reason: '外部已更新' }],
+          }),
+        },
+      );
+      expect(conflictRes.ok).toBe(false);
+      expect(conflictRes.error?.code).toBe('version_conflict');
+      expect(writeSpy).not.toHaveBeenCalled();
+
+      // 4. rejectPendingAgentRun -> subsequent resume returns already_resolved
+      await runAgentLoop(
+        createBaseInput({ runId: 'run-reject', input: '创建任务', nowIso: '2026-12-11T09:00:00.000Z' }),
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
+      );
+      const rejectRes = await rejectPendingAgentRun(
+        { runId: 'run-reject', reason: '用户放弃创建', nowIso: '2026-12-11T09:01:00.000Z' },
+        { pendingRunRepo },
+      );
+      expect(rejectRes).toEqual({
+        ok: true,
+        runId: 'run-reject',
+        status: 'rejected',
+        message: '已拒绝待审批操作：用户放弃创建',
+      });
+
+      const doubleReject = await rejectPendingAgentRun(
+        { runId: 'run-reject', nowIso: '2026-12-11T09:02:00.000Z' },
+        { pendingRunRepo },
+      );
+      expect(doubleReject.ok).toBe(false);
+      expect(doubleReject.status).toBe('status_mismatch');
+
+      const resumeAfterReject = await resumeAgentLoop(
+        {
+          runId: 'run-reject',
+          providerPreset: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+          nowIso: '2026-12-11T09:03:00.000Z',
+        },
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
+      );
+      expect(resumeAfterReject.ok).toBe(false);
+      expect(resumeAfterReject.error?.code).toBe('already_resolved');
+      expect(writeSpy).not.toHaveBeenCalled();
+
+      db.close();
+    });
+
+    it('recovers from blocked invalid_args via self-repair guidance and defers post-pause Tier A writes until resume', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+      const tierATool: AgentRegisteredTool = {
+        definition: {
+          name: 'log_water',
+          description: '记录饮水（Tier A）',
+          parameters: {
+            type: 'object',
+            properties: { amountMl: { type: 'number' } },
+            required: ['amountMl'],
+          },
+        },
+        riskTier: 'tier_a',
+        readOnly: false,
+        execute: async (args) => ({
+          kind: 'ok',
+          summary: `已记录饮水 ${String(args.amountMl ?? 0)}ml`,
+          mutatedCollections: ['waterRecords'],
+          data: { amountMl: args.amountMl },
+        }),
+      };
+
+      const executedLog: string[] = [];
+      const toolBus = createMockToolBus([CREATE_TASK_TOOL, tierATool], async (call, ctx) => {
+        executedLog.push(`${call.name}:${call.id}:${ctx.approvedToolCallIds ? 'resume' : 'initial'}`);
+        if (call.name === 'create_task') {
+          return CREATE_TASK_TOOL.execute(call.args, ctx);
+        }
+        return tierATool.execute(call.args, ctx);
+      });
+
+      const requests: AgentStepRequest[] = [];
+      let llmStep = 0;
+      const registry = createTestRegistry(async (req) => {
+        requests.push(req);
+        llmStep += 1;
+        if (llmStep === 1) {
+          // Empty title triggers recoverable invalid_args blocked outcome
+          return {
+            surface: 'responses',
+            message: 'bad-args',
+            text: '',
+            toolCalls: [{
+              id: 'tc_bad_title',
+              name: 'create_task',
+              argumentsRaw: '{"title":""}',
+              argumentsParsed: { title: '' },
+            }],
+            finishReason: 'tool_calls',
+          };
+        }
+        if (llmStep === 2) {
+          // Fixed args + trailing Tier A log_water in the same turn
+          return {
+            surface: 'responses',
+            message: 'fixed-plus-tier-a',
+            text: '请确认创建任务，饮水会随审批后一并记录。',
+            toolCalls: [
+              {
+                id: 'tc_create_ok',
+                name: 'create_task',
+                argumentsRaw: '{"title":"补充蛋白粉"}',
+                argumentsParsed: { title: '补充蛋白粉' },
+              },
+              {
+                id: 'tc_water',
+                name: 'log_water',
+                argumentsRaw: '{"amountMl":250}',
+                argumentsParsed: { amountMl: 250 },
+              },
+            ],
+            finishReason: 'tool_calls',
+          };
+        }
+        return {
+          surface: 'responses',
+          message: 'final',
+          text: '已创建任务「补充蛋白粉」并记录 250ml 饮水。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const pauseRes = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-repair-defer',
+          input: '帮我新建任务并记一杯 250ml 水',
+          nowIso: '2026-12-11T11:00:00.000Z',
+        }),
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
+      );
+
+      expect(pauseRes.status).toBe('awaiting_approval');
+      // Self-repair guidance was fed into step 2!
+      const repairMsg = requests[1].messages.find((m) => m.role === 'tool') as Extract<AgentMessage, { role: 'tool' }>;
+      expect(repairMsg.content).toContain('title 不能为空');
+      expect(repairMsg.content).toContain('修正参数');
+      // Deferred Tier A call did NOT execute prematurely before approval!
+      expect(executedLog.some((e) => e.startsWith('log_water:'))).toBe(false);
+
+      const resumeRes = await resumeAgentLoop(
+        {
+          runId: 'run-repair-defer',
+          providerPreset: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4.1-mini',
+          nowIso: '2026-12-11T11:02:00.000Z',
+        },
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
+      );
+
+      expect(resumeRes.status).toBe('completed');
+      expect(resumeRes.replyText).toContain('250ml');
+      expect(executedLog).toContain('log_water:tc_water:resume');
+
+      const finalReqTools = requests[2].messages.filter(
+        (m): m is Extract<AgentMessage, { role: 'tool' }> => m.role === 'tool',
+      );
+      expect(finalReqTools.map((m) => m.toolCallId)).toEqual(['tc_bad_title', 'tc_create_ok', 'tc_water']);
+
+      db.close();
+    });
+  });
+});
