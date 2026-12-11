@@ -1,4 +1,9 @@
 import type { AIValidationSurface } from '../../../src/shared/ai/providerTypes';
+import type {
+  AgentPromptCacheMetrics,
+  AgentStepStreamCallbacks,
+  AgentToolCall,
+} from '../agentToolTypes';
 import { ProviderValidationHttpError } from '../providerRegistry';
 import type { ProviderChatRequest, ProviderParseRequest } from '../providerRegistry';
 
@@ -517,21 +522,79 @@ export interface SseDeltaFeeder {
 
 export const createSseDeltaFeeder = (
   deps: { forResponses: boolean },
-  callbacks: ProviderStreamDeltaCallbacks,
+  callbacks: AgentStepStreamCallbacks,
 ): SseDeltaFeeder => {
   const surface: AIValidationSurface = deps.forResponses ? 'responses' : 'chat-completions';
-  const options: SseAccumulateOptions = deps.forResponses
-    ? {
-      extractDeltaText: extractResponsesDeltaText,
-      isReasoningDeltaEvent: isResponsesReasoningEventName,
-      completedEventName: 'response.completed',
-      failureEventNames: ['response.failed'],
-    }
-    : {
-      extractDeltaText: extractChatDeltaText,
-      extractDeltaReasoning: getChatDeltaReasoning,
-    };
+  const chatToolAccumulator = deps.forResponses ? null : createChatToolCallAccumulator();
+  const responsesToolTracker = deps.forResponses ? createResponsesToolCallTracker() : null;
   let buffer = '';
+
+  const dispatchEvent = (event: ParsedSseEvent) => {
+    if (!event.data || event.data === '[DONE]') {
+      return;
+    }
+
+    if (deps.forResponses) {
+      const payload = parseJsonPayload(event.data, surface);
+      const effectiveEventName = resolveResponsesEventName(event.event, payload);
+
+      if (effectiveEventName === 'error' || effectiveEventName === 'response.failed') {
+        throw new ProviderValidationHttpError(
+          200,
+          extractStreamErrorMessage(payload) ?? 'Provider returned an error event',
+          surface,
+        );
+      }
+
+      if (effectiveEventName === 'response.completed') {
+        return;
+      }
+
+      if (isResponsesReasoningEventName(effectiveEventName)) {
+        const reasoning = readSseDeltaText(payload);
+        if (reasoning) {
+          callbacks.onReasoningDelta?.(reasoning);
+        }
+        return;
+      }
+
+      if (responsesToolTracker?.handleEvent(effectiveEventName, payload, callbacks)) {
+        return;
+      }
+
+      if (effectiveEventName === 'response.output_text.delta' || event.event === 'message') {
+        const deltaText = extractResponsesDeltaText(payload);
+        if (deltaText) {
+          callbacks.onTextDelta?.(deltaText);
+        }
+      }
+      return;
+    }
+
+    const payload = parseJsonPayload(event.data, surface);
+    if (event.event === 'error') {
+      throw new ProviderValidationHttpError(
+        200,
+        extractStreamErrorMessage(payload) ?? 'Provider returned an error event',
+        surface,
+      );
+    }
+
+    const reasoning = getChatDeltaReasoning(payload);
+    if (reasoning) {
+      callbacks.onReasoningDelta?.(reasoning);
+    }
+
+    const deltaText = extractChatDeltaText(payload);
+    if (deltaText) {
+      callbacks.onTextDelta?.(deltaText);
+    }
+
+    const toolCallsDelta = extractChatDeltaToolCalls(payload);
+    if (toolCallsDelta) {
+      chatToolAccumulator?.pushDeltaArray(toolCallsDelta, callbacks);
+    }
+  };
 
   const consumeBuffer = (finalBlock: boolean) => {
     let separatorIndex = buffer.indexOf('\n\n');
@@ -539,14 +602,14 @@ export const createSseDeltaFeeder = (
       const block = buffer.slice(0, separatorIndex);
       buffer = buffer.slice(separatorIndex + 2);
       for (const event of parseSseEvents(block)) {
-        consumeSseEvent(event, surface, options, callbacks);
+        dispatchEvent(event);
       }
       separatorIndex = buffer.indexOf('\n\n');
     }
 
     if (finalBlock && buffer.trim()) {
       for (const event of parseSseEvents(buffer)) {
-        consumeSseEvent(event, surface, options, callbacks);
+        dispatchEvent(event);
       }
       buffer = '';
     }
@@ -773,3 +836,885 @@ export const extractResponsesPlainText = (text: string): string =>
 
 export const extractChatPlainText = (text: string): string =>
   extractChatPlainTextWithMeta(text).value;
+
+/* ---------- Agent Step 解析（Chat Completions & Responses 原生工具调用与缓存指标） ---------- */
+
+export interface AgentStepParsedResult {
+  text: string;
+  reasoning?: string;
+  toolCalls: AgentToolCall[];
+  finishReason: string;
+  usage?: AgentPromptCacheMetrics;
+  extraContent?: Record<string, unknown>;
+}
+
+const readFiniteNumber = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+
+const mergePlainExtraContent = (
+  existing: Record<string, unknown> | undefined,
+  incoming: unknown,
+): Record<string, unknown> | undefined => {
+  if (!isPlainObject(incoming)) {
+    return existing;
+  }
+
+  return existing ? { ...existing, ...incoming } : { ...incoming };
+};
+
+const scanFirstBalancedJsonObject = (text: string): string | null => {
+  const firstBraceIndex = text.indexOf('{');
+  if (firstBraceIndex < 0) {
+    return null;
+  }
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let index = firstBraceIndex; index < text.length; index += 1) {
+    const char = text[index];
+
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (char === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+
+    if (char === '{') {
+      depth += 1;
+      continue;
+    }
+
+    if (char === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        return text.slice(firstBraceIndex, index + 1);
+      }
+    }
+  }
+
+  return null;
+};
+
+const parseToolCallArguments = (
+  raw: string,
+): { argumentsParsed?: Record<string, unknown>; parseError?: string } => {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { argumentsParsed: {} };
+  }
+
+  const fencedMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  const candidate = fencedMatch?.[1]?.trim() || trimmed;
+
+  try {
+    const parsed = JSON.parse(candidate);
+    if (isPlainObject(parsed)) {
+      return { argumentsParsed: parsed };
+    }
+    return { parseError: 'Tool call arguments must be a JSON object' };
+  } catch (directError) {
+    const firstObject = scanFirstBalancedJsonObject(candidate);
+    if (firstObject) {
+      try {
+        const salvaged = JSON.parse(firstObject);
+        if (isPlainObject(salvaged)) {
+          return { argumentsParsed: salvaged };
+        }
+        return { parseError: 'Tool call arguments must be a JSON object' };
+      } catch (salvageError) {
+        return {
+          parseError: salvageError instanceof Error
+            ? salvageError.message
+            : 'Invalid tool call arguments JSON',
+        };
+      }
+    }
+
+    return {
+      parseError: directError instanceof Error
+        ? directError.message
+        : 'Invalid tool call arguments JSON',
+    };
+  }
+};
+
+interface MutableToolCallSlot {
+  index: number;
+  id: string;
+  name: string;
+  argumentsRaw: string;
+  extraContent?: Record<string, unknown>;
+}
+
+const mergeFunctionNameDelta = (
+  currentName: string,
+  incomingName: string,
+): { nextName: string; delta: string | undefined } => {
+  if (!incomingName) {
+    return { nextName: currentName, delta: undefined };
+  }
+
+  if (!currentName) {
+    return { nextName: incomingName, delta: incomingName };
+  }
+
+  // 部分兼容网关会在每个 delta chunk 重复发送完整 function.name：禁止重复拼接。
+  if (incomingName === currentName) {
+    return { nextName: currentName, delta: undefined };
+  }
+
+  if (incomingName.startsWith(currentName) && incomingName.length > currentName.length) {
+    return {
+      nextName: incomingName,
+      delta: incomingName.slice(currentName.length),
+    };
+  }
+
+  return {
+    nextName: currentName + incomingName,
+    delta: incomingName,
+  };
+};
+
+const finalizeToolCallSlots = (
+  slots: Iterable<MutableToolCallSlot>,
+): AgentToolCall[] => [...slots]
+  .sort((left, right) => left.index - right.index)
+  .map((slot) => {
+    const parsedArgs = parseToolCallArguments(slot.argumentsRaw);
+    return {
+      id: slot.id,
+      name: slot.name,
+      argumentsRaw: slot.argumentsRaw,
+      ...(parsedArgs.argumentsParsed !== undefined
+        ? { argumentsParsed: parsedArgs.argumentsParsed }
+        : {}),
+      ...(parsedArgs.parseError !== undefined ? { parseError: parsedArgs.parseError } : {}),
+      ...(slot.extraContent ? { extraContent: slot.extraContent } : {}),
+    };
+  });
+
+const extractChatDeltaToolCalls = (payload: unknown): unknown[] | null => {
+  if (!isPlainObject(payload) || !Array.isArray(payload.choices) || payload.choices.length === 0) {
+    return null;
+  }
+
+  const firstChoice = payload.choices[0];
+  if (!isPlainObject(firstChoice) || !isPlainObject(firstChoice.delta)) {
+    return null;
+  }
+
+  return Array.isArray(firstChoice.delta.tool_calls) ? firstChoice.delta.tool_calls : null;
+};
+
+const createChatToolCallAccumulator = () => {
+  const slots = new Map<number, MutableToolCallSlot>();
+
+  const getOrCreateSlot = (index: number): MutableToolCallSlot => {
+    const existing = slots.get(index);
+    if (existing) {
+      return existing;
+    }
+    const created: MutableToolCallSlot = {
+      index,
+      id: '',
+      name: '',
+      argumentsRaw: '',
+    };
+    slots.set(index, created);
+    return created;
+  };
+
+  const resolveSlotIndex = (rawIndex: unknown, rawId: string): number => {
+    if (typeof rawIndex === 'number' && Number.isInteger(rawIndex) && rawIndex >= 0) {
+      return rawIndex;
+    }
+
+    if (slots.size === 0) {
+      return 0;
+    }
+
+    if (rawId) {
+      for (const slot of slots.values()) {
+        if (slot.id === rawId) {
+          return slot.index;
+        }
+      }
+    }
+
+    const allSlots = [...slots.values()];
+    const lastSlot = allSlots[allSlots.length - 1];
+    if (rawId && lastSlot.id && rawId !== lastSlot.id) {
+      return lastSlot.index + 1;
+    }
+
+    return lastSlot.index;
+  };
+
+  const pushDeltaArray = (
+    items: unknown[],
+    callbacks?: AgentStepStreamCallbacks,
+  ): void => {
+    for (const item of items) {
+      if (!isPlainObject(item)) {
+        continue;
+      }
+
+      const rawId = typeof item.id === 'string' ? item.id : '';
+      const resolvedIndex = resolveSlotIndex(item.index, rawId);
+      const slot = getOrCreateSlot(resolvedIndex);
+
+      let newlyCapturedId: string | undefined;
+      if (rawId && !slot.id) {
+        slot.id = rawId;
+        newlyCapturedId = rawId;
+      }
+
+      let nameDelta: string | undefined;
+      let argumentsDelta: string | undefined;
+      if (isPlainObject(item.function)) {
+        const incomingName = typeof item.function.name === 'string' ? item.function.name : '';
+        if (incomingName) {
+          const merged = mergeFunctionNameDelta(slot.name, incomingName);
+          slot.name = merged.nextName;
+          nameDelta = merged.delta;
+        }
+
+        const incomingArguments = typeof item.function.arguments === 'string'
+          ? item.function.arguments
+          : '';
+        if (incomingArguments) {
+          slot.argumentsRaw += incomingArguments;
+          argumentsDelta = incomingArguments;
+        }
+      }
+
+      slot.extraContent = mergePlainExtraContent(slot.extraContent, item.extra_content);
+
+      if (newlyCapturedId || nameDelta || argumentsDelta) {
+        callbacks?.onToolCallDelta?.({
+          index: resolvedIndex,
+          ...(newlyCapturedId ? { id: newlyCapturedId } : {}),
+          ...(nameDelta ? { nameDelta } : {}),
+          ...(argumentsDelta ? { argumentsDelta } : {}),
+        });
+      }
+    }
+  };
+
+  return {
+    pushDeltaArray,
+    size: () => slots.size,
+    finalize: () => finalizeToolCallSlots(slots.values()),
+  };
+};
+
+const readChatMessageRawText = (payload: unknown): string => {
+  if (!isPlainObject(payload) || !Array.isArray(payload.choices) || payload.choices.length === 0) {
+    return '';
+  }
+
+  const firstChoice = payload.choices[0];
+  if (!isPlainObject(firstChoice) || !isPlainObject(firstChoice.message)) {
+    return '';
+  }
+
+  const { content } = firstChoice.message;
+  if (typeof content === 'string') {
+    return content;
+  }
+
+  if (!Array.isArray(content)) {
+    return '';
+  }
+
+  return content
+    .map((part) => {
+      if (!isPlainObject(part)) {
+        return '';
+      }
+      if (typeof part.text === 'string') {
+        return part.text;
+      }
+      if (isPlainObject(part.text) && typeof part.text.value === 'string') {
+        return part.text.value;
+      }
+      return '';
+    })
+    .join('');
+};
+
+const extractChatUsage = (payload: unknown): AgentPromptCacheMetrics | undefined => {
+  if (!isPlainObject(payload) || !isPlainObject(payload.usage)) {
+    return undefined;
+  }
+
+  const { usage } = payload;
+  const promptTokens = readFiniteNumber(usage.prompt_tokens);
+  const completionTokens = readFiniteNumber(usage.completion_tokens);
+  const cachedFromHit = readFiniteNumber(usage.prompt_cache_hit_tokens);
+  const cachedFromDetails = isPlainObject(usage.prompt_tokens_details)
+    ? readFiniteNumber(usage.prompt_tokens_details.cached_tokens)
+    : undefined;
+  const cachedInputTokens = cachedFromHit ?? cachedFromDetails;
+  const cacheMissTokens = readFiniteNumber(usage.prompt_cache_miss_tokens);
+
+  if (
+    promptTokens === undefined
+    && completionTokens === undefined
+    && cachedInputTokens === undefined
+    && cacheMissTokens === undefined
+  ) {
+    return undefined;
+  }
+
+  return {
+    ...(promptTokens !== undefined ? { promptTokens } : {}),
+    ...(completionTokens !== undefined ? { completionTokens } : {}),
+    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+    ...(cacheMissTokens !== undefined ? { cacheMissTokens } : {}),
+  };
+};
+
+const buildMetricsResult = (
+  text: string,
+  reasoning: string,
+  toolCalls: AgentToolCall[],
+  finishReason: string,
+  usage: AgentPromptCacheMetrics | undefined,
+  extraContent: Record<string, unknown> | undefined,
+): AgentStepParsedResult => ({
+  text,
+  ...(reasoning.trim() ? { reasoning: reasoning.trim() } : {}),
+  toolCalls,
+  finishReason,
+  ...(usage ? { usage } : {}),
+  ...(extraContent ? { extraContent } : {}),
+});
+
+export const parseChatCompletionsAgentStep = (
+  text: string,
+  callbacks?: AgentStepStreamCallbacks,
+): AgentStepParsedResult => {
+  if (!looksLikeSsePayload(text)) {
+    const payload = parseJsonPayload(text, 'chat-completions');
+    const firstChoice = isPlainObject(payload) && Array.isArray(payload.choices)
+      ? payload.choices[0]
+      : null;
+    const message = isPlainObject(firstChoice) && isPlainObject(firstChoice.message)
+      ? firstChoice.message
+      : null;
+
+    const accumulator = createChatToolCallAccumulator();
+    if (message && Array.isArray(message.tool_calls)) {
+      accumulator.pushDeltaArray(message.tool_calls);
+    }
+
+    const toolCalls = accumulator.finalize();
+    const messageText = readChatMessageRawText(payload);
+    const reasoning = getChatMessageReasoning(payload);
+    const rawFinishReason = isPlainObject(firstChoice)
+      ? readNonEmptyString(firstChoice.finish_reason)
+      : '';
+    const finishReason = rawFinishReason || (toolCalls.length > 0 ? 'tool_calls' : 'stop');
+    const usage = extractChatUsage(payload);
+    const extraContent = message && isPlainObject(message.extra_content)
+      ? { ...message.extra_content }
+      : undefined;
+
+    return buildMetricsResult(
+      messageText,
+      reasoning,
+      toolCalls,
+      finishReason,
+      usage,
+      extraContent,
+    );
+  }
+
+  const accumulator = createChatToolCallAccumulator();
+  let accumulatedText = '';
+  let reasoningText = '';
+  let finishReason = '';
+  let usage: AgentPromptCacheMetrics | undefined;
+  let extraContent: Record<string, unknown> | undefined;
+  let lastMessageFallback: Record<string, unknown> | null = null;
+
+  for (const event of parseSseEvents(text)) {
+    if (!event.data || event.data === '[DONE]') {
+      continue;
+    }
+
+    const payload = parseJsonPayload(event.data, 'chat-completions');
+    if (event.event === 'error') {
+      throw new ProviderValidationHttpError(
+        200,
+        extractStreamErrorMessage(payload) ?? 'Provider returned an error event',
+        'chat-completions',
+      );
+    }
+
+    const chunkUsage = extractChatUsage(payload);
+    if (chunkUsage) {
+      usage = chunkUsage;
+    }
+
+    const reasoningDelta = getChatDeltaReasoning(payload);
+    if (reasoningDelta) {
+      reasoningText += reasoningDelta;
+      callbacks?.onReasoningDelta?.(reasoningDelta);
+    }
+
+    const textDelta = extractChatDeltaText(payload);
+    if (textDelta) {
+      accumulatedText += textDelta;
+      callbacks?.onTextDelta?.(textDelta);
+    }
+
+    const toolCallsDelta = extractChatDeltaToolCalls(payload);
+    if (toolCallsDelta) {
+      accumulator.pushDeltaArray(toolCallsDelta, callbacks);
+    }
+
+    if (isPlainObject(payload) && Array.isArray(payload.choices) && payload.choices.length > 0) {
+      const firstChoice = payload.choices[0];
+      if (isPlainObject(firstChoice)) {
+        const chunkFinish = readNonEmptyString(firstChoice.finish_reason);
+        if (chunkFinish) {
+          finishReason = chunkFinish;
+        }
+        if (isPlainObject(firstChoice.delta)) {
+          extraContent = mergePlainExtraContent(extraContent, firstChoice.delta.extra_content);
+        }
+        if (isPlainObject(firstChoice.message)) {
+          lastMessageFallback = firstChoice.message;
+          extraContent = mergePlainExtraContent(extraContent, firstChoice.message.extra_content);
+        }
+      }
+    }
+  }
+
+  if (accumulator.size() === 0 && lastMessageFallback && Array.isArray(lastMessageFallback.tool_calls)) {
+    accumulator.pushDeltaArray(lastMessageFallback.tool_calls, callbacks);
+  }
+  if (!accumulatedText && lastMessageFallback && typeof lastMessageFallback.content === 'string') {
+    accumulatedText = lastMessageFallback.content;
+  }
+  if (!reasoningText && lastMessageFallback) {
+    reasoningText = readNonEmptyString(lastMessageFallback.reasoning_content)
+      || readNonEmptyString(lastMessageFallback.reasoning);
+  }
+
+  const toolCalls = accumulator.finalize();
+  return buildMetricsResult(
+    accumulatedText,
+    reasoningText,
+    toolCalls,
+    finishReason || (toolCalls.length > 0 ? 'tool_calls' : 'stop'),
+    usage,
+    extraContent,
+  );
+};
+
+const resolveResponsesEventName = (eventName: string, payload: unknown): string => {
+  if (eventName && eventName !== 'message') {
+    return eventName;
+  }
+
+  if (isPlainObject(payload) && typeof payload.type === 'string' && payload.type) {
+    return payload.type;
+  }
+
+  return eventName;
+};
+
+const createResponsesToolCallTracker = () => {
+  const slots: MutableToolCallSlot[] = [];
+  const itemIdToSlot = new Map<string, number>();
+  const outputIndexToSlot = new Map<number, number>();
+
+  const allocateSlot = (itemId: string, outputIndex: number | undefined): MutableToolCallSlot => {
+    const slotIndex = slots.length;
+    const slot: MutableToolCallSlot = {
+      index: slotIndex,
+      id: '',
+      name: '',
+      argumentsRaw: '',
+    };
+    slots.push(slot);
+    if (itemId) {
+      itemIdToSlot.set(itemId, slotIndex);
+    }
+    if (outputIndex !== undefined) {
+      outputIndexToSlot.set(outputIndex, slotIndex);
+    }
+    return slot;
+  };
+
+  const resolveOrCreateSlot = (
+    itemId: string,
+    outputIndex: number | undefined,
+  ): MutableToolCallSlot => {
+    if (itemId && itemIdToSlot.has(itemId)) {
+      return slots[itemIdToSlot.get(itemId) as number];
+    }
+    if (outputIndex !== undefined && outputIndexToSlot.has(outputIndex)) {
+      const slot = slots[outputIndexToSlot.get(outputIndex) as number];
+      if (itemId) {
+        itemIdToSlot.set(itemId, slot.index);
+      }
+      return slot;
+    }
+    return allocateSlot(itemId, outputIndex);
+  };
+
+  const applyFunctionCallItem = (
+    item: Record<string, unknown>,
+    outputIndex: number | undefined,
+    callbacks?: AgentStepStreamCallbacks,
+  ): void => {
+    const itemId = readNonEmptyString(item.id);
+    const explicitCallId = readNonEmptyString(item.call_id);
+    const callId = explicitCallId || itemId;
+    const slot = resolveOrCreateSlot(itemId, outputIndex);
+
+    let newlyCapturedId: string | undefined;
+    if (callId && !slot.id) {
+      slot.id = callId;
+      newlyCapturedId = callId;
+    } else if (explicitCallId && slot.id === itemId && explicitCallId !== itemId) {
+      slot.id = explicitCallId;
+      newlyCapturedId = explicitCallId;
+    }
+
+    let nameDelta: string | undefined;
+    const incomingName = readNonEmptyString(item.name);
+    if (incomingName) {
+      const merged = mergeFunctionNameDelta(slot.name, incomingName);
+      slot.name = merged.nextName;
+      nameDelta = merged.delta;
+    }
+
+    let argumentsDelta: string | undefined;
+    const incomingArgs = typeof item.arguments === 'string' ? item.arguments : '';
+    if (incomingArgs && !slot.argumentsRaw) {
+      slot.argumentsRaw = incomingArgs;
+      argumentsDelta = incomingArgs;
+    }
+
+    if (newlyCapturedId || nameDelta || argumentsDelta) {
+      callbacks?.onToolCallDelta?.({
+        index: slot.index,
+        ...(newlyCapturedId ? { id: newlyCapturedId } : {}),
+        ...(nameDelta ? { nameDelta } : {}),
+        ...(argumentsDelta ? { argumentsDelta } : {}),
+      });
+    }
+  };
+
+  const handleEvent = (
+    eventName: string,
+    payload: unknown,
+    callbacks?: AgentStepStreamCallbacks,
+  ): boolean => {
+    if (!isPlainObject(payload)) {
+      return false;
+    }
+
+    const outputIndex = typeof payload.output_index === 'number'
+      ? payload.output_index
+      : undefined;
+
+    if (eventName === 'response.output_item.added' || eventName === 'response.output_item.done') {
+      if (isPlainObject(payload.item) && payload.item.type === 'function_call') {
+        applyFunctionCallItem(payload.item, outputIndex, callbacks);
+        return true;
+      }
+      return false;
+    }
+
+    if (eventName === 'response.function_call_arguments.delta') {
+      const itemId = readNonEmptyString(payload.item_id);
+      const slot = resolveOrCreateSlot(itemId, outputIndex);
+      const delta = typeof payload.delta === 'string' ? payload.delta : '';
+      if (delta) {
+        slot.argumentsRaw += delta;
+        callbacks?.onToolCallDelta?.({
+          index: slot.index,
+          argumentsDelta: delta,
+        });
+      }
+      return true;
+    }
+
+    if (eventName === 'response.function_call_arguments.done') {
+      const itemId = readNonEmptyString(payload.item_id);
+      const slot = resolveOrCreateSlot(itemId, outputIndex);
+      const finalArgs = typeof payload.arguments === 'string' ? payload.arguments : '';
+      if (finalArgs && !slot.argumentsRaw) {
+        slot.argumentsRaw = finalArgs;
+        callbacks?.onToolCallDelta?.({
+          index: slot.index,
+          argumentsDelta: finalArgs,
+        });
+      }
+      return true;
+    }
+
+    return false;
+  };
+
+  const mergeFromOutputItems = (
+    output: unknown,
+    callbacks?: AgentStepStreamCallbacks,
+  ): void => {
+    if (!Array.isArray(output)) {
+      return;
+    }
+
+    output.forEach((item, index) => {
+      if (isPlainObject(item) && item.type === 'function_call') {
+        applyFunctionCallItem(item, index, callbacks);
+      }
+    });
+  };
+
+  return {
+    handleEvent,
+    mergeFromOutputItems,
+    size: () => slots.length,
+    finalize: () => finalizeToolCallSlots(slots),
+  };
+};
+
+const extractResponsesUsage = (payload: unknown): AgentPromptCacheMetrics | undefined => {
+  if (!isPlainObject(payload)) {
+    return undefined;
+  }
+
+  const rawUsage = isPlainObject(payload.usage)
+    ? payload.usage
+    : (isPlainObject(payload.response) && isPlainObject(payload.response.usage)
+      ? payload.response.usage
+      : null);
+
+  if (!rawUsage) {
+    return undefined;
+  }
+
+  const promptTokens = readFiniteNumber(rawUsage.input_tokens)
+    ?? readFiniteNumber(rawUsage.prompt_tokens);
+  const completionTokens = readFiniteNumber(rawUsage.output_tokens)
+    ?? readFiniteNumber(rawUsage.completion_tokens);
+  const cachedInputTokens = isPlainObject(rawUsage.input_tokens_details)
+    ? readFiniteNumber(rawUsage.input_tokens_details.cached_tokens)
+    : (isPlainObject(rawUsage.prompt_tokens_details)
+      ? readFiniteNumber(rawUsage.prompt_tokens_details.cached_tokens)
+      : undefined);
+
+  if (
+    promptTokens === undefined
+    && completionTokens === undefined
+    && cachedInputTokens === undefined
+  ) {
+    return undefined;
+  }
+
+  return {
+    ...(promptTokens !== undefined ? { promptTokens } : {}),
+    ...(completionTokens !== undefined ? { completionTokens } : {}),
+    ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+  };
+};
+
+const extractResponsesAllOutputText = (payload: unknown): string => {
+  if (!isPlainObject(payload)) {
+    return '';
+  }
+
+  if (typeof payload.output_text === 'string' && payload.output_text) {
+    return payload.output_text;
+  }
+
+  const target = isPlainObject(payload.response) ? payload.response : payload;
+  if (!isPlainObject(target) || !Array.isArray(target.output)) {
+    return '';
+  }
+
+  const parts: string[] = [];
+  for (const item of target.output) {
+    if (!isPlainObject(item) || !Array.isArray(item.content)) {
+      continue;
+    }
+
+    for (const part of item.content) {
+      if (!isPlainObject(part)) {
+        continue;
+      }
+      if ((part.type === 'output_text' || part.type === 'text') && typeof part.text === 'string') {
+        parts.push(part.text);
+      }
+    }
+  }
+
+  return parts.join('');
+};
+
+const resolveResponsesFinishReason = (
+  payload: unknown,
+  toolCallsCount: number,
+): string => {
+  const source = isPlainObject(payload) && isPlainObject(payload.response)
+    ? payload.response
+    : payload;
+
+  if (isPlainObject(source)) {
+    if (
+      isPlainObject(source.incomplete_details)
+      && typeof source.incomplete_details.reason === 'string'
+      && source.incomplete_details.reason
+    ) {
+      return source.incomplete_details.reason;
+    }
+
+    if (typeof source.status === 'string' && source.status && source.status !== 'completed') {
+      return source.status;
+    }
+  }
+
+  return toolCallsCount > 0 ? 'tool_calls' : 'stop';
+};
+
+export const parseResponsesAgentStep = (
+  text: string,
+  callbacks?: AgentStepStreamCallbacks,
+): AgentStepParsedResult => {
+  if (!looksLikeSsePayload(text)) {
+    const payload = parseJsonPayload(text, 'responses');
+    const tracker = createResponsesToolCallTracker();
+    const target = isPlainObject(payload) && isPlainObject(payload.response)
+      ? payload.response
+      : payload;
+
+    if (isPlainObject(target)) {
+      tracker.mergeFromOutputItems(target.output);
+    }
+
+    const toolCalls = tracker.finalize();
+    const outputText = extractResponsesAllOutputText(payload);
+    const reasoning = getResponsesOutputReasoning(payload);
+    const usage = extractResponsesUsage(payload);
+    const finishReason = resolveResponsesFinishReason(payload, toolCalls.length);
+
+    return buildMetricsResult(
+      outputText,
+      reasoning,
+      toolCalls,
+      finishReason,
+      usage,
+      undefined,
+    );
+  }
+
+  const tracker = createResponsesToolCallTracker();
+  let accumulatedText = '';
+  let reasoningText = '';
+  let completedPayload: unknown = null;
+  let usage: AgentPromptCacheMetrics | undefined;
+
+  for (const event of parseSseEvents(text)) {
+    if (!event.data || event.data === '[DONE]') {
+      continue;
+    }
+
+    const payload = parseJsonPayload(event.data, 'responses');
+    const effectiveEventName = resolveResponsesEventName(event.event, payload);
+
+    if (effectiveEventName === 'error' || effectiveEventName === 'response.failed') {
+      throw new ProviderValidationHttpError(
+        200,
+        extractStreamErrorMessage(payload) ?? 'Provider returned an error event',
+        'responses',
+      );
+    }
+
+    const eventUsage = extractResponsesUsage(payload);
+    if (eventUsage) {
+      usage = eventUsage;
+    }
+
+    if (effectiveEventName === 'response.completed') {
+      completedPayload = payload;
+      continue;
+    }
+
+    if (isResponsesReasoningEventName(effectiveEventName)) {
+      const delta = readSseDeltaText(payload);
+      if (delta) {
+        reasoningText += delta;
+        callbacks?.onReasoningDelta?.(delta);
+      }
+      continue;
+    }
+
+    if (tracker.handleEvent(effectiveEventName, payload, callbacks)) {
+      continue;
+    }
+
+    if (effectiveEventName === 'response.output_text.delta' || event.event === 'message') {
+      const deltaText = extractResponsesDeltaText(payload);
+      if (deltaText) {
+        accumulatedText += deltaText;
+        callbacks?.onTextDelta?.(deltaText);
+      }
+    }
+  }
+
+  const completedTarget = isPlainObject(completedPayload) && isPlainObject(completedPayload.response)
+    ? completedPayload.response
+    : completedPayload;
+
+  if (tracker.size() === 0 && isPlainObject(completedTarget)) {
+    tracker.mergeFromOutputItems(completedTarget.output, callbacks);
+  }
+
+  if (!accumulatedText && completedPayload) {
+    accumulatedText = extractResponsesAllOutputText(completedPayload);
+  }
+
+  if (!reasoningText.trim() && completedPayload) {
+    reasoningText = getResponsesOutputReasoning(completedPayload);
+  }
+
+  if (!usage && completedPayload) {
+    usage = extractResponsesUsage(completedPayload);
+  }
+
+  const toolCalls = tracker.finalize();
+  const finishReason = resolveResponsesFinishReason(completedPayload, toolCalls.length);
+
+  return buildMetricsResult(
+    accumulatedText,
+    reasoningText,
+    toolCalls,
+    finishReason,
+    usage,
+    undefined,
+  );
+};

@@ -6,6 +6,7 @@ import {
   resetAIStreamBridgeForTests,
   sendAIStreamDelta,
   setupAIStreamBridge,
+  type AIStreamDeltaKind,
 } from './streamBridge';
 
 const createWindowMock = () => {
@@ -84,6 +85,47 @@ describe('AI stream bridge', () => {
       runId: 'run-2',
       kind: 'reasoning-delta',
       payload: '思考',
+    });
+  });
+
+  it('forwards agent runtime stream event kinds alongside existing legacy kinds', () => {
+    const windowMock = createWindowMock();
+    const bridge = createAIStreamBridge({
+      getWindow: () => windowMock,
+      now: () => '2026-12-10T00:00:00.000Z',
+    });
+
+    const kinds: AIStreamDeltaKind[] = [
+      'text-delta',
+      'reasoning-delta',
+      'status',
+      'reset',
+      'done',
+      'error',
+      'tool-call-start',
+      'tool-call-result',
+      'skill-loaded',
+      'proposal-created',
+      'ui-artifact-open',
+      'ui-state-snapshot',
+      'ui-state-delta',
+    ];
+
+    kinds.forEach((kind, index) => {
+      bridge.send('run-agent', { kind, payload: `payload-${index}` });
+    });
+
+    expect(windowMock.send).toHaveBeenCalledTimes(kinds.length);
+    kinds.forEach((kind, index) => {
+      expect(windowMock.send.mock.calls[index]).toEqual([
+        AI_STREAM_DELTA_CHANNEL,
+        {
+          runId: 'run-agent',
+          kind,
+          payload: `payload-${index}`,
+          at: '2026-12-10T00:00:00.000Z',
+        },
+      ]);
     });
   });
 });

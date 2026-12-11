@@ -1,5 +1,7 @@
 import type { AIModelOption, AIProviderKind } from '../../../src/shared/ai/providerTypes';
 import { isExplicitAIReasoningEffort } from '../../../src/shared/ai/modelRuntimeSettings';
+import { markModelNativeToolUnsupported } from '../../../src/shared/ai/agentModelCapabilities';
+import type { AgentStepRequest, AgentStepSuccess } from '../agentToolTypes';
 import type {
   AIProviderAdapter,
   ProviderChatRequest,
@@ -28,9 +30,15 @@ import type {
 } from './structuredOutput';
 // 与 openai-compatible 面共享的流式读取与拆分超时/取消组合实现（同为 responses SSE 面）。
 import {
+  buildResponsesAgentBody,
   createAbortSignal,
   createLinkedAbortSignal,
   createStreamTimeoutController,
+  finalizeAgentStepResult,
+  isNativeToolUnsupportedHttpError,
+  prepareAgentStepContext,
+  readAgentStepNonStreamingBody,
+  readAgentStepStreamingBody,
   readStreamingResponseText,
   throwIfRunCancelled,
   type StreamTimeoutController,
@@ -435,6 +443,74 @@ export const createAzureOpenAIProvider = (deps: {
         ...(chatMeta.reasoning ? { reasoning: chatMeta.reasoning } : {}),
         text: chatMeta.value,
       };
+    },
+    runAgentStep: async (
+      request: AgentStepRequest,
+    ): Promise<AgentStepSuccess> => {
+      throwIfRunCancelled(request.signal);
+      const ctx = prepareAgentStepContext(request);
+
+      const runSingleAttempt = async (useXmlFallback: boolean): Promise<AgentStepSuccess> => {
+        const body = buildResponsesAgentBody(request, ctx, useXmlFallback);
+        const { response, timeout, disposeSignal } = await postResponsesJson(
+          `${request.baseUrl}/responses`,
+          request.apiKey,
+          body,
+          request,
+        );
+
+        try {
+          throwIfRunCancelled(request.signal);
+          if (!response.ok) {
+            throw new ProviderValidationHttpError(
+              response.status,
+              await parseErrorMessage(response),
+              'responses',
+            );
+          }
+
+          const parsed = timeout
+            ? await readAgentStepStreamingBody(
+              response,
+              'responses',
+              timeout,
+              request.onDelta,
+              useXmlFallback,
+              request.signal,
+            )
+            : await readAgentStepNonStreamingBody(response, 'responses', request.signal);
+
+          return finalizeAgentStepResult(parsed, 'responses', request, ctx, useXmlFallback);
+        } catch (error) {
+          if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
+            throw new ProviderRunCancelledError();
+          }
+          throw error;
+        } finally {
+          disposeSignal();
+          timeout?.dispose();
+        }
+      };
+
+      const startWithXml = ctx.hasTools && ctx.profile.nativeToolsMode === 'xml-fallback';
+      if (startWithXml) {
+        return runSingleAttempt(true);
+      }
+
+      try {
+        return await runSingleAttempt(false);
+      } catch (error) {
+        if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
+          throw new ProviderRunCancelledError();
+        }
+
+        if (!isNativeToolUnsupportedHttpError(error, ctx.hasTools)) {
+          throw error;
+        }
+
+        markModelNativeToolUnsupported(request.providerPreset, request.model);
+        return runSingleAttempt(true);
+      }
     },
   };
 };

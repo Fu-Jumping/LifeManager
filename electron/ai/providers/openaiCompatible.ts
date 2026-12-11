@@ -1,7 +1,14 @@
 import { getAIProviderPreset } from '../../../src/shared/ai/providerPresets';
 import {
   isExplicitAIReasoningEffort,
+  type AIExplicitReasoningEffort,
 } from '../../../src/shared/ai/modelRuntimeSettings';
+import {
+  markModelNativeToolSupported,
+  markModelNativeToolUnsupported,
+  resolveAgentModelToolProfile,
+  type AgentModelToolProfile,
+} from '../../../src/shared/ai/agentModelCapabilities';
 import {
   getProviderFallbackSurface,
   getProviderPrimarySurface,
@@ -12,6 +19,23 @@ import type {
   AIProviderKind,
   AIValidationSurface,
 } from '../../../src/shared/ai/providerTypes';
+import type {
+  AgentMessage,
+  AgentStepRequest,
+  AgentStepStreamCallbacks,
+  AgentStepSuccess,
+} from '../agentToolTypes';
+import {
+  freezeToolDefinitions,
+  stripForeignProviderMeta,
+  type FrozenToolDefinitions,
+} from '../toolSchemaFreeze';
+import {
+  buildXmlReactToolInstructions,
+  createXmlToolTagStreamFilter,
+  formatXmlToolResultMessage,
+  parseXmlToolCalls,
+} from '../xmlReactFallback';
 import type {
   AIProviderAdapter,
   ProviderChatRequest,
@@ -28,12 +52,15 @@ import {
 } from '../providerRegistry';
 import {
   createSseDeltaFeeder,
+  parseChatCompletionsAgentStep,
   parseChatCompletionsStructuredBodyWithMeta,
+  parseResponsesAgentStep,
   parseResponsesStructuredBodyWithMeta,
   extractChatPlainTextWithMeta,
   extractResponsesPlainTextWithMeta,
 } from './structuredOutput';
 import type {
+  AgentStepParsedResult,
   PlainTextWithReasoning,
   ProviderChatRequestWithStream,
   ProviderParseRequestWithStream,
@@ -637,6 +664,490 @@ const parseStructuredResult = async (
     : parseChatCompletionsStructuredBodyWithMeta(text);
 };
 
+/* ---------- Agent Step 共享准备 / 序列化 / XML 回退工具（openaiCompatible & azureOpenAI 共用） ---------- */
+
+export interface PreparedAgentStepContext {
+  frozen: FrozenToolDefinitions;
+  sanitizedMessages: AgentMessage[];
+  profile: AgentModelToolProfile;
+  hasTools: boolean;
+  explicitReasoningEffort: AIExplicitReasoningEffort | null;
+  isThinkingActive: boolean;
+  effectiveToolChoice: 'auto' | 'none' | 'required' | undefined;
+}
+
+const isModelInherentThinkingMode = (
+  providerPreset: AgentStepRequest['providerPreset'],
+  model: string,
+  profile: AgentModelToolProfile,
+): boolean => {
+  const normalizedModel = model.trim().toLowerCase();
+  if (providerPreset === 'deepseek') {
+    return /(?:reasoner|r1)/.test(normalizedModel);
+  }
+  if (providerPreset === 'dashscope-qwen') {
+    return /(?:qwq|thinking)/.test(normalizedModel) || /^qwen3(?!.*instruct)/.test(normalizedModel);
+  }
+  if (providerPreset === 'siliconflow') {
+    return /(?:r1|reasoner|qwq)/.test(normalizedModel);
+  }
+  if (providerPreset === 'openai' || providerPreset === 'azure-openai') {
+    return profile.supportsReasoningEffort;
+  }
+  return /(?:reasoner|r1|qwq)/.test(normalizedModel);
+};
+
+export const prepareAgentStepContext = (
+  request: AgentStepRequest,
+): PreparedAgentStepContext => {
+  const frozen = freezeToolDefinitions(request.tools ?? []);
+  const sanitizedMessages = stripForeignProviderMeta(request.messages, request.providerPreset);
+  const profile = resolveAgentModelToolProfile(request.providerPreset, request.model);
+  const hasTools = frozen.tools.length > 0;
+  const explicitReasoningEffort = isExplicitAIReasoningEffort(request.reasoningEffort)
+    ? request.reasoningEffort
+    : null;
+  const isThinkingActive = Boolean(explicitReasoningEffort)
+    || isModelInherentThinkingMode(request.providerPreset, request.model, profile);
+  const effectiveToolChoice = request.toolChoice === 'required'
+    && profile.forbidToolChoiceRequiredWhenThinking
+    && isThinkingActive
+    ? 'auto'
+    : request.toolChoice;
+
+  return {
+    frozen,
+    sanitizedMessages,
+    profile,
+    hasTools,
+    explicitReasoningEffort,
+    isThinkingActive,
+    effectiveToolChoice,
+  };
+};
+
+const buildAgentReasoningExtras = (
+  request: Pick<AgentStepRequest, 'providerPreset' | 'model'>,
+  ctx: PreparedAgentStepContext,
+): {
+  chatExtras: Record<string, unknown>;
+  responsesExtras: Record<string, unknown>;
+} => {
+  if (ctx.profile.supportsDashscopeEnableThinking) {
+    return ctx.explicitReasoningEffort
+      ? {
+        chatExtras: { enable_thinking: true },
+        responsesExtras: { enable_thinking: true },
+      }
+      : { chatExtras: {}, responsesExtras: {} };
+  }
+
+  if (request.providerPreset === 'openai' || request.providerPreset === 'azure-openai') {
+    return ctx.profile.supportsReasoningEffort && ctx.explicitReasoningEffort
+      ? {
+        chatExtras: { reasoning_effort: ctx.explicitReasoningEffort },
+        responsesExtras: { reasoning: { effort: ctx.explicitReasoningEffort } },
+      }
+      : { chatExtras: {}, responsesExtras: {} };
+  }
+
+  const shouldSendDisabledThinking = !ctx.explicitReasoningEffort
+    && !ctx.isThinkingActive
+    && shouldDisableThinking(request.providerPreset, request.model);
+
+  return {
+    chatExtras: {
+      ...(shouldSendDisabledThinking ? { thinking: { type: 'disabled' } } : {}),
+      ...(ctx.explicitReasoningEffort ? { reasoning_effort: ctx.explicitReasoningEffort } : {}),
+    },
+    responsesExtras: ctx.explicitReasoningEffort
+      ? { reasoning: { effort: ctx.explicitReasoningEffort } }
+      : {},
+  };
+};
+
+const buildAgentSystemPrompt = (
+  systemPrompt: string,
+  ctx: PreparedAgentStepContext,
+  useXmlFallback: boolean,
+): string => {
+  if (!useXmlFallback || !ctx.hasTools) {
+    return systemPrompt;
+  }
+
+  const instructions = buildXmlReactToolInstructions(ctx.frozen.tools);
+  if (!instructions) {
+    return systemPrompt;
+  }
+
+  return systemPrompt.trim() ? `${systemPrompt}\n\n${instructions}` : instructions;
+};
+
+const parseXmlSafeJsonArguments = (raw: string): unknown => {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return {};
+  }
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return raw;
+  }
+};
+
+interface XmlFallbackSerializedMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+  fromToolResult?: boolean;
+}
+
+const serializeXmlFallbackMessages = (
+  messages: readonly AgentMessage[],
+): XmlFallbackSerializedMessage[] => {
+  const result: XmlFallbackSerializedMessage[] = [];
+
+  for (const message of messages) {
+    if (message.role === 'system' || message.role === 'user') {
+      result.push({ role: message.role, content: message.content });
+      continue;
+    }
+
+    if (message.role === 'assistant') {
+      const xmlBlocks = (message.toolCalls ?? []).map((toolCall) => {
+        const argsValue = toolCall.argumentsParsed ?? parseXmlSafeJsonArguments(toolCall.argumentsRaw);
+        return `<tool_call>${JSON.stringify({ name: toolCall.name, arguments: argsValue })}</tool_call>`;
+      });
+      const combined = [message.content, ...xmlBlocks].filter((part) => part.length > 0).join('\n');
+      result.push({ role: 'assistant', content: combined });
+      continue;
+    }
+
+    const toolXml = formatXmlToolResultMessage(message.toolName, message.content);
+    const previous = result[result.length - 1];
+    if (previous && previous.role === 'user' && previous.fromToolResult) {
+      previous.content = `${previous.content}\n${toolXml}`;
+    } else {
+      result.push({ role: 'user', content: toolXml, fromToolResult: true });
+    }
+  }
+
+  return result;
+};
+
+export const buildResponsesAgentBody = (
+  request: AgentStepRequest,
+  ctx: PreparedAgentStepContext,
+  useXmlFallback: boolean,
+): Record<string, unknown> => {
+  const { responsesExtras } = buildAgentReasoningExtras(request, ctx);
+  const systemText = buildAgentSystemPrompt(request.systemPrompt, ctx, useXmlFallback);
+  const inputItems: Array<Record<string, unknown>> = [
+    {
+      role: 'system',
+      content: [{ type: 'input_text', text: systemText }],
+    },
+  ];
+
+  if (useXmlFallback) {
+    for (const msg of serializeXmlFallbackMessages(ctx.sanitizedMessages)) {
+      inputItems.push({
+        role: msg.role,
+        content: [
+          {
+            type: msg.role === 'assistant' ? 'output_text' : 'input_text',
+            text: msg.content,
+          },
+        ],
+      });
+    }
+  } else {
+    for (const msg of ctx.sanitizedMessages) {
+      if (msg.role === 'system' || msg.role === 'user') {
+        inputItems.push({
+          role: msg.role,
+          content: [{ type: 'input_text', text: msg.content }],
+        });
+        continue;
+      }
+
+      if (msg.role === 'assistant') {
+        if (msg.content.length > 0 || !msg.toolCalls || msg.toolCalls.length === 0) {
+          inputItems.push({
+            role: 'assistant',
+            content: [{ type: 'output_text', text: msg.content }],
+          });
+        }
+        for (const toolCall of msg.toolCalls ?? []) {
+          inputItems.push({
+            type: 'function_call',
+            call_id: toolCall.id,
+            name: toolCall.name,
+            arguments: toolCall.argumentsRaw,
+          });
+        }
+        continue;
+      }
+
+      inputItems.push({
+        type: 'function_call_output',
+        call_id: msg.toolCallId,
+        output: msg.content,
+      });
+    }
+  }
+
+  return {
+    model: request.model,
+    input: inputItems,
+    max_output_tokens: request.maxTokens ?? 1200,
+    ...(request.enableStreaming ? { stream: true } : {}),
+    ...responsesExtras,
+    ...(request.temperature !== undefined && !ctx.profile.supportsReasoningEffort
+      ? { temperature: request.temperature }
+      : {}),
+    ...(ctx.hasTools && !useXmlFallback
+      ? {
+        tools: ctx.frozen.tools.map((tool) => ({
+          type: 'function',
+          name: tool.name,
+          description: tool.description,
+          parameters: tool.parameters,
+          ...(ctx.profile.allowStrictToolSchema && tool.strict !== undefined
+            ? { strict: tool.strict }
+            : {}),
+        })),
+        ...(ctx.effectiveToolChoice ? { tool_choice: ctx.effectiveToolChoice } : {}),
+      }
+      : {}),
+  };
+};
+
+const buildChatAgentBody = (
+  request: AgentStepRequest,
+  ctx: PreparedAgentStepContext,
+  useXmlFallback: boolean,
+): Record<string, unknown> => {
+  const { chatExtras } = buildAgentReasoningExtras(request, ctx);
+  const systemText = buildAgentSystemPrompt(request.systemPrompt, ctx, useXmlFallback);
+  const serializedMessages: Array<Record<string, unknown>> = [
+    { role: 'system', content: systemText },
+  ];
+
+  if (useXmlFallback) {
+    for (const msg of serializeXmlFallbackMessages(ctx.sanitizedMessages)) {
+      serializedMessages.push({
+        role: msg.role,
+        content: msg.content,
+      });
+    }
+  } else {
+    for (const msg of ctx.sanitizedMessages) {
+      if (msg.role === 'system' || msg.role === 'user') {
+        serializedMessages.push({
+          role: msg.role,
+          content: msg.content,
+        });
+        continue;
+      }
+
+      if (msg.role === 'assistant') {
+        const assistantItem: Record<string, unknown> = {
+          role: 'assistant',
+          content: msg.content,
+        };
+        if (ctx.profile.preserveReasoningContentInToolLoop && typeof msg.reasoningContent === 'string') {
+          assistantItem.reasoning_content = msg.reasoningContent;
+        }
+        if (ctx.profile.preserveExtraContent && msg.providerMeta?.extraContent) {
+          assistantItem.extra_content = msg.providerMeta.extraContent;
+        }
+        if (msg.toolCalls && msg.toolCalls.length > 0) {
+          assistantItem.tool_calls = msg.toolCalls.map((toolCall) => ({
+            id: toolCall.id,
+            type: 'function',
+            function: {
+              name: toolCall.name,
+              arguments: toolCall.argumentsRaw,
+            },
+            ...(ctx.profile.preserveExtraContent && toolCall.extraContent
+              ? { extra_content: toolCall.extraContent }
+              : {}),
+          }));
+        }
+        serializedMessages.push(assistantItem);
+        continue;
+      }
+
+      serializedMessages.push({
+        role: 'tool',
+        tool_call_id: msg.toolCallId,
+        content: msg.content,
+      });
+    }
+  }
+
+  return {
+    model: request.model,
+    messages: serializedMessages,
+    ...(request.enableStreaming ? { stream: true } : {}),
+    ...chatExtras,
+    ...(ctx.profile.supportsReasoningEffort
+      ? {}
+      : { temperature: request.temperature ?? 0.6 }),
+    max_tokens: request.maxTokens ?? 1200,
+    ...(ctx.hasTools && !useXmlFallback
+      ? {
+        tools: ctx.frozen.tools.map((tool) => ({
+          type: 'function',
+          function: {
+            name: tool.name,
+            description: tool.description,
+            parameters: tool.parameters,
+            ...(ctx.profile.allowStrictToolSchema && tool.strict !== undefined
+              ? { strict: tool.strict }
+              : {}),
+          },
+        })),
+        ...(ctx.effectiveToolChoice ? { tool_choice: ctx.effectiveToolChoice } : {}),
+      }
+      : {}),
+  };
+};
+
+export const isNativeToolUnsupportedHttpError = (
+  error: unknown,
+  hasTools: boolean,
+): error is ProviderValidationHttpError => {
+  if (!hasTools || !(error instanceof ProviderValidationHttpError)) {
+    return false;
+  }
+
+  if (error.statusCode !== 400) {
+    return false;
+  }
+
+  const message = error.message.toLowerCase();
+  const mentionsToolFeature = /(?:tools?|function(?:_call(?:ing)?)?|tool_choice)/.test(message);
+  const indicatesUnsupported = /(?:not\s+support|unsupported|doesn't\s+support|does\s+not\s+support|cannot|not\s+allow|not\s+enable|disabled|unrecognized|unknown|extra\s+inputs|invalid|不支持|不可用)/.test(
+    message,
+  );
+  return mentionsToolFeature && indicatesUnsupported;
+};
+
+export const readAgentStepStreamingBody = async (
+  response: Response,
+  surface: AIValidationSurface,
+  timeout: StreamTimeoutController,
+  onDelta: AgentStepStreamCallbacks | undefined,
+  useXmlFallback: boolean,
+  externalSignal?: AbortSignal,
+): Promise<AgentStepParsedResult> => {
+  try {
+    const xmlFilter = useXmlFallback && onDelta?.onTextDelta
+      ? createXmlToolTagStreamFilter((visibleChunk) => {
+        onDelta.onTextDelta?.(visibleChunk);
+      })
+      : null;
+
+    const effectiveCallbacks: AgentStepStreamCallbacks | undefined = onDelta
+      ? (useXmlFallback
+        ? {
+          ...(xmlFilter ? { onTextDelta: (chunk: string) => xmlFilter.push(chunk) } : {}),
+          ...(onDelta.onReasoningDelta ? { onReasoningDelta: onDelta.onReasoningDelta } : {}),
+        }
+        : onDelta)
+      : undefined;
+
+    const feeder = effectiveCallbacks
+      ? createSseDeltaFeeder({ forResponses: surface === 'responses' }, effectiveCallbacks)
+      : null;
+    const text = await readStreamingResponseText(response, {
+      timeout,
+      feeder,
+      externalSignal,
+    });
+    xmlFilter?.flush();
+
+    return surface === 'responses'
+      ? parseResponsesAgentStep(text)
+      : parseChatCompletionsAgentStep(text);
+  } finally {
+    timeout.dispose();
+  }
+};
+
+export const readAgentStepNonStreamingBody = async (
+  response: Response,
+  surface: AIValidationSurface,
+  externalSignal?: AbortSignal,
+): Promise<AgentStepParsedResult> => {
+  throwIfRunCancelled(externalSignal);
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (error) {
+    if (error instanceof ProviderRunCancelledError || externalSignal?.aborted) {
+      throw new ProviderRunCancelledError();
+    }
+    if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+      throw new Error('timeout');
+    }
+    throw error;
+  }
+  throwIfRunCancelled(externalSignal);
+  return surface === 'responses'
+    ? parseResponsesAgentStep(text)
+    : parseChatCompletionsAgentStep(text);
+};
+
+export const finalizeAgentStepResult = (
+  parsed: AgentStepParsedResult,
+  surface: AIValidationSurface,
+  request: AgentStepRequest,
+  ctx: PreparedAgentStepContext,
+  usedXmlFallback: boolean,
+): AgentStepSuccess => {
+  if (usedXmlFallback) {
+    const xmlParsed = parseXmlToolCalls(parsed.text);
+    const toolCalls = xmlParsed.toolCalls;
+    return {
+      surface,
+      message: getChatSuccessMessage(request.providerPreset, surface),
+      text: xmlParsed.visibleText,
+      ...(parsed.reasoning ? { reasoning: parsed.reasoning } : {}),
+      toolCalls,
+      finishReason: toolCalls.length > 0 ? 'tool_calls' : parsed.finishReason,
+      ...(parsed.usage ? { usage: parsed.usage } : {}),
+      usedXmlFallback: true,
+      schemaHash: ctx.frozen.schemaHash,
+    };
+  }
+
+  if (ctx.hasTools && ctx.profile.nativeToolsMode === 'probe') {
+    markModelNativeToolSupported(request.providerPreset, request.model);
+  }
+
+  return {
+    surface,
+    message: getChatSuccessMessage(request.providerPreset, surface),
+    text: parsed.text,
+    ...(parsed.reasoning ? { reasoning: parsed.reasoning } : {}),
+    toolCalls: parsed.toolCalls,
+    finishReason: parsed.finishReason,
+    ...(parsed.usage ? { usage: parsed.usage } : {}),
+    usedXmlFallback: false,
+    schemaHash: ctx.frozen.schemaHash,
+    ...(parsed.extraContent
+      ? {
+        providerMeta: {
+          providerPreset: request.providerPreset,
+          extraContent: parsed.extraContent,
+        },
+      }
+      : {}),
+  };
+};
+
 export const createOpenAICompatibleProvider = (deps: {
   fetchImpl?: typeof fetch;
   /** 流式拆分超时可注入（测试用短时长验证语义），缺省 20s 首包 / 45s 间隔。 */
@@ -953,6 +1464,123 @@ export const createOpenAICompatibleProvider = (deps: {
         ...(chatMeta.reasoning ? { reasoning: chatMeta.reasoning } : {}),
         text: chatMeta.value,
       };
+    },
+    runAgentStep: async (
+      request: AgentStepRequest,
+    ): Promise<AgentStepSuccess> => {
+      throwIfRunCancelled(request.signal);
+      getAIProviderPreset(request.providerPreset);
+      const primarySurface = getProviderPrimarySurface(request.providerPreset);
+      const fallbackSurface = getProviderFallbackSurface(request.providerPreset);
+      const authHeaders = {
+        Authorization: `Bearer ${request.apiKey}`,
+      };
+      const ctx = prepareAgentStepContext(request);
+
+      const requestAndConsumeAgentStep = async (
+        surface: AIValidationSurface,
+        useXmlFallback: boolean,
+      ): Promise<AgentStepParsedResult> => {
+        const body = surface === 'responses'
+          ? buildResponsesAgentBody(request, ctx, useXmlFallback)
+          : buildChatAgentBody(request, ctx, useXmlFallback);
+
+        const { response, timeout, disposeSignal } = await postJsonWithStreamSupport(
+          fetchImpl,
+          `${request.baseUrl}${getSurfacePath(surface)}`,
+          authHeaders,
+          body,
+          request,
+          surface,
+          streamTimeoutOptions,
+        );
+
+        try {
+          throwIfRunCancelled(request.signal);
+          if (!response.ok) {
+            throw new ProviderValidationHttpError(
+              response.status,
+              await parseErrorMessage(response),
+              surface,
+            );
+          }
+
+          if (!timeout) {
+            return await readAgentStepNonStreamingBody(response, surface, request.signal);
+          }
+
+          return await readAgentStepStreamingBody(
+            response,
+            surface,
+            timeout,
+            request.onDelta,
+            useXmlFallback,
+            request.signal,
+          );
+        } catch (error) {
+          if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
+            throw new ProviderRunCancelledError();
+          }
+          throw error;
+        } finally {
+          disposeSignal();
+          timeout?.dispose();
+        }
+      };
+
+      const runWithSurfaceFallback = async (useXmlFallback: boolean): Promise<{
+        surface: AIValidationSurface;
+        parsed: AgentStepParsedResult;
+      }> => {
+        try {
+          const parsed = await requestAndConsumeAgentStep(primarySurface, useXmlFallback);
+          return { surface: primarySurface, parsed };
+        } catch (primaryError) {
+          if (primaryError instanceof ProviderRunCancelledError || request.signal?.aborted) {
+            throw new ProviderRunCancelledError();
+          }
+
+          if (!useXmlFallback && isNativeToolUnsupportedHttpError(primaryError, ctx.hasTools)) {
+            throw primaryError;
+          }
+
+          const canFallback =
+            primaryError instanceof ProviderValidationHttpError
+            && Boolean(fallbackSurface)
+            && [400, 404, 405, 422, 501].includes(primaryError.statusCode);
+
+          if (!canFallback) {
+            throw primaryError;
+          }
+
+          const resolvedFallback = fallbackSurface as AIValidationSurface;
+          const parsed = await requestAndConsumeAgentStep(resolvedFallback, useXmlFallback);
+          return { surface: resolvedFallback, parsed };
+        }
+      };
+
+      const startWithXml = ctx.hasTools && ctx.profile.nativeToolsMode === 'xml-fallback';
+      if (startWithXml) {
+        const { surface, parsed } = await runWithSurfaceFallback(true);
+        return finalizeAgentStepResult(parsed, surface, request, ctx, true);
+      }
+
+      try {
+        const { surface, parsed } = await runWithSurfaceFallback(false);
+        return finalizeAgentStepResult(parsed, surface, request, ctx, false);
+      } catch (error) {
+        if (error instanceof ProviderRunCancelledError || request.signal?.aborted) {
+          throw new ProviderRunCancelledError();
+        }
+
+        if (!isNativeToolUnsupportedHttpError(error, ctx.hasTools)) {
+          throw error;
+        }
+
+        markModelNativeToolUnsupported(request.providerPreset, request.model);
+        const { surface, parsed } = await runWithSurfaceFallback(true);
+        return finalizeAgentStepResult(parsed, surface, request, ctx, true);
+      }
     },
   };
 };

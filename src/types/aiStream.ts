@@ -10,7 +10,14 @@ export type AIChatStreamEventKind =
   | 'status'
   | 'reset'
   | 'done'
-  | 'error';
+  | 'error'
+  | 'tool-call-start'
+  | 'tool-call-result'
+  | 'skill-loaded'
+  | 'proposal-created'
+  | 'ui-artifact-open'
+  | 'ui-state-snapshot'
+  | 'ui-state-delta';
 
 export interface AIChatStreamEvent {
   runId: string;

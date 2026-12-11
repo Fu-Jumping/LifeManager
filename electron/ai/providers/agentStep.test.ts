@@ -1,0 +1,688 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  isModelNativeToolUnsupported,
+  resetAgentModelCapabilityCacheForTests,
+} from '../../../src/shared/ai/agentModelCapabilities';
+import type { AgentToolDefinition } from '../agentToolTypes';
+import { createProviderRegistry, ProviderRunCancelledError } from '../providerRegistry';
+import { createAzureOpenAIProvider } from './azureOpenAI';
+import { createOpenAICompatibleProvider } from './openaiCompatible';
+
+const createJsonResponse = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+
+const createChunkedSseResponse = (chunks: string[], delayMs = 2) => {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      for (const chunk of chunks) {
+        if (delayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { 'content-type': 'text/event-stream' },
+  });
+};
+
+const SAMPLE_TOOLS: AgentToolDefinition[] = [
+  {
+    name: 'update_task',
+    description: 'Update an existing task',
+    strict: true,
+    parameters: {
+      type: 'object',
+      required: ['id'],
+      properties: {
+        title: { type: 'string' },
+        id: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'list_tasks',
+    description: 'List tasks by date',
+    strict: true,
+    parameters: {
+      type: 'object',
+      required: ['date'],
+      properties: {
+        date: { type: 'string' },
+      },
+    },
+  },
+];
+
+describe('provider runAgentStep', () => {
+  beforeEach(() => {
+    resetAgentModelCapabilityCacheForTests();
+  });
+
+  it('handles OpenAI Responses API tool schemas, reasoning effort on o3, history encoding, and frozen schemaHash', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe('https://api.openai.com/v1/responses');
+      expect(init?.headers).toMatchObject({ Authorization: 'Bearer sk-openai' });
+
+      const body = JSON.parse(String(init?.body));
+      expect(body.reasoning).toEqual({ effort: 'medium' });
+      expect(body.temperature).toBeUndefined();
+      expect(body.tools).toEqual([
+        {
+          type: 'function',
+          name: 'list_tasks',
+          description: 'List tasks by date',
+          parameters: {
+            properties: { date: { type: 'string' } },
+            required: ['date'],
+            type: 'object',
+          },
+          strict: true,
+        },
+        {
+          type: 'function',
+          name: 'update_task',
+          description: 'Update an existing task',
+          parameters: {
+            properties: { id: { type: 'string' }, title: { type: 'string' } },
+            required: ['id'],
+            type: 'object',
+          },
+          strict: true,
+        },
+      ]);
+      expect(body.input).toEqual([
+        { role: 'system', content: [{ type: 'input_text', text: 'sys' }] },
+        { role: 'user', content: [{ type: 'input_text', text: '查今天任务' }] },
+        {
+          type: 'function_call',
+          call_id: 'call_prev',
+          name: 'list_tasks',
+          arguments: '{"date":"2026-12-10"}',
+        },
+        {
+          type: 'function_call_output',
+          call_id: 'call_prev',
+          output: '{"tasks":[{"id":"t1","title":"写代码"}]}',
+        },
+      ]);
+
+      return createJsonResponse(200, {
+        status: 'completed',
+        output: [
+          {
+            type: 'message',
+            content: [{ type: 'output_text', text: '今天有 1 个任务：写代码。' }],
+          },
+        ],
+        usage: {
+          input_tokens: 450,
+          output_tokens: 18,
+          input_tokens_details: { cached_tokens: 320 },
+        },
+      });
+    });
+
+    const registry = createProviderRegistry({ fetchImpl: fetchMock as typeof fetch });
+    const adapter = registry.get('openai-compatible');
+    const result = await adapter.runAgentStep!({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'o3-mini',
+      apiKey: 'sk-openai',
+      timeoutMs: 10_000,
+      reasoningEffort: 'medium',
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      toolChoice: 'auto',
+      messages: [
+        { role: 'user', content: '查今天任务' },
+        {
+          role: 'assistant',
+          content: '',
+          toolCalls: [
+            {
+              id: 'call_prev',
+              name: 'list_tasks',
+              argumentsRaw: '{"date":"2026-12-10"}',
+            },
+          ],
+        },
+        {
+          role: 'tool',
+          toolCallId: 'call_prev',
+          toolName: 'list_tasks',
+          content: '{"tasks":[{"id":"t1","title":"写代码"}]}',
+        },
+      ],
+    });
+
+    expect(result.surface).toBe('responses');
+    expect(result.text).toBe('今天有 1 个任务：写代码。');
+    expect(result.toolCalls).toEqual([]);
+    expect(result.finishReason).toBe('stop');
+    expect(result.usedXmlFallback).toBe(false);
+    expect(result.schemaHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(result.usage).toEqual({
+      promptTokens: 450,
+      completionTokens: 18,
+      cachedInputTokens: 320,
+    });
+  });
+
+  it('handles Azure OpenAI Responses API with api-key auth and XML ReAct fallback on 400', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async (input: RequestInfo | URL, init?: RequestInit) => {
+        expect(String(input)).toBe('https://res.openai.azure.com/openai/v1/responses');
+        expect(init?.headers).toMatchObject({ 'api-key': 'az-key' });
+        const body = JSON.parse(String(init?.body));
+        expect(body.tools).toHaveLength(2);
+        expect(body.reasoning).toBeUndefined();
+        return createJsonResponse(400, {
+          error: { message: 'Tools are not supported on this deployment' },
+        });
+      })
+      .mockImplementationOnce(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        expect(body.tools).toBeUndefined();
+        expect(body.input[0].content[0].text).toContain('<tool_call>');
+        return createJsonResponse(200, {
+          status: 'completed',
+          output_text: '先查一下<tool_call>{"name":"list_tasks","arguments":{"date":"2026-12-10"}}</tool_call>',
+        });
+      });
+
+    const azureProvider = createAzureOpenAIProvider({ fetchImpl: fetchMock as typeof fetch });
+    const result = await azureProvider.runAgentStep!({
+      providerPreset: 'azure-openai',
+      baseUrl: 'https://res.openai.azure.com/openai/v1',
+      model: 'legacy-gpt-deployment',
+      apiKey: 'az-key',
+      timeoutMs: 10_000,
+      reasoningEffort: 'high',
+      systemPrompt: 'azure sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: '查任务' }],
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(isModelNativeToolUnsupported('azure-openai', 'legacy-gpt-deployment')).toBe(true);
+    expect(result.usedXmlFallback).toBe(true);
+    expect(result.text).toBe('先查一下');
+    expect(result.finishReason).toBe('tool_calls');
+    expect(result.toolCalls).toEqual([
+      {
+        id: 'xml_call_1',
+        name: 'list_tasks',
+        argumentsRaw: '{"date":"2026-12-10"}',
+        argumentsParsed: { date: '2026-12-10' },
+      },
+    ]);
+  });
+
+  it('enforces DeepSeek thinking loop constraints: converts required to auto, replays reasoning_content, omits strict', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body.tool_choice).toBe('auto');
+      expect(body.thinking).toBeUndefined();
+      expect(body.tools[0].function.strict).toBeUndefined();
+      expect(body.messages[2]).toEqual({
+        role: 'assistant',
+        content: '',
+        reasoning_content: '需要先查询任务列表',
+        tool_calls: [
+          {
+            id: 'call_ds_1',
+            type: 'function',
+            function: {
+              name: 'list_tasks',
+              arguments: '{"date":"2026-12-10"}',
+            },
+          },
+        ],
+      });
+
+      return createJsonResponse(200, {
+        choices: [
+          {
+            finish_reason: 'stop',
+            message: {
+              role: 'assistant',
+              content: '已查到任务。',
+              reasoning_content: '整理完成',
+            },
+          },
+        ],
+        usage: {
+          prompt_tokens: 600,
+          completion_tokens: 24,
+          prompt_cache_hit_tokens: 512,
+          prompt_cache_miss_tokens: 88,
+        },
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+    const result = await provider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-reasoner',
+      apiKey: 'sk-ds',
+      timeoutMs: 10_000,
+      systemPrompt: 'ds sys',
+      tools: SAMPLE_TOOLS,
+      toolChoice: 'required',
+      messages: [
+        { role: 'user', content: '查任务' },
+        {
+          role: 'assistant',
+          content: '',
+          reasoningContent: '需要先查询任务列表',
+          toolCalls: [
+            {
+              id: 'call_ds_1',
+              name: 'list_tasks',
+              argumentsRaw: '{"date":"2026-12-10"}',
+            },
+          ],
+        },
+        {
+          role: 'tool',
+          toolCallId: 'call_ds_1',
+          toolName: 'list_tasks',
+          content: '{"tasks":[]}',
+        },
+      ],
+    });
+
+    expect(result.reasoning).toBe('整理完成');
+    expect(result.usage).toEqual({
+      promptTokens: 600,
+      completionTokens: 24,
+      cachedInputTokens: 512,
+      cacheMissTokens: 88,
+    });
+  });
+
+  it('passes DashScope enable_thinking on demand and forbids tool_choice required when thinking', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async () => createJsonResponse(404, { error: { message: 'not found' } }))
+      .mockImplementationOnce(async (input: RequestInfo | URL, init?: RequestInit) => {
+        expect(String(input)).toBe('https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions');
+        const body = JSON.parse(String(init?.body));
+        expect(body.enable_thinking).toBe(true);
+        expect(body.tool_choice).toBe('auto');
+        expect(body.reasoning_effort).toBeUndefined();
+        return createJsonResponse(200, {
+          choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '完成' } }],
+        });
+      });
+
+    const provider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+    const result = await provider.runAgentStep!({
+      providerPreset: 'dashscope-qwen',
+      baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      model: 'qwen-plus',
+      apiKey: 'sk-qwen',
+      timeoutMs: 10_000,
+      reasoningEffort: 'high',
+      systemPrompt: 'qwen sys',
+      tools: SAMPLE_TOOLS,
+      toolChoice: 'required',
+      messages: [{ role: 'user', content: '你好' }],
+    });
+
+    expect(result.surface).toBe('chat-completions');
+    expect(result.text).toBe('完成');
+  });
+
+  it('preserves Gemini extra_content and strips foreign providerMeta when switching providers', async () => {
+    const geminiMessage = {
+      role: 'assistant' as const,
+      content: '',
+      reasoningContent: 'gemini thought',
+      providerMeta: {
+        providerPreset: 'gemini-openai' as const,
+        extraContent: { google: { thought_signature: 'msg-sig-1' } },
+      },
+      toolCalls: [
+        {
+          id: 'gem_call_1',
+          name: 'list_tasks',
+          argumentsRaw: '{"date":"2026-12-10"}',
+          extraContent: { google: { thought_signature: 'tc-sig-1' } },
+        },
+      ],
+    };
+
+    const geminiFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body.messages[2].extra_content).toEqual({ google: { thought_signature: 'msg-sig-1' } });
+      expect(body.messages[2].tool_calls[0].extra_content).toEqual({
+        google: { thought_signature: 'tc-sig-1' },
+      });
+      return createJsonResponse(200, {
+        choices: [
+          {
+            finish_reason: 'tool_calls',
+            message: {
+              role: 'assistant',
+              content: '',
+              tool_calls: [
+                {
+                  id: 'gem_call_2',
+                  type: 'function',
+                  extra_content: { google: { thought_signature: 'tc-sig-2' } },
+                  function: { name: 'update_task', arguments: '{"id":"t1"}' },
+                },
+              ],
+              extra_content: { google: { thought_signature: 'msg-sig-2' } },
+            },
+          },
+        ],
+      });
+    });
+
+    const geminiProvider = createOpenAICompatibleProvider({ fetchImpl: geminiFetch as typeof fetch });
+    const geminiResult = await geminiProvider.runAgentStep!({
+      providerPreset: 'gemini-openai',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      model: 'gemini-2.5-flash',
+      apiKey: 'sk-gem',
+      timeoutMs: 10_000,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [
+        { role: 'user', content: '查任务' },
+        geminiMessage,
+        { role: 'tool', toolCallId: 'gem_call_1', toolName: 'list_tasks', content: '[]' },
+      ],
+    });
+    expect(geminiResult.toolCalls[0].extraContent).toEqual({
+      google: { thought_signature: 'tc-sig-2' },
+    });
+    expect(geminiResult.providerMeta).toEqual({
+      providerPreset: 'gemini-openai',
+      extraContent: { google: { thought_signature: 'msg-sig-2' } },
+    });
+
+    // Switching the same history to DeepSeek must strip Gemini-only metadata.
+    const crossFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body.messages[2].extra_content).toBeUndefined();
+      expect(body.messages[2].tool_calls[0].extra_content).toBeUndefined();
+      expect(body.messages[2].reasoning_content).toBe('gemini thought');
+      return createJsonResponse(200, {
+        choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '跨渠道成功' } }],
+      });
+    });
+
+    const crossProvider = createOpenAICompatibleProvider({ fetchImpl: crossFetch as typeof fetch });
+    const crossResult = await crossProvider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-reasoner',
+      apiKey: 'sk-ds',
+      timeoutMs: 10_000,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [
+        { role: 'user', content: '查任务' },
+        geminiMessage,
+        { role: 'tool', toolCallId: 'gem_call_1', toolName: 'list_tasks', content: '[]' },
+      ],
+    });
+    expect(crossResult.text).toBe('跨渠道成功');
+  });
+
+  it('handles Kimi opaque tool_call ids like functions.foo:0 without rewriting', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      expect(body.messages[2].tool_calls[0].id).toBe('functions.list_tasks:0');
+      expect(body.messages[3].tool_call_id).toBe('functions.list_tasks:0');
+
+      return createJsonResponse(200, {
+        choices: [
+          {
+            finish_reason: 'tool_calls',
+            message: {
+              role: 'assistant',
+              content: '',
+              tool_calls: [
+                {
+                  id: 'functions.update_task:1',
+                  type: 'function',
+                  function: { name: 'update_task', arguments: '{"id":"t1","title":"Done"}' },
+                },
+              ],
+            },
+          },
+        ],
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+    const result = await provider.runAgentStep!({
+      providerPreset: 'moonshot-kimi',
+      baseUrl: 'https://api.moonshot.ai/v1',
+      model: 'kimi-k2-0905-preview',
+      apiKey: 'sk-kimi',
+      timeoutMs: 10_000,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [
+        { role: 'user', content: '更新任务' },
+        {
+          role: 'assistant',
+          content: '',
+          toolCalls: [
+            {
+              id: 'functions.list_tasks:0',
+              name: 'list_tasks',
+              argumentsRaw: '{"date":"2026-12-10"}',
+            },
+          ],
+        },
+        {
+          role: 'tool',
+          toolCallId: 'functions.list_tasks:0',
+          toolName: 'list_tasks',
+          content: '[{"id":"t1"}]',
+        },
+      ],
+    });
+
+    expect(result.toolCalls[0].id).toBe('functions.update_task:1');
+    expect(result.toolCalls[0].argumentsParsed).toEqual({ id: 't1', title: 'Done' });
+  });
+
+  it('streams live text, reasoning, and tool-call deltas via onDelta callbacks', async () => {
+    const fetchMock = vi.fn(async () => createChunkedSseResponse([
+      'data: {"choices":[{"delta":{"reasoning_content":"先想"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"好的，"}}]}\n\n',
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_stream","function":{"name":"list_tasks","arguments":"{\\"date\\":"}}]}}]}\n\n',
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_stream","function":{"name":"list_tasks","arguments":"\\"2026-12-10\\"}"}}]},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n',
+    ]));
+
+    const textDeltas: string[] = [];
+    const reasoningDeltas: string[] = [];
+    const toolCallDeltas: Array<{ index: number; id?: string; nameDelta?: string; argumentsDelta?: string }> = [];
+
+    const provider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+    const result = await provider.runAgentStep!({
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+      apiKey: 'sk-ds',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: '查任务' }],
+      onDelta: {
+        onTextDelta: (chunk) => textDeltas.push(chunk),
+        onReasoningDelta: (chunk) => reasoningDeltas.push(chunk),
+        onToolCallDelta: (delta) => toolCallDeltas.push(delta),
+      },
+    });
+
+    expect(reasoningDeltas).toEqual(['先想']);
+    expect(textDeltas).toEqual(['好的，']);
+    expect(toolCallDeltas).toEqual([
+      { index: 0, id: 'call_stream', nameDelta: 'list_tasks', argumentsDelta: '{"date":' },
+      { index: 0, argumentsDelta: '"2026-12-10"}' },
+    ]);
+    expect(result.text).toBe('好的，');
+    expect(result.reasoning).toBe('先想');
+    expect(result.toolCalls).toEqual([
+      {
+        id: 'call_stream',
+        name: 'list_tasks',
+        argumentsRaw: '{"date":"2026-12-10"}',
+        argumentsParsed: { date: '2026-12-10' },
+      },
+    ]);
+  });
+
+  it('auto-falls back to XML ReAct on HTTP 400 unsupported tools, filters split <tool_call> tags during streaming, and caches unsupported state', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        expect(body.tools).toBeDefined();
+        return createJsonResponse(400, {
+          error: { message: 'Model does not support function calling tools' },
+        });
+      })
+      .mockImplementationOnce(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        expect(body.tools).toBeUndefined();
+        expect(body.input[0].content[0].text).toContain('<tool_call>');
+        return createChunkedSseResponse([
+          'event: response.output_text.delta\ndata: {"delta":"开始"}\n\n',
+          'event: response.output_text.delta\ndata: {"delta":"<to"}\n\n',
+          'event: response.output_text.delta\ndata: {"delta":"ol_call>{\\"name\\":\\"list_tasks\\",\\"arguments\\":{\\"date\\":\\"2026-12-10\\"}}</to"}\n\n',
+          'event: response.output_text.delta\ndata: {"delta":"ol_call>结束"}\n\n',
+          'event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed"}}\n\n',
+        ]);
+      })
+      .mockImplementationOnce(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        // Subsequent step should go directly to XML ReAct without probing native tools again.
+        const body = JSON.parse(String(init?.body));
+        expect(body.tools).toBeUndefined();
+        expect(body.input[2].role).toBe('assistant');
+        expect(body.input[2].content[0].text).toContain('<tool_call>');
+        expect(body.input[3].role).toBe('user');
+        expect(body.input[3].content[0].text).toBe('<tool_result name="list_tasks">[]</tool_result>');
+        return createChunkedSseResponse([
+          'event: response.output_text.delta\ndata: {"delta":"没有任务。"}\n\n',
+          'event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed"}}\n\n',
+        ]);
+      });
+
+    const visibleDeltas: string[] = [];
+    const provider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+
+    const step1 = await provider.runAgentStep!({
+      providerPreset: 'new-api',
+      baseUrl: 'https://relay.example.com/v1',
+      model: 'no-tools-model',
+      apiKey: 'sk-relay',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: '查今天任务' }],
+      onDelta: {
+        onTextDelta: (chunk) => visibleDeltas.push(chunk),
+      },
+    });
+
+    expect(visibleDeltas.join('')).toBe('开始结束');
+    expect(step1.usedXmlFallback).toBe(true);
+    expect(step1.text).toBe('开始结束');
+    expect(step1.toolCalls).toEqual([
+      {
+        id: 'xml_call_1',
+        name: 'list_tasks',
+        argumentsRaw: '{"date":"2026-12-10"}',
+        argumentsParsed: { date: '2026-12-10' },
+      },
+    ]);
+    expect(isModelNativeToolUnsupported('new-api', 'no-tools-model')).toBe(true);
+
+    const step2 = await provider.runAgentStep!({
+      providerPreset: 'new-api',
+      baseUrl: 'https://relay.example.com/v1',
+      model: 'no-tools-model',
+      apiKey: 'sk-relay',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [
+        { role: 'user', content: '查今天任务' },
+        { role: 'assistant', content: step1.text, toolCalls: step1.toolCalls },
+        { role: 'tool', toolCallId: step1.toolCalls[0].id, toolName: 'list_tasks', content: '[]' },
+      ],
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(step2.usedXmlFallback).toBe(true);
+    expect(step2.text).toBe('没有任务。');
+  });
+
+  it('aborts with ProviderRunCancelledError when external AbortSignal fires and does not fall back', async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise<Response>(
+      (_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const abortError = new Error('aborted');
+          abortError.name = 'AbortError';
+          reject(abortError);
+        });
+      },
+    ));
+
+    const provider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+    const pending = provider.runAgentStep!({
+      providerPreset: 'new-api',
+      baseUrl: 'https://relay.example.com/v1',
+      model: 'some-model',
+      apiKey: 'sk-relay',
+      timeoutMs: 10_000,
+      signal: controller.signal,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+
+    controller.abort();
+    await expect(pending).rejects.toBeInstanceOf(ProviderRunCancelledError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(provider.runAgentStep!({
+      providerPreset: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4.1-mini',
+      apiKey: 'sk-openai',
+      timeoutMs: 10_000,
+      signal: preAborted.signal,
+      systemPrompt: 'sys',
+      messages: [{ role: 'user', content: 'hi' }],
+    })).rejects.toBeInstanceOf(ProviderRunCancelledError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

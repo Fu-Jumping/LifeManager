@@ -6,6 +6,7 @@ import type {
   AIValidationSurface,
 } from '../../src/shared/ai/providerTypes';
 import type { AIModelReasoningEffort } from '../../src/types/ai';
+import type { AgentStepRequest, AgentStepSuccess } from './agentToolTypes';
 import { createAzureOpenAIProvider } from './providers/azureOpenAI';
 import { createOpenAICompatibleProvider } from './providers/openaiCompatible';
 
@@ -104,6 +105,9 @@ export interface AIProviderAdapter {
   runChat: (
     request: ProviderChatRequest,
   ) => Promise<ProviderChatSuccess>;
+  runAgentStep?: (
+    request: AgentStepRequest,
+  ) => Promise<AgentStepSuccess>;
 }
 
 export interface AIProviderRegistry {

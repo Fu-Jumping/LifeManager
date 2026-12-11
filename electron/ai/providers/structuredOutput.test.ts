@@ -6,8 +6,10 @@ import {
   extractChatPlainText,
   extractChatPlainTextWithMeta,
   extractResponsesPlainTextWithMeta,
+  parseChatCompletionsAgentStep,
   parseChatCompletionsStructuredBody,
   parseChatCompletionsStructuredBodyWithMeta,
+  parseResponsesAgentStep,
   parseResponsesStructuredBodyWithMeta,
 } from './structuredOutput';
 
@@ -357,5 +359,228 @@ describe('structured output error reasoning attachment', () => {
     const error = captureThrow(() => parseChatCompletionsStructuredBodyWithMeta(sse));
     expect(error).toBeInstanceOf(ProviderValidationHttpError);
     expect('reasoning' in (error as object)).toBe(false);
+  });
+});
+
+describe('agent step parsing (chat-completions & responses)', () => {
+  it('parses non-streaming chat-completions tool_calls, opaque ids, extra_content, and cache usage', () => {
+    const payload = {
+      choices: [
+        {
+          finish_reason: 'tool_calls',
+          message: {
+            role: 'assistant',
+            content: null,
+            reasoning_content: '需要先查日程',
+            extra_content: { google: { thought_signature: 'msg-sig' } },
+            tool_calls: [
+              {
+                id: 'functions.list_tasks:0',
+                type: 'function',
+                extra_content: { google: { thought_signature: 'tc-sig' } },
+                function: {
+                  name: 'list_tasks',
+                  arguments: '{"date":"2026-12-10"}',
+                },
+              },
+              {
+                id: 'ping:1',
+                type: 'function',
+                function: {
+                  name: 'ping',
+                  arguments: '',
+                },
+              },
+            ],
+          },
+        },
+      ],
+      usage: {
+        prompt_tokens: 1200,
+        completion_tokens: 45,
+        prompt_cache_hit_tokens: 1024,
+        prompt_cache_miss_tokens: 176,
+      },
+    };
+
+    const result = parseChatCompletionsAgentStep(JSON.stringify(payload));
+    expect(result.text).toBe('');
+    expect(result.reasoning).toBe('需要先查日程');
+    expect(result.finishReason).toBe('tool_calls');
+    expect(result.extraContent).toEqual({ google: { thought_signature: 'msg-sig' } });
+    expect(result.usage).toEqual({
+      promptTokens: 1200,
+      completionTokens: 45,
+      cachedInputTokens: 1024,
+      cacheMissTokens: 176,
+    });
+    expect(result.toolCalls).toEqual([
+      {
+        id: 'functions.list_tasks:0',
+        name: 'list_tasks',
+        argumentsRaw: '{"date":"2026-12-10"}',
+        argumentsParsed: { date: '2026-12-10' },
+        extraContent: { google: { thought_signature: 'tc-sig' } },
+      },
+      {
+        id: 'ping:1',
+        name: 'ping',
+        argumentsRaw: '',
+        argumentsParsed: {},
+      },
+    ]);
+  });
+
+  it('handles streaming chat-completions deltas with omitted index, repeated function name, doubled JSON, and parse errors', () => {
+    const toolDeltas: Array<{ index: number; id?: string; nameDelta?: string; argumentsDelta?: string }> = [];
+    const sse = [
+      // Gateway omits index on first tool call and repeats full function.name across chunks.
+      'data: {"choices":[{"delta":{"reasoning":"思考一下","tool_calls":[{"id":"opaque_0","function":{"name":"create_task","arguments":"{\\"title\\":"}}]}}]}',
+      '',
+      'data: {"choices":[{"delta":{"tool_calls":[{"id":"opaque_0","function":{"name":"create_task","arguments":"\\"写测试\\"}{\\"title\\":\\"写测试\\"}"}}]}}]}',
+      '',
+      // Second tool call without index, identified by a new id.
+      'data: {"choices":[{"delta":{"tool_calls":[{"id":"opaque_1","function":{"name":"broken","arguments":"{not-json"}}]}}]}',
+      '',
+      'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":500,"completion_tokens":30,"prompt_tokens_details":{"cached_tokens":256}}}',
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\n');
+
+    const result = parseChatCompletionsAgentStep(sse, {
+      onToolCallDelta: (delta) => toolDeltas.push(delta),
+    });
+
+    expect(result.reasoning).toBe('思考一下');
+    expect(result.finishReason).toBe('tool_calls');
+    expect(result.usage).toEqual({
+      promptTokens: 500,
+      completionTokens: 30,
+      cachedInputTokens: 256,
+    });
+    expect(result.toolCalls).toHaveLength(2);
+    expect(result.toolCalls[0]).toEqual({
+      id: 'opaque_0',
+      name: 'create_task',
+      argumentsRaw: '{"title":"写测试"}{"title":"写测试"}',
+      argumentsParsed: { title: '写测试' },
+    });
+    expect(result.toolCalls[1].id).toBe('opaque_1');
+    expect(result.toolCalls[1].name).toBe('broken');
+    expect(result.toolCalls[1].parseError).toBeTruthy();
+
+    expect(toolDeltas).toEqual([
+      { index: 0, id: 'opaque_0', nameDelta: 'create_task', argumentsDelta: '{"title":' },
+      { index: 0, argumentsDelta: '"写测试"}{"title":"写测试"}' },
+      { index: 1, id: 'opaque_1', nameDelta: 'broken', argumentsDelta: '{not-json' },
+    ]);
+  });
+
+  it('parses non-streaming and streaming Responses API function_call outputs and cache usage', () => {
+    const nonStreamingPayload = {
+      status: 'completed',
+      output: [
+        {
+          type: 'reasoning',
+          summary: [{ type: 'summary_text', text: '先检查习惯记录' }],
+        },
+        {
+          type: 'function_call',
+          id: 'fc_1',
+          call_id: 'call_resp_1',
+          name: 'get_habits',
+          arguments: '{"date":"2026-12-10"}',
+        },
+      ],
+      usage: {
+        input_tokens: 900,
+        output_tokens: 28,
+        input_tokens_details: { cached_tokens: 640 },
+      },
+    };
+
+    const nonStreamResult = parseResponsesAgentStep(JSON.stringify(nonStreamingPayload));
+    expect(nonStreamResult.reasoning).toBe('先检查习惯记录');
+    expect(nonStreamResult.finishReason).toBe('tool_calls');
+    expect(nonStreamResult.usage).toEqual({
+      promptTokens: 900,
+      completionTokens: 28,
+      cachedInputTokens: 640,
+    });
+    expect(nonStreamResult.toolCalls).toEqual([
+      {
+        id: 'call_resp_1',
+        name: 'get_habits',
+        argumentsRaw: '{"date":"2026-12-10"}',
+        argumentsParsed: { date: '2026-12-10' },
+      },
+    ]);
+
+    const toolDeltas: Array<{ index: number; id?: string; nameDelta?: string; argumentsDelta?: string }> = [];
+    const textDeltas: string[] = [];
+    const sse = [
+      'event: response.output_item.added',
+      'data: {"type":"response.output_item.added","output_index":0,"item":{"id":"fc_s1","type":"function_call","call_id":"call_s1","name":"get_habits","arguments":""}}',
+      '',
+      'event: response.function_call_arguments.delta',
+      'data: {"type":"response.function_call_arguments.delta","item_id":"fc_s1","output_index":0,"delta":"{\\"date\\":"}',
+      '',
+      'event: response.function_call_arguments.delta',
+      'data: {"type":"response.function_call_arguments.delta","item_id":"fc_s1","output_index":0,"delta":"\\"2026-12-10\\"}"}',
+      '',
+      'event: response.output_item.done',
+      'data: {"type":"response.output_item.done","output_index":0,"item":{"id":"fc_s1","type":"function_call","call_id":"call_s1","name":"get_habits","arguments":"{\\"date\\":\\"2026-12-10\\"}"}}',
+      '',
+      'event: response.output_text.delta',
+      'data: {"type":"response.output_text.delta","delta":"正在查询"}',
+      '',
+      'event: response.completed',
+      'data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":800,"output_tokens":20,"input_tokens_details":{"cached_tokens":512}}}}',
+      '',
+    ].join('\n');
+
+    const streamResult = parseResponsesAgentStep(sse, {
+      onTextDelta: (chunk) => textDeltas.push(chunk),
+      onToolCallDelta: (delta) => toolDeltas.push(delta),
+    });
+
+    expect(textDeltas).toEqual(['正在查询']);
+    expect(toolDeltas).toEqual([
+      { index: 0, id: 'call_s1', nameDelta: 'get_habits' },
+      { index: 0, argumentsDelta: '{"date":' },
+      { index: 0, argumentsDelta: '"2026-12-10"}' },
+    ]);
+    expect(streamResult.toolCalls).toEqual([
+      {
+        id: 'call_s1',
+        name: 'get_habits',
+        argumentsRaw: '{"date":"2026-12-10"}',
+        argumentsParsed: { date: '2026-12-10' },
+      },
+    ]);
+    expect(streamResult.usage).toEqual({
+      promptTokens: 800,
+      completionTokens: 20,
+      cachedInputTokens: 512,
+    });
+  });
+
+  it('dispatches live tool-call deltas via createSseDeltaFeeder across split chunks', () => {
+    const toolDeltas: Array<{ index: number; id?: string; nameDelta?: string; argumentsDelta?: string }> = [];
+    const feeder = createSseDeltaFeeder(
+      { forResponses: false },
+      { onToolCallDelta: (delta) => toolDeltas.push(delta) },
+    );
+
+    feeder.push('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_live","function":{"na');
+    feeder.push('me":"ping","arguments":"{\\"a\\":"}}]}}]}\n\n');
+    feeder.push('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"1}"}}]}}]}\n\n');
+    feeder.end();
+
+    expect(toolDeltas).toEqual([
+      { index: 0, id: 'call_live', nameDelta: 'ping', argumentsDelta: '{"a":' },
+      { index: 0, argumentsDelta: '1}' },
+    ]);
   });
 });
