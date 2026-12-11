@@ -1,0 +1,241 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  consolidateMemoriesViaBridge,
+  forgetMemoryItemViaBridge,
+  getMemoryCenterSnapshot,
+  isMemoryCenterAvailable,
+  resolveProfileProposalViaBridge,
+  setProfileLockViaBridge,
+  updateMemoryItemViaBridge,
+  upsertProfileFieldViaBridge,
+} from '../../../services/aiAgentBridge';
+import type {
+  AgentMemoryCenterSnapshot,
+  MemoryConsolidateRequest,
+  MemoryItemForgetRequest,
+  MemoryItemUpdateRequest,
+  MemorySnapshotQueryInput,
+  ProfileFieldUpsertRequest,
+  ProfileResolveProposalRequest,
+  ProfileSetLockRequest,
+} from '../../../types/aiMemory';
+
+export interface UseAIMemoryCenterOptions {
+  enabled?: boolean;
+  onError?: (msg: string) => void;
+}
+
+export interface UseAIMemoryCenterResult {
+  available: boolean;
+  memorySnapshot: AgentMemoryCenterSnapshot | undefined;
+  memoryLoading: boolean;
+  consolidatingMemory: boolean;
+  pendingProposalCount: number;
+  refreshMemory: (query?: MemorySnapshotQueryInput) => Promise<void>;
+  consolidateMemory: (req?: MemoryConsolidateRequest) => Promise<void>;
+  resolveProfileProposal: (req: ProfileResolveProposalRequest) => Promise<void>;
+  upsertProfileField: (req: ProfileFieldUpsertRequest) => Promise<void>;
+  setProfileLock: (req: ProfileSetLockRequest) => Promise<void>;
+  updateMemoryItem: (req: MemoryItemUpdateRequest) => Promise<void>;
+  forgetMemoryItem: (req: MemoryItemForgetRequest) => Promise<void>;
+}
+
+const formatErrorMessage = (error: unknown, fallback: string): string =>
+  error instanceof Error && error.message.trim() ? error.message.trim() : fallback;
+
+/**
+ * 个人画像与离散记忆中心 Hook：封装 IPC 快照拉取、待确认建议计数与安全变更后刷新；
+ * 桥接不可用或被禁用时返回 `memorySnapshot: undefined` 与稳定空操作回调，保持旧页签零干扰。
+ */
+export function useAIMemoryCenter(
+  options?: UseAIMemoryCenterOptions,
+): UseAIMemoryCenterResult {
+  const available = options?.enabled !== false && isMemoryCenterAvailable();
+  const [memorySnapshot, setMemorySnapshot] = useState<AgentMemoryCenterSnapshot | undefined>(
+    undefined,
+  );
+  const [memoryLoading, setMemoryLoading] = useState<boolean>(available);
+  const [consolidatingMemory, setConsolidatingMemory] = useState<boolean>(false);
+
+  const mountedRef = useRef(true);
+  const snapshotSeqRef = useRef(0);
+  const optionsRef = useRef(options);
+  const availableRef = useRef(available);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    optionsRef.current = options;
+    availableRef.current = available;
+  });
+
+  const refreshMemory = useCallback(async (query?: MemorySnapshotQueryInput): Promise<void> => {
+    if (!availableRef.current || !isMemoryCenterAvailable()) {
+      return;
+    }
+
+    const seq = ++snapshotSeqRef.current;
+    if (mountedRef.current) {
+      setMemoryLoading(true);
+    }
+
+    try {
+      const snapshot = await getMemoryCenterSnapshot(query);
+      if (!mountedRef.current || !availableRef.current || seq !== snapshotSeqRef.current) {
+        return;
+      }
+      setMemorySnapshot(snapshot ?? undefined);
+    } catch (error) {
+      if (!mountedRef.current || seq !== snapshotSeqRef.current) {
+        return;
+      }
+      optionsRef.current?.onError?.(formatErrorMessage(error, '读取个人画像与记忆失败'));
+    } finally {
+      if (mountedRef.current && seq === snapshotSeqRef.current) {
+        setMemoryLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!available) {
+      snapshotSeqRef.current += 1;
+      setMemorySnapshot(undefined);
+      setMemoryLoading(false);
+      setConsolidatingMemory(false);
+      return;
+    }
+    void refreshMemory();
+  }, [available, refreshMemory]);
+
+  const executeMemoryMutation = useCallback(async (
+    task: () => Promise<{ ok: boolean; error?: string; reason?: string }>,
+    fallbackErrorMessage: string,
+  ): Promise<void> => {
+    if (!availableRef.current || !isMemoryCenterAvailable()) {
+      return;
+    }
+
+    try {
+      const result = await task();
+      if (!mountedRef.current || !availableRef.current) {
+        return;
+      }
+      if (!result.ok) {
+        optionsRef.current?.onError?.(
+          result.error?.trim() || result.reason?.trim() || fallbackErrorMessage,
+        );
+        return;
+      }
+      await refreshMemory();
+    } catch (error) {
+      if (!mountedRef.current) {
+        return;
+      }
+      optionsRef.current?.onError?.(formatErrorMessage(error, fallbackErrorMessage));
+    }
+  }, [refreshMemory]);
+
+  const consolidateMemory = useCallback(async (req?: MemoryConsolidateRequest): Promise<void> => {
+    if (!availableRef.current || !isMemoryCenterAvailable()) {
+      return;
+    }
+
+    if (mountedRef.current) {
+      setConsolidatingMemory(true);
+    }
+
+    try {
+      const result = await consolidateMemoriesViaBridge(req);
+      if (!mountedRef.current || !availableRef.current) {
+        return;
+      }
+      if (!result) {
+        optionsRef.current?.onError?.('记忆整理服务不可用');
+        return;
+      }
+      await refreshMemory();
+    } catch (error) {
+      if (!mountedRef.current) {
+        return;
+      }
+      optionsRef.current?.onError?.(formatErrorMessage(error, '整理沉淀记忆失败'));
+    } finally {
+      if (mountedRef.current) {
+        setConsolidatingMemory(false);
+      }
+    }
+  }, [refreshMemory]);
+
+  const resolveProfileProposal = useCallback(
+    (req: ProfileResolveProposalRequest): Promise<void> =>
+      executeMemoryMutation(
+        () => resolveProfileProposalViaBridge(req),
+        '处理画像更新建议失败',
+      ),
+    [executeMemoryMutation],
+  );
+
+  const upsertProfileField = useCallback(
+    (req: ProfileFieldUpsertRequest): Promise<void> =>
+      executeMemoryMutation(
+        () => upsertProfileFieldViaBridge(req),
+        '保存画像字段失败',
+      ),
+    [executeMemoryMutation],
+  );
+
+  const setProfileLock = useCallback(
+    (req: ProfileSetLockRequest): Promise<void> =>
+      executeMemoryMutation(
+        () => setProfileLockViaBridge(req),
+        '更新画像锁定状态失败',
+      ),
+    [executeMemoryMutation],
+  );
+
+  const updateMemoryItem = useCallback(
+    (req: MemoryItemUpdateRequest): Promise<void> =>
+      executeMemoryMutation(
+        () => updateMemoryItemViaBridge(req),
+        '更新记忆条目失败',
+      ),
+    [executeMemoryMutation],
+  );
+
+  const forgetMemoryItem = useCallback(
+    (req: MemoryItemForgetRequest): Promise<void> =>
+      executeMemoryMutation(
+        () => forgetMemoryItemViaBridge(req),
+        '遗忘记忆条目失败',
+      ),
+    [executeMemoryMutation],
+  );
+
+  const effectiveSnapshot = available ? memorySnapshot : undefined;
+  const effectiveLoading = available ? memoryLoading : false;
+  const effectiveConsolidating = available ? consolidatingMemory : false;
+  const pendingProposalCount = effectiveSnapshot
+    ? (effectiveSnapshot.pendingProposals ?? []).filter((item) => item.status === 'pending').length
+    : 0;
+
+  return {
+    available,
+    memorySnapshot: effectiveSnapshot,
+    memoryLoading: effectiveLoading,
+    consolidatingMemory: effectiveConsolidating,
+    pendingProposalCount,
+    refreshMemory,
+    consolidateMemory,
+    resolveProfileProposal,
+    upsertProfileField,
+    setProfileLock,
+    updateMemoryItem,
+    forgetMemoryItem,
+  };
+}

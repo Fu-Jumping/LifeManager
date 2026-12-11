@@ -1,0 +1,627 @@
+import {
+  applyAgentStreamWorkbenchEvent,
+  createInitialWorkbenchState,
+} from '../components/AIAssistant/workbenchSync';
+import type {
+  AIAssistantClarificationQuestion,
+  AIChatBlock,
+  AIChatMessage,
+  AIClarificationState,
+  AIToolCallTrace,
+} from '../types/ai';
+import type {
+  AgentPendingRunSummary,
+  AgentRejectInput,
+  AgentRejectResult,
+  AgentResumeInput,
+  AgentRunInput,
+  AgentRunResult,
+  AgentToolTraceItem,
+} from '../types/aiAgent';
+import type {
+  AgentMemoryCenterSnapshot,
+  MemoryConsolidateRequest,
+  MemoryConsolidationResult,
+  MemoryForgetResult,
+  MemoryItemForgetRequest,
+  MemoryItemMutationResult,
+  MemoryItemUpdateRequest,
+  MemorySnapshotQueryInput,
+  ProfileFieldMutationResult,
+  ProfileFieldUpsertRequest,
+  ProfileProposalResolveResultView,
+  ProfileResolveProposalRequest,
+  ProfileSetLockRequest,
+} from '../types/aiMemory';
+import type { AIChatStreamEvent } from '../types/aiStream';
+import { getElectronAPIWithAIStream } from '../types/aiStream';
+import type {
+  AgentWorkbenchArtifact,
+  AgentWorkbenchStateDelta,
+  AgentWorkbenchStateSnapshot,
+} from '../types/aiWorkbench';
+
+const DEFAULT_PENDING_RUN_TTL_MS = 24 * 60 * 60 * 1000;
+
+const VALID_WORKBENCH_ARTIFACT_KINDS = new Set<AgentWorkbenchArtifact['kind']>([
+  'note-draft',
+  'brain-dump-triage',
+  'energy-schedule',
+  'pattern-chart',
+  'source-comparison',
+]);
+
+const DELTA_WRAPPER_KEYS = new Set([
+  'revision',
+  'artifactId',
+  'kind',
+  'summary',
+  'updatedAt',
+]);
+
+const TOOL_STATUS_MAP: Record<AgentToolTraceItem['status'], AIToolCallTrace['status']> = {
+  succeeded: 'succeeded',
+  failed: 'failed',
+  blocked: 'blocked',
+  awaiting_approval: 'pending',
+};
+
+export interface MapAgentRunResultParams {
+  sessionId: string;
+  userMessageId: string;
+  assistantMessageId: string;
+  userText: string;
+  createdAt?: string;
+  result: AgentRunResult;
+}
+
+export interface MappedAgentChatTurn {
+  userMessage: AIChatMessage;
+  assistantMessage: AIChatMessage;
+  pendingRun?: AgentPendingRunSummary;
+  clarification?: AIClarificationState;
+}
+
+export interface AgentBridgeStreamHandle {
+  runId: string;
+  assistantMessageId: string;
+  isCancelled: () => boolean;
+  onDelta?: (event: AIChatStreamEvent) => void;
+}
+
+export interface RunAgentTurnThroughBridgeParams {
+  input: AgentRunInput;
+  streamHandle?: AgentBridgeStreamHandle;
+  userText: string;
+  userMessageId?: string;
+  onWorkbenchSnapshot?: (snapshot: AgentWorkbenchStateSnapshot) => void;
+  onWorkbenchDelta?: (delta: AgentWorkbenchStateDelta) => void;
+  onSkillLoaded?: (skillName: string) => void;
+}
+
+export interface BridgeAgentTurnOutput extends MappedAgentChatTurn {
+  result: AgentRunResult;
+  cancelled?: boolean;
+}
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const safeParseJson = (payload: string): unknown => {
+  if (typeof payload !== 'string' || !payload.trim()) {
+    return null;
+  }
+  try {
+    return JSON.parse(payload) as unknown;
+  } catch {
+    return null;
+  }
+};
+
+const createBridgeId = (prefix: string): string =>
+  `${prefix}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+
+const computeOffsetIso = (baseIso: string, offsetMs: number): string => {
+  const baseMs = Date.parse(baseIso);
+  if (Number.isFinite(baseMs)) {
+    return new Date(baseMs + Math.max(0, offsetMs)).toISOString();
+  }
+  return new Date(Date.now() + Math.max(0, offsetMs)).toISOString();
+};
+
+const extractSkillNameFromPayload = (payload: string): string | null => {
+  const trimmed = typeof payload === 'string' ? payload.trim() : '';
+  if (!trimmed) {
+    return null;
+  }
+  const parsed = safeParseJson(trimmed);
+  if (isPlainRecord(parsed)) {
+    if (typeof parsed.name === 'string' && parsed.name.trim()) {
+      return parsed.name.trim();
+    }
+    if (typeof parsed.skillName === 'string' && parsed.skillName.trim()) {
+      return parsed.skillName.trim();
+    }
+    return null;
+  }
+  if (typeof parsed === 'string' && parsed.trim()) {
+    return parsed.trim();
+  }
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    return null;
+  }
+  return trimmed;
+};
+
+const extractToolNameFromPayload = (payload: string): string | null => {
+  const trimmed = typeof payload === 'string' ? payload.trim() : '';
+  if (!trimmed) {
+    return null;
+  }
+  const parsed = safeParseJson(trimmed);
+  if (isPlainRecord(parsed)) {
+    if (typeof parsed.toolName === 'string' && parsed.toolName.trim()) {
+      return parsed.toolName.trim();
+    }
+    if (typeof parsed.name === 'string' && parsed.name.trim()) {
+      return parsed.name.trim();
+    }
+    return null;
+  }
+  if (typeof parsed === 'string' && parsed.trim()) {
+    return parsed.trim();
+  }
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    return null;
+  }
+  return trimmed;
+};
+
+const parseWorkbenchDeltaPayload = (
+  event: AIChatStreamEvent,
+  currentState: AgentWorkbenchStateSnapshot,
+): AgentWorkbenchStateDelta | null => {
+  const parsed = safeParseJson(event.payload);
+  if (!isPlainRecord(parsed)) {
+    return null;
+  }
+
+  const rawKind = typeof parsed.kind === 'string' && VALID_WORKBENCH_ARTIFACT_KINDS.has(parsed.kind as AgentWorkbenchArtifact['kind'])
+    ? (parsed.kind as AgentWorkbenchArtifact['kind'])
+    : currentState.artifact?.kind;
+  if (!rawKind) {
+    return null;
+  }
+
+  const artifactId = typeof parsed.artifactId === 'string' && parsed.artifactId.trim()
+    ? parsed.artifactId.trim()
+    : (currentState.artifact?.id ?? '');
+
+  let changes: Record<string, unknown>;
+  if (isPlainRecord(parsed.changes)) {
+    changes = parsed.changes;
+  } else {
+    const derived: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (!DELTA_WRAPPER_KEYS.has(key)) {
+        derived[key] = value;
+      }
+    }
+    changes = derived;
+  }
+
+  const revision = typeof parsed.revision === 'number' && Number.isFinite(parsed.revision) && parsed.revision >= 0
+    ? parsed.revision
+    : currentState.revision + 1;
+  const summary = typeof parsed.summary === 'string' ? parsed.summary : '';
+  const updatedAt = typeof parsed.updatedAt === 'string' && parsed.updatedAt
+    ? parsed.updatedAt
+    : (event.at || '');
+
+  return {
+    revision,
+    artifactId,
+    kind: rawKind,
+    changes,
+    summary,
+    updatedAt,
+  };
+};
+
+const mapToolTraceToChatTrace = (
+  toolTrace: readonly AgentToolTraceItem[],
+  createdAt: string,
+): AIToolCallTrace[] =>
+  toolTrace.map((item) => {
+    const status = TOOL_STATUS_MAP[item.status] ?? 'failed';
+    const finishedAt = item.status === 'awaiting_approval'
+      ? undefined
+      : computeOffsetIso(createdAt, item.durationMs);
+
+    return {
+      id: item.toolCallId,
+      toolName: item.toolName,
+      status,
+      startedAt: createdAt,
+      ...(finishedAt ? { finishedAt } : {}),
+      ...(item.argumentSummary ? { argumentSummary: item.argumentSummary } : {}),
+      ...(item.resultSummary ? { resultSummary: item.resultSummary } : {}),
+      ...(item.errorMessage ? { errorMessage: item.errorMessage } : {}),
+      ...(item.toolName === 'web.search' ? { externalDataUsed: true } : {}),
+    };
+  });
+
+const resolveAssistantReplyText = (result: AgentRunResult): string => {
+  if (typeof result.replyText === 'string' && result.replyText.trim().length > 0) {
+    return result.replyText;
+  }
+  if (result.status === 'clarify_required' && result.clarificationPrompt?.question) {
+    return result.clarificationPrompt.question;
+  }
+  if (result.status === 'awaiting_approval') {
+    return '以下操作需要你确认后才会执行。';
+  }
+  if (result.status === 'cancelled') {
+    return result.error?.message?.trim() || '已手动停止本次生成。';
+  }
+  if (result.status === 'error') {
+    return result.error?.message?.trim() || 'Agent 运行失败，请稍后重试。';
+  }
+  return typeof result.replyText === 'string' ? result.replyText : '';
+};
+
+const createUnavailableAgentRunResult = (runId = ''): AgentRunResult => ({
+  ok: false,
+  status: 'error',
+  runId,
+  sessionId: '',
+  assistantMessageId: '',
+  route: 'agent_loop',
+  emotionLevel: 'neutral',
+  circadianWindow: 'morning',
+  replyText: '',
+  toolTrace: [],
+  usageSummary: {
+    promptTokens: 0,
+    completionTokens: 0,
+    cachedInputTokens: 0,
+    steps: 0,
+    durationMs: 0,
+  },
+  error: {
+    code: 'unavailable',
+    message: 'Agent 运行时桥接不可用',
+    retryable: false,
+  },
+});
+
+/**
+ * 判断主进程统一 Agent 运行时桥接是否可用（缺失时安全降级回旧编排器）。
+ */
+export const isAgentRuntimeAvailable = (): boolean =>
+  Boolean(typeof getElectronAPIWithAIStream()?.aiAgentRun === 'function');
+
+/**
+ * 判断主进程记忆中心与画像 IPC 桥接是否可用。
+ */
+export const isMemoryCenterAvailable = (): boolean =>
+  Boolean(typeof getElectronAPIWithAIStream()?.aiMemoryGetSnapshot === 'function');
+
+/**
+ * 将主进程 AgentRunResult 映射为聊天渲染层可直接落库与渲染的消息回合结果。
+ */
+export const mapAgentRunResultToChatTurn = (
+  params: MapAgentRunResultParams,
+): MappedAgentChatTurn => {
+  const { result } = params;
+  const createdAt = params.createdAt ?? new Date().toISOString();
+  const sessionId = params.sessionId || result.sessionId;
+  const assistantMessageId = params.assistantMessageId || result.assistantMessageId;
+
+  const userMessage: AIChatMessage = {
+    id: params.userMessageId,
+    sessionId,
+    role: 'user',
+    createdAt,
+    text: params.userText,
+    blocks: [{ kind: 'text', text: params.userText }],
+    status: 'complete',
+  };
+
+  const toolCalls = mapToolTraceToChatTrace(
+    Array.isArray(result.toolTrace) ? result.toolTrace : [],
+    createdAt,
+  );
+  const replyText = resolveAssistantReplyText(result);
+
+  let clarification: AIClarificationState | undefined;
+  if (result.status === 'clarify_required' && result.clarificationPrompt) {
+    const questionId = `agent-clarify:${result.runId || assistantMessageId}`;
+    const question: AIAssistantClarificationQuestion = {
+      id: questionId,
+      question: result.clarificationPrompt.question,
+      selectionMode: 'single',
+      options: (result.clarificationPrompt.options ?? []).map((optionText, index) => ({
+        id: `${questionId}:opt-${index + 1}`,
+        label: optionText,
+        contextAppend: optionText,
+      })),
+    };
+    clarification = {
+      id: `clarification-target-choice-${questionId}`,
+      kind: 'target-choice',
+      question,
+      relatedProposalIds: [],
+      relatedCandidatePaths: [],
+      status: 'pending',
+      allowFreeform: true,
+      ...(params.userText.trim() ? { originTurnText: params.userText } : {}),
+    };
+  }
+
+  const blocks: AIChatBlock[] = [];
+  if (typeof result.reasoning === 'string' && result.reasoning.trim().length > 0) {
+    blocks.push({ kind: 'thinking', text: result.reasoning.trim() });
+  }
+  if (toolCalls.length > 0) {
+    blocks.push({ kind: 'tool-call', toolCalls });
+  }
+  blocks.push({ kind: 'text', text: replyText });
+  if (clarification) {
+    blocks.push({ kind: 'clarification', questions: [clarification.question] });
+  }
+  const errorText = result.error?.message?.trim();
+  if ((result.status === 'error' || result.status === 'cancelled') && errorText) {
+    blocks.push({ kind: 'warning', warnings: [errorText] });
+  }
+
+  const assistantMessage: AIChatMessage = {
+    id: assistantMessageId,
+    sessionId,
+    role: 'assistant',
+    createdAt,
+    text: replyText,
+    blocks,
+    status: result.status === 'error' ? 'failed' : 'complete',
+    ...(result.error?.message ? { errorMessage: result.error.message } : {}),
+  };
+
+  let pendingRun: AgentPendingRunSummary | undefined;
+  if (
+    result.status === 'awaiting_approval'
+    && Array.isArray(result.pendingActions)
+    && result.pendingActions.length > 0
+  ) {
+    pendingRun = {
+      runId: result.runId,
+      sessionId: result.sessionId || sessionId,
+      assistantMessageId: result.assistantMessageId || assistantMessageId,
+      status: 'awaiting_approval',
+      pendingActions: result.pendingActions,
+      expiresAt: computeOffsetIso(createdAt, DEFAULT_PENDING_RUN_TTL_MS),
+      createdAt,
+      updatedAt: createdAt,
+    };
+  }
+
+  return {
+    userMessage,
+    assistantMessage,
+    ...(pendingRun ? { pendingRun } : {}),
+    ...(clarification ? { clarification } : {}),
+  };
+};
+
+/**
+ * 经由 IPC 流式桥接执行一轮 Agent 对话，自动订阅并在结束后退订流增量事件。
+ */
+export const runAgentTurnThroughBridge = async (
+  params: RunAgentTurnThroughBridgeParams,
+): Promise<BridgeAgentTurnOutput> => {
+  const api = getElectronAPIWithAIStream();
+  if (!api || typeof api.aiAgentRun !== 'function') {
+    throw new Error('aiAgentRun is unavailable');
+  }
+
+  const runId = params.streamHandle?.runId?.trim()
+    || params.input.runId?.trim()
+    || createBridgeId('agent-run');
+  const assistantMessageId = params.streamHandle?.assistantMessageId?.trim()
+    || params.input.assistantMessageId?.trim()
+    || createBridgeId('ai-chat');
+  const userMessageId = params.userMessageId?.trim() || createBridgeId('ai-chat-user');
+
+  let workbenchState = createInitialWorkbenchState();
+
+  const unsubscribe = typeof api.aiStreamSubscribe === 'function'
+    ? api.aiStreamSubscribe(runId, (event) => {
+        if (params.streamHandle?.isCancelled?.()) {
+          return;
+        }
+        if (
+          event.kind === 'text-delta'
+          || event.kind === 'reasoning-delta'
+          || event.kind === 'status'
+          || event.kind === 'reset'
+        ) {
+          params.streamHandle?.onDelta?.(event);
+          return;
+        }
+        if (event.kind === 'skill-loaded') {
+          const skillName = extractSkillNameFromPayload(event.payload);
+          if (skillName) {
+            params.onSkillLoaded?.(skillName);
+            params.streamHandle?.onDelta?.({
+              runId: event.runId || runId,
+              kind: 'status',
+              payload: `已载入技能：${skillName}`,
+              at: event.at,
+            });
+          }
+          return;
+        }
+        if (event.kind === 'tool-call-start') {
+          const toolName = extractToolNameFromPayload(event.payload);
+          params.streamHandle?.onDelta?.({
+            runId: event.runId || runId,
+            kind: 'status',
+            payload: toolName ? `正在调用工具：${toolName}…` : '正在调用工具…',
+            at: event.at,
+          });
+          return;
+        }
+        if (event.kind === 'ui-state-snapshot' || event.kind === 'ui-artifact-open') {
+          const nextState = applyAgentStreamWorkbenchEvent(workbenchState, event);
+          if (nextState !== workbenchState) {
+            workbenchState = nextState;
+            params.onWorkbenchSnapshot?.(nextState);
+          }
+          return;
+        }
+        if (event.kind === 'ui-state-delta') {
+          const delta = parseWorkbenchDeltaPayload(event, workbenchState);
+          const nextState = applyAgentStreamWorkbenchEvent(workbenchState, event);
+          if (nextState !== workbenchState) {
+            workbenchState = nextState;
+          }
+          if (delta) {
+            params.onWorkbenchDelta?.(delta);
+          }
+        }
+      })
+    : undefined;
+
+  let result: AgentRunResult;
+  try {
+    result = await api.aiAgentRun({
+      ...params.input,
+      runId,
+      assistantMessageId,
+    });
+  } finally {
+    unsubscribe?.();
+  }
+
+  const mapped = mapAgentRunResultToChatTurn({
+    sessionId: result.sessionId || params.input.sessionId,
+    userMessageId,
+    assistantMessageId,
+    userText: params.userText,
+    createdAt: params.input.nowIso,
+    result,
+  });
+
+  const cancelled = result.status === 'cancelled' || params.streamHandle?.isCancelled?.() === true;
+
+  return {
+    ...mapped,
+    result,
+    ...(cancelled ? { cancelled: true } : {}),
+  };
+};
+
+export const resumeAgentRun = async (input: AgentResumeInput): Promise<AgentRunResult> => {
+  const api = getElectronAPIWithAIStream();
+  if (!api || typeof api.aiAgentResume !== 'function') {
+    return createUnavailableAgentRunResult(input.runId);
+  }
+  return api.aiAgentResume(input);
+};
+
+export const rejectAgentRun = async (input: AgentRejectInput): Promise<AgentRejectResult> => {
+  const api = getElectronAPIWithAIStream();
+  if (!api || typeof api.aiAgentReject !== 'function') {
+    return {
+      ok: false,
+      runId: input.runId,
+      status: 'not_found',
+      message: 'Agent 运行时桥接不可用',
+    };
+  }
+  return api.aiAgentReject(input);
+};
+
+export const listPendingAgentRuns = async (
+  sessionId?: string,
+): Promise<AgentPendingRunSummary[]> => {
+  const api = getElectronAPIWithAIStream();
+  if (!api || typeof api.aiAgentListPending !== 'function') {
+    return [];
+  }
+  return api.aiAgentListPending(sessionId);
+};
+
+export const getMemoryCenterSnapshot = async (
+  query?: MemorySnapshotQueryInput,
+): Promise<AgentMemoryCenterSnapshot | null> => {
+  const api = getElectronAPIWithAIStream();
+  if (!api || typeof api.aiMemoryGetSnapshot !== 'function') {
+    return null;
+  }
+  return api.aiMemoryGetSnapshot(query);
+};
+
+export const upsertProfileFieldViaBridge = async (
+  req: ProfileFieldUpsertRequest,
+): Promise<ProfileFieldMutationResult> => {
+  const api = getElectronAPIWithAIStream();
+  if (!api || typeof api.aiProfileUpsert !== 'function') {
+    return { ok: false, error: '记忆中心桥接不可用' };
+  }
+  return api.aiProfileUpsert(req);
+};
+
+export const setProfileLockViaBridge = async (
+  req: ProfileSetLockRequest,
+): Promise<ProfileFieldMutationResult> => {
+  const api = getElectronAPIWithAIStream();
+  if (!api || typeof api.aiProfileSetLock !== 'function') {
+    return { ok: false, error: '记忆中心桥接不可用' };
+  }
+  return api.aiProfileSetLock(req);
+};
+
+export const resolveProfileProposalViaBridge = async (
+  req: ProfileResolveProposalRequest,
+): Promise<ProfileProposalResolveResultView> => {
+  const api = getElectronAPIWithAIStream();
+  if (!api || typeof api.aiProfileResolveProposal !== 'function') {
+    return {
+      ok: false,
+      reason: 'unavailable',
+      proposal: null,
+      field: null,
+    };
+  }
+  return api.aiProfileResolveProposal(req);
+};
+
+export const updateMemoryItemViaBridge = async (
+  req: MemoryItemUpdateRequest,
+): Promise<MemoryItemMutationResult> => {
+  const api = getElectronAPIWithAIStream();
+  if (!api || typeof api.aiMemoryUpdate !== 'function') {
+    return { ok: false, error: '记忆中心桥接不可用' };
+  }
+  return api.aiMemoryUpdate(req);
+};
+
+export const forgetMemoryItemViaBridge = async (
+  req: MemoryItemForgetRequest,
+): Promise<MemoryForgetResult> => {
+  const api = getElectronAPIWithAIStream();
+  if (!api || typeof api.aiMemoryForget !== 'function') {
+    return { ok: false, forgotten: false, error: '记忆中心桥接不可用' };
+  }
+  return api.aiMemoryForget(req);
+};
+
+export const consolidateMemoriesViaBridge = async (
+  req?: MemoryConsolidateRequest,
+): Promise<MemoryConsolidationResult | null> => {
+  const api = getElectronAPIWithAIStream();
+  if (!api || typeof api.aiMemoryConsolidate !== 'function') {
+    return null;
+  }
+  return api.aiMemoryConsolidate(req);
+};

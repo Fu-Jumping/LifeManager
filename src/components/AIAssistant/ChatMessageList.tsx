@@ -900,6 +900,7 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
                 type="button"
                 className="aiwb-msg__action aiwb-btn--outline"
                 aria-label="存入笔记"
+                data-testid="ai-msg-save-to-note"
                 style={{
                   border: '1px solid var(--awb-accent-line)',
                   padding: '2px 8px',

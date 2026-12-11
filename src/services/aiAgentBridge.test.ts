@@ -1,0 +1,720 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  consolidateMemoriesViaBridge,
+  forgetMemoryItemViaBridge,
+  getMemoryCenterSnapshot,
+  isAgentRuntimeAvailable,
+  isMemoryCenterAvailable,
+  listPendingAgentRuns,
+  mapAgentRunResultToChatTurn,
+  rejectAgentRun,
+  resolveProfileProposalViaBridge,
+  resumeAgentRun,
+  runAgentTurnThroughBridge,
+  setProfileLockViaBridge,
+  updateMemoryItemViaBridge,
+  upsertProfileFieldViaBridge,
+} from './aiAgentBridge';
+import type {
+  AgentPendingRunSummary,
+  AgentRejectResult,
+  AgentRunInput,
+  AgentRunResult,
+} from '../types/aiAgent';
+import type {
+  AgentMemoryCenterSnapshot,
+  MemoryConsolidationResult,
+  MemoryForgetResult,
+  MemoryItemMutationResult,
+  ProfileFieldMutationResult,
+  ProfileProposalResolveResultView,
+} from '../types/aiMemory';
+import type { AIChatStreamEvent, ElectronAPIWithAIStream } from '../types/aiStream';
+
+const NOW = '2026-12-11T08:00:00.000Z';
+
+const setMockElectronAPI = (api: Partial<ElectronAPIWithAIStream> | undefined): void => {
+  Object.defineProperty(window, 'electronAPI', {
+    configurable: true,
+    writable: true,
+    value: api,
+  });
+};
+
+const createBaseRunResult = (overrides?: Partial<AgentRunResult>): AgentRunResult => ({
+  ok: true,
+  status: 'completed',
+  runId: 'run-1',
+  sessionId: 'session-1',
+  assistantMessageId: 'msg-assistant-1',
+  route: 'agent_loop',
+  emotionLevel: 'neutral',
+  circadianWindow: 'morning',
+  replyText: '已完成任务查询与整理。',
+  toolTrace: [],
+  usageSummary: {
+    promptTokens: 120,
+    completionTokens: 60,
+    cachedInputTokens: 40,
+    steps: 2,
+    durationMs: 320,
+  },
+  error: null,
+  ...overrides,
+});
+
+const createBaseRunInput = (overrides?: Partial<AgentRunInput>): AgentRunInput => ({
+  sessionId: 'session-1',
+  assistantMessageId: 'msg-assistant-1',
+  providerPreset: 'openai',
+  baseUrl: 'https://api.openai.com/v1',
+  model: 'gpt-5',
+  input: '帮我查一下今天待办',
+  nowIso: NOW,
+  ...overrides,
+});
+
+describe('aiAgentBridge', () => {
+  const originalElectronAPI = window.electronAPI;
+
+  afterEach(() => {
+    setMockElectronAPI(originalElectronAPI as Partial<ElectronAPIWithAIStream> | undefined);
+    vi.restoreAllMocks();
+  });
+
+  describe('availability guards', () => {
+    it('reports false when electronAPI or bridge methods are missing', () => {
+      setMockElectronAPI(undefined);
+      expect(isAgentRuntimeAvailable()).toBe(false);
+      expect(isMemoryCenterAvailable()).toBe(false);
+
+      setMockElectronAPI({});
+      expect(isAgentRuntimeAvailable()).toBe(false);
+      expect(isMemoryCenterAvailable()).toBe(false);
+    });
+
+    it('reports true when bridge methods are exposed', () => {
+      setMockElectronAPI({
+        aiAgentRun: vi.fn(),
+        aiMemoryGetSnapshot: vi.fn(),
+      });
+      expect(isAgentRuntimeAvailable()).toBe(true);
+      expect(isMemoryCenterAvailable()).toBe(true);
+    });
+  });
+
+  describe('mapAgentRunResultToChatTurn', () => {
+    it('maps completed run with reasoning, all toolTrace statuses, and replyText', () => {
+      const result = createBaseRunResult({
+        reasoning: '  先检查今日任务，再核实公开资料。  ',
+        toolTrace: [
+          {
+            toolCallId: 'tc-1',
+            toolName: 'tasks.list',
+            step: 1,
+            riskTier: 'read',
+            status: 'succeeded',
+            argumentSummary: '{"date":"2026-12-11"}',
+            resultSummary: '共 2 条待办',
+            durationMs: 150,
+          },
+          {
+            toolCallId: 'tc-2',
+            toolName: 'web.search',
+            step: 1,
+            riskTier: 'read',
+            status: 'failed',
+            argumentSummary: '{"query":"番茄钟"}',
+            errorMessage: '网络超时',
+            durationMs: 500,
+          },
+          {
+            toolCallId: 'tc-3',
+            toolName: 'tasks.delete',
+            step: 2,
+            riskTier: 'tier_c',
+            status: 'blocked',
+            argumentSummary: '{"id":"t-1"}',
+            errorMessage: '高风险操作被策略拦截',
+            durationMs: 10,
+          },
+          {
+            toolCallId: 'tc-4',
+            toolName: 'tasks.create',
+            step: 2,
+            riskTier: 'tier_b',
+            status: 'awaiting_approval',
+            argumentSummary: '{"title":"提交周报"}',
+            durationMs: 0,
+          },
+        ],
+      });
+
+      const mapped = mapAgentRunResultToChatTurn({
+        sessionId: 'session-1',
+        userMessageId: 'msg-user-1',
+        assistantMessageId: 'msg-assistant-1',
+        userText: '帮我看看今天待办',
+        createdAt: NOW,
+        result,
+      });
+
+      expect(mapped.userMessage).toEqual({
+        id: 'msg-user-1',
+        sessionId: 'session-1',
+        role: 'user',
+        createdAt: NOW,
+        text: '帮我看看今天待办',
+        blocks: [{ kind: 'text', text: '帮我看看今天待办' }],
+        status: 'complete',
+      });
+
+      expect(mapped.assistantMessage.id).toBe('msg-assistant-1');
+      expect(mapped.assistantMessage.status).toBe('complete');
+      expect(mapped.assistantMessage.text).toBe('已完成任务查询与整理。');
+      expect(mapped.assistantMessage.errorMessage).toBeUndefined();
+      expect(mapped.pendingRun).toBeUndefined();
+      expect(mapped.clarification).toBeUndefined();
+
+      expect(mapped.assistantMessage.blocks[0]).toEqual({
+        kind: 'thinking',
+        text: '先检查今日任务，再核实公开资料。',
+      });
+
+      const toolBlock = mapped.assistantMessage.blocks[1];
+      expect(toolBlock.kind).toBe('tool-call');
+      if (toolBlock.kind === 'tool-call') {
+        expect(toolBlock.toolCalls).toEqual([
+          {
+            id: 'tc-1',
+            toolName: 'tasks.list',
+            status: 'succeeded',
+            startedAt: NOW,
+            finishedAt: '2026-12-11T08:00:00.150Z',
+            argumentSummary: '{"date":"2026-12-11"}',
+            resultSummary: '共 2 条待办',
+          },
+          {
+            id: 'tc-2',
+            toolName: 'web.search',
+            status: 'failed',
+            startedAt: NOW,
+            finishedAt: '2026-12-11T08:00:00.500Z',
+            argumentSummary: '{"query":"番茄钟"}',
+            errorMessage: '网络超时',
+            externalDataUsed: true,
+          },
+          {
+            id: 'tc-3',
+            toolName: 'tasks.delete',
+            status: 'blocked',
+            startedAt: NOW,
+            finishedAt: '2026-12-11T08:00:00.010Z',
+            argumentSummary: '{"id":"t-1"}',
+            errorMessage: '高风险操作被策略拦截',
+          },
+          {
+            id: 'tc-4',
+            toolName: 'tasks.create',
+            status: 'pending',
+            startedAt: NOW,
+            argumentSummary: '{"title":"提交周报"}',
+          },
+        ]);
+      }
+
+      expect(mapped.assistantMessage.blocks[2]).toEqual({
+        kind: 'text',
+        text: '已完成任务查询与整理。',
+      });
+    });
+
+    it('constructs live AgentPendingRunSummary when awaiting_approval has pendingActions', () => {
+      const result = createBaseRunResult({
+        status: 'awaiting_approval',
+        replyText: '',
+        pendingActions: [
+          {
+            toolCallId: 'tc-create-1',
+            toolName: 'tasks.create',
+            riskTier: 'tier_b',
+            label: '创建任务「复习线性代数」',
+            summary: '明天上午 09:00',
+            args: { title: '复习线性代数', planDate: '2026-12-12' },
+            expectedVersions: [],
+            idempotencyKey: 'idem-1',
+          },
+        ],
+      });
+
+      const mapped = mapAgentRunResultToChatTurn({
+        sessionId: 'session-1',
+        userMessageId: 'msg-user-2',
+        assistantMessageId: 'msg-assistant-2',
+        userText: '帮我加个明天复习线性代数的任务',
+        createdAt: NOW,
+        result: { ...result, assistantMessageId: 'msg-assistant-2' },
+      });
+
+      expect(mapped.assistantMessage.status).toBe('complete');
+      expect(mapped.pendingRun).toEqual({
+        runId: 'run-1',
+        sessionId: 'session-1',
+        assistantMessageId: 'msg-assistant-2',
+        status: 'awaiting_approval',
+        pendingActions: result.pendingActions,
+        expiresAt: '2026-12-12T08:00:00.000Z',
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+    });
+
+    it('maps clarify_required into clarification block and AIClarificationState', () => {
+      const result = createBaseRunResult({
+        status: 'clarify_required',
+        route: 'clarify_first',
+        replyText: '你希望删除哪一条具体记录？',
+        clarificationPrompt: {
+          question: '你希望删除哪一条具体记录？',
+          options: ['告诉我要删除的具体任务名称', '先列出最近记录让我选择'],
+        },
+      });
+
+      const mapped = mapAgentRunResultToChatTurn({
+        sessionId: 'session-1',
+        userMessageId: 'msg-user-3',
+        assistantMessageId: 'msg-assistant-3',
+        userText: '删掉那个任务',
+        createdAt: NOW,
+        result,
+      });
+
+      expect(mapped.clarification).toBeDefined();
+      expect(mapped.clarification?.status).toBe('pending');
+      expect(mapped.clarification?.originTurnText).toBe('删掉那个任务');
+      expect(mapped.clarification?.question.question).toBe('你希望删除哪一条具体记录？');
+      expect(mapped.clarification?.question.options).toHaveLength(2);
+      expect(mapped.clarification?.question.options[0]).toMatchObject({
+        label: '告诉我要删除的具体任务名称',
+        contextAppend: '告诉我要删除的具体任务名称',
+      });
+
+      const clarificationBlock = mapped.assistantMessage.blocks.find(
+        (block) => block.kind === 'clarification',
+      );
+      expect(clarificationBlock).toEqual({
+        kind: 'clarification',
+        questions: [mapped.clarification!.question],
+      });
+    });
+
+    it('maps error and cancelled statuses with failed/complete status, errorMessage, and warning block', () => {
+      const errorResult = createBaseRunResult({
+        ok: false,
+        status: 'error',
+        replyText: '',
+        error: {
+          code: 'upstream_timeout',
+          message: '模型响应超时，请稍后重试',
+          retryable: true,
+        },
+      });
+      const mappedError = mapAgentRunResultToChatTurn({
+        sessionId: 'session-1',
+        userMessageId: 'u-err',
+        assistantMessageId: 'a-err',
+        userText: '总结本周',
+        createdAt: NOW,
+        result: errorResult,
+      });
+      expect(mappedError.assistantMessage.status).toBe('failed');
+      expect(mappedError.assistantMessage.errorMessage).toBe('模型响应超时，请稍后重试');
+      expect(mappedError.assistantMessage.blocks).toContainEqual({
+        kind: 'warning',
+        warnings: ['模型响应超时，请稍后重试'],
+      });
+
+      const cancelledResult = createBaseRunResult({
+        ok: false,
+        status: 'cancelled',
+        replyText: '已生成半截内容',
+        error: {
+          code: 'cancelled',
+          message: '已手动停止生成。',
+          retryable: false,
+        },
+      });
+      const mappedCancelled = mapAgentRunResultToChatTurn({
+        sessionId: 'session-1',
+        userMessageId: 'u-can',
+        assistantMessageId: 'a-can',
+        userText: '写一段总结',
+        createdAt: NOW,
+        result: cancelledResult,
+      });
+      expect(mappedCancelled.assistantMessage.status).toBe('complete');
+      expect(mappedCancelled.assistantMessage.errorMessage).toBe('已手动停止生成。');
+      expect(mappedCancelled.assistantMessage.text).toBe('已生成半截内容');
+      expect(mappedCancelled.assistantMessage.blocks).toContainEqual({
+        kind: 'warning',
+        warnings: ['已手动停止生成。'],
+      });
+    });
+  });
+
+  describe('runAgentTurnThroughBridge', () => {
+    it('throws when agent runtime bridge is unavailable', async () => {
+      setMockElectronAPI(undefined);
+      await expect(
+        runAgentTurnThroughBridge({
+          input: createBaseRunInput(),
+          userText: '你好',
+        }),
+      ).rejects.toThrow('aiAgentRun is unavailable');
+    });
+
+    it('subscribes to stream events, forwards deltas, handles skill/tool/workbench events, and unsubscribes in finally', async () => {
+      let listener: ((event: AIChatStreamEvent) => void) | undefined;
+      const unsubscribe = vi.fn();
+      const aiStreamSubscribe = vi.fn((runId: string, cb: (event: AIChatStreamEvent) => void) => {
+        expect(runId).toBe('run-stream-1');
+        listener = cb;
+        return unsubscribe;
+      });
+      const aiAgentRun = vi.fn(async (input: AgentRunInput) => {
+        expect(input.runId).toBe('run-stream-1');
+        expect(input.assistantMessageId).toBe('msg-stream-1');
+        listener?.({
+          runId: 'run-stream-1',
+          kind: 'skill-loaded',
+          payload: JSON.stringify({ name: 'task-and-energy-planning', category: 'planning' }),
+          at: NOW,
+        });
+        listener?.({
+          runId: 'run-stream-1',
+          kind: 'tool-call-start',
+          payload: JSON.stringify({ toolCallId: 'c1', toolName: 'tasks.list' }),
+          at: NOW,
+        });
+        listener?.({
+          runId: 'run-stream-1',
+          kind: 'reasoning-delta',
+          payload: '思考片段',
+          at: NOW,
+        });
+        listener?.({
+          runId: 'run-stream-1',
+          kind: 'text-delta',
+          payload: '正文片段',
+          at: NOW,
+        });
+        listener?.({
+          runId: 'run-stream-1',
+          kind: 'status',
+          payload: '整理中…',
+          at: NOW,
+        });
+        listener?.({
+          runId: 'run-stream-1',
+          kind: 'reset',
+          payload: '',
+          at: NOW,
+        });
+        listener?.({
+          runId: 'run-stream-1',
+          kind: 'ui-state-snapshot',
+          payload: JSON.stringify({
+            artifact: {
+              kind: 'note-draft',
+              id: 'note-1',
+              title: '复习提纲',
+              content: '# 线性代数',
+            },
+            revision: 1,
+            updatedAt: NOW,
+            dirtyByUser: false,
+          }),
+          at: NOW,
+        });
+        listener?.({
+          runId: 'run-stream-1',
+          kind: 'ui-state-delta',
+          payload: JSON.stringify({
+            revision: 2,
+            artifactId: 'note-1',
+            kind: 'note-draft',
+            changes: { content: '# 线性代数（已补充特征值）' },
+            summary: '补充特征值章节',
+            updatedAt: NOW,
+          }),
+          at: NOW,
+        });
+        listener?.({
+          runId: 'run-stream-1',
+          kind: 'ui-state-delta',
+          payload: JSON.stringify({
+            title: '复习提纲 v2',
+          }),
+          at: NOW,
+        });
+        // 坏 JSON 载荷不得抛错
+        listener?.({
+          runId: 'run-stream-1',
+          kind: 'ui-state-snapshot',
+          payload: '{broken json',
+          at: NOW,
+        });
+        listener?.({
+          runId: 'run-stream-1',
+          kind: 'ui-state-delta',
+          payload: '{broken delta',
+          at: NOW,
+        });
+        listener?.({
+          runId: 'run-stream-1',
+          kind: 'skill-loaded',
+          payload: '{broken skill',
+          at: NOW,
+        });
+        return createBaseRunResult({
+          runId: input.runId!,
+          assistantMessageId: input.assistantMessageId,
+        });
+      });
+
+      setMockElectronAPI({ aiAgentRun, aiStreamSubscribe });
+
+      const onDelta = vi.fn();
+      const onWorkbenchSnapshot = vi.fn();
+      const onWorkbenchDelta = vi.fn();
+      const onSkillLoaded = vi.fn();
+
+      const output = await runAgentTurnThroughBridge({
+        input: createBaseRunInput(),
+        userText: '帮我规划线性代数复习',
+        userMessageId: 'user-stream-1',
+        streamHandle: {
+          runId: 'run-stream-1',
+          assistantMessageId: 'msg-stream-1',
+          isCancelled: () => false,
+          onDelta,
+        },
+        onWorkbenchSnapshot,
+        onWorkbenchDelta,
+        onSkillLoaded,
+      });
+
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+      expect(onSkillLoaded).toHaveBeenCalledTimes(1);
+      expect(onSkillLoaded).toHaveBeenCalledWith('task-and-energy-planning');
+      expect(onWorkbenchSnapshot).toHaveBeenCalledTimes(1);
+      expect(onWorkbenchSnapshot.mock.calls[0]?.[0]?.artifact).toMatchObject({
+        kind: 'note-draft',
+        id: 'note-1',
+        title: '复习提纲',
+      });
+      expect(onWorkbenchDelta).toHaveBeenCalledTimes(2);
+      expect(onWorkbenchDelta.mock.calls[0]?.[0]).toMatchObject({
+        revision: 2,
+        artifactId: 'note-1',
+        kind: 'note-draft',
+        summary: '补充特征值章节',
+      });
+      expect(onWorkbenchDelta.mock.calls[1]?.[0]).toMatchObject({
+        artifactId: 'note-1',
+        kind: 'note-draft',
+        changes: { title: '复习提纲 v2' },
+      });
+
+      const deltaKinds = onDelta.mock.calls.map(([evt]) => (evt as AIChatStreamEvent).kind);
+      expect(deltaKinds).toEqual([
+        'status',
+        'status',
+        'reasoning-delta',
+        'text-delta',
+        'status',
+        'reset',
+      ]);
+      expect(onDelta.mock.calls[0]?.[0]?.payload).toContain('task-and-energy-planning');
+      expect(onDelta.mock.calls[1]?.[0]?.payload).toContain('tasks.list');
+      expect(output.userMessage.id).toBe('user-stream-1');
+      expect(output.assistantMessage.id).toBe('msg-stream-1');
+    });
+
+    it('still unsubscribes on error and ignores events after cancellation', async () => {
+      let listener: ((event: AIChatStreamEvent) => void) | undefined;
+      const unsubscribe = vi.fn();
+      let cancelled = false;
+      const onDelta = vi.fn();
+
+      setMockElectronAPI({
+        aiStreamSubscribe: vi.fn((_runId, cb) => {
+          listener = cb;
+          return unsubscribe;
+        }),
+        aiAgentRun: vi.fn(async () => {
+          cancelled = true;
+          listener?.({
+            runId: 'run-err',
+            kind: 'text-delta',
+            payload: 'cancelled delta',
+            at: NOW,
+          });
+          throw new Error('IPC channel broken');
+        }),
+      });
+
+      await expect(
+        runAgentTurnThroughBridge({
+          input: createBaseRunInput({ runId: 'run-err' }),
+          userText: '测试中断',
+          streamHandle: {
+            runId: 'run-err',
+            assistantMessageId: 'msg-err',
+            isCancelled: () => cancelled,
+            onDelta,
+          },
+        }),
+      ).rejects.toThrow('IPC channel broken');
+
+      expect(onDelta).not.toHaveBeenCalled();
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('IPC wrappers with guards', () => {
+    it('returns safe fallback values when electronAPI bridge methods are absent', async () => {
+      setMockElectronAPI(undefined);
+
+      const resumed = await resumeAgentRun({
+        runId: 'run-1',
+        providerPreset: 'openai',
+      });
+      expect(resumed.ok).toBe(false);
+      expect(resumed.status).toBe('error');
+
+      const rejected = await rejectAgentRun({ runId: 'run-1' });
+      expect(rejected.ok).toBe(false);
+      expect(rejected.runId).toBe('run-1');
+
+      expect(await listPendingAgentRuns('session-1')).toEqual([]);
+      expect(await getMemoryCenterSnapshot()).toBeNull();
+      expect(await consolidateMemoriesViaBridge()).toBeNull();
+
+      expect(
+        await upsertProfileFieldViaBridge({
+          fieldKey: 'sleep_target',
+          category: 'wellness',
+          label: '作息目标',
+          valueText: '23:00',
+        }),
+      ).toMatchObject({ ok: false });
+
+      expect(
+        await setProfileLockViaBridge({ fieldKey: 'sleep_target', locked: true }),
+      ).toMatchObject({ ok: false });
+
+      expect(
+        await resolveProfileProposalViaBridge({ proposalId: 'p1', decision: 'accepted' }),
+      ).toEqual({
+        ok: false,
+        reason: 'unavailable',
+        proposal: null,
+        field: null,
+      });
+
+      expect(
+        await updateMemoryItemViaBridge({ id: 'm1', pinned: true }),
+      ).toMatchObject({ ok: false });
+
+      expect(
+        await forgetMemoryItemViaBridge({ id: 'm1', reason: '不再需要' }),
+      ).toMatchObject({ ok: false, forgotten: false });
+    });
+
+    it('forwards all agent and memory wrapper calls cleanly when bridge methods exist', async () => {
+      const resumeResult = createBaseRunResult({ status: 'completed' });
+      const rejectResult: AgentRejectResult = {
+        ok: true,
+        runId: 'run-1',
+        status: 'rejected',
+        message: '已取消',
+      };
+      const pendingList: AgentPendingRunSummary[] = [
+        {
+          runId: 'run-1',
+          sessionId: 'session-1',
+          assistantMessageId: 'msg-1',
+          status: 'awaiting_approval',
+          pendingActions: [],
+          expiresAt: '2026-12-12T08:00:00.000Z',
+          createdAt: NOW,
+          updatedAt: NOW,
+        },
+      ];
+      const snapshot: AgentMemoryCenterSnapshot = {
+        generatedAt: NOW,
+        profileFields: [],
+        pendingProposals: [],
+        memories: [],
+        softCommitments: [],
+      };
+      const profileRes: ProfileFieldMutationResult = { ok: true, field: null };
+      const proposalRes: ProfileProposalResolveResultView = {
+        ok: true,
+        proposal: null,
+        field: null,
+      };
+      const memUpdateRes: MemoryItemMutationResult = { ok: true, memory: null };
+      const memForgetRes: MemoryForgetResult = { ok: true, forgotten: true };
+      const consolidateRes: MemoryConsolidationResult = {
+        scannedJournals: 3,
+        scannedReviews: 1,
+        extractedFacts: 2,
+        promotedSemantic: 1,
+        proposedProfileUpdates: 1,
+        archivedByDecay: 0,
+        skippedExcluded: 0,
+        ranAt: NOW,
+      };
+
+      const mocks = {
+        aiAgentResume: vi.fn().mockResolvedValue(resumeResult),
+        aiAgentReject: vi.fn().mockResolvedValue(rejectResult),
+        aiAgentListPending: vi.fn().mockResolvedValue(pendingList),
+        aiMemoryGetSnapshot: vi.fn().mockResolvedValue(snapshot),
+        aiProfileUpsert: vi.fn().mockResolvedValue(profileRes),
+        aiProfileSetLock: vi.fn().mockResolvedValue(profileRes),
+        aiProfileResolveProposal: vi.fn().mockResolvedValue(proposalRes),
+        aiMemoryUpdate: vi.fn().mockResolvedValue(memUpdateRes),
+        aiMemoryForget: vi.fn().mockResolvedValue(memForgetRes),
+        aiMemoryConsolidate: vi.fn().mockResolvedValue(consolidateRes),
+      };
+      setMockElectronAPI(mocks);
+
+      expect(await resumeAgentRun({ runId: 'run-1', providerPreset: 'openai' })).toBe(resumeResult);
+      expect(await rejectAgentRun({ runId: 'run-1', reason: '取消' })).toBe(rejectResult);
+      expect(await listPendingAgentRuns('session-1')).toBe(pendingList);
+      expect(await getMemoryCenterSnapshot({ limit: 20 })).toBe(snapshot);
+      expect(
+        await upsertProfileFieldViaBridge({
+          fieldKey: 'sleep',
+          category: 'wellness',
+          label: '睡眠',
+          valueText: '7.5h',
+        }),
+      ).toBe(profileRes);
+      expect(await setProfileLockViaBridge({ fieldKey: 'sleep', locked: true })).toBe(profileRes);
+      expect(
+        await resolveProfileProposalViaBridge({ proposalId: 'p1', decision: 'accepted' }),
+      ).toBe(proposalRes);
+      expect(await updateMemoryItemViaBridge({ id: 'm1', pinned: true })).toBe(memUpdateRes);
+      expect(await forgetMemoryItemViaBridge({ id: 'm1', reason: '过时' })).toBe(memForgetRes);
+      expect(await consolidateMemoriesViaBridge({ lookbackDays: 7 })).toBe(consolidateRes);
+
+      expect(mocks.aiAgentListPending).toHaveBeenCalledWith('session-1');
+      expect(mocks.aiMemoryGetSnapshot).toHaveBeenCalledWith({ limit: 20 });
+      expect(mocks.aiMemoryConsolidate).toHaveBeenCalledWith({ lookbackDays: 7 });
+    });
+  });
+});

@@ -20,6 +20,7 @@ import { useAIChatModelOptions } from '../../components/AIAssistant/useAIChatMod
 import { mergeAIModelOptions } from '../../components/AIAssistant/modelSelectUtils';
 import { aiMemoryRepository } from '../../repositories/aiMemoryRepository';
 import { taskRepository } from '../../repositories/taskRepository';
+import { isAgentRuntimeAvailable } from '../../services/aiAgentBridge';
 import { getDB } from '../../services/db';
 import { DB_UPDATED_EVENT } from '../../services/dbEvents';
 import { showGlobalToast } from '../../services/globalToast';
@@ -66,6 +67,7 @@ import { useAIAssistantInspectorContent } from './hooks/useAIAssistantInspectorC
 import { useAIAssistantMemoryAndCoach } from './hooks/useAIAssistantMemoryAndCoach';
 import { useAIAssistantSessionLifecycle } from './hooks/useAIAssistantSessionLifecycle';
 import { useAIAssistantTurnOrchestration } from './hooks/useAIAssistantTurnOrchestration';
+import { useAIMemoryCenter } from './hooks/useAIMemoryCenter';
 import '../../styles/ai-workbench-tokens.css';
 import './index.css';
 
@@ -108,6 +110,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     () => cloneEntryContext(entryContext),
   );
   const [memoryCards, setMemoryCards] = useState<AIMemoryCard[]>([]);
+  const [incognito, setIncognito] = useState(false);
   const parseInFlightRef = useRef(false);
   const nextUiIdRef = useRef(0);
   const confirmedTaskFingerprintsRef = useRef<Set<string>>(new Set());
@@ -338,6 +341,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     [activeChatModel, chatModelOptionsState.models],
   );
 
+  const handleToggleIncognito = useCallback(() => {
+    setIncognito((current) => !current);
+  }, []);
+
+  const handleMemoryCenterError = useCallback((message: string) => {
+    setWriteFeedback({ type: 'error', text: message });
+  }, []);
+
+  const memoryCenter = useAIMemoryCenter({
+    onError: handleMemoryCenterError,
+  });
+
   useEffect(() => {
     if (!chatModel && normalizedModel) {
       setChatModel(normalizedModel);
@@ -346,6 +361,13 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   const {
     chatController,
+    pendingAgentRuns,
+    agentConflictByRunId,
+    workbenchState,
+    handleApproveAgentRun,
+    handleRejectAgentRun,
+    handleRefreshAgentConflict,
+    handleWorkbenchEdit,
     persistChatSessionPatch,
     retryChatPersist,
     chatPersistWarning,
@@ -392,7 +414,39 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     setCandidateUiMeta,
     createCandidateUiMeta,
     setWriteFeedback,
+    incognito,
+    onMemoryChanged: memoryCenter.refreshMemory,
   });
+
+  const handleSaveToNote = useCallback((payload: { messageId: string; content: string }) => {
+    const trimmed = payload.content.trim();
+    if (!trimmed) {
+      return;
+    }
+    if (isAgentRuntimeAvailable()) {
+      const snippet = trimmed.length > 1500 ? `${trimmed.slice(0, 1500)}\n...` : trimmed;
+      handleSendComposerMessage(
+        `请将以下内容整理并新建或追加为本地笔记（请先展示待确认草稿让我确认后再写入）：\n\n${snippet}`,
+      );
+      return;
+    }
+    if (typeof window !== 'undefined' && typeof window.notesAPI?.writeFile === 'function') {
+      const filePath = `ai-note-${Date.now()}.md`;
+      void window.notesAPI
+        .writeFile(filePath, `# AI 助手整理笔记\n\n${trimmed}\n`)
+        .then(() => {
+          showWriteSuccess(`已存入本地笔记（${filePath}）`);
+        })
+        .catch((error: unknown) => {
+          setWriteFeedback({
+            type: 'error',
+            text: error instanceof Error && error.message.trim() ? error.message : '存入笔记失败',
+          });
+        });
+      return;
+    }
+    setWriteFeedback({ type: 'error', text: '当前运行环境暂不支持直接写入本地笔记' });
+  }, [handleSendComposerMessage, showWriteSuccess]);
 
   const {
     sidebarOpen,
@@ -740,7 +794,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               >
                 <MemoryStackIcon size={15} strokeWidth={2} />
                 <span>记忆中心</span>
-                <span className="aiwb-top-action__num">{memoryAndCoach.visibleMemoryCards.length}</span>
+                <span className="aiwb-top-action__num">
+                  {memoryCenter.memorySnapshot
+                    ? memoryCenter.memorySnapshot.memories.length
+                    : memoryAndCoach.visibleMemoryCards.length}
+                </span>
               </button>
               <button
                 type="button"
@@ -753,8 +811,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               >
                 <PanelRightIcon size={15} strokeWidth={2} />
                 <span>工作台</span>
-                {pendingWorkbenchCount > 0 ? (
-                  <span className="aiwb-top-action__count">{pendingWorkbenchCount}</span>
+                {(pendingWorkbenchCount + pendingAgentRuns.length + memoryCenter.pendingProposalCount) > 0 ? (
+                  <span className="aiwb-top-action__count">
+                    {pendingWorkbenchCount + pendingAgentRuns.length + memoryCenter.pendingProposalCount}
+                  </span>
                 ) : null}
               </button>
             </div>
@@ -845,6 +905,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             clarificationStatusByQuestionId={chatClarificationStatusByQuestionId}
             onRetry={handleRetryChatMessage}
             onEditUserMessage={handleEditUserMessage}
+            onSaveToNote={handleSaveToNote}
+            pendingAgentRuns={pendingAgentRuns}
+            onApproveAgentRun={handleApproveAgentRun}
+            onRejectAgentRun={handleRejectAgentRun}
+            agentConflictByRunId={agentConflictByRunId}
+            onRefreshAgentConflict={handleRefreshAgentConflict}
           />
         )}
         inspector={(
@@ -866,6 +932,24 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onConfirmProposal={chatController.confirmProposal}
             onRejectProposal={chatController.rejectProposal}
             onUndoExecution={chatController.undoExecution}
+            pendingAgentRuns={pendingAgentRuns}
+            onApproveAgentRun={handleApproveAgentRun}
+            onRejectAgentRun={handleRejectAgentRun}
+            agentConflictByRunId={agentConflictByRunId}
+            onRefreshAgentConflict={handleRefreshAgentConflict}
+            workbenchState={workbenchState}
+            onWorkbenchEdit={handleWorkbenchEdit}
+            memorySnapshot={memoryCenter.memorySnapshot}
+            memoryLoading={memoryCenter.memoryLoading}
+            incognito={incognito}
+            onRefreshMemory={memoryCenter.refreshMemory}
+            onConsolidateMemory={memoryCenter.consolidateMemory}
+            consolidatingMemory={memoryCenter.consolidatingMemory}
+            onResolveProfileProposal={memoryCenter.resolveProfileProposal}
+            onUpsertProfileField={memoryCenter.upsertProfileField}
+            onSetProfileLock={memoryCenter.setProfileLock}
+            onUpdateMemoryItem={memoryCenter.updateMemoryItem}
+            onForgetMemoryItem={memoryCenter.forgetMemoryItem}
           />
         )}
         composer={(
@@ -879,6 +963,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             modelProviderLabel={providerPreset?.label}
             reasoningEffort={chatReasoningEffort}
             toolState={chatToolState}
+            incognito={incognito}
+            onToggleIncognito={handleToggleIncognito}
             quickPhrases={CHAT_COMPOSER_QUICK_PHRASES}
             busy={chatController.chatBusy}
             focusSignal={composerFocusSignal}

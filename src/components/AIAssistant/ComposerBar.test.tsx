@@ -87,6 +87,32 @@ describe('ComposerBar', () => {
     expect(screen.queryByRole('button', { name: '清消息' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '翻译' })).not.toBeInTheDocument();
     expect(screen.queryByText(/tokens/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ai-composer-incognito-toggle')).not.toBeInTheDocument();
+  });
+
+  it('renders incognito toggle only when onToggleIncognito is provided and reflects aria-pressed', () => {
+    const onToggleIncognito = vi.fn();
+    renderComposer({ incognito: false, onToggleIncognito });
+
+    const toggleBtn = screen.getByTestId('ai-composer-incognito-toggle');
+    expect(toggleBtn).toBeInTheDocument();
+    expect(toggleBtn).toHaveTextContent('无痕模式');
+    expect(toggleBtn).toHaveAttribute('aria-label', '无痕模式');
+    expect(toggleBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(toggleBtn).not.toHaveAttribute('data-on');
+    expect(toggleBtn.closest('.aiwb-composer__pills-left')).not.toBeNull();
+
+    fireEvent.click(toggleBtn);
+    expect(onToggleIncognito).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks incognito toggle pressed and active when incognito is true', () => {
+    const onToggleIncognito = vi.fn();
+    renderComposer({ incognito: true, onToggleIncognito });
+
+    const toggleBtn = screen.getByTestId('ai-composer-incognito-toggle');
+    expect(toggleBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(toggleBtn).toHaveAttribute('data-on', 'true');
   });
 
   it('routes model, tool toggle, quick phrase, and clear-context actions', () => {
@@ -277,6 +303,28 @@ describe('ComposerBar', () => {
       // 两次渲染：value prop 变化一次 + 草稿本地 state 同步 effect 一次。
       expect(aiAssistantRenderCounters.composerBar).toBe(2);
       expect(screen.getByRole('textbox', { name: 'AI 输入' })).toHaveValue('帮我拆解学习任务：');
+    });
+
+    it('keeps memo skip-render when incognito props stay reference-stable and updates on incognito change', () => {
+      const onToggleIncognito = vi.fn();
+      const props = {
+        ...memoProps(),
+        incognito: false,
+        onToggleIncognito,
+      };
+      const { rerender } = render(<ComposerBar {...props} />);
+      aiAssistantRenderCounters.composerBar = 0;
+
+      rerender(<ComposerBar {...props} />);
+      rerender(<ComposerBar {...props} />);
+      expect(aiAssistantRenderCounters.composerBar).toBe(0);
+
+      rerender(<ComposerBar {...props} incognito={true} />);
+      expect(aiAssistantRenderCounters.composerBar).toBe(1);
+      expect(screen.getByTestId('ai-composer-incognito-toggle')).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
     });
   });
 });

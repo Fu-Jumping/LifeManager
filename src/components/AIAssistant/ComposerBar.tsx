@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { EyeOff } from 'lucide-react';
 import type {
   AIAssistantDefaultToolState,
   AIModelReasoningEffort,
@@ -29,6 +30,8 @@ export interface ComposerBarProps {
   quickPhrases: string[];
   busy: boolean;
   placeholder?: string;
+  /** 无痕模式状态：开启时本轮对话不读取也不沉淀长期记忆与个人画像。 */
+  incognito?: boolean;
   /** 聚焦信号：数值递增时把焦点移回输入框（快捷入口预填 / 引用回填后触发）。 */
   focusSignal?: number;
   /**
@@ -45,6 +48,8 @@ export interface ComposerBarProps {
   onToolStateChange: (toolState: AIAssistantDefaultToolState) => void;
   onQuickPhrase: (phrase: string) => void;
   onClearContext: () => void;
+  /** 切换无痕模式；未传入时不渲染切换按钮以保持现有布局兼容。 */
+  onToggleIncognito?: () => void;
 }
 
 const toggleTool = (
@@ -82,6 +87,7 @@ export const ComposerBar = memo(function ComposerBar ({
   quickPhrases,
   busy,
   placeholder,
+  incognito,
   focusSignal,
   onChange,
   onSend,
@@ -92,6 +98,7 @@ export const ComposerBar = memo(function ComposerBar ({
   onToolStateChange,
   onQuickPhrase,
   onClearContext,
+  onToggleIncognito,
 }: ComposerBarProps) {
   // 渲染计数观察（流式#6 验收线）：effect 仅在输入区真实提交渲染时执行，
   // memo 命中跳过渲染时不触发；副作用收敛在 effect 期满足纯渲染约束。
@@ -205,6 +212,20 @@ export const ComposerBar = memo(function ComposerBar ({
             <BookIcon size={14} strokeWidth={2.1} />
             <span>本地知识库与日志</span>
           </button>
+          {onToggleIncognito ? (
+            <button
+              type="button"
+              className="aiwb-chip-toggle"
+              aria-label="无痕模式"
+              aria-pressed={Boolean(incognito)}
+              data-on={incognito || undefined}
+              data-testid="ai-composer-incognito-toggle"
+              onClick={onToggleIncognito}
+            >
+              <EyeOff size={14} strokeWidth={2.1} aria-hidden="true" />
+              <span>无痕模式</span>
+            </button>
+          ) : null}
           {quickPhrases.map((phrase) => (
             <button
               key={phrase}

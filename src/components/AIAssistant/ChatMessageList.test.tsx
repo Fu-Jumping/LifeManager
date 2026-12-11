@@ -1372,12 +1372,38 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
 
     const saveButtons = screen.getAllByRole('button', { name: '存入笔记' });
     expect(saveButtons).toHaveLength(1);
+    const saveByTestId = screen.getAllByTestId('ai-msg-save-to-note');
+    expect(saveByTestId).toHaveLength(1);
+    expect(saveByTestId[0]).toBe(saveButtons[0]);
 
-    fireEvent.click(saveButtons[0]);
+    fireEvent.click(saveByTestId[0]);
+    expect(onSaveToNote).toHaveBeenCalledTimes(1);
     expect(onSaveToNote).toHaveBeenCalledWith({
       messageId: 'msg-assistant-ok',
       content: '这是整理好的复习要点。',
     });
+  });
+
+  it('omits ai-msg-save-to-note when onSaveToNote callback is not provided', () => {
+    const completeAssistant: AIChatMessage = {
+      id: 'msg-assistant-no-cb',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-11T09:00:05.000Z',
+      status: 'complete',
+      text: '已完成内容',
+      blocks: [{ kind: 'text', text: '已完成内容' }],
+    };
+
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[completeAssistant]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId('ai-msg-save-to-note')).not.toBeInTheDocument();
   });
 
   it('renders AgentPendingApprovalCard inline on matching awaiting_approval assistant message and keeps historical rows memoized during streaming', () => {

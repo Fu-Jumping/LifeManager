@@ -1,0 +1,537 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { App as AntdApp } from 'antd';
+import AIAssistantPage from './index';
+import {
+  applyChatCollectionMutation,
+  readFromChatCollections,
+  type ChatCollectionMutation,
+  type ChatCollectionReadRequest,
+  type ChatCollectionsSnapshot,
+} from '../../shared/ai/chatCollections';
+import type { AgentRunInput, AgentRunResult } from '../../types/aiAgent';
+import type { AgentMemoryCenterSnapshot } from '../../types/aiMemory';
+import type { AIChatStreamEvent } from '../../types/aiStream';
+
+const {
+  readSettingsSnapshotMock,
+  readStatusMock,
+  aiModelDiscoveryListModelsMock,
+  readAllTasksMock,
+  readAllJournalsMock,
+  readAllWeeklyReviewsMock,
+  readAllMemoryCardsMock,
+  cancelRunMock,
+} = vi.hoisted(() => ({
+  readSettingsSnapshotMock: vi.fn(),
+  readStatusMock: vi.fn(),
+  aiModelDiscoveryListModelsMock: vi.fn(),
+  readAllTasksMock: vi.fn(),
+  readAllJournalsMock: vi.fn(),
+  readAllWeeklyReviewsMock: vi.fn(),
+  readAllMemoryCardsMock: vi.fn(),
+  cancelRunMock: vi.fn(async () => true),
+}));
+
+vi.mock('../../services/settingsSnapshot', () => ({
+  readSettingsSnapshot: readSettingsSnapshotMock,
+}));
+
+vi.mock('../../services/aiSecretStore', () => ({
+  AI_SECRET_STATUS_CHANGED_EVENT: 'lifemanager:ai-secret-status-changed',
+  aiSecretStore: {
+    readStatus: readStatusMock,
+  },
+}));
+
+vi.mock('../../services/aiModelDiscovery', () => ({
+  aiModelDiscoveryService: {
+    listModels: (...args: unknown[]) => aiModelDiscoveryListModelsMock(...args),
+  },
+}));
+
+vi.mock('../../services/aiClient', () => ({
+  aiClientService: {
+    parseInput: vi.fn(),
+    runCoach: vi.fn(),
+    runFreeformChat: vi.fn(),
+    cancelRun: cancelRunMock,
+  },
+}));
+
+vi.mock('../../repositories/taskRepository', () => ({
+  taskRepository: {
+    readAll: readAllTasksMock,
+    findById: vi.fn(async () => undefined),
+  },
+}));
+
+vi.mock('../../repositories/journalRepository', () => ({
+  journalRepository: {
+    readAll: readAllJournalsMock,
+  },
+}));
+
+vi.mock('../../repositories/weeklyReviewRepository', () => ({
+  weeklyReviewRepository: {
+    readAll: readAllWeeklyReviewsMock,
+  },
+}));
+
+vi.mock('../../repositories/aiMemoryRepository', () => ({
+  aiMemoryRepository: {
+    readAll: readAllMemoryCardsMock,
+  },
+}));
+
+const renderAgentPage = () =>
+  render(
+    <AntdApp>
+      <AIAssistantPage surfaceMode="workbench" />
+    </AntdApp>,
+  );
+
+describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
+  let memorySnapshotState: AgentMemoryCenterSnapshot;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+
+    readSettingsSnapshotMock.mockResolvedValue({
+      general: { theme: 'paper', weekStartsOn: 'monday', defaultPage: 'daily-summary' },
+      interface: {},
+      ai: {
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        enableStreaming: true,
+        allowWellnessWrites: true,
+      },
+    });
+    readStatusMock.mockResolvedValue({
+      hasKey: true,
+      secretVersion: 1,
+      available: true,
+    });
+    aiModelDiscoveryListModelsMock.mockResolvedValue({
+      ok: true,
+      models: [{ id: 'deepseek-chat' }],
+      source: 'preset',
+    });
+    readAllTasksMock.mockResolvedValue([]);
+    readAllJournalsMock.mockResolvedValue({});
+    readAllWeeklyReviewsMock.mockResolvedValue([]);
+    readAllMemoryCardsMock.mockResolvedValue([]);
+
+    memorySnapshotState = {
+      generatedAt: '2026-12-11T10:00:00.000Z',
+      profileFields: [
+        {
+          fieldKey: 'wake_schedule',
+          category: 'routine',
+          label: '起床时间',
+          valueText: '07:00',
+          authority: 'user_locked',
+          confidence: 1,
+          evidenceCount: 3,
+          evidenceRefs: [],
+          privacyLevel: 'standard',
+          updatedBy: 'user',
+          createdAt: '2026-12-01T00:00:00.000Z',
+          updatedAt: '2026-12-10T00:00:00.000Z',
+        },
+      ],
+      pendingProposals: [
+        {
+          id: 'prop-1',
+          fieldKey: 'study_peak',
+          currentValue: '晚间自习',
+          proposedValue: '上午 9:00-11:00 高效学习',
+          rationale: '近三天日记均记录上午专注效率最高',
+          evidenceRefs: [{ sourceType: 'journal', sourceId: '2026-12-10', date: '2026-12-10' }],
+          confidence: 0.88,
+          status: 'pending',
+          cooldownUntil: null,
+          createdAt: '2026-12-11T09:00:00.000Z',
+          resolvedAt: null,
+        },
+      ],
+      memories: [
+        {
+          id: 'mem-1',
+          memoryType: 'semantic',
+          domain: 'study',
+          title: '高数错题习惯',
+          content: '每周日复盘高数错题',
+          segmentedText: '每 周日 复盘 高数 错题',
+          tags: ['高数'],
+          validFrom: '2026-12-08T00:00:00.000Z',
+          validTo: null,
+          createdAt: '2026-12-08T00:00:00.000Z',
+          invalidAt: null,
+          supersededBy: null,
+          status: 'active',
+          importance: 8,
+          confidence: 0.9,
+          evidenceCount: 3,
+          lastAccessedAt: null,
+          lastConfirmedAt: '2026-12-08T00:00:00.000Z',
+          pinned: true,
+          authority: 'user_explicit',
+          privacyLevel: 'standard',
+          provenance: [],
+        },
+      ],
+      softCommitments: [
+        {
+          memoryId: 'commit-1',
+          title: '每晚十一点放下手机',
+          content: '睡前半小时不刷手机',
+          statusLabel: 'active',
+          followUpHint: '如果今晚方便的话可以试试早点休息',
+          validFrom: '2026-12-09T00:00:00.000Z',
+          validTo: null,
+          tags: ['soft_commitment'],
+        },
+      ],
+    };
+  });
+
+  it('streams through Agent IPC, renders Tier B approval, handles OCC conflict, incognito, memory proposal, and save-to-note', async () => {
+    const subscribers = new Map<string, (event: AIChatStreamEvent) => void>();
+    let dbSnapshot: ChatCollectionsSnapshot & Record<string, unknown> = {
+      tasks: [],
+      taskOccurrences: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      dietFavorites: [],
+      waterRecords: [],
+      reflectionLetters: [],
+      aiChatSessions: [],
+      aiChatMessages: [],
+      aiActionProposals: [],
+      aiActionExecutions: [],
+      aiMemoryCards: [],
+      settings: { general: {}, interface: {}, ai: {} },
+    };
+
+    const aiAgentRunMock = vi.fn(async (input: AgentRunInput): Promise<AgentRunResult> => {
+      const emit = subscribers.get(input.runId ?? '');
+      if (input.input.includes('整理并新建或追加为本地笔记')) {
+        return {
+          ok: true,
+          status: 'completed',
+          runId: input.runId!,
+          sessionId: input.sessionId,
+          assistantMessageId: input.assistantMessageId,
+          route: 'agent_loop',
+          emotionLevel: 'neutral',
+          circadianWindow: 'morning',
+          replyText: '已为你准备好笔记保存草稿。',
+          toolTrace: [],
+          usageSummary: { promptTokens: 10, completionTokens: 8, cachedInputTokens: 0, steps: 1, durationMs: 5 },
+          error: null,
+        };
+      }
+
+      if (input.incognito) {
+        return {
+          ok: true,
+          status: 'completed',
+          runId: input.runId!,
+          sessionId: input.sessionId,
+          assistantMessageId: input.assistantMessageId,
+          route: 'fast_path',
+          emotionLevel: 'neutral',
+          circadianWindow: 'morning',
+          replyText: '无痕模式下未读取任何历史记忆。',
+          toolTrace: [],
+          usageSummary: { promptTokens: 5, completionTokens: 6, cachedInputTokens: 0, steps: 1, durationMs: 4 },
+          error: null,
+        };
+      }
+
+      emit?.({
+        runId: input.runId!,
+        kind: 'skill-loaded',
+        payload: JSON.stringify({ name: 'task-and-energy-planning' }),
+        at: '2026-12-11T10:01:00.000Z',
+      });
+      emit?.({
+        runId: input.runId!,
+        kind: 'ui-state-snapshot',
+        payload: JSON.stringify({
+          revision: 1,
+          updatedAt: '2026-12-11T10:01:00.000Z',
+          dirtyByUser: false,
+          artifact: {
+            id: 'note-1',
+            kind: 'note-draft',
+            title: '高数复盘草稿',
+            content: '微积分第二章整理',
+          },
+        }),
+        at: '2026-12-11T10:01:00.000Z',
+      });
+      emit?.({
+        runId: input.runId!,
+        kind: 'text-delta',
+        payload: '已生成高数顺延计划，确认后立即保存。',
+        at: '2026-12-11T10:01:01.000Z',
+      });
+
+      return {
+        ok: true,
+        status: 'awaiting_approval',
+        runId: input.runId!,
+        sessionId: input.sessionId,
+        assistantMessageId: input.assistantMessageId,
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '已生成高数顺延计划，确认后立即保存。',
+        toolTrace: [
+          {
+            toolCallId: 'call-forget-1',
+            toolName: 'memory.forget',
+            step: 1,
+            riskTier: 'tier_b',
+            status: 'awaiting_approval',
+            argumentSummary: 'memoryId=mem-1',
+            durationMs: 2,
+          },
+        ],
+        pendingActions: [
+          {
+            toolCallId: 'call-forget-1',
+            toolName: 'memory.forget',
+            riskTier: 'tier_b',
+            label: '彻底遗忘一条长期记忆',
+            summary: '删除 mem-1（高数错题习惯）',
+            args: { memoryId: 'mem-1', reason: '用户测试审批' },
+            expectedVersions: [],
+            idempotencyKey: 'idem-forget-1',
+          },
+        ],
+        usageSummary: { promptTokens: 20, completionTokens: 15, cachedInputTokens: 0, steps: 1, durationMs: 12 },
+        error: null,
+      };
+    });
+
+    let resumeAttempts = 0;
+    const pendingRunsStore: Array<{
+      runId: string;
+      sessionId: string;
+      assistantMessageId: string;
+      status: 'awaiting_approval';
+      pendingActions: AgentRunResult['pendingActions'];
+      expiresAt: string;
+      createdAt: string;
+      updatedAt: string;
+    }> = [];
+    const aiAgentResumeMock = vi.fn(async (input: { runId: string }): Promise<AgentRunResult> => {
+      resumeAttempts += 1;
+      const pausedEntry = pendingRunsStore.find((item) => item.runId === input.runId);
+      const assistantMessageId = pausedEntry?.assistantMessageId || 'msg';
+      if (resumeAttempts === 1) {
+        return {
+          ok: false,
+          status: 'error',
+          runId: input.runId,
+          sessionId: pausedEntry?.sessionId || 'sess',
+          assistantMessageId,
+          route: 'agent_loop',
+          emotionLevel: 'neutral',
+          circadianWindow: 'morning',
+          replyText: '',
+          toolTrace: [],
+          usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 1 },
+          error: {
+            code: 'version_conflict',
+            message: '检测到本地记录已变更，请刷新状态后确认',
+            retryable: true,
+          },
+        };
+      }
+      pendingRunsStore.length = 0;
+      return {
+        ok: true,
+        status: 'completed',
+        runId: input.runId,
+        sessionId: pausedEntry?.sessionId || 'sess',
+        assistantMessageId,
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '已根据确认完成记忆删除操作。',
+        toolTrace: [],
+        usageSummary: { promptTokens: 10, completionTokens: 8, cachedInputTokens: 0, steps: 1, durationMs: 5 },
+        error: null,
+      };
+    });
+
+    const aiMemoryGetSnapshotMock = vi.fn(async () => memorySnapshotState);
+    const aiProfileResolveProposalMock = vi.fn(async () => {
+      memorySnapshotState = {
+        ...memorySnapshotState,
+        pendingProposals: [],
+      };
+      return { ok: true, proposal: null, field: null };
+    });
+
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => dbSnapshot),
+      dbUpdate: vi.fn(async (key: string, value: unknown) => {
+        dbSnapshot = { ...dbSnapshot, [key]: value };
+        return dbSnapshot;
+      }),
+      dbChatRead: vi.fn(async (req: ChatCollectionReadRequest) =>
+        readFromChatCollections(dbSnapshot, req)),
+      dbChatMutate: vi.fn(async (mutation: ChatCollectionMutation) => {
+        const applied = applyChatCollectionMutation(dbSnapshot, mutation);
+        dbSnapshot = {
+          ...dbSnapshot,
+          ...applied.collections,
+        };
+        return {
+          changedKeys: applied.changedKeys,
+          collections: applied.collections,
+        };
+      }),
+      aiAgentRun: vi.fn(async (input: AgentRunInput) => {
+        const res = await aiAgentRunMock(input);
+        if (res.status === 'awaiting_approval' && res.pendingActions) {
+          pendingRunsStore.push({
+            runId: res.runId,
+            sessionId: res.sessionId,
+            assistantMessageId: res.assistantMessageId,
+            status: 'awaiting_approval',
+            pendingActions: res.pendingActions,
+            expiresAt: '2026-12-12T10:00:00.000Z',
+            createdAt: '2026-12-11T10:01:00.000Z',
+            updatedAt: '2026-12-11T10:01:00.000Z',
+          });
+        }
+        return res;
+      }),
+      aiAgentResume: aiAgentResumeMock,
+      aiAgentReject: vi.fn(async () => ({ ok: true, runId: 'r', status: 'rejected', message: 'ok' })),
+      aiAgentListPending: vi.fn(async () => [...pendingRunsStore]),
+      aiStreamSubscribe: vi.fn((runId: string, cb: (evt: AIChatStreamEvent) => void) => {
+        subscribers.set(runId, cb);
+        return () => subscribers.delete(runId);
+      }),
+      aiMemoryGetSnapshot: aiMemoryGetSnapshotMock,
+      aiProfileUpsert: vi.fn(async () => ({ ok: true })),
+      aiProfileSetLock: vi.fn(async () => ({ ok: true })),
+      aiProfileResolveProposal: aiProfileResolveProposalMock,
+      aiMemoryUpdate: vi.fn(async () => ({ ok: true })),
+      aiMemoryForget: vi.fn(async () => ({ ok: true, forgotten: true })),
+      aiMemoryConsolidate: vi.fn(async () => ({
+        scannedJournals: 0,
+        scannedReviews: 0,
+        extractedFacts: 0,
+        promotedSemantic: 0,
+        proposedProfileUpdates: 0,
+        archivedByDecay: 0,
+        skippedExcluded: 0,
+        ranAt: '2026-12-11T10:00:00.000Z',
+      })),
+    };
+
+    renderAgentPage();
+
+    const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
+    await act(async () => {
+      fireEvent.change(textbox, { target: { value: '帮我安排高数并清理记忆' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+
+    await waitFor(() => {
+      expect(aiAgentRunMock).toHaveBeenCalledTimes(1);
+    });
+    expect(await screen.findByText('已生成高数顺延计划，确认后立即保存。')).toBeInTheDocument();
+
+    // 流内及工作台均出现待审批卡片；首次确认触发 OCC 冲突，点刷新并二次确认成功
+    const confirmButtons = await screen.findAllByRole('button', { name: /确认执行/ });
+    await act(async () => {
+      fireEvent.click(confirmButtons[0]!);
+    });
+    expect((await screen.findAllByText(/检测到本地记录已变更/)).length).toBeGreaterThanOrEqual(1);
+
+    const refreshButtons = await screen.findAllByRole('button', { name: /刷新最新数据/ });
+    await act(async () => {
+      fireEvent.click(refreshButtons[0]!);
+    });
+    await act(async () => {
+      fireEvent.click((await screen.findAllByRole('button', { name: /确认执行/ }))[0]!);
+    });
+    await waitFor(() => {
+      expect(aiAgentResumeMock).toHaveBeenCalledTimes(2);
+    });
+
+    // 恢复完成后展示最终结果，一键「存入笔记」触发保存笔记对话
+    expect(await screen.findByText('已根据确认完成记忆删除操作。')).toBeInTheDocument();
+    const saveToNoteButtons = await screen.findAllByTestId('ai-msg-save-to-note');
+    await act(async () => {
+      fireEvent.click(saveToNoteButtons[0]!);
+    });
+    await waitFor(() => {
+      expect(aiAgentRunMock).toHaveBeenCalledTimes(2);
+    });
+    expect(aiAgentRunMock.mock.calls[1]?.[0]?.input).toContain('整理并新建或追加为本地笔记');
+    expect(await screen.findByText('已为你准备好笔记保存草稿。')).toBeInTheDocument();
+
+    // 打开记忆中心，审批待审画像提案
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('ai-topbar-memory-btn'));
+    });
+    expect(await screen.findByText('上午 9:00-11:00 高效学习')).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^采纳$/ }));
+    });
+    await waitFor(() => {
+      expect(aiProfileResolveProposalMock).toHaveBeenCalledWith(
+        expect.objectContaining({ proposalId: 'prop-1', decision: 'accepted' }),
+      );
+    });
+
+    // 开启无痕模式，发送消息必带 incognito: true 且历史清空
+    const incognitoToggle = screen.getByTestId('ai-composer-incognito-toggle');
+    expect(incognitoToggle).toHaveAttribute('aria-pressed', 'false');
+    await act(async () => {
+      fireEvent.click(incognitoToggle);
+    });
+    expect(incognitoToggle).toHaveAttribute('aria-pressed', 'true');
+
+    const liveTextbox = await screen.findByRole('textbox', { name: 'AI 输入' });
+    await act(async () => {
+      fireEvent.change(liveTextbox, { target: { value: '无痕测试一下' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+
+    await waitFor(() => {
+      expect(aiAgentRunMock).toHaveBeenCalledTimes(3);
+    });
+    expect(aiAgentRunMock.mock.calls[2]?.[0]?.incognito).toBe(true);
+    expect(aiAgentRunMock.mock.calls[2]?.[0]?.history).toEqual([]);
+    expect(await screen.findByText('无痕模式下未读取任何历史记忆。')).toBeInTheDocument();
+  });
+});
