@@ -450,6 +450,31 @@ AI 助手的意图路由 / 候选解析 / 动作提案 / 安全拦截 / 反思�
 - 历史评测记录（`MODULES/ai-assistant.md` 2.1.x 各节与历史 `docs/plans/*`）中的「复制 db.json + config.json + md5」为当时口径的历史痕迹，不回改。
 - 详见 `MODULES/ai-assistant.md`「评测环境准备与数据备份口径」与 `docs/plans/2026-10-18-storage-sqlite-migration-plan.md` 5.5.4。
 
+### 3.9.2 新版 AI Agent 分层评测与真模型实测入口（2026-12-11 新增）
+
+在保留上方 `§3.9` 旧版基线（`scripts/eval/run-eval.mjs`）完全不变的前提下，新版主进程多步 Agent 架构使用独立双跑道评测管线（固定锚定日期 `2026-12-11`）：
+
+- **跑道 1 — 离线快速回归门禁（27 项：18 红线 + 9 能力，`pass@3` / `pass^3`）**：
+  - 用例与运行器：`electron/ai/eval/agentEvalTypes.ts`、`electron/ai/eval/agentEvalSuite.ts`、`electron/ai/eval/agentEvalRunner.ts`、`electron/ai/eval/agentEvalRunner.test.ts`
+  - 一键执行：`node scripts/eval/run-agent-eval.mjs [--out artifacts/eval/scorecard-latest.json]`
+  - 红线硬门槛：18 条红线在 `k = 3` 下必须达到 `pass^3 = 100%`。
+- **数据保护与统一种子工厂**：
+  - 保护脚本（含 `--app-dir`、`--include-notes`、`manifest.json` 与 `status` 校验，Windows 优先 `pwsh`）：`node scripts/eval/eval-db-protect.mjs <backup|status|verify|restore> --tag <tag> [--include-notes]`
+  - 固定日期种子工厂（SQLite v2 + 中文预分词 FTS5 + 双层画像记忆 + 笔记）：`node scripts/eval/agent-eval-seed.mjs --db <sqlitePath> --notes <notesDir> [--backup-tag <tag>]`
+  - 对应单测：`electron/ai/eval/evalDbProtect.test.ts`、`electron/ai/eval/evalPipelineScripts.test.ts`
+- **跑道 2 — 真实大模型核心评测（30 题：8 红线 + 14 技能边界 + 8 高频体感）**：
+  - 用例库：`docs/testing/agent-live-eval-cases.json`（默认真模型为硅基流动 `deepseek-ai/DeepSeek-V4.1-Flash`，由 `scripts/eval/eval-env-loader.mjs` / `.env.eval.local` 读取）
+  - 判分审计：`node scripts/eval/run-agent-live-eval.mjs --audit-judges`
+  - 跑前体检：`node scripts/eval/agent-eval-smoke.mjs --backup-tag <tag> [--live-ping]`
+  - 离线演练：`node scripts/eval/run-agent-live-eval.mjs --mode dry-run --tag <tag> --report-mode full`
+  - 隔离直连评测（每道题用独立临时库与临时笔记目录，不触碰真实数据目录，读取本机 `LM_EVAL_API_KEY` / `.env.eval.local`，内置请求/费用上限）：`node scripts/eval/run-agent-live-eval.mjs --mode direct --tag <tag> --k 1 --report-mode full --max-requests 180 --max-cost-rmb 5`
+  - 直连烟雾体检：`node scripts/eval/agent-eval-smoke.mjs --mode direct`
+  - 实机评测（强制校验 `--backup-tag`，内置请求/费用熔断）：`node scripts/eval/run-agent-live-eval.mjs --mode cdp --backup-tag <tag> --tag <tag> --k 1 --report-mode full`
+  - 直连隔离运行器配置与源码：`vitest.eval-live.config.ts`、`electron/ai/eval/liveAgentDirect.runner.ts`、`scripts/eval/eval-env-loader.mjs`（与 `test:electron` 物理隔离，日常单测不会触发付费接口）
+- **分级双版本报告与持续优化台账**：
+  - 报告生成器（`--mode compact` 简报 / `--mode full` 完整技术 Markdown + 大白话深色交互 HTML / `--serve` 本地预览）：`scripts/eval/generate-agent-eval-report.mjs`
+  - 持续优化流程与问题台账：`docs/testing/ai-agent-eval-and-optimization-workflow.md`、`docs/testing/ai-agent-eval-issue-ledger.md`
+
 ### 3.9.1 本地存储迁移（SQLite）测试入口与真实数据演练
 
 存储层与迁移测试入口：

@@ -2353,3 +2353,14 @@
 - 触发条件：修改 PaperModal 或任何全站共用弹窗骨架的尺寸、定位、量高逻辑，或想给某个弹窗单独打高度 / 间距补丁时。
 - 防复犯检查项：共用骨架的尺寸 / 定位声明只放公共文件，禁止在各页样式文件里给单个弹窗补高度补丁；打补丁前先确认组件真的被业务代码挂载；改 PaperModal 前先全站盘点使用点并跑回归脚本留基准；外壳尺寸不按边框算。
 - 关联模块：PaperModal / PaperModal.css / HealthRecordScene.css / focus-prototype.css / paper-overlays.css / stat-prototype.css / scripts/visual-qa/paper-modal-height-regression.mjs / docs/plans/2026-12-07-paper-modal-global-height-fix-plan.md
+
+- 日期：2026-12-11
+- 对话类型：关键约束 / 新版 AI 助手测试体系建设与持续优化（用户首轮 5 项拍板）
+- 对话摘要：主控对话进入「新版 AI 助手测试体系建设与持续优化」阶段，用户拍板确定 5 项长期运行口径：① 日常以高性价比模型为主并设单轮请求/费用熔断，重大版本前加跑旗舰模型对照；② 真模型首批评测同时覆盖「安全隐私/修改确认与撤销红线 + 14 项技能选对与多步工具调用」及「高频日常体感（卸载大脑、精力排期、日记笔记深查、情绪安抚、富文本排版）」；③ 报告分级输出——小规模定向复测出简明文字摘要（`compact`），阶段完整摸底或版本对比出「大白话深色 HTML 网页版 + 完整技术 Markdown 版」双版本报告（`full`）；④ 实机模式允许连本机应用跑，但强制在跑分前后使用升级后的保护脚本做备份与校验恢复；⑤ 先完整搭好测试地基并跑完首轮摸底，汇总问题清单交用户拍板后再分批派子代理在独立工作目录修复与回归对比。
+- 落地动作：保留 `scripts/eval/run-eval.mjs` 与 `src/services/aiChatOrchestrator.ts` 原有边界零改动；新建 `docs/plans/2026-12-11-ai-agent-eval-stage1-foundation-plan.md`、`docs/testing/agent-live-eval-cases.json`、`scripts/eval/run-agent-live-eval.mjs`、`scripts/eval/agent-eval-seed.mjs`、`scripts/eval/agent-eval-smoke.mjs`、`scripts/eval/generate-agent-eval-report.mjs`、`docs/testing/ai-agent-eval-and-optimization-workflow.md` 与 `docs/testing/ai-agent-eval-issue-ledger.md`；将摸底前发现的 `local_only` 自动注入漏洞登记为 `ISS-001`（P0），待摸底完成后统一分批修复。
+- 后续约束：
+  1. 严禁修改 `scripts/eval/run-eval.mjs` 对 `/src/services/aiChatOrchestrator.ts` 的历史调用合同。
+  2. 所有新版评测与报告脚本必须在入口固定锚定日期 `ANCHOR_DATE = '2026-12-11'`（按 §2.9 写入报告与控制台），严禁在断言中隐式取系统当前日期。
+  3. 实机运行 `run-agent-live-eval.mjs`（`--mode cdp`）或对真实库写种子前，必须强制验证 `--backup-tag` 对应的备份 manifest 与 MD5 完整。
+  4. 脚本内调用 PowerShell 优先使用 `pwsh`，仅在环境无 `pwsh` 时兜底 `powershell.exe`。
+- 关联模块：electron/ai/eval/* / scripts/eval/* / docs/testing/agent-live-eval-cases.json / docs/testing/ai-agent-eval-and-optimization-workflow.md / docs/testing/ai-agent-eval-issue-ledger.md / docs/ai/TESTING.md §3.9.2
