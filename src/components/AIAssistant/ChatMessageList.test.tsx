@@ -11,6 +11,7 @@ import type {
   AIActionProposal,
   AIChatMessage,
 } from '../../types/ai';
+import type { AgentPendingRunSummary } from '../../types/aiAgent';
 
 const proposal: AIActionProposal = {
   id: 'proposal-1',
@@ -1224,5 +1225,278 @@ describe('ChatMessageList 流式占位收口与过程状态（占位/正式消�
       />,
     );
     expect(screen.getByTestId('ai-chat-streaming-empty').querySelector('.aiwb-pending__status')).toBeNull();
+  });
+});
+
+describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡', () => {
+  afterEach(() => {
+    aiAssistantRenderCounters.chatMessageItem = 0;
+  });
+
+  it('renders structured tool-call details and Chinese status badges when expanded', () => {
+    const toolMessage: AIChatMessage = {
+      id: 'msg-tools-detail',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-11T09:00:00.000Z',
+      status: 'complete',
+      text: '已核对数据。',
+      blocks: [
+        {
+          kind: 'tool-call',
+          toolCalls: [
+            {
+              id: 'tc-ok',
+              toolName: 'read_tasks',
+              status: 'succeeded',
+              startedAt: '2026-12-11T09:00:00.000Z',
+              argumentSummary: 'date=2026-12-11',
+              resultSummary: '共找到 4 项任务',
+            },
+            {
+              id: 'tc-running',
+              toolName: 'read_sleep',
+              status: 'running',
+              startedAt: '2026-12-11T09:00:01.000Z',
+            },
+            {
+              id: 'tc-pending',
+              toolName: 'read_focus',
+              status: 'pending',
+              startedAt: '2026-12-11T09:00:02.000Z',
+            },
+            {
+              id: 'tc-failed',
+              toolName: 'web.search',
+              status: 'failed',
+              startedAt: '2026-12-11T09:00:03.000Z',
+              errorMessage: '网络超时',
+            },
+            {
+              id: 'tc-blocked',
+              toolName: 'tasks.hard_delete',
+              status: 'blocked',
+              startedAt: '2026-12-11T09:00:04.000Z',
+              errorMessage: '高风险操作已拦截',
+            },
+          ],
+        },
+        { kind: 'text', text: '已核对数据。' },
+      ],
+    };
+
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[toolMessage]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '展开调用工具' }));
+
+    const okCard = screen.getByTestId('ai-chat-tool-call-tc-ok');
+    expect(within(okCard).getByText('read_tasks')).toBeInTheDocument();
+    expect(within(okCard).getByText('已完成')).toBeInTheDocument();
+    expect(within(okCard).getByText('参数：date=2026-12-11')).toBeInTheDocument();
+    expect(within(okCard).getByText('结果：共找到 4 项任务')).toBeInTheDocument();
+
+    expect(within(screen.getByTestId('ai-chat-tool-call-tc-running')).getByText('运行中')).toBeInTheDocument();
+    expect(within(screen.getByTestId('ai-chat-tool-call-tc-pending')).getByText('等待中')).toBeInTheDocument();
+
+    const failedCard = screen.getByTestId('ai-chat-tool-call-tc-failed');
+    expect(within(failedCard).getByText('未通过')).toBeInTheDocument();
+    expect(within(failedCard).getByRole('alert')).toHaveTextContent('网络超时');
+
+    const blockedCard = screen.getByTestId('ai-chat-tool-call-tc-blocked');
+    expect(within(blockedCard).getByText('已拦截')).toBeInTheDocument();
+    expect(within(blockedCard).getByRole('alert')).toHaveTextContent('高风险操作已拦截');
+  });
+
+  it('shows save-to-note button only on completed non-empty assistant messages', () => {
+    const onSaveToNote = vi.fn();
+    const userMsg: AIChatMessage = {
+      id: 'msg-user-note',
+      sessionId: 'session-1',
+      role: 'user',
+      createdAt: '2026-12-11T09:00:00.000Z',
+      status: 'complete',
+      text: '帮我总结重点',
+      blocks: [{ kind: 'text', text: '帮我总结重点' }],
+    };
+    const completeAssistant: AIChatMessage = {
+      id: 'msg-assistant-ok',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-11T09:00:05.000Z',
+      status: 'complete',
+      text: '这是整理好的复习要点。',
+      blocks: [{ kind: 'text', text: '这是整理好的复习要点。' }],
+    };
+    const streamingAssistant: AIChatMessage = {
+      id: 'msg-assistant-streaming',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-11T09:00:06.000Z',
+      status: 'streaming',
+      text: '正在输出中',
+      blocks: [{ kind: 'text', text: '正在输出中' }],
+    };
+    const failedAssistant: AIChatMessage = {
+      id: 'msg-assistant-failed',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-11T09:00:07.000Z',
+      status: 'failed',
+      text: '中途失败',
+      blocks: [{ kind: 'text', text: '中途失败' }],
+    };
+    const emptyAssistant: AIChatMessage = {
+      id: 'msg-assistant-empty',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-11T09:00:08.000Z',
+      status: 'complete',
+      text: '   ',
+      blocks: [{ kind: 'text', text: '   ' }],
+    };
+
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[userMsg, completeAssistant, streamingAssistant, failedAssistant, emptyAssistant]}
+        onInspect={vi.fn()}
+        onSaveToNote={onSaveToNote}
+      />,
+    );
+
+    const saveButtons = screen.getAllByRole('button', { name: '存入笔记' });
+    expect(saveButtons).toHaveLength(1);
+
+    fireEvent.click(saveButtons[0]);
+    expect(onSaveToNote).toHaveBeenCalledWith({
+      messageId: 'msg-assistant-ok',
+      content: '这是整理好的复习要点。',
+    });
+  });
+
+  it('renders AgentPendingApprovalCard inline on matching awaiting_approval assistant message and keeps historical rows memoized during streaming', () => {
+    const onApproveAgentRun = vi.fn();
+    const onRejectAgentRun = vi.fn();
+    const onRefreshAgentConflict = vi.fn();
+    const onSaveToNote = vi.fn();
+    const onInspect = vi.fn();
+
+    const settledAssistant: AIChatMessage = {
+      id: 'msg-settled-approval',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-11T08:50:00.000Z',
+      status: 'complete',
+      text: '请确认以下操作。',
+      blocks: [{ kind: 'text', text: '请确认以下操作。' }],
+    };
+    const streamingInitial: AIChatMessage = {
+      id: 'msg-streaming-new',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-11T09:00:00.000Z',
+      status: 'streaming',
+      text: '',
+      blocks: [{ kind: 'text', text: '' }],
+    };
+
+    const pendingRuns: AgentPendingRunSummary[] = [
+      {
+        runId: 'run-awaiting-1',
+        sessionId: 'session-1',
+        assistantMessageId: 'msg-settled-approval',
+        status: 'awaiting_approval',
+        expiresAt: '2026-12-11T12:00:00.000Z',
+        createdAt: '2026-12-11T08:50:00.000Z',
+        updatedAt: '2026-12-11T08:50:00.000Z',
+        pendingActions: [
+          {
+            toolCallId: 'tc-del-1',
+            toolName: 'task.delete',
+            riskTier: 'tier_b',
+            label: '删除旧任务',
+            summary: '移入回收站：过期提醒',
+            args: { title: '过期提醒' },
+            expectedVersions: [],
+            idempotencyKey: 'idem-del-1',
+          },
+        ],
+      },
+      {
+        runId: 'run-rejected-2',
+        sessionId: 'session-1',
+        assistantMessageId: 'msg-settled-approval',
+        status: 'rejected',
+        expiresAt: '2026-12-11T12:00:00.000Z',
+        createdAt: '2026-12-11T08:40:00.000Z',
+        updatedAt: '2026-12-11T08:45:00.000Z',
+        pendingActions: [],
+      },
+    ];
+    const conflictByRunId = {
+      'run-awaiting-1': '数据版本已更新',
+    };
+
+    const stableShared = {
+      proposals: [] as AIActionProposal[],
+      executions: [] as AIActionExecution[],
+      runtimeMode: 'standard' as const,
+      onConfirmAllCandidates: vi.fn(),
+      onIgnoreAllCandidates: vi.fn(),
+      onInspect,
+      onConfirmProposal: vi.fn(),
+      onRejectProposal: vi.fn(),
+      onUndoExecution: vi.fn(),
+      onAnswerClarification: vi.fn(),
+      onSaveToNote,
+      pendingAgentRuns: pendingRuns,
+      onApproveAgentRun,
+      onRejectAgentRun,
+      agentConflictByRunId: conflictByRunId,
+      onRefreshAgentConflict,
+    };
+
+    const { rerender } = render(
+      <ChatMessageList
+        {...stableShared}
+        messages={[settledAssistant, streamingInitial]}
+      />,
+    );
+
+    expect(screen.getByTestId('ai-agent-pending-approval-run-awaiting-1')).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-agent-pending-approval-run-rejected-2')).toBeNull();
+    expect(screen.getByText('数据版本已更新')).toBeInTheDocument();
+
+    aiAssistantRenderCounters.chatMessageItem = 0;
+
+    const streamingUpdated: AIChatMessage = {
+      ...streamingInitial,
+      text: '新流式回复',
+      blocks: [{ kind: 'text', text: '新流式回复' }],
+    };
+    rerender(
+      <ChatMessageList
+        {...stableShared}
+        messages={[settledAssistant, streamingUpdated]}
+      />,
+    );
+
+    expect(aiAssistantRenderCounters.chatMessageItem).toBe(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '确认执行' }));
+    expect(onApproveAgentRun).toHaveBeenCalledWith({
+      runId: 'run-awaiting-1',
+      approvedToolCallIds: ['tc-del-1'],
+      modifiedArgsByToolCallId: {},
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '刷新最新数据' }));
+    expect(onRefreshAgentConflict).toHaveBeenCalledWith('run-awaiting-1');
   });
 });

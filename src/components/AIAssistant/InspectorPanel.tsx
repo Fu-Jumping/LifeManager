@@ -1,8 +1,14 @@
-import { memo, useEffect } from 'react';
+import { memo, useEffect, useId } from 'react';
 import { ActionProposalCards } from './ActionProposalCards';
+import {
+  AgentPendingApprovalCard,
+  type AgentPendingApprovalApproveInput,
+} from './AgentPendingApprovalCard';
 import { ReflectionLetterBody } from '../reflection-letter/ReflectionLetterBody';
 import { buildCandidateSummaryRows } from './chatCardUtils';
 import { aiAssistantRenderCounters } from './useAIChatController';
+import { applyUserWorkbenchEdit, type WorkbenchUserEditAction } from './workbenchSync';
+import { DSCheckbox, DSInput, DSTextarea } from '../design-system';
 import {
   BoltIcon,
   ChevronsLeftIcon,
@@ -13,6 +19,13 @@ import {
 } from './aiWorkbenchIcons';
 import type { AIInspectorSelection } from './useAIChatController';
 import type { ReflectionLetter } from '../../types';
+import type { AgentPendingRunSummary } from '../../types/aiAgent';
+import type {
+  AgentWorkbenchArtifact,
+  AgentWorkbenchStateDelta,
+  AgentWorkbenchStateSnapshot,
+  AgentWorkbenchTriageDomain,
+} from '../../types/aiWorkbench';
 import type {
   AIActionExecution,
   AIActionProposal,
@@ -72,6 +85,16 @@ export interface InspectorPanelProps {
   onConfirmProposal: (proposalId: string) => void;
   onRejectProposal: (proposalId: string) => void;
   onUndoExecution: (executionId: string) => void;
+  pendingAgentRuns?: AgentPendingRunSummary[];
+  onApproveAgentRun?: (input: AgentPendingApprovalApproveInput) => void;
+  onRejectAgentRun?: (runId: string) => void;
+  agentConflictByRunId?: Record<string, string>;
+  onRefreshAgentConflict?: (runId: string) => void;
+  workbenchState?: AgentWorkbenchStateSnapshot | null;
+  onWorkbenchEdit?: (
+    delta: AgentWorkbenchStateDelta,
+    nextState: AgentWorkbenchStateSnapshot,
+  ) => void;
 }
 
 const TAB_LABELS: Record<AIInspectorSelection['tab'], string> = {
@@ -94,6 +117,25 @@ const EMPTY_HINTS: Record<AIInspectorSelection['tab'], string> = {
   evidence: '暂无依据内容',
   history: '暂无执行记录',
 };
+
+const TRIAGE_DOMAIN_LABELS: Record<AgentWorkbenchTriageDomain, string> = {
+  task: '任务',
+  diet: '饮食',
+  water: '饮水',
+  sleep: '睡眠',
+  habit: '习惯',
+  journal: '日记',
+  memory: '记忆',
+};
+
+const NOOP_APPROVE_AGENT_RUN = (): void => {};
+const NOOP_REJECT_AGENT_RUN = (): void => {};
+
+const isCandidateWorkbenchKind = (kind: AgentWorkbenchArtifact['kind']): boolean =>
+  kind === 'note-draft' || kind === 'brain-dump-triage' || kind === 'energy-schedule';
+
+const isEvidenceWorkbenchKind = (kind: AgentWorkbenchArtifact['kind']): boolean =>
+  kind === 'pattern-chart' || kind === 'source-comparison';
 
 /* 渲染计数测试观察走 ./useAIChatController 导出的 aiAssistantRenderCounters.inspectorPanel
  * （流式#2 验收线；组件文件不能承载非组件导出，见该处注释）。 */
@@ -131,6 +173,391 @@ const CandidateSnapshotBody = ({
   );
 };
 
+/** 候选页签交互式工作台产物编辑区（笔记草稿 / 碎片整理 / 精力排程）。 */
+const WorkbenchCandidateArtifactEditor = ({
+  workbenchState,
+  onWorkbenchEdit,
+}: {
+  workbenchState: AgentWorkbenchStateSnapshot;
+  onWorkbenchEdit?: (
+    delta: AgentWorkbenchStateDelta,
+    nextState: AgentWorkbenchStateSnapshot,
+  ) => void;
+}) => {
+  const instanceId = useId();
+  const artifact = workbenchState.artifact;
+  if (!artifact) {
+    return null;
+  }
+
+  const dispatchEdit = (action: WorkbenchUserEditAction) => {
+    const { state: nextState, delta } = applyUserWorkbenchEdit(workbenchState, action);
+    if (delta) {
+      onWorkbenchEdit?.(delta, nextState);
+    }
+  };
+
+  if (artifact.kind === 'note-draft') {
+    const titleId = `${instanceId}-note-title`;
+    const pathId = `${instanceId}-note-path`;
+    const contentId = `${instanceId}-note-content`;
+
+    return (
+      <section
+        className="aiwb-candidate-section"
+        data-testid="ai-inspector-workbench-note-draft"
+      >
+        <header className="aiwb-candidate-section__head">
+          <span>笔记草稿</span>
+        </header>
+        <div
+          className="aiwb-candidate-section__body"
+          style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <label htmlFor={titleId} style={{ fontSize: 12, fontWeight: 500 }}>
+              笔记标题
+            </label>
+            <DSInput
+              id={titleId}
+              size="sm"
+              value={artifact.title}
+              onChange={(event) =>
+                dispatchEdit({ type: 'update-note-draft', title: event.target.value })
+              }
+            />
+          </div>
+          {artifact.relativePath !== undefined ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <label htmlFor={pathId} style={{ fontSize: 12, fontWeight: 500 }}>
+                保存路径
+              </label>
+              <DSInput
+                id={pathId}
+                size="sm"
+                value={artifact.relativePath}
+                onChange={(event) =>
+                  dispatchEdit({ type: 'update-note-draft', relativePath: event.target.value })
+                }
+              />
+            </div>
+          ) : null}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <label htmlFor={contentId} style={{ fontSize: 12, fontWeight: 500 }}>
+              笔记正文
+            </label>
+            <DSTextarea
+              id={contentId}
+              size="sm"
+              rows={6}
+              value={artifact.content}
+              onChange={(event) =>
+                dispatchEdit({ type: 'update-note-draft', content: event.target.value })
+              }
+            />
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  if (artifact.kind === 'brain-dump-triage') {
+    return (
+      <section
+        className="aiwb-candidate-section"
+        data-testid="ai-inspector-workbench-triage"
+      >
+        <header className="aiwb-candidate-section__head">
+          <span>{artifact.title || '整理清单'}</span>
+        </header>
+        <div
+          className="aiwb-candidate-section__body"
+          style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+        >
+          {artifact.summary ? <p className="aiwb-ds-paragraph">{artifact.summary}</p> : null}
+          {artifact.items.map((item) => (
+            <div
+              key={item.id}
+              className="aiwb-fieldcard"
+              role="group"
+              aria-label={item.title}
+              style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <DSCheckbox
+                  checked={item.selected}
+                  aria-label={`选择 ${item.title}`}
+                  onChange={(checked) =>
+                    dispatchEdit({
+                      type: 'toggle-triage-item',
+                      itemId: item.id,
+                      selected: checked,
+                    })
+                  }
+                >
+                  <span>{item.selected ? '已选' : '未选'}</span>
+                </DSCheckbox>
+                <span className="aiwb-summary-row__group">
+                  {TRIAGE_DOMAIN_LABELS[item.domain] ?? item.domain}
+                </span>
+              </div>
+              <DSInput
+                size="sm"
+                aria-label={`整理项标题 ${item.id}`}
+                value={item.title}
+                onChange={(event) =>
+                  dispatchEdit({
+                    type: 'update-triage-item',
+                    itemId: item.id,
+                    title: event.target.value,
+                  })
+                }
+              />
+              <DSInput
+                size="sm"
+                aria-label={`整理项日期 ${item.id}`}
+                placeholder="YYYY-MM-DD"
+                value={item.date ?? ''}
+                onChange={(event) =>
+                  dispatchEdit({
+                    type: 'update-triage-item',
+                    itemId: item.id,
+                    date: event.target.value,
+                  })
+                }
+              />
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  }
+
+  if (artifact.kind === 'energy-schedule') {
+    return (
+      <section
+        className="aiwb-candidate-section"
+        data-testid="ai-inspector-workbench-schedule"
+      >
+        <header className="aiwb-candidate-section__head">
+          <span>{artifact.title || '精力日程'}</span>
+          {artifact.dateRangeLabel ? (
+            <span className="aiwb-candidate-section__extra">{artifact.dateRangeLabel}</span>
+          ) : null}
+        </header>
+        <div
+          className="aiwb-candidate-section__body"
+          style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+        >
+          {artifact.slots.map((slot) => (
+            <div
+              key={slot.id}
+              className="aiwb-fieldcard"
+              role="group"
+              aria-label={slot.title}
+              style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span style={{ fontWeight: 600 }}>{slot.title}</span>
+                {typeof slot.estimatedMinutes === 'number' ? (
+                  <span className="aiwb-summary-row__group">{`${slot.estimatedMinutes} 分钟`}</span>
+                ) : null}
+              </div>
+              <DSInput
+                size="sm"
+                aria-label={`${slot.title} 计划日期`}
+                placeholder="YYYY-MM-DD"
+                value={slot.planDate}
+                onChange={(event) =>
+                  dispatchEdit({
+                    type: 'update-schedule-slot',
+                    slotId: slot.id,
+                    planDate: event.target.value,
+                  })
+                }
+              />
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                  gap: 6,
+                }}
+              >
+                <DSInput
+                  size="sm"
+                  aria-label={`${slot.title} 开始时间`}
+                  placeholder="开始 HH:mm"
+                  value={slot.startTime ?? ''}
+                  onChange={(event) =>
+                    dispatchEdit({
+                      type: 'update-schedule-slot',
+                      slotId: slot.id,
+                      startTime: event.target.value,
+                    })
+                  }
+                />
+                <DSInput
+                  size="sm"
+                  aria-label={`${slot.title} 结束时间`}
+                  placeholder="结束 HH:mm"
+                  value={slot.endTime ?? ''}
+                  onChange={(event) =>
+                    dispatchEdit({
+                      type: 'update-schedule-slot',
+                      slotId: slot.id,
+                      endTime: event.target.value,
+                    })
+                  }
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+    );
+  }
+
+  return null;
+};
+
+/** 依据页签工作台产物视图（相关性图表数据卡 / 双栏来源对照卡）。 */
+const WorkbenchEvidenceArtifactView = ({
+  artifact,
+}: {
+  artifact: AgentWorkbenchArtifact;
+}) => {
+  if (artifact.kind === 'pattern-chart') {
+    const { chart } = artifact;
+    const cardTitle = chart.title || artifact.title;
+    return (
+      <section
+        className="aiwb-card"
+        role="region"
+        aria-label={cardTitle}
+        data-testid="ai-inspector-workbench-pattern-chart"
+      >
+        <div className="aiwb-card__main">
+          <div className="aiwb-card__spacer">
+            <p className="aiwb-card__title">
+              <span>{cardTitle}</span>
+              {typeof chart.sampleDays === 'number' ? (
+                <span className="aiwb-card__badge">{`样本 ${chart.sampleDays} 天`}</span>
+              ) : null}
+            </p>
+          </div>
+        </div>
+        {chart.subtitle ? (
+          <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal', paddingTop: 4 }}>
+            {chart.subtitle}
+          </p>
+        ) : null}
+        {artifact.conclusion ? (
+          <p className="aiwb-ds-paragraph" style={{ marginTop: 8, marginBottom: 0 }}>
+            {artifact.conclusion}
+          </p>
+        ) : null}
+        {chart.data.length > 0 && chart.series.length > 0 ? (
+          <div style={{ overflowX: 'auto', marginTop: 10 }}>
+            <table
+              style={{
+                width: '100%',
+                borderCollapse: 'collapse',
+                fontSize: 12,
+                lineHeight: '18px',
+              }}
+            >
+              <thead>
+                <tr style={{ borderBottom: '1px solid var(--awb-divider)', textAlign: 'left' }}>
+                  <th style={{ padding: '4px 6px', fontWeight: 600 }}>{chart.xKey}</th>
+                  {chart.series.map((series) => (
+                    <th key={series.key} style={{ padding: '4px 6px', fontWeight: 600 }}>
+                      {series.unit ? `${series.label} (${series.unit})` : series.label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {chart.data.map((row, rowIndex) => (
+                  <tr
+                    key={`${String(row[chart.xKey] ?? rowIndex)}-${rowIndex}`}
+                    style={{ borderBottom: '1px solid var(--awb-divider)' }}
+                  >
+                    <td style={{ padding: '4px 6px' }}>{String(row[chart.xKey] ?? '—')}</td>
+                    {chart.series.map((series) => {
+                      const cell = row[series.key];
+                      return (
+                        <td key={series.key} style={{ padding: '4px 6px' }}>
+                          {cell === null || cell === undefined ? '—' : String(cell)}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+      </section>
+    );
+  }
+
+  if (artifact.kind === 'source-comparison') {
+    return (
+      <section
+        className="aiwb-card"
+        role="region"
+        aria-label={artifact.title}
+        data-testid="ai-inspector-workbench-comparison"
+      >
+        <div className="aiwb-card__main">
+          <div className="aiwb-card__spacer">
+            <p className="aiwb-card__title">{artifact.title}</p>
+          </div>
+        </div>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))',
+            gap: 10,
+            marginTop: 10,
+          }}
+        >
+          <div className="aiwb-fieldcard" style={{ minWidth: 0 }}>
+            <p className="aiwb-fieldcard__title">{artifact.leftLabel}</p>
+            <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+              {artifact.leftContent}
+            </div>
+          </div>
+          <div className="aiwb-fieldcard" style={{ minWidth: 0 }}>
+            <p className="aiwb-fieldcard__title">{artifact.rightLabel}</p>
+            <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+              {artifact.rightContent}
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  return null;
+};
+
 /** 规格 AREA-16/17/18/19：右栏 = 头部水平页签轨 + 详情面板（支持折叠与展开）。 */
 export const InspectorPanel = memo(function InspectorPanel ({
   open,
@@ -150,6 +577,13 @@ export const InspectorPanel = memo(function InspectorPanel ({
   onConfirmProposal,
   onRejectProposal,
   onUndoExecution,
+  pendingAgentRuns,
+  onApproveAgentRun,
+  onRejectAgentRun,
+  agentConflictByRunId,
+  onRefreshAgentConflict,
+  workbenchState,
+  onWorkbenchEdit,
 }: InspectorPanelProps) {
   // 渲染计数观察（流式#2 验收线）：effect 仅在面板真实提交渲染时执行，
   // memo 命中跳过渲染时不触发；副作用收敛在 effect 期满足纯渲染约束。
@@ -179,16 +613,58 @@ export const InspectorPanel = memo(function InspectorPanel ({
     ? (candidateSnapshots ?? []).find((snapshot) => snapshot.blockId === selection.blockId)
     : undefined;
 
+  const awaitingPendingRuns = (pendingAgentRuns ?? []).filter(
+    (run) => run.status === 'awaiting_approval',
+  );
+  const workbenchArtifact = workbenchState?.artifact ?? null;
+  const hasCandidateWorkbenchArtifact = Boolean(
+    workbenchArtifact && isCandidateWorkbenchKind(workbenchArtifact.kind),
+  );
+  const hasEvidenceWorkbenchArtifact = Boolean(
+    workbenchArtifact && isEvidenceWorkbenchKind(workbenchArtifact.kind),
+  );
+
   const tabBodies: Record<AIInspectorSelection['tab'], ReactNode> = {
     candidates: selectedCandidateSnapshot ? (
       <CandidateSnapshotBody
         payload={selectedCandidateSnapshot.payload}
         isLatest={Boolean(latestCandidateBlockId && selection?.blockId === latestCandidateBlockId)}
       />
+    ) : hasCandidateWorkbenchArtifact && workbenchState ? (
+      <div className="aiwb-card-stack">
+        <WorkbenchCandidateArtifactEditor
+          workbenchState={workbenchState}
+          onWorkbenchEdit={onWorkbenchEdit}
+        />
+        {candidatesContent ?? null}
+      </div>
     ) : (
       candidatesContent ?? <p className="aiwb-empty">{EMPTY_HINTS.candidates}</p>
     ),
-    actions: visibleProposals.length ? (
+    actions: awaitingPendingRuns.length > 0 ? (
+      <div className="aiwb-card-stack">
+        {awaitingPendingRuns.map((run) => (
+          <AgentPendingApprovalCard
+            key={run.runId}
+            pendingRun={run}
+            conflictMessage={agentConflictByRunId?.[run.runId]}
+            onApprove={onApproveAgentRun ?? NOOP_APPROVE_AGENT_RUN}
+            onReject={onRejectAgentRun ?? NOOP_REJECT_AGENT_RUN}
+            onRefreshOnConflict={onRefreshAgentConflict}
+          />
+        ))}
+        {visibleProposals.length > 0 ? (
+          <ActionProposalCards
+            proposals={visibleProposals}
+            executions={executions}
+            selectedProposalId={selection?.proposalId}
+            onConfirm={onConfirmProposal}
+            onReject={onRejectProposal}
+            onUndo={onUndoExecution}
+          />
+        ) : null}
+      </div>
+    ) : visibleProposals.length ? (
       <ActionProposalCards
         proposals={visibleProposals}
         executions={executions}
@@ -250,6 +726,11 @@ export const InspectorPanel = memo(function InspectorPanel ({
           </p>
         ) : null}
       </article>
+    ) : hasEvidenceWorkbenchArtifact && workbenchArtifact ? (
+      <div className="aiwb-card-stack">
+        <WorkbenchEvidenceArtifactView artifact={workbenchArtifact} />
+        {evidenceContent ?? null}
+      </div>
     ) : (
       evidenceContent ?? <p className="aiwb-empty">{EMPTY_HINTS.evidence}</p>
     ),

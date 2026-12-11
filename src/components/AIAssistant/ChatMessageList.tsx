@@ -13,6 +13,10 @@ import {
   ChevronDownIcon,
 } from './aiWorkbenchIcons';
 import { ActionProposalCards } from './ActionProposalCards';
+import {
+  AgentPendingApprovalCard,
+  type AgentPendingApprovalApproveInput,
+} from './AgentPendingApprovalCard';
 import { renderChatMarkdown } from './chatMarkdown';
 import {
   CandidateGroupCard,
@@ -29,6 +33,7 @@ import { isReflectionProposalId } from '../../services/reflectionActionBridge';
 import { THINKING_TRUNCATION_SUFFIX } from '../../services/aiChatOrchestrator';
 import { aiAssistantRenderCounters } from './useAIChatController';
 import type { ReflectionLetter } from '../../types';
+import type { AgentPendingRunSummary } from '../../types/aiAgent';
 import type { AIInspectorSelection } from './useAIChatController';
 import type { AIClarificationAnswerInput } from './useAIChatController';
 import type {
@@ -38,6 +43,7 @@ import type {
   AIChatMessage,
   AIModelRuntimeMode,
   AIAssistantParsePayload,
+  AIToolCallTrace,
 } from '../../types/ai';
 
 export interface ChatMessageListProps {
@@ -68,6 +74,14 @@ export interface ChatMessageListProps {
   onRetry?: (text: string) => void;
   /** 引用用户消息：把原文回填输入框，由页面负责聚焦。 */
   onEditUserMessage?: (text: string) => void;
+  /** 将已完成的助手回复一键存入笔记。 */
+  onSaveToNote?: (input: { messageId: string; content: string }) => void;
+  /** 待审批 Agent 运行列表（按 assistantMessageId 归属到对应回复气泡下方）。 */
+  pendingAgentRuns?: AgentPendingRunSummary[];
+  onApproveAgentRun?: (input: AgentPendingApprovalApproveInput) => void;
+  onRejectAgentRun?: (runId: string) => void;
+  agentConflictByRunId?: Record<string, string>;
+  onRefreshAgentConflict?: (runId: string) => void;
 }
 
 /**
@@ -93,11 +107,37 @@ export interface ChatMessageRowSharedProps {
   clarificationStatusByQuestionId?: ChatClarificationStatusByQuestionId;
   onRetry?: (text: string) => void;
   onEditUserMessage?: (text: string) => void;
+  onSaveToNote?: (input: { messageId: string; content: string }) => void;
+  onApproveAgentRun?: (input: AgentPendingApprovalApproveInput) => void;
+  onRejectAgentRun?: (runId: string) => void;
+  onRefreshAgentConflict?: (runId: string) => void;
 }
 
 /* ---------- 渲染收敛（流式#1） ----------
  * 渲染计数测试观察统一走 ./useAIChatController 导出的 aiAssistantRenderCounters
  * （组件文件不能承载非组件导出，见该处注释）。 */
+
+const TOOL_CALL_STATUS_LABELS: Record<AIToolCallTrace['status'], string> = {
+  succeeded: '已完成',
+  running: '运行中',
+  pending: '等待中',
+  failed: '未通过',
+  blocked: '已拦截',
+};
+
+const EMPTY_CONFLICTS_MAP = new Map<string, Readonly<Record<string, string>>>();
+const NOOP_APPROVE_AGENT_RUN = (): void => {};
+const NOOP_REJECT_AGENT_RUN = (): void => {};
+
+const resolveAssistantSavableText = (message: AIChatMessage): string => {
+  if (typeof message.text === 'string') {
+    return message.text;
+  }
+  return message.blocks
+    .filter((block): block is Extract<AIChatBlock, { kind: 'text' }> => block.kind === 'text')
+    .map((block) => block.text)
+    .join('\n\n');
+};
 
 const formatTime = (iso: string): string => {
   const date = new Date(iso);
@@ -311,16 +351,64 @@ const buildProcessSteps = (
         detail: `${block.toolCalls.length} 次`,
         icon: WrenchIcon,
         content: (
-          <div className="aiwb-cite">
-            {block.toolCalls.map((toolCall) => (
-              <span
-                key={toolCall.id}
-                className="aiwb-chip"
-                data-testid={`ai-chat-tool-call-${toolCall.id}`}
-              >
-                {toolCall.toolName}
-              </span>
-            ))}
+          <div className="aiwb-card-stack">
+            {block.toolCalls.map((toolCall) => {
+              const statusLabel = TOOL_CALL_STATUS_LABELS[toolCall.status] ?? toolCall.status;
+              const isErrorStatus = toolCall.status === 'failed' || toolCall.status === 'blocked';
+              const hasDetails = Boolean(
+                toolCall.argumentSummary || toolCall.resultSummary || toolCall.errorMessage,
+              );
+              return (
+                <div
+                  key={toolCall.id}
+                  className="aiwb-fieldcard"
+                  data-testid={`ai-chat-tool-call-${toolCall.id}`}
+                  style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <span style={{ fontWeight: 600, color: 'var(--awb-text-title)' }}>
+                      {toolCall.toolName}
+                    </span>
+                    <span className={isErrorStatus ? 'aiwb-btn aiwb-btn--state' : 'aiwb-btn aiwb-btn--tag'}>
+                      {statusLabel}
+                    </span>
+                  </div>
+                  {hasDetails ? (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 2,
+                        fontSize: 12,
+                        lineHeight: '18px',
+                        color: 'var(--awb-text-muted)',
+                        wordBreak: 'break-word',
+                      }}
+                    >
+                      {toolCall.argumentSummary ? (
+                        <span>{`参数：${toolCall.argumentSummary}`}</span>
+                      ) : null}
+                      {toolCall.resultSummary ? (
+                        <span>{`结果：${toolCall.resultSummary}`}</span>
+                      ) : null}
+                      {toolCall.errorMessage ? (
+                        <span className="aiwb-msg__error" role="alert">
+                          {toolCall.errorMessage}
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
           </div>
         ),
       });
@@ -693,9 +781,13 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
   isLatest: boolean;
   /** 失败重试文本（父级预解析，保持本组件免于依赖整个消息数组）。 */
   retryText: string;
+  /** 关联到本条消息的待审批 Agent 运行（列表层按 assistantMessageId 派生以保持非匹配行引用稳定）。 */
+  pendingRuns?: readonly AgentPendingRunSummary[];
+  /** 本条消息关联待审批运行的冲突告警文案（列表层派生以隔离跨消息干扰）。 */
+  conflictByRunId?: Readonly<Record<string, string>>;
   shared: ChatMessageRowSharedProps;
 }) {
-  const { message, isLatest, retryText, shared } = item;
+  const { message, isLatest, retryText, pendingRuns, conflictByRunId, shared } = item;
   // 渲染计数观察（流式#1 验收线）：effect 仅在本行真实提交渲染时执行，
   // memo 命中跳过渲染时不触发；副作用收敛在 effect 期满足纯渲染约束。
   useEffect(() => {
@@ -705,6 +797,13 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
   const processSteps = useMemo(
     () => buildProcessSteps(message, shared),
     [message, shared],
+  );
+  const savableText = resolveAssistantSavableText(message);
+  const canSaveToNote = Boolean(
+    shared.onSaveToNote
+    && message.role === 'assistant'
+    && message.status === 'complete'
+    && savableText.trim().length > 0,
   );
   return (message.role === 'user' ? (
     <article
@@ -796,6 +895,26 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
           </span>
           <span className="aiwb-msg__actions">
             <CopyButton text={message.text ?? ''} />
+            {canSaveToNote ? (
+              <button
+                type="button"
+                className="aiwb-msg__action aiwb-btn--outline"
+                aria-label="存入笔记"
+                style={{
+                  border: '1px solid var(--awb-accent-line)',
+                  padding: '2px 8px',
+                }}
+                onClick={() =>
+                  shared.onSaveToNote?.({
+                    messageId: message.id,
+                    content: savableText,
+                  })
+                }
+              >
+                <FileTextIcon size={13} strokeWidth={2.1} />
+                <span>存入笔记</span>
+              </button>
+            ) : null}
             {message.status === 'failed' && shared.onRetry && retryText ? (
               <button
                 type="button"
@@ -811,6 +930,20 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
         </span>
         {message.errorMessage ? (
           <p className="aiwb-msg__error" role="alert">{message.errorMessage}</p>
+        ) : null}
+        {pendingRuns && pendingRuns.length > 0 ? (
+          <div className="aiwb-card-stack">
+            {pendingRuns.map((run) => (
+              <AgentPendingApprovalCard
+                key={run.runId}
+                pendingRun={run}
+                conflictMessage={conflictByRunId?.[run.runId]}
+                onApprove={shared.onApproveAgentRun ?? NOOP_APPROVE_AGENT_RUN}
+                onReject={shared.onRejectAgentRun ?? NOOP_REJECT_AGENT_RUN}
+                onRefreshOnConflict={shared.onRefreshAgentConflict}
+              />
+            ))}
+          </div>
         ) : null}
       </div>
     </article>
@@ -840,6 +973,10 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     clarificationStatusByQuestionId: props.clarificationStatusByQuestionId,
     onRetry: props.onRetry,
     onEditUserMessage: props.onEditUserMessage,
+    onSaveToNote: props.onSaveToNote,
+    onApproveAgentRun: props.onApproveAgentRun,
+    onRejectAgentRun: props.onRejectAgentRun,
+    onRefreshAgentConflict: props.onRefreshAgentConflict,
   }), [
     props.proposals,
     props.executions,
@@ -855,7 +992,49 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     props.clarificationStatusByQuestionId,
     props.onRetry,
     props.onEditUserMessage,
+    props.onSaveToNote,
+    props.onApproveAgentRun,
+    props.onRejectAgentRun,
+    props.onRefreshAgentConflict,
   ]);
+
+  const pendingRunsByMessageId = useMemo(() => {
+    const map = new Map<string, AgentPendingRunSummary[]>();
+    for (const run of props.pendingAgentRuns ?? []) {
+      if (run.status !== 'awaiting_approval') {
+        continue;
+      }
+      const existing = map.get(run.assistantMessageId);
+      if (existing) {
+        existing.push(run);
+      } else {
+        map.set(run.assistantMessageId, [run]);
+      }
+    }
+    return map;
+  }, [props.pendingAgentRuns]);
+
+  const conflictsByMessageId = useMemo(() => {
+    if (!props.agentConflictByRunId || pendingRunsByMessageId.size === 0) {
+      return EMPTY_CONFLICTS_MAP;
+    }
+    const map = new Map<string, Readonly<Record<string, string>>>();
+    for (const [messageId, runs] of pendingRunsByMessageId.entries()) {
+      const scoped: Record<string, string> = {};
+      let hasAny = false;
+      for (const run of runs) {
+        const conflict = props.agentConflictByRunId[run.runId];
+        if (conflict) {
+          scoped[run.runId] = conflict;
+          hasAny = true;
+        }
+      }
+      if (hasAny) {
+        map.set(messageId, scoped);
+      }
+    }
+    return map;
+  }, [pendingRunsByMessageId, props.agentConflictByRunId]);
 
   // 「最新回复」按角色判定（非列表末位）：乐观用户消息入列不再让上一条 AI 回复
   // 闪收；新的 assistant 消息（含流式占位）入列成为最新时，旧回复照常自动收回。
@@ -881,6 +1060,16 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
             message.role === 'assistant' && message.status === 'failed'
               ? findPrecedingUserText(props.messages, index)
               : ''
+          }
+          pendingRuns={
+            message.role === 'assistant'
+              ? pendingRunsByMessageId.get(message.id)
+              : undefined
+          }
+          conflictByRunId={
+            message.role === 'assistant'
+              ? conflictsByMessageId.get(message.id)
+              : undefined
           }
           shared={shared}
         />

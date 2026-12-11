@@ -5,6 +5,8 @@ import { InspectorPanel } from './InspectorPanel';
 import { aiAssistantRenderCounters } from './useAIChatController';
 import { createEmptyAIAssistantParsePayload } from '../../shared/ai/schemas';
 import type { AIActionProposal } from '../../types/ai';
+import type { AgentPendingRunSummary } from '../../types/aiAgent';
+import type { AgentWorkbenchStateSnapshot } from '../../types/aiWorkbench';
 
 const proposal: AIActionProposal = {
   id: 'proposal-1',
@@ -361,5 +363,297 @@ describe('InspectorPanel 头部页签与展开/折叠开关', () => {
     expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(expandBtn);
     expect(onToggleInspector).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('InspectorPanel Agent 待审批操作与工作台双向同步', () => {
+  afterEach(() => {
+    aiAssistantRenderCounters.inspectorPanel = 0;
+  });
+
+  const awaitingRun: AgentPendingRunSummary = {
+    runId: 'run-insp-1',
+    sessionId: 'session-1',
+    assistantMessageId: 'msg-1',
+    status: 'awaiting_approval',
+    expiresAt: '2026-12-11T12:00:00.000Z',
+    createdAt: '2026-12-11T10:00:00.000Z',
+    updatedAt: '2026-12-11T10:00:00.000Z',
+    pendingActions: [
+      {
+        toolCallId: 'tc-insp-1',
+        toolName: 'notes.create_note',
+        riskTier: 'tier_b',
+        label: '写入学习笔记',
+        summary: '创建笔记「学习/高数笔记.md」',
+        args: { relativePath: '学习/高数笔记.md', content: '初始内容' },
+        expectedVersions: [],
+        idempotencyKey: 'idem-insp-1',
+      },
+    ],
+  };
+
+  it('renders pendingAgentRuns in actions tab without showing empty hint when proposals are empty', () => {
+    const onApproveAgentRun = vi.fn();
+    const onRejectAgentRun = vi.fn();
+
+    render(
+      <InspectorPanel
+        open
+        selection={{ tab: 'actions' }}
+        proposals={[]}
+        executions={[]}
+        pendingAgentRuns={[awaitingRun]}
+        onApproveAgentRun={onApproveAgentRun}
+        onRejectAgentRun={onRejectAgentRun}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText('暂无动作提案')).toBeNull();
+    expect(screen.getByTestId('ai-agent-pending-approval-run-insp-1')).toBeInTheDocument();
+    expect(screen.getByText('写入学习笔记')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '确认执行' }));
+    expect(onApproveAgentRun).toHaveBeenCalledWith({
+      runId: 'run-insp-1',
+      approvedToolCallIds: ['tc-insp-1'],
+      modifiedArgsByToolCallId: {},
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '取消操作' }));
+    expect(onRejectAgentRun).toHaveBeenCalledWith('run-insp-1');
+  });
+
+  it('renders interactive note-draft, triage, and schedule workbench editors in candidates tab', () => {
+    const onWorkbenchEdit = vi.fn();
+    const noteState: AgentWorkbenchStateSnapshot = {
+      revision: 1,
+      updatedAt: '2026-12-11T10:00:00.000Z',
+      dirtyByUser: false,
+      artifact: {
+        kind: 'note-draft',
+        id: 'art-note-1',
+        title: '高数错题复盘',
+        relativePath: '学习/错题.md',
+        content: '拉格朗日中值定理易错点',
+      },
+    };
+
+    const { rerender } = render(
+      <InspectorPanel
+        open
+        selection={{ tab: 'candidates' }}
+        proposals={[]}
+        executions={[]}
+        workbenchState={noteState}
+        onWorkbenchEdit={onWorkbenchEdit}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('ai-inspector-workbench-note-draft')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('笔记正文'), {
+      target: { value: '更新后的错题笔记' },
+    });
+    expect(onWorkbenchEdit).toHaveBeenCalledTimes(1);
+    expect(onWorkbenchEdit.mock.calls[0][0].changes).toEqual({ content: '更新后的错题笔记' });
+    expect(onWorkbenchEdit.mock.calls[0][1].dirtyByUser).toBe(true);
+
+    onWorkbenchEdit.mockClear();
+    const triageState: AgentWorkbenchStateSnapshot = {
+      revision: 2,
+      updatedAt: '2026-12-11T10:05:00.000Z',
+      dirtyByUser: false,
+      artifact: {
+        kind: 'brain-dump-triage',
+        id: 'art-triage-1',
+        title: '灵感整理',
+        items: [
+          { id: 'item-1', domain: 'task', title: '预约体检', date: '2026-12-15', selected: true },
+        ],
+      },
+    };
+    rerender(
+      <InspectorPanel
+        open
+        selection={{ tab: 'candidates' }}
+        proposals={[]}
+        executions={[]}
+        workbenchState={triageState}
+        onWorkbenchEdit={onWorkbenchEdit}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('ai-inspector-workbench-triage')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 预约体检' }));
+    expect(onWorkbenchEdit.mock.calls[0][0].changes).toEqual({
+      itemId: 'item-1',
+      selected: false,
+      title: '预约体检',
+    });
+
+    onWorkbenchEdit.mockClear();
+    const scheduleState: AgentWorkbenchStateSnapshot = {
+      revision: 3,
+      updatedAt: '2026-12-11T10:10:00.000Z',
+      dirtyByUser: false,
+      artifact: {
+        kind: 'energy-schedule',
+        id: 'art-sched-1',
+        title: '今日精力日程',
+        dateRangeLabel: '12月11日',
+        slots: [
+          { id: 'slot-1', title: '深度编程', planDate: '2026-12-11', startTime: '09:30', endTime: '11:30' },
+        ],
+      },
+    };
+    rerender(
+      <InspectorPanel
+        open
+        selection={{ tab: 'candidates' }}
+        proposals={[]}
+        executions={[]}
+        workbenchState={scheduleState}
+        onWorkbenchEdit={onWorkbenchEdit}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('ai-inspector-workbench-schedule')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('深度编程 计划日期'), {
+      target: { value: '2026-12-12' },
+    });
+    expect(onWorkbenchEdit.mock.calls[0][0].changes).toEqual({
+      slotId: 'slot-1',
+      planDate: '2026-12-12',
+    });
+  });
+
+  it('renders pattern-chart and source-comparison artifacts cleanly in evidence tab', () => {
+    const chartState: AgentWorkbenchStateSnapshot = {
+      revision: 1,
+      updatedAt: '2026-12-11T10:00:00.000Z',
+      dirtyByUser: false,
+      artifact: {
+        kind: 'pattern-chart',
+        id: 'art-chart-1',
+        title: '睡眠与专注相关性',
+        conclusion: '睡眠大于 7.5 小时时，次日专注时长平均提升 32 分钟。',
+        chart: {
+          title: '近 7 天睡眠与专注对比',
+          kind: 'line',
+          xKey: 'date',
+          sampleDays: 7,
+          series: [
+            { key: 'sleepHours', label: '睡眠', unit: 'h' },
+            { key: 'focusMinutes', label: '专注', unit: 'min' },
+          ],
+          data: [
+            { date: '12-09', sleepHours: 7.5, focusMinutes: 140 },
+            { date: '12-10', sleepHours: 6.2, focusMinutes: 90 },
+          ],
+        },
+      },
+    };
+
+    const { rerender } = render(
+      <InspectorPanel
+        open
+        selection={{ tab: 'evidence' }}
+        proposals={[]}
+        executions={[]}
+        workbenchState={chartState}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    const chartCard = screen.getByTestId('ai-inspector-workbench-pattern-chart');
+    expect(chartCard).toBeInTheDocument();
+    expect(within(chartCard).getByText('近 7 天睡眠与专注对比')).toBeInTheDocument();
+    expect(within(chartCard).getByText('样本 7 天')).toBeInTheDocument();
+    expect(within(chartCard).getByText(/睡眠大于 7\.5 小时/)).toBeInTheDocument();
+    expect(within(chartCard).getByText('140')).toBeInTheDocument();
+
+    const compareState: AgentWorkbenchStateSnapshot = {
+      revision: 2,
+      updatedAt: '2026-12-11T10:05:00.000Z',
+      dirtyByUser: false,
+      artifact: {
+        kind: 'source-comparison',
+        id: 'art-cmp-1',
+        title: '计划与实际对照',
+        leftLabel: '原计划',
+        leftContent: '上午完成两套模拟卷',
+        rightLabel: '实际记录',
+        rightContent: '完成一套并复盘错题',
+      },
+    };
+
+    rerender(
+      <InspectorPanel
+        open
+        selection={{ tab: 'evidence' }}
+        proposals={[]}
+        executions={[]}
+        workbenchState={compareState}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    const cmpCard = screen.getByTestId('ai-inspector-workbench-comparison');
+    expect(cmpCard).toBeInTheDocument();
+    expect(within(cmpCard).getByText('原计划')).toBeInTheDocument();
+    expect(within(cmpCard).getByText('实际记录')).toBeInTheDocument();
+    expect(within(cmpCard).getByText('上午完成两套模拟卷')).toBeInTheDocument();
+  });
+
+  it('skips re-rendering when new workbench and agent props remain reference-stable', () => {
+    const stableWorkbench: AgentWorkbenchStateSnapshot = {
+      revision: 1,
+      updatedAt: '2026-12-11T10:00:00.000Z',
+      dirtyByUser: false,
+      artifact: {
+        kind: 'note-draft',
+        id: 'art-memo-1',
+        title: '稳定笔记',
+        content: '稳定内容',
+      },
+    };
+    const stableProps = {
+      open: true,
+      selection: { tab: 'candidates' as const },
+      proposals: [],
+      executions: [],
+      pendingAgentRuns: [awaitingRun],
+      workbenchState: stableWorkbench,
+      onWorkbenchEdit: vi.fn(),
+      onApproveAgentRun: vi.fn(),
+      onRejectAgentRun: vi.fn(),
+      onConfirmProposal: vi.fn(),
+      onRejectProposal: vi.fn(),
+      onUndoExecution: vi.fn(),
+    };
+
+    const { rerender } = render(<InspectorPanel {...stableProps} />);
+    aiAssistantRenderCounters.inspectorPanel = 0;
+
+    rerender(<InspectorPanel {...stableProps} />);
+    rerender(<InspectorPanel {...stableProps} />);
+
+    expect(aiAssistantRenderCounters.inspectorPanel).toBe(0);
   });
 });
