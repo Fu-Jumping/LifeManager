@@ -18,7 +18,6 @@ type PrototypeFileTreeProps = {
   rootPath?: string;
   activeFile: string | null;
   onSelect: (path: string) => void;
-  onRename: (path: string) => void;
   onRenameCommit?: (path: string, nextName: string) => void;
   onDelete: (path: string) => void;
   onMove: (source: string, target: string) => void;
@@ -42,7 +41,6 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
   rootPath,
   activeFile,
   onSelect,
-  onRename,
   onRenameCommit,
   onDelete,
   onMove,

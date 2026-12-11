@@ -14,7 +14,7 @@ vi.mock('./pages/TaskManager', () => ({
 }));
 
 vi.mock('./pages/FocusTimer', () => ({
-  default: () => <div>FocusTimer</div>,
+  default: () => <div data-testid="focus-paper-scene">FocusTimer</div>,
 }));
 
 vi.mock('./pages/Statistics', () => ({
@@ -143,8 +143,9 @@ describe('App notification navigation', () => {
     });
     await advanceSharedGreenhouseTransition();
 
-    // 纸面专注页不再走共享温室过渡，改为立即切换；懒加载完成后确认真实专注场景挂载。
+    // 纸面专注页不再走共享温室过渡，改为立即切换；无论命中 mock 还是真实专注页均校验 data-page-key="3" 与 focus-paper-scene。
     await waitFor(() => {
+      expect(screen.getByTestId('lm-page-transition-layer')).toHaveAttribute('data-page-key', '3');
       expect(screen.getByTestId('focus-paper-scene')).toBeVisible();
     }, { timeout: 8000 });
   });

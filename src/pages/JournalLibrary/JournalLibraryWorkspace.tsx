@@ -702,7 +702,6 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                 treeData={displayFileTree}
                 activeFile={activeFile}
                 onSelect={(path) => void openFile(path)}
-                onRename={() => undefined}
                 onDelete={() => undefined}
                 onMove={() => undefined}
                 readOnly

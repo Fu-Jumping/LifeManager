@@ -209,8 +209,6 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<NoteSearchResult[]>([]);
   const [searchState, setSearchState] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
-  const [isRenameModalOpen, setIsRenameModalOpen] = useState(false);
-  const [renameTarget, setRenameTarget] = useState<RenameTarget | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [createType, setCreateType] = useState<'file' | 'directory'>('file');
   const [createParentPath, setCreateParentPath] = useState<string | null>(null);
@@ -243,7 +241,6 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const workspacePanelRef = useRef<HTMLDivElement | null>(null);
   const searchRequestIdRef = useRef(0);
   const sidebarWidthRef = useRef(sidebarWidth);
-  const [form] = Form.useForm();
   const [createForm] = Form.useForm();
 
   const trimmedSearchQuery = searchQuery.trim();
@@ -577,37 +574,6 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         : rawName.trim();
 
     return joinPath(parentPath, normalizedName);
-  };
-
-  const openRenameModal = (path: string) => {
-    const node = findNodeByPath(fileTree, path);
-    if (!node) return;
-
-    const name = node.type === 'file' ? stripMarkdownExtension(getBasename(path)) : getBasename(path);
-    setRenameTarget({ path, name, type: node.type });
-    form.setFieldsValue({ name });
-    setIsRenameModalOpen(true);
-  };
-
-  const handleRenameSubmit = async () => {
-    try {
-      const values = await form.validateFields();
-      if (!renameTarget) return;
-
-      const nextPath = buildRenamedPath(renameTarget, values.name);
-      if (nextPath === renameTarget.path) {
-        setIsRenameModalOpen(false);
-        return;
-      }
-
-      const succeeded = await renameNode(renameTarget.path, nextPath);
-      if (succeeded !== false) {
-        migrateMetaForPathChange(renameTarget.path, nextPath);
-        setIsRenameModalOpen(false);
-      }
-    } catch (error) {
-      void error;
-    }
   };
 
   const handleCreateFolderInline = async () => {
@@ -1217,7 +1183,6 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                   rootPath={rootPath}
                   activeFile={activeFile}
                   onSelect={openFile}
-                  onRename={openRenameModal}
                   onRenameCommit={(path, nextName) => void handleInlineRename(path, nextName)}
                   onDelete={handleDelete}
                   onMove={(source, target) => void handleMoveNode(source, target)}
@@ -1501,39 +1466,6 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
             document.body,
           )
         : null}
-
-      <PaperModal
-        title="重命名"
-        open={isRenameModalOpen}
-        onClose={() => setIsRenameModalOpen(false)}
-        kind="form"
-        size="compact"
-        width={520}
-        fixedFooter
-        closeLabel="关闭重命名"
-        dataTestId="notes-rename-paper-modal"
-        footer={[
-          <DSButton key="cancel" htmlType="button" mode="secondary" onClick={() => setIsRenameModalOpen(false)}>
-            取消
-          </DSButton>,
-          <DSButton key="submit" htmlType="button" mode="primary" onClick={handleRenameSubmit}>
-            保存
-          </DSButton>,
-        ]}
-        destroyOnHidden
-      >
-        <Form form={form} layout="vertical" className="paper-form-stack notes-rename-paper-form">
-          <section className="paper-section-card">
-          <Form.Item
-            name="name"
-            label="名称"
-            rules={[{ required: true, message: '请输入名称' }]}
-          >
-            <DSInput autoFocus />
-          </Form.Item>
-          </section>
-        </Form>
-      </PaperModal>
 
       <PaperModal
         title={createType === 'file' ? '新建笔记' : '新建文件夹'}

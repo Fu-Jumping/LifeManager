@@ -3,23 +3,18 @@ import {
   App,
   Descriptions,
   Divider,
-  InputNumber,
   Popconfirm,
-  Progress,
-  Space,
   Typography,
 } from 'antd';
 import dayjs from 'dayjs';
 import { saveTask, softDeleteTask } from '../commands/tasks';
-import { applyTaskProgress } from '../commands/taskProgress';
-import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import type { Task } from '../types';
 import { TASK_QUADRANTS, TASK_SCENES, TASK_STATUSES } from '../utils/constants';
 import MarkdownEditor from './MarkdownEditor';
 import { PaperModal } from './paper/Paper';
 import type { PaperModalAction } from './paper';
 import { IconLabel } from './generated-icons/IconLabel';
-import { DSButton, DSSegmented, DSTag, FigmaIcon, type DSTagColor } from './design-system';
+import { DSTag, FigmaIcon, type DSTagColor } from './design-system';
 
 const TAG_COLOR_MAP: Record<string, DSTagColor> = {
   green: 'green',
@@ -56,11 +51,6 @@ const TEXT = {
   deleteFailed: '\u5220\u9664\u5931\u8d25',
   postponedToTomorrow: '\u5df2\u63a8\u8fdf\u5230\u660e\u5929',
   postponeFailed: '\u63a8\u8fdf\u5931\u8d25',
-  progressUpdated: '\u8fdb\u5ea6\u5df2\u66f4\u65b0',
-  progressUpdateFailed: '\u66f4\u65b0\u5931\u8d25',
-  supplementSuccess: '\u8865\u5f55\u6210\u529f',
-  supplementFailed: '\u8865\u5f55\u5931\u8d25',
-  reopened: '\u9879\u76ee\u5df2\u91cd\u65b0\u5f00\u59cb\uff0c\u53ef\u7ee7\u7eed\u63a8\u8fdb',
   featuredTask: '\u7cbe\u9009\u4efb\u52a1',
   repeatedInstance: '\u91cd\u590d\u5b9e\u4f8b',
   editTask: '\u7f16\u8f91\u4efb\u52a1',
@@ -76,13 +66,6 @@ const TEXT = {
   spentTime: '\u5df2\u6295\u5165\u65f6\u95f4',
   createdAt: '\u521b\u5efa\u65f6\u95f4',
   updatedAt: '\u66f4\u65b0\u65f6\u95f4',
-  currentProgress: '\u5f53\u524d\u8fdb\u5ea6',
-  supplement: '\u8865\u5f55',
-  confirm: '\u786e\u5b9a',
-  editAbsolute: '\u4fee\u6539\u7d2f\u8ba1',
-  editDelta: '\u6dfb\u52a0\u589e\u91cf',
-  newTotal: '\u65b0\u7684\u7d2f\u8ba1',
-  increment: '\u589e\u52a0',
   taskDescription: '\u4efb\u52a1\u63cf\u8ff0',
 };
 
@@ -110,15 +93,11 @@ const TaskInfoModal: React.FC<Props> = ({
   const { message } = App.useApp();
   const [currentTask, setCurrentTask] = useState<Task | null>(task);
   const [isActing, setIsActing] = useState(false);
-  const [isSupplementOpen, setIsSupplementOpen] = useState(false);
-  const [supplementMode, setSupplementMode] = useState<'absolute' | 'delta'>('absolute');
-  const [supplementValue, setSupplementValue] = useState<number>(0);
 
   const effectiveToday = todayDate || dayjs().format('YYYY-MM-DD');
 
   useEffect(() => {
     setCurrentTask(task);
-    setIsSupplementOpen(false);
   }, [open, task]);
 
   const primaryDate = useMemo(() => {
@@ -186,17 +165,6 @@ const TaskInfoModal: React.FC<Props> = ({
     return currentTask.startTime;
   }, [currentTask]);
 
-  const progressConfig = currentTask?.progressConfig;
-  const isProgressTask = currentTask?.dateMode === 'progress' && !!progressConfig;
-  const progressMetrics = useMemo(
-    () => (currentTask ? resolveTaskProgressMetrics(currentTask, effectiveToday) : null),
-    [currentTask, effectiveToday],
-  );
-  const isTimeProgress = progressMetrics?.isTime ?? false;
-  const progressCurrentBase = progressMetrics?.currentBase ?? 0;
-  const progressDisplayValue = progressMetrics?.currentDisplay ?? 0;
-  const progressPercent = progressMetrics?.percent ?? 0;
-
   const handleDelete = useCallback(async () => {
     if (!currentTask) return;
 
@@ -235,77 +203,6 @@ const TaskInfoModal: React.FC<Props> = ({
       setIsActing(false);
     }
   }, [currentTask, effectiveToday, message, onChanged, onClose]);
-
-  const handleUpdateProgress = async (newValue: number) => {
-    if (!currentTask) return;
-
-    try {
-      setIsActing(true);
-      const result = await applyTaskProgress({
-        taskId: currentTask.id,
-        date: effectiveToday,
-        mode: 'absolute',
-        value: Math.max(0, newValue),
-        source: 'detail',
-        absoluteNote: TEXT.editAbsolute,
-      });
-      if (!result.changed || !result.task) {
-        return;
-      }
-
-      setCurrentTask(result.task);
-      if (result.reopened) {
-        message?.info?.(TEXT.reopened);
-      }
-      message?.success?.(TEXT.progressUpdated);
-      onChanged?.();
-    } catch {
-      message?.error?.(TEXT.progressUpdateFailed);
-    } finally {
-      setIsActing(false);
-    }
-  };
-
-  const handleOpenSupplement = () => {
-    if (readonly) return;
-    if (!progressConfig) return;
-    setSupplementMode('absolute');
-    setSupplementValue(progressDisplayValue);
-    setIsSupplementOpen(true);
-  };
-
-  const handleSubmitSupplement = async () => {
-    if (!currentTask?.progressConfig) return;
-
-    try {
-      setIsActing(true);
-      const result = await applyTaskProgress({
-        taskId: currentTask.id,
-        date: effectiveToday,
-        mode: supplementMode,
-        value: supplementValue,
-        source: 'detail',
-        absoluteNote: TEXT.editAbsolute,
-        deltaNote: TEXT.editDelta,
-      });
-      if (!result.changed || !result.task) {
-        setIsSupplementOpen(false);
-        return;
-      }
-
-      setCurrentTask(result.task);
-      if (result.reopened) {
-        message?.info?.(TEXT.reopened);
-      }
-      message?.success?.(TEXT.supplementSuccess);
-      setIsSupplementOpen(false);
-      onChanged?.();
-    } catch {
-      message?.error?.(TEXT.supplementFailed);
-    } finally {
-      setIsActing(false);
-    }
-  };
 
   const headerActions = useMemo<PaperModalAction[]>(() => {
     if (!currentTask || readonly) return [];
@@ -444,102 +341,6 @@ const TaskInfoModal: React.FC<Props> = ({
                 {currentTask.updatedAt ? dayjs(currentTask.updatedAt).format('YYYY-MM-DD HH:mm') : '-'}
               </Descriptions.Item>
             </Descriptions>
-
-            {isProgressTask && progressConfig && (
-              <div className="task-info-paper__progress">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                  <Text strong>{TEXT.currentProgress}</Text>
-                  <Text type="secondary">
-                    {progressDisplayValue} / {progressMetrics?.totalDisplay ?? progressConfig.total} {progressMetrics?.unit || progressConfig.unit}
-                  </Text>
-                </div>
-                <Progress
-                  percent={progressPercent}
-                  strokeColor={currentTask.status === 'completed' ? 'var(--lm-ds-success-base)' : 'var(--lm-ds-theme-base)'}
-                />
-
-                {!readonly && (
-                  <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                    {isTimeProgress ? (
-                      <DSButton intent="solid" mode="outlined" icon="clock-circle" onClick={handleOpenSupplement}>
-                        {TEXT.supplement}
-                      </DSButton>
-                    ) : (
-                      <Space>
-                        <DSButton
-                          intent="solid"
-                          mode="outlined"
-                          iconOnly
-                          icon="minus"
-                          aria-label="减少进度"
-                          onClick={() => void handleUpdateProgress(Math.max(0, progressCurrentBase - 1))}
-                          disabled={progressCurrentBase <= 0}
-                        />
-                        <InputNumber
-                          value={progressCurrentBase}
-                          onChange={(value) => {
-                            void handleUpdateProgress(value || 0);
-                          }}
-                          style={{ width: 80 }}
-                        />
-                        <DSButton
-                          intent="solid"
-                          mode="outlined"
-                          iconOnly
-                          icon="plus"
-                          aria-label="增加进度"
-                          onClick={() => void handleUpdateProgress(progressCurrentBase + 1)}
-                        />
-                      </Space>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            <PaperModal
-              title={TEXT.supplement}
-              open={isSupplementOpen}
-              onClose={() => setIsSupplementOpen(false)}
-              kind="form"
-              size="compact"
-              stackLevel={2}
-              fixedFooter
-              footer={
-                <div className="paper-compact-actions">
-                  <DSButton intent="solid" mode="secondary" onClick={() => setIsSupplementOpen(false)}>{TEXT.cancel}</DSButton>
-                  <DSButton intent="themed" mode="primary" loading={isActing} onClick={() => void handleSubmitSupplement()}>
-                    {TEXT.confirm}
-                  </DSButton>
-                </div>
-              }
-              destroyOnHidden
-            >
-              <div className="paper-section-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <DSSegmented
-                  options={[
-                    { value: 'absolute', label: TEXT.editAbsolute },
-                    { value: 'delta', label: TEXT.editDelta },
-                  ]}
-                  value={supplementMode}
-                  onChange={(value) => setSupplementMode(value)}
-                  aria-label="补录方式"
-                  className="task-info-modal__supplement-mode"
-                  data-testid="task-info-supplement-mode-switch"
-                />
-                <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-                  <div style={{ width: 88, color: 'var(--lm-ds-label-secondary)' }}>
-                    {supplementMode === 'absolute' ? TEXT.newTotal : TEXT.increment}
-                  </div>
-                  <InputNumber
-                    value={supplementValue}
-                    onChange={(value) => setSupplementValue(value || 0)}
-                    style={{ flex: 1 }}
-                  />
-                  <div style={{ color: 'var(--lm-ds-label-secondary)' }}>{progressConfig?.unit || ''}</div>
-                </div>
-              </div>
-            </PaperModal>
 
             <Divider style={{ margin: '16px 0' }} />
 
