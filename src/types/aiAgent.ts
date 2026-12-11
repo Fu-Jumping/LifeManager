@@ -104,6 +104,7 @@ export interface AgentRunInput {
   maxSteps?: number;
   complexMode?: boolean;
   isProactiveSuggestion?: boolean;
+  incognito?: boolean;
   nowIso?: string;
 }
 

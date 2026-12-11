@@ -14,6 +14,8 @@ export type AgentToolBlockedCode =
   | 'version_conflict'
   | 'duplicate_idempotency'
   | 'path_denied'
+  | 'permission_denied'
+  | 'validation_error'
   | 'not_found'
   | 'error';
 
@@ -28,6 +30,7 @@ export interface AgentToolContext {
   approvedToolCallIds?: ReadonlySet<string>;
   approvedIdempotencyKeys?: ReadonlySet<string>;
   isProactiveSuggestion?: boolean;
+  incognito?: boolean;
   /** 供当前调用内工具关联当前 toolCallId 生成确定性幂等键或审批草稿。 */
   currentToolCallId?: string;
 }
