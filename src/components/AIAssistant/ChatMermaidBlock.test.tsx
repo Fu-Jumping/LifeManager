@@ -1,9 +1,10 @@
-import { render, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // jsdom 无法承载真实 mermaid（依赖布局测量与字体度量），统一 mock；
 // render 结果形状对齐 mermaid.render 的 RenderResult（{ svg, bindFunctions }）。
+// 默认故意不提供 parse，以守卫 typeof mermaid.parse === 'function' 兼容分支。
 const mermaidInitialize = vi.hoisted(() => vi.fn());
 const mermaidRender = vi.hoisted(() => vi.fn());
 
@@ -14,6 +15,7 @@ vi.mock('mermaid', () => ({
   },
 }));
 
+import mermaidDefault from 'mermaid';
 import { ChatMermaidBlock } from './ChatMermaidBlock';
 
 const MOCK_SVG = '<svg data-testid="mock-mermaid-svg" />';
@@ -21,7 +23,15 @@ const MOCK_SVG = '<svg data-testid="mock-mermaid-svg" />';
 describe('ChatMermaidBlock', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    document.documentElement.removeAttribute('data-color-mode');
+    delete (mermaidDefault as unknown as { parse?: unknown }).parse;
     mermaidRender.mockResolvedValue({ svg: MOCK_SVG, bindFunctions: undefined });
+  });
+
+  afterEach(() => {
+    cleanup();
+    document.documentElement.removeAttribute('data-color-mode');
+    delete (mermaidDefault as unknown as { parse?: unknown }).parse;
   });
 
   it('initializes mermaid once with the strict config and renders svg', async () => {
@@ -77,5 +87,84 @@ describe('ChatMermaidBlock', () => {
     rerender(<ChatMermaidBlock source={'graph LR\nB-->C'} />);
     await waitFor(() => expect(mermaidRender).toHaveBeenCalledTimes(2));
     expect(mermaidRender).toHaveBeenLastCalledWith(expect.any(String), 'graph LR\nB-->C');
+  });
+
+  it('shows streaming placeholder without calling mermaid when closed is false', async () => {
+    const { container, rerender } = render(
+      <ChatMermaidBlock source={'graph TD\nA-->'} closed={false} />,
+    );
+
+    expect(container.firstElementChild?.getAttribute('data-testid')).toBe('ai-chat-mermaid');
+    expect(container.firstElementChild).toHaveClass('aiwb-mermaid--pending');
+    expect(screen.getByText('图表生成中…')).toBeInTheDocument();
+    expect(mermaidRender).not.toHaveBeenCalled();
+
+    rerender(<ChatMermaidBlock source={'graph TD\nA-->B'} closed />);
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="mock-mermaid-svg"]')).not.toBeNull();
+    });
+    expect(mermaidRender).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs mermaid.parse before render when available and degrades cleanly on parse error', async () => {
+    const parseMock = vi.fn().mockRejectedValueOnce(new Error('Parse syntax error'));
+    (mermaidDefault as unknown as { parse?: unknown }).parse = parseMock;
+
+    const { rerender } = render(<ChatMermaidBlock source={'bad mermaid'} />);
+
+    await waitFor(() => expect(screen.getByText('图表渲染失败')).toBeInTheDocument());
+    expect(screen.getByText('Parse syntax error')).toBeInTheDocument();
+    expect(parseMock).toHaveBeenCalledWith('bad mermaid');
+    expect(mermaidRender).not.toHaveBeenCalled();
+
+    parseMock.mockResolvedValueOnce({ diagramType: 'flowchart-v2' });
+    rerender(<ChatMermaidBlock source={'graph TD\nA-->B'} />);
+
+    await waitFor(() => expect(mermaidRender).toHaveBeenCalledTimes(1));
+    expect(parseMock).toHaveBeenLastCalledWith('graph TD\nA-->B');
+  });
+
+  it('opens an accessible zoom modal and closes via button or Escape key', async () => {
+    const { container } = render(<ChatMermaidBlock source={'graph TD\nA-->B'} />);
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="mock-mermaid-svg"]')).not.toBeNull();
+    });
+
+    const zoomButton = screen.getByRole('button', { name: '放大查看图表' });
+    fireEvent.click(zoomButton);
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.querySelector('[data-testid="mock-mermaid-svg"]')).not.toBeNull();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    fireEvent.click(zoomButton);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '关闭预览' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('re-initializes mermaid with dark theme variables when data-color-mode is dark', async () => {
+    document.documentElement.setAttribute('data-color-mode', 'dark');
+
+    const { container } = render(<ChatMermaidBlock source={'graph TD\nA-->B'} />);
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="mock-mermaid-svg"]')).not.toBeNull();
+    });
+
+    expect(mermaidInitialize).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        startOnLoad: false,
+        securityLevel: 'strict',
+        theme: 'base',
+        themeVariables: expect.objectContaining({
+          background: '#1e1c1a',
+          textColor: '#eceae6',
+        }),
+      }),
+    );
   });
 });

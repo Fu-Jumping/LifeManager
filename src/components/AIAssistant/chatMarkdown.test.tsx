@@ -21,6 +21,26 @@ vi.mock('mermaid', () => ({
   },
 }));
 
+// recharts 在 jsdom 中依赖容器尺寸测量，按仓库标准做法做轻量 mock。
+vi.mock('recharts', () => ({
+  ResponsiveContainer: ({ children }: { children?: ReactNode }) => (
+    <div data-testid="recharts-responsive">{children}</div>
+  ),
+  LineChart: ({ children }: { children?: ReactNode }) => (
+    <div data-testid="recharts-line-chart">{children}</div>
+  ),
+  BarChart: ({ children }: { children?: ReactNode }) => (
+    <div data-testid="recharts-bar-chart">{children}</div>
+  ),
+  Line: () => <div data-testid="recharts-line" />,
+  Bar: () => <div data-testid="recharts-bar" />,
+  XAxis: () => <div />,
+  YAxis: () => <div />,
+  CartesianGrid: () => <div />,
+  Tooltip: () => <div />,
+  Legend: () => <div />,
+}));
+
 const renderBlocks = (source: string): HTMLElement => {
   const { container } = render(<div data-testid="md-host">{renderChatMarkdown(source)}</div>);
   return screenGetHost(container);
@@ -272,5 +292,229 @@ describe('chunk 级解析缓存（流式渲染域 LRU，300 条）', () => {
 
     expect(first).not.toBeNull();
     expect(second).not.toBe(first);
+  });
+});
+
+describe('Phase C2 富文本扩展（链接安全、行内扩展、KaTeX、表格、引用、分隔线、嵌套列表、折叠、图表）', () => {
+  it('allows only http/https links and renders dangerous url schemes as plain text', () => {
+    const host = renderBlocks(
+      [
+        '安全 [HTTPS](https://example.com/a_(b)) 与 [HTTP](http://localhost:8080/ok)',
+        '拦截 [JS](javascript:alert(1))、[大写JS](JAVASCRIPT:alert(2))、[Data](data:text/html,<script>1</script>)、[File](file:///etc/passwd)',
+      ].join('\n'),
+    );
+
+    const anchors = host.querySelectorAll('a');
+    expect(anchors).toHaveLength(2);
+    expect(anchors[0]).toHaveAttribute('href', 'https://example.com/a_(b)');
+    expect(anchors[0]).toHaveAttribute('rel', 'noreferrer noopener');
+    expect(anchors[1]).toHaveAttribute('href', 'http://localhost:8080/ok');
+    expect(host).toHaveTextContent('javascript:alert(1)');
+    expect(host).toHaveTextContent('data:text/html');
+    expect(host).toHaveTextContent('file:///etc/passwd');
+  });
+
+  it('renders italic and strikethrough without breaking bold or inline code', () => {
+    const host = renderBlocks(
+      '这是 *斜体*、**粗体**、***粗斜体***、~~删除线~~ 与 `*非斜体* ~~非删除~~`。',
+    );
+
+    const ems = host.querySelectorAll('em');
+    expect(ems.length).toBeGreaterThanOrEqual(2);
+    expect(ems[0]).toHaveTextContent('斜体');
+    expect(host.querySelector('strong')).toBeInTheDocument();
+    expect(host.querySelector('del')).toHaveTextContent('删除线');
+    expect(host.querySelector('code')).toHaveTextContent('*非斜体* ~~非删除~~');
+  });
+
+  it('renders inline KaTeX math while strictly ignoring currency expressions', () => {
+    const host = renderBlocks(
+      [
+        '公式 $x^2 + y^2 = r^2$ 与 $\\frac{1}{2}$ 以及 $2 + 3 = 5$。',
+        '货币 $100、$12.50、区间 $100 - $200、紧凑 $100-$200、空格 $ 50$ 与 $50 $、纯数 $100$、$100 - 200$ 均不触发公式。',
+        '同行混排：预算 $50，核心公式 $a + b = c$。',
+      ].join('\n'),
+    );
+
+    const inlineMaths = host.querySelectorAll('.aiwb-md__math-inline');
+    expect(inlineMaths).toHaveLength(4);
+    expect(host.querySelectorAll('.aiwb-md__math-inline .katex')).toHaveLength(4);
+    expect(host).toHaveTextContent('$100');
+    expect(host).toHaveTextContent('$12.50');
+    expect(host).toHaveTextContent('$100 - $200');
+    expect(host).toHaveTextContent('$100-$200');
+    expect(host).toHaveTextContent('$ 50$');
+    expect(host).toHaveTextContent('$50 $');
+    expect(host).toHaveTextContent('预算 $50');
+  });
+
+  it('renders single-line and multi-line block display KaTeX math and tolerates unclosed streaming math', () => {
+    const host = renderBlocks(
+      [
+        '$$E = mc^2$$',
+        '',
+        '$$',
+        '\\int_0^1 x^2 \\, dx = \\frac{1}{3}',
+        '$$',
+      ].join('\n'),
+    );
+
+    const mathBlocks = host.querySelectorAll('[data-testid="ai-chat-math-block"]');
+    expect(mathBlocks).toHaveLength(2);
+    expect(host.querySelectorAll('.aiwb-md__math-block .katex-display')).toHaveLength(2);
+
+    const streamingHost = renderBlocks('$$\n\\frac{1}{');
+    expect(streamingHost.querySelector('[data-testid="ai-chat-math-block"]')).toBeNull();
+    expect(streamingHost).toHaveTextContent('\\frac{1}{');
+  });
+
+  it('renders GFM tables with alignment and degrades gracefully on incomplete streaming tables', () => {
+    const host = renderBlocks(
+      [
+        '| 指标 | 今日 | 趋势 |',
+        '| :--- | :---: | ---: |',
+        '| **专注** | 120m | +15% |',
+        '| 转义 \\| 竖线 | `7.5h` | $x=1$ |',
+      ].join('\n'),
+    );
+
+    const wrap = host.querySelector('.aiwb-md__table-wrap');
+    expect(wrap).toBeInTheDocument();
+    const headers = host.querySelectorAll('th');
+    expect(headers).toHaveLength(3);
+    expect(headers[0]).toHaveStyle({ textAlign: 'left' });
+    expect(headers[1]).toHaveStyle({ textAlign: 'center' });
+    expect(headers[2]).toHaveStyle({ textAlign: 'right' });
+
+    const cells = host.querySelectorAll('tbody td');
+    expect(cells).toHaveLength(6);
+    expect(cells[0].querySelector('strong')).toHaveTextContent('专注');
+    expect(cells[3]).toHaveTextContent('转义 | 竖线');
+    expect(cells[4].querySelector('code')).toHaveTextContent('7.5h');
+    expect(cells[5].querySelector('.aiwb-md__math-inline')).toBeInTheDocument();
+
+    // 流式半成品表格不崩溃。
+    const incomplete1 = renderBlocks('| 指标 | 今日 |');
+    expect(incomplete1.querySelector('table')).toBeNull();
+    expect(incomplete1).toHaveTextContent('| 指标 | 今日 |');
+
+    const incomplete2 = renderBlocks('| 指标 | 今日 |\n| :--- |');
+    expect(incomplete2.querySelector('table')).toBeNull();
+
+    const incomplete3 = renderBlocks('| 指标 | 今日 |\n| :--- | :---: |\n| 专注 |');
+    expect(incomplete3.querySelector('table')).toBeInTheDocument();
+    expect(incomplete3.querySelectorAll('tbody td')).toHaveLength(2);
+  });
+
+  it('renders blockquotes, horizontal rules, and multi-level nested lists', () => {
+    const host = renderBlocks(
+      [
+        '> 第一行引用',
+        '> 第二行 **重点**',
+        '',
+        '---',
+        '',
+        '***',
+        '',
+        '- 父项一',
+        '  - 子项 1.1',
+        '    - 孙项 1.1.1',
+        '  1. 有序子项',
+        '- 父项二',
+      ].join('\n'),
+    );
+
+    const quote = host.querySelector('blockquote.aiwb-md__quote');
+    expect(quote).toBeInTheDocument();
+    expect(quote?.querySelector('strong')).toHaveTextContent('重点');
+    expect(host.querySelectorAll('hr.aiwb-md__hr')).toHaveLength(2);
+
+    const topList = host.querySelector('ul.aiwb-md__list');
+    expect(topList).toBeInTheDocument();
+    expect(topList?.querySelectorAll(':scope > li')).toHaveLength(2);
+    expect(topList?.querySelector('ul.aiwb-md__list--nested')).toBeInTheDocument();
+    expect(topList?.querySelector('ol.aiwb-md__list--nested')).toBeInTheDocument();
+    expect(host).toHaveTextContent('孙项 1.1.1');
+  });
+
+  it('renders safe collapsible details blocks without ever injecting raw html', () => {
+    const host = renderBlocks(
+      [
+        '<details onclick="alert(1)"><summary>查看 **重点** 推导</summary>',
+        '',
+        '这里是正文与 <img src=x onerror=alert(1)>',
+        '- 列表一',
+        '- 列表二',
+        '</details>',
+      ].join('\n'),
+    );
+
+    const details = host.querySelector('details.aiwb-md__details');
+    expect(details).toBeInTheDocument();
+    expect(details).not.toHaveAttribute('onclick');
+    const summary = details?.querySelector('summary.aiwb-md__summary');
+    expect(summary?.querySelector('strong')).toHaveTextContent('重点');
+    expect(details?.querySelector('img')).toBeNull();
+    expect(details).toHaveTextContent('<img src=x onerror=alert(1)>');
+    expect(details?.querySelectorAll('li')).toHaveLength(2);
+  });
+
+  it('renders closed chart/lm-chart fences as ChatMiniChartBlock and falls back on invalid/unclosed fences', () => {
+    const chartJson = JSON.stringify({
+      title: '专注走势',
+      kind: 'line',
+      xKey: 'day',
+      sampleDays: 5,
+      series: [{ key: 'minutes', label: '专注', unit: 'm' }],
+      data: [{ day: '周一', minutes: 90 }],
+    });
+
+    const host = renderBlocks(`\`\`\`chart\n${chartJson}\n\`\`\`\n\n\`\`\`lm-chart\n${chartJson}\n\`\`\``);
+    expect(host.querySelectorAll('figure.aiwb-minichart')).toHaveLength(2);
+    expect(host.querySelectorAll('[data-testid="recharts-line-chart"]')).toHaveLength(2);
+
+    const invalidHost = renderBlocks('```chart\n{invalid json\n```');
+    expect(invalidHost.querySelector('figure.aiwb-minichart')).toBeNull();
+    expect(invalidHost.querySelector('pre')).toHaveTextContent('{invalid json');
+
+    const unclosedHost = renderBlocks(`\`\`\`chart\n${chartJson}`);
+    expect(unclosedHost.querySelector('figure.aiwb-minichart')).toBeNull();
+    expect(unclosedHost.querySelector('pre')).toBeInTheDocument();
+  });
+
+  it('preserves splitChatMarkdownChunks concatenation and DOM equivalence across all rich blocks', () => {
+    const richSamples = [
+      [
+        '前导段落',
+        '| A | B |',
+        '| :--- | ---: |',
+        '| 1 | 2 |',
+        '',
+        '> 引用',
+        '---',
+        '$$',
+        'x^2 + 1',
+        '$$',
+        '<details><summary>详情</summary>内容</details>',
+        '- 一级',
+        '  - 二级',
+      ].join('\n'),
+      '$$E=mc^2$$\n\n正文 $a+b$\n\n***',
+    ];
+
+    for (const source of richSamples) {
+      const normalized = source.replace(/\r\n/g, '\n');
+      const chunks = splitChatMarkdownChunks(source);
+      expect(chunks.join('\n')).toBe(normalized);
+      for (const chunk of chunks) {
+        expect(chunk.trim().length).toBeGreaterThan(0);
+      }
+
+      const wholeHtml = renderToInnerHtml(renderChatMarkdown(source));
+      const chunksHtml = chunks
+        .map((chunk) => renderToInnerHtml(renderChatMarkdown(chunk)))
+        .join('');
+      expect(chunksHtml).toBe(wholeHtml);
+    }
   });
 });

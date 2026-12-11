@@ -1,15 +1,22 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Maximize2, X } from 'lucide-react';
 import type { Mermaid } from 'mermaid';
 import { ChatCodeBlock } from './ChatCodeBlock';
 import './chatRichContent.css';
 
 /**
  * AI 消息内 mermaid 图表块（流式渲染域）：动态加载 mermaid 并渲染为 SVG。
- * mermaid 在 strict 安全模式下自带输出净化，成功结果经容器 innerHTML 注入；
+ * 渲染前若实例提供 parse() 则先行语法校验，mermaid 在 strict 安全模式下自带
+ * 输出净化，成功结果经容器 innerHTML 注入；未闭合流式阶段展示骨架占位，
  * 语法错误等失败场景降级为提示行 + 源码代码块，不阻塞消息流渲染。
  */
 
-/** 纸面 themeVariables：与 --lm-paper-* 观感一致，图表不再带温室绿底。 */
+type ColorMode = 'light' | 'dark';
+
+const MERMAID_FONT_FAMILY =
+  '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+
+/** 纸面浅色 themeVariables：与 --lm-paper-* 观感一致。 */
 const PAPER_THEME_VARIABLES = {
   background: '#ffffff',
   primaryColor: '#f6f3ee',
@@ -29,61 +36,173 @@ const PAPER_THEME_VARIABLES = {
   clusterBorder: '#e7e2da',
   titleColor: '#1b1c1a',
   edgeLabelBackground: '#ffffff',
-  fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
+  fontFamily: MERMAID_FONT_FAMILY,
 };
 
-/** 模块级单例：mermaid 全局只需 initialize 一次，重复调用会重置内部状态。 */
-let mermaidPromise: Promise<Mermaid> | null = null;
+/** 纸面深色暖炭 themeVariables：与 html[data-color-mode='dark'] 对齐。 */
+const DARK_PAPER_THEME_VARIABLES = {
+  background: '#1e1c1a',
+  primaryColor: '#252320',
+  primaryTextColor: '#eceae6',
+  primaryBorderColor: '#48443d',
+  secondaryColor: '#1e1c1a',
+  secondaryTextColor: '#eceae6',
+  secondaryBorderColor: '#36332e',
+  tertiaryColor: '#252320',
+  tertiaryTextColor: '#b8b4ac',
+  tertiaryBorderColor: '#36332e',
+  lineColor: '#9b968e',
+  textColor: '#eceae6',
+  mainBkg: '#1e1c1a',
+  nodeBorder: '#524d45',
+  clusterBkg: '#252320',
+  clusterBorder: '#36332e',
+  titleColor: '#eceae6',
+  edgeLabelBackground: '#1e1c1a',
+  fontFamily: MERMAID_FONT_FAMILY,
+};
 
-const loadMermaid = (): Promise<Mermaid> => {
-  if (!mermaidPromise) {
-    mermaidPromise = import('mermaid').then((module) => {
-      const instance = module.default;
-      instance.initialize({
-        startOnLoad: false,
-        securityLevel: 'strict',
-        theme: 'base',
-        themeVariables: PAPER_THEME_VARIABLES,
-      });
-      return instance;
-    });
+const getDocumentColorMode = (): ColorMode => {
+  if (typeof document === 'undefined') {
+    return 'light';
   }
-  return mermaidPromise;
+  return document.documentElement.getAttribute('data-color-mode') === 'dark'
+    ? 'dark'
+    : 'light';
+};
+
+/** 模块级单例加载 mermaid，并按需在明暗模式变化时同步 initialize 配置。 */
+let mermaidModulePromise: Promise<Mermaid> | null = null;
+let initializedColorMode: ColorMode | null = null;
+
+const loadMermaid = async (colorMode: ColorMode): Promise<Mermaid> => {
+  if (!mermaidModulePromise) {
+    mermaidModulePromise = import('mermaid').then((module) => module.default);
+  }
+  const instance = await mermaidModulePromise;
+  if (initializedColorMode !== colorMode) {
+    instance.initialize({
+      startOnLoad: false,
+      securityLevel: 'strict',
+      theme: 'base',
+      themeVariables:
+        colorMode === 'dark' ? DARK_PAPER_THEME_VARIABLES : PAPER_THEME_VARIABLES,
+    });
+    initializedColorMode = colorMode;
+  }
+  return instance;
 };
 
 /** 模块级递增计数器：每次渲染生成全文档唯一的 svg 元素 id。 */
 let mermaidRenderSeq = 0;
 
-export const ChatMermaidBlock = ({ source }: { source: string }) => {
+export const ChatMermaidBlock = ({
+  source,
+  closed = true,
+}: {
+  source: string;
+  /** 围栏是否闭合：传入 false 时仅展示流式占位，不触发 mermaid 解析与渲染。 */
+  closed?: boolean;
+}) => {
   const [svg, setSvg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [colorMode, setColorMode] = useState<ColorMode>(getDocumentColorMode);
+  const [modalOpen, setModalOpen] = useState(false);
+
+  const zoomButtonRef = useRef<HTMLButtonElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const wasModalOpenRef = useRef(false);
 
   useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
+      return;
+    }
+    const root = document.documentElement;
+    const observer = new MutationObserver(() => {
+      setColorMode(getDocumentColorMode());
+    });
+    observer.observe(root, {
+      attributes: true,
+      attributeFilter: ['data-color-mode'],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    setModalOpen(false);
+    if (closed === false) {
+      setSvg(null);
+      setError(null);
+      return;
+    }
+
     let active = true;
     setSvg(null);
     setError(null);
     const renderId = `ai-chat-mermaid-svg-${(mermaidRenderSeq += 1)}`;
-    loadMermaid()
-      .then((mermaid) => mermaid.render(renderId, source))
-      .then((result) => {
-        if (!active) {
-          // 卸载或源码已变化的过期结果直接丢弃（代际守卫）。
-          return;
-        }
-        setSvg(result.svg);
-        setError(null);
-      })
-      .catch((cause: unknown) => {
-        if (!active) {
-          return;
-        }
-        setSvg(null);
-        setError(cause instanceof Error ? cause.message : String(cause));
-      });
+
+    const run = async () => {
+      const mermaid = await loadMermaid(colorMode);
+      if (!active) {
+        return;
+      }
+      if (typeof mermaid.parse === 'function') {
+        await mermaid.parse(source);
+      }
+      if (!active) {
+        return;
+      }
+      const result = await mermaid.render(renderId, source);
+      if (!active) {
+        // 卸载或源码已变化的过期结果直接丢弃（代际守卫）。
+        return;
+      }
+      setSvg(result.svg);
+      setError(null);
+    };
+
+    run().catch((cause: unknown) => {
+      if (!active) {
+        return;
+      }
+      setSvg(null);
+      setError(cause instanceof Error ? cause.message : String(cause));
+    });
+
     return () => {
       active = false;
     };
-  }, [source]);
+  }, [source, closed, colorMode]);
+
+  useEffect(() => {
+    if (modalOpen) {
+      wasModalOpenRef.current = true;
+      closeButtonRef.current?.focus();
+      const handleKeyDown = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          setModalOpen(false);
+        }
+      };
+      window.addEventListener('keydown', handleKeyDown);
+      return () => window.removeEventListener('keydown', handleKeyDown);
+    }
+    if (wasModalOpenRef.current) {
+      wasModalOpenRef.current = false;
+      zoomButtonRef.current?.focus();
+    }
+  }, [modalOpen]);
+
+  if (closed === false) {
+    return (
+      <section
+        className="aiwb-mermaid aiwb-mermaid--pending"
+        data-testid="ai-chat-mermaid"
+      >
+        <p className="aiwb-mermaid__loading">图表生成中…</p>
+      </section>
+    );
+  }
 
   if (error !== null) {
     return (
@@ -100,11 +219,57 @@ export const ChatMermaidBlock = ({ source }: { source: string }) => {
 
   if (svg !== null) {
     return (
-      <section
-        className="aiwb-mermaid"
-        data-testid="ai-chat-mermaid"
-        dangerouslySetInnerHTML={{ __html: svg }}
-      />
+      <section className="aiwb-mermaid" data-testid="ai-chat-mermaid">
+        <div className="aiwb-mermaid__actions">
+          <button
+            ref={zoomButtonRef}
+            type="button"
+            className="aiwb-mermaid__zoom"
+            aria-label="放大查看图表"
+            onClick={() => setModalOpen(true)}
+          >
+            <Maximize2 size={14} strokeWidth={2} aria-hidden="true" />
+            <span>放大查看</span>
+          </button>
+        </div>
+        <div
+          className="aiwb-mermaid__canvas"
+          dangerouslySetInnerHTML={{ __html: svg }}
+        />
+        {modalOpen ? (
+          <div
+            className="aiwb-mermaid__modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="图表放大预览"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) {
+                setModalOpen(false);
+              }
+            }}
+          >
+            <div className="aiwb-mermaid__modal-dialog">
+              <div className="aiwb-mermaid__modal-head">
+                <span className="aiwb-mermaid__modal-title">图表预览</span>
+                <button
+                  ref={closeButtonRef}
+                  type="button"
+                  className="aiwb-mermaid__modal-close"
+                  aria-label="关闭预览"
+                  onClick={() => setModalOpen(false)}
+                >
+                  <X size={14} strokeWidth={2} aria-hidden="true" />
+                  <span>关闭预览</span>
+                </button>
+              </div>
+              <div
+                className="aiwb-mermaid__modal-body"
+                dangerouslySetInnerHTML={{ __html: svg }}
+              />
+            </div>
+          </div>
+        ) : null}
+      </section>
     );
   }
 
