@@ -1,5 +1,68 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SqliteStore } from './storage/sqliteStore';
+
+let mockUserDataDir = '';
+const mockHandlers = new Map<string, (...args: any[]) => Promise<any>>();
+const mockSend = vi.fn();
+
+vi.mock('electron', () => ({
+  app: {
+    getPath: (name: string) => (name === 'userData' ? mockUserDataDir : mockUserDataDir),
+    getVersion: () => '2.3.0',
+  },
+  BrowserWindow: {
+    getAllWindows: () => [
+      {
+        isDestroyed: () => false,
+        webContents: {
+          send: mockSend,
+        },
+      },
+    ],
+  },
+  ipcMain: {
+    handle: (channel: string, handler: (...args: any[]) => Promise<any>) => {
+      mockHandlers.set(channel, handler);
+    },
+  },
+}));
+
+const cleanupPaths: string[] = [];
+
+const removeTempDirFiles = (dir: string) => {
+  if (!dir || !fs.existsSync(dir)) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      removeTempDirFiles(full);
+    } else {
+      try {
+        fs.unlinkSync(full);
+      } catch {
+        // Ignore transient locks on Windows
+      }
+    }
+  }
+  try {
+    fs.rmdirSync(dir);
+  } catch {
+    // Ignore transient locks on Windows
+  }
+};
+
+afterEach(() => {
+  mockSend.mockReset();
+  mockHandlers.clear();
+  while (cleanupPaths.length > 0) {
+    const dir = cleanupPaths.pop()!;
+    removeTempDirFiles(dir);
+  }
+});
 
 describe('electron db replace-all helpers', () => {
   it('normalizes imported snapshots by filling current collections', async () => {
@@ -322,5 +385,79 @@ describe('electron db replace-all helpers', () => {
     ).rejects.toThrow('disk write failed');
 
     expect(db.data).toEqual(before);
+  });
+
+  it('swapMainSqliteFile 原子替换主库并广播集合更新，坏库拦截不破坏原库', async () => {
+    vi.resetModules();
+    const userDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-db-swap-user-'));
+    const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-db-swap-src-'));
+    cleanupPaths.push(userDir, srcDir);
+    mockUserDataDir = userDir;
+
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    // 先写入原库一条标识任务
+    const iso = '2026-06-01T10:00:00.000Z';
+    await mod.mutateMainDB((draft) => {
+      draft.tasks.push({
+        id: 'orig-task',
+        title: 'Original Task',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: iso,
+        updatedAt: iso,
+      } as any);
+      return { changedKeys: ['tasks'], result: undefined };
+    });
+
+    // 构造一个有效的新 SQLite 备份文件
+    const candidateDbPath = path.join(srcDir, 'candidate.db');
+    const candidateStore = SqliteStore.open(candidateDbPath);
+    candidateStore.data.tasks = [
+      {
+        id: 'restored-task',
+        title: 'Restored Task',
+        status: 'completed',
+        isDailyPlan: false,
+        timeSpent: 25,
+        createdAt: iso,
+        updatedAt: iso,
+      } as any,
+    ];
+    await candidateStore.write();
+    candidateStore.close();
+
+    // 1) 损坏文件必须被校验拦截，原库保持完整
+    const corruptDbPath = path.join(srcDir, 'corrupt.db');
+    fs.writeFileSync(corruptDbPath, 'not-a-sqlite-file', 'utf8');
+    await expect(mod.swapMainSqliteFile(corruptDbPath)).rejects.toThrow();
+    expect(mod.getMainDB().data.tasks.map((task) => task.id)).toEqual(['orig-task']);
+
+    // 2) 缺少核心表的空 SQLite 也必须被拦截
+    const incompleteDbPath = path.join(srcDir, 'incomplete.db');
+    const incompleteDb = new Database(incompleteDbPath);
+    incompleteDb.exec('CREATE TABLE random_only (id TEXT PRIMARY KEY);');
+    incompleteDb.close();
+    await expect(mod.swapMainSqliteFile(incompleteDbPath)).rejects.toThrow('缺少必要数据表');
+    expect(mod.getMainDB().data.tasks.map((task) => task.id)).toEqual(['orig-task']);
+
+    // 3) 合法 SQLite 原子替换并广播所有集合键
+    mockSend.mockClear();
+    await mod.swapMainSqliteFile(candidateDbPath);
+    expect(mod.getMainDB().data.tasks.map((task) => task.id)).toEqual(['restored-task']);
+    expect(mockSend).toHaveBeenCalledWith('db:updated', expect.objectContaining({ key: 'tasks' }));
+    expect(fs.existsSync(path.join(userDir, 'lifemanager.db.swap-prev'))).toBe(false);
+
+    // 4) db:clear-all 产生完整 26 集合键（含 taskOccurrences 与 aiMemoryCards）
+    const clearHandler = mockHandlers.get('db:clear-all');
+    expect(clearHandler).toBeDefined();
+    const cleared = await clearHandler!({}, { keepSettings: false });
+    expect(Array.isArray(cleared.taskOccurrences)).toBe(true);
+    expect(Array.isArray(cleared.aiMemoryCards)).toBe(true);
+
+    const liveHandle = mod.getMainDB() as unknown as { close?: () => void };
+    liveHandle.close?.();
   });
 });

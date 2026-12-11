@@ -21,10 +21,12 @@ export interface JournalSearchResult {
   excerpt: string;
 }
 
-type DailyJournal = {
+export type DailyJournal = {
   date: string;
   lifeLog: string;
   showInLibrary?: boolean;
+  mood?: string;
+  starred?: boolean;
   updatedAt?: string;
 };
 
@@ -103,13 +105,15 @@ export const getJournalMirrorPath = (rootPath: string, date: string): string => 
   return path.join(rootPath, year, month, fileName);
 };
 
-const isJournalVisibleInLibrary = (entry: DailyJournal | undefined): entry is DailyJournal => {
+const hasVisibleJournalEntry = (entry: DailyJournal | undefined): entry is DailyJournal => {
   if (!entry) {
     return false;
   }
 
-  return entry.lifeLog.trim().length > 0 || entry.showInLibrary === true;
+  return (typeof entry.lifeLog === 'string' && entry.lifeLog.trim().length > 0) || entry.showInLibrary === true;
 };
+
+const isJournalVisibleInLibrary = hasVisibleJournalEntry;
 
 const pruneEmptyParents = async (rootPath: string, date: string) => {
   const { year, month } = getYearMonthParts(date);
@@ -153,6 +157,89 @@ export const syncJournalMirror = async (
   await fs.mkdir(path.dirname(filePath), { recursive: true });
   await fs.writeFile(filePath, trimmedContent ? lifeLog : '', 'utf-8');
   return filePath;
+};
+
+export const reconcileJournalLibraryMirror = async (
+  root: string,
+  journals: Record<string, DailyJournal>,
+): Promise<{ removedFiles: number; writtenFiles: number }> => {
+  await fs.mkdir(root, { recursive: true });
+
+  const expectedEntries = new Map<string, DailyJournal>();
+  for (const [key, entry] of Object.entries(journals || {})) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rawDate = typeof entry.date === 'string' && entry.date.trim() ? entry.date : key;
+    const trimmedDate = rawDate.trim();
+    if (!JOURNAL_DATE_RE.test(trimmedDate)) continue;
+    if (!hasVisibleJournalEntry(entry)) continue;
+    expectedEntries.set(trimmedDate, {
+      ...entry,
+      date: trimmedDate,
+      lifeLog: typeof entry.lifeLog === 'string' ? entry.lifeLog : '',
+    });
+  }
+
+  let removedFiles = 0;
+  let writtenFiles = 0;
+
+  const yearEntries = await fs.readdir(root, { withFileTypes: true });
+  for (const yearEntry of yearEntries) {
+    if (!yearEntry.isDirectory() || !/^\d{4}$/.test(yearEntry.name)) continue;
+    const yearDir = path.join(root, yearEntry.name);
+    let monthEntries;
+    try {
+      monthEntries = await fs.readdir(yearDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const monthEntry of monthEntries) {
+      if (!monthEntry.isDirectory() || !/^\d{4}-\d{2}$/.test(monthEntry.name)) continue;
+      const monthDir = path.join(yearDir, monthEntry.name);
+      let dayEntries;
+      try {
+        dayEntries = await fs.readdir(monthDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+
+      for (const dayEntry of dayEntries) {
+        if (!dayEntry.isFile()) continue;
+        const match = /^(\d{4}-\d{2}-\d{2})\.md$/i.exec(dayEntry.name);
+        if (!match) continue;
+        const fileDate = match[1];
+        if (!expectedEntries.has(fileDate)) {
+          try {
+            await fs.unlink(path.join(monthDir, dayEntry.name));
+            removedFiles += 1;
+          } catch {
+            // ignore missing file race
+          }
+        }
+      }
+
+      try {
+        await fs.rmdir(monthDir);
+      } catch {
+        // directory not empty
+      }
+    }
+
+    try {
+      await fs.rmdir(yearDir);
+    } catch {
+      // directory not empty
+    }
+  }
+
+  const sortedDates = [...expectedEntries.keys()].sort((left, right) => left.localeCompare(right));
+  for (const date of sortedDates) {
+    const entry = expectedEntries.get(date)!;
+    await syncJournalMirror(root, date, entry.lifeLog, { showInLibrary: entry.showInLibrary });
+    writtenFiles += 1;
+  }
+
+  return { removedFiles, writtenFiles };
 };
 
 const getJournalEntries = (journals: JournalMap) => {

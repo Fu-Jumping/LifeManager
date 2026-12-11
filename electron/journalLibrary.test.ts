@@ -16,6 +16,7 @@ const ipcMainMock = Object.assign({
 const fsMock = {
   access: vi.fn(),
   mkdir: vi.fn(),
+  readdir: vi.fn(),
   readFile: vi.fn(),
   writeFile: vi.fn(),
   unlink: vi.fn(),
@@ -76,6 +77,7 @@ describe('journal library backend', () => {
     ipcMainMock.removeHandler.mockClear();
     fsMock.access.mockReset();
     fsMock.mkdir.mockReset();
+    fsMock.readdir.mockReset();
     fsMock.readFile.mockReset();
     fsMock.writeFile.mockReset();
     fsMock.unlink.mockReset();
@@ -310,5 +312,146 @@ describe('journal library backend', () => {
     const getMeta = handlers.get('journal-library:get-meta');
     const metaResult = await getMeta!();
     expect(metaResult.meta['2026-03-18']).toMatchObject({ mood: '开心', starred: true });
+  });
+
+  describe('reconcileJournalLibraryMirror', () => {
+    const createVirtualFs = (initialFiles: Record<string, string>, initialDirs: string[] = []) => {
+      const files = new Map<string, string>(
+        Object.entries(initialFiles).map(([p, content]) => [path.resolve(p), content]),
+      );
+      const dirs = new Set<string>(initialDirs.map((d) => path.resolve(d)));
+      for (const filePath of files.keys()) {
+        let cur = path.dirname(filePath);
+        while (cur && !dirs.has(cur)) {
+          dirs.add(cur);
+          const parent = path.dirname(cur);
+          if (parent === cur) break;
+          cur = parent;
+        }
+      }
+
+      fsMock.mkdir.mockImplementation(async (dirPath: string) => {
+        let cur = path.resolve(dirPath);
+        while (cur) {
+          dirs.add(cur);
+          const parent = path.dirname(cur);
+          if (parent === cur) break;
+          cur = parent;
+        }
+      });
+
+      fsMock.writeFile.mockImplementation(async (filePath: string, content: string) => {
+        const resolved = path.resolve(filePath);
+        dirs.add(path.dirname(resolved));
+        files.set(resolved, content);
+      });
+
+      fsMock.unlink.mockImplementation(async (filePath: string) => {
+        const resolved = path.resolve(filePath);
+        if (!files.has(resolved)) {
+          const err = new Error('ENOENT') as Error & { code?: string };
+          err.code = 'ENOENT';
+          throw err;
+        }
+        files.delete(resolved);
+      });
+
+      fsMock.rmdir.mockImplementation(async (dirPath: string) => {
+        const resolved = path.resolve(dirPath);
+        for (const f of files.keys()) {
+          if (path.dirname(f) === resolved) {
+            throw new Error('ENOTEMPTY');
+          }
+        }
+        for (const d of dirs) {
+          if (d !== resolved && path.dirname(d) === resolved) {
+            throw new Error('ENOTEMPTY');
+          }
+        }
+        dirs.delete(resolved);
+      });
+
+      fsMock.readdir.mockImplementation(async (dirPath: string) => {
+        const resolved = path.resolve(dirPath);
+        if (!dirs.has(resolved)) {
+          throw new Error('ENOENT');
+        }
+        const entries: Array<{ name: string; isDirectory: () => boolean; isFile: () => boolean }> = [];
+        for (const d of dirs) {
+          if (d !== resolved && path.dirname(d) === resolved) {
+            entries.push({
+              name: path.basename(d),
+              isDirectory: () => true,
+              isFile: () => false,
+            });
+          }
+        }
+        for (const f of files.keys()) {
+          if (path.dirname(f) === resolved) {
+            entries.push({
+              name: path.basename(f),
+              isDirectory: () => false,
+              isFile: () => true,
+            });
+          }
+        }
+        return entries;
+      });
+
+      return { files, dirs };
+    };
+
+    it('removes stale mirror files, prunes empty month/year dirs, and writes expected visible entries', async () => {
+      const mod = await import('./journalLibrary');
+      const root = path.resolve('C:\\Documents\\LifeManager\\Journals');
+
+      const vfs = createVirtualFs(
+        {
+          [path.join(root, '2025', '2025-01', '2025-01-01.md')]: 'stale 2025',
+          [path.join(root, '2026', '2026-02', '2026-02-10.md')]: 'stale feb',
+          [path.join(root, '2026', '2026-03', '2026-03-18.md')]: 'old content',
+          [path.join(root, '2026', '2026-03', '2026-03-19.md')]: 'should remove whitespace entry',
+          [path.join(root, '2026', '2026-03', 'notes.txt')]: 'unrelated non-journal file',
+        },
+        [root],
+      );
+
+      const result = await mod.reconcileJournalLibraryMirror(root, {
+        '2026-03-18': { date: '2026-03-18', lifeLog: 'updated content' },
+        '2026-03-19': { date: '2026-03-19', lifeLog: '   ' },
+        '2026-03-21': { date: '2026-03-21', lifeLog: '', showInLibrary: true },
+        '2026-04-02': { date: '2026-04-02', lifeLog: 'april journal' },
+      });
+
+      expect(result).toEqual({ removedFiles: 3, writtenFiles: 3 });
+
+      expect(vfs.files.get(path.join(root, '2026', '2026-03', '2026-03-18.md'))).toBe('updated content');
+      expect(vfs.files.get(path.join(root, '2026', '2026-03', '2026-03-21.md'))).toBe('');
+      expect(vfs.files.get(path.join(root, '2026', '2026-04', '2026-04-02.md'))).toBe('april journal');
+
+      // Stale files removed
+      expect(vfs.files.has(path.join(root, '2025', '2025-01', '2025-01-01.md'))).toBe(false);
+      expect(vfs.files.has(path.join(root, '2026', '2026-02', '2026-02-10.md'))).toBe(false);
+      expect(vfs.files.has(path.join(root, '2026', '2026-03', '2026-03-19.md'))).toBe(false);
+
+      // Non-journal file preserved
+      expect(vfs.files.get(path.join(root, '2026', '2026-03', 'notes.txt'))).toBe('unrelated non-journal file');
+
+      // Empty month/year directories pruned, non-empty 2026 kept
+      expect(vfs.dirs.has(path.join(root, '2025', '2025-01'))).toBe(false);
+      expect(vfs.dirs.has(path.join(root, '2025'))).toBe(false);
+      expect(vfs.dirs.has(path.join(root, '2026', '2026-02'))).toBe(false);
+      expect(vfs.dirs.has(path.join(root, '2026'))).toBe(true);
+    });
+
+    it('handles an empty root and empty journals map cleanly', async () => {
+      const mod = await import('./journalLibrary');
+      const root = path.resolve('C:\\Documents\\LifeManager\\EmptyJournals');
+      const vfs = createVirtualFs({}, [root]);
+
+      const result = await mod.reconcileJournalLibraryMirror(root, {});
+      expect(result).toEqual({ removedFiles: 0, writtenFiles: 0 });
+      expect(vfs.files.size).toBe(0);
+    });
   });
 });

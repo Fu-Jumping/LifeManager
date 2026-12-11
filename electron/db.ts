@@ -1,4 +1,4 @@
-import type Database from 'better-sqlite3';
+import Database from 'better-sqlite3';
 import * as electron from 'electron';
 import { JSONFilePreset } from 'lowdb/node';
 import type { Low } from 'lowdb';
@@ -7,15 +7,14 @@ import path from 'path';
 import type { WebContents as ElectronWebContents } from 'electron';
 import type { AppSettings, DailyJournal, DBData, FocusLog, Habit, HabitRecord, Task } from '../src/types';
 import {
-  applyUserSettingsPathMetadata,
   mergeSettings,
+  mergeSettingsPatch,
 } from '../src/shared/settings';
 import { normalizeExpandedSyncCollections } from '../src/shared/expandedSyncNormalization';
-import { applySyncRecordsToSnapshot } from '../src/services/syncApply';
 import { migrateTasksToProjectModel, syncProjectTasks } from '../src/services/projectMigration';
-import type { SyncApplyResult, SyncRecordEnvelope } from '../src/types/sync';
 import { archiveCorruptSqliteFile, migrateJsonToSqlite } from './storage/jsonMigrator';
 import { createFtsIndexRepository } from './storage/ftsIndexRepository';
+import { DB_COLLECTIONS, SCHEMA_VERSION, readSchemaVersion } from './storage/schema';
 import { SqliteStore } from './storage/sqliteStore';
 import {
   createChatCollectionsStore,
@@ -55,6 +54,10 @@ const broadcastDBUpdated = <K extends keyof DBData>(
     key,
     value: cloneDBValue(value),
   };
+
+  if (!BrowserWindow || typeof BrowserWindow.getAllWindows !== 'function') {
+    return;
+  }
 
   BrowserWindow.getAllWindows().forEach((window) => {
     if (window.isDestroyed()) return;
@@ -155,6 +158,7 @@ const createStarterHabits = (createdAt = new Date().toISOString()): DBData['habi
 
 const createEmptyData = (): DBData => ({
   tasks: [],
+  taskOccurrences: [],
   habits: [],
   habitRecords: [],
   focusLogs: [],
@@ -170,6 +174,7 @@ const createEmptyData = (): DBData => ({
   dietRecords: [],
   dietFavorites: [],
   waterRecords: [],
+  aiMemoryCards: [],
   aiChatSessions: [],
   aiChatMessages: [],
   aiActionProposals: [],
@@ -367,6 +372,13 @@ export const updateMainDBUiZoomFactor = async (
     return nextSettings;
   });
 
+const broadcastAllDBCollections = (sender: ElectronWebContents | null = null) => {
+  if (!db) return;
+  for (const key of DB_COLLECTIONS) {
+    broadcastDBUpdated(sender, key, cloneDBValue(db.data[key]));
+  }
+};
+
 export const replaceAllDBData = async (
   targetDb: Pick<Low<DBData>, 'data' | 'write'>,
   snapshot: Partial<DBData>,
@@ -383,39 +395,109 @@ export const replaceAllDBData = async (
   }
 };
 
-export const applySyncRecordsToDBData = async (
-  targetDb: Pick<Low<DBData>, 'data' | 'write'>,
-  records: SyncRecordEnvelope[],
-): Promise<SyncApplyResult> => {
-  if (records.length === 0) {
-    return {
-      appliedCount: 0,
-      snapshot: cloneDBData(targetDb.data),
-    };
+const REQUIRED_SQLITE_SWAP_TABLES = ['meta', 'tasks', 'habits', 'journals', 'settings_kv'] as const;
+
+const verifySwapCandidateSqliteFile = (sourceDbPath: string): void => {
+  if (!fs.existsSync(sourceDbPath)) {
+    throw new Error(`待恢复的数据库文件不存在：${sourceDbPath}`);
   }
 
-  const previous = cloneDBData(targetDb.data);
-  const result = applySyncRecordsToSnapshot(targetDb.data, records);
-
-  if (result.appliedCount === 0) {
-    return {
-      appliedCount: 0,
-      snapshot: cloneDBData(targetDb.data),
-    };
-  }
-
-  targetDb.data = normalizeStoredDBSnapshot(result.snapshot);
-
+  let probeDb: Database.Database | null = null;
   try {
-    await targetDb.write();
-    return {
-      appliedCount: result.appliedCount,
-      snapshot: cloneDBData(targetDb.data),
-    };
-  } catch (error) {
-    targetDb.data = previous;
-    throw error;
+    probeDb = new Database(sourceDbPath, { readonly: true });
+    const checkRow = probeDb.prepare('PRAGMA quick_check').get() as
+      | Record<string, unknown>
+      | undefined;
+    const checkResult = checkRow ? String(Object.values(checkRow)[0] ?? '') : '';
+    if (checkResult.toLowerCase() !== 'ok') {
+      throw new Error(`数据库完整性校验未通过：${checkResult || 'unknown'}`);
+    }
+
+    const version = readSchemaVersion(probeDb);
+    if (version !== null && version > SCHEMA_VERSION) {
+      throw new Error(
+        `备份数据库结构版本（v${version}）高于当前应用支持版本（v${SCHEMA_VERSION}），请先升级应用`,
+      );
+    }
+
+    const existingTables = new Set(
+      (
+        probeDb
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+          .all() as Array<{ name: string }>
+      ).map((row) => row.name),
+    );
+    for (const table of REQUIRED_SQLITE_SWAP_TABLES) {
+      if (!existingTables.has(table)) {
+        throw new Error(`备份数据库缺少必要数据表：${table}`);
+      }
+    }
+  } finally {
+    if (probeDb?.open) {
+      probeDb.close();
+    }
   }
+};
+
+/**
+ * 在串行写入队列中校验并用外部 SQLite 快照原子替换当前主库文件，失败时自动恢复原库。
+ */
+export const swapMainSqliteFile = async (sourceDbPath: string): Promise<void> => {
+  verifySwapCandidateSqliteFile(sourceDbPath);
+
+  await enqueueDBWrite(async () => {
+    if (!db) {
+      throw new Error('Database has not been initialized');
+    }
+
+    const userDataPath = app.getPath('userData');
+    const sqlitePath = path.join(userDataPath, SQLITE_DB_FILE_NAME);
+    const prevBackupPath = `${sqlitePath}.swap-prev`;
+    fs.mkdirSync(path.dirname(sqlitePath), { recursive: true });
+
+    const previousDb = db as Pick<Low<DBData>, 'data' | 'write'> & { close?: () => void };
+    if (typeof previousDb.close === 'function') {
+      previousDb.close();
+    }
+
+    if (fs.existsSync(prevBackupPath)) {
+      fs.unlinkSync(prevBackupPath);
+    }
+
+    const hadPreviousFile = fs.existsSync(sqlitePath);
+    if (hadPreviousFile) {
+      fs.renameSync(sqlitePath, prevBackupPath);
+    }
+
+    try {
+      fs.copyFileSync(sourceDbPath, sqlitePath);
+      const nextStore = SqliteStore.open(sqlitePath);
+      const normalized = normalizeStoredDBSnapshot(nextStore.data);
+      if (JSON.stringify(normalized) !== JSON.stringify(nextStore.data)) {
+        nextStore.data = normalized;
+        await nextStore.write();
+      }
+      db = nextStore;
+      if (fs.existsSync(prevBackupPath)) {
+        fs.unlinkSync(prevBackupPath);
+      }
+    } catch (error) {
+      try {
+        if (fs.existsSync(sqlitePath)) {
+          fs.unlinkSync(sqlitePath);
+        }
+        if (hadPreviousFile && fs.existsSync(prevBackupPath)) {
+          fs.renameSync(prevBackupPath, sqlitePath);
+          db = SqliteStore.open(sqlitePath);
+        }
+      } catch (rollbackError) {
+        console.error('[DB Swap] Failed to restore previous database after error:', rollbackError);
+      }
+      throw error;
+    }
+
+    broadcastAllDBCollections(null);
+  });
 };
 
 const SQLITE_DB_FILE_NAME = 'lifemanager.db';
@@ -520,7 +602,7 @@ export const setupDB = async () => {
         ...db.data,
         [key]:
           key === 'settings'
-            ? applyUserSettingsPathMetadata(db.data.settings, value)
+            ? mergeSettingsPatch(db.data.settings ?? mergeSettings(), value)
             : value,
       });
       await db.write();
@@ -530,11 +612,12 @@ export const setupDB = async () => {
     }),
   );
 
-  ipcMain.handle('db:replace-all', async (_, snapshot: Partial<DBData>) =>
-    enqueueDBWrite(() => replaceAllDBData(db, snapshot)),
-  );
-  ipcMain.handle('db:apply-sync-records', async (_, records: SyncRecordEnvelope[]) =>
-    enqueueDBWrite(() => applySyncRecordsToDBData(db, records)),
+  ipcMain.handle('db:replace-all', async (event, snapshot: Partial<DBData>) =>
+    enqueueDBWrite(async () => {
+      const next = await replaceAllDBData(db, snapshot);
+      broadcastAllDBCollections(event?.sender ?? null);
+      return next;
+    }),
   );
 
   ipcMain.handle('db:clear-all', async (_event, opts?: { keepSettings?: boolean }) =>

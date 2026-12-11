@@ -1,0 +1,1167 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import type { DBData } from '../../src/types';
+import {
+  BACKUP_FORMAT_VERSION,
+  type BackupEntryDigest,
+  type BackupExportResult,
+  type BackupInspectionResult,
+  type BackupManifest,
+  type BackupPreferencesPayload,
+  type BackupRendererPrefs,
+  type BackupRestoreResult,
+  type BackupSafeStorePrefs,
+  type BackupSummaryCounts,
+} from '../../src/types/backup';
+import {
+  decodeEntityRows,
+  decodeJournals,
+  decodeSettings,
+} from '../storage/collectionCodec';
+import {
+  ARRAY_COLLECTIONS,
+  SCHEMA_VERSION,
+  readSchemaVersion,
+} from '../storage/schema';
+import { createZipBuffer, readZipBuffer, type ZipEntryInput } from './zipArchive';
+
+export interface BackupServiceDeps {
+  getUserDataDir: () => string;
+  getNotesRoot: () => Promise<string> | string;
+  getAppVersion: () => string;
+  getSqliteDatabase: () => Database.Database | null;
+  getLegacySnapshot: () => DBData;
+  normalizeSnapshot: (raw: unknown) => DBData;
+  swapMainSqliteFile: (sourceDbPath: string) => Promise<void>;
+  replaceAllLegacySnapshot: (snapshot: DBData) => Promise<void>;
+  reconcileJournalMirror: () => Promise<void>;
+  syncFtsAfterRestore: () => Promise<void>;
+  readSafeStorePrefs: () => BackupSafeStorePrefs;
+  writeSafeStorePrefs: (prefs: BackupSafeStorePrefs) => void;
+}
+
+export interface ExportBackupPackageOptions {
+  targetPath: string;
+  rendererPrefs?: BackupRendererPrefs;
+}
+
+export interface ExportJsonSnapshotOptions {
+  targetPath: string;
+}
+
+export interface BackupService {
+  exportBackupPackage: (options: ExportBackupPackageOptions) => Promise<BackupExportResult>;
+  exportJsonSnapshot: (options: ExportJsonSnapshotOptions) => Promise<BackupExportResult>;
+  inspectBackupFile: (filePath: string) => Promise<BackupInspectionResult>;
+  restoreBackupFile: (filePath: string) => Promise<BackupRestoreResult>;
+}
+
+const CORE_SQLITE_TABLES = ['meta', 'tasks', 'habits', 'journals', 'settings_kv'] as const;
+const SKIPPED_NOTE_NAMES = new Set(['.git', 'node_modules', '.DS_Store', 'Thumbs.db']);
+const NOTES_META_DIR = '.lifemanager';
+const NOTES_META_FILE = 'note-meta.json';
+const NOTES_META_POSIX_PATH = `${NOTES_META_DIR}/${NOTES_META_FILE}`;
+
+const RENDERER_PREF_KEYS: readonly (keyof BackupRendererPrefs)[] = [
+  'dailyJournalTemplate',
+  'focusSettings',
+  'sidebarOrder',
+  'sidebarOrderVersion',
+  'sidebarCollapsed',
+  'notesShowTags',
+  'customBackgrounds',
+  'customNoises',
+];
+
+const sha256Hex = (data: Buffer): string =>
+  crypto.createHash('sha256').update(data).digest('hex');
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isNonNegativeInteger = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0;
+
+const isValidSummary = (value: unknown): value is BackupSummaryCounts => {
+  if (!isPlainObject(value)) return false;
+  return (
+    isNonNegativeInteger(value.tasks) &&
+    isNonNegativeInteger(value.habits) &&
+    isNonNegativeInteger(value.journals) &&
+    isNonNegativeInteger(value.focusLogs) &&
+    isNonNegativeInteger(value.weeklyReviews) &&
+    isNonNegativeInteger(value.aiChatSessions) &&
+    isNonNegativeInteger(value.userProfileFields) &&
+    isNonNegativeInteger(value.memoryItems) &&
+    isNonNegativeInteger(value.notesFiles)
+  );
+};
+
+export const sanitizeSafeStorePrefs = (raw: unknown): BackupSafeStorePrefs => {
+  if (!isPlainObject(raw)) return {};
+  const sanitized: BackupSafeStorePrefs = {};
+  if (raw.aiWebSearchConfig !== undefined) {
+    sanitized.aiWebSearchConfig = raw.aiWebSearchConfig;
+  }
+  if (raw.focusFloatingWindowDisplay !== undefined) {
+    sanitized.focusFloatingWindowDisplay = raw.focusFloatingWindowDisplay;
+  }
+  return sanitized;
+};
+
+export const sanitizeRendererPrefs = (raw: unknown): BackupRendererPrefs => {
+  if (!isPlainObject(raw)) return {};
+  const sanitized: BackupRendererPrefs = {};
+  for (const key of RENDERER_PREF_KEYS) {
+    const value = raw[key];
+    if (typeof value === 'string') {
+      sanitized[key] = value;
+    }
+  }
+  return sanitized;
+};
+
+const countActiveItems = (items: unknown): number => {
+  if (!Array.isArray(items)) return 0;
+  return items.filter((item) => {
+    if (!isPlainObject(item)) return true;
+    return item.deletedAt === undefined || item.deletedAt === null;
+  }).length;
+};
+
+const countVisibleJournals = (journals: DBData['journals'] | undefined): number => {
+  if (!isPlainObject(journals)) return 0;
+  return Object.values(journals).filter((entry) => {
+    if (!isPlainObject(entry)) return false;
+    const lifeLog = typeof entry.lifeLog === 'string' ? entry.lifeLog : '';
+    return lifeLog.trim().length > 0 || entry.showInLibrary === true;
+  }).length;
+};
+
+const buildSummaryFromSnapshot = (
+  snapshot: DBData,
+  extras: { userProfileFields?: number; memoryItems?: number; notesFiles?: number } = {},
+): BackupSummaryCounts => ({
+  tasks: countActiveItems(snapshot.tasks),
+  habits: countActiveItems(snapshot.habits),
+  journals: countVisibleJournals(snapshot.journals),
+  focusLogs: countActiveItems(snapshot.focusLogs),
+  weeklyReviews: countActiveItems(snapshot.weeklyReviews),
+  aiChatSessions: countActiveItems(snapshot.aiChatSessions),
+  userProfileFields: extras.userProfileFields ?? 0,
+  memoryItems: extras.memoryItems ?? 0,
+  notesFiles: extras.notesFiles ?? 0,
+});
+
+const removeDirSafely = async (dirPath: string): Promise<void> => {
+  let entries: string[];
+  try {
+    entries = await fs.readdir(dirPath);
+  } catch {
+    return;
+  }
+
+  for (const name of entries) {
+    const fullPath = path.join(dirPath, name);
+    try {
+      const stat = await fs.lstat(fullPath);
+      if (stat.isDirectory() && !stat.isSymbolicLink()) {
+        await removeDirSafely(fullPath);
+      } else {
+        await fs.unlink(fullPath);
+      }
+    } catch {
+      // ignore temp cleanup errors
+    }
+  }
+
+  try {
+    await fs.rmdir(dirPath);
+  } catch {
+    // ignore temp cleanup errors
+  }
+};
+
+const atomicWriteFile = async (targetPath: string, data: Buffer | string): Promise<string> => {
+  const resolvedTarget = path.resolve(targetPath);
+  await fs.mkdir(path.dirname(resolvedTarget), { recursive: true });
+  const tempTarget = `${resolvedTarget}.tmp`;
+  try {
+    await fs.writeFile(tempTarget, data);
+    await fs.rename(tempTarget, resolvedTarget);
+  } catch (error) {
+    try {
+      await fs.unlink(tempTarget);
+    } catch {
+      // ignore cleanup failure
+    }
+    throw error;
+  }
+  return resolvedTarget;
+};
+
+const tableExists = (db: Database.Database, tableName: string): boolean => {
+  const row = db
+    .prepare(`SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name = ?`)
+    .get(tableName) as { cnt: number } | undefined;
+  return (row?.cnt ?? 0) > 0;
+};
+
+const expirePendingRunsInDb = (db: Database.Database): void => {
+  if (!tableExists(db, 'agent_pending_runs')) return;
+  const nowIso = new Date().toISOString();
+  db.prepare(
+    `UPDATE "agent_pending_runs" SET status = 'expired', updated_at = ? WHERE status = 'awaiting_approval'`,
+  ).run(nowIso);
+};
+
+const countV2RowsInDb = (
+  db: Database.Database,
+): { userProfileFields: number; memoryItems: number } => {
+  let userProfileFields = 0;
+  let memoryItems = 0;
+
+  if (tableExists(db, 'user_profile_fields')) {
+    const row = db
+      .prepare('SELECT COUNT(*) AS cnt FROM "user_profile_fields"')
+      .get() as { cnt: number } | undefined;
+    userProfileFields = row?.cnt ?? 0;
+  }
+
+  if (tableExists(db, 'memory_items')) {
+    const row = db
+      .prepare(
+        `SELECT COUNT(*) AS cnt FROM "memory_items" WHERE status = 'active' AND invalid_at IS NULL`,
+      )
+      .get() as { cnt: number } | undefined;
+    memoryItems = row?.cnt ?? 0;
+  }
+
+  return { userProfileFields, memoryItems };
+};
+
+const extractSnapshotFromSqliteDb = (db: Database.Database): DBData => {
+  const rawSnapshot: Record<string, unknown> = {};
+
+  for (const collection of ARRAY_COLLECTIONS) {
+    if (!tableExists(db, collection)) {
+      rawSnapshot[collection] = [];
+      continue;
+    }
+    const rows = db
+      .prepare(`SELECT seq, payload FROM "${collection}" ORDER BY seq`)
+      .all() as Array<{ seq: number; payload: string }>;
+    rawSnapshot[collection] = decodeEntityRows(rows);
+  }
+
+  if (tableExists(db, 'journals')) {
+    const journalRows = db
+      .prepare('SELECT date, payload FROM "journals" ORDER BY date')
+      .all() as Array<{ date: string; payload: string }>;
+    rawSnapshot.journals = decodeJournals(journalRows);
+  } else {
+    rawSnapshot.journals = {};
+  }
+
+  if (tableExists(db, 'settings_kv')) {
+    const settingRows = db
+      .prepare('SELECT key, value FROM "settings_kv" ORDER BY key')
+      .all() as Array<{ key: string; value: string }>;
+    rawSnapshot.settings = decodeSettings(settingRows);
+  }
+
+  return rawSnapshot as unknown as DBData;
+};
+
+const transformNoteMetaDocKeys = (rawText: string, toPosix: boolean): string => {
+  const parsed = JSON.parse(rawText) as unknown;
+  if (!isPlainObject(parsed)) {
+    throw new Error('Invalid note-meta.json format');
+  }
+  const docs = parsed.docs;
+  if (!isPlainObject(docs)) {
+    return JSON.stringify(parsed, null, 2);
+  }
+
+  const nextDocs: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(docs)) {
+    const normalizedKey = toPosix
+      ? key.replace(/\\/g, '/')
+      : key.replace(/[\\/]/g, path.sep);
+    nextDocs[normalizedKey] = value;
+  }
+
+  return JSON.stringify(
+    {
+      ...parsed,
+      docs: nextDocs,
+    },
+    null,
+    2,
+  );
+};
+
+const collectNotesEntries = async (
+  notesRoot: string,
+): Promise<{ entries: ZipEntryInput[]; notesFiles: number }> => {
+  let rootStat;
+  try {
+    rootStat = await fs.lstat(notesRoot);
+  } catch {
+    return { entries: [], notesFiles: 0 };
+  }
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+    return { entries: [], notesFiles: 0 };
+  }
+
+  const entries: ZipEntryInput[] = [];
+  let notesFiles = 0;
+
+  const walk = async (dirPath: string): Promise<void> => {
+    const names = await fs.readdir(dirPath);
+    names.sort((a, b) => a.localeCompare(b));
+
+    for (const name of names) {
+      if (SKIPPED_NOTE_NAMES.has(name)) continue;
+
+      const fullPath = path.join(dirPath, name);
+      let stat;
+      try {
+        stat = await fs.lstat(fullPath);
+      } catch {
+        continue;
+      }
+
+      if (stat.isSymbolicLink()) continue;
+
+      if (stat.isDirectory()) {
+        if (name === NOTES_META_DIR) {
+          const metaPath = path.join(fullPath, NOTES_META_FILE);
+          try {
+            const metaStat = await fs.lstat(metaPath);
+            if (metaStat.isFile() && !metaStat.isSymbolicLink()) {
+              const rawMeta = await fs.readFile(metaPath, 'utf-8');
+              const normalizedMeta = transformNoteMetaDocKeys(rawMeta, true);
+              entries.push({
+                name: `notes/${NOTES_META_POSIX_PATH}`,
+                data: Buffer.from(normalizedMeta, 'utf-8'),
+                compress: true,
+              });
+            }
+          } catch {
+            // ignore missing or unreadable note-meta.json
+          }
+          continue;
+        }
+
+        if (name.startsWith('.')) {
+          continue;
+        }
+
+        await walk(fullPath);
+        continue;
+      }
+
+      if (stat.isFile()) {
+        const relPath = path.relative(notesRoot, fullPath);
+        const posixRel = relPath.split(path.sep).join('/');
+        const data = await fs.readFile(fullPath);
+        entries.push({
+          name: `notes/${posixRel}`,
+          data,
+          compress: true,
+        });
+        notesFiles += 1;
+      }
+    }
+  };
+
+  await walk(notesRoot);
+  entries.sort((a, b) => a.name.localeCompare(b.name));
+  return { entries, notesFiles };
+};
+
+const isMarkdownFileName = (name: string): boolean => name.toLowerCase().endsWith('.md');
+
+const deleteExistingNotesFiles = async (notesRoot: string): Promise<void> => {
+  let rootStat;
+  try {
+    rootStat = await fs.lstat(notesRoot);
+  } catch {
+    return;
+  }
+  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
+    return;
+  }
+
+  const walkAndDelete = async (dirPath: string): Promise<void> => {
+    const names = await fs.readdir(dirPath);
+    for (const name of names) {
+      if (SKIPPED_NOTE_NAMES.has(name)) continue;
+
+      const fullPath = path.join(dirPath, name);
+      let stat;
+      try {
+        stat = await fs.lstat(fullPath);
+      } catch {
+        continue;
+      }
+
+      if (stat.isSymbolicLink()) continue;
+
+      if (stat.isDirectory()) {
+        if (name === NOTES_META_DIR) {
+          const metaPath = path.join(fullPath, NOTES_META_FILE);
+          try {
+            const metaStat = await fs.lstat(metaPath);
+            if (metaStat.isFile() && !metaStat.isSymbolicLink()) {
+              await fs.unlink(metaPath);
+            }
+          } catch {
+            // ignore missing note-meta.json
+          }
+          continue;
+        }
+
+        if (name.startsWith('.')) continue;
+
+        await walkAndDelete(fullPath);
+        continue;
+      }
+
+      if (stat.isFile() && isMarkdownFileName(name)) {
+        await fs.unlink(fullPath);
+      }
+    }
+  };
+
+  await walkAndDelete(notesRoot);
+};
+
+const isPathWithinRoot = (targetPath: string, rootPath: string): boolean => {
+  const resolvedRoot = path.resolve(rootPath);
+  const resolvedTarget = path.resolve(targetPath);
+  const rel = path.relative(resolvedRoot, resolvedTarget);
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+};
+
+const formatTimestampForFilename = (date: Date): string => {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    `${date.getFullYear()}` +
+    `${pad(date.getMonth() + 1)}` +
+    `${pad(date.getDate())}-` +
+    `${pad(date.getHours())}` +
+    `${pad(date.getMinutes())}` +
+    `${pad(date.getSeconds())}`
+  );
+};
+
+const pathExists = async (targetPath: string): Promise<boolean> => {
+  try {
+    await fs.access(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const resolveUniquePreRestorePath = async (
+  backupsDir: string,
+  now = new Date(),
+): Promise<string> => {
+  const stamp = formatTimestampForFilename(now);
+  const base = path.join(backupsDir, `pre-restore-${stamp}.zip`);
+  if (!(await pathExists(base))) {
+    return base;
+  }
+
+  let index = 1;
+  while (true) {
+    const candidate = path.join(backupsDir, `pre-restore-${stamp}-${index}.zip`);
+    if (!(await pathExists(candidate))) {
+      return candidate;
+    }
+    index += 1;
+  }
+};
+
+const detectBackupKind = (filePath: string, rawBuffer?: Buffer): 'zip' | 'json' => {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === '.json') return 'json';
+  if (ext === '.zip') return 'zip';
+  if (
+    rawBuffer &&
+    rawBuffer.length >= 4 &&
+    rawBuffer[0] === 0x50 &&
+    rawBuffer[1] === 0x4b &&
+    rawBuffer[2] === 0x03 &&
+    rawBuffer[3] === 0x04
+  ) {
+    return 'zip';
+  }
+  return 'json';
+};
+
+export const createBackupService = (deps: BackupServiceDeps): BackupService => {
+  const exportBackupPackage = async (
+    options: ExportBackupPackageOptions,
+  ): Promise<BackupExportResult> => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-backup-export-'));
+    try {
+      const notesRoot = path.resolve(await deps.getNotesRoot());
+      const sqliteDb = deps.getSqliteDatabase();
+      const legacySnapshot = deps.normalizeSnapshot(deps.getLegacySnapshot());
+
+      const zipEntries: ZipEntryInput[] = [];
+      let storageBackend: 'sqlite' | 'json';
+      let schemaVersion = SCHEMA_VERSION;
+      let userProfileFields = 0;
+      let memoryItems = 0;
+
+      if (sqliteDb !== null) {
+        storageBackend = 'sqlite';
+        const tempDbPath = path.join(tempDir, 'lifemanager.db');
+        await sqliteDb.backup(tempDbPath);
+
+        const copyDb = new Database(tempDbPath);
+        try {
+          copyDb.pragma('journal_mode = DELETE');
+          expirePendingRunsInDb(copyDb);
+          const dbSchemaVersion = readSchemaVersion(copyDb);
+          if (dbSchemaVersion !== null) {
+            schemaVersion = dbSchemaVersion;
+          }
+          const v2Counts = countV2RowsInDb(copyDb);
+          userProfileFields = v2Counts.userProfileFields;
+          memoryItems = v2Counts.memoryItems;
+        } finally {
+          copyDb.close();
+        }
+
+        const dbBuffer = await fs.readFile(tempDbPath);
+        zipEntries.push({
+          name: 'lifemanager.db',
+          data: dbBuffer,
+          compress: true,
+        });
+      } else {
+        storageBackend = 'json';
+        zipEntries.push({
+          name: 'db-snapshot.json',
+          data: Buffer.from(JSON.stringify(legacySnapshot, null, 2), 'utf-8'),
+          compress: true,
+        });
+      }
+
+      const collectedNotes = await collectNotesEntries(notesRoot);
+      zipEntries.push(...collectedNotes.entries);
+
+      const prefsPayload: BackupPreferencesPayload = {
+        store: sanitizeSafeStorePrefs(deps.readSafeStorePrefs()),
+        renderer: sanitizeRendererPrefs(options.rendererPrefs),
+      };
+      zipEntries.push({
+        name: 'backup-prefs.json',
+        data: Buffer.from(JSON.stringify(prefsPayload, null, 2), 'utf-8'),
+        compress: true,
+      });
+
+      const summary = buildSummaryFromSnapshot(legacySnapshot, {
+        userProfileFields,
+        memoryItems,
+        notesFiles: collectedNotes.notesFiles,
+      });
+
+      const entryDigests: Record<string, BackupEntryDigest> = {};
+      for (const entry of zipEntries) {
+        entryDigests[entry.name] = {
+          bytes: entry.data.length,
+          sha256: sha256Hex(entry.data),
+        };
+      }
+
+      const manifest: BackupManifest = {
+        formatVersion: BACKUP_FORMAT_VERSION,
+        appVersion: deps.getAppVersion(),
+        exportedAt: new Date().toISOString(),
+        storageBackend,
+        schemaVersion,
+        secretsExcluded: true,
+        sourceNotesRootHint: notesRoot,
+        summary,
+        entries: entryDigests,
+      };
+
+      zipEntries.push({
+        name: 'manifest.json',
+        data: Buffer.from(JSON.stringify(manifest, null, 2), 'utf-8'),
+        compress: true,
+      });
+
+      const zipBuffer = createZipBuffer(zipEntries);
+      const writtenPath = await atomicWriteFile(options.targetPath, zipBuffer);
+
+      return {
+        canceled: false,
+        filePath: writtenPath,
+        kind: 'zip',
+        summary,
+        bytes: zipBuffer.length,
+        secretsExcluded: true,
+      };
+    } finally {
+      await removeDirSafely(tempDir);
+    }
+  };
+
+  const exportJsonSnapshot = async (
+    options: ExportJsonSnapshotOptions,
+  ): Promise<BackupExportResult> => {
+    const snapshot = deps.normalizeSnapshot(deps.getLegacySnapshot());
+    const jsonBuffer = Buffer.from(JSON.stringify(snapshot, null, 2), 'utf-8');
+    const writtenPath = await atomicWriteFile(options.targetPath, jsonBuffer);
+    const summary = buildSummaryFromSnapshot(snapshot);
+
+    return {
+      canceled: false,
+      filePath: writtenPath,
+      kind: 'json',
+      summary,
+      bytes: jsonBuffer.length,
+      secretsExcluded: true,
+    };
+  };
+
+  const inspectBackupFile = async (filePath: string): Promise<BackupInspectionResult> => {
+    const resolvedPath = path.resolve(filePath);
+    let rawBuffer: Buffer;
+    try {
+      rawBuffer = await fs.readFile(resolvedPath);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        valid: false,
+        kind: detectBackupKind(resolvedPath),
+        filePath: resolvedPath,
+        error: `无法读取备份文件：${message}`,
+        includesNotes: false,
+        includesPrefs: false,
+        secretsExcluded: true,
+        warnings: [],
+      };
+    }
+
+    const kind = detectBackupKind(resolvedPath, rawBuffer);
+    if (kind === 'json') {
+      try {
+        const parsed = JSON.parse(rawBuffer.toString('utf-8')) as unknown;
+        if (!isPlainObject(parsed) || !Array.isArray(parsed.tasks) || !Array.isArray(parsed.habits)) {
+          return {
+            valid: false,
+            kind: 'json',
+            filePath: resolvedPath,
+            error: 'JSON 备份格式无效：缺少 tasks 或 habits 核心数组',
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          };
+        }
+
+        const normalized = deps.normalizeSnapshot(parsed);
+        const summary = buildSummaryFromSnapshot(normalized);
+        return {
+          valid: true,
+          kind: 'json',
+          filePath: resolvedPath,
+          storageBackend: 'json',
+          summary,
+          includesNotes: false,
+          includesPrefs: false,
+          secretsExcluded: true,
+          warnings: ['纯 JSON 快照仅包含基础记录数据，不含笔记文件、应用偏好与 AI 记忆/画像数据。'],
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+          valid: false,
+          kind: 'json',
+          filePath: resolvedPath,
+          error: `JSON 备份解析失败：${message}`,
+          includesNotes: false,
+          includesPrefs: false,
+          secretsExcluded: true,
+          warnings: [],
+        };
+      }
+    }
+
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-backup-inspect-'));
+    try {
+      let entries: Map<string, Buffer>;
+      try {
+        entries = readZipBuffer(rawBuffer);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+          valid: false,
+          kind: 'zip',
+          filePath: resolvedPath,
+          error: `备份压缩包损坏或格式无效：${message}`,
+          includesNotes: false,
+          includesPrefs: false,
+          secretsExcluded: true,
+          warnings: [],
+        };
+      }
+
+      const manifestBuf = entries.get('manifest.json');
+      if (!manifestBuf) {
+        return {
+          valid: false,
+          kind: 'zip',
+          filePath: resolvedPath,
+          error: '备份压缩包缺少 manifest.json 清单文件',
+          includesNotes: false,
+          includesPrefs: false,
+          secretsExcluded: true,
+          warnings: [],
+        };
+      }
+
+      let manifest: BackupManifest;
+      try {
+        manifest = JSON.parse(manifestBuf.toString('utf-8')) as BackupManifest;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+          valid: false,
+          kind: 'zip',
+          filePath: resolvedPath,
+          error: `manifest.json 解析失败：${message}`,
+          includesNotes: false,
+          includesPrefs: false,
+          secretsExcluded: true,
+          warnings: [],
+        };
+      }
+
+      if (!isPlainObject(manifest) || manifest.formatVersion !== BACKUP_FORMAT_VERSION) {
+        return {
+          valid: false,
+          kind: 'zip',
+          filePath: resolvedPath,
+          error: `不支持的备份格式版本（${String((manifest as Partial<BackupManifest>)?.formatVersion)}）`,
+          includesNotes: false,
+          includesPrefs: false,
+          secretsExcluded: true,
+          warnings: [],
+        };
+      }
+
+      if (manifest.storageBackend !== 'sqlite' && manifest.storageBackend !== 'json') {
+        return {
+          valid: false,
+          kind: 'zip',
+          filePath: resolvedPath,
+          error: 'manifest.json 中的 storageBackend 无效',
+          includesNotes: false,
+          includesPrefs: false,
+          secretsExcluded: true,
+          warnings: [],
+        };
+      }
+
+      if (
+        typeof manifest.schemaVersion !== 'number' ||
+        !Number.isInteger(manifest.schemaVersion) ||
+        manifest.schemaVersion < 1
+      ) {
+        return {
+          valid: false,
+          kind: 'zip',
+          filePath: resolvedPath,
+          error: 'manifest.json 中的 schemaVersion 无效',
+          includesNotes: false,
+          includesPrefs: false,
+          secretsExcluded: true,
+          warnings: [],
+        };
+      }
+
+      if (manifest.schemaVersion > SCHEMA_VERSION) {
+        return {
+          valid: false,
+          kind: 'zip',
+          filePath: resolvedPath,
+          error: `备份数据库版本（v${manifest.schemaVersion}）高于当前应用支持版本（v${SCHEMA_VERSION}），请先升级应用`,
+          includesNotes: false,
+          includesPrefs: false,
+          secretsExcluded: true,
+          warnings: [],
+        };
+      }
+
+      if (!isValidSummary(manifest.summary) || !isPlainObject(manifest.entries)) {
+        return {
+          valid: false,
+          kind: 'zip',
+          filePath: resolvedPath,
+          error: 'manifest.json 缺少有效的 summary 或 entries 清单',
+          includesNotes: false,
+          includesPrefs: false,
+          secretsExcluded: true,
+          warnings: [],
+        };
+      }
+
+      for (const [entryName, digest] of Object.entries(manifest.entries)) {
+        if (
+          !isPlainObject(digest) ||
+          !isNonNegativeInteger(digest.bytes) ||
+          typeof digest.sha256 !== 'string'
+        ) {
+          return {
+            valid: false,
+            kind: 'zip',
+            filePath: resolvedPath,
+            error: `manifest.json 中条目校验信息无效：${entryName}`,
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          };
+        }
+
+        const entryBuf = entries.get(entryName);
+        if (!entryBuf) {
+          return {
+            valid: false,
+            kind: 'zip',
+            filePath: resolvedPath,
+            error: `备份文件校验失败：缺少条目 ${entryName}`,
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          };
+        }
+
+        if (entryBuf.length !== digest.bytes || sha256Hex(entryBuf) !== digest.sha256) {
+          return {
+            valid: false,
+            kind: 'zip',
+            filePath: resolvedPath,
+            error: `备份文件校验失败：${entryName} 已损坏或校验和不匹配`,
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          };
+        }
+      }
+
+      const hasSqliteDb = entries.has('lifemanager.db') && Object.prototype.hasOwnProperty.call(manifest.entries, 'lifemanager.db');
+      const hasJsonSnapshot = entries.has('db-snapshot.json') && Object.prototype.hasOwnProperty.call(manifest.entries, 'db-snapshot.json');
+      if (!hasSqliteDb && !hasJsonSnapshot) {
+        return {
+          valid: false,
+          kind: 'zip',
+          filePath: resolvedPath,
+          error: '备份压缩包缺少核心数据库内容（lifemanager.db 或 db-snapshot.json）',
+          includesNotes: false,
+          includesPrefs: false,
+          secretsExcluded: true,
+          warnings: [],
+        };
+      }
+
+      if (hasSqliteDb) {
+        const tempDbPath = path.join(tempDir, 'inspect.db');
+        await fs.writeFile(tempDbPath, entries.get('lifemanager.db')!);
+        let checkDb: Database.Database | null = null;
+        try {
+          checkDb = new Database(tempDbPath, { readonly: true });
+          const quickCheckRows = checkDb.pragma('quick_check') as Array<{ quick_check?: string }>;
+          const quickCheckOk =
+            Array.isArray(quickCheckRows) &&
+            quickCheckRows.length > 0 &&
+            quickCheckRows.every((row) => row.quick_check === 'ok');
+          if (!quickCheckOk) {
+            return {
+              valid: false,
+              kind: 'zip',
+              filePath: resolvedPath,
+              error: '备份数据库完整性校验失败（PRAGMA quick_check 未通过）',
+              includesNotes: false,
+              includesPrefs: false,
+              secretsExcluded: true,
+              warnings: [],
+            };
+          }
+
+          for (const requiredTable of CORE_SQLITE_TABLES) {
+            if (!tableExists(checkDb, requiredTable)) {
+              return {
+                valid: false,
+                kind: 'zip',
+                filePath: resolvedPath,
+                error: `备份数据库缺少核心表：${requiredTable}`,
+                includesNotes: false,
+                includesPrefs: false,
+                secretsExcluded: true,
+                warnings: [],
+              };
+            }
+          }
+
+          const dbSchemaVer = readSchemaVersion(checkDb);
+          if (dbSchemaVer !== null && dbSchemaVer > SCHEMA_VERSION) {
+            return {
+              valid: false,
+              kind: 'zip',
+              filePath: resolvedPath,
+              error: `备份数据库内部版本（v${dbSchemaVer}）高于当前应用支持版本（v${SCHEMA_VERSION}）`,
+              includesNotes: false,
+              includesPrefs: false,
+              secretsExcluded: true,
+              warnings: [],
+            };
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return {
+            valid: false,
+            kind: 'zip',
+            filePath: resolvedPath,
+            error: `备份数据库校验失败：${message}`,
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          };
+        } finally {
+          checkDb?.close();
+        }
+      } else if (hasJsonSnapshot) {
+        try {
+          const parsedSnapshot = JSON.parse(
+            entries.get('db-snapshot.json')!.toString('utf-8'),
+          ) as unknown;
+          if (
+            !isPlainObject(parsedSnapshot) ||
+            !Array.isArray(parsedSnapshot.tasks) ||
+            !Array.isArray(parsedSnapshot.habits)
+          ) {
+            return {
+              valid: false,
+              kind: 'zip',
+              filePath: resolvedPath,
+              error: '备份内 db-snapshot.json 格式无效',
+              includesNotes: false,
+              includesPrefs: false,
+              secretsExcluded: true,
+              warnings: [],
+            };
+          }
+          deps.normalizeSnapshot(parsedSnapshot);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return {
+            valid: false,
+            kind: 'zip',
+            filePath: resolvedPath,
+            error: `备份内 db-snapshot.json 解析失败：${message}`,
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          };
+        }
+      }
+
+      const includesPrefs = entries.has('backup-prefs.json');
+      if (includesPrefs) {
+        try {
+          const prefsParsed = JSON.parse(
+            entries.get('backup-prefs.json')!.toString('utf-8'),
+          ) as unknown;
+          if (!isPlainObject(prefsParsed)) {
+            throw new Error('backup-prefs.json must be an object');
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return {
+            valid: false,
+            kind: 'zip',
+            filePath: resolvedPath,
+            error: `备份内偏好设置格式无效：${message}`,
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          };
+        }
+      }
+
+      const includesNotes = [...entries.keys()].some((name) => name.startsWith('notes/'));
+      const warnings: string[] = [];
+      if (manifest.storageBackend === 'json') {
+        warnings.push('此备份来自旧版 JSON 存储模式，不包含 AI 画像与离散记忆表。');
+      }
+
+      const currentNotesRoot = path.resolve(await deps.getNotesRoot());
+      if (
+        typeof manifest.sourceNotesRootHint === 'string' &&
+        manifest.sourceNotesRootHint.trim().length > 0 &&
+        path.resolve(manifest.sourceNotesRootHint) !== currentNotesRoot
+      ) {
+        warnings.push(
+          `备份来源笔记目录为「${manifest.sourceNotesRootHint}」，恢复时将写入当前设备笔记目录「${currentNotesRoot}」（不会修改笔记路径设置）。`,
+        );
+      }
+
+      return {
+        valid: true,
+        kind: 'zip',
+        filePath: resolvedPath,
+        exportedAt: manifest.exportedAt,
+        appVersion: manifest.appVersion,
+        schemaVersion: manifest.schemaVersion,
+        storageBackend: manifest.storageBackend,
+        summary: manifest.summary,
+        includesNotes,
+        includesPrefs,
+        secretsExcluded: true,
+        warnings,
+      };
+    } finally {
+      await removeDirSafely(tempDir);
+    }
+  };
+
+  const restoreBackupFile = async (filePath: string): Promise<BackupRestoreResult> => {
+    const inspection = await inspectBackupFile(filePath);
+    if (!inspection.valid || !inspection.summary) {
+      throw new Error(inspection.error || '备份文件校验失败，已中止恢复');
+    }
+
+    const backupsDir = path.join(path.resolve(deps.getUserDataDir()), 'backups');
+    const preRestoreBackupPath = await resolveUniquePreRestorePath(backupsDir);
+    try {
+      await exportBackupPackage({
+        targetPath: preRestoreBackupPath,
+        rendererPrefs: {},
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`创建恢复前安全快照失败，已中止恢复：${message}`);
+    }
+
+    const warnings = [...inspection.warnings];
+    let rendererPrefs: BackupRendererPrefs | undefined;
+
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lm-backup-restore-'));
+    try {
+      const rawBuffer = await fs.readFile(inspection.filePath);
+
+      if (inspection.kind === 'json') {
+        const parsed = JSON.parse(rawBuffer.toString('utf-8')) as unknown;
+        const normalized = deps.normalizeSnapshot(parsed);
+        await deps.replaceAllLegacySnapshot(normalized);
+      } else {
+        const entries = readZipBuffer(rawBuffer);
+
+        if (entries.has('lifemanager.db')) {
+          const tempDbPath = path.join(tempDir, 'restore.db');
+          await fs.writeFile(tempDbPath, entries.get('lifemanager.db')!);
+
+          const restoreDb = new Database(tempDbPath);
+          let extractedSnapshot: DBData | null = null;
+          try {
+            restoreDb.pragma('journal_mode = DELETE');
+            expirePendingRunsInDb(restoreDb);
+            if (deps.getSqliteDatabase() === null) {
+              extractedSnapshot = deps.normalizeSnapshot(extractSnapshotFromSqliteDb(restoreDb));
+            }
+          } finally {
+            restoreDb.close();
+          }
+
+          if (deps.getSqliteDatabase() !== null) {
+            await deps.swapMainSqliteFile(tempDbPath);
+          } else if (extractedSnapshot) {
+            await deps.replaceAllLegacySnapshot(extractedSnapshot);
+            warnings.push('当前应用处于旧版 JSON 存储模式，已恢复核心记录数据（AI 记忆与画像表需在 SQLite 模式下恢复）。');
+          }
+        } else if (entries.has('db-snapshot.json')) {
+          const parsedSnapshot = JSON.parse(
+            entries.get('db-snapshot.json')!.toString('utf-8'),
+          ) as unknown;
+          const normalized = deps.normalizeSnapshot(parsedSnapshot);
+          await deps.replaceAllLegacySnapshot(normalized);
+        }
+
+        const noteEntries = [...entries.entries()].filter(([name]) =>
+          name.startsWith('notes/'),
+        );
+        if (noteEntries.length > 0) {
+          const notesRoot = path.resolve(await deps.getNotesRoot());
+          await fs.mkdir(notesRoot, { recursive: true });
+          await deleteExistingNotesFiles(notesRoot);
+
+          for (const [entryName, data] of noteEntries) {
+            const relPosix = entryName.slice('notes/'.length);
+            const destPath = path.join(notesRoot, ...relPosix.split('/'));
+            if (!isPathWithinRoot(destPath, notesRoot)) {
+              throw new Error(`非法笔记路径，已拒绝写入：${entryName}`);
+            }
+
+            await fs.mkdir(path.dirname(destPath), { recursive: true });
+            if (relPosix === NOTES_META_POSIX_PATH) {
+              const converted = transformNoteMetaDocKeys(data.toString('utf-8'), false);
+              await fs.writeFile(destPath, converted, 'utf-8');
+            } else {
+              await fs.writeFile(destPath, data);
+            }
+          }
+        }
+
+        const prefsBuf = entries.get('backup-prefs.json');
+        if (prefsBuf) {
+          const parsedPrefs = JSON.parse(
+            prefsBuf.toString('utf-8'),
+          ) as Partial<BackupPreferencesPayload>;
+          deps.writeSafeStorePrefs(sanitizeSafeStorePrefs(parsedPrefs.store));
+          rendererPrefs = sanitizeRendererPrefs(parsedPrefs.renderer);
+        }
+      }
+
+      await deps.reconcileJournalMirror();
+      await deps.syncFtsAfterRestore();
+
+      return {
+        ok: true,
+        kind: inspection.kind,
+        preRestoreBackupPath,
+        restoredSummary: inspection.summary,
+        ...(rendererPrefs !== undefined ? { rendererPrefs } : {}),
+        apiKeysExcludedNotice: true,
+        warnings,
+      };
+    } finally {
+      await removeDirSafely(tempDir);
+    }
+  };
+
+  return {
+    exportBackupPackage,
+    exportJsonSnapshot,
+    inspectBackupFile,
+    restoreBackupFile,
+  };
+};
