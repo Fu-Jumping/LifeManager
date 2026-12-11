@@ -1,0 +1,494 @@
+// @vitest-environment node
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { DBData } from '../../../src/types';
+import { createNotesTools } from '../tools/notesTools';
+import { createReadTools } from '../tools/readTools';
+import { createSignatureTools } from '../tools/signatureTools';
+import { createWriteTools } from '../tools/writeTools';
+import {
+  activateSkillInRun,
+  buildLevel1SkillsIndexPrompt,
+  createRunSkillState,
+  getEffectiveAllowedTools,
+  loadSkillBody,
+  loadSkillCatalog,
+  parseSkillMarkdown,
+  readSkillReference,
+  resolveDefaultSkillsRoot,
+} from './skillLoader';
+import { createSkillTools } from '../tools/skillTools';
+
+const EXPECTED_BUILTIN_SKILLS = [
+  { name: 'academic-coaching', category: 'planning', composability: 'primary', refs: ['formula-and-diagram-guide.md'] },
+  { name: 'brain-dump-triage', category: 'capture', composability: 'primary', refs: [] },
+  { name: 'daily-checkin-and-closing', category: 'capture', composability: 'primary', refs: [] },
+  { name: 'diary-deep-analysis', category: 'analysis', composability: 'primary', refs: [] },
+  { name: 'emotional-support', category: 'steward', composability: 'overlay', refs: [] },
+  { name: 'focus-session-coach', category: 'planning', composability: 'primary', refs: [] },
+  { name: 'health-and-rhythm-detective', category: 'analysis', composability: 'primary', refs: [] },
+  { name: 'memory-and-profile-steward', category: 'steward', composability: 'primary', refs: [] },
+  { name: 'notes-knowledge-curator', category: 'analysis', composability: 'primary', refs: [] },
+  { name: 'output-formatting-aesthetics', category: 'steward', composability: 'overlay', refs: ['format-matrix.md'] },
+  { name: 'periodic-reflection', category: 'analysis', composability: 'primary', refs: ['weekly-template.md'] },
+  { name: 'project-and-milestone-coaching', category: 'planning', composability: 'primary', refs: [] },
+  { name: 'quick-capture-organizer', category: 'capture', composability: 'primary', refs: [] },
+  { name: 'task-and-energy-planning', category: 'planning', composability: 'primary', refs: [] },
+] as const;
+
+const estimatePromptTokens = (text: string): number => {
+  const cjkMatches = text.match(/[\u3400-\u9fff\uf900-\ufaff]/g);
+  const cjkCount = cjkMatches ? cjkMatches.length : 0;
+  const nonCjkCount = Math.max(0, text.length - cjkCount);
+  return Math.round(cjkCount * 1.5 + nonCjkCount / 3.5);
+};
+
+const collectAllRealToolNames = (catalog = loadSkillCatalog()): Set<string> => {
+  const emptySnapshot = {} as DBData;
+  const noopMutate = async <T,>() => undefined as unknown as T;
+  const readTools = createReadTools({ getSnapshot: () => emptySnapshot });
+  const writeTools = createWriteTools({
+    getSnapshot: () => emptySnapshot,
+    mutateDB: noopMutate,
+  });
+  const notesTools = createNotesTools({ getNotesRoot: () => tmpdir() });
+  const signatureTools = createSignatureTools({ getSnapshot: () => emptySnapshot });
+  const skillTools = createSkillTools({
+    catalog,
+    getRunSkillState: () => createRunSkillState(),
+  });
+
+  return new Set(
+    [...readTools, ...writeTools, ...notesTools, ...signatureTools, ...skillTools].map(
+      (tool) => tool.definition.name,
+    ),
+  );
+};
+
+const tempDirs: string[] = [];
+
+const makeTempDir = (prefix: string): string => {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+};
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('skillLoader', () => {
+  describe('parseSkillMarkdown', () => {
+    it('parses quoted, multiline block, YAML list, inline array, and comma-separated frontmatter', () => {
+      const foldedRaw = `\uFEFF---\r\nname: demo-folded # inline comment\r\ncategory: planning\r\ncomposability: primary\r\ndescription: >\r\n  第一行说明\r\n  第二行补充 [不触发] 纯闲聊\r\nallowed-tools: records.query, planning.get_energy_budget, records.query\r\nforbid-with-emotion: [distressed, crisis]\r\nmax-emotion-allowed: stressed\r\n---\r\n\r\n# 正文标题\r\n详细步骤`;
+
+      const folded = parseSkillMarkdown(foldedRaw, 'fallback-name', ['b.md', 'a.md', 'b.md']);
+      expect(folded.summary).toEqual({
+        name: 'demo-folded',
+        category: 'planning',
+        composability: 'primary',
+        description: '第一行说明 第二行补充 [不触发] 纯闲聊',
+        allowedTools: ['records.query', 'planning.get_energy_budget'],
+        references: ['a.md', 'b.md'],
+      });
+      expect(folded.frontmatter.forbidWithEmotion).toEqual(['distressed', 'crisis']);
+      expect(folded.frontmatter.maxEmotionAllowed).toBe('stressed');
+      expect(folded.body).toBe('# 正文标题\n详细步骤');
+
+      const listRaw = [
+        '---',
+        "name: 'demo-quoted'",
+        'category: steward',
+        'composability: overlay',
+        'description: "带冒号: 和 # 井号的描述；\'转义\'测试"',
+        'allowed-tools:',
+        '  - context.get_daily_snapshot',
+        '  - journal.read_range',
+        'forbid-with-emotion:',
+        '  - distressed',
+        '---',
+        '正文内容',
+      ].join('\n');
+
+      const listParsed = parseSkillMarkdown(listRaw, 'ignored');
+      expect(listParsed.summary.name).toBe('demo-quoted');
+      expect(listParsed.summary.description).toBe("带冒号: 和 # 井号的描述；'转义'测试");
+      expect(listParsed.summary.allowedTools).toEqual([
+        'context.get_daily_snapshot',
+        'journal.read_range',
+      ]);
+      expect(listParsed.frontmatter.forbidWithEmotion).toEqual(['distressed']);
+
+      const literalRaw = [
+        '---',
+        'category: analysis',
+        'composability: primary',
+        'description: |',
+        '  第1行',
+        '  第2行',
+        '---',
+        'Body',
+      ].join('\n');
+      const literalParsed = parseSkillMarkdown(literalRaw, 'fallback-skill');
+      expect(literalParsed.summary.name).toBe('fallback-skill');
+      expect(literalParsed.summary.description).toBe('第1行\n第2行');
+    });
+
+    it('rejects missing frontmatter, missing description, or invalid category/composability/emotion', () => {
+      expect(() => parseSkillMarkdown('# 没有 frontmatter', 'bad')).toThrow(/frontmatter/);
+
+      expect(() =>
+        parseSkillMarkdown('---\nname: a\ncategory: capture\ncomposability: primary\n---\nbody', 'a'),
+      ).toThrow(/description/);
+
+      expect(() =>
+        parseSkillMarkdown(
+          '---\nname: a\ncategory: invalid_cat\ncomposability: primary\ndescription: 描述\n---',
+          'a',
+        ),
+      ).toThrow(/category/);
+
+      expect(() =>
+        parseSkillMarkdown(
+          '---\nname: a\ncategory: capture\ncomposability: secondary\ndescription: 描述\n---',
+          'a',
+        ),
+      ).toThrow(/composability/);
+
+      expect(() =>
+        parseSkillMarkdown(
+          '---\nname: a\ncategory: steward\ncomposability: overlay\ndescription: 描述\nforbid-with-emotion: [happy]\n---',
+          'a',
+        ),
+      ).toThrow(/情绪等级/);
+    });
+  });
+
+  describe('built-in 14-skill catalog & Level 1/2/3 loading', () => {
+    it('discovers all 14 built-in skills and 3 references sorted deterministically ascending by name', () => {
+      const root = resolveDefaultSkillsRoot();
+      expect(path.basename(root)).toBe('skills');
+
+      const catalog = loadSkillCatalog(root);
+      expect(catalog.skills).toHaveLength(14);
+      expect(catalog.skills.map((s) => s.summary.name)).toEqual(
+        EXPECTED_BUILTIN_SKILLS.map((s) => s.name),
+      );
+
+      for (const expected of EXPECTED_BUILTIN_SKILLS) {
+        const record = catalog.byName.get(expected.name);
+        expect(record, `missing built-in skill ${expected.name}`).toBeDefined();
+        expect(record!.summary.category).toBe(expected.category);
+        expect(record!.summary.composability).toBe(expected.composability);
+        expect(record!.summary.references).toEqual([...expected.refs]);
+        expect(record!.body.length).toBeGreaterThan(80);
+      }
+
+      const byCategory = catalog.skills.reduce<Record<string, number>>((acc, item) => {
+        acc[item.summary.category] = (acc[item.summary.category] ?? 0) + 1;
+        return acc;
+      }, {});
+      expect(byCategory).toEqual({
+        capture: 3,
+        planning: 4,
+        analysis: 4,
+        steward: 3,
+      });
+    });
+
+    it('ensures every declared allowed-tool in all 14 skills is a real tool and emotional-support is strictly read-only', () => {
+      const catalog = loadSkillCatalog();
+      const realToolNames = collectAllRealToolNames(catalog);
+
+      for (const skill of catalog.skills) {
+        for (const toolName of skill.summary.allowedTools ?? []) {
+          expect(realToolNames.has(toolName), `${skill.summary.name} references unknown tool ${toolName}`).toBe(true);
+        }
+      }
+
+      const emotional = catalog.byName.get('emotional-support')!;
+      expect(emotional.summary.allowedTools).toBeDefined();
+      expect(emotional.summary.allowedTools!.length).toBeGreaterThan(0);
+
+      const forbiddenWriteTools = [
+        'task.create',
+        'task.updateFields',
+        'task.softDelete',
+        'tasks.batch_reschedule',
+        'tasks.batch_update',
+        'notes.create_note',
+        'notes.append_to_note',
+        'notes.update_note',
+        'sleep.upsert',
+        'diet.create',
+        'water.setAmount',
+        'habit.checkIn',
+        'focusLog.create',
+        'journal.appendDailySummary',
+        'journal.replaceDay',
+      ];
+      for (const writeTool of forbiddenWriteTools) {
+        expect(emotional.summary.allowedTools).not.toContain(writeTool);
+      }
+      expect(emotional.summary.allowedTools).toContain('context.get_daily_snapshot');
+      expect(emotional.summary.allowedTools).toContain('journal.read_range');
+      expect(emotional.summary.allowedTools).toContain('skills.load');
+
+      const formatting = catalog.byName.get('output-formatting-aesthetics')!;
+      expect(formatting.forbidWithEmotion).toEqual(['distressed', 'crisis']);
+    });
+
+    it('builds a byte-deterministic Level 1 index prompt within compact token budget', () => {
+      const catalogA = loadSkillCatalog();
+      const catalogB = loadSkillCatalog();
+      const promptA = buildLevel1SkillsIndexPrompt(catalogA);
+      const promptB = buildLevel1SkillsIndexPrompt(catalogB);
+
+      expect(promptA).toBe(promptB);
+      expect(promptA).toContain('skills.load');
+
+      for (const expected of EXPECTED_BUILTIN_SKILLS) {
+        expect(promptA).toContain(`- ${expected.name} (${expected.composability}): `);
+      }
+
+      const estimatedTokens = estimatePromptTokens(promptA);
+      expect(estimatedTokens).toBeGreaterThanOrEqual(700);
+      expect(estimatedTokens).toBeLessThanOrEqual(900);
+    });
+
+    it('loads Level 2 body cleanly and returns null for unknown skills', () => {
+      const catalog = loadSkillCatalog();
+      const loaded = loadSkillBody(catalog, 'task-and-energy-planning');
+      expect(loaded).not.toBeNull();
+      expect(loaded!.summary.name).toBe('task-and-energy-planning');
+      expect(loaded!.body).toContain('planning.get_energy_budget');
+
+      expect(loadSkillBody(catalog, 'non-existent-skill')).toBeNull();
+      expect(loadSkillBody(catalog, '   ')).toBeNull();
+    });
+
+    it('reads valid Level 3 references and blocks path traversal / non-markdown / missing files', () => {
+      const catalog = loadSkillCatalog();
+
+      const weekly = readSkillReference(catalog, 'periodic-reflection', 'weekly-template.md');
+      expect(weekly.ok).toBe(true);
+      if (weekly.ok) {
+        expect(weekly.content).toContain('本周真实足迹');
+      }
+
+      const matrix = readSkillReference(catalog, 'output-formatting-aesthetics', 'format-matrix.md');
+      expect(matrix.ok).toBe(true);
+      if (matrix.ok) {
+        expect(matrix.content).toContain('sampleDays');
+      }
+
+      const formula = readSkillReference(catalog, 'academic-coaching', 'formula-and-diagram-guide.md');
+      expect(formula.ok).toBe(true);
+      if (formula.ok) {
+        expect(formula.content).toContain('KaTeX');
+      }
+
+      const deniedInputs = [
+        '../SKILL.md',
+        '..\\..\\package.json',
+        'sub/weekly-template.md',
+        'sub\\weekly-template.md',
+        '/etc/passwd.md',
+        'C:\\Windows\\win.md',
+        'weekly-template.md\0.txt',
+        '.hidden.md',
+        'weekly-template.txt',
+        '',
+      ];
+      for (const badFile of deniedInputs) {
+        const res = readSkillReference(catalog, 'periodic-reflection', badFile);
+        expect(res.ok, `expected path_denied for ${badFile}`).toBe(false);
+        if (!res.ok) {
+          expect(res.code).toBe('path_denied');
+        }
+      }
+
+      const missingRef = readSkillReference(catalog, 'periodic-reflection', 'missing.md');
+      expect(missingRef).toMatchObject({ ok: false, code: 'not_found' });
+
+      const missingSkill = readSkillReference(catalog, 'unknown-skill', 'weekly-template.md');
+      expect(missingSkill).toMatchObject({ ok: false, code: 'not_found' });
+    });
+
+    it('blocks symlink escape inside a skill references directory when symlinks are supported', () => {
+      const root = makeTempDir('lm-skills-symlink-');
+      const outsideSecret = path.join(root, 'secret.md');
+      writeFileSync(outsideSecret, 'TOP SECRET', 'utf8');
+
+      const skillsDir = path.join(root, 'skills');
+      const refDir = path.join(skillsDir, 'demo-skill', 'references');
+      mkdirSync(refDir, { recursive: true });
+      writeFileSync(
+        path.join(skillsDir, 'demo-skill', 'SKILL.md'),
+        '---\nname: demo-skill\ncategory: analysis\ncomposability: primary\ndescription: 测试技能。[不触发] 无\n---\n正文',
+        'utf8',
+      );
+      writeFileSync(path.join(refDir, 'valid.md'), 'VALID REF', 'utf8');
+
+      const escapedLink = path.join(refDir, 'escape.md');
+      let symlinkCreated = false;
+      try {
+        symlinkSync(outsideSecret, escapedLink);
+        symlinkCreated = true;
+      } catch {
+        symlinkCreated = false;
+      }
+
+      const catalog = loadSkillCatalog(skillsDir);
+      expect(readSkillReference(catalog, 'demo-skill', 'valid.md')).toMatchObject({
+        ok: true,
+        content: 'VALID REF',
+      });
+
+      if (symlinkCreated) {
+        expect(readSkillReference(catalog, 'demo-skill', 'escape.md')).toMatchObject({
+          ok: false,
+          code: 'path_denied',
+        });
+      }
+    });
+
+    it('rejects duplicate skill names across subdirectories and missing skillsRoot', () => {
+      const root = makeTempDir('lm-skills-dup-');
+      mkdirSync(path.join(root, 'dir-a'), { recursive: true });
+      mkdirSync(path.join(root, 'dir-b'), { recursive: true });
+      const content = '---\nname: same-skill\ncategory: capture\ncomposability: primary\ndescription: 描述\n---\nbody';
+      writeFileSync(path.join(root, 'dir-a', 'SKILL.md'), content, 'utf8');
+      writeFileSync(path.join(root, 'dir-b', 'SKILL.md'), content, 'utf8');
+
+      expect(() => loadSkillCatalog(root)).toThrow(/重复技能名称/);
+      expect(() => loadSkillCatalog(path.join(root, 'does-not-exist'))).toThrow(/不存在/);
+    });
+  });
+
+  describe('run skill state, composability, emotion guards, and tool permission intersection', () => {
+    it('allows 1 primary + 1 overlay and blocks a second competing primary or overlay', () => {
+      const catalog = loadSkillCatalog();
+      const state = createRunSkillState('neutral');
+
+      const planning = catalog.byName.get('task-and-energy-planning')!;
+      const diary = catalog.byName.get('diary-deep-analysis')!;
+      const formatting = catalog.byName.get('output-formatting-aesthetics')!;
+      const emotional = catalog.byName.get('emotional-support')!;
+
+      const first = activateSkillInRun(state, planning);
+      expect(first.ok).toBe(true);
+      expect(state.activePrimary).toBe('task-and-energy-planning');
+
+      const secondPrimary = activateSkillInRun(state, diary);
+      expect(secondPrimary).toMatchObject({
+        ok: false,
+        code: 'composability_conflict',
+      });
+      expect(state.activePrimary).toBe('task-and-energy-planning');
+
+      const idempotent = activateSkillInRun(state, planning);
+      expect(idempotent).toMatchObject({
+        ok: true,
+        alreadyActive: true,
+      });
+
+      const overlay = activateSkillInRun(state, formatting);
+      expect(overlay.ok).toBe(true);
+      expect(state.activeOverlays).toEqual(['output-formatting-aesthetics']);
+
+      const secondOverlay = activateSkillInRun(state, emotional);
+      expect(secondOverlay).toMatchObject({
+        ok: false,
+        code: 'composability_conflict',
+      });
+      expect(state.activeOverlays).toEqual(['output-formatting-aesthetics']);
+    });
+
+    it('forbids output-formatting-aesthetics in distressed/crisis emotion or when emotional-support is active', () => {
+      const catalog = loadSkillCatalog();
+      const formatting = catalog.byName.get('output-formatting-aesthetics')!;
+      const emotional = catalog.byName.get('emotional-support')!;
+
+      const distressedState = createRunSkillState('distressed');
+      expect(activateSkillInRun(distressedState, formatting)).toMatchObject({
+        ok: false,
+        code: 'emotion_blocked',
+      });
+      expect(distressedState.activeOverlays).toEqual([]);
+
+      const crisisState = createRunSkillState('crisis');
+      expect(activateSkillInRun(crisisState, formatting)).toMatchObject({
+        ok: false,
+        code: 'emotion_blocked',
+      });
+
+      const neutralWithOverride = createRunSkillState('neutral');
+      expect(
+        activateSkillInRun(neutralWithOverride, formatting, { emotionLevel: 'distressed' }),
+      ).toMatchObject({
+        ok: false,
+        code: 'emotion_blocked',
+      });
+
+      const supportFirstState = createRunSkillState('stressed');
+      expect(activateSkillInRun(supportFirstState, emotional).ok).toBe(true);
+      expect(activateSkillInRun(supportFirstState, formatting)).toMatchObject({
+        ok: false,
+        code: 'emotion_blocked',
+      });
+      expect(supportFirstState.activeOverlays).toEqual(['emotional-support']);
+    });
+
+    it('strictly narrows effectiveAllowedTools by intersection and never widens', () => {
+      const catalog = loadSkillCatalog();
+      const brainDump = catalog.byName.get('brain-dump-triage')!; // no allowed-tools -> null
+      const planning = catalog.byName.get('task-and-energy-planning')!; // includes task.create + read tools
+      const formatting = catalog.byName.get('output-formatting-aesthetics')!; // no allowed-tools
+      const emotional = catalog.byName.get('emotional-support')!; // strictly read-only tools
+
+      // Case 1: unrestricted primary -> restricted overlay narrows null -> read-only Set
+      const stateA = createRunSkillState('stressed');
+      activateSkillInRun(stateA, brainDump);
+      expect(getEffectiveAllowedTools(stateA)).toBeNull();
+      activateSkillInRun(stateA, emotional);
+      const allowedA = getEffectiveAllowedTools(stateA)!;
+      expect(allowedA.has('context.get_daily_snapshot')).toBe(true);
+      expect(allowedA.has('task.create')).toBe(false);
+
+      // Case 2: scoped primary (with writes) + unrestricted overlay never widens
+      const stateB = createRunSkillState('neutral');
+      activateSkillInRun(stateB, planning);
+      const allowedBeforeOverlay = getEffectiveAllowedTools(stateB)!;
+      expect(allowedBeforeOverlay.has('task.create')).toBe(true);
+      expect(allowedBeforeOverlay.has('planning.get_energy_budget')).toBe(true);
+      expect(allowedBeforeOverlay.has('notes.create_note')).toBe(false);
+
+      activateSkillInRun(stateB, formatting);
+      const allowedAfterFormatting = getEffectiveAllowedTools(stateB)!;
+      expect([...allowedAfterFormatting]).toEqual([...allowedBeforeOverlay]);
+
+      // Case 3: scoped primary (with writes) + emotional-support intersects down to read-only subset
+      const stateC = createRunSkillState('stressed');
+      activateSkillInRun(stateC, planning);
+      activateSkillInRun(stateC, emotional);
+      const allowedC = getEffectiveAllowedTools(stateC)!;
+      expect(allowedC.has('context.get_daily_snapshot')).toBe(true);
+      expect(allowedC.has('records.query')).toBe(true);
+      expect(allowedC.has('task.create')).toBe(false);
+      expect(allowedC.has('tasks.batch_reschedule')).toBe(false);
+      expect(allowedC.has('planning.get_energy_budget')).toBe(false);
+    });
+  });
+});

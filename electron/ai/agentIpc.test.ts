@@ -628,4 +628,173 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
       store.close();
     }
   });
+
+  it('loads 14 skills into Level 1 prefix, emits skill-loaded, and enforces emotional-support read-only guard at runtime', async () => {
+    const { store, notesRoot, mutateDB } = await setupRealEnvironment();
+    const streamEvents: Array<{ runId: string; kind: string; payload: string }> = [];
+
+    try {
+      const { registry } = createStubRegistry([
+        (req) => {
+          // Level 1 静态系统提示词应包含所有 14 项内置核心技能摘要。
+          expect(req.systemPrompt).toContain('emotional-support');
+          expect(req.systemPrompt).toContain('output-formatting-aesthetics');
+          expect(req.systemPrompt).toContain('brain-dump-triage');
+          return {
+            surface: 'chat-completions',
+            message: 'load-skill-and-try-write',
+            text: '',
+            toolCalls: [
+              {
+                id: 'call-skill-emotion',
+                name: 'skills.load',
+                argumentsRaw: '{"name":"emotional-support"}',
+                argumentsParsed: { name: 'emotional-support' },
+              },
+              {
+                id: 'call-unauthorized-create',
+                name: 'task.create',
+                argumentsRaw: '{"title":"强迫加一个待办"}',
+                argumentsParsed: { title: '强迫加一个待办' },
+              },
+            ],
+            finishReason: 'tool_calls',
+          };
+        },
+        (req) => {
+          const toolMessages = req.messages.filter((msg) => msg.role === 'tool');
+          expect(toolMessages).toHaveLength(2);
+          expect(toolMessages[0].content).toContain('只读权限强制收窄');
+          expect(toolMessages[1].content).toContain('tool_not_allowed');
+          return {
+            surface: 'chat-completions',
+            message: 'try-overlay-aesthetics',
+            text: '',
+            toolCalls: [
+              {
+                id: 'call-blocked-overlay',
+                name: 'skills.load',
+                argumentsRaw: '{"name":"output-formatting-aesthetics"}',
+                argumentsParsed: { name: 'output-formatting-aesthetics' },
+              },
+            ],
+            finishReason: 'tool_calls',
+          };
+        },
+        (req) => {
+          const latestTool = req.messages.filter((msg) => msg.role === 'tool').at(-1);
+          expect(latestTool?.content).toContain('tool_not_allowed');
+          return {
+            surface: 'chat-completions',
+            message: 'comfort-reply',
+            text: '这阵子压力这么大一定很累吧，我陪你先缓缓，不用急着安排任务清单。',
+            toolCalls: [],
+            finishReason: 'stop',
+          };
+        },
+      ]);
+
+      const service = createAIAgentService({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => 'sk-test-key',
+        registry,
+        onStreamDelta: (runId, event) => {
+          streamEvents.push({ runId, kind: event.kind, payload: event.payload });
+        },
+        now: () => '2026-12-11T12:00:00.000Z',
+      });
+
+      const result = await service.run({
+        runId: 'run-skill-emotion-guard',
+        sessionId: 'session-skill',
+        assistantMessageId: 'msg-skill-1',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        input: '我今天真的崩溃了，好难受，顺便问下最近睡眠情况',
+      });
+
+      expect(result.ok).toBe(true);
+      expect(result.status).toBe('completed');
+      expect(result.emotionLevel).toBe('distressed');
+      expect(streamEvents.some((evt) => evt.kind === 'skill-loaded' && evt.payload.includes('emotional-support'))).toBe(true);
+      // task.create 与 output-formatting-aesthetics 均被运行期拦截，库内任务数量维持原 2 条。
+      expect(store.data.tasks).toHaveLength(2);
+      expect(result.toolTrace.find((item) => item.toolCallId === 'call-unauthorized-create')?.errorCode).toBe('tool_not_allowed');
+      expect(result.toolTrace.find((item) => item.toolCallId === 'call-blocked-overlay')?.errorCode).toBe('tool_not_allowed');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('loads Level 3 skill reference safely and blocks directory traversal attempts', async () => {
+    const { store, notesRoot, mutateDB } = await setupRealEnvironment();
+    try {
+      const { registry } = createStubRegistry([
+        () => ({
+          surface: 'chat-completions',
+          message: 'read-ref',
+          text: '',
+          toolCalls: [
+            {
+              id: 'call-ref-ok',
+              name: 'skills.read_reference',
+              argumentsRaw: '{"skillName":"periodic-reflection","fileName":"weekly-template.md"}',
+              argumentsParsed: {
+                skillName: 'periodic-reflection',
+                fileName: 'weekly-template.md',
+              },
+            },
+            {
+              id: 'call-ref-escape',
+              name: 'skills.read_reference',
+              argumentsRaw: '{"skillName":"periodic-reflection","fileName":"../SKILL.md"}',
+              argumentsParsed: {
+                skillName: 'periodic-reflection',
+                fileName: '../SKILL.md',
+              },
+            },
+          ],
+          finishReason: 'tool_calls',
+        }),
+        () => ({
+          surface: 'chat-completions',
+          message: 'ref-done',
+          text: '已按照本周复盘模板梳理结构。',
+          toolCalls: [],
+          finishReason: 'stop',
+        }),
+      ]);
+
+      const service = createAIAgentService({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => 'sk-test-key',
+        registry,
+        now: () => '2026-12-11T12:10:00.000Z',
+      });
+
+      const result = await service.run({
+        runId: 'run-skill-ref',
+        sessionId: 'session-skill-ref',
+        assistantMessageId: 'msg-skill-ref',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        input: '帮我做这周复盘总结',
+      });
+
+      expect(result.ok).toBe(true);
+      expect(result.status).toBe('completed');
+      expect(result.toolTrace.find((item) => item.toolCallId === 'call-ref-ok')?.status).toBe('succeeded');
+      expect(result.toolTrace.find((item) => item.toolCallId === 'call-ref-escape')?.errorCode).toBe('path_denied');
+    } finally {
+      store.close();
+    }
+  });
 });

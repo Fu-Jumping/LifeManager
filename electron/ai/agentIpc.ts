@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import type Database from 'better-sqlite3';
 import * as electron from 'electron';
@@ -28,17 +28,27 @@ import {
   type FtsIndexRepository,
 } from '../storage/ftsIndexRepository';
 import {
+  DEFAULT_AGENT_SYSTEM_PROMPT,
   rejectPendingAgentRun,
   resumeAgentLoop,
   runAgentLoop,
 } from './agent/agentLoop';
+import { analyzeTier0Perception } from './agent/tier0Perception';
 import { createProviderRegistry, type AIProviderRegistry } from './providerRegistry';
 import { getAiSecretStore } from './secretStore';
+import {
+  buildLevel1SkillsIndexPrompt,
+  createRunSkillState,
+  getEffectiveAllowedTools,
+  loadSkillCatalog,
+} from './skills/skillLoader';
+import type { RunSkillState } from './skills/skillTypes';
 import { sendAIStreamDelta, type AIStreamDeltaKind } from './streamBridge';
 import { verifyExpectedVersions } from './tools/hitlGate';
 import { createNotesTools } from './tools/notesTools';
 import { createReadTools } from './tools/readTools';
 import { createSignatureTools } from './tools/signatureTools';
+import { createSkillTools } from './tools/skillTools';
 import type { AgentToolBus } from './tools/toolContract';
 import { createAgentToolRegistry } from './tools/toolRegistry';
 import { createWriteTools } from './tools/writeTools';
@@ -67,6 +77,7 @@ export interface CreateAIAgentServiceDeps {
     runId: string,
     event: { kind: AIStreamDeltaKind; payload: string },
   ) => void;
+  skillsRoot?: string;
   systemPrompt?: string;
   budgetMs?: number;
   now?: () => string;
@@ -113,11 +124,24 @@ export const createAIAgentService = (
     deps.getNotesRoot ? await deps.getNotesRoot() : await ensureRootExists();
   const getApiKey = deps.getApiKey ?? (() => getAiSecretStore().readApiKey());
   const now = deps.now ?? (() => new Date().toISOString());
+  const emitDelta = deps.onStreamDelta ?? sendAIStreamDelta;
+  const skillCatalog = loadSkillCatalog(deps.skillsRoot);
+  const defaultSystemPrompt = `${DEFAULT_AGENT_SYSTEM_PROMPT}\n\n${buildLevel1SkillsIndexPrompt(skillCatalog)}`;
 
   // 仅在本次 resume 生命周期内暂存预期版本号，支撑重启后跨 mutateDB 队列的二次同步 OCC 检查。
   const resumeVersionsByKey = new Map<string, AgentExpectedVersion[]>();
   const resumeVersionsByToolCallId = new Map<string, AgentExpectedVersion[]>();
   const committedExecutionKeys = new Set<string>();
+  const skillStatesByRun = new Map<string, RunSkillState>();
+
+  const getOrCreateRunSkillState = (runId: string): RunSkillState => {
+    let state = skillStatesByRun.get(runId);
+    if (!state) {
+      state = createRunSkillState();
+      skillStatesByRun.set(runId, state);
+    }
+    return state;
+  };
 
   let cachedBundle: SqliteReposBundle | null = null;
 
@@ -151,6 +175,23 @@ export const createAIAgentService = (
     const signatureTools = createSignatureTools({
       getSnapshot,
       now,
+    });
+
+    const skillTools = createSkillTools({
+      catalog: skillCatalog,
+      getRunSkillState: (runId) => getOrCreateRunSkillState(runId),
+      getEmotionLevel: (runId) => skillStatesByRun.get(runId)?.emotionLevel,
+      onSkillLoaded: (runId, summary) => {
+        emitDelta(runId, {
+          kind: 'skill-loaded',
+          payload: JSON.stringify({
+            name: summary.name,
+            category: summary.category,
+            composability: summary.composability,
+            references: summary.references,
+          }),
+        });
+      },
     });
 
     const writeTools = createWriteTools({
@@ -190,6 +231,7 @@ export const createAIAgentService = (
       ...readTools,
       ...notesTools,
       ...signatureTools,
+      ...skillTools,
       ...wrappedWriteTools,
     ]);
 
@@ -250,18 +292,44 @@ export const createAIAgentService = (
     const bundle = ensureReposBundle();
     syncFtsBestEffort(bundle.ftsRepo);
 
-    return runAgentLoop(input, {
-      apiKey: getApiKey(),
-      registry: deps.registry,
-      toolBus: bundle.toolBus,
-      pendingRunRepo: bundle.pendingRunRepo,
-      verifyExpectedVersions: verifyVersionsForResume,
-      onStreamDelta: deps.onStreamDelta ?? sendAIStreamDelta,
-      systemPrompt: deps.systemPrompt,
-      budgetMs: deps.budgetMs,
-      now,
-      createId: deps.createId,
+    const runId = typeof input.runId === 'string' && input.runId.trim().length > 0
+      ? input.runId.trim()
+      : randomUUID();
+    const resolvedNowIso = input.nowIso ?? now();
+    const perception = analyzeTier0Perception(input.input, {
+      activeViewContext: input.activeViewContext,
+      nowIso: resolvedNowIso,
+      hasHistory: Array.isArray(input.history) && input.history.length > 0,
     });
+    skillStatesByRun.set(runId, createRunSkillState(perception.emotionLevel));
+
+    try {
+      return await runAgentLoop(
+        {
+          ...input,
+          runId,
+          nowIso: resolvedNowIso,
+        },
+        {
+          apiKey: getApiKey(),
+          registry: deps.registry,
+          toolBus: bundle.toolBus,
+          pendingRunRepo: bundle.pendingRunRepo,
+          verifyExpectedVersions: verifyVersionsForResume,
+          getDynamicAllowedTools: (activeRunId) => {
+            const state = skillStatesByRun.get(activeRunId);
+            return state ? getEffectiveAllowedTools(state) ?? undefined : undefined;
+          },
+          onStreamDelta: emitDelta,
+          systemPrompt: deps.systemPrompt ?? defaultSystemPrompt,
+          budgetMs: deps.budgetMs,
+          now,
+          createId: deps.createId,
+        },
+      );
+    } finally {
+      skillStatesByRun.delete(runId);
+    }
   };
 
   const resume = async (input: AgentResumeInput): Promise<AgentRunResult> => {
@@ -291,8 +359,8 @@ export const createAIAgentService = (
         toolBus: bundle.toolBus,
         pendingRunRepo: bundle.pendingRunRepo,
         verifyExpectedVersions: verifyVersionsForResume,
-        onStreamDelta: deps.onStreamDelta ?? sendAIStreamDelta,
-        systemPrompt: deps.systemPrompt,
+        onStreamDelta: emitDelta,
+        systemPrompt: deps.systemPrompt ?? defaultSystemPrompt,
         budgetMs: deps.budgetMs,
         now,
         createId: deps.createId,

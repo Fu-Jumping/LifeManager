@@ -90,6 +90,7 @@ export interface AgentLoopDeps {
     versions: AgentExpectedVersion[],
     ctx?: { runId: string; sessionId: string },
   ) => Promise<VerifyExpectedVersionsResult>;
+  getDynamicAllowedTools?: (runId: string) => ReadonlySet<string> | undefined;
   onStreamDelta?: (
     runId: string,
     event: { kind: AIStreamDeltaKind; payload: string },
@@ -693,6 +694,28 @@ interface LoopExecutionState {
   lastReasoning: string;
 }
 
+const resolveEffectiveAllowedTools = (
+  base?: ReadonlySet<string>,
+  dynamic?: ReadonlySet<string>,
+): ReadonlySet<string> | undefined => {
+  if (!base && !dynamic) {
+    return undefined;
+  }
+  if (!base) {
+    return dynamic;
+  }
+  if (!dynamic) {
+    return base;
+  }
+  const intersected = new Set<string>();
+  for (const name of base) {
+    if (dynamic.has(name)) {
+      intersected.add(name);
+    }
+  }
+  return intersected;
+};
+
 const executeAgentLoopSteps = async (
   state: LoopExecutionState,
   deps: AgentLoopDeps,
@@ -1082,9 +1105,17 @@ const executeAgentLoopSteps = async (
       const toolStartMs = Date.now();
       let outcome: AgentToolExecutionOutcome;
       try {
+        const effectiveAllowedTools = resolveEffectiveAllowedTools(
+          allowedToolsSet,
+          deps.getDynamicAllowedTools?.(state.runId),
+        );
         outcome = await deps.toolBus.executeToolCall(
           { id: call.id, name: call.name, args: parsedArgs },
-          { ...baseToolCtx, currentToolCallId: call.id },
+          {
+            ...baseToolCtx,
+            allowedTools: effectiveAllowedTools,
+            currentToolCallId: call.id,
+          },
         );
       } catch (toolError) {
         if (isAIRunCancelledError(toolError, effectiveSignal)) {
