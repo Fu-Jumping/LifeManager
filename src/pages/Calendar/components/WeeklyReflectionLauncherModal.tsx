@@ -389,7 +389,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                     </div>
                 )}
                 <p className="calendar-reflection-launcher__privacy">
-                    复盘内容只保存在本机（数据分级 S1），不会进入云同步；行动确认走统一的 AI 动作通道，可随时撤销。
+                    复盘内容仅保存在本机设备（数据分级 S1）；行动确认走统一的 AI 动作通道，可随时撤销。
                 </p>
             </div>
 

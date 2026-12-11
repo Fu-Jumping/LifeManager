@@ -112,7 +112,6 @@ const createSettingsSnapshot = () => ({
       tomorrowTasks: true,
     },
   },
-  sync: {},
   ai: {
     providerPreset: 'openai',
     baseUrl: 'https://api.openai.com/v1',

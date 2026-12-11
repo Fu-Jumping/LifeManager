@@ -10,7 +10,6 @@ describe('progressRepository', () => {
         readCollection: vi.fn(async () => undefined),
         writeCollection: vi.fn(),
         replaceSnapshot: vi.fn(),
-        applySyncRecords: vi.fn(),
         updateCollection: vi.fn(),
       } as any,
     });

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  USER_SETTINGS_PATHS,
-  applyUserSettingsPathMetadata,
+  mergeSettingsWithBase,
   normalizeSettings,
 } from './settings';
 
@@ -35,72 +34,38 @@ describe('daily summary section settings', () => {
     });
   });
 
-  it('tracks daily summary section changes as independent user settings paths', () => {
+  it('merges partial daily summary section visibility updates', () => {
     const before = normalizeSettings({}).settings;
-    const after = applyUserSettingsPathMetadata(
-      before,
-      {
-        dailySummary: {
-          sections: {
-            focus: false,
-          },
+    const after = mergeSettingsWithBase(before, {
+      dailySummary: {
+        sections: {
+          focus: false,
         },
       },
-      '2026-04-13T09:00:00.000Z',
-    );
+    });
 
-    expect(USER_SETTINGS_PATHS).toContain('dailySummary.sections.focus');
-    expect(USER_SETTINGS_PATHS).toContain('dailySummary.sections.tomorrowTasks');
     expect(after.dailySummary.sections.focus).toBe(false);
-    expect(
-      after.syncMetadata?.userSettingsPathUpdatedAt?.['dailySummary.sections.focus'],
-    ).toBe('2026-04-13T09:00:00.000Z');
-    expect(
-      after.syncMetadata?.userSettingsPathUpdatedAt?.['dailySummary.sections.sleep'],
-    ).toBeNull();
-    expect(
-      after.syncMetadata?.userSettingsPathOperations?.['dailySummary.sections.focus'],
-    ).toBe('upsert');
-    expect(
-      after.syncMetadata?.userSettingsPathOperations?.['dailySummary.sections.sleep'],
-    ).toBeNull();
+    expect(after.dailySummary.sections.sleep).toBe(true);
+    expect(after.dailySummary.sections.tomorrowTasks).toBe(true);
   });
 
-  it('marks a reset to the default daily summary section visibility as delete', () => {
+  it('allows resetting daily summary section visibility back to true', () => {
     const before = normalizeSettings({
       dailySummary: {
         sections: {
           focus: false,
         },
       },
-      syncMetadata: {
-        userSettingsPathUpdatedAt: {
-          'dailySummary.sections.focus': '2026-04-13T08:30:00.000Z',
-        },
-        userSettingsPathOperations: {
-          'dailySummary.sections.focus': 'upsert',
-        },
-      },
     }).settings;
 
-    const afterReset = applyUserSettingsPathMetadata(
-      before,
-      {
-        dailySummary: {
-          sections: {
-            focus: true,
-          },
+    const afterReset = mergeSettingsWithBase(before, {
+      dailySummary: {
+        sections: {
+          focus: true,
         },
       },
-      '2026-04-13T09:30:00.000Z',
-    );
+    });
 
     expect(afterReset.dailySummary.sections.focus).toBe(true);
-    expect(
-      afterReset.syncMetadata?.userSettingsPathUpdatedAt?.['dailySummary.sections.focus'],
-    ).toBe('2026-04-13T09:30:00.000Z');
-    expect(
-      afterReset.syncMetadata?.userSettingsPathOperations?.['dailySummary.sections.focus'],
-    ).toBe('delete');
   });
 });

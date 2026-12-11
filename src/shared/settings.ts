@@ -4,13 +4,6 @@ import type {
   DeviceSettings,
   NormalizedSettings,
   UserSettings,
-  UserSettingsEnvelope,
-  UserSettingsPath,
-  UserSettingsPathOperation,
-  UserSettingsPathOperations,
-  UserSettingsPathUpdatedAt,
-  UserSettingsSyncMetadata,
-  UserSettingsSyncMetadataPatch,
 } from '../types';
 import {
   getAIProviderPreset,
@@ -49,49 +42,6 @@ export const normalizeUiZoomFactor = (value: unknown): number => {
   const clamped = Math.min(MAX_UI_ZOOM_FACTOR, Math.max(MIN_UI_ZOOM_FACTOR, value));
   return Math.round(clamped * 100) / 100;
 };
-
-export const USER_SETTINGS_PATHS: UserSettingsPath[] = [
-  'general.username',
-  'general.avatar',
-  'general.theme',
-  'general.signature',
-  'general.greetings',
-  'companion.useCustomName',
-  'companion.customName',
-  'companion.tone',
-  'companion.nameUsage',
-  'companion.lateNightCare',
-  'companion.focusCare',
-  'schedule.startHour',
-  'schedule.endHour',
-  'schedule.startOfWeek',
-  'schedule.dayStartHour',
-  'schedule.timeFormat',
-  'schedule.dateFormat',
-  'schedule.dateSeparator',
-  'focus.defaultDuration',
-  'focus.allowManualEntry',
-  'focus.pomodoro',
-  'focus.sounds.enabled',
-  'focus.display.clockMode',
-  'focus.display.clockHourCycle',
-  'focus.display.showClockSeconds',
-  'focus.display.fontFamily',
-  'focus.display.timeSize',
-  'notifications.dailySummary.enabled',
-  'notifications.dailySummary.time',
-  'notifications.focusReminder.enabled',
-  'notifications.focusReminder.interval',
-  'diet.dailyWaterGoal',
-  'dailySummary.sections.sleep',
-  'dailySummary.sections.focus',
-  'dailySummary.sections.diet',
-  'dailySummary.sections.journal',
-  'dailySummary.sections.tasks',
-  'dailySummary.sections.projectProgress',
-  'dailySummary.sections.habits',
-  'dailySummary.sections.tomorrowTasks',
-];
 
 export const DEFAULT_DAILY_SUMMARY_SECTIONS: AppSettings['dailySummary']['sections'] = {
   sleep: true,
@@ -184,9 +134,6 @@ export const DEFAULT_DEVICE_SETTINGS: DeviceSettings = {
     themeTimeAuto: false,
     uiZoomFactor: DEFAULT_UI_ZOOM_FACTOR,
   },
-  sync: {
-    serverBaseUrl: undefined,
-  },
   ai: {
     providerPreset: 'openai',
     baseUrl: 'https://api.openai.com/v1',
@@ -203,57 +150,6 @@ export const DEFAULT_DEVICE_SETTINGS: DeviceSettings = {
     },
   },
 };
-
-export const createDefaultUserSettingsPathUpdatedAt = (): UserSettingsPathUpdatedAt =>
-  Object.fromEntries(USER_SETTINGS_PATHS.map((path) => [path, null])) as UserSettingsPathUpdatedAt;
-
-export const createDefaultUserSettingsPathOperations = (): UserSettingsPathOperations =>
-  Object.fromEntries(USER_SETTINGS_PATHS.map((path) => [path, null])) as UserSettingsPathOperations;
-
-const normalizeUserSettingsPathUpdatedAt = (
-  value?: Partial<UserSettingsPathUpdatedAt>,
-): UserSettingsPathUpdatedAt => {
-  const normalized = createDefaultUserSettingsPathUpdatedAt();
-
-  USER_SETTINGS_PATHS.forEach((path) => {
-    const nextValue = value?.[path];
-    normalized[path] =
-      nextValue === null || typeof nextValue === 'string' ? nextValue : normalized[path];
-  });
-
-  return normalized;
-};
-
-const isUserSettingsPathOperation = (
-  value: unknown,
-): value is UserSettingsPathOperation => value === 'upsert' || value === 'delete';
-
-const normalizeUserSettingsPathOperations = (
-  value?: Partial<UserSettingsPathOperations>,
-): UserSettingsPathOperations => {
-  const normalized = createDefaultUserSettingsPathOperations();
-
-  USER_SETTINGS_PATHS.forEach((path) => {
-    const nextValue = value?.[path];
-    normalized[path] =
-      nextValue === null || isUserSettingsPathOperation(nextValue)
-        ? nextValue
-        : normalized[path];
-  });
-
-  return normalized;
-};
-
-export const normalizeUserSettingsSyncMetadata = (
-  metadata?: UserSettingsSyncMetadataPatch,
-): UserSettingsSyncMetadata => ({
-  userSettingsPathUpdatedAt: normalizeUserSettingsPathUpdatedAt(
-    metadata?.userSettingsPathUpdatedAt,
-  ),
-  userSettingsPathOperations: normalizeUserSettingsPathOperations(
-    metadata?.userSettingsPathOperations,
-  ),
-});
 
 export const DEFAULT_SETTINGS: AppSettings = {
   general: {
@@ -288,22 +184,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
       ...DEFAULT_USER_SETTINGS.dailySummary.sections,
     },
   },
-  sync: {
-    ...DEFAULT_DEVICE_SETTINGS.sync,
-  },
   ai: {
     ...DEFAULT_DEVICE_SETTINGS.ai,
   },
-  syncMetadata: normalizeUserSettingsSyncMetadata(),
-};
-
-const normalizeSyncServerBaseUrl = (value: unknown): string | undefined => {
-  if (typeof value !== 'string') {
-    return undefined;
-  }
-
-  const trimmed = value.trim().replace(/\/+$/, '');
-  return trimmed.length > 0 ? trimmed : undefined;
 };
 
 const normalizeOptionalString = (value: unknown): string | undefined => {
@@ -647,8 +530,6 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
   );
 
   return {
-    ...base,
-    ...settings,
     general: {
       ...base.general,
       ...settings?.general,
@@ -710,13 +591,6 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
         ...settings?.dailySummary?.sections,
       },
     },
-    sync: {
-      ...base.sync,
-      ...settings?.sync,
-      serverBaseUrl: normalizeSyncServerBaseUrl(
-        settings?.sync?.serverBaseUrl ?? base.sync?.serverBaseUrl,
-      ),
-    },
     ai: (() => {
       const lastValidation = normalizeAIConnectionValidationResult(
         settings?.ai?.lastValidation ?? base.ai?.lastValidation,
@@ -747,16 +621,6 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
         ),
       };
     })(),
-    syncMetadata: normalizeUserSettingsSyncMetadata({
-      userSettingsPathUpdatedAt: {
-        ...base.syncMetadata?.userSettingsPathUpdatedAt,
-        ...settings?.syncMetadata?.userSettingsPathUpdatedAt,
-      },
-      userSettingsPathOperations: {
-        ...base.syncMetadata?.userSettingsPathOperations,
-        ...settings?.syncMetadata?.userSettingsPathOperations,
-      },
-    }),
   };
 };
 
@@ -768,7 +632,6 @@ export const mergeSettingsPatch = (
   settings?: AppSettingsPatch,
 ): AppSettings => mergeSettingsWithBase(mergeSettings(base), settings);
 
-// Only values returned here participate in path-level sync metadata and cross-device merge.
 const buildUserSettings = (settings: AppSettings): UserSettings => ({
   general: {
     username: settings.general.username,
@@ -821,175 +684,19 @@ const buildDeviceSettings = (settings: AppSettings): DeviceSettings => ({
     themeTimeAuto: settings.interface.themeTimeAuto,
     uiZoomFactor: settings.interface.uiZoomFactor,
   },
-  sync: {
-    serverBaseUrl: settings.sync.serverBaseUrl,
-  },
   ai: {
     ...settings.ai,
   },
 });
 
-const getUserSettingsPathValue = (settings: UserSettings, path: UserSettingsPath): unknown => {
-  switch (path) {
-    case 'general.username':
-      return settings.general.username;
-    case 'general.avatar':
-      return settings.general.avatar;
-    case 'general.theme':
-      return settings.general.theme;
-    case 'general.signature':
-      return settings.general.signature;
-    case 'general.greetings':
-      return settings.general.greetings;
-    case 'companion.useCustomName':
-      return settings.companion.useCustomName;
-    case 'companion.customName':
-      return settings.companion.customName;
-    case 'companion.tone':
-      return settings.companion.tone;
-    case 'companion.nameUsage':
-      return settings.companion.nameUsage;
-    case 'companion.lateNightCare':
-      return settings.companion.lateNightCare;
-    case 'companion.focusCare':
-      return settings.companion.focusCare;
-    case 'schedule.startHour':
-      return settings.schedule.startHour;
-    case 'schedule.endHour':
-      return settings.schedule.endHour;
-    case 'schedule.startOfWeek':
-      return settings.schedule.startOfWeek;
-    case 'schedule.dayStartHour':
-      return settings.schedule.dayStartHour;
-    case 'schedule.timeFormat':
-      return settings.schedule.timeFormat;
-    case 'schedule.dateFormat':
-      return settings.schedule.dateFormat;
-    case 'schedule.dateSeparator':
-      return settings.schedule.dateSeparator;
-    case 'focus.defaultDuration':
-      return settings.focus.defaultDuration;
-    case 'focus.allowManualEntry':
-      return settings.focus.allowManualEntry;
-    case 'focus.pomodoro':
-      return settings.focus.pomodoro;
-    case 'focus.sounds.enabled':
-      return settings.focus.sounds.enabled;
-    case 'focus.display.clockMode':
-      return settings.focus.display.clockMode;
-    case 'focus.display.clockHourCycle':
-      return settings.focus.display.clockHourCycle;
-    case 'focus.display.showClockSeconds':
-      return settings.focus.display.showClockSeconds;
-    case 'focus.display.fontFamily':
-      return settings.focus.display.fontFamily;
-    case 'focus.display.timeSize':
-      return settings.focus.display.timeSize;
-    case 'notifications.dailySummary.enabled':
-      return settings.notifications.dailySummary.enabled;
-    case 'notifications.dailySummary.time':
-      return settings.notifications.dailySummary.time;
-    case 'notifications.focusReminder.enabled':
-      return settings.notifications.focusReminder.enabled;
-    case 'notifications.focusReminder.interval':
-      return settings.notifications.focusReminder.interval;
-    case 'diet.dailyWaterGoal':
-      return settings.diet.dailyWaterGoal;
-    case 'dailySummary.sections.sleep':
-      return settings.dailySummary.sections.sleep;
-    case 'dailySummary.sections.focus':
-      return settings.dailySummary.sections.focus;
-    case 'dailySummary.sections.diet':
-      return settings.dailySummary.sections.diet;
-    case 'dailySummary.sections.journal':
-      return settings.dailySummary.sections.journal;
-    case 'dailySummary.sections.tasks':
-      return settings.dailySummary.sections.tasks;
-    case 'dailySummary.sections.projectProgress':
-      return settings.dailySummary.sections.projectProgress;
-    case 'dailySummary.sections.habits':
-      return settings.dailySummary.sections.habits;
-    case 'dailySummary.sections.tomorrowTasks':
-      return settings.dailySummary.sections.tomorrowTasks;
-    default:
-      return null;
-  }
-};
-
-export const isSamePathValue = (left: unknown, right: unknown): boolean => {
-  if (left === right) {
-    return true;
-  }
-
-  if (
-    left !== null &&
-    right !== null &&
-    typeof left === 'object' &&
-    typeof right === 'object'
-  ) {
-    return JSON.stringify(left) === JSON.stringify(right);
-  }
-
-  return false;
-};
-
-export const applyUserSettingsPathMetadata = (
-  previousSettings?: AppSettingsPatch,
-  nextSettings?: AppSettingsPatch,
-  nowIso = new Date().toISOString(),
-): AppSettings => {
-  const previousMerged = mergeSettings(previousSettings);
-  const nextMerged = mergeSettingsWithBase(previousMerged, nextSettings);
-  const previousUserSettings = buildUserSettings(previousMerged);
-  const nextUserSettings = buildUserSettings(nextMerged);
-  const nextPathUpdatedAt = {
-    ...previousMerged.syncMetadata?.userSettingsPathUpdatedAt,
-  } as UserSettingsPathUpdatedAt;
-  const nextPathOperations = {
-    ...previousMerged.syncMetadata?.userSettingsPathOperations,
-  } as UserSettingsPathOperations;
-
-  USER_SETTINGS_PATHS.forEach((path) => {
-    const nextValue = getUserSettingsPathValue(nextUserSettings, path);
-    const didChange = !isSamePathValue(
-      getUserSettingsPathValue(previousUserSettings, path),
-      nextValue,
-    );
-
-    nextPathUpdatedAt[path] = didChange
-      ? nowIso
-      : previousMerged.syncMetadata?.userSettingsPathUpdatedAt?.[path] ?? null;
-    nextPathOperations[path] = didChange
-      ? (isSamePathValue(
-          nextValue,
-          getUserSettingsPathValue(DEFAULT_USER_SETTINGS, path),
-        )
-          ? 'delete'
-          : 'upsert')
-      : previousMerged.syncMetadata?.userSettingsPathOperations?.[path] ?? null;
-  });
-
-  return mergeSettingsWithBase(nextMerged, {
-    syncMetadata: {
-      userSettingsPathUpdatedAt: nextPathUpdatedAt,
-      userSettingsPathOperations: nextPathOperations,
-    },
-  });
-};
-
 export const normalizeSettings = (settings?: AppSettingsPatch): NormalizedSettings => {
   const merged = mergeSettings(settings);
   const userSettings = buildUserSettings(merged);
   const deviceSettings = buildDeviceSettings(merged);
-  const userSettingsEnvelope: UserSettingsEnvelope = {
-    values: userSettings,
-    metadata: normalizeUserSettingsSyncMetadata(merged.syncMetadata),
-  };
 
   return {
     settings: merged,
     userSettings,
     deviceSettings,
-    userSettingsEnvelope,
   };
 };

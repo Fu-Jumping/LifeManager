@@ -46,7 +46,7 @@ export const ReflectionConsentModal: React.FC<ReflectionConsentModalProps> = ({
       <div className="weekly-reflection-preview" data-testid="reflection-consent-body">
         <p className="weekly-reflection-preview-copy">
           将把以下最近 7 天（{pack ? `${pack.weekStart} 至 ${pack.weekEnd}` : '复盘窗口'}）的数据摘要
-          发送给你配置的 AI 服务（{providerModel ?? '当前模型'}），生成结果只保存在本机，不会进入云同步。
+          发送给你配置的 AI 服务（{providerModel ?? '当前模型'}），生成结果仅保存在本机设备。
         </p>
         <ul className="weekly-reflection-preview-list" data-testid="reflection-consent-coverage">
           {COVERAGE_ROWS.map((row) => (

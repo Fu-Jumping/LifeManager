@@ -96,7 +96,6 @@ const createRepository = (collections: {
         readCollection: vi.fn(async (key: keyof typeof state) => state[key]),
         writeCollection,
         replaceSnapshot: vi.fn(),
-        applySyncRecords: vi.fn(),
         updateCollection: vi.fn(),
       } as never,
     }),

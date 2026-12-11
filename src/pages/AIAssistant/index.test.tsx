@@ -301,7 +301,6 @@ const createSettingsSnapshot = (aiOverrides: Record<string, unknown> = {}) => ({
       tomorrowTasks: true,
     },
   },
-  sync: {},
   ai: {
     providerPreset: 'openai',
     baseUrl: 'https://api.openai.com/v1',

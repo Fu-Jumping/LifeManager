@@ -35,9 +35,6 @@ const createMainProcessAppRepository = (): AppRepository => ({
     await db.write();
     return cloneDBData(db.data);
   },
-  applySyncRecords: async () => {
-    throw new Error('applySyncRecords is unavailable in focus session command adapter');
-  },
   updateCollection: async <K extends keyof DBData>(
     key: K,
     updater: (current: DBData[K], snapshot: DBData) => DBData[K],

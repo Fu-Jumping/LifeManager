@@ -336,7 +336,7 @@ export const ReflectionLetterSummaryCard = ({
           </button>
         </div>
         <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal' }}>
-          复盘内容只保存在本机（数据分级 S1），不会进入云同步。
+          复盘内容仅保存在本机设备（数据分级 S1）。
         </p>
       </div>
     </section>

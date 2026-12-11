@@ -20,7 +20,6 @@ vi.mock('../../../services/db', () => ({
   updateDB: vi.fn(async () => ({})),
   prewarmDB: vi.fn(async () => ({})),
   replaceAllData: vi.fn(async () => ({})),
-  applySyncRecords: vi.fn(async () => ({})),
 }));
 
 vi.mock('./HealthRecentRail', () => ({

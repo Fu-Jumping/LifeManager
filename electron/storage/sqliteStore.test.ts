@@ -111,7 +111,6 @@ const fixtureSettings = {
       tomorrowTasks: true,
     },
   },
-  sync: {},
   ai: {
     providerPreset: 'openai-compatible',
     enableStreaming: true,

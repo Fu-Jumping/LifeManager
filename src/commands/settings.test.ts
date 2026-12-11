@@ -84,13 +84,6 @@ describe('settings commands', () => {
     );
     expect(result.userSettings.general.theme).toBe('sunset');
     expect(result.deviceSettings.general.exportPath).toBe('C:\\Exports');
-    expect(result.settings.syncMetadata?.userSettingsPathOperations?.['general.theme']).toBe(
-      'upsert',
-    );
-    expect(result.settings.syncMetadata?.userSettingsPathUpdatedAt?.['general.theme']).toEqual(
-      expect.any(String),
-    );
-    expect(result.settings.syncMetadata?.userSettingsPathOperations?.['general.username']).toBeNull();
   });
 
   it('updates device settings without mutating user settings values', async () => {
@@ -99,9 +92,6 @@ describe('settings commands', () => {
         username: 'Sky',
         theme: 'sunrise',
         exportPath: 'C:\\Exports',
-      },
-      sync: {
-        serverBaseUrl: 'https://sync.example.com/api',
       },
       focus: {
         defaultDuration: 45,
@@ -126,9 +116,6 @@ describe('settings commands', () => {
       general: {
         exportPath: 'D:\\Exports',
       },
-      sync: {
-        serverBaseUrl: 'https://sync-2.example.com/api/',
-      },
       interface: {
         closeAction: 'tray',
       },
@@ -151,19 +138,11 @@ describe('settings commands', () => {
         interface: expect.objectContaining({
           closeAction: 'tray',
         }),
-        sync: expect.objectContaining({
-          serverBaseUrl: 'https://sync-2.example.com/api',
-        }),
       }),
     );
     expect(result.userSettings.general.username).toBe('Sky');
     expect(result.deviceSettings.general.exportPath).toBe('D:\\Exports');
-    expect(result.deviceSettings.sync.serverBaseUrl).toBe(
-      'https://sync-2.example.com/api',
-    );
     expect(result.settings.interface.closeAction).toBe('tray');
-    expect(result.settings.syncMetadata?.userSettingsPathOperations?.['general.username']).toBeNull();
-    expect(result.settings.syncMetadata?.userSettingsPathOperations?.['notifications.dailySummary.time']).toBeNull();
   });
 
   it('treats AI settings as device-local fields', async () => {
@@ -224,6 +203,5 @@ describe('settings commands', () => {
       lastValidation: expect.objectContaining(createValidationResult()),
     }));
     expect(result.userSettings).not.toHaveProperty('ai');
-    expect(result.settings.syncMetadata?.userSettingsPathOperations?.['general.username']).toBeNull();
   });
 });

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_USER_SETTINGS,
-  applyUserSettingsPathMetadata,
+  DEFAULT_SETTINGS,
+  mergeSettings,
+  mergeSettingsWithBase,
   normalizeSettings,
 } from './settings';
+import type { AppSettingsPatch } from '../types';
 import type { AIConnectionValidationResult } from './ai/providerTypes';
 
 const createValidationResult = (
@@ -60,7 +62,7 @@ const createValidationResult = (
   ...overrides,
 });
 
-describe('shared settings sync metadata', () => {
+describe('shared settings normalization', () => {
   it('normalizes legacy theme values while keeping valid soil accent in merged settings', () => {
     expect(normalizeSettings({ general: { theme: 'soil' } }).settings.general.theme).toBe('soil');
     expect(normalizeSettings({ general: { theme: 'dark' } }).settings.general.theme).toBe('emerald');
@@ -68,19 +70,13 @@ describe('shared settings sync metadata', () => {
     expect(normalizeSettings({ general: { theme: 'system' } }).settings.general.theme).toBe('emerald');
   });
 
-  it('keeps active accent values in user settings metadata', () => {
+  it('keeps active accent values in user settings', () => {
     const normalized = normalizeSettings({ general: { theme: 'sunset' } });
 
     expect(normalized.userSettings.general.theme).toBe('sunset');
   });
 
-  it('keeps 4x6 appearance fields device-local in interface settings without polluting USER_SETTINGS_PATHS', async () => {
-    const { USER_SETTINGS_PATHS } = await import('./settings');
-    expect(USER_SETTINGS_PATHS).not.toContain('interface.colorModePref');
-    expect(USER_SETTINGS_PATHS).not.toContain('interface.themeAccent');
-    expect(USER_SETTINGS_PATHS).not.toContain('interface.themeTimeAuto');
-    expect(USER_SETTINGS_PATHS).not.toContain('interface.uiZoomFactor');
-
+  it('keeps 4x6 appearance fields device-local in interface settings', () => {
     const normalized = normalizeSettings({
       interface: {
         colorModePref: 'schedule',
@@ -98,7 +94,7 @@ describe('shared settings sync metadata', () => {
     expect(normalized.settings.interface.themeAccent).toBe('soil');
     expect(normalized.settings.interface.themeTimeAuto).toBe(true);
     expect(normalized.settings.interface.uiZoomFactor).toBe(1.2);
-    expect(normalized.userSettings.interface).toBeUndefined();
+    expect(normalized.userSettings).not.toHaveProperty('interface');
 
     expect(normalizeSettings({}).settings.interface.uiZoomFactor).toBe(1.1);
     expect(normalizeSettings({ interface: { uiZoomFactor: 0.2 } }).settings.interface.uiZoomFactor).toBe(0.5);
@@ -113,16 +109,13 @@ describe('shared settings sync metadata', () => {
     expect(migratedAuto.settings.general.theme).toBe('emerald');
   });
 
-  it('normalizes user/device settings split with a full path metadata envelope', () => {
+  it('normalizes user/device settings split', () => {
     const validation = createValidationResult();
     const normalized = normalizeSettings({
       general: {
         username: 'Sky',
         theme: 'light',
         exportPath: 'C:\\Exports',
-      },
-      sync: {
-        serverBaseUrl: ' https://sync.example.com/api/ ',
       },
       focus: {
         defaultDuration: 45,
@@ -140,22 +133,11 @@ describe('shared settings sync metadata', () => {
         lastValidatedAt: '2026-03-23T09:05:00.000Z',
         lastValidation: validation,
       },
-      syncMetadata: {
-        userSettingsPathUpdatedAt: {
-          'general.username': '2026-03-23T09:00:00.000Z',
-        },
-        userSettingsPathOperations: {
-          'general.username': 'upsert',
-        },
-      },
     });
 
     expect(normalized.userSettings.general.username).toBe('Sky');
     expect(normalized.userSettings.focus.defaultDuration).toBe(45);
     expect(normalized.deviceSettings.general.exportPath).toBe('C:\\Exports');
-    expect(normalized.deviceSettings.sync.serverBaseUrl).toBe(
-      'https://sync.example.com/api',
-    );
     expect(normalized.deviceSettings.ai).toEqual({
       providerPreset: 'openai',
       baseUrl: 'https://api.openai.com/v1',
@@ -177,17 +159,9 @@ describe('shared settings sync metadata', () => {
     });
     expect(normalized.deviceSettings.focus.sounds.volume).toBe(30);
     expect(normalized.userSettings).not.toHaveProperty('ai');
-    expect(normalized.userSettingsEnvelope.metadata.userSettingsPathUpdatedAt['general.username']).toBe(
-      '2026-03-23T09:00:00.000Z',
-    );
-    expect(normalized.userSettingsEnvelope.metadata.userSettingsPathUpdatedAt['focus.defaultDuration']).toBeNull();
-    expect(normalized.userSettingsEnvelope.metadata.userSettingsPathOperations['general.username']).toBe(
-      'upsert',
-    );
-    expect(normalized.userSettingsEnvelope.metadata.userSettingsPathOperations['focus.defaultDuration']).toBeNull();
   });
 
-  it('normalizes focus display settings as syncable user settings', () => {
+  it('normalizes focus display settings', () => {
     const normalized = normalizeSettings({});
 
     expect(normalized.settings.focus.display).toEqual({
@@ -200,9 +174,9 @@ describe('shared settings sync metadata', () => {
     expect(normalized.userSettings.focus.display).toEqual(normalized.settings.focus.display);
   });
 
-  it('tracks focus display settings as independent user settings paths', () => {
+  it('merges focus display settings overrides cleanly', () => {
     const before = normalizeSettings({}).settings;
-    const after = applyUserSettingsPathMetadata(before, {
+    const after = mergeSettingsWithBase(before, {
       focus: {
         display: {
           clockMode: 'both',
@@ -212,7 +186,7 @@ describe('shared settings sync metadata', () => {
           timeSize: 'large',
         },
       },
-    }, '2026-06-06T03:00:00.000Z');
+    });
 
     expect(after.focus.display).toEqual({
       clockMode: 'both',
@@ -221,169 +195,9 @@ describe('shared settings sync metadata', () => {
       fontFamily: "'Georgia', 'Times New Roman', serif",
       timeSize: 'large',
     });
-    expect(after.syncMetadata?.userSettingsPathUpdatedAt?.['focus.display.clockMode']).toBe(
-      '2026-06-06T03:00:00.000Z',
-    );
-    expect(after.syncMetadata?.userSettingsPathUpdatedAt?.['focus.display.clockHourCycle']).toBe(
-      '2026-06-06T03:00:00.000Z',
-    );
-    expect(after.syncMetadata?.userSettingsPathUpdatedAt?.['focus.display.showClockSeconds']).toBe(
-      '2026-06-06T03:00:00.000Z',
-    );
-    expect(after.syncMetadata?.userSettingsPathUpdatedAt?.['focus.display.fontFamily']).toBe(
-      '2026-06-06T03:00:00.000Z',
-    );
-    expect(after.syncMetadata?.userSettingsPathUpdatedAt?.['focus.display.timeSize']).toBe(
-      '2026-06-06T03:00:00.000Z',
-    );
-    expect(after.syncMetadata?.userSettingsPathOperations?.['focus.display.clockMode']).toBe('upsert');
-    expect(after.syncMetadata?.userSettingsPathOperations?.['focus.display.clockHourCycle']).toBe('upsert');
-    expect(after.syncMetadata?.userSettingsPathOperations?.['focus.display.showClockSeconds']).toBe('upsert');
-    expect(after.syncMetadata?.userSettingsPathOperations?.['focus.display.fontFamily']).toBe('upsert');
-    expect(after.syncMetadata?.userSettingsPathOperations?.['focus.display.timeSize']).toBe('upsert');
   });
 
-  it('updates metadata only for changed syncable user settings paths', () => {
-    const before = normalizeSettings({
-      general: {
-        username: DEFAULT_USER_SETTINGS.general.username,
-        theme: 'auto',
-        exportPath: 'C:\\Exports',
-      },
-    }).settings;
-
-    const afterUserChange = applyUserSettingsPathMetadata(
-      before,
-      {
-        general: {
-          username: 'Sky',
-        },
-      },
-      '2026-03-23T10:00:00.000Z',
-    );
-
-    expect(afterUserChange.general.username).toBe('Sky');
-    expect(afterUserChange.syncMetadata?.userSettingsPathUpdatedAt?.['general.username']).toBe(
-      '2026-03-23T10:00:00.000Z',
-    );
-    expect(afterUserChange.syncMetadata?.userSettingsPathUpdatedAt?.['general.theme']).toBeNull();
-    expect(afterUserChange.syncMetadata?.userSettingsPathOperations?.['general.username']).toBe(
-      'upsert',
-    );
-    expect(afterUserChange.syncMetadata?.userSettingsPathOperations?.['general.theme']).toBeNull();
-
-    const afterDeviceChange = applyUserSettingsPathMetadata(
-      afterUserChange,
-      {
-        general: {
-          exportPath: 'D:\\Exports',
-        },
-        sync: {
-          serverBaseUrl: 'https://sync-2.example.com/api/',
-        },
-        interface: {
-          closeAction: 'tray',
-        },
-      },
-      '2026-03-23T11:00:00.000Z',
-    );
-
-    expect(afterDeviceChange.general.exportPath).toBe('D:\\Exports');
-    expect(afterDeviceChange.sync?.serverBaseUrl).toBe(
-      'https://sync-2.example.com/api',
-    );
-    expect(afterDeviceChange.interface.closeAction).toBe('tray');
-    expect(afterDeviceChange.ai).toEqual({
-      providerPreset: 'openai',
-      baseUrl: 'https://api.openai.com/v1',
-      model: undefined,
-      // 流式开关默认开启（真流式落地后设置语义成立）。
-      enableStreaming: true,
-      allowWellnessWrites: true,
-      lastValidatedAt: null,
-      lastValidation: null,
-      weeklyReflectionSchedule: {
-        enabled: false,
-        weekday: 'sunday',
-        lastPromptedDate: null,
-      },
-    });
-    expect(afterDeviceChange.syncMetadata?.userSettingsPathUpdatedAt?.['general.username']).toBe(
-      '2026-03-23T10:00:00.000Z',
-    );
-    expect(afterDeviceChange.syncMetadata?.userSettingsPathUpdatedAt?.['notifications.dailySummary.time']).toBeNull();
-    expect(afterDeviceChange.syncMetadata?.userSettingsPathOperations?.['general.username']).toBe(
-      'upsert',
-    );
-    expect(afterDeviceChange.syncMetadata?.userSettingsPathOperations?.['notifications.dailySummary.time']).toBeNull();
-  });
-
-  it('marks a previously deleted user settings path as an upsert after a local restore edit', () => {
-    const before = normalizeSettings({
-      syncMetadata: {
-        userSettingsPathUpdatedAt: {
-          'general.username': '2026-03-23T10:30:00.000Z',
-        },
-        userSettingsPathOperations: {
-          'general.username': 'delete',
-        },
-      },
-    }).settings;
-
-    const afterRestore = applyUserSettingsPathMetadata(
-      before,
-      {
-        general: {
-          username: 'Sky',
-        },
-      },
-      '2026-03-23T11:00:00.000Z',
-    );
-
-    expect(afterRestore.general.username).toBe('Sky');
-    expect(afterRestore.syncMetadata?.userSettingsPathUpdatedAt?.['general.username']).toBe(
-      '2026-03-23T11:00:00.000Z',
-    );
-    expect(afterRestore.syncMetadata?.userSettingsPathOperations?.['general.username']).toBe(
-      'upsert',
-    );
-  });
-
-  it('marks a local reset to the default user settings value as a delete tombstone', () => {
-    const before = normalizeSettings({
-      general: {
-        username: 'Sky',
-      },
-      syncMetadata: {
-        userSettingsPathUpdatedAt: {
-          'general.username': '2026-03-23T10:30:00.000Z',
-        },
-        userSettingsPathOperations: {
-          'general.username': 'upsert',
-        },
-      },
-    }).settings;
-
-    const afterReset = applyUserSettingsPathMetadata(
-      before,
-      {
-        general: {
-          username: DEFAULT_USER_SETTINGS.general.username,
-        },
-      },
-      '2026-03-23T11:00:00.000Z',
-    );
-
-    expect(afterReset.general.username).toBe(DEFAULT_USER_SETTINGS.general.username);
-    expect(afterReset.syncMetadata?.userSettingsPathUpdatedAt?.['general.username']).toBe(
-      '2026-03-23T11:00:00.000Z',
-    );
-    expect(afterReset.syncMetadata?.userSettingsPathOperations?.['general.username']).toBe(
-      'delete',
-    );
-  });
-
-  it('keeps AI settings fully local and outside the user settings envelope', () => {
+  it('keeps AI settings in deviceSettings and outside userSettings', () => {
     const validation = createValidationResult({
       providerPreset: 'deepseek',
       normalizedBaseUrl: 'https://api.deepseek.com',
@@ -396,21 +210,17 @@ describe('shared settings sync metadata', () => {
       },
     }).settings;
 
-    const afterAiChange = applyUserSettingsPathMetadata(
-      before,
-      {
-        ai: {
-          providerPreset: 'deepseek',
-          baseUrl: ' https://api.deepseek.com/ ',
-          model: 'deepseek-chat',
-          enableStreaming: false,
-          allowWellnessWrites: false,
-          lastValidatedAt: '2026-03-23T12:30:00.000Z',
-          lastValidation: validation,
-        },
+    const afterAiChange = mergeSettingsWithBase(before, {
+      ai: {
+        providerPreset: 'deepseek',
+        baseUrl: ' https://api.deepseek.com/ ',
+        model: 'deepseek-chat',
+        enableStreaming: false,
+        allowWellnessWrites: false,
+        lastValidatedAt: '2026-03-23T12:30:00.000Z',
+        lastValidation: validation,
       },
-      '2026-03-23T13:00:00.000Z',
-    );
+    });
 
     const normalized = normalizeSettings(afterAiChange);
 
@@ -429,8 +239,46 @@ describe('shared settings sync metadata', () => {
       },
     });
     expect(normalized.userSettings).not.toHaveProperty('ai');
-    expect(normalized.userSettingsEnvelope.metadata.userSettingsPathUpdatedAt['general.username']).toBeNull();
-    expect(normalized.userSettingsEnvelope.metadata.userSettingsPathOperations['general.username']).toBeNull();
+  });
+
+  it('strips legacy sync and syncMetadata keys when merging raw DB settings', () => {
+    const rawLegacySettings = {
+      general: {
+        username: 'LegacyUser',
+      },
+      sync: {
+        serverBaseUrl: 'https://sync.example.com/api',
+      },
+      syncMetadata: {
+        userSettingsPathUpdatedAt: {
+          'general.username': '2026-03-23T09:00:00.000Z',
+        },
+        userSettingsPathOperations: {
+          'general.username': 'upsert',
+        },
+      },
+    } as unknown as AppSettingsPatch;
+
+    const merged = mergeSettings(rawLegacySettings);
+    expect(merged.general.username).toBe('LegacyUser');
+    expect('sync' in merged).toBe(false);
+    expect('syncMetadata' in merged).toBe(false);
+
+    const legacyBase = {
+      ...DEFAULT_SETTINGS,
+      sync: { serverBaseUrl: 'https://legacy.example.com' },
+      syncMetadata: { userSettingsPathUpdatedAt: {}, userSettingsPathOperations: {} },
+    } as unknown as typeof DEFAULT_SETTINGS;
+
+    const mergedWithBase = mergeSettingsWithBase(legacyBase, rawLegacySettings);
+    expect(mergedWithBase.general.username).toBe('LegacyUser');
+    expect('sync' in mergedWithBase).toBe(false);
+    expect('syncMetadata' in mergedWithBase).toBe(false);
+
+    const normalized = normalizeSettings(rawLegacySettings);
+    expect('sync' in normalized.settings).toBe(false);
+    expect('syncMetadata' in normalized.settings).toBe(false);
+    expect('sync' in normalized.deviceSettings).toBe(false);
   });
 
   it('treats ai.lastValidatedAt as a compatibility mirror of lastValidation.testedAt', () => {

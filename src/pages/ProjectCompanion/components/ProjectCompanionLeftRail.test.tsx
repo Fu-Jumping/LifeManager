@@ -12,7 +12,6 @@ vi.mock('../../../services/db', () => ({
   getDB: vi.fn(async () => ({ tasks: [], progressRecords: [], habits: [], habitRecords: [], countdowns: [] })),
   updateDB: vi.fn(),
   replaceAllData: vi.fn(),
-  applySyncRecords: vi.fn(),
 }));
 
 vi.mock('../../../components/ProgressTaskItem', () => ({ default: () => null }));

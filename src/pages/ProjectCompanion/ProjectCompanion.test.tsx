@@ -13,7 +13,6 @@ vi.mock('../../services/db', () => ({
   getDB: (...args: unknown[]) => getDB(...args),
   updateDB: vi.fn(),
   replaceAllData: vi.fn(),
-  applySyncRecords: vi.fn(),
 }));
 
 vi.mock('../HabitTracker', () => ({

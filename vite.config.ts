@@ -165,7 +165,6 @@ export default defineConfig({
     exclude: [
       ...configDefaults.exclude,
       'electron/**/*.test.ts',
-      'apps/server/**',
       '.claude/**',
       '.trae/**',
       '.codex/**',

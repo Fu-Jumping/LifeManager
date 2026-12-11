@@ -1,6 +1,5 @@
 // src/services/db.ts
 import type { DBData } from '../types';
-import type { SyncApplyResult, SyncRecordEnvelope } from '../types/sync';
 import {
   DEFAULT_DEVICE_SETTINGS,
   DEFAULT_SETTINGS,
@@ -350,21 +349,6 @@ export const replaceAllData = async (snapshot: Partial<DBData>): Promise<DBData>
   const result = await window.electronAPI.dbReplaceAll(snapshot);
   invalidateRawDbSnapshot();
   dispatchAllDBUpdated(result);
-  return result;
-};
-
-export const applySyncRecords = async (
-  records: SyncRecordEnvelope[],
-): Promise<SyncApplyResult> => {
-  if (!window.electronAPI?.dbApplySyncRecords) {
-    throw new Error('dbApplySyncRecords is unavailable');
-  }
-
-  const result = await window.electronAPI.dbApplySyncRecords(records);
-  if (result.appliedCount > 0) {
-    invalidateRawDbSnapshot();
-    dispatchAllDBUpdated(result.snapshot);
-  }
   return result;
 };
 

@@ -179,7 +179,7 @@ export interface Countdown {
   targetDate: string;
   category: string;
   color?: string;
-  /** 一句话备忘（决策 P-2）：仅本地存储，不进同步域（SYNC_DOMAINS 不含 countdowns）。 */
+  /** 一句话备忘（决策 P-2）：仅本地存储。 */
   motto?: string;
   createdAt: string;
 }
@@ -524,7 +524,7 @@ export interface FocusDisplaySettings {
   timeSize: FocusTimeSize;
 }
 
-/** 周复盘定时提醒（设备级，不进同步）：仅周五/六/日/周一可选，每周最多一次应用内提示。 */
+/** 周复盘定时提醒（本机设置）：仅周五/六/日/周一可选，每周最多一次应用内提示。 */
 export type ReflectionScheduleWeekday = 'monday' | 'friday' | 'saturday' | 'sunday';
 
 export interface WeeklyReflectionScheduleSettings {
@@ -588,7 +588,7 @@ export interface StartupSnapshot extends StartupThemeSnapshot {
   showSplashScreen: boolean;
 }
 
-/** 番茄钟循环配置。整组作为单条 userSettings 路径参与跨设备同步。 */
+/** 番茄钟循环配置。 */
 export interface PomodoroSettings {
   enabled: boolean;
   rounds: number;
@@ -663,9 +663,6 @@ export interface AppSettings {
   dailySummary: {
     sections: DailySummarySections;
   };
-  sync: {
-    serverBaseUrl?: string;
-  };
   ai: {
     providerPreset: AIProviderPreset;
     baseUrl?: string;
@@ -676,66 +673,6 @@ export interface AppSettings {
     lastValidation?: AIConnectionValidationResult | null;
     weeklyReflectionSchedule?: WeeklyReflectionScheduleSettings;
   };
-  syncMetadata?: UserSettingsSyncMetadata;
-}
-
-export type UserSettingsPath =
-  | 'general.username'
-  | 'general.avatar'
-  | 'general.theme'
-  | 'general.signature'
-  | 'general.greetings'
-  | 'companion.useCustomName'
-  | 'companion.customName'
-  | 'companion.tone'
-  | 'companion.nameUsage'
-  | 'companion.lateNightCare'
-  | 'companion.focusCare'
-  | 'schedule.startHour'
-  | 'schedule.endHour'
-  | 'schedule.startOfWeek'
-  | 'schedule.dayStartHour'
-  | 'schedule.timeFormat'
-  | 'schedule.dateFormat'
-  | 'schedule.dateSeparator'
-  | 'focus.defaultDuration'
-  | 'focus.allowManualEntry'
-  | 'focus.pomodoro'
-  | 'focus.sounds.enabled'
-  | 'focus.display.clockMode'
-  | 'focus.display.clockHourCycle'
-  | 'focus.display.showClockSeconds'
-  | 'focus.display.fontFamily'
-  | 'focus.display.timeSize'
-  | 'notifications.dailySummary.enabled'
-  | 'notifications.dailySummary.time'
-  | 'notifications.focusReminder.enabled'
-  | 'notifications.focusReminder.interval'
-  | 'diet.dailyWaterGoal'
-  | 'dailySummary.sections.sleep'
-  | 'dailySummary.sections.focus'
-  | 'dailySummary.sections.diet'
-  | 'dailySummary.sections.journal'
-  | 'dailySummary.sections.tasks'
-  | 'dailySummary.sections.projectProgress'
-  | 'dailySummary.sections.habits'
-  | 'dailySummary.sections.tomorrowTasks';
-
-export type UserSettingsPathUpdatedAt = Record<UserSettingsPath, string | null>;
-export type UserSettingsPathOperation = 'upsert' | 'delete';
-export type UserSettingsPathOperations = Record<
-  UserSettingsPath,
-  UserSettingsPathOperation | null
->;
-
-export interface UserSettingsSyncMetadata {
-  userSettingsPathUpdatedAt: UserSettingsPathUpdatedAt;
-  userSettingsPathOperations: UserSettingsPathOperations;
-}
-
-export interface UserSettingsSyncMetadataPatch {
-  userSettingsPathUpdatedAt?: Partial<UserSettingsPathUpdatedAt>;
-  userSettingsPathOperations?: Partial<UserSettingsPathOperations>;
 }
 
 export type AppSettingsPatch = {
@@ -756,9 +693,7 @@ export type AppSettingsPatch = {
   dailySummary?: {
     sections?: Partial<AppSettings['dailySummary']['sections']>;
   };
-  sync?: Partial<AppSettings['sync']>;
   ai?: Partial<AppSettings['ai']>;
-  syncMetadata?: UserSettingsSyncMetadataPatch;
 };
 
 export type UserSettings = {
@@ -783,20 +718,13 @@ export type DeviceSettings = {
     sounds: Pick<AppSettings['focus']['sounds'], 'volume'>;
   };
   interface: AppSettings['interface'];
-  sync: AppSettings['sync'];
   ai: AppSettings['ai'];
 };
-
-export interface UserSettingsEnvelope {
-  values: UserSettings;
-  metadata: UserSettingsSyncMetadata;
-}
 
 export interface NormalizedSettings {
   settings: AppSettings;
   userSettings: UserSettings;
   deviceSettings: DeviceSettings;
-  userSettingsEnvelope: UserSettingsEnvelope;
 }
 
 export type SleepImportVendor = 'huawei' | 'xiaomi' | 'mapped';
