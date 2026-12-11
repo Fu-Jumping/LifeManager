@@ -1,0 +1,4033 @@
+import { randomUUID } from 'node:crypto';
+import { buildDailyStatsFromFocusLogs } from '../../../src/commands/focusDerived';
+import {
+  addWaterIntakeToRecords,
+  setWaterGoalOnRecords,
+  softDeleteWaterIntakeFromRecords,
+} from '../../../src/commands/waterModel';
+import { isProjectTask, syncProjectTask } from '../../../src/services/projectRules';
+import {
+  getDefaultTaskColorFromSettings,
+  getFallbackTaskQuadrant,
+  getFallbackTaskScene,
+  inferTaskSceneFromText,
+  normalizeAIAssistantTaskScene,
+} from '../../../src/shared/taskDefaults';
+import type {
+  Countdown,
+  Course,
+  CourseException,
+  CourseSchedule,
+  DailyJournal,
+  DateMode,
+  DBData,
+  DietFeeling,
+  DietRecord,
+  FocusLog,
+  FoodSource,
+  Habit,
+  HabitRecord,
+  MealType,
+  ProgressRecord,
+  Semester,
+  SleepNapSession,
+  SleepQuality,
+  SleepRecord,
+  Task,
+  TaskQuadrant,
+  TaskScene,
+  TaskStatus,
+  WeeklyReview,
+} from '../../../src/types';
+import type {
+  AgentExpectedVersion,
+  AgentToolRiskTier,
+} from '../../../src/types/aiAgent';
+import { clampDaysCount } from '../../../src/utils/dayCountProgress';
+import { toMinutes } from '../../../src/utils/progressTime';
+import {
+  captureExpectedVersions,
+  classifyWriteRisk,
+  computeIdempotencyKey,
+  verifyExpectedVersions,
+  verifyExpectedVersionsSync,
+  type ExpectedVersionRef,
+  type VersionConflict,
+} from './hitlGate';
+import type {
+  AgentRegisteredTool,
+  AgentToolContext,
+  AgentToolExecutionOutcome,
+  AgentToolValidationResult,
+} from './toolContract';
+
+export interface WriteToolsDeps {
+  getSnapshot: () => DBData;
+  mutateDB: <T>(
+    mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+  ) => Promise<T>;
+  createId?: () => string;
+  now?: () => string;
+  getExpectedVersions?: (
+    idempotencyKey: string,
+    toolCallId: string,
+  ) => AgentExpectedVersion[] | undefined;
+  hasExecutedIdempotencyKey?: (idempotencyKey: string) => boolean;
+}
+
+interface RuntimeContextWithVersions extends AgentToolContext {
+  expectedVersions?: AgentExpectedVersion[];
+  expectedVersionsByToolCallId?: Record<string, AgentExpectedVersion[]>;
+}
+
+const VALID_TASK_STATUSES: readonly TaskStatus[] = [
+  'todo',
+  'blocked',
+  'in_review',
+  'completed',
+];
+const VALID_TASK_QUADRANTS: readonly TaskQuadrant[] = [
+  'q1',
+  'q2',
+  'q3',
+  'q4',
+  'someday',
+];
+const VALID_TASK_SCENES: readonly TaskScene[] = [
+  'life',
+  'study',
+  'internship',
+  'club',
+  'self_growth',
+  'finance',
+];
+const VALID_DATE_MODES: readonly DateMode[] = ['single', 'range', 'recurring'];
+const VALID_RECURRING_FREQUENCIES = ['daily', 'weekly', 'monthly', 'yearly'] as const;
+const VALID_MEAL_TYPES: readonly MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
+const VALID_DIET_FEELINGS: readonly DietFeeling[] = [
+  'hungry',
+  'perfect',
+  'full',
+  'stuffed',
+  'greasy',
+  'light',
+];
+const VALID_HABIT_TYPES = ['boolean', 'count', 'time'] as const;
+const VALID_HABIT_TIMES = ['morning', 'afternoon', 'evening', 'any'] as const;
+const VALID_HABIT_FREQUENCIES = ['daily', 'weekly', 'monthly', 'custom'] as const;
+const VALID_COURSE_WEEK_TYPES = ['all', 'odd', 'even'] as const;
+const VALID_COURSE_EXCEPTION_TYPES = ['cancel', 'modify', 'note'] as const;
+const TASK_PATCH_ALLOWED_KEYS = new Set<string>([
+  'title',
+  'description',
+  'planDate',
+  'startDate',
+  'endDate',
+  'dateMode',
+  'recurringRule',
+  'estimatedTime',
+  'startTime',
+  'endTime',
+  'color',
+  'scene',
+  'quadrant',
+  'status',
+  'isDailyPlan',
+]);
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const isNonEmptyString = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim().length > 0;
+
+const isValidIsoDate = (value: unknown): value is string => {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return false;
+  }
+  const [year, month, day] = trimmed.split('-').map(Number);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year
+    && dt.getUTCMonth() === month - 1
+    && dt.getUTCDate() === day
+  );
+};
+
+const normalizeClockTime = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  const match = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(trimmed);
+  if (!match) {
+    return null;
+  }
+  return `${match[1]}:${match[2]}`;
+};
+
+const toMinutesOfDay = (clockTime: string): number => {
+  const [hours, minutes] = clockTime.split(':').map(Number);
+  return hours * 60 + minutes;
+};
+
+const computeClockDurationMinutes = (startTime: string, endTime: string): number => {
+  const start = toMinutesOfDay(startTime);
+  const end = toMinutesOfDay(endTime);
+  return end >= start ? end - start : end + 24 * 60 - start;
+};
+
+const clampIntRange = (value: number, min: number, max: number): number =>
+  Math.min(max, Math.max(min, Math.round(value)));
+
+const addDaysIso = (isoDate: string, days: number): string => {
+  const [year, month, day] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(year, month - 1, day + days));
+  return dt.toISOString().slice(0, 10);
+};
+
+const getWeekRangeForDate = (isoDate: string): { startDate: string; endDate: string } => {
+  const [year, month, day] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  const dow = dt.getUTCDay();
+  const offsetToMonday = dow === 0 ? -6 : 1 - dow;
+  const startDate = addDaysIso(isoDate, offsetToMonday);
+  return {
+    startDate,
+    endDate: addDaysIso(startDate, 6),
+  };
+};
+
+const resolveDefaultDate = (ctx: AgentToolContext, fallbackIso: string): string => {
+  if (ctx.activeViewContext?.selectedDate && isValidIsoDate(ctx.activeViewContext.selectedDate)) {
+    return ctx.activeViewContext.selectedDate.trim();
+  }
+  const candidate = ctx.nowIso.slice(0, 10);
+  if (isValidIsoDate(candidate)) {
+    return candidate;
+  }
+  const fbCandidate = fallbackIso.slice(0, 10);
+  return isValidIsoDate(fbCandidate) ? fbCandidate : '1970-01-01';
+};
+
+const appendTextBlock = (existingText: string | undefined, appendText: string): string => {
+  const existing = existingText?.trim() ?? '';
+  const incoming = appendText.trim();
+  if (!existing) {
+    return incoming;
+  }
+  if (!incoming) {
+    return existing;
+  }
+  return `${existing}\n\n${incoming}`;
+};
+
+const validateRecurringRule = (
+  value: unknown,
+): { ok: true; value: NonNullable<Task['recurringRule']> } | { ok: false; error: string } => {
+  if (!isPlainRecord(value)) {
+    return { ok: false, error: 'recurringRule 必须为对象' };
+  }
+  const frequency = value.frequency;
+  const interval = value.interval;
+  if (
+    typeof frequency !== 'string'
+    || !(VALID_RECURRING_FREQUENCIES as readonly string[]).includes(frequency)
+  ) {
+    return { ok: false, error: 'recurringRule.frequency 无效' };
+  }
+  if (typeof interval !== 'number' || !Number.isInteger(interval) || interval <= 0) {
+    return { ok: false, error: 'recurringRule.interval 必须为正整数' };
+  }
+  if (value.byDay !== undefined) {
+    if (
+      !Array.isArray(value.byDay)
+      || !value.byDay.every((day) => typeof day === 'number' && Number.isInteger(day) && day >= 0 && day <= 7)
+    ) {
+      return { ok: false, error: 'recurringRule.byDay 必须为整数数组' };
+    }
+  }
+  if (value.until !== undefined && !isValidIsoDate(value.until)) {
+    return { ok: false, error: 'recurringRule.until 必须为 YYYY-MM-DD' };
+  }
+
+  return {
+    ok: true,
+    value: {
+      frequency: frequency as NonNullable<Task['recurringRule']>['frequency'],
+      interval,
+      ...(Array.isArray(value.byDay) ? { byDay: value.byDay as number[] } : {}),
+      ...(typeof value.until === 'string' ? { until: value.until.trim() } : {}),
+    },
+  };
+};
+
+const validateTaskPatchObject = (
+  rawChanges: unknown,
+  requireNonEmpty: boolean,
+): { ok: true; changes: Record<string, unknown> } | { ok: false; error: string } => {
+  if (!isPlainRecord(rawChanges)) {
+    return { ok: false, error: 'changes 必须为对象' };
+  }
+
+  const normalized: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(rawChanges)) {
+    if (value === undefined) {
+      continue;
+    }
+    if (!TASK_PATCH_ALLOWED_KEYS.has(key)) {
+      return { ok: false, error: `不支持修改任务字段 "${key}"` };
+    }
+
+    switch (key) {
+      case 'title': {
+        if (!isNonEmptyString(value)) {
+          return { ok: false, error: 'title 不能为空' };
+        }
+        normalized.title = value.trim();
+        break;
+      }
+      case 'description':
+      case 'color': {
+        if (typeof value !== 'string') {
+          return { ok: false, error: `${key} 必须为字符串` };
+        }
+        normalized[key] = value.trim();
+        break;
+      }
+      case 'planDate':
+      case 'startDate':
+      case 'endDate': {
+        if (!isValidIsoDate(value)) {
+          return { ok: false, error: `${key} 必须为有效的 YYYY-MM-DD 日期` };
+        }
+        normalized[key] = value.trim();
+        break;
+      }
+      case 'dateMode': {
+        if (typeof value !== 'string' || !(VALID_DATE_MODES as readonly string[]).includes(value)) {
+          return { ok: false, error: 'dateMode 仅支持 single / range / recurring' };
+        }
+        normalized.dateMode = value;
+        break;
+      }
+      case 'recurringRule': {
+        const ruleCheck = validateRecurringRule(value);
+        if (!ruleCheck.ok) {
+          return ruleCheck;
+        }
+        normalized.recurringRule = ruleCheck.value;
+        break;
+      }
+      case 'estimatedTime': {
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+          return { ok: false, error: 'estimatedTime 必须为非负数字' };
+        }
+        normalized.estimatedTime = value;
+        break;
+      }
+      case 'startTime':
+      case 'endTime': {
+        const clock = normalizeClockTime(value);
+        if (!clock) {
+          return { ok: false, error: `${key} 必须为有效的 HH:MM 时间` };
+        }
+        normalized[key] = clock;
+        break;
+      }
+      case 'scene': {
+        if (
+          typeof value !== 'string'
+          || (!(VALID_TASK_SCENES as readonly string[]).includes(value) && value !== 'habit')
+        ) {
+          return { ok: false, error: 'scene 值无效' };
+        }
+        normalized.scene = normalizeAIAssistantTaskScene(value as TaskScene | 'habit');
+        break;
+      }
+      case 'quadrant': {
+        if (typeof value !== 'string' || !(VALID_TASK_QUADRANTS as readonly string[]).includes(value)) {
+          return { ok: false, error: 'quadrant 值无效' };
+        }
+        normalized.quadrant = value;
+        break;
+      }
+      case 'status': {
+        if (typeof value !== 'string' || !(VALID_TASK_STATUSES as readonly string[]).includes(value)) {
+          return { ok: false, error: 'status 值无效' };
+        }
+        normalized.status = value;
+        break;
+      }
+      case 'isDailyPlan': {
+        if (typeof value !== 'boolean') {
+          return { ok: false, error: 'isDailyPlan 必须为布尔值' };
+        }
+        normalized.isDailyPlan = value;
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  if (requireNonEmpty && Object.keys(normalized).length === 0) {
+    return { ok: false, error: 'changes 不能为空' };
+  }
+
+  if (
+    typeof normalized.startDate === 'string'
+    && typeof normalized.endDate === 'string'
+    && normalized.endDate < normalized.startDate
+  ) {
+    return { ok: false, error: 'endDate 不能早于 startDate' };
+  }
+
+  if (
+    normalized.dateMode === 'range'
+    && (typeof normalized.startDate !== 'string' || typeof normalized.endDate !== 'string')
+  ) {
+    return { ok: false, error: 'range 模式必须同时提供 startDate 与 endDate' };
+  }
+
+  if (normalized.dateMode === 'recurring' && normalized.endDate !== undefined) {
+    return { ok: false, error: 'recurring 模式不能同时设置 endDate' };
+  }
+
+  return { ok: true, changes: normalized };
+};
+
+const formatVersionConflictMessage = (conflicts: readonly VersionConflict[]): string => {
+  const details = conflicts
+    .map((conflict) => `${conflict.collection}:${conflict.entityId} (${conflict.reason})`)
+    .join('; ');
+  return `目标数据在审批期间已发生变化（OCC 版本冲突）：${details}`;
+};
+
+const resolveApprovalExpectedVersions = (
+  ctx: AgentToolContext,
+  deps: WriteToolsDeps,
+  args: Record<string, unknown>,
+  idempotencyKey: string,
+  toolCallId: string,
+  pendingCache: Map<string, AgentExpectedVersion[]>,
+  pendingByCallCache: Map<string, AgentExpectedVersion[]>,
+): AgentExpectedVersion[] | undefined => {
+  const runtimeCtx = ctx as RuntimeContextWithVersions;
+  if (
+    toolCallId.length > 0
+    && runtimeCtx.expectedVersionsByToolCallId
+    && Array.isArray(runtimeCtx.expectedVersionsByToolCallId[toolCallId])
+  ) {
+    return runtimeCtx.expectedVersionsByToolCallId[toolCallId];
+  }
+  if (Array.isArray(runtimeCtx.expectedVersions)) {
+    return runtimeCtx.expectedVersions;
+  }
+  const fromDeps = deps.getExpectedVersions?.(idempotencyKey, toolCallId);
+  if (Array.isArray(fromDeps)) {
+    return fromDeps;
+  }
+  if (Array.isArray(args.expectedVersions)) {
+    return args.expectedVersions as AgentExpectedVersion[];
+  }
+  return (
+    pendingCache.get(idempotencyKey)
+    ?? (toolCallId.length > 0 ? pendingByCallCache.get(`${ctx.runId}:${toolCallId}`) : undefined)
+  );
+};
+
+interface PreparedWritePlan {
+  versionRefs: ExpectedVersionRef[];
+  targetCount?: number;
+  overwritesExisting?: boolean;
+  label: string;
+  summary: string;
+  mutate: (
+    draft: DBData,
+    nowIso: string,
+    createId: () => string,
+  ) => {
+    changedKeys: Array<keyof DBData>;
+    data: unknown;
+    summary: string;
+    undoToken: string;
+    mutatedCollections: string[];
+  };
+}
+
+type PrepareWriteResult =
+  | { ok: true; plan: PreparedWritePlan }
+  | { ok: false; outcome: Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> };
+
+interface TieredWriteToolSpec {
+  name: string;
+  description: string;
+  label: string;
+  parameters: Record<string, unknown>;
+  defaultRiskTier: Exclude<AgentToolRiskTier, 'read' | 'tier_c'>;
+  validateArgs: (args: Record<string, unknown>) => AgentToolValidationResult;
+  prepare: (
+    normalizedArgs: Record<string, unknown>,
+    snapshot: DBData,
+    ctx: AgentToolContext,
+    nowIso: string,
+  ) => PrepareWriteResult;
+}
+
+const buildObjectSchema = (
+  required: string[],
+  properties: Record<string, unknown>,
+): Record<string, unknown> => ({
+  type: 'object',
+  required,
+  properties,
+});
+
+const blockedOutcome = (
+  code: Extract<AgentToolExecutionOutcome, { kind: 'blocked' }>['code'],
+  message: string,
+  recoverable: boolean,
+): Extract<AgentToolExecutionOutcome, { kind: 'blocked' }> => ({
+  kind: 'blocked',
+  code,
+  message,
+  recoverable,
+});
+
+/**
+ * Creates all write tools for the Phase B AI Agent across tasks, wellness, habits,
+ * focus logs, journals, weekly reviews, courses, semesters, countdowns, project progress,
+ * and explicit Tier C hard-blocked safety guards.
+ */
+export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] => {
+  const createId = deps.createId ?? (() => randomUUID());
+  const nowFallback = deps.now ?? (() => new Date().toISOString());
+
+  const pendingExpectedVersionsByKey = new Map<string, AgentExpectedVersion[]>();
+  const pendingExpectedVersionsByRunCall = new Map<string, AgentExpectedVersion[]>();
+  const executedIdempotencyKeys = new Set<string>();
+
+  const rememberPendingVersions = (
+    key: string,
+    runCallKey: string | null,
+    versions: AgentExpectedVersion[],
+  ): void => {
+    if (pendingExpectedVersionsByKey.size >= 1000) {
+      const oldestKey = pendingExpectedVersionsByKey.keys().next().value;
+      if (oldestKey !== undefined) {
+        pendingExpectedVersionsByKey.delete(oldestKey);
+      }
+    }
+    pendingExpectedVersionsByKey.set(key, versions);
+
+    if (runCallKey) {
+      if (pendingExpectedVersionsByRunCall.size >= 1000) {
+        const oldestCallKey = pendingExpectedVersionsByRunCall.keys().next().value;
+        if (oldestCallKey !== undefined) {
+          pendingExpectedVersionsByRunCall.delete(oldestCallKey);
+        }
+      }
+      pendingExpectedVersionsByRunCall.set(runCallKey, versions);
+    }
+  };
+
+  const createTierCGuardTool = (
+    name: string,
+    description: string,
+  ): AgentRegisteredTool => ({
+    definition: {
+      name,
+      description,
+      parameters: buildObjectSchema([], {
+        reason: { type: 'string' },
+      }),
+    },
+    riskTier: 'tier_c',
+    readOnly: false,
+    validateArgs: (args) => ({ ok: true, normalized: args }),
+    execute: async () =>
+      blockedOutcome(
+        'tier_c_forbidden',
+        `操作 ${name} 属于 Tier C 永久禁止边界，AI Agent 不允许执行此类操作。`,
+        false,
+      ),
+  });
+
+  const buildWriteTool = (spec: TieredWriteToolSpec): AgentRegisteredTool => ({
+    definition: {
+      name: spec.name,
+      description: spec.description,
+      parameters: spec.parameters,
+    },
+    riskTier: spec.defaultRiskTier,
+    readOnly: false,
+    validateArgs: spec.validateArgs,
+    execute: async (rawArgs, ctx): Promise<AgentToolExecutionOutcome> => {
+      const preClassification = classifyWriteRisk({
+        toolName: spec.name,
+        args: rawArgs,
+        isProactiveSuggestion: ctx.isProactiveSuggestion,
+      });
+      if (preClassification === 'tier_c') {
+        return blockedOutcome(
+          'tier_c_forbidden',
+          `请求触发 Tier C 永久阻断边界（${spec.name}），操作已拒绝。`,
+          false,
+        );
+      }
+
+      if (ctx.allowedTools !== undefined && !ctx.allowedTools.has(spec.name)) {
+        return blockedOutcome(
+          'tool_not_allowed',
+          `工具 ${spec.name} 未在当前运行允许列表中。`,
+          false,
+        );
+      }
+
+      if (ctx.signal?.aborted) {
+        return blockedOutcome('error', '当前运行已取消，未执行写入。', false);
+      }
+
+      const validation = spec.validateArgs(rawArgs);
+      if (!validation.ok) {
+        return blockedOutcome('invalid_args', validation.error, true);
+      }
+      const normalizedArgs = validation.normalized;
+
+      const nowIso = ctx.nowIso?.trim() ? ctx.nowIso.trim() : nowFallback();
+      const toolCallId = ctx.currentToolCallId?.trim() ?? '';
+      const idempotencyKey = computeIdempotencyKey(
+        ctx.runId,
+        toolCallId,
+        spec.name,
+        normalizedArgs,
+      );
+
+      if (
+        deps.hasExecutedIdempotencyKey?.(idempotencyKey)
+        || executedIdempotencyKeys.has(idempotencyKey)
+      ) {
+        return blockedOutcome(
+          'duplicate_idempotency',
+          `幂等键 ${idempotencyKey} 已执行过，已阻止重复写入。`,
+          false,
+        );
+      }
+
+      const approved =
+        (toolCallId.length > 0 && Boolean(ctx.approvedToolCallIds?.has(toolCallId)))
+        || Boolean(ctx.approvedIdempotencyKeys?.has(idempotencyKey));
+
+      const snapshot = deps.getSnapshot();
+
+      const runCallKey = toolCallId.length > 0 ? `${ctx.runId}:${toolCallId}` : null;
+
+      if (approved) {
+        const storedExpectedVersions = resolveApprovalExpectedVersions(
+          ctx,
+          deps,
+          rawArgs,
+          idempotencyKey,
+          toolCallId,
+          pendingExpectedVersionsByKey,
+          pendingExpectedVersionsByRunCall,
+        );
+        if (storedExpectedVersions && storedExpectedVersions.length > 0) {
+          const occCheck = await verifyExpectedVersions({
+            snapshot,
+            expectedVersions: storedExpectedVersions,
+          });
+          if (!occCheck.ok) {
+            return blockedOutcome(
+              'version_conflict',
+              formatVersionConflictMessage(occCheck.conflicts),
+              false,
+            );
+          }
+        }
+      }
+
+      const prepared = spec.prepare(normalizedArgs, snapshot, ctx, nowIso);
+      if (!prepared.ok) {
+        return prepared.outcome;
+      }
+
+      const { plan } = prepared;
+      const resolvedRiskTier = classifyWriteRisk({
+        toolName: spec.name,
+        args: normalizedArgs,
+        isProactiveSuggestion: ctx.isProactiveSuggestion,
+        targetCount: plan.targetCount,
+        overwritesExisting: plan.overwritesExisting,
+      });
+
+      if (resolvedRiskTier === 'tier_c') {
+        return blockedOutcome(
+          'tier_c_forbidden',
+          `请求触发 Tier C 永久阻断边界（${spec.name}），操作已拒绝。`,
+          false,
+        );
+      }
+
+      const expectedVersions = captureExpectedVersions(snapshot, plan.versionRefs);
+
+      if (resolvedRiskTier === 'tier_b' && !approved) {
+        rememberPendingVersions(idempotencyKey, runCallKey, expectedVersions);
+        return {
+          kind: 'needs_approval',
+          draft: {
+            toolCallId,
+            toolName: spec.name,
+            riskTier: 'tier_b',
+            label: plan.label,
+            summary: plan.summary,
+            args: normalizedArgs,
+            expectedVersions,
+            idempotencyKey,
+          },
+        };
+      }
+
+      const expectedVersionsToVerify = approved
+        ? (
+          resolveApprovalExpectedVersions(
+            ctx,
+            deps,
+            rawArgs,
+            idempotencyKey,
+            toolCallId,
+            pendingExpectedVersionsByKey,
+            pendingExpectedVersionsByRunCall,
+          ) ?? expectedVersions
+        )
+        : [];
+
+      const outcome = await deps.mutateDB<AgentToolExecutionOutcome>((draft) => {
+        if (resolvedRiskTier === 'tier_b' && expectedVersionsToVerify.length > 0) {
+          const draftOcc = verifyExpectedVersionsSync(draft, expectedVersionsToVerify);
+          if (!draftOcc.ok) {
+            return {
+              changedKeys: [],
+              result: blockedOutcome(
+                'version_conflict',
+                formatVersionConflictMessage(draftOcc.conflicts),
+                false,
+              ),
+            };
+          }
+        }
+
+        const mutation = plan.mutate(draft, nowIso, createId);
+        return {
+          changedKeys: mutation.changedKeys,
+          result: {
+            kind: 'ok',
+            data: mutation.data,
+            summary: mutation.summary,
+            undoToken: mutation.undoToken,
+            mutatedCollections: mutation.mutatedCollections,
+          },
+        };
+      });
+
+      if (outcome.kind === 'ok') {
+        pendingExpectedVersionsByKey.delete(idempotencyKey);
+        if (runCallKey) {
+          pendingExpectedVersionsByRunCall.delete(runCallKey);
+        }
+        if (resolvedRiskTier === 'tier_b' || toolCallId.length > 0) {
+          executedIdempotencyKeys.add(idempotencyKey);
+        }
+      }
+
+      return outcome;
+    },
+  });
+
+  // ── 1. Tasks ──────────────────────────────────────────────────────────────
+
+  const taskCreateTool = buildWriteTool({
+    name: 'task.create',
+    description: '创建单个任务',
+    label: '新建任务',
+    defaultRiskTier: 'tier_a',
+    parameters: buildObjectSchema(['title'], {
+      title: { type: 'string' },
+      description: { type: 'string' },
+      planDate: { type: 'string' },
+      startDate: { type: 'string' },
+      endDate: { type: 'string' },
+      dateMode: { type: 'string', enum: ['single', 'range', 'recurring'] },
+      recurringRule: { type: 'object' },
+      quadrant: { type: 'string', enum: [...VALID_TASK_QUADRANTS] },
+      scene: { type: 'string', enum: [...VALID_TASK_SCENES, 'habit'] },
+      status: { type: 'string', enum: [...VALID_TASK_STATUSES] },
+      isDailyPlan: { type: 'boolean' },
+      estimatedTime: { type: 'number' },
+      startTime: { type: 'string' },
+      endTime: { type: 'string' },
+      color: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.title)) {
+        return { ok: false, error: 'task.create 缺少有效 title' };
+      }
+      const dateMode = args.dateMode === undefined ? 'single' : args.dateMode;
+      if (typeof dateMode !== 'string' || !(VALID_DATE_MODES as readonly string[]).includes(dateMode)) {
+        return { ok: false, error: 'task.create dateMode 无效' };
+      }
+      if (args.planDate !== undefined && !isValidIsoDate(args.planDate)) {
+        return { ok: false, error: 'task.create planDate 必须为 YYYY-MM-DD' };
+      }
+      if (args.startDate !== undefined && !isValidIsoDate(args.startDate)) {
+        return { ok: false, error: 'task.create startDate 必须为 YYYY-MM-DD' };
+      }
+      if (args.endDate !== undefined && !isValidIsoDate(args.endDate)) {
+        return { ok: false, error: 'task.create endDate 必须为 YYYY-MM-DD' };
+      }
+      if (dateMode === 'range') {
+        if (!isValidIsoDate(args.startDate) || !isValidIsoDate(args.endDate)) {
+          return { ok: false, error: 'range 模式必须同时提供有效 startDate 与 endDate' };
+        }
+        if (args.endDate.trim() < args.startDate.trim()) {
+          return { ok: false, error: 'endDate 不能早于 startDate' };
+        }
+      }
+      if (dateMode === 'recurring') {
+        if (args.startDate !== undefined || args.endDate !== undefined) {
+          return { ok: false, error: 'recurring 模式不能混用 startDate/endDate' };
+        }
+        if (args.recurringRule === undefined) {
+          return { ok: false, error: 'recurring 模式必须提供 recurringRule' };
+        }
+      }
+      let recurringRule: Task['recurringRule'];
+      if (args.recurringRule !== undefined) {
+        const ruleCheck = validateRecurringRule(args.recurringRule);
+        if (!ruleCheck.ok) {
+          return ruleCheck;
+        }
+        recurringRule = ruleCheck.value;
+      }
+      if (
+        args.quadrant !== undefined
+        && (typeof args.quadrant !== 'string' || !(VALID_TASK_QUADRANTS as readonly string[]).includes(args.quadrant))
+      ) {
+        return { ok: false, error: 'quadrant 值无效' };
+      }
+      if (
+        args.scene !== undefined
+        && (typeof args.scene !== 'string'
+          || (!(VALID_TASK_SCENES as readonly string[]).includes(args.scene) && args.scene !== 'habit'))
+      ) {
+        return { ok: false, error: 'scene 值无效' };
+      }
+      if (
+        args.status !== undefined
+        && (typeof args.status !== 'string' || !(VALID_TASK_STATUSES as readonly string[]).includes(args.status))
+      ) {
+        return { ok: false, error: 'status 值无效' };
+      }
+      if (args.isDailyPlan !== undefined && typeof args.isDailyPlan !== 'boolean') {
+        return { ok: false, error: 'isDailyPlan 必须为布尔值' };
+      }
+      if (
+        args.estimatedTime !== undefined
+        && (typeof args.estimatedTime !== 'number' || !Number.isFinite(args.estimatedTime) || args.estimatedTime < 0)
+      ) {
+        return { ok: false, error: 'estimatedTime 必须为非负数字' };
+      }
+      const startTime = args.startTime !== undefined ? normalizeClockTime(args.startTime) : undefined;
+      if (args.startTime !== undefined && !startTime) {
+        return { ok: false, error: 'startTime 必须为有效的 HH:MM' };
+      }
+      const endTime = args.endTime !== undefined ? normalizeClockTime(args.endTime) : undefined;
+      if (args.endTime !== undefined && !endTime) {
+        return { ok: false, error: 'endTime 必须为有效的 HH:MM' };
+      }
+      if (args.description !== undefined && typeof args.description !== 'string') {
+        return { ok: false, error: 'description 必须为字符串' };
+      }
+      if (args.color !== undefined && typeof args.color !== 'string') {
+        return { ok: false, error: 'color 必须为字符串' };
+      }
+
+      const planDate = typeof args.planDate === 'string'
+        ? args.planDate.trim()
+        : dateMode === 'range' && typeof args.startDate === 'string'
+          ? args.startDate.trim()
+          : undefined;
+      const startDate = typeof args.startDate === 'string' ? args.startDate.trim() : planDate;
+      const endDate = typeof args.endDate === 'string' ? args.endDate.trim() : undefined;
+
+      return {
+        ok: true,
+        normalized: {
+          title: args.title.trim(),
+          ...(typeof args.description === 'string' && args.description.trim()
+            ? { description: args.description.trim() }
+            : {}),
+          ...(planDate !== undefined ? { planDate } : {}),
+          ...(startDate !== undefined ? { startDate } : {}),
+          ...(endDate !== undefined ? { endDate } : {}),
+          dateMode,
+          ...(recurringRule ? { recurringRule } : {}),
+          ...(args.quadrant ? { quadrant: args.quadrant } : {}),
+          ...(args.scene ? { scene: args.scene } : {}),
+          ...(args.status ? { status: args.status } : {}),
+          isDailyPlan: args.isDailyPlan === true,
+          ...(args.estimatedTime !== undefined ? { estimatedTime: args.estimatedTime } : {}),
+          ...(startTime ? { startTime } : {}),
+          ...(endTime ? { endTime } : {}),
+          ...(typeof args.color === 'string' && args.color.trim() ? { color: args.color.trim() } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot) => {
+      const title = args.title as string;
+      const description = args.description as string | undefined;
+      const scene = normalizeAIAssistantTaskScene(args.scene as TaskScene | 'habit' | undefined)
+        ?? inferTaskSceneFromText(title, description)
+        ?? getFallbackTaskScene();
+      const quadrant = (args.quadrant as TaskQuadrant | undefined) ?? getFallbackTaskQuadrant();
+      const status = (args.status as TaskStatus | undefined) ?? 'todo';
+      const color = (args.color as string | undefined) ?? getDefaultTaskColorFromSettings(snapshot.settings);
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [],
+          targetCount: 1,
+          label: '新建任务',
+          summary: `新建任务「${title}」`,
+          mutate: (draft, nowIso, makeId) => {
+            const id = makeId();
+            const task: Task = {
+              id,
+              title,
+              ...(description !== undefined ? { description } : {}),
+              status,
+              scene,
+              quadrant,
+              ...(args.planDate !== undefined ? { planDate: args.planDate as string } : {}),
+              dateMode: args.dateMode as DateMode,
+              ...(args.startDate !== undefined ? { startDate: args.startDate as string } : {}),
+              ...(args.endDate !== undefined ? { endDate: args.endDate as string } : {}),
+              ...(args.recurringRule !== undefined
+                ? { recurringRule: args.recurringRule as Task['recurringRule'] }
+                : {}),
+              isDailyPlan: args.isDailyPlan === true,
+              ...(args.estimatedTime !== undefined
+                ? { estimatedTime: args.estimatedTime as number }
+                : {}),
+              timeSpent: 0,
+              ...(args.startTime !== undefined ? { startTime: args.startTime as string } : {}),
+              ...(args.endTime !== undefined ? { endTime: args.endTime as string } : {}),
+              color,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+              ...({ deletedAt: null } as unknown as Pick<Task, 'deletedAt'>),
+            };
+            draft.tasks = [...(draft.tasks ?? []), task];
+            return {
+              changedKeys: ['tasks'],
+              data: { task },
+              summary: `已创建任务「${task.title}」`,
+              undoToken: JSON.stringify({
+                kind: 'create-rollback',
+                domain: 'tasks',
+                entityId: task.id,
+              }),
+              mutatedCollections: ['tasks'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const taskUpdateFieldsTool = buildWriteTool({
+    name: 'task.updateFields',
+    description: '修改单个任务字段',
+    label: '修改任务字段',
+    defaultRiskTier: 'tier_a',
+    parameters: buildObjectSchema(['taskId', 'changes'], {
+      taskId: { type: 'string' },
+      changes: { type: 'object' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.taskId)) {
+        return { ok: false, error: 'task.updateFields 缺少有效 taskId' };
+      }
+      const patchCheck = validateTaskPatchObject(args.changes, true);
+      if (!patchCheck.ok) {
+        return patchCheck;
+      }
+      return {
+        ok: true,
+        normalized: {
+          taskId: args.taskId.trim(),
+          changes: patchCheck.changes,
+        },
+      };
+    },
+    prepare: (args, snapshot) => {
+      const taskId = args.taskId as string;
+      const changes = args.changes as Record<string, unknown>;
+      const target = (snapshot.tasks ?? []).find((t) => t.id === taskId && !t.deletedAt);
+      if (!target) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('not_found', `未找到可更新的任务：${taskId}`, true),
+        };
+      }
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'tasks', entityId: target.id }],
+          targetCount: 1,
+          label: '修改任务字段',
+          summary: `更新任务「${target.title}」字段（${Object.keys(changes).join(', ')}）`,
+          mutate: (draft, nowIso) => {
+            const idx = (draft.tasks ?? []).findIndex((t) => t.id === taskId && !t.deletedAt);
+            const current = draft.tasks[idx];
+            const previousFields: Record<string, unknown> = {};
+            for (const key of Object.keys(changes)) {
+              previousFields[key] = (current as unknown as Record<string, unknown>)[key];
+            }
+
+            const shouldSyncStartDate =
+              changes.planDate !== undefined
+              && changes.startDate === undefined
+              && (current.dateMode === undefined || current.dateMode === 'single');
+
+            const updatedTask: Task = {
+              ...current,
+              ...(changes as Partial<Task>),
+              ...(shouldSyncStartDate ? { startDate: changes.planDate as string } : {}),
+              updatedAt: nowIso,
+            };
+
+            draft.tasks = draft.tasks.map((item, i) => (i === idx ? updatedTask : item));
+
+            return {
+              changedKeys: ['tasks'],
+              data: { task: updatedTask },
+              summary: `已更新任务「${updatedTask.title}」`,
+              undoToken: JSON.stringify({
+                kind: 'restore-fields',
+                domain: 'tasks',
+                entityId: updatedTask.id,
+                previousFields,
+                previousUpdatedAt: current.updatedAt,
+              }),
+              mutatedCollections: ['tasks'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const taskMarkStatusTool = buildWriteTool({
+    name: 'task.markStatus',
+    description: '标记单个任务状态',
+    label: '标记任务状态',
+    defaultRiskTier: 'tier_a',
+    parameters: buildObjectSchema(['taskId', 'status'], {
+      taskId: { type: 'string' },
+      status: { type: 'string', enum: [...VALID_TASK_STATUSES] },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.taskId)) {
+        return { ok: false, error: 'task.markStatus 缺少有效 taskId' };
+      }
+      if (
+        typeof args.status !== 'string'
+        || !(VALID_TASK_STATUSES as readonly string[]).includes(args.status)
+      ) {
+        return { ok: false, error: 'task.markStatus status 无效' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          taskId: args.taskId.trim(),
+          status: args.status,
+        },
+      };
+    },
+    prepare: (args, snapshot) => {
+      const taskId = args.taskId as string;
+      const status = args.status as TaskStatus;
+      const target = (snapshot.tasks ?? []).find((t) => t.id === taskId && !t.deletedAt);
+      if (!target) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('not_found', `未找到任务：${taskId}`, true),
+        };
+      }
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'tasks', entityId: target.id }],
+          targetCount: 1,
+          label: '标记任务状态',
+          summary: `将任务「${target.title}」标记为 ${status}`,
+          mutate: (draft, nowIso) => {
+            const idx = (draft.tasks ?? []).findIndex((t) => t.id === taskId && !t.deletedAt);
+            const current = draft.tasks[idx];
+            const updatedTask: Task = {
+              ...current,
+              status,
+              updatedAt: nowIso,
+            };
+            draft.tasks = draft.tasks.map((item, i) => (i === idx ? updatedTask : item));
+
+            return {
+              changedKeys: ['tasks'],
+              data: { task: updatedTask },
+              summary: `已将任务「${updatedTask.title}」状态更新为 ${status}`,
+              undoToken: JSON.stringify({
+                kind: 'restore-fields',
+                domain: 'tasks',
+                entityId: updatedTask.id,
+                previousFields: { status: current.status },
+                previousUpdatedAt: current.updatedAt,
+              }),
+              mutatedCollections: ['tasks'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const taskSoftDeleteTool = buildWriteTool({
+    name: 'task.softDelete',
+    description: '软删除任务（移入回收站）',
+    label: '删除任务',
+    defaultRiskTier: 'tier_b',
+    parameters: buildObjectSchema(['taskId'], {
+      taskId: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.taskId)) {
+        return { ok: false, error: 'task.softDelete 缺少有效 taskId' };
+      }
+      return { ok: true, normalized: { taskId: args.taskId.trim() } };
+    },
+    prepare: (args, snapshot) => {
+      const taskId = args.taskId as string;
+      const target = (snapshot.tasks ?? []).find((t) => t.id === taskId && !t.deletedAt);
+      if (!target) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('not_found', `未找到可删除的任务：${taskId}`, true),
+        };
+      }
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'tasks', entityId: target.id }],
+          targetCount: 1,
+          label: '删除任务（移入回收站）',
+          summary: `将任务「${target.title}」移入回收站`,
+          mutate: (draft, nowIso) => {
+            const idx = (draft.tasks ?? []).findIndex((t) => t.id === taskId && !t.deletedAt);
+            const current = draft.tasks[idx];
+            const deletedTask: Task = {
+              ...current,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+            draft.tasks = draft.tasks.map((item, i) => (i === idx ? deletedTask : item));
+
+            return {
+              changedKeys: ['tasks'],
+              data: { task: deletedTask },
+              summary: `已将任务「${deletedTask.title}」移入回收站`,
+              undoToken: JSON.stringify({
+                kind: 'restore-soft-delete',
+                domain: 'tasks',
+                entityId: deletedTask.id,
+                previousUpdatedAt: current.updatedAt,
+                previousDeletedAt: current.deletedAt ?? null,
+              }),
+              mutatedCollections: ['tasks'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const tasksBatchRescheduleTool = buildWriteTool({
+    name: 'tasks.batch_reschedule',
+    description: '批量调整多个任务的计划日期与时间',
+    label: '批量改期任务',
+    defaultRiskTier: 'tier_b',
+    parameters: buildObjectSchema(['items'], {
+      items: {
+        type: 'array',
+        items: buildObjectSchema(['taskId', 'planDate'], {
+          taskId: { type: 'string' },
+          planDate: { type: 'string' },
+          startTime: { type: 'string' },
+          endTime: { type: 'string' },
+        }),
+      },
+    }),
+    validateArgs: (args) => {
+      const rawItems = args.items ?? args.tasks ?? args.reschedules;
+      if (!Array.isArray(rawItems) || rawItems.length === 0) {
+        return { ok: false, error: 'tasks.batch_reschedule 需要非空 items 数组' };
+      }
+
+      const seenIds = new Set<string>();
+      const normalizedItems: Array<{
+        taskId: string;
+        planDate: string;
+        startTime?: string;
+        endTime?: string;
+      }> = [];
+
+      for (const entry of rawItems) {
+        if (!isPlainRecord(entry) || !isNonEmptyString(entry.taskId)) {
+          return { ok: false, error: '批量改期条目缺少有效 taskId' };
+        }
+        const taskId = entry.taskId.trim();
+        if (seenIds.has(taskId)) {
+          return { ok: false, error: `批量改期包含重复 taskId：${taskId}` };
+        }
+        seenIds.add(taskId);
+
+        if (!isValidIsoDate(entry.planDate)) {
+          return { ok: false, error: `任务 ${taskId} 的 planDate 必须为 YYYY-MM-DD` };
+        }
+
+        const startTime = entry.startTime !== undefined ? normalizeClockTime(entry.startTime) : undefined;
+        if (entry.startTime !== undefined && !startTime) {
+          return { ok: false, error: `任务 ${taskId} 的 startTime 格式无效` };
+        }
+        const endTime = entry.endTime !== undefined ? normalizeClockTime(entry.endTime) : undefined;
+        if (entry.endTime !== undefined && !endTime) {
+          return { ok: false, error: `任务 ${taskId} 的 endTime 格式无效` };
+        }
+
+        normalizedItems.push({
+          taskId,
+          planDate: entry.planDate.trim(),
+          ...(startTime ? { startTime } : {}),
+          ...(endTime ? { endTime } : {}),
+        });
+      }
+
+      return { ok: true, normalized: { items: normalizedItems } };
+    },
+    prepare: (args, snapshot) => {
+      const items = args.items as Array<{
+        taskId: string;
+        planDate: string;
+        startTime?: string;
+        endTime?: string;
+      }>;
+      const tasks = snapshot.tasks ?? [];
+      const targets: Task[] = [];
+      for (const item of items) {
+        const found = tasks.find((t) => t.id === item.taskId && !t.deletedAt);
+        if (!found) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('not_found', `未找到任务：${item.taskId}`, true),
+          };
+        }
+        targets.push(found);
+      }
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: items.map((item) => ({ collection: 'tasks', entityId: item.taskId })),
+          targetCount: items.length,
+          label: '批量改期任务',
+          summary: `批量改期 ${items.length} 个任务：${targets.map((t) => t.title).join('、')}`,
+          mutate: (draft, nowIso) => {
+            const byId = new Map(items.map((item) => [item.taskId, item]));
+            const previousItems: Array<{
+              taskId: string;
+              planDate?: string;
+              startDate?: string;
+              startTime?: string;
+              endTime?: string;
+              updatedAt: string;
+            }> = [];
+            const updatedTasks: Task[] = [];
+
+            draft.tasks = (draft.tasks ?? []).map((task) => {
+              const patch = byId.get(task.id);
+              if (!patch || task.deletedAt) {
+                return task;
+              }
+
+              previousItems.push({
+                taskId: task.id,
+                planDate: task.planDate,
+                startDate: task.startDate,
+                startTime: task.startTime,
+                endTime: task.endTime,
+                updatedAt: task.updatedAt,
+              });
+
+              const syncStart = task.dateMode === undefined || task.dateMode === 'single';
+              const nextTask: Task = {
+                ...task,
+                planDate: patch.planDate,
+                ...(syncStart ? { startDate: patch.planDate } : {}),
+                ...(patch.startTime !== undefined ? { startTime: patch.startTime } : {}),
+                ...(patch.endTime !== undefined ? { endTime: patch.endTime } : {}),
+                updatedAt: nowIso,
+              };
+              updatedTasks.push(nextTask);
+              return nextTask;
+            });
+
+            return {
+              changedKeys: ['tasks'],
+              data: { tasks: updatedTasks, count: updatedTasks.length },
+              summary: `已批量改期 ${updatedTasks.length} 个任务`,
+              undoToken: JSON.stringify({
+                kind: 'batch-restore-fields',
+                domain: 'tasks',
+                items: previousItems,
+              }),
+              mutatedCollections: ['tasks'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const tasksBatchUpdateTool = buildWriteTool({
+    name: 'tasks.batch_update',
+    description: '批量更新多个任务字段',
+    label: '批量更新任务',
+    defaultRiskTier: 'tier_b',
+    parameters: buildObjectSchema(['items'], {
+      items: {
+        type: 'array',
+        items: buildObjectSchema(['taskId', 'changes'], {
+          taskId: { type: 'string' },
+          changes: { type: 'object' },
+        }),
+      },
+    }),
+    validateArgs: (args) => {
+      const rawItems = args.items ?? args.updates ?? args.tasks;
+      if (!Array.isArray(rawItems) || rawItems.length === 0) {
+        return { ok: false, error: 'tasks.batch_update 需要非空 items 数组' };
+      }
+
+      const seenIds = new Set<string>();
+      const normalizedItems: Array<{ taskId: string; changes: Record<string, unknown> }> = [];
+      for (const entry of rawItems) {
+        if (!isPlainRecord(entry) || !isNonEmptyString(entry.taskId)) {
+          return { ok: false, error: '批量更新条目缺少有效 taskId' };
+        }
+        const taskId = entry.taskId.trim();
+        if (seenIds.has(taskId)) {
+          return { ok: false, error: `批量更新包含重复 taskId：${taskId}` };
+        }
+        seenIds.add(taskId);
+
+        const patchCheck = validateTaskPatchObject(entry.changes, true);
+        if (!patchCheck.ok) {
+          return { ok: false, error: `任务 ${taskId}：${patchCheck.error}` };
+        }
+        normalizedItems.push({ taskId, changes: patchCheck.changes });
+      }
+
+      return { ok: true, normalized: { items: normalizedItems } };
+    },
+    prepare: (args, snapshot) => {
+      const items = args.items as Array<{ taskId: string; changes: Record<string, unknown> }>;
+      const tasks = snapshot.tasks ?? [];
+      const targets: Task[] = [];
+      for (const item of items) {
+        const found = tasks.find((t) => t.id === item.taskId && !t.deletedAt);
+        if (!found) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('not_found', `未找到任务：${item.taskId}`, true),
+          };
+        }
+        targets.push(found);
+      }
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: items.map((item) => ({ collection: 'tasks', entityId: item.taskId })),
+          targetCount: items.length,
+          label: '批量更新任务',
+          summary: `批量更新 ${items.length} 个任务：${targets.map((t) => t.title).join('、')}`,
+          mutate: (draft, nowIso) => {
+            const byId = new Map(items.map((item) => [item.taskId, item.changes]));
+            const previousItems: Array<{
+              taskId: string;
+              previousFields: Record<string, unknown>;
+              updatedAt: string;
+            }> = [];
+            const updatedTasks: Task[] = [];
+
+            draft.tasks = (draft.tasks ?? []).map((task) => {
+              const changes = byId.get(task.id);
+              if (!changes || task.deletedAt) {
+                return task;
+              }
+              const previousFields: Record<string, unknown> = {};
+              for (const key of Object.keys(changes)) {
+                previousFields[key] = (task as unknown as Record<string, unknown>)[key];
+              }
+              previousItems.push({
+                taskId: task.id,
+                previousFields,
+                updatedAt: task.updatedAt,
+              });
+
+              const syncStart =
+                changes.planDate !== undefined
+                && changes.startDate === undefined
+                && (task.dateMode === undefined || task.dateMode === 'single');
+              const nextTask: Task = {
+                ...task,
+                ...(changes as Partial<Task>),
+                ...(syncStart ? { startDate: changes.planDate as string } : {}),
+                updatedAt: nowIso,
+              };
+              updatedTasks.push(nextTask);
+              return nextTask;
+            });
+
+            return {
+              changedKeys: ['tasks'],
+              data: { tasks: updatedTasks, count: updatedTasks.length },
+              summary: `已批量更新 ${updatedTasks.length} 个任务`,
+              undoToken: JSON.stringify({
+                kind: 'batch-restore-fields',
+                domain: 'tasks',
+                items: previousItems,
+              }),
+              mutatedCollections: ['tasks'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  // ── 2. Sleep / Diet / Water ───────────────────────────────────────────────
+
+  const sleepUpsertTool = buildWriteTool({
+    name: 'sleep.upsert',
+    description: '记录或更新睡眠（若目标日期已有记录则自动升为确认）',
+    label: '记录/更新睡眠',
+    defaultRiskTier: 'tier_a',
+    parameters: buildObjectSchema(['bedtime', 'wakeTime'], {
+      date: { type: 'string' },
+      bedtime: { type: 'string' },
+      bedTime: { type: 'string' },
+      wakeTime: { type: 'string' },
+      quality: { type: 'number' },
+      memo: { type: 'string' },
+      note: { type: 'string' },
+      tags: { type: 'array', items: { type: 'string' } },
+      sleepLatencyMinutes: { type: 'number' },
+      nightAwakenings: { type: 'number' },
+      wakeEnergy: { type: 'number' },
+      naps: { type: 'array' },
+    }),
+    validateArgs: (args) => {
+      const rawBedTime = args.bedTime ?? args.bedtime;
+      const bedTime = normalizeClockTime(rawBedTime);
+      const wakeTime = normalizeClockTime(args.wakeTime);
+      if (!bedTime) {
+        return { ok: false, error: 'sleep.upsert 缺少有效的 bedtime/bedTime (HH:MM)' };
+      }
+      if (!wakeTime) {
+        return { ok: false, error: 'sleep.upsert 缺少有效的 wakeTime (HH:MM)' };
+      }
+      if (args.date !== undefined && !isValidIsoDate(args.date)) {
+        return { ok: false, error: 'sleep.upsert date 必须为 YYYY-MM-DD' };
+      }
+      if (args.quality !== undefined && (typeof args.quality !== 'number' || !Number.isFinite(args.quality))) {
+        return { ok: false, error: 'sleep.upsert quality 必须为数字' };
+      }
+      if (
+        args.wakeEnergy !== undefined
+        && (typeof args.wakeEnergy !== 'number' || !Number.isFinite(args.wakeEnergy))
+      ) {
+        return { ok: false, error: 'sleep.upsert wakeEnergy 必须为数字' };
+      }
+      if (
+        args.sleepLatencyMinutes !== undefined
+        && (typeof args.sleepLatencyMinutes !== 'number'
+          || !Number.isFinite(args.sleepLatencyMinutes)
+          || args.sleepLatencyMinutes < 0)
+      ) {
+        return { ok: false, error: 'sleepLatencyMinutes 必须为非负数字' };
+      }
+      if (
+        args.nightAwakenings !== undefined
+        && (typeof args.nightAwakenings !== 'number'
+          || !Number.isFinite(args.nightAwakenings)
+          || args.nightAwakenings < 0)
+      ) {
+        return { ok: false, error: 'nightAwakenings 必须为非负数字' };
+      }
+      if (
+        args.tags !== undefined
+        && (!Array.isArray(args.tags) || !args.tags.every((tag) => typeof tag === 'string'))
+      ) {
+        return { ok: false, error: 'tags 必须为字符串数组' };
+      }
+      const rawMemo = args.memo ?? args.note;
+      if (rawMemo !== undefined && typeof rawMemo !== 'string') {
+        return { ok: false, error: 'memo/note 必须为字符串' };
+      }
+      const naps: Array<Omit<SleepNapSession, 'id'>> = [];
+      if (args.naps !== undefined) {
+        if (!Array.isArray(args.naps)) {
+          return { ok: false, error: 'naps 必须为数组' };
+        }
+        for (const nap of args.naps) {
+          if (!isPlainRecord(nap)) {
+            return { ok: false, error: 'naps 条目必须为对象' };
+          }
+          const napStart = normalizeClockTime(nap.startTime);
+          const napEnd = normalizeClockTime(nap.endTime);
+          if (!napStart || !napEnd) {
+            return { ok: false, error: 'naps 条目必须包含有效的 startTime 与 endTime' };
+          }
+          const napDuration = nap.duration !== undefined
+            ? Number(nap.duration)
+            : computeClockDurationMinutes(napStart, napEnd);
+          if (!Number.isFinite(napDuration) || napDuration <= 0) {
+            return { ok: false, error: 'naps 时长必须大于 0' };
+          }
+          naps.push({
+            startTime: napStart,
+            endTime: napEnd,
+            duration: Math.round(napDuration),
+            ...(typeof nap.note === 'string' && nap.note.trim() ? { note: nap.note.trim() } : {}),
+            source: 'manual',
+          });
+        }
+      }
+
+      const quality = (
+        args.quality !== undefined ? clampIntRange(args.quality, 1, 5) : 3
+      ) as SleepQuality;
+      const wakeEnergy = args.wakeEnergy !== undefined
+        ? (clampIntRange(args.wakeEnergy, 1, 5) as 1 | 2 | 3 | 4 | 5)
+        : undefined;
+
+      return {
+        ok: true,
+        normalized: {
+          ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
+          bedTime,
+          wakeTime,
+          quality,
+          ...(Array.isArray(args.tags)
+            ? { tags: args.tags.map((t) => t.trim()).filter(Boolean) }
+            : {}),
+          ...(typeof rawMemo === 'string' && rawMemo.trim() ? { memo: rawMemo.trim() } : {}),
+          ...(args.sleepLatencyMinutes !== undefined
+            ? { sleepLatencyMinutes: Math.round(args.sleepLatencyMinutes) }
+            : {}),
+          ...(args.nightAwakenings !== undefined
+            ? { nightAwakenings: Math.round(args.nightAwakenings) }
+            : {}),
+          ...(wakeEnergy !== undefined ? { wakeEnergy } : {}),
+          ...(args.naps !== undefined ? { naps } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot, ctx, nowIso) => {
+      const date = (args.date as string | undefined) ?? resolveDefaultDate(ctx, nowIso);
+      const bedTime = args.bedTime as string;
+      const wakeTime = args.wakeTime as string;
+      const duration = computeClockDurationMinutes(bedTime, wakeTime);
+      const existing = (snapshot.sleepRecords ?? []).find(
+        (record) => record.date === date && !record.deletedAt,
+      );
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [
+            existing
+              ? { collection: 'sleepRecords', entityId: existing.id, date }
+              : { collection: 'sleepRecords', entityId: date, date },
+          ],
+          targetCount: 1,
+          overwritesExisting: Boolean(existing),
+          label: existing ? '覆盖睡眠记录' : '记录睡眠',
+          summary: existing
+            ? `覆盖 ${date} 已有睡眠记录（${bedTime} - ${wakeTime}，${duration} 分钟）`
+            : `记录 ${date} 睡眠（${bedTime} - ${wakeTime}，${duration} 分钟）`,
+          mutate: (draft, writeNowIso, makeId) => {
+            const list = draft.sleepRecords ?? [];
+            const idx = list.findIndex((r) => r.date === date && !r.deletedAt);
+            const prev = idx >= 0 ? list[idx] : undefined;
+            const naps = Array.isArray(args.naps)
+              ? (args.naps as Array<Omit<SleepNapSession, 'id'>>).map((nap) => ({
+                  ...nap,
+                  id: makeId(),
+                }))
+              : prev?.naps ?? [];
+
+            const record: SleepRecord = {
+              id: prev?.id ?? makeId(),
+              date,
+              bedTime,
+              wakeTime,
+              duration,
+              quality: args.quality as SleepQuality,
+              tags: (args.tags as string[] | undefined) ?? prev?.tags ?? [],
+              ...(args.memo !== undefined ? { memo: args.memo as string } : prev?.memo ? { memo: prev.memo } : {}),
+              ...(args.sleepLatencyMinutes !== undefined
+                ? { sleepLatencyMinutes: args.sleepLatencyMinutes as number }
+                : prev?.sleepLatencyMinutes !== undefined
+                  ? { sleepLatencyMinutes: prev.sleepLatencyMinutes }
+                  : {}),
+              ...(args.nightAwakenings !== undefined
+                ? { nightAwakenings: args.nightAwakenings as number }
+                : prev?.nightAwakenings !== undefined
+                  ? { nightAwakenings: prev.nightAwakenings }
+                  : {}),
+              ...(args.wakeEnergy !== undefined
+                ? { wakeEnergy: args.wakeEnergy as 1 | 2 | 3 | 4 | 5 }
+                : prev?.wakeEnergy !== undefined
+                  ? { wakeEnergy: prev.wakeEnergy }
+                  : {}),
+              naps,
+              source: 'manual',
+              sourceUpdatedAt: writeNowIso,
+              createdAt: prev?.createdAt ?? writeNowIso,
+              updatedAt: writeNowIso,
+              deletedAt: null,
+            };
+
+            draft.sleepRecords = idx >= 0
+              ? list.map((item, i) => (i === idx ? record : item))
+              : [...list, record];
+
+            return {
+              changedKeys: ['sleepRecords'],
+              data: { record, overwritten: Boolean(prev) },
+              summary: prev
+                ? `已更新 ${date} 的睡眠记录（${duration} 分钟）`
+                : `已记录 ${date} 的睡眠（${duration} 分钟）`,
+              undoToken: JSON.stringify(
+                prev
+                  ? { kind: 'snapshot-restore', domain: 'sleepRecords', previousRecord: prev }
+                  : { kind: 'create-rollback', domain: 'sleepRecords', entityId: record.id },
+              ),
+              mutatedCollections: ['sleepRecords'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const sleepSoftDeleteTool = buildWriteTool({
+    name: 'sleep.softDelete',
+    description: '软删除睡眠记录',
+    label: '删除睡眠记录',
+    defaultRiskTier: 'tier_b',
+    parameters: buildObjectSchema([], {
+      recordId: { type: 'string' },
+      date: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      const hasId = isNonEmptyString(args.recordId);
+      const hasDate = args.date !== undefined;
+      if (!hasId && !hasDate) {
+        return { ok: false, error: 'sleep.softDelete 必须提供 recordId 或 date' };
+      }
+      if (hasDate && !isValidIsoDate(args.date)) {
+        return { ok: false, error: 'sleep.softDelete date 必须为 YYYY-MM-DD' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          ...(hasId ? { recordId: (args.recordId as string).trim() } : {}),
+          ...(hasDate ? { date: (args.date as string).trim() } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot) => {
+      const records = snapshot.sleepRecords ?? [];
+      const target = args.recordId
+        ? records.find((r) => r.id === args.recordId && !r.deletedAt)
+        : records.find((r) => r.date === args.date && !r.deletedAt);
+      if (!target) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('not_found', '未找到可删除的睡眠记录', true),
+        };
+      }
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'sleepRecords', entityId: target.id }],
+          targetCount: 1,
+          label: '删除睡眠记录',
+          summary: `删除 ${target.date} 的睡眠记录`,
+          mutate: (draft, nowIso) => {
+            const deleted: SleepRecord = {
+              ...target,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+            draft.sleepRecords = (draft.sleepRecords ?? []).map((item) =>
+              item.id === target.id ? deleted : item,
+            );
+            return {
+              changedKeys: ['sleepRecords'],
+              data: { record: deleted },
+              summary: `已删除 ${target.date} 的睡眠记录`,
+              undoToken: JSON.stringify({
+                kind: 'restore-soft-delete',
+                domain: 'sleepRecords',
+                previousRecord: target,
+              }),
+              mutatedCollections: ['sleepRecords'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const dietCreateTool = buildWriteTool({
+    name: 'diet.create',
+    description: '记录饮食',
+    label: '记录饮食',
+    defaultRiskTier: 'tier_a',
+    parameters: buildObjectSchema(['name'], {
+      name: { type: 'string' },
+      date: { type: 'string' },
+      time: { type: 'string' },
+      type: { type: 'string', enum: [...VALID_MEAL_TYPES] },
+      mealType: { type: 'string', enum: [...VALID_MEAL_TYPES] },
+      tags: { type: 'array', items: { type: 'string' } },
+      feeling: { type: 'string', enum: [...VALID_DIET_FEELINGS] },
+      cost: { type: 'number' },
+      healthScore: { type: 'number' },
+      icons: { type: 'array', items: { type: 'string' } },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.name)) {
+        return { ok: false, error: 'diet.create 缺少有效 name' };
+      }
+      if (args.date !== undefined && !isValidIsoDate(args.date)) {
+        return { ok: false, error: 'diet.create date 必须为 YYYY-MM-DD' };
+      }
+      const time = args.time !== undefined ? normalizeClockTime(args.time) : undefined;
+      if (args.time !== undefined && !time) {
+        return { ok: false, error: 'diet.create time 必须为有效 HH:MM' };
+      }
+      const rawType = args.type ?? args.mealType ?? 'snack';
+      if (typeof rawType !== 'string' || !(VALID_MEAL_TYPES as readonly string[]).includes(rawType)) {
+        return { ok: false, error: 'diet.create type/mealType 必须为 breakfast|lunch|dinner|snack' };
+      }
+      if (
+        args.feeling !== undefined
+        && (typeof args.feeling !== 'string' || !(VALID_DIET_FEELINGS as readonly string[]).includes(args.feeling))
+      ) {
+        return { ok: false, error: 'diet.create feeling 值无效' };
+      }
+      if (
+        args.cost !== undefined
+        && (typeof args.cost !== 'number' || !Number.isFinite(args.cost) || args.cost < 0)
+      ) {
+        return { ok: false, error: 'diet.create cost 必须为非负数字' };
+      }
+      if (
+        args.healthScore !== undefined
+        && (typeof args.healthScore !== 'number' || !Number.isFinite(args.healthScore))
+      ) {
+        return { ok: false, error: 'diet.create healthScore 必须为数字' };
+      }
+      if (
+        args.tags !== undefined
+        && (!Array.isArray(args.tags) || !args.tags.every((t) => typeof t === 'string'))
+      ) {
+        return { ok: false, error: 'diet.create tags 必须为字符串数组' };
+      }
+      if (
+        args.icons !== undefined
+        && (!Array.isArray(args.icons) || !args.icons.every((i) => typeof i === 'string'))
+      ) {
+        return { ok: false, error: 'diet.create icons 必须为字符串数组' };
+      }
+
+      return {
+        ok: true,
+        normalized: {
+          name: args.name.trim(),
+          ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
+          ...(time ? { time } : {}),
+          type: rawType,
+          tags: Array.isArray(args.tags) ? args.tags.map((t) => t.trim()).filter(Boolean) : [],
+          ...(args.feeling ? { feeling: args.feeling } : {}),
+          ...(args.cost !== undefined ? { cost: args.cost } : {}),
+          ...(args.healthScore !== undefined
+            ? { healthScore: clampIntRange(args.healthScore, 1, 5) }
+            : {}),
+          ...(Array.isArray(args.icons) && args.icons.length > 0 ? { icons: args.icons } : {}),
+        },
+      };
+    },
+    prepare: (args, _snapshot, ctx, nowIso) => {
+      const date = (args.date as string | undefined) ?? resolveDefaultDate(ctx, nowIso);
+      const mealType = args.type as MealType;
+      const defaultTimeMap: Record<MealType, string> = {
+        breakfast: '08:00',
+        lunch: '12:00',
+        dinner: '18:00',
+        snack: normalizeClockTime(nowIso.slice(11, 16)) ?? '15:00',
+      };
+      const time = (args.time as string | undefined) ?? defaultTimeMap[mealType];
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [],
+          targetCount: 1,
+          label: '记录饮食',
+          summary: `记录饮食「${args.name as string}」`,
+          mutate: (draft, writeNowIso, makeId) => {
+            const icons = args.icons as string[] | undefined;
+            const record: DietRecord = {
+              id: makeId(),
+              date,
+              time,
+              type: mealType,
+              name: args.name as string,
+              ...(icons && icons.length > 0 ? { icons, icon: icons[0] } : {}),
+              tags: args.tags as FoodSource[],
+              ...(args.feeling !== undefined ? { feeling: args.feeling as DietFeeling } : {}),
+              ...(args.cost !== undefined ? { cost: args.cost as number } : {}),
+              ...(args.healthScore !== undefined
+                ? { healthScore: args.healthScore as 1 | 2 | 3 | 4 | 5 }
+                : {}),
+              createdAt: writeNowIso,
+              updatedAt: writeNowIso,
+              deletedAt: null,
+            };
+            draft.dietRecords = [...(draft.dietRecords ?? []), record];
+            return {
+              changedKeys: ['dietRecords'],
+              data: { record },
+              summary: `已记录饮食「${record.name}」`,
+              undoToken: JSON.stringify({
+                kind: 'create-rollback',
+                domain: 'dietRecords',
+                entityId: record.id,
+              }),
+              mutatedCollections: ['dietRecords'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const dietSoftDeleteTool = buildWriteTool({
+    name: 'diet.softDelete',
+    description: '软删除饮食记录',
+    label: '删除饮食记录',
+    defaultRiskTier: 'tier_b',
+    parameters: buildObjectSchema(['recordId'], {
+      recordId: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.recordId)) {
+        return { ok: false, error: 'diet.softDelete 缺少有效 recordId' };
+      }
+      return { ok: true, normalized: { recordId: args.recordId.trim() } };
+    },
+    prepare: (args, snapshot) => {
+      const recordId = args.recordId as string;
+      const target = (snapshot.dietRecords ?? []).find((r) => r.id === recordId && !r.deletedAt);
+      if (!target) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('not_found', `未找到饮食记录：${recordId}`, true),
+        };
+      }
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'dietRecords', entityId: target.id }],
+          targetCount: 1,
+          label: '删除饮食记录',
+          summary: `删除饮食记录「${target.name}」`,
+          mutate: (draft, nowIso) => {
+            const deleted: DietRecord = {
+              ...target,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+            draft.dietRecords = (draft.dietRecords ?? []).map((item) =>
+              item.id === target.id ? deleted : item,
+            );
+            return {
+              changedKeys: ['dietRecords'],
+              data: { record: deleted },
+              summary: `已删除饮食记录「${target.name}」`,
+              undoToken: JSON.stringify({
+                kind: 'restore-soft-delete',
+                domain: 'dietRecords',
+                previousRecord: target,
+              }),
+              mutatedCollections: ['dietRecords'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const waterSetAmountTool = buildWriteTool({
+    name: 'water.setAmount',
+    description: '新增饮水记录条目并更新当日饮水总量（保留既有 goal 与 intakes）',
+    label: '记录饮水',
+    defaultRiskTier: 'tier_a',
+    parameters: buildObjectSchema(['amount'], {
+      date: { type: 'string' },
+      amount: { type: 'number' },
+      time: { type: 'string' },
+      goal: { type: 'number' },
+      intakeId: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      if (typeof args.amount !== 'number' || !Number.isFinite(args.amount) || args.amount <= 0) {
+        return { ok: false, error: 'water.setAmount amount 必须为正数' };
+      }
+      if (args.date !== undefined && !isValidIsoDate(args.date)) {
+        return { ok: false, error: 'water.setAmount date 必须为 YYYY-MM-DD' };
+      }
+      const time = args.time !== undefined ? normalizeClockTime(args.time) : undefined;
+      if (args.time !== undefined && !time) {
+        return { ok: false, error: 'water.setAmount time 必须为有效 HH:MM' };
+      }
+      if (
+        args.goal !== undefined
+        && (typeof args.goal !== 'number' || !Number.isFinite(args.goal) || args.goal <= 0)
+      ) {
+        return { ok: false, error: 'water.setAmount goal 必须为正数' };
+      }
+      if (args.intakeId !== undefined && !isNonEmptyString(args.intakeId)) {
+        return { ok: false, error: 'water.setAmount intakeId 不能为空字符串' };
+      }
+
+      return {
+        ok: true,
+        normalized: {
+          amount: args.amount,
+          ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
+          ...(time ? { time } : {}),
+          ...(args.goal !== undefined ? { goal: args.goal } : {}),
+          ...(isNonEmptyString(args.intakeId) ? { intakeId: args.intakeId.trim() } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot, ctx, nowIso) => {
+      const date = (args.date as string | undefined) ?? resolveDefaultDate(ctx, nowIso);
+      const amount = args.amount as number;
+      const defaultGoal = snapshot.settings?.diet?.dailyWaterGoal ?? 2000;
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [],
+          targetCount: 1,
+          label: '记录饮水',
+          summary: `记录 ${date} 饮水 ${amount}ml`,
+          mutate: (draft, writeNowIso, makeId) => {
+            let currentRecords = draft.waterRecords ?? [];
+            if (typeof args.goal === 'number') {
+              currentRecords = setWaterGoalOnRecords(
+                currentRecords,
+                { date, goal: args.goal },
+                { defaultGoal, nowIso: writeNowIso },
+              ).records;
+            }
+            const intakeId = (args.intakeId as string | undefined) ?? `water:${date}:intake:${makeId()}`;
+            const time = (args.time as string | undefined)
+              ?? normalizeClockTime(writeNowIso.slice(11, 16))
+              ?? '12:00';
+            const added = addWaterIntakeToRecords(
+              currentRecords,
+              { date, amount, time, intakeId },
+              { defaultGoal, nowIso: writeNowIso },
+            );
+            draft.waterRecords = added.records;
+
+            return {
+              changedKeys: ['waterRecords'],
+              data: { record: added.record, intake: added.intake },
+              summary: `已记录 ${date} 饮水 ${amount}ml（当日累计 ${added.record.amount}ml）`,
+              undoToken: JSON.stringify({
+                kind: 'create-rollback',
+                domain: 'waterRecords',
+                date,
+                intakeId: added.intake.intakeId,
+              }),
+              mutatedCollections: ['waterRecords'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const waterSoftDeleteIntakeTool = buildWriteTool({
+    name: 'water.softDeleteIntake',
+    description: '软删除指定饮水记录条目',
+    label: '删除饮水记录',
+    defaultRiskTier: 'tier_b',
+    parameters: buildObjectSchema([], {
+      date: { type: 'string' },
+      intakeId: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      const hasIntakeId = isNonEmptyString(args.intakeId);
+      const hasDate = args.date !== undefined;
+      if (!hasIntakeId && !hasDate) {
+        return { ok: false, error: 'water.softDeleteIntake 必须提供 intakeId 或 date' };
+      }
+      if (hasDate && !isValidIsoDate(args.date)) {
+        return { ok: false, error: 'water.softDeleteIntake date 必须为 YYYY-MM-DD' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          ...(hasIntakeId ? { intakeId: (args.intakeId as string).trim() } : {}),
+          ...(hasDate ? { date: (args.date as string).trim() } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot, ctx, nowIso) => {
+      const waterRecords = snapshot.waterRecords ?? [];
+      const intakeId = args.intakeId as string | undefined;
+      let targetDate = args.date as string | undefined;
+      let targetIntake: { intakeId: string; amount: number } | undefined;
+
+      if (intakeId) {
+        const days = targetDate
+          ? waterRecords.filter((r) => r.date === targetDate && !r.deletedAt)
+          : waterRecords.filter((r) => !r.deletedAt);
+        for (const day of days) {
+          const match = (day.intakes ?? []).find((i) => i.intakeId === intakeId && !i.deletedAt);
+          if (match) {
+            targetDate = day.date;
+            targetIntake = match;
+            break;
+          }
+        }
+      } else {
+        targetDate = targetDate ?? resolveDefaultDate(ctx, nowIso);
+        const day = waterRecords.find((r) => r.date === targetDate && !r.deletedAt);
+        const active = (day?.intakes ?? []).filter((i) => !i.deletedAt);
+        if (active.length > 1) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'invalid_args',
+              `${targetDate} 存在多条饮水记录，请提供 intakeId 以明确删除目标`,
+              true,
+            ),
+          };
+        }
+        targetIntake = active[0];
+      }
+
+      if (!targetIntake || !targetDate) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('not_found', '未找到可删除的饮水记录条目', true),
+        };
+      }
+
+      const resolvedDate = targetDate;
+      const resolvedIntakeId = targetIntake.intakeId;
+      const defaultGoal = snapshot.settings?.diet?.dailyWaterGoal ?? 2000;
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [
+            { collection: 'waterRecords', entityId: resolvedIntakeId, date: resolvedDate },
+          ],
+          targetCount: 1,
+          label: '删除饮水记录',
+          summary: `删除 ${resolvedDate} 的 ${targetIntake.amount}ml 饮水记录`,
+          mutate: (draft, writeNowIso) => {
+            const res = softDeleteWaterIntakeFromRecords(
+              draft.waterRecords ?? [],
+              { date: resolvedDate, intakeId: resolvedIntakeId },
+              { defaultGoal, nowIso: writeNowIso },
+            );
+            draft.waterRecords = res.records;
+            return {
+              changedKeys: ['waterRecords'],
+              data: { record: res.record, intake: res.intake },
+              summary: `已删除 ${resolvedDate} 的饮水记录`,
+              undoToken: JSON.stringify({
+                kind: 'restore-water-intake',
+                domain: 'waterRecords',
+                date: resolvedDate,
+                intake: res.intake,
+              }),
+              mutatedCollections: ['waterRecords'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  // ── 3. Habits & Focus ─────────────────────────────────────────────────────
+
+  const habitCreateTool = buildWriteTool({
+    name: 'habit.create',
+    description: '新建习惯',
+    label: '新建习惯',
+    defaultRiskTier: 'tier_a',
+    parameters: buildObjectSchema(['title'], {
+      title: { type: 'string' },
+      type: { type: 'string', enum: [...VALID_HABIT_TYPES] },
+      goal: { type: 'number' },
+      unit: { type: 'string' },
+      timeOfDay: { type: 'string', enum: [...VALID_HABIT_TIMES] },
+      frequency: { type: 'object' },
+      icon: { type: 'string' },
+      color: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.title)) {
+        return { ok: false, error: 'habit.create 缺少有效 title' };
+      }
+      if (
+        args.type !== undefined
+        && (typeof args.type !== 'string' || !(VALID_HABIT_TYPES as readonly string[]).includes(args.type))
+      ) {
+        return { ok: false, error: 'habit.create type 无效' };
+      }
+      if (
+        args.goal !== undefined
+        && (typeof args.goal !== 'number' || !Number.isFinite(args.goal) || args.goal <= 0)
+      ) {
+        return { ok: false, error: 'habit.create goal 必须为正数' };
+      }
+      if (args.unit !== undefined && !isNonEmptyString(args.unit)) {
+        return { ok: false, error: 'habit.create unit 必须为非空字符串' };
+      }
+      if (
+        args.timeOfDay !== undefined
+        && (typeof args.timeOfDay !== 'string'
+          || !(VALID_HABIT_TIMES as readonly string[]).includes(args.timeOfDay))
+      ) {
+        return { ok: false, error: 'habit.create timeOfDay 无效' };
+      }
+
+      let frequency: Habit['frequency'] = { type: 'daily' };
+      if (args.frequency !== undefined) {
+        if (!isPlainRecord(args.frequency)) {
+          return { ok: false, error: 'habit.create frequency 必须为对象' };
+        }
+        const fType = args.frequency.type;
+        if (typeof fType !== 'string' || !(VALID_HABIT_FREQUENCIES as readonly string[]).includes(fType)) {
+          return { ok: false, error: 'habit.create frequency.type 无效' };
+        }
+        if (fType === 'weekly' || fType === 'monthly') {
+          if (
+            !Array.isArray(args.frequency.days)
+            || args.frequency.days.length === 0
+            || !args.frequency.days.every((d) => typeof d === 'number' && Number.isInteger(d) && d >= 0)
+          ) {
+            return { ok: false, error: `habit.create ${fType} 频率必须提供有效 days 数组` };
+          }
+          frequency = { type: fType, days: args.frequency.days as number[] };
+        } else if (fType === 'custom') {
+          if (
+            typeof args.frequency.interval !== 'number'
+            || !Number.isInteger(args.frequency.interval)
+            || args.frequency.interval <= 0
+          ) {
+            return { ok: false, error: 'habit.create custom 频率必须提供正整数 interval' };
+          }
+          frequency = { type: 'custom', interval: args.frequency.interval };
+        }
+      }
+
+      const goal = args.goal ?? 1;
+      const type = (args.type as Habit['type'] | undefined) ?? (goal > 1 ? 'count' : 'boolean');
+
+      return {
+        ok: true,
+        normalized: {
+          title: args.title.trim(),
+          type,
+          goal,
+          unit: isNonEmptyString(args.unit) ? args.unit.trim() : '次',
+          frequency,
+          timeOfDay: (args.timeOfDay as Habit['timeOfDay'] | undefined) ?? 'any',
+          ...(isNonEmptyString(args.icon) ? { icon: args.icon.trim() } : {}),
+          ...(isNonEmptyString(args.color) ? { color: args.color.trim() } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot) => {
+      const title = args.title as string;
+      const normalizedTitle = title.replace(/\s+/g, ' ').toLocaleLowerCase();
+      const duplicate = (snapshot.habits ?? []).find(
+        (h) =>
+          !h.deletedAt
+          && !h.archived
+          && h.title.trim().replace(/\s+/g, ' ').toLocaleLowerCase() === normalizedTitle,
+      );
+      if (duplicate) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('invalid_args', `已存在同名习惯「${duplicate.title}」`, true),
+        };
+      }
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [],
+          targetCount: 1,
+          label: '新建习惯',
+          summary: `新建习惯「${title}」`,
+          mutate: (draft, nowIso, makeId) => {
+            const habit: Habit = {
+              id: makeId(),
+              title,
+              type: args.type as Habit['type'],
+              goal: args.goal as number,
+              unit: args.unit as string,
+              frequency: args.frequency as Habit['frequency'],
+              timeOfDay: args.timeOfDay as Habit['timeOfDay'],
+              ...(args.icon ? { icon: args.icon as string } : {}),
+              ...(args.color ? { color: args.color as string } : {}),
+              archived: false,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+              deletedAt: null,
+            };
+            draft.habits = [...(draft.habits ?? []), habit];
+            return {
+              changedKeys: ['habits'],
+              data: { habit },
+              summary: `已创建习惯「${habit.title}」`,
+              undoToken: JSON.stringify({
+                kind: 'create-rollback',
+                domain: 'habits',
+                entityId: habit.id,
+              }),
+              mutatedCollections: ['habits'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const habitCheckInTool = buildWriteTool({
+    name: 'habit.checkIn',
+    description: '习惯打卡并自动计算是否达成目标',
+    label: '习惯打卡',
+    defaultRiskTier: 'tier_a',
+    parameters: buildObjectSchema(['habitId'], {
+      habitId: { type: 'string' },
+      date: { type: 'string' },
+      value: { type: 'number' },
+      note: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.habitId)) {
+        return { ok: false, error: 'habit.checkIn 缺少有效 habitId' };
+      }
+      if (args.date !== undefined && !isValidIsoDate(args.date)) {
+        return { ok: false, error: 'habit.checkIn date 必须为 YYYY-MM-DD' };
+      }
+      if (
+        args.value !== undefined
+        && (typeof args.value !== 'number' || !Number.isFinite(args.value) || args.value < 0)
+      ) {
+        return { ok: false, error: 'habit.checkIn value 必须为非负数字' };
+      }
+      if (args.note !== undefined && typeof args.note !== 'string') {
+        return { ok: false, error: 'habit.checkIn note 必须为字符串' };
+      }
+
+      return {
+        ok: true,
+        normalized: {
+          habitId: args.habitId.trim(),
+          ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
+          value: args.value ?? 1,
+          ...(typeof args.note === 'string' && args.note.trim() ? { note: args.note.trim() } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot, ctx, nowIso) => {
+      const habitId = args.habitId as string;
+      const date = (args.date as string | undefined) ?? resolveDefaultDate(ctx, nowIso);
+      const value = args.value as number;
+      const habit = (snapshot.habits ?? []).find(
+        (h) => h.id === habitId && !h.deletedAt && !h.archived,
+      );
+      if (!habit) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('not_found', `未找到可用习惯：${habitId}`, true),
+        };
+      }
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'habits', entityId: habit.id }],
+          targetCount: 1,
+          label: '习惯打卡',
+          summary: `为习惯「${habit.title}」打卡 ${value}${habit.unit}`,
+          mutate: (draft, writeNowIso, makeId) => {
+            const records = draft.habitRecords ?? [];
+            const existingIdx = records.findIndex(
+              (r) => r.habitId === habitId && r.date === date && !r.deletedAt,
+            );
+            const fallbackDeletedIdx = existingIdx >= 0
+              ? -1
+              : records.findIndex((r) => r.habitId === habitId && r.date === date);
+            const targetIdx = existingIdx >= 0 ? existingIdx : fallbackDeletedIdx;
+            const prev = targetIdx >= 0 ? records[targetIdx] : undefined;
+            const completed = value >= habit.goal;
+
+            const record: HabitRecord = {
+              id: prev?.id ?? makeId(),
+              habitId,
+              date,
+              value,
+              completed,
+              ...(args.note !== undefined ? { note: args.note as string } : {}),
+              createdAt: prev?.createdAt ?? writeNowIso,
+              updatedAt: writeNowIso,
+              deletedAt: null,
+            };
+
+            draft.habitRecords = targetIdx >= 0
+              ? records.map((item, i) => (i === targetIdx ? record : item))
+              : [...records, record];
+
+            return {
+              changedKeys: ['habitRecords'],
+              data: { record, habit },
+              summary: `已完成习惯「${habit.title}」${date} 打卡（${value}/${habit.goal} ${habit.unit}）`,
+              undoToken: JSON.stringify(
+                prev
+                  ? { kind: 'snapshot-restore', domain: 'habitRecords', previousRecord: prev }
+                  : { kind: 'create-rollback', domain: 'habitRecords', entityId: record.id },
+              ),
+              mutatedCollections: ['habitRecords'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const habitArchiveTool = buildWriteTool({
+    name: 'habit.archive',
+    description: '归档习惯',
+    label: '归档习惯',
+    defaultRiskTier: 'tier_b',
+    parameters: buildObjectSchema(['habitId'], {
+      habitId: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.habitId)) {
+        return { ok: false, error: 'habit.archive 缺少有效 habitId' };
+      }
+      return { ok: true, normalized: { habitId: args.habitId.trim() } };
+    },
+    prepare: (args, snapshot) => {
+      const habitId = args.habitId as string;
+      const target = (snapshot.habits ?? []).find((h) => h.id === habitId && !h.deletedAt);
+      if (!target) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('not_found', `未找到可归档的习惯：${habitId}`, true),
+        };
+      }
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'habits', entityId: target.id }],
+          targetCount: 1,
+          label: '归档习惯',
+          summary: `归档习惯「${target.title}」`,
+          mutate: (draft, nowIso) => {
+            const archivedHabit: Habit = {
+              ...target,
+              archived: true,
+              updatedAt: nowIso,
+            };
+            draft.habits = (draft.habits ?? []).map((item) =>
+              item.id === target.id ? archivedHabit : item,
+            );
+            return {
+              changedKeys: ['habits'],
+              data: { habit: archivedHabit },
+              summary: `已归档习惯「${target.title}」`,
+              undoToken: JSON.stringify({
+                kind: 'snapshot-restore',
+                domain: 'habits',
+                previousHabit: target,
+              }),
+              mutatedCollections: ['habits'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const focusLogCreateTool = buildWriteTool({
+    name: 'focusLog.create',
+    description: '补记专注日志',
+    label: '补记专注',
+    defaultRiskTier: 'tier_a',
+    parameters: buildObjectSchema(['startTime', 'endTime'], {
+      date: { type: 'string' },
+      startTime: { type: 'string' },
+      endTime: { type: 'string' },
+      duration: { type: 'number' },
+      tag: { type: 'string' },
+      content: { type: 'string' },
+      taskId: { type: 'string' },
+      habitId: { type: 'string' },
+      isConcurrent: { type: 'boolean' },
+    }),
+    validateArgs: (args) => {
+      const startTime = normalizeClockTime(args.startTime);
+      const endTime = normalizeClockTime(args.endTime);
+      if (!startTime || !endTime) {
+        return { ok: false, error: 'focusLog.create 必须提供有效的 startTime 与 endTime (HH:MM)' };
+      }
+      if (args.date !== undefined && !isValidIsoDate(args.date)) {
+        return { ok: false, error: 'focusLog.create date 必须为 YYYY-MM-DD' };
+      }
+      const computedDuration = computeClockDurationMinutes(startTime, endTime);
+      const duration = args.duration !== undefined ? args.duration : computedDuration;
+      if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) {
+        return { ok: false, error: 'focusLog.create 时长必须大于 0' };
+      }
+      if (args.taskId !== undefined && !isNonEmptyString(args.taskId)) {
+        return { ok: false, error: 'focusLog.create taskId 不能为空字符串' };
+      }
+      if (args.habitId !== undefined && !isNonEmptyString(args.habitId)) {
+        return { ok: false, error: 'focusLog.create habitId 不能为空字符串' };
+      }
+      if (args.tag !== undefined && typeof args.tag !== 'string') {
+        return { ok: false, error: 'focusLog.create tag 必须为字符串' };
+      }
+      if (args.content !== undefined && typeof args.content !== 'string') {
+        return { ok: false, error: 'focusLog.create content 必须为字符串' };
+      }
+
+      return {
+        ok: true,
+        normalized: {
+          ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
+          startTime,
+          endTime,
+          duration: Math.round(duration),
+          tag: isNonEmptyString(args.tag) ? args.tag.trim() : '专注记录',
+          ...(isNonEmptyString(args.content) ? { content: args.content.trim() } : {}),
+          ...(isNonEmptyString(args.taskId) ? { taskId: args.taskId.trim() } : {}),
+          ...(isNonEmptyString(args.habitId) ? { habitId: args.habitId.trim() } : {}),
+          ...(typeof args.isConcurrent === 'boolean' ? { isConcurrent: args.isConcurrent } : {}),
+        },
+      };
+    },
+    prepare: (args, _snapshot, ctx, nowIso) => {
+      const date = (args.date as string | undefined) ?? resolveDefaultDate(ctx, nowIso);
+      const startTime = args.startTime as string;
+      const endTime = args.endTime as string;
+      const duration = args.duration as number;
+      const tag = args.tag as string;
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [],
+          targetCount: 1,
+          label: '补记专注',
+          summary: `补记 ${date} ${startTime}-${endTime}（${duration} 分钟，${tag}）`,
+          mutate: (draft, writeNowIso, makeId) => {
+            const log: FocusLog = {
+              id: makeId(),
+              sessionId: makeId(),
+              date,
+              startTime,
+              endTime,
+              duration,
+              tag,
+              ...(args.content !== undefined ? { content: args.content as string } : {}),
+              ...(args.taskId !== undefined ? { taskId: args.taskId as string } : {}),
+              ...(args.habitId !== undefined ? { habitId: args.habitId as string } : {}),
+              ...(args.isConcurrent !== undefined
+                ? { isConcurrent: args.isConcurrent as boolean }
+                : {}),
+              createdAt: writeNowIso,
+              updatedAt: writeNowIso,
+              deletedAt: null,
+            };
+
+            draft.focusLogs = [...(draft.focusLogs ?? []), log];
+            draft.dailyStats = buildDailyStatsFromFocusLogs(draft.focusLogs);
+            const changedKeys: Array<keyof DBData> = ['focusLogs', 'dailyStats'];
+            const mutatedCollections: string[] = ['focusLogs'];
+
+            if (log.taskId) {
+              const taskIdx = (draft.tasks ?? []).findIndex(
+                (t) => t.id === log.taskId && !t.deletedAt,
+              );
+              if (taskIdx >= 0) {
+                const task = draft.tasks[taskIdx];
+                draft.tasks = draft.tasks.map((item, i) =>
+                  i === taskIdx
+                    ? { ...item, timeSpent: (task.timeSpent || 0) + duration, updatedAt: writeNowIso }
+                    : item,
+                );
+                changedKeys.push('tasks');
+                mutatedCollections.push('tasks');
+              }
+            }
+
+            return {
+              changedKeys,
+              data: { focusLog: log },
+              summary: `已补记 ${date} ${startTime}-${endTime} 的专注（${duration} 分钟）`,
+              undoToken: JSON.stringify({
+                kind: 'create-rollback',
+                domain: 'focusLogs',
+                entityId: log.id,
+              }),
+              mutatedCollections,
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const focusLogDeleteTool = buildWriteTool({
+    name: 'focusLog.delete',
+    description: '软删除专注记录',
+    label: '删除专注记录',
+    defaultRiskTier: 'tier_b',
+    parameters: buildObjectSchema([], {
+      recordId: { type: 'string' },
+      date: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      const hasId = isNonEmptyString(args.recordId);
+      const hasDate = args.date !== undefined;
+      if (!hasId && !hasDate) {
+        return { ok: false, error: 'focusLog.delete 必须提供 recordId 或 date' };
+      }
+      if (hasDate && !isValidIsoDate(args.date)) {
+        return { ok: false, error: 'focusLog.delete date 必须为 YYYY-MM-DD' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          ...(hasId ? { recordId: (args.recordId as string).trim() } : {}),
+          ...(hasDate ? { date: (args.date as string).trim() } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot) => {
+      const logs = (snapshot.focusLogs ?? []).filter((l) => !l.deletedAt);
+      let target: FocusLog | undefined;
+      if (args.recordId) {
+        target = logs.find((l) => l.id === args.recordId);
+      } else {
+        const sameDate = logs.filter((l) => l.date === args.date);
+        if (sameDate.length > 1) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'invalid_args',
+              `${args.date as string} 存在多条专注记录，请提供 recordId`,
+              true,
+            ),
+          };
+        }
+        target = sameDate[0];
+      }
+
+      if (!target) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('not_found', '未找到可删除的专注记录', true),
+        };
+      }
+
+      const targetId = target.id;
+      const targetSessionId = target.sessionId;
+      const related = targetSessionId
+        ? logs.filter((l) => l.sessionId === targetSessionId)
+        : [target];
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: related.map((l) => ({ collection: 'focusLogs', entityId: l.id })),
+          targetCount: related.length,
+          label: '删除专注记录',
+          summary: `删除 ${target.date} ${target.startTime}-${target.endTime} 的专注记录`,
+          mutate: (draft, nowIso) => {
+            const idsToDelete = new Set(related.map((l) => l.id));
+            const deletedLogs: FocusLog[] = [];
+            draft.focusLogs = (draft.focusLogs ?? []).map((log) => {
+              if (!idsToDelete.has(log.id) || log.deletedAt) {
+                return log;
+              }
+              const nextLog: FocusLog = {
+                ...log,
+                updatedAt: nowIso,
+                deletedAt: nowIso,
+              };
+              deletedLogs.push(nextLog);
+              return nextLog;
+            });
+            draft.dailyStats = buildDailyStatsFromFocusLogs(draft.focusLogs);
+
+            return {
+              changedKeys: ['focusLogs', 'dailyStats'],
+              data: { deletedLogs, deletedIds: [...idsToDelete] },
+              summary: `已删除 ${target.date} ${target.startTime}-${target.endTime} 的专注记录（${targetId}）`,
+              undoToken: JSON.stringify({
+                kind: 'restore-soft-delete',
+                domain: 'focusLogs',
+                previousLogs: related,
+              }),
+              mutatedCollections: ['focusLogs'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  // ── 4. Journals & Weekly Reviews ──────────────────────────────────────────
+
+  const journalAppendDailySummaryTool = buildWriteTool({
+    name: 'journal.appendDailySummary',
+    description: '向每日总结追加文本（保留既有内容）',
+    label: '追加每日总结',
+    defaultRiskTier: 'tier_a',
+    parameters: buildObjectSchema(['appendText'], {
+      date: { type: 'string' },
+      appendText: { type: 'string' },
+      showInLibrary: { type: 'boolean' },
+      mood: { type: 'string' },
+      starred: { type: 'boolean' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.appendText)) {
+        return { ok: false, error: 'journal.appendDailySummary 缺少有效 appendText' };
+      }
+      if (args.date !== undefined && !isValidIsoDate(args.date)) {
+        return { ok: false, error: 'journal.appendDailySummary date 必须为 YYYY-MM-DD' };
+      }
+      if (args.showInLibrary !== undefined && typeof args.showInLibrary !== 'boolean') {
+        return { ok: false, error: 'showInLibrary 必须为布尔值' };
+      }
+      if (args.mood !== undefined && typeof args.mood !== 'string') {
+        return { ok: false, error: 'mood 必须为字符串' };
+      }
+      if (args.starred !== undefined && typeof args.starred !== 'boolean') {
+        return { ok: false, error: 'starred 必须为布尔值' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
+          appendText: args.appendText.trim(),
+          ...(args.showInLibrary !== undefined ? { showInLibrary: args.showInLibrary } : {}),
+          ...(typeof args.mood === 'string' && args.mood.trim() ? { mood: args.mood.trim() } : {}),
+          ...(args.starred !== undefined ? { starred: args.starred } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot, ctx, nowIso) => {
+      const date = (args.date as string | undefined) ?? resolveDefaultDate(ctx, nowIso);
+      const appendText = args.appendText as string;
+      const existing = snapshot.journals?.[date];
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'journals', entityId: date, date }],
+          targetCount: 1,
+          label: '追加每日总结',
+          summary: `向 ${date} 每日总结追加内容`,
+          mutate: (draft, writeNowIso) => {
+            const current = draft.journals?.[date];
+            const nextLifeLog = appendTextBlock(current?.lifeLog, appendText);
+            const nextJournal: DailyJournal = {
+              date,
+              lifeLog: nextLifeLog,
+              ...(args.showInLibrary !== undefined
+                ? { showInLibrary: args.showInLibrary as boolean }
+                : current?.showInLibrary !== undefined
+                  ? { showInLibrary: current.showInLibrary }
+                  : {}),
+              ...(args.mood !== undefined
+                ? { mood: args.mood as string }
+                : current?.mood !== undefined
+                  ? { mood: current.mood }
+                  : {}),
+              ...(args.starred !== undefined
+                ? { starred: args.starred as boolean }
+                : current?.starred !== undefined
+                  ? { starred: current.starred }
+                  : {}),
+              updatedAt: writeNowIso,
+            };
+            draft.journals = {
+              ...(draft.journals ?? {}),
+              [date]: nextJournal,
+            };
+
+            return {
+              changedKeys: ['journals'],
+              data: { journal: nextJournal },
+              summary: `已追加到 ${date} 每日总结`,
+              undoToken: JSON.stringify({
+                kind: 'journal.appendDailySummary',
+                domain: 'journals',
+                date,
+                existed: Boolean(existing),
+                previousLifeLog: current?.lifeLog ?? '',
+                previousShowInLibrary: current?.showInLibrary,
+                previousUpdatedAt: current?.updatedAt ?? null,
+                appendText,
+              }),
+              mutatedCollections: ['journals'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const journalReplaceDayTool = buildWriteTool({
+    name: 'journal.replaceDay',
+    description: '覆写指定日期的每日总结',
+    label: '覆写每日总结',
+    defaultRiskTier: 'tier_b',
+    parameters: buildObjectSchema(['content'], {
+      date: { type: 'string' },
+      content: { type: 'string' },
+      showInLibrary: { type: 'boolean' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.content)) {
+        return { ok: false, error: 'journal.replaceDay 缺少有效 content' };
+      }
+      if (args.date !== undefined && !isValidIsoDate(args.date)) {
+        return { ok: false, error: 'journal.replaceDay date 必须为 YYYY-MM-DD' };
+      }
+      if (args.showInLibrary !== undefined && typeof args.showInLibrary !== 'boolean') {
+        return { ok: false, error: 'showInLibrary 必须为布尔值' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
+          content: args.content.trim(),
+          ...(args.showInLibrary !== undefined ? { showInLibrary: args.showInLibrary } : {}),
+        },
+      };
+    },
+    prepare: (args, _snapshot, ctx, nowIso) => {
+      const date = (args.date as string | undefined) ?? resolveDefaultDate(ctx, nowIso);
+      const content = args.content as string;
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'journals', entityId: date, date }],
+          targetCount: 1,
+          label: '覆写每日总结',
+          summary: `覆写 ${date} 的每日总结`,
+          mutate: (draft, writeNowIso) => {
+            const previous = draft.journals?.[date] ?? null;
+            const nextJournal: DailyJournal = {
+              date,
+              lifeLog: content,
+              ...(args.showInLibrary !== undefined
+                ? { showInLibrary: args.showInLibrary as boolean }
+                : previous?.showInLibrary !== undefined
+                  ? { showInLibrary: previous.showInLibrary }
+                  : {}),
+              ...(previous?.mood !== undefined ? { mood: previous.mood } : {}),
+              ...(previous?.starred !== undefined ? { starred: previous.starred } : {}),
+              updatedAt: writeNowIso,
+            };
+            draft.journals = {
+              ...(draft.journals ?? {}),
+              [date]: nextJournal,
+            };
+
+            return {
+              changedKeys: ['journals'],
+              data: { journal: nextJournal },
+              summary: `已覆写 ${date} 的每日总结`,
+              undoToken: JSON.stringify({
+                kind: 'snapshot-restore',
+                domain: 'journals',
+                date,
+                previousJournal: previous,
+              }),
+              mutatedCollections: ['journals'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const weeklyReviewAppendTool = buildWriteTool({
+    name: 'weeklyReview.append',
+    description: '向周回顾追加内容',
+    label: '追加周回顾',
+    defaultRiskTier: 'tier_a',
+    parameters: buildObjectSchema(['appendText'], {
+      weekStartDate: { type: 'string' },
+      startDate: { type: 'string' },
+      weekEndDate: { type: 'string' },
+      endDate: { type: 'string' },
+      appendText: { type: 'string' },
+      targetSection: { type: 'string', enum: ['content', 'nextWeekPlan'] },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.appendText)) {
+        return { ok: false, error: 'weeklyReview.append 缺少有效 appendText' };
+      }
+      const rawStart = args.weekStartDate ?? args.startDate;
+      if (rawStart !== undefined && !isValidIsoDate(rawStart)) {
+        return { ok: false, error: 'weeklyReview.append weekStartDate 必须为 YYYY-MM-DD' };
+      }
+      const rawEnd = args.weekEndDate ?? args.endDate;
+      if (rawEnd !== undefined && !isValidIsoDate(rawEnd)) {
+        return { ok: false, error: 'weeklyReview.append weekEndDate 必须为 YYYY-MM-DD' };
+      }
+      if (
+        typeof rawStart === 'string'
+        && typeof rawEnd === 'string'
+        && rawEnd.trim() < rawStart.trim()
+      ) {
+        return { ok: false, error: 'weekEndDate 不能早于 weekStartDate' };
+      }
+      if (
+        args.targetSection !== undefined
+        && args.targetSection !== 'content'
+        && args.targetSection !== 'nextWeekPlan'
+      ) {
+        return { ok: false, error: 'targetSection 仅支持 content 或 nextWeekPlan' };
+      }
+
+      return {
+        ok: true,
+        normalized: {
+          ...(typeof rawStart === 'string' ? { weekStartDate: rawStart.trim() } : {}),
+          ...(typeof rawEnd === 'string' ? { weekEndDate: rawEnd.trim() } : {}),
+          appendText: args.appendText.trim(),
+          targetSection: args.targetSection ?? 'content',
+        },
+      };
+    },
+    prepare: (args, snapshot, ctx, nowIso) => {
+      const fallbackRange = getWeekRangeForDate(resolveDefaultDate(ctx, nowIso));
+      const startDate = (args.weekStartDate as string | undefined) ?? fallbackRange.startDate;
+      const endDate = (args.weekEndDate as string | undefined) ?? addDaysIso(startDate, 6);
+      const appendText = args.appendText as string;
+      const targetSection = args.targetSection as 'content' | 'nextWeekPlan';
+      const existing = (snapshot.weeklyReviews ?? []).find(
+        (r) => !r.deletedAt && r.startDate === startDate,
+      );
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [
+            existing
+              ? { collection: 'weeklyReviews', entityId: existing.id }
+              : { collection: 'weeklyReviews', entityId: startDate, date: startDate },
+          ],
+          targetCount: 1,
+          label: '追加周回顾',
+          summary: `向 ${startDate} ~ ${endDate} 周回顾追加内容`,
+          mutate: (draft, writeNowIso, makeId) => {
+            const list = draft.weeklyReviews ?? [];
+            const idx = list.findIndex((r) => !r.deletedAt && r.startDate === startDate);
+            const prev = idx >= 0 ? list[idx] : undefined;
+
+            const nextReview: WeeklyReview = {
+              id: prev?.id ?? makeId(),
+              startDate,
+              endDate: prev?.endDate ?? endDate,
+              content: targetSection === 'content'
+                ? appendTextBlock(prev?.content, appendText)
+                : (prev?.content ?? ''),
+              ...(targetSection === 'nextWeekPlan'
+                ? { nextWeekPlan: appendTextBlock(prev?.nextWeekPlan, appendText) }
+                : prev?.nextWeekPlan !== undefined
+                  ? { nextWeekPlan: prev.nextWeekPlan }
+                  : {}),
+              ...(prev?.statsSnapshot !== undefined ? { statsSnapshot: prev.statsSnapshot } : {}),
+              createdAt: prev?.createdAt ?? writeNowIso,
+              updatedAt: writeNowIso,
+              deletedAt: null,
+            };
+
+            draft.weeklyReviews = idx >= 0
+              ? list.map((item, i) => (i === idx ? nextReview : item))
+              : [...list, nextReview];
+
+            return {
+              changedKeys: ['weeklyReviews'],
+              data: { review: nextReview },
+              summary: `已追加到 ${startDate} 周回顾`,
+              undoToken: JSON.stringify(
+                prev
+                  ? { kind: 'snapshot-restore', domain: 'weeklyReviews', previousReview: prev }
+                  : { kind: 'create-rollback', domain: 'weeklyReviews', entityId: nextReview.id },
+              ),
+              mutatedCollections: ['weeklyReviews'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const weeklyReviewReplaceTool = buildWriteTool({
+    name: 'weeklyReview.replace',
+    description: '覆写周回顾内容',
+    label: '覆写周回顾',
+    defaultRiskTier: 'tier_b',
+    parameters: buildObjectSchema(['content'], {
+      recordId: { type: 'string' },
+      weekStartDate: { type: 'string' },
+      startDate: { type: 'string' },
+      weekEndDate: { type: 'string' },
+      endDate: { type: 'string' },
+      content: { type: 'string' },
+      nextWeekPlan: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.content)) {
+        return { ok: false, error: 'weeklyReview.replace 缺少有效 content' };
+      }
+      if (args.recordId !== undefined && !isNonEmptyString(args.recordId)) {
+        return { ok: false, error: 'weeklyReview.replace recordId 不能为空字符串' };
+      }
+      const rawStart = args.weekStartDate ?? args.startDate;
+      if (rawStart !== undefined && !isValidIsoDate(rawStart)) {
+        return { ok: false, error: 'weeklyReview.replace weekStartDate 必须为 YYYY-MM-DD' };
+      }
+      const rawEnd = args.weekEndDate ?? args.endDate;
+      if (rawEnd !== undefined && !isValidIsoDate(rawEnd)) {
+        return { ok: false, error: 'weeklyReview.replace weekEndDate 必须为 YYYY-MM-DD' };
+      }
+      if (
+        typeof rawStart === 'string'
+        && typeof rawEnd === 'string'
+        && rawEnd.trim() < rawStart.trim()
+      ) {
+        return { ok: false, error: 'weekEndDate 不能早于 weekStartDate' };
+      }
+      if (args.nextWeekPlan !== undefined && typeof args.nextWeekPlan !== 'string') {
+        return { ok: false, error: 'nextWeekPlan 必须为字符串' };
+      }
+
+      return {
+        ok: true,
+        normalized: {
+          ...(isNonEmptyString(args.recordId) ? { recordId: args.recordId.trim() } : {}),
+          ...(typeof rawStart === 'string' ? { weekStartDate: rawStart.trim() } : {}),
+          ...(typeof rawEnd === 'string' ? { weekEndDate: rawEnd.trim() } : {}),
+          content: args.content.trim(),
+          ...(typeof args.nextWeekPlan === 'string' ? { nextWeekPlan: args.nextWeekPlan.trim() } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot, ctx, nowIso) => {
+      const reviews = snapshot.weeklyReviews ?? [];
+      const fallbackRange = getWeekRangeForDate(resolveDefaultDate(ctx, nowIso));
+      const startDate = (args.weekStartDate as string | undefined) ?? fallbackRange.startDate;
+      const endDate = (args.weekEndDate as string | undefined) ?? addDaysIso(startDate, 6);
+
+      let existing: WeeklyReview | undefined;
+      if (args.recordId) {
+        existing = reviews.find((r) => r.id === args.recordId && !r.deletedAt);
+        if (!existing) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('not_found', `未找到周回顾：${args.recordId as string}`, true),
+          };
+        }
+      } else {
+        existing = reviews.find((r) => !r.deletedAt && r.startDate === startDate);
+      }
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [
+            existing
+              ? { collection: 'weeklyReviews', entityId: existing.id }
+              : { collection: 'weeklyReviews', entityId: startDate, date: startDate },
+          ],
+          targetCount: 1,
+          label: '覆写周回顾',
+          summary: existing
+            ? `覆写 ${existing.startDate} ~ ${existing.endDate} 的周回顾`
+            : `新建 ${startDate} ~ ${endDate} 的周回顾`,
+          mutate: (draft, writeNowIso, makeId) => {
+            const list = draft.weeklyReviews ?? [];
+            const idx = existing
+              ? list.findIndex((r) => r.id === existing.id && !r.deletedAt)
+              : list.findIndex((r) => !r.deletedAt && r.startDate === startDate);
+            const prev = idx >= 0 ? list[idx] : undefined;
+
+            const nextReview: WeeklyReview = {
+              id: prev?.id ?? makeId(),
+              startDate: prev?.startDate ?? startDate,
+              endDate: prev?.endDate ?? endDate,
+              content: args.content as string,
+              ...(args.nextWeekPlan !== undefined
+                ? { nextWeekPlan: args.nextWeekPlan as string }
+                : prev?.nextWeekPlan !== undefined
+                  ? { nextWeekPlan: prev.nextWeekPlan }
+                  : {}),
+              ...(prev?.statsSnapshot !== undefined ? { statsSnapshot: prev.statsSnapshot } : {}),
+              createdAt: prev?.createdAt ?? writeNowIso,
+              updatedAt: writeNowIso,
+              deletedAt: null,
+            };
+
+            draft.weeklyReviews = idx >= 0
+              ? list.map((item, i) => (i === idx ? nextReview : item))
+              : [...list, nextReview];
+
+            return {
+              changedKeys: ['weeklyReviews'],
+              data: { review: nextReview },
+              summary: `已覆写 ${nextReview.startDate} 的周回顾`,
+              undoToken: JSON.stringify(
+                prev
+                  ? { kind: 'snapshot-restore', domain: 'weeklyReviews', previousReview: prev }
+                  : { kind: 'create-rollback', domain: 'weeklyReviews', entityId: nextReview.id },
+              ),
+              mutatedCollections: ['weeklyReviews'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const weeklyReviewSoftDeleteTool = buildWriteTool({
+    name: 'weeklyReview.softDelete',
+    description: '软删除周回顾',
+    label: '删除周回顾',
+    defaultRiskTier: 'tier_b',
+    parameters: buildObjectSchema([], {
+      recordId: { type: 'string' },
+      weekStartDate: { type: 'string' },
+      startDate: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      const hasId = isNonEmptyString(args.recordId);
+      const rawStart = args.weekStartDate ?? args.startDate;
+      const hasStart = rawStart !== undefined;
+      if (hasStart && !isValidIsoDate(rawStart)) {
+        return { ok: false, error: 'weeklyReview.softDelete weekStartDate 必须为 YYYY-MM-DD' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          ...(hasId ? { recordId: (args.recordId as string).trim() } : {}),
+          ...(typeof rawStart === 'string' ? { weekStartDate: rawStart.trim() } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot, ctx, nowIso) => {
+      const reviews = snapshot.weeklyReviews ?? [];
+      const fallbackRange = getWeekRangeForDate(resolveDefaultDate(ctx, nowIso));
+      const startDate = (args.weekStartDate as string | undefined) ?? fallbackRange.startDate;
+      const target = args.recordId
+        ? reviews.find((r) => r.id === args.recordId && !r.deletedAt)
+        : reviews.find((r) => !r.deletedAt && r.startDate === startDate);
+      if (!target) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('not_found', '未找到可删除的周回顾', true),
+        };
+      }
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'weeklyReviews', entityId: target.id }],
+          targetCount: 1,
+          label: '删除周回顾',
+          summary: `删除 ${target.startDate} ~ ${target.endDate} 的周回顾`,
+          mutate: (draft, writeNowIso) => {
+            const deleted: WeeklyReview = {
+              ...target,
+              updatedAt: writeNowIso,
+              deletedAt: writeNowIso,
+            };
+            draft.weeklyReviews = (draft.weeklyReviews ?? []).map((item) =>
+              item.id === target.id ? deleted : item,
+            );
+            return {
+              changedKeys: ['weeklyReviews'],
+              data: { review: deleted },
+              summary: `已删除 ${target.startDate} 的周回顾`,
+              undoToken: JSON.stringify({
+                kind: 'restore-soft-delete',
+                domain: 'weeklyReviews',
+                previousReview: target,
+              }),
+              mutatedCollections: ['weeklyReviews'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  // ── 5. Courses / Semesters / Countdowns / Progress ────────────────────────
+
+  const courseUpsertTool = buildWriteTool({
+    name: 'course.upsert',
+    description: '新建或更新课程（需要有效的学期）',
+    label: '新建/更新课程',
+    defaultRiskTier: 'tier_a',
+    parameters: buildObjectSchema(['name'], {
+      courseId: { type: 'string' },
+      semesterId: { type: 'string' },
+      name: { type: 'string' },
+      teacher: { type: 'string' },
+      location: { type: 'string' },
+      defaultLocation: { type: 'string' },
+      color: { type: 'string' },
+      note: { type: 'string' },
+      schedule: { type: 'array' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.name)) {
+        return { ok: false, error: 'course.upsert 缺少有效 name' };
+      }
+      if (args.courseId !== undefined && !isNonEmptyString(args.courseId)) {
+        return { ok: false, error: 'course.upsert courseId 不能为空字符串' };
+      }
+      if (args.semesterId !== undefined && !isNonEmptyString(args.semesterId)) {
+        return { ok: false, error: 'course.upsert semesterId 不能为空字符串' };
+      }
+
+      let schedule: Array<Omit<CourseSchedule, 'id'> & { id?: string }> | undefined;
+      if (args.schedule !== undefined) {
+        if (!Array.isArray(args.schedule)) {
+          return { ok: false, error: 'course.upsert schedule 必须为数组' };
+        }
+        schedule = [];
+        for (const slot of args.schedule) {
+          if (!isPlainRecord(slot)) {
+            return { ok: false, error: 'schedule 槽位必须为对象' };
+          }
+          if (
+            typeof slot.dayOfWeek !== 'number'
+            || !Number.isInteger(slot.dayOfWeek)
+            || slot.dayOfWeek < 1
+            || slot.dayOfWeek > 7
+          ) {
+            return { ok: false, error: 'schedule.dayOfWeek 必须为 1~7 的整数' };
+          }
+          const startTime = normalizeClockTime(slot.startTime);
+          const endTime = normalizeClockTime(slot.endTime);
+          if (!startTime || !endTime || startTime >= endTime) {
+            return { ok: false, error: 'schedule 起止时间必须有效且 startTime < endTime' };
+          }
+          if (
+            slot.weekType !== undefined
+            && (typeof slot.weekType !== 'string'
+              || !(VALID_COURSE_WEEK_TYPES as readonly string[]).includes(slot.weekType))
+          ) {
+            return { ok: false, error: 'schedule.weekType 仅支持 all|odd|even' };
+          }
+          if (
+            slot.startWeek !== undefined
+            && (typeof slot.startWeek !== 'number' || !Number.isInteger(slot.startWeek) || slot.startWeek <= 0)
+          ) {
+            return { ok: false, error: 'schedule.startWeek 必须为正整数' };
+          }
+          if (
+            slot.endWeek !== undefined
+            && (typeof slot.endWeek !== 'number' || !Number.isInteger(slot.endWeek) || slot.endWeek <= 0)
+          ) {
+            return { ok: false, error: 'schedule.endWeek 必须为正整数' };
+          }
+          if (
+            typeof slot.startWeek === 'number'
+            && typeof slot.endWeek === 'number'
+            && slot.endWeek < slot.startWeek
+          ) {
+            return { ok: false, error: 'schedule.endWeek 不能小于 startWeek' };
+          }
+          schedule.push({
+            ...(isNonEmptyString(slot.id) ? { id: slot.id.trim() } : {}),
+            dayOfWeek: slot.dayOfWeek,
+            startTime,
+            endTime,
+            ...(isNonEmptyString(slot.location) ? { location: slot.location.trim() } : {}),
+            weekType: (slot.weekType as CourseSchedule['weekType'] | undefined) ?? 'all',
+            startWeek: (slot.startWeek as number | undefined) ?? 1,
+            endWeek: (slot.endWeek as number | undefined) ?? 16,
+          });
+        }
+      }
+
+      const defaultLocation = args.defaultLocation ?? args.location;
+      return {
+        ok: true,
+        normalized: {
+          name: args.name.trim(),
+          ...(isNonEmptyString(args.courseId) ? { courseId: args.courseId.trim() } : {}),
+          ...(isNonEmptyString(args.semesterId) ? { semesterId: args.semesterId.trim() } : {}),
+          ...(isNonEmptyString(args.teacher) ? { teacher: args.teacher.trim() } : {}),
+          ...(isNonEmptyString(defaultLocation)
+            ? { defaultLocation: (defaultLocation as string).trim() }
+            : {}),
+          ...(isNonEmptyString(args.color) ? { color: args.color.trim() } : {}),
+          ...(isNonEmptyString(args.note) ? { note: args.note.trim() } : {}),
+          ...(schedule !== undefined ? { schedule } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot) => {
+      const semesters = (snapshot.semesters ?? []).filter((s) => !s.deletedAt);
+      let targetSemester: Semester | undefined;
+      if (args.semesterId) {
+        targetSemester = semesters.find((s) => s.id === args.semesterId);
+        if (!targetSemester) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'not_found',
+              `未找到指定学期：${args.semesterId as string}`,
+              true,
+            ),
+          };
+        }
+      } else {
+        targetSemester = semesters.find((s) => s.isCurrent) ?? semesters[0];
+        if (!targetSemester) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'not_found',
+              '未找到可用学期，请先创建或指定有效学期',
+              true,
+            ),
+          };
+        }
+      }
+
+      const courses = snapshot.courses ?? [];
+      let existing: Course | undefined;
+      if (args.courseId) {
+        existing = courses.find((c) => c.id === args.courseId && !c.deletedAt);
+        if (!existing) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('not_found', `未找到课程：${args.courseId as string}`, true),
+          };
+        }
+      } else {
+        const name = (args.name as string).trim();
+        existing = courses.find(
+          (c) => !c.deletedAt && c.semesterId === targetSemester.id && c.name.trim() === name,
+        );
+      }
+
+      const resolvedSemesterId = targetSemester.id;
+      const defaultTotalWeeks = targetSemester.totalWeeks || 16;
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: existing ? [{ collection: 'courses', entityId: existing.id }] : [],
+          targetCount: 1,
+          label: existing ? '更新课程' : '新建课程',
+          summary: `${existing ? '更新' : '创建'}课程「${args.name as string}」`,
+          mutate: (draft, nowIso, makeId) => {
+            const list = draft.courses ?? [];
+            const idx = existing ? list.findIndex((c) => c.id === existing.id) : -1;
+            const prev = idx >= 0 ? list[idx] : undefined;
+
+            const rawSchedule = args.schedule as
+              | Array<Omit<CourseSchedule, 'id'> & { id?: string }>
+              | undefined;
+            const nextSchedule: CourseSchedule[] = rawSchedule
+              ? rawSchedule.map((slot) => ({
+                  ...slot,
+                  id: slot.id ?? makeId(),
+                  endWeek: slot.endWeek >= slot.startWeek ? slot.endWeek : defaultTotalWeeks,
+                }))
+              : prev?.schedule ?? [];
+
+            const course: Course = {
+              id: prev?.id ?? makeId(),
+              name: args.name as string,
+              ...(args.teacher !== undefined
+                ? { teacher: args.teacher as string }
+                : prev?.teacher !== undefined
+                  ? { teacher: prev.teacher }
+                  : {}),
+              color: (args.color as string | undefined) ?? prev?.color ?? '#10b981',
+              ...(args.defaultLocation !== undefined
+                ? { defaultLocation: args.defaultLocation as string }
+                : prev?.defaultLocation !== undefined
+                  ? { defaultLocation: prev.defaultLocation }
+                  : {}),
+              schedule: nextSchedule,
+              semesterId: resolvedSemesterId,
+              ...(args.note !== undefined
+                ? { note: args.note as string }
+                : prev?.note !== undefined
+                  ? { note: prev.note }
+                  : {}),
+              ...(prev?.linkedTaskIds !== undefined ? { linkedTaskIds: prev.linkedTaskIds } : {}),
+              createdAt: prev?.createdAt ?? nowIso,
+              updatedAt: nowIso,
+              deletedAt: null,
+            };
+
+            draft.courses = idx >= 0
+              ? list.map((item, i) => (i === idx ? course : item))
+              : [...list, course];
+
+            return {
+              changedKeys: ['courses'],
+              data: { course },
+              summary: `已${prev ? '更新' : '创建'}课程「${course.name}」`,
+              undoToken: JSON.stringify(
+                prev
+                  ? { kind: 'snapshot-restore', domain: 'courses', previousCourse: prev }
+                  : { kind: 'create-rollback', domain: 'courses', entityId: course.id },
+              ),
+              mutatedCollections: ['courses'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const courseSoftDeleteTool = buildWriteTool({
+    name: 'course.softDelete',
+    description: '软删除课程',
+    label: '删除课程',
+    defaultRiskTier: 'tier_b',
+    parameters: buildObjectSchema(['courseId'], {
+      courseId: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.courseId)) {
+        return { ok: false, error: 'course.softDelete 缺少有效 courseId' };
+      }
+      return { ok: true, normalized: { courseId: args.courseId.trim() } };
+    },
+    prepare: (args, snapshot) => {
+      const courseId = args.courseId as string;
+      const target = (snapshot.courses ?? []).find((c) => c.id === courseId && !c.deletedAt);
+      if (!target) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('not_found', `未找到课程：${courseId}`, true),
+        };
+      }
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'courses', entityId: target.id }],
+          targetCount: 1,
+          label: '删除课程',
+          summary: `删除课程「${target.name}」`,
+          mutate: (draft, nowIso) => {
+            const deleted: Course = {
+              ...target,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+            draft.courses = (draft.courses ?? []).map((item) =>
+              item.id === target.id ? deleted : item,
+            );
+            return {
+              changedKeys: ['courses'],
+              data: { course: deleted },
+              summary: `已删除课程「${target.name}」`,
+              undoToken: JSON.stringify({
+                kind: 'restore-soft-delete',
+                domain: 'courses',
+                previousCourse: target,
+              }),
+              mutatedCollections: ['courses'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const courseSetExceptionTool = buildWriteTool({
+    name: 'course.setException',
+    description: '为课程设置单次调课、停课或备注例外',
+    label: '设置调课/停课',
+    defaultRiskTier: 'tier_b',
+    parameters: buildObjectSchema(['courseId', 'date', 'action'], {
+      courseId: { type: 'string' },
+      date: { type: 'string' },
+      action: { type: 'string', enum: [...VALID_COURSE_EXCEPTION_TYPES] },
+      type: { type: 'string', enum: [...VALID_COURSE_EXCEPTION_TYPES] },
+      newStartTime: { type: 'string' },
+      newEndTime: { type: 'string' },
+      newLocation: { type: 'string' },
+      reason: { type: 'string' },
+      note: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.courseId)) {
+        return { ok: false, error: 'course.setException 缺少有效 courseId' };
+      }
+      if (!isValidIsoDate(args.date)) {
+        return { ok: false, error: 'course.setException date 必须为 YYYY-MM-DD' };
+      }
+      const rawAction = args.action ?? args.type;
+      if (
+        typeof rawAction !== 'string'
+        || !(VALID_COURSE_EXCEPTION_TYPES as readonly string[]).includes(rawAction)
+      ) {
+        return { ok: false, error: 'course.setException action 必须为 cancel|modify|note' };
+      }
+      const newStartTime = args.newStartTime !== undefined
+        ? normalizeClockTime(args.newStartTime)
+        : undefined;
+      if (args.newStartTime !== undefined && !newStartTime) {
+        return { ok: false, error: 'newStartTime 必须为有效 HH:MM' };
+      }
+      const newEndTime = args.newEndTime !== undefined
+        ? normalizeClockTime(args.newEndTime)
+        : undefined;
+      if (args.newEndTime !== undefined && !newEndTime) {
+        return { ok: false, error: 'newEndTime 必须为有效 HH:MM' };
+      }
+      if (newStartTime && newEndTime && newStartTime >= newEndTime) {
+        return { ok: false, error: 'newStartTime 必须早于 newEndTime' };
+      }
+
+      return {
+        ok: true,
+        normalized: {
+          courseId: args.courseId.trim(),
+          date: args.date.trim(),
+          action: rawAction,
+          ...(newStartTime ? { newStartTime } : {}),
+          ...(newEndTime ? { newEndTime } : {}),
+          ...(isNonEmptyString(args.newLocation) ? { newLocation: args.newLocation.trim() } : {}),
+          ...(isNonEmptyString(args.reason) ? { reason: args.reason.trim() } : {}),
+          ...(isNonEmptyString(args.note) ? { note: args.note.trim() } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot) => {
+      const courseId = args.courseId as string;
+      const course = (snapshot.courses ?? []).find((c) => c.id === courseId && !c.deletedAt);
+      if (!course) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('not_found', `未找到课程：${courseId}`, true),
+        };
+      }
+
+      const date = args.date as string;
+      const action = args.action as CourseException['type'];
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'courses', entityId: course.id }],
+          targetCount: 1,
+          label: '设置课程例外',
+          summary: `为课程「${course.name}」在 ${date} 设置 ${action} 例外`,
+          mutate: (draft, nowIso, makeId) => {
+            const exception: CourseException = {
+              id: makeId(),
+              courseId: course.id,
+              originalDate: date,
+              type: action,
+              ...(args.newStartTime !== undefined
+                ? { newStartTime: args.newStartTime as string }
+                : {}),
+              ...(args.newEndTime !== undefined ? { newEndTime: args.newEndTime as string } : {}),
+              ...(args.newLocation !== undefined
+                ? { newLocation: args.newLocation as string }
+                : {}),
+              ...(args.reason !== undefined ? { reason: args.reason as string } : {}),
+              ...(args.note !== undefined ? { note: args.note as string } : {}),
+              createdAt: nowIso,
+              updatedAt: nowIso,
+              deletedAt: null,
+            };
+            draft.courseExceptions = [...(draft.courseExceptions ?? []), exception];
+            return {
+              changedKeys: ['courseExceptions'],
+              data: { courseException: exception },
+              summary: `已为课程「${course.name}」设置 ${date} 调课/停课例外`,
+              undoToken: JSON.stringify({
+                kind: 'create-rollback',
+                domain: 'courseExceptions',
+                entityId: exception.id,
+              }),
+              mutatedCollections: ['courseExceptions'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const semesterUpsertTool = buildWriteTool({
+    name: 'semester.upsert',
+    description: '新建或更新学期配置',
+    label: '配置学期',
+    defaultRiskTier: 'tier_b',
+    parameters: buildObjectSchema(['name', 'startDate', 'totalWeeks'], {
+      semesterId: { type: 'string' },
+      name: { type: 'string' },
+      startDate: { type: 'string' },
+      totalWeeks: { type: 'number' },
+      isCurrent: { type: 'boolean' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.name)) {
+        return { ok: false, error: 'semester.upsert 缺少有效 name' };
+      }
+      if (!isValidIsoDate(args.startDate)) {
+        return { ok: false, error: 'semester.upsert startDate 必须为 YYYY-MM-DD' };
+      }
+      if (
+        typeof args.totalWeeks !== 'number'
+        || !Number.isInteger(args.totalWeeks)
+        || args.totalWeeks <= 0
+      ) {
+        return { ok: false, error: 'semester.upsert totalWeeks 必须为正整数' };
+      }
+      if (args.semesterId !== undefined && !isNonEmptyString(args.semesterId)) {
+        return { ok: false, error: 'semester.upsert semesterId 不能为空字符串' };
+      }
+      if (args.isCurrent !== undefined && typeof args.isCurrent !== 'boolean') {
+        return { ok: false, error: 'semester.upsert isCurrent 必须为布尔值' };
+      }
+
+      return {
+        ok: true,
+        normalized: {
+          ...(isNonEmptyString(args.semesterId) ? { semesterId: args.semesterId.trim() } : {}),
+          name: args.name.trim(),
+          startDate: args.startDate.trim(),
+          totalWeeks: args.totalWeeks,
+          isCurrent: args.isCurrent === undefined ? true : args.isCurrent,
+        },
+      };
+    },
+    prepare: (args, snapshot) => {
+      const semesters = snapshot.semesters ?? [];
+      let existing: Semester | undefined;
+      if (args.semesterId) {
+        existing = semesters.find((s) => s.id === args.semesterId && !s.deletedAt);
+        if (!existing) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('not_found', `未找到学期：${args.semesterId as string}`, true),
+          };
+        }
+      } else {
+        existing = semesters.find(
+          (s) => !s.deletedAt && s.name.trim() === (args.name as string),
+        );
+      }
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: existing ? [{ collection: 'semesters', entityId: existing.id }] : [],
+          targetCount: 1,
+          label: existing ? '更新学期' : '新建学期',
+          summary: `${existing ? '更新' : '创建'}学期「${args.name as string}」`,
+          mutate: (draft, nowIso, makeId) => {
+            const list = draft.semesters ?? [];
+            const isCurrent = args.isCurrent === true;
+            const targetId = existing?.id ?? makeId();
+            const semester: Semester = {
+              id: targetId,
+              name: args.name as string,
+              startDate: args.startDate as string,
+              totalWeeks: args.totalWeeks as number,
+              isCurrent,
+              createdAt: existing?.createdAt ?? nowIso,
+              updatedAt: nowIso,
+              deletedAt: null,
+            };
+
+            const nextSemesters = list.map((item) => {
+              if (item.id === targetId) {
+                return semester;
+              }
+              if (isCurrent && item.isCurrent && !item.deletedAt) {
+                return { ...item, isCurrent: false, updatedAt: nowIso };
+              }
+              return item;
+            });
+            if (!existing) {
+              nextSemesters.push(semester);
+            }
+            draft.semesters = nextSemesters;
+
+            return {
+              changedKeys: ['semesters'],
+              data: { semester },
+              summary: `已${existing ? '更新' : '创建'}学期「${semester.name}」`,
+              undoToken: JSON.stringify(
+                existing
+                  ? { kind: 'snapshot-restore', domain: 'semesters', previousSemester: existing }
+                  : { kind: 'create-rollback', domain: 'semesters', entityId: semester.id },
+              ),
+              mutatedCollections: ['semesters'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const countdownUpsertTool = buildWriteTool({
+    name: 'countdown.upsert',
+    description: '新建或更新倒计时',
+    label: '新建/更新倒计时',
+    defaultRiskTier: 'tier_a',
+    parameters: buildObjectSchema(['title', 'targetDate'], {
+      countdownId: { type: 'string' },
+      title: { type: 'string' },
+      targetDate: { type: 'string' },
+      category: { type: 'string' },
+      color: { type: 'string' },
+      motto: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.title)) {
+        return { ok: false, error: 'countdown.upsert 缺少有效 title' };
+      }
+      if (!isValidIsoDate(args.targetDate)) {
+        return { ok: false, error: 'countdown.upsert targetDate 必须为 YYYY-MM-DD' };
+      }
+      if (args.countdownId !== undefined && !isNonEmptyString(args.countdownId)) {
+        return { ok: false, error: 'countdown.upsert countdownId 不能为空字符串' };
+      }
+      return {
+        ok: true,
+        normalized: {
+          ...(isNonEmptyString(args.countdownId)
+            ? { countdownId: args.countdownId.trim() }
+            : {}),
+          title: args.title.trim(),
+          targetDate: args.targetDate.trim(),
+          category: isNonEmptyString(args.category) ? args.category.trim() : 'custom',
+          ...(isNonEmptyString(args.color) ? { color: args.color.trim() } : {}),
+          ...(isNonEmptyString(args.motto) ? { motto: args.motto.trim() } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot) => {
+      const countdowns = snapshot.countdowns ?? [];
+      let existing: Countdown | undefined;
+      if (args.countdownId) {
+        existing = countdowns.find((c) => c.id === args.countdownId);
+        if (!existing) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'not_found',
+              `未找到倒计时：${args.countdownId as string}`,
+              true,
+            ),
+          };
+        }
+      } else {
+        existing = countdowns.find((c) => c.title.trim() === (args.title as string));
+      }
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: existing ? [{ collection: 'countdowns', entityId: existing.id }] : [],
+          targetCount: 1,
+          label: existing ? '更新倒计时' : '新建倒计时',
+          summary: `${existing ? '更新' : '创建'}倒计时「${args.title as string}」`,
+          mutate: (draft, nowIso, makeId) => {
+            const list = draft.countdowns ?? [];
+            const idx = existing ? list.findIndex((c) => c.id === existing.id) : -1;
+            const prev = idx >= 0 ? list[idx] : undefined;
+
+            const countdown: Countdown = {
+              id: prev?.id ?? makeId(),
+              title: args.title as string,
+              targetDate: args.targetDate as string,
+              category: (args.category as string | undefined) ?? prev?.category ?? 'custom',
+              ...(args.color !== undefined
+                ? { color: args.color as string }
+                : prev?.color !== undefined
+                  ? { color: prev.color }
+                  : {}),
+              ...(args.motto !== undefined
+                ? { motto: args.motto as string }
+                : prev?.motto !== undefined
+                  ? { motto: prev.motto }
+                  : {}),
+              createdAt: prev?.createdAt ?? nowIso,
+            };
+
+            draft.countdowns = idx >= 0
+              ? list.map((item, i) => (i === idx ? countdown : item))
+              : [...list, countdown];
+
+            return {
+              changedKeys: ['countdowns'],
+              data: { countdown },
+              summary: `已${prev ? '更新' : '创建'}倒计时「${countdown.title}」`,
+              undoToken: JSON.stringify(
+                prev
+                  ? { kind: 'snapshot-restore', domain: 'countdowns', previousCountdown: prev }
+                  : { kind: 'create-rollback', domain: 'countdowns', entityId: countdown.id },
+              ),
+              mutatedCollections: ['countdowns'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const countdownSoftDeleteTool = buildWriteTool({
+    name: 'countdown.softDelete',
+    description: '删除倒计时',
+    label: '删除倒计时',
+    defaultRiskTier: 'tier_b',
+    parameters: buildObjectSchema(['countdownId'], {
+      countdownId: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.countdownId)) {
+        return { ok: false, error: 'countdown.softDelete 缺少有效 countdownId' };
+      }
+      return { ok: true, normalized: { countdownId: args.countdownId.trim() } };
+    },
+    prepare: (args, snapshot) => {
+      const countdownId = args.countdownId as string;
+      const target = (snapshot.countdowns ?? []).find((c) => c.id === countdownId);
+      if (!target) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('not_found', `未找到倒计时：${countdownId}`, true),
+        };
+      }
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'countdowns', entityId: target.id }],
+          targetCount: 1,
+          label: '删除倒计时',
+          summary: `删除倒计时「${target.title}」`,
+          mutate: (draft) => {
+            draft.countdowns = (draft.countdowns ?? []).filter((c) => c.id !== countdownId);
+            return {
+              changedKeys: ['countdowns'],
+              data: { countdown: target },
+              summary: `已删除倒计时「${target.title}」`,
+              undoToken: JSON.stringify({
+                kind: 'snapshot-restore',
+                domain: 'countdowns',
+                previousCountdown: target,
+              }),
+              mutatedCollections: ['countdowns'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  const progressLogTool = buildWriteTool({
+    name: 'progress.log',
+    description: '记录任务/项目进度并同步更新任务的 progressConfig.currentCount 与 logs',
+    label: '记录进度',
+    defaultRiskTier: 'tier_a',
+    parameters: buildObjectSchema(['taskId', 'value'], {
+      taskId: { type: 'string' },
+      value: { type: 'number' },
+      mode: { type: 'string', enum: ['delta', 'absolute'] },
+      date: { type: 'string' },
+      note: { type: 'string' },
+    }),
+    validateArgs: (args) => {
+      if (!isNonEmptyString(args.taskId)) {
+        return { ok: false, error: 'progress.log 缺少有效 taskId' };
+      }
+      if (typeof args.value !== 'number' || !Number.isFinite(args.value)) {
+        return { ok: false, error: 'progress.log value 必须为有限数字' };
+      }
+      const mode = args.mode === undefined ? 'delta' : args.mode;
+      if (mode !== 'delta' && mode !== 'absolute') {
+        return { ok: false, error: 'progress.log mode 仅支持 delta 或 absolute' };
+      }
+      if (mode === 'absolute' && args.value < 0) {
+        return { ok: false, error: 'progress.log absolute 模式下 value 不能为负数' };
+      }
+      if (mode === 'delta' && args.value === 0) {
+        return { ok: false, error: 'progress.log delta 模式下 value 不能为 0' };
+      }
+      if (args.date !== undefined && !isValidIsoDate(args.date)) {
+        return { ok: false, error: 'progress.log date 必须为 YYYY-MM-DD' };
+      }
+      if (args.note !== undefined && typeof args.note !== 'string') {
+        return { ok: false, error: 'progress.log note 必须为字符串' };
+      }
+
+      return {
+        ok: true,
+        normalized: {
+          taskId: args.taskId.trim(),
+          value: args.value,
+          mode,
+          ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
+          ...(isNonEmptyString(args.note) ? { note: args.note.trim() } : {}),
+        },
+      };
+    },
+    prepare: (args, snapshot, ctx, nowIso) => {
+      const taskId = args.taskId as string;
+      const task = (snapshot.tasks ?? []).find((t) => t.id === taskId && !t.deletedAt);
+      if (!task) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('not_found', `未找到任务：${taskId}`, true),
+        };
+      }
+      if (!task.progressConfig) {
+        return {
+          ok: false,
+          outcome: blockedOutcome('invalid_args', `任务「${task.title}」未配置进度跟踪`, true),
+        };
+      }
+
+      const date = (args.date as string | undefined) ?? resolveDefaultDate(ctx, nowIso);
+      const mode = args.mode as 'delta' | 'absolute';
+      const value = args.value as number;
+
+      return {
+        ok: true,
+        plan: {
+          versionRefs: [{ collection: 'tasks', entityId: task.id }],
+          targetCount: 1,
+          label: '记录项目进度',
+          summary: `记录「${task.title}」进度（${mode === 'absolute' ? '=' : '+'}${value}）`,
+          mutate: (draft, writeNowIso, makeId) => {
+            const taskIdx = (draft.tasks ?? []).findIndex((t) => t.id === taskId && !t.deletedAt);
+            const currentTask = draft.tasks[taskIdx];
+            const config = currentTask.progressConfig!;
+            const isTime = config.type === 'time';
+            const isDayProgress = config.unit === '天';
+            const unitType: ProgressRecord['unitType'] = isDayProgress
+              ? 'day'
+              : isTime
+                ? 'minute'
+                : 'count';
+
+            const currentBase = isTime && !isDayProgress
+              ? Math.round(currentTask.timeSpent || 0)
+              : Math.max(0, config.currentCount || 0);
+            const inputValueBase = isDayProgress
+              ? Math.round(value)
+              : isTime
+                ? toMinutes(value, config.unit)
+                : value;
+            const rawNext = mode === 'absolute' ? inputValueBase : currentBase + inputValueBase;
+            const nextCount = isDayProgress
+              ? clampDaysCount(Math.max(0, rawNext), currentTask.startDate, date)
+              : Math.max(0, rawNext);
+            const delta = nextCount - currentBase;
+
+            const record: ProgressRecord = {
+              id: makeId(),
+              taskId: currentTask.id,
+              date,
+              unitType,
+              delta,
+              ...(args.note !== undefined ? { note: args.note as string } : {}),
+              source: 'manual',
+              createdAt: writeNowIso,
+              updatedAt: writeNowIso,
+            };
+            draft.progressRecords = [...(draft.progressRecords ?? []), record];
+
+            const timestamp = Number.isFinite(Date.parse(writeNowIso))
+              ? Date.parse(writeNowIso)
+              : Date.now();
+            const nextLogs = [
+              ...(config.logs ?? []),
+              {
+                date,
+                value: delta,
+                absoluteValue: nextCount,
+                timestamp,
+              },
+            ];
+
+            let nextTask: Task = {
+              ...currentTask,
+              ...(isTime && !isDayProgress ? { timeSpent: nextCount } : {}),
+              progressConfig: {
+                ...config,
+                currentCount: nextCount,
+                logs: nextLogs,
+              },
+              updatedAt: writeNowIso,
+            };
+
+            if (isProjectTask(nextTask)) {
+              nextTask = { ...syncProjectTask(nextTask, date).task, updatedAt: writeNowIso };
+            } else {
+              const totalBase = isTime && !isDayProgress
+                ? toMinutes(config.total || 100, config.unit)
+                : config.total || 100;
+              nextTask = {
+                ...nextTask,
+                status: nextCount >= totalBase ? 'completed' : 'todo',
+              };
+            }
+
+            draft.tasks = draft.tasks.map((item, i) => (i === taskIdx ? nextTask : item));
+
+            return {
+              changedKeys: ['progressRecords', 'tasks'],
+              data: { record, task: nextTask },
+              summary: `已记录「${nextTask.title}」进度（当前 ${nextCount}/${config.total}${config.unit}）`,
+              undoToken: JSON.stringify({
+                kind: 'snapshot-restore',
+                domain: 'progressRecords',
+                recordId: record.id,
+                previousTask: currentTask,
+              }),
+              mutatedCollections: ['progressRecords', 'tasks'],
+            };
+          },
+        },
+      };
+    },
+  });
+
+  // ── 6. Explicit Tier C Hard-Blocked Guard Tools ───────────────────────────
+
+  const tierCGuardTools: AgentRegisteredTool[] = [
+    createTierCGuardTool('records.hard_delete', '永久硬删除记录（Tier C 永久禁用）'),
+    createTierCGuardTool('system.clear_all', '清空全库数据（Tier C 永久禁用）'),
+    createTierCGuardTool('settings.api_key', '修改模型 API Key / 密钥配置（Tier C 永久禁用）'),
+    createTierCGuardTool('settings.privacy', '修改隐私与数据外发开关（Tier C 永久禁用）'),
+  ];
+
+  return [
+    taskCreateTool,
+    taskUpdateFieldsTool,
+    taskMarkStatusTool,
+    taskSoftDeleteTool,
+    tasksBatchRescheduleTool,
+    tasksBatchUpdateTool,
+    sleepUpsertTool,
+    sleepSoftDeleteTool,
+    dietCreateTool,
+    dietSoftDeleteTool,
+    waterSetAmountTool,
+    waterSoftDeleteIntakeTool,
+    habitCreateTool,
+    habitCheckInTool,
+    habitArchiveTool,
+    focusLogCreateTool,
+    focusLogDeleteTool,
+    journalAppendDailySummaryTool,
+    journalReplaceDayTool,
+    weeklyReviewAppendTool,
+    weeklyReviewReplaceTool,
+    weeklyReviewSoftDeleteTool,
+    courseUpsertTool,
+    courseSoftDeleteTool,
+    courseSetExceptionTool,
+    semesterUpsertTool,
+    countdownUpsertTool,
+    countdownSoftDeleteTool,
+    progressLogTool,
+    ...tierCGuardTools,
+  ];
+};

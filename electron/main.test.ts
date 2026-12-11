@@ -201,9 +201,10 @@ vi.mock('./ai/secretStore', () => ({
   setupAiSecretStore: vi.fn(),
 }));
 
-const { setupAIStreamBridgeMock, setupAIWebSearchMock } = vi.hoisted(() => ({
+const { setupAIStreamBridgeMock, setupAIWebSearchMock, setupAIAgentMock } = vi.hoisted(() => ({
   setupAIStreamBridgeMock: vi.fn(),
   setupAIWebSearchMock: vi.fn(),
+  setupAIAgentMock: vi.fn(),
 }));
 
 vi.mock('./ai/streamBridge', () => ({
@@ -228,6 +229,10 @@ vi.mock('./ai/parseInput', () => ({
 
 vi.mock('./ai/providerValidation', () => ({
   setupAIProviderValidation: vi.fn(),
+}));
+
+vi.mock('./ai/agentIpc', () => ({
+  setupAIAgent: setupAIAgentMock,
 }));
 
 vi.mock('./db', () => ({
@@ -412,8 +417,9 @@ describe('main window bootstrap', () => {
     };
     expect(typeof bridgeDeps?.getWindow).toBe('function');
 
-    // 联网搜索处理器在启动期注册。
+    // 联网搜索与新 Agent 处理器均在启动期注册。
     expect(setupAIWebSearchMock).toHaveBeenCalledTimes(1);
+    expect(setupAIAgentMock).toHaveBeenCalledTimes(1);
   });
 
   it('registers the startup snapshot and theme IPC channels before window creation', async () => {

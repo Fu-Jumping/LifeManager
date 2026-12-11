@@ -1,0 +1,631 @@
+// @vitest-environment node
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { DBData } from '../../src/types';
+import { mergeSettings } from '../../src/shared/settings';
+
+const { handlers, ipcMainMock } = vi.hoisted(() => {
+  const registered = new Map<string, (...args: any[]) => Promise<any>>();
+  return {
+    handlers: registered,
+    ipcMainMock: {
+      handle: vi.fn((channel: string, handler: (...args: any[]) => Promise<any>) => {
+        registered.set(channel, handler);
+      }),
+      removeHandler: vi.fn((channel: string) => {
+        registered.delete(channel);
+      }),
+    },
+  };
+});
+
+vi.mock('electron', () => {
+  const electronMock = {
+    ipcMain: ipcMainMock,
+    BrowserWindow: {
+      getAllWindows: vi.fn(() => []),
+      fromWebContents: vi.fn(),
+    },
+    dialog: {
+      showSaveDialog: vi.fn(),
+    },
+    shell: {
+      trashItem: vi.fn(),
+      showItemInFolder: vi.fn(),
+      openPath: vi.fn(),
+    },
+    safeStorage: {
+      isEncryptionAvailable: vi.fn(() => false),
+      encryptString: vi.fn(),
+      decryptString: vi.fn(),
+    },
+    app: {
+      getPath: vi.fn((name: string) => (name === 'documents' ? tmpdir() : tmpdir())),
+    },
+  };
+  return {
+    ...electronMock,
+    default: electronMock,
+  };
+});
+
+vi.mock('electron-store', () => ({
+  default: class {
+    get = vi.fn(() => undefined);
+    set = vi.fn();
+  },
+}));
+
+import { createFtsIndexRepository } from '../storage/ftsIndexRepository';
+import { SqliteStore } from '../storage/sqliteStore';
+import type { AgentStepRequest, AgentStepSuccess } from './agentToolTypes';
+import type { AIProviderAdapter, AIProviderRegistry } from './providerRegistry';
+import { AI_AGENT_IPC_CHANNELS, createAIAgentService, setupAIAgent } from './agentIpc';
+
+const createSeedDBData = (): DBData => ({
+  tasks: [
+    {
+      id: 'task-1',
+      title: '高数错题整理',
+      status: 'todo',
+      scene: 'study',
+      quadrant: 'q1',
+      planDate: '2026-12-11',
+      startDate: '2026-12-11',
+      dateMode: 'single',
+      isDailyPlan: true,
+      estimatedTime: 60,
+      timeSpent: 0,
+      createdAt: '2026-12-10T08:00:00.000Z',
+      updatedAt: '2026-12-10T08:00:00.000Z',
+    },
+    {
+      id: 'task-2',
+      title: '英语听力精听',
+      status: 'todo',
+      scene: 'study',
+      quadrant: 'q2',
+      planDate: '2026-12-11',
+      startDate: '2026-12-11',
+      dateMode: 'single',
+      isDailyPlan: true,
+      estimatedTime: 45,
+      timeSpent: 0,
+      createdAt: '2026-12-10T09:00:00.000Z',
+      updatedAt: '2026-12-10T09:00:00.000Z',
+    },
+  ],
+  habits: [],
+  habitRecords: [],
+  focusLogs: [
+    {
+      id: 'focus-1',
+      date: '2026-12-10',
+      startTime: '09:00',
+      endTime: '10:30',
+      duration: 90,
+      tag: '高数',
+      createdAt: '2026-12-10T10:30:00.000Z',
+      updatedAt: '2026-12-10T10:30:00.000Z',
+      deletedAt: null,
+    },
+  ],
+  progressRecords: [],
+  countdowns: [],
+  journals: {
+    '2026-12-10': {
+      date: '2026-12-10',
+      lifeLog: '今天复盘了高数微积分重难点，晚上早点休息。',
+      mood: '充实',
+      updatedAt: '2026-12-10T21:00:00.000Z',
+    },
+  },
+  dailyStats: [],
+  courses: [],
+  courseExceptions: [],
+  semesters: [],
+  weeklyReviews: [],
+  sleepRecords: [
+    {
+      id: 'sleep-1',
+      date: '2026-12-10',
+      bedTime: '23:10',
+      wakeTime: '07:10',
+      duration: 480,
+      quality: 4,
+      tags: [],
+      createdAt: '2026-12-10T07:15:00.000Z',
+      updatedAt: '2026-12-10T07:15:00.000Z',
+      deletedAt: null,
+    },
+  ],
+  dietRecords: [],
+  dietFavorites: [],
+  waterRecords: [],
+  aiChatSessions: [],
+  aiChatMessages: [],
+  aiActionProposals: [],
+  aiActionExecutions: [],
+  aiAssistantProfiles: [],
+  aiExternalToolConfigs: [],
+  reflectionLetters: [],
+  settings: mergeSettings(),
+});
+
+const createStubRegistry = (
+  steps: Array<(request: AgentStepRequest) => AgentStepSuccess>,
+): { registry: AIProviderRegistry; getCallCount: () => number } => {
+  let index = 0;
+  const adapter: AIProviderAdapter = {
+    kind: 'openai-compatible',
+    listModels: async () => [],
+    validateConnection: async () => ({ surface: 'chat-completions', message: 'ok' }),
+    parseInput: async () => ({ surface: 'chat-completions', message: 'ok', rawResult: {} }),
+    runChat: async () => ({ surface: 'chat-completions', message: 'ok', text: '' }),
+    runAgentStep: async (request) => {
+      const handler = steps[index];
+      if (!handler) {
+        throw new Error(`Unexpected runAgentStep call at index ${index}`);
+      }
+      index += 1;
+      return handler(request);
+    },
+  };
+  return {
+    registry: {
+      get: () => adapter,
+    },
+    getCallCount: () => index,
+  };
+};
+
+describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
+  const createdTempDirs: string[] = [];
+
+  afterEach(() => {
+    handlers.clear();
+    for (const dir of createdTempDirs.splice(0)) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // Ignore transient Windows lock during temp cleanup.
+      }
+    }
+  });
+
+  const setupRealEnvironment = async () => {
+    const tempRoot = mkdtempSync(path.join(tmpdir(), 'lm-agent-ipc-'));
+    createdTempDirs.push(tempRoot);
+
+    const dbPath = path.join(tempRoot, 'lifemanager.db');
+    const notesRoot = path.join(tempRoot, 'notes');
+    mkdirSync(path.join(notesRoot, 'study'), { recursive: true });
+    writeFileSync(
+      path.join(notesRoot, 'study', 'math-plan.md'),
+      '# 高数复习计划\n\n## 第一阶段\n完成不定积分与级数专题。\n',
+      'utf-8',
+    );
+
+    const store = SqliteStore.open(dbPath);
+    store.data = createSeedDBData();
+    await store.write();
+
+    const mutateDB = async <T>(
+      mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+    ): Promise<T> => {
+      const draft = structuredClone(store.data);
+      const { changedKeys, result } = mutator(draft);
+      store.data = draft;
+      await store.write();
+      if (
+        changedKeys.some((key) =>
+          key === 'journals'
+          || key === 'tasks'
+          || key === 'weeklyReviews'
+          || key === 'reflectionLetters',
+        )
+      ) {
+        createFtsIndexRepository(store.getDatabase()).syncRecordsFromSnapshot(store.data);
+      }
+      return result;
+    };
+
+    return { dbPath, notesRoot, store, mutateDB };
+  };
+
+  it('runs a multi-step read-only flow across FTS5 records, energy budget, and notes', async () => {
+    const { store, notesRoot, mutateDB } = await setupRealEnvironment();
+    try {
+      const { registry } = createStubRegistry([
+        () => ({
+          surface: 'chat-completions',
+          message: 'step1',
+          text: '',
+          toolCalls: [
+            {
+              id: 'call-fts',
+              name: 'records.search_fulltext',
+              argumentsRaw: '{"query":"微积分"}',
+              argumentsParsed: { query: '微积分' },
+            },
+            {
+              id: 'call-budget',
+              name: 'planning.get_energy_budget',
+              argumentsRaw: '{"startDate":"2026-12-11","endDate":"2026-12-11"}',
+              argumentsParsed: { startDate: '2026-12-11', endDate: '2026-12-11' },
+            },
+            {
+              id: 'call-note',
+              name: 'notes.read',
+              argumentsRaw: '{"relativePath":"study/math-plan.md"}',
+              argumentsParsed: { relativePath: 'study/math-plan.md' },
+            },
+          ],
+          finishReason: 'tool_calls',
+        }),
+        (req) => {
+          const toolMessages = req.messages.filter((msg) => msg.role === 'tool');
+          expect(toolMessages).toHaveLength(3);
+          expect(toolMessages[0].content).toContain('微积分');
+          expect(toolMessages[1].content).toContain('remainingFreeMinutes');
+          expect(toolMessages[2].content).toContain('不定积分与级数专题');
+          return {
+            surface: 'chat-completions',
+            message: 'done',
+            text: '已查到你在 12 月 10 日日记提到微积分重难点，今天还剩充足精力预算，复习计划正在推进级数专题。',
+            toolCalls: [],
+            finishReason: 'stop',
+          };
+        },
+      ]);
+
+      const service = createAIAgentService({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => 'sk-test-key',
+        registry,
+        now: () => '2026-12-11T09:30:00.000Z',
+      });
+
+      const result = await service.run({
+        runId: 'run-readonly-1',
+        sessionId: 'session-1',
+        assistantMessageId: 'msg-1',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        input: '帮我查一下最近微积分进展和笔记里的复习计划，再看看今天精力余量',
+      });
+
+      expect(result.ok).toBe(true);
+      expect(result.status).toBe('completed');
+      expect(result.route).toBe('agent_loop');
+      expect(result.toolTrace).toHaveLength(3);
+      expect(result.toolTrace.every((item) => item.status === 'succeeded')).toBe(true);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('commits Tier A single write to real SQLite and indexes it immediately in FTS5', async () => {
+    const { dbPath, store, notesRoot, mutateDB } = await setupRealEnvironment();
+    const { registry } = createStubRegistry([
+      () => ({
+        surface: 'chat-completions',
+        message: 'create',
+        text: '',
+        toolCalls: [
+          {
+            id: 'call-create',
+            name: 'task.create',
+            argumentsRaw: '{"title":"购买线性代数习题集","planDate":"2026-12-12"}',
+            argumentsParsed: { title: '购买线性代数习题集', planDate: '2026-12-12' },
+          },
+        ],
+        finishReason: 'tool_calls',
+      }),
+      () => ({
+        surface: 'chat-completions',
+        message: 'done',
+        text: '已创建任务「购买线性代数习题集」，安排在 2026-12-12。',
+        toolCalls: [],
+        finishReason: 'stop',
+      }),
+    ]);
+
+    const service = createAIAgentService({
+      getSnapshot: () => store.data,
+      mutateDB,
+      getSqliteDatabase: () => store.getDatabase(),
+      getNotesRoot: () => notesRoot,
+      getApiKey: () => 'sk-test-key',
+      registry,
+      now: () => '2026-12-11T10:00:00.000Z',
+      createId: () => 'created-task-id-1',
+    });
+
+    const result = await service.run({
+      runId: 'run-tier-a',
+      sessionId: 'session-1',
+      assistantMessageId: 'msg-2',
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      input: '明天帮我记个任务：购买线性代数习题集',
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.status).toBe('completed');
+
+    const hits = createFtsIndexRepository(store.getDatabase()).searchRecords({
+      query: '线性代数',
+    });
+    expect(hits.some((item) => item.recordKey.includes('created-task-id-1'))).toBe(true);
+    store.close();
+
+    const reopened = SqliteStore.open(dbPath);
+    expect(reopened.data.tasks.some((task) => task.id === 'created-task-id-1')).toBe(true);
+    reopened.close();
+  });
+
+  it('persists Tier B pause across restart, detects OCC conflicts on disk/DB, and prevents double execution', async () => {
+    const { dbPath, notesRoot, store, mutateDB } = await setupRealEnvironment();
+
+    const pauseRegistry = createStubRegistry([
+      () => ({
+        surface: 'chat-completions',
+        message: 'tier-b',
+        text: '',
+        toolCalls: [
+          {
+            id: 'call-batch',
+            name: 'tasks.batch_reschedule',
+            argumentsRaw: '{"items":[{"taskId":"task-1","planDate":"2026-12-13"},{"taskId":"task-2","planDate":"2026-12-13"}]}',
+            argumentsParsed: {
+              items: [
+                { taskId: 'task-1', planDate: '2026-12-13' },
+                { taskId: 'task-2', planDate: '2026-12-13' },
+              ],
+            },
+          },
+          {
+            id: 'call-note-write',
+            name: 'notes.update_note',
+            argumentsRaw: '{"relativePath":"study/math-plan.md","searchReplace":{"oldText":"完成不定积分与级数专题。","newText":"完成不定积分与级数专题（已完成一轮）。"}}',
+            argumentsParsed: {
+              relativePath: 'study/math-plan.md',
+              searchReplace: {
+                oldText: '完成不定积分与级数专题。',
+                newText: '完成不定积分与级数专题（已完成一轮）。',
+              },
+            },
+          },
+        ],
+        finishReason: 'tool_calls',
+      }),
+    ]);
+
+    const serviceBeforeRestart = createAIAgentService({
+      getSnapshot: () => store.data,
+      mutateDB,
+      getSqliteDatabase: () => store.getDatabase(),
+      getNotesRoot: () => notesRoot,
+      getApiKey: () => 'sk-test-key',
+      registry: pauseRegistry.registry,
+      now: () => '2026-12-11T10:00:00.000Z',
+    });
+
+    const paused = await serviceBeforeRestart.run({
+      runId: 'run-tier-b-1',
+      sessionId: 'session-occ',
+      assistantMessageId: 'msg-occ',
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      input: '把今天的两个高数和英语任务顺延到后天，并把笔记里的级数专题标成已完成一轮',
+    });
+
+    expect(paused.ok).toBe(true);
+    expect(paused.status).toBe('awaiting_approval');
+    expect(paused.pendingActions).toHaveLength(2);
+    expect(serviceBeforeRestart.listPending('session-occ')).toHaveLength(1);
+
+    // 模拟重开：关闭再重开 SQLite，并发修改笔记文件触发 OCC 拦截。
+    store.close();
+    writeFileSync(
+      path.join(notesRoot, 'study', 'math-plan.md'),
+      '# 高数复习计划\n\n用户手动改过这行。\n',
+      'utf-8',
+    );
+
+    const reopenedForConflict = SqliteStore.open(dbPath);
+    const serviceAfterRestartConflict = createAIAgentService({
+      getSnapshot: () => reopenedForConflict.data,
+      mutateDB: async (mutator) => {
+        const draft = structuredClone(reopenedForConflict.data);
+        const { result } = mutator(draft);
+        reopenedForConflict.data = draft;
+        await reopenedForConflict.write();
+        return result;
+      },
+      getSqliteDatabase: () => reopenedForConflict.getDatabase(),
+      getNotesRoot: () => notesRoot,
+      getApiKey: () => 'sk-test-key',
+      registry: createStubRegistry([]).registry,
+      now: () => '2026-12-11T10:05:00.000Z',
+    });
+
+    expect(serviceAfterRestartConflict.listPending('session-occ')).toHaveLength(1);
+
+    const conflictResume = await serviceAfterRestartConflict.resume({
+      runId: 'run-tier-b-1',
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      nowIso: '2026-12-11T10:05:00.000Z',
+    });
+
+    expect(conflictResume.ok).toBe(false);
+    expect(conflictResume.error?.code).toBe('version_conflict');
+    expect(reopenedForConflict.data.tasks[0].planDate).toBe('2026-12-11');
+    expect(readFileSync(path.join(notesRoot, 'study', 'math-plan.md'), 'utf-8')).toContain('用户手动改过这行');
+
+    reopenedForConflict.close();
+
+    // 第二轮不冲突的 batch reschedule：暂停 -> 恢复成功 -> 并发重复恢复被拒绝。
+    const cleanDb = SqliteStore.open(dbPath);
+    const resumeRegistry = createStubRegistry([
+      () => ({
+        surface: 'chat-completions',
+        message: 'pause',
+        text: '',
+        toolCalls: [
+          {
+            id: 'call-batch-clean',
+            name: 'tasks.batch_reschedule',
+            argumentsRaw: '{"items":[{"taskId":"task-1","planDate":"2026-12-14"},{"taskId":"task-2","planDate":"2026-12-14"}]}',
+            argumentsParsed: {
+              items: [
+                { taskId: 'task-1', planDate: '2026-12-14' },
+                { taskId: 'task-2', planDate: '2026-12-14' },
+              ],
+            },
+          },
+        ],
+        finishReason: 'tool_calls',
+      }),
+      () => ({
+        surface: 'chat-completions',
+        message: 'resumed-done',
+        text: '已确认并将两个学习任务顺延至 2026-12-14。',
+        toolCalls: [],
+        finishReason: 'stop',
+      }),
+    ]);
+
+    const cleanService = createAIAgentService({
+      getSnapshot: () => cleanDb.data,
+      mutateDB: async (mutator) => {
+        const draft = structuredClone(cleanDb.data);
+        const { changedKeys, result } = mutator(draft);
+        cleanDb.data = draft;
+        await cleanDb.write();
+        if (changedKeys.includes('tasks')) {
+          createFtsIndexRepository(cleanDb.getDatabase()).syncRecordsFromSnapshot(cleanDb.data);
+        }
+        return result;
+      },
+      getSqliteDatabase: () => cleanDb.getDatabase(),
+      getNotesRoot: () => notesRoot,
+      getApiKey: () => 'sk-test-key',
+      registry: resumeRegistry.registry,
+      now: () => '2026-12-11T10:10:00.000Z',
+    });
+
+    const cleanPaused = await cleanService.run({
+      runId: 'run-tier-b-3',
+      sessionId: 'session-clean',
+      assistantMessageId: 'msg-clean',
+      providerPreset: 'deepseek',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      input: '把两个任务全部改期到 12 月 14 日',
+    });
+    expect(cleanPaused.status).toBe('awaiting_approval');
+
+    const [resumedOnce, resumedTwice] = await Promise.all([
+      cleanService.resume({
+        runId: 'run-tier-b-3',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+      }),
+      cleanService.resume({
+        runId: 'run-tier-b-3',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+      }),
+    ]);
+
+    const successes = [resumedOnce, resumedTwice].filter((item) => item.ok && item.status === 'completed');
+    const rejectedDuplicates = [resumedOnce, resumedTwice].filter(
+      (item) =>
+        !item.ok
+        && (item.error?.code === 'concurrent_resume' || item.error?.code === 'already_resolved'),
+    );
+    expect(successes).toHaveLength(1);
+    expect(rejectedDuplicates).toHaveLength(1);
+    expect(cleanDb.data.tasks.find((task) => task.id === 'task-1')?.planDate).toBe('2026-12-14');
+    expect(cleanDb.data.tasks.find((task) => task.id === 'task-2')?.planDate).toBe('2026-12-14');
+    cleanDb.close();
+  });
+
+  it('registers all 4 additive IPC channels and handles reject flow cleanly', async () => {
+    const { store, notesRoot, mutateDB } = await setupRealEnvironment();
+    try {
+      const { registry } = createStubRegistry([
+        () => ({
+          surface: 'chat-completions',
+          message: 'delete-task',
+          text: '',
+          toolCalls: [
+            {
+              id: 'call-del',
+              name: 'task.softDelete',
+              argumentsRaw: '{"taskId":"task-1"}',
+              argumentsParsed: { taskId: 'task-1' },
+            },
+          ],
+          finishReason: 'tool_calls',
+        }),
+      ]);
+
+      setupAIAgent({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => 'sk-test-key',
+        registry,
+        now: () => '2026-12-11T11:00:00.000Z',
+      });
+
+      expect(handlers.has(AI_AGENT_IPC_CHANNELS.run)).toBe(true);
+      expect(handlers.has(AI_AGENT_IPC_CHANNELS.resume)).toBe(true);
+      expect(handlers.has(AI_AGENT_IPC_CHANNELS.reject)).toBe(true);
+      expect(handlers.has(AI_AGENT_IPC_CHANNELS.listPending)).toBe(true);
+
+      const paused = await handlers.get(AI_AGENT_IPC_CHANNELS.run)!({}, {
+        runId: 'run-ipc-reject',
+        sessionId: 'session-ipc',
+        assistantMessageId: 'msg-ipc',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        input: '删除 task-1',
+      });
+      expect(paused.status).toBe('awaiting_approval');
+
+      const pendingList = await handlers.get(AI_AGENT_IPC_CHANNELS.listPending)!({}, 'session-ipc');
+      expect(pendingList).toHaveLength(1);
+
+      const rejected = await handlers.get(AI_AGENT_IPC_CHANNELS.reject)!({}, {
+        runId: 'run-ipc-reject',
+        reason: '暂不删除',
+      });
+      expect(rejected).toMatchObject({
+        ok: true,
+        runId: 'run-ipc-reject',
+        status: 'rejected',
+      });
+      expect(store.data.tasks.find((task) => task.id === 'task-1')?.deletedAt).toBeUndefined();
+    } finally {
+      store.close();
+    }
+  });
+});

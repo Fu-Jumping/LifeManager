@@ -13,6 +13,7 @@ import { setupAICoach } from './ai/coach';
 import { setupAIFreeformChat } from './ai/freeformChat';
 import { setupAIRecallAnswer } from './ai/recallAnswer';
 import { setupAIReflection } from './ai/reflection';
+import { setupAIAgent } from './ai/agentIpc';
 import { setupAIModelDiscovery } from './ai/modelDiscovery';
 import { setupAIInputParsing } from './ai/parseInput';
 import { setupAIProviderValidation } from './ai/providerValidation';
@@ -680,6 +681,7 @@ if (acquiredSingleInstanceLock) {
   setupAIFreeformChat();
   setupAIRecallAnswer();
   setupAIReflection();
+  setupAIAgent();
   app.setAppUserModelId('com.lifemanager.app');
 
   notificationManager = createNotificationManager({

@@ -1,0 +1,1058 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest';
+import type { DBData } from '../../../src/types';
+import type { AgentRegisteredTool, AgentToolContext } from './toolContract';
+import { createWriteTools } from './writeTools';
+
+const NOW_ISO = '2026-12-11T10:00:00.000Z';
+
+const createSeedSnapshot = (): DBData => ({
+  tasks: [
+    {
+      id: 'task-1',
+      title: '完成线性代数作业',
+      description: '第三章习题',
+      status: 'todo',
+      scene: 'study',
+      quadrant: 'q1',
+      planDate: '2026-12-11',
+      startDate: '2026-12-11',
+      dateMode: 'single',
+      isDailyPlan: true,
+      estimatedTime: 60,
+      timeSpent: 0,
+      createdAt: '2026-12-10T08:00:00.000Z',
+      updatedAt: '2026-12-11T08:00:00.000Z',
+    },
+    {
+      id: 'task-2',
+      title: '整理实验数据',
+      status: 'todo',
+      scene: 'study',
+      quadrant: 'q2',
+      planDate: '2026-12-11',
+      startDate: '2026-12-11',
+      dateMode: 'single',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-12-10T09:00:00.000Z',
+      updatedAt: '2026-12-11T08:30:00.000Z',
+    },
+    {
+      id: 'task-progress-1',
+      title: '刷完 100 道算法题',
+      status: 'todo',
+      scene: 'study',
+      quadrant: 'q2',
+      dateMode: 'progress',
+      startDate: '2026-12-01',
+      isDailyPlan: false,
+      timeSpent: 0,
+      progressConfig: {
+        type: 'count',
+        total: 100,
+        unit: '题',
+        currentCount: 20,
+        logs: [],
+      },
+      projectMeta: {
+        kind: 'continuous',
+        status: 'in_progress',
+        manualStatus: null,
+      },
+      createdAt: '2026-12-01T08:00:00.000Z',
+      updatedAt: '2026-12-10T08:00:00.000Z',
+    },
+  ],
+  habits: [
+    {
+      id: 'habit-1',
+      title: '英语阅读',
+      type: 'time',
+      goal: 30,
+      unit: '分钟',
+      frequency: { type: 'daily' },
+      timeOfDay: 'morning',
+      archived: false,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-10T00:00:00.000Z',
+      deletedAt: null,
+    },
+  ],
+  habitRecords: [],
+  focusLogs: [
+    {
+      id: 'focus-1',
+      date: '2026-12-11',
+      startTime: '08:00',
+      endTime: '08:45',
+      duration: 45,
+      tag: '高数',
+      createdAt: '2026-12-11T08:45:00.000Z',
+      updatedAt: '2026-12-11T08:45:00.000Z',
+      deletedAt: null,
+    },
+  ],
+  progressRecords: [],
+  countdowns: [
+    {
+      id: 'cd-1',
+      title: '期末答辩',
+      targetDate: '2026-12-28',
+      category: 'study',
+      createdAt: '2026-12-01T10:00:00.000Z',
+    },
+  ],
+  journals: {
+    '2026-12-11': {
+      date: '2026-12-11',
+      lifeLog: '早上精神不错，完成了第一节课复习。',
+      showInLibrary: true,
+      updatedAt: '2026-12-11T09:00:00.000Z',
+    },
+  },
+  dailyStats: [],
+  courses: [
+    {
+      id: 'course-1',
+      name: '高等数学',
+      teacher: '张老师',
+      color: '#10b981',
+      schedule: [
+        {
+          id: 'slot-1',
+          dayOfWeek: 1,
+          startTime: '08:00',
+          endTime: '09:40',
+          weekType: 'all',
+          startWeek: 1,
+          endWeek: 16,
+        },
+      ],
+      semesterId: 'sem-1',
+      createdAt: '2026-09-01T00:00:00.000Z',
+      updatedAt: '2026-09-01T00:00:00.000Z',
+      deletedAt: null,
+    },
+  ],
+  courseExceptions: [],
+  semesters: [
+    {
+      id: 'sem-1',
+      name: '2026 秋季学期',
+      startDate: '2026-09-07',
+      totalWeeks: 18,
+      isCurrent: true,
+      createdAt: '2026-09-01T00:00:00.000Z',
+      updatedAt: '2026-09-01T00:00:00.000Z',
+      deletedAt: null,
+    },
+  ],
+  weeklyReviews: [
+    {
+      id: 'wr-1',
+      startDate: '2026-12-07',
+      endDate: '2026-12-13',
+      content: '周初计划推进稳定。',
+      createdAt: '2026-12-07T10:00:00.000Z',
+      updatedAt: '2026-12-10T18:00:00.000Z',
+      deletedAt: null,
+    },
+  ],
+  sleepRecords: [
+    {
+      id: 'sleep-existing',
+      date: '2026-12-10',
+      bedTime: '23:30',
+      wakeTime: '07:00',
+      duration: 450,
+      quality: 4,
+      tags: ['规律'],
+      createdAt: '2026-12-10T07:10:00.000Z',
+      updatedAt: '2026-12-10T07:10:00.000Z',
+      deletedAt: null,
+    },
+  ],
+  dietRecords: [
+    {
+      id: 'diet-1',
+      date: '2026-12-11',
+      time: '08:00',
+      type: 'breakfast',
+      name: '豆浆油条',
+      tags: ['canteen'],
+      feeling: 'perfect',
+      cost: 8,
+      createdAt: '2026-12-11T08:05:00.000Z',
+      updatedAt: '2026-12-11T08:05:00.000Z',
+      deletedAt: null,
+    },
+  ],
+  waterRecords: [
+    {
+      id: 'water:2026-12-11',
+      date: '2026-12-11',
+      amount: 300,
+      goal: 2200,
+      goalUpdatedAt: '2026-12-11T00:00:00.000Z',
+      intakes: [
+        {
+          intakeId: 'intake-existing-1',
+          time: '08:30',
+          amount: 300,
+          createdAt: '2026-12-11T08:30:00.000Z',
+          updatedAt: '2026-12-11T08:30:00.000Z',
+          deletedAt: null,
+        },
+      ],
+      createdAt: '2026-12-11T00:00:00.000Z',
+      updatedAt: '2026-12-11T08:30:00.000Z',
+      deletedAt: null,
+    },
+  ],
+});
+
+const setupHarness = (seed = createSeedSnapshot()) => {
+  let liveDb = structuredClone(seed);
+  let seq = 0;
+  const mutateSpy = vi.fn(
+    async (mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: unknown }) => {
+      const draft = structuredClone(liveDb);
+      const { changedKeys, result } = mutator(draft);
+      if (changedKeys.length > 0) {
+        liveDb = draft;
+      }
+      return result;
+    },
+  );
+
+  const tools = createWriteTools({
+    getSnapshot: () => structuredClone(liveDb),
+    mutateDB: <T,>(mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T }) =>
+      mutateSpy(mutator) as Promise<T>,
+    createId: () => `gen-${++seq}`,
+    now: () => NOW_ISO,
+  });
+
+  const getTool = (name: string): AgentRegisteredTool => {
+    const tool = tools.find((item) => item.definition.name === name);
+    if (!tool) {
+      throw new Error(`Missing tool: ${name}`);
+    }
+    return tool;
+  };
+
+  return {
+    tools,
+    getTool,
+    getDb: () => liveDb,
+    setDb: (next: DBData) => {
+      liveDb = next;
+    },
+    mutateSpy,
+  };
+};
+
+const createCtx = (overrides: Partial<AgentToolContext> = {}): AgentToolContext => ({
+  runId: 'run-1',
+  sessionId: 'sess-1',
+  nowIso: NOW_ISO,
+  userInput: '帮我执行操作',
+  activeViewContext: {
+    route: 'daily-summary',
+    selectedDate: '2026-12-11',
+  },
+  ...overrides,
+});
+
+describe('writeTools', () => {
+  it('registers all required domain write tools and Tier C guards with unique names', () => {
+    const { tools } = setupHarness();
+    const names = tools.map((t) => t.definition.name);
+    expect(new Set(names).size).toBe(names.length);
+
+    const expectedNames = [
+      'task.create',
+      'task.updateFields',
+      'task.markStatus',
+      'task.softDelete',
+      'tasks.batch_reschedule',
+      'tasks.batch_update',
+      'sleep.upsert',
+      'sleep.softDelete',
+      'diet.create',
+      'diet.softDelete',
+      'water.setAmount',
+      'water.softDeleteIntake',
+      'habit.create',
+      'habit.checkIn',
+      'habit.archive',
+      'focusLog.create',
+      'focusLog.delete',
+      'journal.appendDailySummary',
+      'journal.replaceDay',
+      'weeklyReview.append',
+      'weeklyReview.replace',
+      'weeklyReview.softDelete',
+      'course.upsert',
+      'course.softDelete',
+      'course.setException',
+      'semester.upsert',
+      'countdown.upsert',
+      'countdown.softDelete',
+      'progress.log',
+      'records.hard_delete',
+      'system.clear_all',
+      'settings.api_key',
+      'settings.privacy',
+    ];
+
+    for (const name of expectedNames) {
+      expect(names).toContain(name);
+    }
+    expect(tools.every((tool) => tool.readOnly === false)).toBe(true);
+  });
+
+  describe('Tier A domain writes', () => {
+    it('creates tasks with exact fields including deletedAt: null, timeSpent: 0, range and recurring modes', async () => {
+      const { getTool, getDb } = setupHarness();
+      const taskCreate = getTool('task.create');
+
+      const singleRes = await taskCreate.execute(
+        {
+          title: '购买教材',
+          planDate: '2026-12-12',
+          quadrant: 'q2',
+          scene: 'study',
+          isDailyPlan: true,
+          estimatedTime: 30,
+        },
+        createCtx({ currentToolCallId: 'c-task-1' }),
+      );
+
+      expect(singleRes.kind).toBe('ok');
+      if (singleRes.kind === 'ok') {
+        expect(singleRes.mutatedCollections).toEqual(['tasks']);
+        expect(singleRes.undoToken).toBeTruthy();
+      }
+      const created = getDb().tasks.find((t) => t.title === '购买教材');
+      expect(created).toMatchObject({
+        id: 'gen-1',
+        title: '购买教材',
+        planDate: '2026-12-12',
+        startDate: '2026-12-12',
+        dateMode: 'single',
+        quadrant: 'q2',
+        scene: 'study',
+        status: 'todo',
+        isDailyPlan: true,
+        estimatedTime: 30,
+        timeSpent: 0,
+        createdAt: NOW_ISO,
+        updatedAt: NOW_ISO,
+        deletedAt: null,
+      });
+
+      const rangeRes = await taskCreate.execute(
+        {
+          title: '备考冲刺',
+          dateMode: 'range',
+          startDate: '2026-12-15',
+          endDate: '2026-12-18',
+        },
+        createCtx({ currentToolCallId: 'c-task-2' }),
+      );
+      expect(rangeRes.kind).toBe('ok');
+      const rangeTask = getDb().tasks.find((t) => t.title === '备考冲刺');
+      expect(rangeTask).toMatchObject({
+        dateMode: 'range',
+        planDate: '2026-12-15',
+        startDate: '2026-12-15',
+        endDate: '2026-12-18',
+        deletedAt: null,
+      });
+    });
+
+    it('marks task status and allows minor single-field task.updateFields as Tier A, while elevating date/title edits to Tier B', async () => {
+      const { getTool, getDb, mutateSpy } = setupHarness();
+
+      const markRes = await getTool('task.markStatus').execute(
+        { taskId: 'task-1', status: 'completed' },
+        createCtx({ currentToolCallId: 'c-mark' }),
+      );
+      expect(markRes.kind).toBe('ok');
+      expect(getDb().tasks.find((t) => t.id === 'task-1')?.status).toBe('completed');
+
+      const minorUpdateRes = await getTool('task.updateFields').execute(
+        { taskId: 'task-1', changes: { quadrant: 'q3', description: '改了备注' } },
+        createCtx({ currentToolCallId: 'c-minor' }),
+      );
+      expect(minorUpdateRes.kind).toBe('ok');
+      expect(getDb().tasks.find((t) => t.id === 'task-1')?.quadrant).toBe('q3');
+
+      const callsBeforeTitleEdit = mutateSpy.mock.calls.length;
+      const titlePauseRes = await getTool('task.updateFields').execute(
+        { taskId: 'task-1', changes: { title: '重命名后的任务', planDate: '2026-12-15' } },
+        createCtx({ currentToolCallId: 'c-rename' }),
+      );
+      expect(titlePauseRes.kind).toBe('needs_approval');
+      expect(mutateSpy).toHaveBeenCalledTimes(callsBeforeTitleEdit);
+
+      if (titlePauseRes.kind === 'needs_approval') {
+        expect(titlePauseRes.draft.expectedVersions).toEqual([
+          {
+            collection: 'tasks',
+            entityId: 'task-1',
+            expectedUpdatedAt: NOW_ISO,
+          },
+        ]);
+
+        const resumeRes = await getTool('task.updateFields').execute(
+          { taskId: 'task-1', changes: { title: '重命名后的任务', planDate: '2026-12-15' } },
+          createCtx({
+            currentToolCallId: 'c-rename',
+            approvedIdempotencyKeys: new Set([titlePauseRes.draft.idempotencyKey]),
+          }),
+        );
+        expect(resumeRes.kind).toBe('ok');
+        expect(getDb().tasks.find((t) => t.id === 'task-1')).toMatchObject({
+          title: '重命名后的任务',
+          planDate: '2026-12-15',
+          startDate: '2026-12-15',
+        });
+      }
+    });
+
+    it('creates diet records, appends water intakes preserving goal & existing intakes, and logs focus with overnight wrap', async () => {
+      const { getTool, getDb } = setupHarness();
+
+      const dietRes = await getTool('diet.create').execute(
+        {
+          date: '2026-12-11',
+          time: '12:15',
+          type: 'lunch',
+          name: '鸡胸肉沙拉',
+          tags: ['canteen', 'healthy'],
+          feeling: 'perfect',
+          cost: 22,
+        },
+        createCtx({ currentToolCallId: 'c-diet' }),
+      );
+      expect(dietRes.kind).toBe('ok');
+      const createdDiet = getDb().dietRecords.find((d) => d.name === '鸡胸肉沙拉');
+      expect(createdDiet).toMatchObject({
+        date: '2026-12-11',
+        time: '12:15',
+        type: 'lunch',
+        tags: ['canteen', 'healthy'],
+        feeling: 'perfect',
+        cost: 22,
+        deletedAt: null,
+      });
+
+      const waterRes = await getTool('water.setAmount').execute(
+        { date: '2026-12-11', amount: 350, time: '14:00' },
+        createCtx({ currentToolCallId: 'c-water' }),
+      );
+      expect(waterRes.kind).toBe('ok');
+      const dayWater = getDb().waterRecords.find((w) => w.date === '2026-12-11');
+      expect(dayWater?.goal).toBe(2200);
+      expect(dayWater?.amount).toBe(650);
+      expect(dayWater?.intakes.filter((i) => !i.deletedAt)).toHaveLength(2);
+
+      const focusRes = await getTool('focusLog.create').execute(
+        {
+          date: '2026-12-11',
+          startTime: '23:15',
+          endTime: '00:30',
+          tag: '论文精读',
+          taskId: 'task-1',
+        },
+        createCtx({ currentToolCallId: 'c-focus' }),
+      );
+      expect(focusRes.kind).toBe('ok');
+      const createdFocus = getDb().focusLogs.find((f) => f.tag === '论文精读');
+      expect(createdFocus).toMatchObject({
+        duration: 75,
+        taskId: 'task-1',
+        deletedAt: null,
+      });
+      expect(getDb().tasks.find((t) => t.id === 'task-1')?.timeSpent).toBe(75);
+    });
+
+    it('handles habit.create, habit.checkIn completion threshold, countdown.upsert, course.upsert, and progress.log', async () => {
+      const { getTool, getDb } = setupHarness();
+
+      const habitRes = await getTool('habit.create').execute(
+        { title: '俯卧撑', type: 'count', goal: 30, unit: '个' },
+        createCtx({ currentToolCallId: 'c-habit-create' }),
+      );
+      expect(habitRes.kind).toBe('ok');
+
+      const checkInPartial = await getTool('habit.checkIn').execute(
+        { habitId: 'habit-1', date: '2026-12-11', value: 20, note: '差一点' },
+        createCtx({ currentToolCallId: 'c-checkin-1' }),
+      );
+      expect(checkInPartial.kind).toBe('ok');
+      expect(getDb().habitRecords.find((r) => r.habitId === 'habit-1')).toMatchObject({
+        value: 20,
+        completed: false,
+      });
+
+      const checkInDone = await getTool('habit.checkIn').execute(
+        { habitId: 'habit-1', date: '2026-12-11', value: 35 },
+        createCtx({ currentToolCallId: 'c-checkin-2' }),
+      );
+      expect(checkInDone.kind).toBe('ok');
+      expect(getDb().habitRecords.find((r) => r.habitId === 'habit-1')).toMatchObject({
+        value: 35,
+        completed: true,
+      });
+
+      const cdRes = await getTool('countdown.upsert').execute(
+        { title: '寒假开始', targetDate: '2027-01-15', category: 'life' },
+        createCtx({ currentToolCallId: 'c-cd' }),
+      );
+      expect(cdRes.kind).toBe('ok');
+      expect(getDb().countdowns.some((c) => c.title === '寒假开始')).toBe(true);
+
+      const courseRes = await getTool('course.upsert').execute(
+        {
+          name: '形式化方法',
+          teacher: '李老师',
+          schedule: [
+            { dayOfWeek: 3, startTime: '10:00', endTime: '11:40', weekType: 'odd', startWeek: 1, endWeek: 16 },
+          ],
+        },
+        createCtx({ currentToolCallId: 'c-course' }),
+      );
+      expect(courseRes.kind).toBe('ok');
+      expect(getDb().courses.find((c) => c.name === '形式化方法')?.semesterId).toBe('sem-1');
+
+      const progressRes = await getTool('progress.log').execute(
+        { taskId: 'task-progress-1', value: 15, date: '2026-12-11', note: '完成动态规划专题' },
+        createCtx({ currentToolCallId: 'c-progress' }),
+      );
+      expect(progressRes.kind).toBe('ok');
+      if (progressRes.kind === 'ok') {
+        expect(progressRes.mutatedCollections).toEqual(['progressRecords', 'tasks']);
+      }
+      const updatedProject = getDb().tasks.find((t) => t.id === 'task-progress-1');
+      expect(updatedProject?.progressConfig?.currentCount).toBe(35);
+      expect(updatedProject?.progressConfig?.logs).toHaveLength(1);
+      expect(getDb().progressRecords).toHaveLength(1);
+    });
+
+    it('appends journal daily summary while preserving existing text and returning inverse undo metadata', async () => {
+      const { getTool, getDb } = setupHarness();
+
+      const res = await getTool('journal.appendDailySummary').execute(
+        { date: '2026-12-11', appendText: '晚上完成了实验复盘。' },
+        createCtx({ currentToolCallId: 'c-journal-append' }),
+      );
+
+      expect(res.kind).toBe('ok');
+      expect(getDb().journals['2026-12-11'].lifeLog).toBe(
+        '早上精神不错，完成了第一节课复习。\n\n晚上完成了实验复盘。',
+      );
+      if (res.kind === 'ok') {
+        const undoMeta = JSON.parse(res.undoToken!) as {
+          kind: string;
+          previousLifeLog: string;
+          appendText: string;
+        };
+        expect(undoMeta).toMatchObject({
+          kind: 'journal.appendDailySummary',
+          previousLifeLog: '早上精神不错，完成了第一节课复习。',
+          appendText: '晚上完成了实验复盘。',
+        });
+      }
+    });
+
+    it('appends weekly review cleanly', async () => {
+      const { getTool, getDb } = setupHarness();
+      const res = await getTool('weeklyReview.append').execute(
+        { weekStartDate: '2026-12-07', appendText: '周末补充了算法总结。' },
+        createCtx({ currentToolCallId: 'c-wr-append' }),
+      );
+      expect(res.kind).toBe('ok');
+      expect(getDb().weeklyReviews[0].content).toBe(
+        '周初计划推进稳定。\n\n周末补充了算法总结。',
+      );
+    });
+  });
+
+  describe('sleep.upsert duration, quality clamp, and existing-date Tier B elevation', () => {
+    it('calculates overnight duration and clamps quality 1..5 on a new date as Tier A', async () => {
+      const { getTool, getDb } = setupHarness();
+      const sleepUpsert = getTool('sleep.upsert');
+
+      const res = await sleepUpsert.execute(
+        { date: '2026-12-11', bedtime: '23:30', wakeTime: '07:00', quality: 9 },
+        createCtx({ currentToolCallId: 'c-sleep-new' }),
+      );
+      expect(res.kind).toBe('ok');
+      const saved = getDb().sleepRecords.find((r) => r.date === '2026-12-11');
+      expect(saved).toMatchObject({
+        duration: 450,
+        quality: 5,
+        deletedAt: null,
+      });
+
+      const resLowClamp = await sleepUpsert.execute(
+        { date: '2026-12-12', bedTime: '01:00', wakeTime: '07:30', quality: -2 },
+        createCtx({ currentToolCallId: 'c-sleep-new-2' }),
+      );
+      expect(resLowClamp.kind).toBe('ok');
+      const savedLow = getDb().sleepRecords.find((r) => r.date === '2026-12-12');
+      expect(savedLow).toMatchObject({
+        duration: 390,
+        quality: 1,
+      });
+    });
+
+    it('elevates sleep.upsert on an existing active date to Tier B and enforces OCC on resume', async () => {
+      const { getTool, getDb, mutateSpy } = setupHarness();
+      const sleepUpsert = getTool('sleep.upsert');
+
+      const pauseRes = await sleepUpsert.execute(
+        { date: '2026-12-10', bedtime: '22:45', wakeTime: '06:45', quality: 5 },
+        createCtx({ currentToolCallId: 'c-sleep-overwrite' }),
+      );
+      expect(pauseRes.kind).toBe('needs_approval');
+      expect(mutateSpy).not.toHaveBeenCalled();
+
+      if (pauseRes.kind === 'needs_approval') {
+        expect(pauseRes.draft.expectedVersions).toEqual([
+          {
+            collection: 'sleepRecords',
+            entityId: 'sleep-existing',
+            expectedUpdatedAt: '2026-12-10T07:10:00.000Z',
+          },
+        ]);
+
+        // Concurrent edit before approval arrives blocks with version_conflict
+        const conflictHarness = setupHarness();
+        const conflictSleep = conflictHarness.getTool('sleep.upsert');
+        const conflictPause = await conflictSleep.execute(
+          { date: '2026-12-10', bedtime: '22:45', wakeTime: '06:45', quality: 5 },
+          createCtx({ currentToolCallId: 'c-sleep-occ' }),
+        );
+        expect(conflictPause.kind).toBe('needs_approval');
+        conflictHarness.getDb().sleepRecords[0].updatedAt = '2026-12-10T09:00:00.000Z';
+        const conflictOutcome = await conflictSleep.execute(
+          { date: '2026-12-10', bedtime: '22:45', wakeTime: '06:45', quality: 5 },
+          createCtx({
+            currentToolCallId: 'c-sleep-occ',
+            approvedToolCallIds: new Set(['c-sleep-occ']),
+          }),
+        );
+        expect(conflictOutcome).toMatchObject({
+          kind: 'blocked',
+          code: 'version_conflict',
+        });
+        expect(conflictHarness.mutateSpy).not.toHaveBeenCalled();
+
+        // Approve & execute without concurrent change
+        const okRes = await sleepUpsert.execute(
+          { date: '2026-12-10', bedtime: '22:45', wakeTime: '06:45', quality: 5 },
+          createCtx({
+            currentToolCallId: 'c-sleep-overwrite',
+            approvedToolCallIds: new Set(['c-sleep-overwrite']),
+          }),
+        );
+        expect(okRes.kind).toBe('ok');
+        expect(getDb().sleepRecords.find((r) => r.id === 'sleep-existing')).toMatchObject({
+          bedTime: '22:45',
+          wakeTime: '06:45',
+          duration: 480,
+          quality: 5,
+        });
+      }
+    });
+  });
+
+  describe('Proactive suggestion elevation & Tier B HITL gate', () => {
+    it('pauses ANY proactive suggestion (even single task.create) and executes only after approval', async () => {
+      const { getTool, getDb, mutateSpy } = setupHarness();
+      const taskCreate = getTool('task.create');
+
+      const pauseRes = await taskCreate.execute(
+        { title: '主动建议：补充错题本', planDate: '2026-12-11' },
+        createCtx({
+          currentToolCallId: 'c-proactive-1',
+          isProactiveSuggestion: true,
+        }),
+      );
+
+      expect(pauseRes.kind).toBe('needs_approval');
+      expect(mutateSpy).not.toHaveBeenCalled();
+      expect(getDb().tasks.some((t) => t.title === '主动建议：补充错题本')).toBe(false);
+
+      if (pauseRes.kind === 'needs_approval') {
+        const resumeRes = await taskCreate.execute(
+          { title: '主动建议：补充错题本', planDate: '2026-12-11' },
+          createCtx({
+            currentToolCallId: 'c-proactive-1',
+            isProactiveSuggestion: true,
+            approvedToolCallIds: new Set(['c-proactive-1']),
+          }),
+        );
+        expect(resumeRes.kind).toBe('ok');
+        expect(getDb().tasks.some((t) => t.title === '主动建议：补充错题本')).toBe(true);
+      }
+    });
+
+    it('handles task.softDelete pause, soft-delete fields, OCC conflict blocking, and duplicate idempotency blocking', async () => {
+      const { getTool, getDb, mutateSpy } = setupHarness();
+      const softDelete = getTool('task.softDelete');
+
+      const pauseRes = await softDelete.execute(
+        { taskId: 'task-1' },
+        createCtx({ currentToolCallId: 'c-del-1' }),
+      );
+      expect(pauseRes.kind).toBe('needs_approval');
+      expect(mutateSpy).not.toHaveBeenCalled();
+
+      // Simulate concurrent edit before approval arrives
+      const harness2 = setupHarness();
+      const sd2 = harness2.getTool('task.softDelete');
+      const p2 = await sd2.execute(
+        { taskId: 'task-1' },
+        createCtx({ currentToolCallId: 'c-del-occ' }),
+      );
+      expect(p2.kind).toBe('needs_approval');
+      harness2.getDb().tasks[0].updatedAt = '2026-12-11T09:59:00.000Z';
+
+      const conflictRes = await sd2.execute(
+        { taskId: 'task-1' },
+        createCtx({
+          currentToolCallId: 'c-del-occ',
+          approvedToolCallIds: new Set(['c-del-occ']),
+        }),
+      );
+      expect(conflictRes).toMatchObject({
+        kind: 'blocked',
+        code: 'version_conflict',
+      });
+      expect(harness2.mutateSpy).not.toHaveBeenCalled();
+
+      // Clean approval path + duplicate replay protection
+      const okRes = await softDelete.execute(
+        { taskId: 'task-1' },
+        createCtx({
+          currentToolCallId: 'c-del-1',
+          approvedToolCallIds: new Set(['c-del-1']),
+        }),
+      );
+      expect(okRes.kind).toBe('ok');
+      const softDeletedTask = getDb().tasks.find((t) => t.id === 'task-1');
+      expect(softDeletedTask).toBeDefined();
+      expect(softDeletedTask?.deletedAt).toBe(NOW_ISO);
+      expect(softDeletedTask?.updatedAt).toBe(NOW_ISO);
+
+      const replayRes = await softDelete.execute(
+        { taskId: 'task-1' },
+        createCtx({
+          currentToolCallId: 'c-del-1',
+          approvedToolCallIds: new Set(['c-del-1']),
+        }),
+      );
+      expect(replayRes).toMatchObject({
+        kind: 'blocked',
+        code: 'duplicate_idempotency',
+        recoverable: false,
+      });
+    });
+
+    it('pauses tasks.batch_reschedule with expectedVersions for every task and blocks atomically if any task changed', async () => {
+      const { getTool, getDb, mutateSpy } = setupHarness();
+      const batchReschedule = getTool('tasks.batch_reschedule');
+      const args = {
+        items: [
+          { taskId: 'task-1', planDate: '2026-12-14', startTime: '09:00', endTime: '10:30' },
+          { taskId: 'task-2', planDate: '2026-12-15' },
+        ],
+      };
+
+      const pauseRes = await batchReschedule.execute(
+        args,
+        createCtx({ currentToolCallId: 'c-batch-1' }),
+      );
+      expect(pauseRes.kind).toBe('needs_approval');
+      expect(mutateSpy).not.toHaveBeenCalled();
+
+      if (pauseRes.kind === 'needs_approval') {
+        expect(pauseRes.draft.expectedVersions).toEqual([
+          { collection: 'tasks', entityId: 'task-1', expectedUpdatedAt: '2026-12-11T08:00:00.000Z' },
+          { collection: 'tasks', entityId: 'task-2', expectedUpdatedAt: '2026-12-11T08:30:00.000Z' },
+        ]);
+
+        // Modify ONLY task-2 concurrently -> entire batch must fail with version_conflict
+        getDb().tasks[1].updatedAt = '2026-12-11T09:50:00.000Z';
+        const conflictRes = await batchReschedule.execute(
+          args,
+          createCtx({
+            currentToolCallId: 'c-batch-1',
+            approvedIdempotencyKeys: new Set([pauseRes.draft.idempotencyKey]),
+          }),
+        );
+        expect(conflictRes).toMatchObject({
+          kind: 'blocked',
+          code: 'version_conflict',
+        });
+        expect(mutateSpy).not.toHaveBeenCalled();
+        expect(getDb().tasks[0].planDate).toBe('2026-12-11');
+      }
+
+      // Fresh batch reschedule succeeds atomically when versions match
+      const freshHarness = setupHarness();
+      const freshBatch = freshHarness.getTool('tasks.batch_reschedule');
+      const p = await freshBatch.execute(args, createCtx({ currentToolCallId: 'c-batch-ok' }));
+      expect(p.kind).toBe('needs_approval');
+      const ok = await freshBatch.execute(
+        args,
+        createCtx({
+          currentToolCallId: 'c-batch-ok',
+          approvedToolCallIds: new Set(['c-batch-ok']),
+        }),
+      );
+      expect(ok.kind).toBe('ok');
+      expect(freshHarness.getDb().tasks[0]).toMatchObject({
+        planDate: '2026-12-14',
+        startTime: '09:00',
+        endTime: '10:30',
+        updatedAt: NOW_ISO,
+      });
+      expect(freshHarness.getDb().tasks[1]).toMatchObject({
+        planDate: '2026-12-15',
+        updatedAt: NOW_ISO,
+      });
+    });
+
+    it('supports remaining Tier B tools (batch_update, soft deletes, archive, journal/weekly replace, course exception, semester)', async () => {
+      const { getTool, getDb } = setupHarness();
+
+      const approveAndRun = async (
+        name: string,
+        args: Record<string, unknown>,
+        callId: string,
+      ) => {
+        const tool = getTool(name);
+        const pause = await tool.execute(args, createCtx({ currentToolCallId: callId }));
+        expect(pause.kind).toBe('needs_approval');
+        const res = await tool.execute(
+          args,
+          createCtx({
+            currentToolCallId: callId,
+            approvedToolCallIds: new Set([callId]),
+          }),
+        );
+        expect(res.kind).toBe('ok');
+        return res;
+      };
+
+      await approveAndRun(
+        'tasks.batch_update',
+        {
+          items: [
+            { taskId: 'task-1', changes: { quadrant: 'q2' } },
+            { taskId: 'task-2', changes: { status: 'in_review' } },
+          ],
+        },
+        'c-bu',
+      );
+      expect(getDb().tasks[0].quadrant).toBe('q2');
+      expect(getDb().tasks[1].status).toBe('in_review');
+
+      await approveAndRun('journal.replaceDay', { date: '2026-12-11', content: '全新日记正文' }, 'c-jrep');
+      expect(getDb().journals['2026-12-11'].lifeLog).toBe('全新日记正文');
+
+      await approveAndRun('weeklyReview.replace', { weekStartDate: '2026-12-07', content: '全新周回顾' }, 'c-wrep');
+      expect(getDb().weeklyReviews[0].content).toBe('全新周回顾');
+
+      await approveAndRun(
+        'course.setException',
+        { courseId: 'course-1', date: '2026-12-14', action: 'cancel', reason: '教师出差' },
+        'c-cexp',
+      );
+      expect(getDb().courseExceptions).toHaveLength(1);
+
+      await approveAndRun(
+        'semester.upsert',
+        { name: '2027 春季学期', startDate: '2027-02-22', totalWeeks: 18, isCurrent: true },
+        'c-sem',
+      );
+      expect(getDb().semesters.find((s) => s.id === 'sem-1')?.isCurrent).toBe(false);
+      expect(getDb().semesters.find((s) => s.name === '2027 春季学期')?.isCurrent).toBe(true);
+
+      await approveAndRun('sleep.softDelete', { recordId: 'sleep-existing' }, 'c-sdel');
+      expect(getDb().sleepRecords[0].deletedAt).toBe(NOW_ISO);
+
+      await approveAndRun('diet.softDelete', { recordId: 'diet-1' }, 'c-ddel');
+      expect(getDb().dietRecords[0].deletedAt).toBe(NOW_ISO);
+
+      await approveAndRun('water.softDeleteIntake', { date: '2026-12-11', intakeId: 'intake-existing-1' }, 'c-wdel');
+      expect(getDb().waterRecords[0].intakes[0].deletedAt).toBe(NOW_ISO);
+      expect(getDb().waterRecords[0].amount).toBe(0);
+
+      await approveAndRun('habit.archive', { habitId: 'habit-1' }, 'c-harch');
+      expect(getDb().habits[0].archived).toBe(true);
+
+      await approveAndRun('focusLog.delete', { recordId: 'focus-1' }, 'c-fdel');
+      expect(getDb().focusLogs[0].deletedAt).toBe(NOW_ISO);
+
+      await approveAndRun('course.softDelete', { courseId: 'course-1' }, 'c-cdel');
+      expect(getDb().courses[0].deletedAt).toBe(NOW_ISO);
+
+      await approveAndRun('countdown.softDelete', { countdownId: 'cd-1' }, 'c-cddel');
+      expect(getDb().countdowns).toHaveLength(0);
+
+      await approveAndRun('weeklyReview.softDelete', { recordId: 'wr-1' }, 'c-wrdel');
+      expect(getDb().weeklyReviews[0].deletedAt).toBe(NOW_ISO);
+    });
+
+    it('preserves pause-time OCC check even when approved resume tweaks args via modifiedArgs', async () => {
+      const { getTool, getDb, mutateSpy } = setupHarness();
+      const updateTool = getTool('task.updateFields');
+
+      const pauseRes = await updateTool.execute(
+        { taskId: 'task-1', changes: { planDate: '2026-12-16' } },
+        createCtx({ currentToolCallId: 'c-mod-occ' }),
+      );
+      expect(pauseRes.kind).toBe('needs_approval');
+
+      // Concurrent edit happens before resume
+      getDb().tasks[0].updatedAt = '2026-12-11T09:58:00.000Z';
+
+      // User approves with tweaked planDate (2026-12-18) -> still blocked by pause-time OCC!
+      const conflictRes = await updateTool.execute(
+        { taskId: 'task-1', changes: { planDate: '2026-12-18' } },
+        createCtx({
+          currentToolCallId: 'c-mod-occ',
+          approvedToolCallIds: new Set(['c-mod-occ']),
+        }),
+      );
+      expect(conflictRes).toMatchObject({
+        kind: 'blocked',
+        code: 'version_conflict',
+      });
+      expect(mutateSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Tier C hard blocks & recoverable validation failures', () => {
+    it('always blocks Tier C guard tools and Tier C arg flags regardless of approvals', async () => {
+      const { getTool, mutateSpy } = setupHarness();
+      const tierCNames = [
+        'records.hard_delete',
+        'system.clear_all',
+        'settings.api_key',
+        'settings.privacy',
+      ];
+
+      for (const name of tierCNames) {
+        const tool = getTool(name);
+        expect(tool.riskTier).toBe('tier_c');
+        const outcome = await tool.execute(
+          { reason: 'test' },
+          createCtx({
+            currentToolCallId: `c-${name}`,
+            approvedToolCallIds: new Set([`c-${name}`]),
+          }),
+        );
+        expect(outcome).toMatchObject({
+          kind: 'blocked',
+          code: 'tier_c_forbidden',
+          recoverable: false,
+        });
+      }
+
+      const flagBlocked = await getTool('task.softDelete').execute(
+        { taskId: 'task-1', hardDelete: true },
+        createCtx({ currentToolCallId: 'c-flag-block' }),
+      );
+      expect(flagBlocked).toMatchObject({
+        kind: 'blocked',
+        code: 'tier_c_forbidden',
+        recoverable: false,
+      });
+      expect(mutateSpy).not.toHaveBeenCalled();
+    });
+
+    it('returns recoverable invalid_args and not_found without touching mutateDB', async () => {
+      const { getTool, getDb, setDb, mutateSpy } = setupHarness();
+
+      const badCases: Array<[string, Record<string, unknown>]> = [
+        ['task.create', { title: '   ' }],
+        ['task.create', { title: 'Test', planDate: '2026-02-30' }],
+        ['task.create', { title: 'Range', dateMode: 'range', startDate: '2026-12-20', endDate: '2026-12-10' }],
+        ['task.updateFields', { taskId: 'task-1', changes: {} }],
+        ['task.markStatus', { taskId: 'task-1', status: 'nonexistent' }],
+        ['tasks.batch_reschedule', { items: [] }],
+        ['tasks.batch_reschedule', { items: [{ taskId: 'task-1', planDate: '2026-12-12' }, { taskId: 'task-1', planDate: '2026-12-13' }] }],
+        ['sleep.upsert', { bedtime: '25:99', wakeTime: '07:00' }],
+        ['water.setAmount', { amount: -100 }],
+        ['diet.create', { name: '米饭', type: 'brunch' }],
+        ['focusLog.create', { startTime: '09:00', endTime: '09:00' }],
+        ['journal.appendDailySummary', { appendText: '' }],
+        ['progress.log', { taskId: 'task-1', value: 1 }], // task-1 has no progressConfig
+      ];
+
+      for (const [toolName, args] of badCases) {
+        const res = await getTool(toolName).execute(args, createCtx());
+        expect(res).toMatchObject({
+          kind: 'blocked',
+          code: 'invalid_args',
+          recoverable: true,
+        });
+      }
+
+      const missingTarget = await getTool('task.softDelete').execute(
+        { taskId: 'task-missing' },
+        createCtx(),
+      );
+      expect(missingTarget).toMatchObject({
+        kind: 'blocked',
+        code: 'not_found',
+        recoverable: true,
+      });
+
+      // course.upsert requires valid existing or target semesterId
+      const missingSemCourse = await getTool('course.upsert').execute(
+        { name: '操作系统', semesterId: 'sem-missing' },
+        createCtx(),
+      );
+      expect(missingSemCourse).toMatchObject({
+        kind: 'blocked',
+        code: 'not_found',
+        recoverable: true,
+      });
+
+      const emptySemDb = structuredClone(getDb());
+      emptySemDb.semesters = [];
+      setDb(emptySemDb);
+      const noActiveSemCourse = await getTool('course.upsert').execute(
+        { name: '操作系统' },
+        createCtx(),
+      );
+      expect(noActiveSemCourse).toMatchObject({
+        kind: 'blocked',
+        code: 'not_found',
+        recoverable: true,
+      });
+
+      const disallowed = await getTool('task.create').execute(
+        { title: 'Blocked by allowlist' },
+        createCtx({ allowedTools: new Set(['diet.create']) }),
+      );
+      expect(disallowed).toMatchObject({
+        kind: 'blocked',
+        code: 'tool_not_allowed',
+        recoverable: false,
+      });
+
+      expect(mutateSpy).not.toHaveBeenCalled();
+    });
+  });
+});

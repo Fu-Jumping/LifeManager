@@ -1,4 +1,12 @@
 import type { AIAssistantCitation, AIAssistantParseErrorCode } from './ai';
+import type {
+  AgentPendingRunSummary,
+  AgentRejectInput,
+  AgentRejectResult,
+  AgentResumeInput,
+  AgentRunInput,
+  AgentRunResult,
+} from './aiAgent';
 
 // 渲染进程流事件合同（与主进程 electron/ai/streamBridge.ts 的 AIStreamDeltaPayload 同形）。
 // 主进程 → 渲染进程经 'ai:stream-delta' 通道按 runId 关联推送；事件丢失只影响
@@ -97,6 +105,10 @@ export interface ElectronAPIWithAIStream
   aiSearchSecretRead?: () => Promise<{ apiKey: string | null }>;
   aiSearchSecretSave?: (apiKey: string) => Promise<unknown>;
   aiSearchSecretClear?: () => Promise<unknown>;
+  aiAgentRun?: (input: AgentRunInput) => Promise<AgentRunResult>;
+  aiAgentResume?: (input: AgentResumeInput) => Promise<AgentRunResult>;
+  aiAgentReject?: (input: AgentRejectInput) => Promise<AgentRejectResult>;
+  aiAgentListPending?: (sessionId?: string) => Promise<AgentPendingRunSummary[]>;
 }
 
 /** 读取带流式扩展的 electronAPI 视图（安全降级：缺失字段走旧路径）。 */

@@ -1,0 +1,368 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import type Database from 'better-sqlite3';
+import * as electron from 'electron';
+import type { DBData } from '../../src/types';
+import type {
+  AgentExpectedVersion,
+  AgentPendingActionDraft,
+  AgentPendingRunSummary,
+  AgentRejectInput,
+  AgentRejectResult,
+  AgentResumeInput,
+  AgentRunInput,
+  AgentRunResult,
+} from '../../src/types/aiAgent';
+import { getMainDB, getMainSqliteDatabase, mutateMainDB } from '../db';
+import { ensureRootExists, resolvePathInRoot } from '../notes';
+import {
+  createAgentMemoryRepository,
+  type AgentMemoryRepository,
+} from '../storage/agentMemoryRepository';
+import {
+  createAgentPendingRunRepository,
+  type AgentPendingRunRepository,
+} from '../storage/agentPendingRunRepository';
+import {
+  createFtsIndexRepository,
+  type FtsIndexRepository,
+} from '../storage/ftsIndexRepository';
+import {
+  rejectPendingAgentRun,
+  resumeAgentLoop,
+  runAgentLoop,
+} from './agent/agentLoop';
+import { createProviderRegistry, type AIProviderRegistry } from './providerRegistry';
+import { getAiSecretStore } from './secretStore';
+import { sendAIStreamDelta, type AIStreamDeltaKind } from './streamBridge';
+import { verifyExpectedVersions } from './tools/hitlGate';
+import { createNotesTools } from './tools/notesTools';
+import { createReadTools } from './tools/readTools';
+import { createSignatureTools } from './tools/signatureTools';
+import type { AgentToolBus } from './tools/toolContract';
+import { createAgentToolRegistry } from './tools/toolRegistry';
+import { createWriteTools } from './tools/writeTools';
+import { getAIWebSearchService, type AIWebSearchService } from './webSearch';
+
+const { ipcMain } = electron;
+
+export const AI_AGENT_IPC_CHANNELS = {
+  run: 'ai:agent-run',
+  resume: 'ai:agent-resume',
+  reject: 'ai:agent-reject',
+  listPending: 'ai:agent-pending-list',
+} as const;
+
+export interface CreateAIAgentServiceDeps {
+  getSnapshot?: () => DBData;
+  mutateDB?: <T>(
+    mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+  ) => Promise<T>;
+  getSqliteDatabase?: () => Database.Database | null;
+  getNotesRoot?: () => Promise<string> | string;
+  getApiKey?: () => string | null;
+  webSearch?: AIWebSearchService | null;
+  registry?: AIProviderRegistry;
+  onStreamDelta?: (
+    runId: string,
+    event: { kind: AIStreamDeltaKind; payload: string },
+  ) => void;
+  systemPrompt?: string;
+  budgetMs?: number;
+  now?: () => string;
+  createId?: () => string;
+}
+
+export interface AIAgentService {
+  run: (input: AgentRunInput) => Promise<AgentRunResult>;
+  resume: (input: AgentResumeInput) => Promise<AgentRunResult>;
+  reject: (input: AgentRejectInput) => Promise<AgentRejectResult>;
+  listPending: (sessionId?: string) => AgentPendingRunSummary[];
+  getToolBus: () => AgentToolBus;
+}
+
+interface SqliteReposBundle {
+  sqliteDb: Database.Database | null;
+  ftsRepo: FtsIndexRepository | null;
+  memoryRepo: AgentMemoryRepository | null;
+  pendingRunRepo: AgentPendingRunRepository | null;
+  toolBus: AgentToolBus;
+}
+
+const parsePendingActionsFromStateJson = (stateJson: string): AgentPendingActionDraft[] => {
+  try {
+    const parsed = JSON.parse(stateJson) as { pendingActions?: unknown };
+    return Array.isArray(parsed?.pendingActions)
+      ? (parsed.pendingActions as AgentPendingActionDraft[])
+      : [];
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * 装配主进程 AI Agent 统一运行时服务（仅处理阶段 B 新增通道，不干扰旧版 parse/coach/freeform）。
+ */
+export const createAIAgentService = (
+  deps: CreateAIAgentServiceDeps = {},
+): AIAgentService => {
+  const getSnapshot = deps.getSnapshot ?? (() => getMainDB().data);
+  const mutateDB = deps.mutateDB ?? mutateMainDB;
+  const getSqliteDatabase = deps.getSqliteDatabase ?? getMainSqliteDatabase;
+  const resolveNotesRoot = async (): Promise<string> =>
+    deps.getNotesRoot ? await deps.getNotesRoot() : await ensureRootExists();
+  const getApiKey = deps.getApiKey ?? (() => getAiSecretStore().readApiKey());
+  const now = deps.now ?? (() => new Date().toISOString());
+
+  // 仅在本次 resume 生命周期内暂存预期版本号，支撑重启后跨 mutateDB 队列的二次同步 OCC 检查。
+  const resumeVersionsByKey = new Map<string, AgentExpectedVersion[]>();
+  const resumeVersionsByToolCallId = new Map<string, AgentExpectedVersion[]>();
+  const committedExecutionKeys = new Set<string>();
+
+  let cachedBundle: SqliteReposBundle | null = null;
+
+  const ensureReposBundle = (): SqliteReposBundle => {
+    const sqliteDb = getSqliteDatabase();
+    if (cachedBundle && cachedBundle.sqliteDb === sqliteDb) {
+      return cachedBundle;
+    }
+
+    const ftsRepo = sqliteDb ? createFtsIndexRepository(sqliteDb) : null;
+    const memoryRepo = sqliteDb ? createAgentMemoryRepository(sqliteDb) : null;
+    const pendingRunRepo = sqliteDb ? createAgentPendingRunRepository(sqliteDb) : null;
+
+    const webSearchService =
+      deps.webSearch !== undefined ? deps.webSearch : getAIWebSearchService();
+
+    const readTools = createReadTools({
+      getSnapshot,
+      ftsRepo,
+      memoryRepo,
+      webSearch: webSearchService,
+      now,
+    });
+
+    const notesTools = createNotesTools({
+      getNotesRoot: resolveNotesRoot,
+      ftsRepo,
+      now,
+    });
+
+    const signatureTools = createSignatureTools({
+      getSnapshot,
+      now,
+    });
+
+    const writeTools = createWriteTools({
+      getSnapshot,
+      mutateDB: async (mutator) => {
+        const res = await mutateDB(mutator);
+        return res;
+      },
+      now,
+      createId: deps.createId,
+      getExpectedVersions: (idempotencyKey, toolCallId) =>
+        resumeVersionsByKey.get(idempotencyKey)
+        ?? (toolCallId ? resumeVersionsByToolCallId.get(toolCallId) : undefined),
+      hasExecutedIdempotencyKey: (key) => committedExecutionKeys.has(key),
+    });
+
+    const wrappedWriteTools = writeTools.map((tool) => ({
+      ...tool,
+      execute: async (
+        args: Record<string, unknown>,
+        ctx: Parameters<typeof tool.execute>[1],
+      ) => {
+        const outcome = await tool.execute(args, ctx);
+        if (outcome.kind === 'ok') {
+          const matchedApproved = ctx.approvedToolCallIds?.has(ctx.currentToolCallId ?? '');
+          if (matchedApproved) {
+            for (const key of ctx.approvedIdempotencyKeys ?? []) {
+              committedExecutionKeys.add(key);
+            }
+          }
+        }
+        return outcome;
+      },
+    }));
+
+    const toolBus = createAgentToolRegistry([
+      ...readTools,
+      ...notesTools,
+      ...signatureTools,
+      ...wrappedWriteTools,
+    ]);
+
+    cachedBundle = {
+      sqliteDb,
+      ftsRepo,
+      memoryRepo,
+      pendingRunRepo,
+      toolBus,
+    };
+    return cachedBundle;
+  };
+
+  const readNoteContentHash = async (notePath: string): Promise<string | null> => {
+    try {
+      const root = await resolveNotesRoot();
+      const safePath = resolvePathInRoot(notePath, root);
+      const content = await fs.readFile(safePath, 'utf-8');
+      return createHash('sha256').update(content, 'utf8').digest('hex');
+    } catch {
+      return null;
+    }
+  };
+
+  const verifyVersionsForResume = async (
+    expectedVersions: AgentExpectedVersion[],
+  ) => {
+    const check = await verifyExpectedVersions({
+      snapshot: getSnapshot(),
+      expectedVersions,
+      readNoteContentHash,
+    });
+    if (check.ok) {
+      return { ok: true as const };
+    }
+    return {
+      ok: false as const,
+      conflicts: check.conflicts.map((conflict) => ({
+        collection: conflict.collection,
+        entityId: conflict.entityId,
+        reason: conflict.reason,
+      })),
+    };
+  };
+
+  const syncFtsBestEffort = (ftsRepo: FtsIndexRepository | null) => {
+    if (!ftsRepo) {
+      return;
+    }
+    try {
+      ftsRepo.syncRecordsFromSnapshot(getSnapshot());
+    } catch (error) {
+      console.error('[AgentIPC FTS Sync] Failed to refresh FTS index before run:', error);
+    }
+  };
+
+  const run = async (input: AgentRunInput): Promise<AgentRunResult> => {
+    const bundle = ensureReposBundle();
+    syncFtsBestEffort(bundle.ftsRepo);
+
+    return runAgentLoop(input, {
+      apiKey: getApiKey(),
+      registry: deps.registry,
+      toolBus: bundle.toolBus,
+      pendingRunRepo: bundle.pendingRunRepo,
+      verifyExpectedVersions: verifyVersionsForResume,
+      onStreamDelta: deps.onStreamDelta ?? sendAIStreamDelta,
+      systemPrompt: deps.systemPrompt,
+      budgetMs: deps.budgetMs,
+      now,
+      createId: deps.createId,
+    });
+  };
+
+  const resume = async (input: AgentResumeInput): Promise<AgentRunResult> => {
+    const bundle = ensureReposBundle();
+    const pending = bundle.pendingRunRepo?.getPendingRun(input.runId) ?? null;
+    const loadedDrafts = pending ? parsePendingActionsFromStateJson(pending.stateJson) : [];
+    const registeredKeys: string[] = [];
+    const registeredCallIds: string[] = [];
+
+    for (const draft of loadedDrafts) {
+      if (Array.isArray(draft.expectedVersions) && draft.expectedVersions.length > 0) {
+        if (draft.idempotencyKey) {
+          resumeVersionsByKey.set(draft.idempotencyKey, draft.expectedVersions);
+          registeredKeys.push(draft.idempotencyKey);
+        }
+        if (draft.toolCallId) {
+          resumeVersionsByToolCallId.set(draft.toolCallId, draft.expectedVersions);
+          registeredCallIds.push(draft.toolCallId);
+        }
+      }
+    }
+
+    try {
+      return await resumeAgentLoop(input, {
+        apiKey: getApiKey(),
+        registry: deps.registry,
+        toolBus: bundle.toolBus,
+        pendingRunRepo: bundle.pendingRunRepo,
+        verifyExpectedVersions: verifyVersionsForResume,
+        onStreamDelta: deps.onStreamDelta ?? sendAIStreamDelta,
+        systemPrompt: deps.systemPrompt,
+        budgetMs: deps.budgetMs,
+        now,
+        createId: deps.createId,
+      });
+    } finally {
+      for (const key of registeredKeys) {
+        resumeVersionsByKey.delete(key);
+      }
+      for (const callId of registeredCallIds) {
+        resumeVersionsByToolCallId.delete(callId);
+      }
+    }
+  };
+
+  const reject = async (input: AgentRejectInput): Promise<AgentRejectResult> => {
+    const bundle = ensureReposBundle();
+    return rejectPendingAgentRun(input, {
+      pendingRunRepo: bundle.pendingRunRepo,
+      now,
+    });
+  };
+
+  const listPending = (sessionId?: string): AgentPendingRunSummary[] => {
+    const bundle = ensureReposBundle();
+    if (!bundle.pendingRunRepo) {
+      return [];
+    }
+    bundle.pendingRunRepo.expireStaleRuns(now());
+    return bundle.pendingRunRepo.listAwaitingRuns(sessionId).map((row) => ({
+      runId: row.runId,
+      sessionId: row.sessionId,
+      assistantMessageId: row.assistantMessageId,
+      status: row.status,
+      pendingActions: parsePendingActionsFromStateJson(row.stateJson),
+      expiresAt: row.expiresAt,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    }));
+  };
+
+  return {
+    run,
+    resume,
+    reject,
+    listPending,
+    getToolBus: () => ensureReposBundle().toolBus,
+  };
+};
+
+let activeAgentService: AIAgentService | null = null;
+
+export const setupAIAgent = (deps?: CreateAIAgentServiceDeps): AIAgentService => {
+  activeAgentService = createAIAgentService(deps);
+
+  ipcMain.removeHandler?.(AI_AGENT_IPC_CHANNELS.run);
+  ipcMain.removeHandler?.(AI_AGENT_IPC_CHANNELS.resume);
+  ipcMain.removeHandler?.(AI_AGENT_IPC_CHANNELS.reject);
+  ipcMain.removeHandler?.(AI_AGENT_IPC_CHANNELS.listPending);
+
+  ipcMain.handle(AI_AGENT_IPC_CHANNELS.run, (_event, input: AgentRunInput) =>
+    activeAgentService!.run(input));
+
+  ipcMain.handle(AI_AGENT_IPC_CHANNELS.resume, (_event, input: AgentResumeInput) =>
+    activeAgentService!.resume(input));
+
+  ipcMain.handle(AI_AGENT_IPC_CHANNELS.reject, (_event, input: AgentRejectInput) =>
+    activeAgentService!.reject(input));
+
+  ipcMain.handle(AI_AGENT_IPC_CHANNELS.listPending, (_event, sessionId?: string) =>
+    activeAgentService!.listPending(sessionId));
+
+  return activeAgentService;
+};

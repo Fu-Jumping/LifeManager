@@ -1,3 +1,4 @@
+import type Database from 'better-sqlite3';
 import * as electron from 'electron';
 import { JSONFilePreset } from 'lowdb/node';
 import type { Low } from 'lowdb';
@@ -14,6 +15,7 @@ import { applySyncRecordsToSnapshot } from '../src/services/syncApply';
 import { migrateTasksToProjectModel, syncProjectTasks } from '../src/services/projectMigration';
 import type { SyncApplyResult, SyncRecordEnvelope } from '../src/types/sync';
 import { archiveCorruptSqliteFile, migrateJsonToSqlite } from './storage/jsonMigrator';
+import { createFtsIndexRepository } from './storage/ftsIndexRepository';
 import { SqliteStore } from './storage/sqliteStore';
 import {
   createChatCollectionsStore,
@@ -286,6 +288,61 @@ export const getMainDB = (): Pick<Low<DBData>, 'data' | 'write'> => {
   }
   return db;
 };
+
+const FTS_SYNCED_COLLECTION_KEYS = new Set<keyof DBData>([
+  'journals',
+  'tasks',
+  'weeklyReviews',
+  'reflectionLetters',
+]);
+
+export const getMainSqliteDatabase = (): Database.Database | null => {
+  const candidate = db as unknown as { getDatabase?: () => Database.Database } | undefined;
+  if (!candidate || typeof candidate.getDatabase !== 'function') {
+    return null;
+  }
+  return candidate.getDatabase();
+};
+
+export const mutateMainDB = async <T>(
+  mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
+): Promise<T> =>
+  enqueueDBWrite(async () => {
+    if (!db) {
+      throw new Error('Database has not been initialized');
+    }
+
+    const draft = cloneDBData(db.data);
+    const { changedKeys, result } = mutator(draft);
+    const normalized = normalizeStoredDBSnapshot(draft);
+    const previous = db.data;
+    db.data = normalized;
+
+    try {
+      await db.write();
+    } catch (error) {
+      db.data = previous;
+      throw error;
+    }
+
+    const uniqueKeys = [...new Set(changedKeys)];
+    for (const key of uniqueKeys) {
+      broadcastDBUpdated(null, key, cloneDBValue(db.data[key]));
+    }
+
+    if (uniqueKeys.some((key) => FTS_SYNCED_COLLECTION_KEYS.has(key))) {
+      const sqliteDb = getMainSqliteDatabase();
+      if (sqliteDb) {
+        try {
+          createFtsIndexRepository(sqliteDb).syncRecordsFromSnapshot(db.data);
+        } catch (error) {
+          console.error('[DB FTS Sync] Incremental sync failed after mutateMainDB:', error);
+        }
+      }
+    }
+
+    return result;
+  });
 
 export const updateMainDBUiZoomFactor = async (
   uiZoomFactor: number,

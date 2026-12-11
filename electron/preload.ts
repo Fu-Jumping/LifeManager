@@ -41,6 +41,14 @@ import type {
 } from '../src/shared/focusSessionTypes';
 import type { AIChatStreamEvent } from '../src/types/aiStream';
 import type {
+  AgentPendingRunSummary,
+  AgentRejectInput,
+  AgentRejectResult,
+  AgentResumeInput,
+  AgentRunInput,
+  AgentRunResult,
+} from '../src/types/aiAgent';
+import type {
   ChatCollectionMutateResult,
   ChatCollectionMutation,
   ChatCollectionReadRequest,
@@ -127,6 +135,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     runId?: string,
   ): Promise<AIReflectionLetterResponse> =>
     ipcRenderer.invoke('ai:generate-reflection-letter', input, runId),
+  aiAgentRun: (input: AgentRunInput): Promise<AgentRunResult> =>
+    ipcRenderer.invoke('ai:agent-run', input),
+  aiAgentResume: (input: AgentResumeInput): Promise<AgentRunResult> =>
+    ipcRenderer.invoke('ai:agent-resume', input),
+  aiAgentReject: (input: AgentRejectInput): Promise<AgentRejectResult> =>
+    ipcRenderer.invoke('ai:agent-reject', input),
+  aiAgentListPending: (sessionId?: string): Promise<AgentPendingRunSummary[]> =>
+    ipcRenderer.invoke('ai:agent-pending-list', sessionId),
   aiCancelRun: (runId: string): Promise<boolean> =>
     ipcRenderer.invoke('ai:cancel-run', runId),
   // 流式 delta 订阅（runId 关联）：返回退订函数，模式对齐 focusSessionSubscribe。
