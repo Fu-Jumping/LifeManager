@@ -11,6 +11,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { DBData } from '../../../src/types';
 import { createNotesTools } from '../tools/notesTools';
+import { createMemoryTools } from '../tools/memoryTools';
 import { createReadTools } from '../tools/readTools';
 import { createSignatureTools } from '../tools/signatureTools';
 import { createWriteTools } from '../tools/writeTools';
@@ -55,6 +56,7 @@ const collectAllRealToolNames = (catalog = loadSkillCatalog()): Set<string> => {
   const emptySnapshot = {} as DBData;
   const noopMutate = async <T,>() => undefined as unknown as T;
   const readTools = createReadTools({ getSnapshot: () => emptySnapshot });
+  const memoryTools = createMemoryTools({ memoryRepo: null });
   const writeTools = createWriteTools({
     getSnapshot: () => emptySnapshot,
     mutateDB: noopMutate,
@@ -67,7 +69,7 @@ const collectAllRealToolNames = (catalog = loadSkillCatalog()): Set<string> => {
   });
 
   return new Set(
-    [...readTools, ...writeTools, ...notesTools, ...signatureTools, ...skillTools].map(
+    [...readTools, ...memoryTools, ...writeTools, ...notesTools, ...signatureTools, ...skillTools].map(
       (tool) => tool.definition.name,
     ),
   );
@@ -247,6 +249,16 @@ describe('skillLoader', () => {
 
       const formatting = catalog.byName.get('output-formatting-aesthetics')!;
       expect(formatting.forbidWithEmotion).toEqual(['distressed', 'crisis']);
+
+      const memorySteward = catalog.byName.get('memory-and-profile-steward')!;
+      expect(memorySteward.summary.allowedTools).toContain('memory.list_commitments');
+      expect(memorySteward.summary.allowedTools).not.toContain('memory.save_fact');
+      expect(memorySteward.summary.allowedTools).not.toContain('memory.save_commitment');
+      expect(memorySteward.summary.allowedTools).not.toContain('memory.forget');
+      expect(memorySteward.summary.allowedTools).not.toContain('profile.propose_update');
+
+      const periodicReflection = catalog.byName.get('periodic-reflection')!;
+      expect(periodicReflection.summary.allowedTools).toContain('memory.list_commitments');
     });
 
     it('builds a byte-deterministic Level 1 index prompt within compact token budget', () => {

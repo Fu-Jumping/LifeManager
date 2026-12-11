@@ -46,6 +46,10 @@ import {
 import { createProviderRegistry, type AIProviderRegistry } from './providerRegistry';
 import { getAiSecretStore } from './secretStore';
 import {
+  formatSkillRoutingTailHint,
+  suggestSkillsForTurn,
+} from './skills/skillHintRouter';
+import {
   buildLevel1SkillsIndexPrompt,
   createRunSkillState,
   getEffectiveAllowedTools,
@@ -362,11 +366,13 @@ export const createAIAgentService = (
     skillStatesByRun.set(runId, createRunSkillState(perception.emotionLevel));
 
     let memoryTailContext: string | undefined;
+    const tailSections: string[] = [];
     if (!isIncognito && bundle.memoryRepo) {
       const commitments = listSoftCommitmentSummaries({
         memoryRepo: bundle.memoryRepo,
         dbData: getSnapshot(),
         nowIso: resolvedNowIso,
+        includeLocalOnly: false,
       });
       const softCommitmentsSection = formatSoftCommitmentsForContext(commitments);
       const assembled = buildMemoryTailContext({
@@ -376,8 +382,20 @@ export const createAIAgentService = (
         nowIso: resolvedNowIso,
       });
       if (assembled) {
-        memoryTailContext = assembled;
+        tailSections.push(assembled);
       }
+    }
+    const suggestedSkills = suggestSkillsForTurn({
+      input: input.input,
+      emotionLevel: perception.emotionLevel,
+      catalog: skillCatalog,
+    });
+    const skillTailHint = formatSkillRoutingTailHint(suggestedSkills);
+    if (skillTailHint) {
+      tailSections.push(skillTailHint);
+    }
+    if (tailSections.length > 0) {
+      memoryTailContext = tailSections.join('\n\n');
     }
 
     try {

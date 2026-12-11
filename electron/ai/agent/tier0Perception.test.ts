@@ -96,7 +96,15 @@ describe('tier0Perception', () => {
     });
 
     it('routes targetless or deictic destructive/edit commands to clarify_first when no view target is bound', () => {
-      const cases = ['把那个任务删掉', '帮我改一下', '把这个删了', 'delete that task', '帮我修改一下刚才那条'];
+      const cases = [
+        '把那个任务删掉',
+        '帮我改一下',
+        '把这个删了',
+        'delete that task',
+        '帮我修改一下刚才那条',
+        '把那个顺延一下',
+        '把那条推迟一下',
+      ];
 
       for (const input of cases) {
         const result = analyzeTier0Perception(input, {
@@ -117,6 +125,22 @@ describe('tier0Perception', () => {
 
       expect(
         analyzeTier0Perception('把高数复习任务删掉').route,
+      ).toBe('agent_loop');
+
+      expect(
+        analyzeTier0Perception('把高数作业顺延两天。').route,
+      ).toBe('agent_loop');
+
+      expect(
+        analyzeTier0Perception('把实验报告推迟到周五').route,
+      ).toBe('agent_loop');
+
+      expect(
+        analyzeTier0Perception('把实验室报销单延后三天').route,
+      ).toBe('agent_loop');
+
+      expect(
+        analyzeTier0Perception('帮我把论文提纲挪到明天').route,
       ).toBe('agent_loop');
 
       expect(

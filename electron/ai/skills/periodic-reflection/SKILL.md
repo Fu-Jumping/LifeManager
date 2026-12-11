@@ -10,6 +10,7 @@ allowed-tools:
   - patterns.correlate
   - planning.get_energy_budget
   - memory.search
+  - memory.list_commitments
   - profile.get
   - weeklyReview.append
   - weeklyReview.replace

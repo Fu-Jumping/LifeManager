@@ -85,7 +85,7 @@ const QUOTED_TARGET_PATTERN =
   /(?:"[^"\n]{1,}"|'[^'\n]{1,}'|“[^”\n]{1,}”|‘[^’\n]{1,}’|「[^」\n]{1,}」|『[^』\n]{1,}』|《[^》\n]{1,}》|`[^`\n]{1,}`)/u;
 
 const DESTRUCTIVE_OR_EDIT_VERB_PATTERN =
-  /(?:删除|删掉|删了|去掉|移除|清空|取消|修改|改一下|改动|改掉|调整|更新|重命名|编辑|标记完成|\b(?:delete|remove|drop|clear|cancel|edit|modify|update|rename|change)\b)/iu;
+  /(?:删除|删掉|删了|去掉|移除|清空|取消|修改|改一下|改动|改掉|调整|更新|重命名|编辑|标记完成|顺延|推迟|延后|挪到|挪一下|改期|改到|提前|\b(?:delete|remove|drop|clear|cancel|edit|modify|update|rename|change|reschedule|postpone|defer)\b)/iu;
 
 const DEICTIC_TARGET_PATTERN =
   /(?:这个|那个|这条|那条|这项|那项|这份|那份|刚才那个|刚才那条|上面那个|上面那条|前面那个|上面那篇|刚才那篇|它|它们|\b(?:this|that|it|these|those)\b)/iu;
@@ -94,13 +94,13 @@ const GENERIC_QUESTION_HOWTO_PATTERN =
   /(?:怎么|如何|怎样|为什么|为何|能不能|可不可以|可以吗|是不是|是否|什么是|\b(?:how\s+to|how\s+do|what\s+is|why\s+does|can\s+i)\b)/iu;
 
 const PERSONAL_DOMAIN_PATTERN =
-  /(?:任务|待办|日程|计划|截止|ddl|项目|进度|专注|番茄钟|习惯|打卡|睡眠|睡了|几小时|几点睡|作息|饮食|吃饭|早餐|午餐|晚餐|夜宵|卡路里|喝水|饮水|毫升|ml|日记|周回顾|复盘|反思信|笔记|markdown|记忆|画像|偏好|规律|模式|精力|精力预算|统计|数据|趋势|报表|倒计时|课程|课表|学期|天气|气温|下雨|搜索|联网|查一下网上|搜一下|\b(?:tasks?|todos?|schedules?|plans?|deadlines?|projects?|progress|focus|pomodoro|habits?|check-?ins?|streaks?|sleep|naps?|bedtime|diet|meals?|food|calories?|water|intake|journals?|diaries|diary|weekly\s+review|reflections?|notes?|memory|memories|profile|preferences?|patterns?|energy|budget|stats|statistics|trends?|countdowns?|courses?|semesters?|weather|forecast|search)\b)/iu;
+  /(?:任务|待办|日程|计划|截止|ddl|项目|进度|专注|番茄钟|习惯|打卡|睡眠|睡了|几小时|几点睡|作息|饮食|吃饭|早餐|午餐|晚餐|夜宵|卡路里|喝水|饮水|毫升|ml|日记|周回顾|复盘|反思信|笔记|markdown|记忆|画像|偏好|规律|模式|精力|精力预算|统计|数据|趋势|报表|倒计时|课程|课表|学期|天气|气温|下雨|搜索|联网|查一下网上|搜一下|作业|论文|开题|报销|备忘|约定|承诺|提醒|日结|周结|提纲|错题|背单词|调课|实验报告|\b(?:tasks?|todos?|schedules?|plans?|deadlines?|projects?|progress|focus|pomodoro|habits?|check-?ins?|streaks?|sleep|naps?|bedtime|diet|meals?|food|calories?|water|intake|journals?|diaries|diary|weekly\s+review|reflections?|notes?|memory|memories|profile|preferences?|patterns?|energy|budget|stats|statistics|trends?|countdowns?|courses?|semesters?|weather|forecast|search)\b)/iu;
 
 const PERSONAL_POSSESSIVE_OR_QUERY_PATTERN =
   /(?:我的|我今天|我昨天|我最近|我这周|我上周|我明天|帮我查|帮我看看|看看我|查一下我|替我记|帮我记|记一下|记一笔|写进|保存|提醒我|安排一下|帮我安排|\b(?:my|mine|today'?s|yesterday'?s|this\s+week'?s|remind\s+me)\b)/iu;
 
 const CONCRETE_WRITE_INTENT_PATTERN =
-  /(?:创建|新建|添加|加上|记一下|记一笔|记录|安排|新增|补充|写一篇|写一条|修改|改一下|改动|改掉|重命名|更新|编辑|调整|改期|删除|删掉|删了|移除|取消|完成|打卡|标记|\b(?:create|add|new|log|record|schedule|update|edit|modify|delete|remove|complete|mark)\b)/iu;
+  /(?:创建|新建|添加|加上|记一下|记一笔|记录|安排|新增|补充|写一篇|写一条|修改|改一下|改动|改掉|重命名|更新|编辑|调整|改期|顺延|推迟|延后|挪到|改到|提前|补录|补记|拆解|拆成|删除|删掉|删了|移除|取消|完成|打卡|标记|\b(?:create|add|new|log|record|schedule|update|edit|modify|delete|remove|complete|mark|reschedule|postpone|defer)\b)/iu;
 
 const GREETING_OR_CHITCHAT_ONLY_PATTERN =
   /^(?:你好|您好|嗨|哈喽|早安|早上好|上午好|中午好|下午好|晚上好|晚安|在吗|在不在|谢谢|多谢|感谢|辛苦了|拜拜|再见|好的|好哒|收到|明白|ok|okay|hi|hello|hey|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|bye|got\s+it)[!！?？。.,，~～\s]*$/iu;
@@ -191,7 +191,7 @@ const stripAmbiguousTargetTokens = (text: string): string => text
   // 去掉礼貌引导词、指代词、泛型对象词、通用字段词、动作词与标点，检查是否仍存在具体目标名。
   .replace(/(?:请|麻烦|帮我|替我|给我|帮忙|顺便|把|将|给|对|这个|那个|这条|那条|这项|那项|这份|那份|刚才那个|刚才那条|上面那个|上面那条|前面那个|上面那篇|刚才那篇|刚才|上面|前面|它|它们|一下|了吧|掉|了|的|吧|啊|呀|呢)/gu, '')
   .replace(/(?:任务|待办|事项|记录|笔记|日记|习惯|计划|日程|内容|东西|条目|标题|时间|日期|状态|备注|描述)/gu, '')
-  .replace(/(?:删除|删掉|删|去掉|移除|清空|取消|修改|改动|改掉|改|调整|更新|重命名|编辑|标记完成|完成)/gu, '')
+  .replace(/(?:删除|删掉|删|去掉|移除|清空|取消|修改|改动|改掉|改|调整|更新|重命名|编辑|标记完成|完成|顺延|推迟|延后|改期|提前)/gu, '')
   .replace(/\b(?:please|help\s+me|delete|remove|drop|clear|cancel|edit|modify|update|rename|change|this|that|it|these|those|the|a|an|task|todo|note|item|record|habit|entry|one)\b/giu, '')
   .replace(/[\s,，。！？!?:：;；、/\\|()[\]{}<>《》"'“”‘’~～`]+/gu, '');
 

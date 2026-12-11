@@ -68,7 +68,7 @@ export const createSkillTools = (deps: SkillToolsDeps): AgentRegisteredTool[] =>
     definition: {
       name: 'skills.load',
       description:
-        '按需加载指定内置技能（SKILL.md）的完整执行规程与参考模板清单；自动执行单轮最多 1 primary + 1 overlay 与情绪安全护栏。',
+        '【优先第一步调用】加载匹配内置技能（SKILL.md）的完整执行规程、工具推荐顺序与安全边界；命中可用技能目录任一场景时必须先调本工具，再调其他业务工具或作答（每轮最多 1 primary + 1 overlay）。',
       parameters: {
         type: 'object',
         required: ['name'],

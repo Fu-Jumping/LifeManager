@@ -651,7 +651,7 @@ export const loadSkillCatalog = (skillsRoot?: string): SkillCatalog => {
 export const buildLevel1SkillsIndexPrompt = (catalog: SkillCatalog): string => {
   const lines = [
     '[可用技能目录]',
-    '匹配时调 `skills.load({ name })` 读全文，闲聊不加载；每轮限 1 primary + 1 overlay，`distressed`/`crisis` 禁排版美化。',
+    '【必做】命中即第一步先调 `skills.load({ name })` 读全文，严禁跳过；限 1 primary+1 overlay，`distressed`/`crisis` 禁排版。',
   ];
 
   for (const skill of catalog.skills) {

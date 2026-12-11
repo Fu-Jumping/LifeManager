@@ -1276,5 +1276,132 @@ describe('agentLoop', () => {
 
       db.close();
     });
+
+    it('builds non-empty fallback replyText when mixed Tier A + Tier B + deferred batch pauses with empty model text', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+      const waterSetAmountTool: AgentRegisteredTool = {
+        definition: {
+          name: 'water.setAmount',
+          description: '设置今日饮水量（Tier A）',
+          parameters: {
+            type: 'object',
+            properties: { amountMl: { type: 'number' } },
+            required: ['amountMl'],
+          },
+        },
+        riskTier: 'tier_a',
+        readOnly: false,
+        execute: async (args) => ({
+          kind: 'ok',
+          summary: `已将今日饮水量设为 ${String(args.amountMl ?? 0)}ml`,
+          mutatedCollections: ['waterRecords'],
+          data: { amountMl: args.amountMl },
+        }),
+      };
+
+      const sleepUpsertTool: AgentRegisteredTool = {
+        definition: {
+          name: 'sleep.upsert',
+          description: '记录睡眠（Tier B 审批）',
+          parameters: {
+            type: 'object',
+            properties: { bedTime: { type: 'string' }, wakeTime: { type: 'string' } },
+            required: ['bedTime', 'wakeTime'],
+          },
+        },
+        riskTier: 'tier_b',
+        readOnly: false,
+        execute: async (args, ctx) => {
+          const callId = ctx.currentToolCallId ?? 'unknown-call';
+          if (ctx.approvedToolCallIds?.has(callId)) {
+            return {
+              kind: 'ok',
+              summary: '已保存睡眠记录',
+              mutatedCollections: ['sleepRecords'],
+              data: args,
+            };
+          }
+          return {
+            kind: 'needs_approval',
+            draft: {
+              toolCallId: callId,
+              toolName: 'sleep.upsert',
+              riskTier: 'tier_b',
+              label: '记录昨晚睡眠',
+              summary: `将记录 ${String(args.bedTime ?? '')}-${String(args.wakeTime ?? '')} 的睡眠`,
+              args,
+              expectedVersions: [{ collection: 'sleepRecords', entityId: 'collection:sleepRecords', expectedUpdatedAt: 'v1' }],
+              idempotencyKey: `idem_${ctx.runId}_${callId}`,
+            },
+          };
+        },
+      };
+
+      const dietLogTool: AgentRegisteredTool = {
+        definition: {
+          name: 'diet.log',
+          description: '记录饮食（Tier A）',
+          parameters: {
+            type: 'object',
+            properties: { note: { type: 'string' } },
+            required: ['note'],
+          },
+        },
+        riskTier: 'tier_a',
+        readOnly: false,
+        execute: async (args) => ({
+          kind: 'ok',
+          summary: `已记录饮食 ${String(args.note ?? '')}`,
+          mutatedCollections: ['dietRecords'],
+          data: args,
+        }),
+      };
+
+      const toolBus = createMockToolBus([waterSetAmountTool, sleepUpsertTool, dietLogTool]);
+      const registry = createTestRegistry(async () => ({
+        surface: 'responses',
+        message: 'mixed-pause-empty-text',
+        text: '',
+        toolCalls: [
+          {
+            id: 'tc_water_first',
+            name: 'water.setAmount',
+            argumentsRaw: '{"amountMl":500}',
+            argumentsParsed: { amountMl: 500 },
+          },
+          {
+            id: 'tc_sleep_approval',
+            name: 'sleep.upsert',
+            argumentsRaw: '{"bedTime":"23:30","wakeTime":"07:30"}',
+            argumentsParsed: { bedTime: '23:30', wakeTime: '07:30' },
+          },
+          {
+            id: 'tc_diet_deferred',
+            name: 'diet.log',
+            argumentsRaw: '{"note":"全麦面包"}',
+            argumentsParsed: { note: '全麦面包' },
+          },
+        ],
+        finishReason: 'tool_calls',
+      }));
+
+      const result = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-mixed-empty-text',
+          input: '把今天喝水记成 500ml，再记昨晚 23:30 到 07:30 睡觉，顺便记一下早餐吃了全麦面包',
+          nowIso: '2026-12-11T12:00:00.000Z',
+        }),
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
+      );
+
+      expect(result.ok).toBe(true);
+      expect(result.status).toBe('awaiting_approval');
+      expect(result.replyText.trim().length).toBeGreaterThan(0);
+      expect(result.replyText).toContain('已先为你完成：已将今日饮水量设为 500ml。');
+      expect(result.replyText).toContain('以下操作需要你确认后才会执行：记录昨晚睡眠（将记录 23:30-07:30 的睡眠）。');
+      expect(result.replyText).toContain('确认后将继续处理余下尚未执行的事项（diet.log）');
+
+      db.close();
+    });
   });
 });
