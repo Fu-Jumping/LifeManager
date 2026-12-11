@@ -2,7 +2,7 @@
 
 适用范围：按功能定位页面、服务、主进程文件和测试
 
-最后更新时间：2026-12-10
+最后更新时间：2026-12-11
 
 > **温室拆除标注（2026-11-27）**：温室系统（`GreenhouseModal` / `GreenhouseSegmentedControl` / 共享温室背景 / `src/components/greenhouse-modal/` / `src/styles/greenhouse.css` / `src/assets/figma-greenhouse/` / `src/assets/daily-summary-garden/` / 旧温室 QA 脚本）已整体拆除，纸面（暖白底 `#FBF9F6`、白卡、近黑文字、暖灰线、12px 圆角）是唯一视觉基线；主弹窗统一用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换统一用 `DSSegmented`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`。下文残留的「温室」字样分两类：带日期的历史收口点保留原叙述；旧 `*-greenhouse-*` 类名与测试 id 已于 2026-11-28 收口为 paper 命名（如 `task-edit-paper-modal`），不代表温室视觉还在。已拆除的组件、素材与脚本路径不得再引用。
 
@@ -614,11 +614,45 @@
   - `src/services/aiChat/intentVocabulary.ts`、`src/services/aiIntentRouting.ts`、`src/services/aiChatOrchestrator.ts`、`electron/ai/coach.ts`
 - 硬边界：显式记录/任务/饮食/睡眠/习惯/饮水/反思/动作词一律走显式路由或 `capture`；省略 `history` 与缺省 `turnContext` 保持 100% 向后兼容；`run-eval.mjs` 契约与 `SYNC_DOMAINS` 隔离不变。
 
+### 11.4 智能体主进程运行时、工具总线与 14 项内置技能（Phase A–C1，2026-12-11 更新）
+
+- Provider 原生工具调用与缓存冻结：
+  - `electron/ai/providers/openaiCompatible.ts`（`prepareAgentStepContext` / `buildResponsesAgentBody` / `readAgentStepStreamingBody` / `readAgentStepNonStreamingBody` / `finalizeAgentStepResult` / `isNativeToolUnsupportedHttpError`）、`electron/ai/providers/azureOpenAI.ts`、`electron/ai/providers/structuredOutput.ts`、`electron/ai/providerRegistry.ts` 与 `electron/ai/agentToolTypes.ts`（对应步执行测试：`electron/ai/providers/agentStep.test.ts`）
+  - `electron/ai/toolSchemaFreeze.ts`（`freezeToolDefinitions` / `canonicalizeJsonValue` / `stripForeignProviderMeta`）保证多轮前缀缓存字节级一致
+  - `electron/ai/xmlReactFallback.ts`（`buildXmlReactToolInstructions` / `parseXmlToolCalls` / `createXmlToolTagStreamFilter` / `formatXmlToolResultMessage`）与 `src/shared/ai/agentModelCapabilities.ts`（`resolveAgentModelToolProfile`）承接非原生工具模型的 XML ReAct 回退
+- SQLite v2 存储与中文分词 FTS5：
+  - `electron/storage/schema.ts`（`SCHEMA_VERSION = 2`，27 张 v1 核心表 + 6 张画像/记忆/挂起运行实体表 + 3 张 FTS5 虚拟表 `memory_items_fts` / `fts_records` / `fts_notes`）
+  - `electron/storage/zhSegmenter.ts`（`Intl.Segmenter` 分词 `tokenizeForSearch` / `segmentForFtsIndex` / `buildFtsMatchQuery`）、`electron/storage/ftsIndexRepository.ts`、`electron/storage/agentMemoryRepository.ts`、`electron/storage/agentPendingRunRepository.ts`
+- Agent Loop、Tier 0 感知与工具总线：
+  - `electron/ai/agent/agentLoop.ts`（`DEFAULT_AGENT_SYSTEM_PROMPT` / `runAgentLoop` / `resumeAgentLoop` / `rejectPendingAgentRun`）、`electron/ai/agent/tier0Perception.ts`（`analyzeTier0Perception` / `routeTier0` / `buildDynamicTailContext`）、`electron/ai/agent/contextHygiene.ts`（`pruneToolObservations` / `compactConversationHistory`）
+  - `electron/ai/tools/toolContract.ts`、`toolRegistry.ts`、`readTools.ts`（7 个只读工具）、`writeTools.ts`（29 个 Tier A/B 写工具 + 4 个 Tier C 永久禁止占位）、`notesTools.ts`、`signatureTools.ts`（`planning.get_energy_budget` / `patterns.correlate`）、`skillTools.ts`、`memoryTools.ts`、`hitlGate.ts`（三级风险与乐观锁版本校验）
+  - IPC 与共享类型：`electron/ai/agentIpc.ts`（`AI_AGENT_IPC_CHANNELS`：`ai:agent-run` / `ai:agent-resume` / `ai:agent-reject` / `ai:agent-pending-list`）、`electron/preload.ts`、`src/types/aiAgent.ts`
+- 14 项内置核心 `SKILL.md` 技能与三级渐进加载：
+  - `electron/ai/skills/skillLoader.ts`（`loadSkillCatalog` / `buildLevel1SkillsIndexPrompt` / `loadSkillBody` / `readSkillReference` / `createRunSkillState` / `getEffectiveAllowedTools` / `activateSkillInRun`）与 `electron/ai/skills/skillTypes.ts`
+  - 内置 14 个技能目录（`electron/ai/skills/*/SKILL.md`）：`academic-coaching`、`brain-dump-triage`、`daily-checkin-and-closing`、`diary-deep-analysis`、`emotional-support`、`focus-session-coach`、`health-and-rhythm-detective`、`memory-and-profile-steward`、`notes-knowledge-curator`、`output-formatting-aesthetics`、`periodic-reflection`、`project-and-milestone-coaching`、`quick-capture-organizer`、`task-and-energy-planning`
+
+### 11.5 双层画像与记忆中心、无痕模式、富文本工作台与分层评测（Phase C2–E，2026-12-11 更新）
+
+- 双层画像与双时态记忆守护：
+  - `electron/ai/memory/memoryGuards.ts`（防巴纳姆与行为锚点校验 `hasConcreteBehavioralAnchor` / `isBarnumOrVagueStatement` / `buildMemoryTailContext`）、`inlineMemoryExtractor.ts`（`extractAndPersistInlineMemories`）、`sleepTimeConsolidator.ts`（`consolidateOfflineMemories`）、`softCommitments.ts`（`listSoftCommitmentSummaries` / `formatSoftCommitmentsForContext`）
+  - `electron/ai/memoryIpc.ts`（`AI_MEMORY_IPC_CHANNELS`：`ai:memory-snapshot` / `ai:profile-upsert` / `ai:profile-set-lock` / `ai:profile-resolve-proposal` / `ai:memory-update` / `ai:memory-forget` / `ai:memory-consolidate`）、`src/services/aiPendingMemoryReminder.ts`、`src/types/aiMemory.ts`
+- 无痕模式、前端桥接与工作台 UI：
+  - 无痕隔离贯穿 `agentIpc.ts` / `agentLoop.ts` / `readTools.ts` / `memoryTools.ts` / `inlineMemoryExtractor.ts`，前端入口为 `ComposerBar.tsx` 可选开关（`ai-composer-incognito-toggle`）与 `ProfileAndMemoryPanel.tsx` 无痕徽标/横幅（`ai-memory-incognito-badge` / `ai-memory-incognito-banner`）
+  - 桥接与 Hook：`src/services/aiAgentBridge.ts`（`runAgentTurnThroughBridge` / `mapAgentRunResultToChatTurn` / `resumeAgentRun` / `rejectAgentRun` / `getMemoryCenterSnapshot` 等）与 `src/pages/AIAssistant/hooks/useAIMemoryCenter.ts`（`useAIMemoryCenter`）
+  - 富文本与审批/工作台组件：`chatMarkdown.tsx`（表格 / `<details>` / KaTeX / 围栏分派）、`ChatCodeBlock.tsx`、`ChatMermaidBlock.tsx`、`ChatMiniChartBlock.tsx`、`AgentPendingApprovalCard.tsx`、`ProfileAndMemoryPanel.tsx`、`InspectorPanel.tsx`、`workbenchSync.ts`、`ChatMessageList.tsx`（含 `ai-msg-save-to-note` 一键存入笔记按钮）
+- 分层评测基建：
+  - `electron/ai/eval/agentEvalTypes.ts`、`electron/ai/eval/agentEvalSuite.ts`（`AGENT_EVAL_SUITE`）、`electron/ai/eval/agentEvalRunner.ts`（`computePassAtK` / `computePassPowK` / `runAgentEvalSuite` / `formatEvalScorecardMarkdown`，支持 `regression_redline` 的 `pass^k` 与 `capability` 的 `pass@k`）、`scripts/eval/run-agent-eval.mjs` 与既有 `scripts/eval/run-eval.mjs`
+- 典型测试补充：
+  - `electron/ai/providers/agentStep.test.ts`、`electron/ai/toolSchemaFreeze.test.ts`、`electron/ai/xmlReactFallback.test.ts`、`electron/storage/zhSegmenter.test.ts`、`electron/storage/ftsIndexRepository.test.ts`、`electron/storage/agentMemoryRepository.test.ts`、`electron/storage/agentPendingRunRepository.test.ts`、`electron/ai/agent/agentLoop.test.ts`、`electron/ai/agentIpc.test.ts`、`electron/ai/tools/*.test.ts`、`electron/ai/skills/*.test.ts`、`electron/ai/memory/*.test.ts`、`electron/ai/memoryIpc.test.ts`、`electron/ai/eval/agentEvalRunner.test.ts`
+  - `src/components/AIAssistant/ProfileAndMemoryPanel.test.tsx`、`AgentPendingApprovalCard.test.tsx`、`ChatMiniChartBlock.test.tsx`、`ChatMermaidBlock.test.tsx`、`ChatCodeBlock.test.tsx`、`workbenchSync.test.ts`、`ComposerBar.test.tsx`、`ChatMessageList.test.tsx`、`InspectorPanel.test.tsx`、`src/services/aiAgentBridge.test.ts`、`src/pages/AIAssistant/hooks/useAIMemoryCenter.test.ts`
+
 ## 12. DB 与跨页面公共入口
 
 - DB 入口：
   - `src/services/db.ts`
   - `electron/db.ts`
+  - `electron/storage/schema.ts`（SQLite Schema v2：27 张 v1 表 + 6 张 AI 画像/记忆/挂起运行表 + 3 张 FTS5 虚拟表）
+  - `electron/storage/zhSegmenter.ts`、`electron/storage/ftsIndexRepository.ts`、`electron/storage/agentMemoryRepository.ts`、`electron/storage/agentPendingRunRepository.ts`
 - 类型定义：
   - `src/types/index.ts`
 - 应用导航：

@@ -2,7 +2,7 @@
 
 适用范围：当你已经知道想改什么，只需要最快找到入口文件
 
-最后更新时间：2026-12-10
+最后更新时间：2026-12-11
 
 > **温室拆除标注（2026-11-27）**：温室系统已整体拆除，纸面是唯一视觉基线。主弹窗用 `PaperModal`（`src/components/paper/PaperModal.tsx`），互斥切换统一切到 `DSSegmented`，浮层类名用 `paperFloatingPanelClassNames` / `paperModalCompatClassNames`，全屏页集合是 `FULL_BLEED_PAGE_KEYS`。`src/styles/greenhouse.css`、`src/components/greenhouse-modal/`、`src/assets/figma-greenhouse/`、`src/assets/daily-summary-garden/`、`src/assets/generated-ui-assets/` 与旧温室 QA 脚本均已删除；下文残留的「温室 / greenhouse」字样为历史收口点叙述或已删除素材的历史说明；旧 `*-greenhouse-*` 类名/测试 id 已于 2026-11-28 收口为 paper 命名，不代表温室视觉还在。
 
@@ -567,6 +567,16 @@
 - `src/commands/aiChat.ts`
 - `src/services/aiActionSafety.test.ts`
 
+主进程 Agent 运行时、工具总线、14 项内置技能、记忆中心与分层评测（Phase A–E，2026-12-11 更新）：
+
+- Provider 原生工具调用与缓存冻结：`electron/ai/providers/openaiCompatible.ts`、`electron/ai/providers/azureOpenAI.ts`、`electron/ai/providers/structuredOutput.ts`、`electron/ai/providerRegistry.ts`、`electron/ai/agentToolTypes.ts`、`electron/ai/toolSchemaFreeze.ts`、`electron/ai/xmlReactFallback.ts`、`src/shared/ai/agentModelCapabilities.ts`（步执行测试：`electron/ai/providers/agentStep.test.ts`）
+- 主循环、感知与 IPC：`electron/ai/agent/agentLoop.ts`、`electron/ai/agent/tier0Perception.ts`、`electron/ai/agent/contextHygiene.ts`、`electron/ai/agentIpc.ts`、`src/types/aiAgent.ts`
+- 工具总线与 HITL：`electron/ai/tools/toolContract.ts`、`electron/ai/tools/toolRegistry.ts`、`electron/ai/tools/readTools.ts`、`electron/ai/tools/writeTools.ts`、`electron/ai/tools/notesTools.ts`、`electron/ai/tools/signatureTools.ts`、`electron/ai/tools/skillTools.ts`、`electron/ai/tools/memoryTools.ts`、`electron/ai/tools/hitlGate.ts`
+- 14 项内置核心技能：`electron/ai/skills/skillLoader.ts`、`electron/ai/skills/skillTypes.ts`、`electron/ai/skills/*/SKILL.md`
+- 双层画像与记忆中心：`electron/ai/memory/memoryGuards.ts`、`electron/ai/memory/inlineMemoryExtractor.ts`、`electron/ai/memory/sleepTimeConsolidator.ts`、`electron/ai/memory/softCommitments.ts`、`electron/ai/memoryIpc.ts`、`src/services/aiPendingMemoryReminder.ts`、`src/types/aiMemory.ts`
+- 渲染层桥接、工作台与富文本：`src/services/aiAgentBridge.ts`、`src/pages/AIAssistant/hooks/useAIMemoryCenter.ts`、`src/types/aiWorkbench.ts`、`src/components/AIAssistant/workbenchSync.ts`、`src/components/AIAssistant/ProfileAndMemoryPanel.tsx`、`src/components/AIAssistant/AgentPendingApprovalCard.tsx`、`src/components/AIAssistant/chatMarkdown.tsx`、`src/components/AIAssistant/ChatCodeBlock.tsx`、`src/components/AIAssistant/ChatMermaidBlock.tsx`、`src/components/AIAssistant/ChatMiniChartBlock.tsx`
+- 分层评测：`electron/ai/eval/agentEvalTypes.ts`、`electron/ai/eval/agentEvalSuite.ts`、`electron/ai/eval/agentEvalRunner.ts`、`electron/ai/eval/agentEvalRunner.test.ts`、`scripts/eval/run-agent-eval.mjs`、`scripts/eval/run-eval.mjs`
+
 设计文档中的下列名称是长期 renderer/API 方向，当前第一版可由现有 `ChatMessageList / ActionProposalCards / InspectorPanel / CandidateCards` 临时承载，不要误判为必须已有同名文件：
 
 - `ChatStream`
@@ -620,6 +630,27 @@
 - `ActionDiffCard`
 - `EvidenceSummaryCard`
 - `ClarificationCard`
+- `prepareAgentStepContext`
+- `freezeToolDefinitions`
+- `parseXmlToolCalls`
+- `runAgentLoop`
+- `analyzeTier0Perception`
+- `createAgentToolRegistry`
+- `loadSkillCatalog`
+- `buildMemoryTailContext`
+- `consolidateOfflineMemories`
+- `runAgentTurnThroughBridge`
+- `useAIMemoryCenter`
+- `ProfileAndMemoryPanel`
+- `AgentPendingApprovalCard`
+- `ChatMiniChartBlock`
+- `applyAgentStreamWorkbenchEvent`
+- `ai-composer-incognito-toggle`
+- `ai-msg-save-to-note`
+- `computePassAtK`
+- `computePassPowK`
+- `runAgentEvalSuite`
+- `AGENT_EVAL_SUITE`
 
 ## 14. 我想改 DB / IPC / 预加载
 
@@ -627,6 +658,12 @@
 
 - `electron/preload.ts`
 - `electron/db.ts`
+- `electron/storage/schema.ts`（`SCHEMA_VERSION = 2`：27 张 v1 核心表 + 6 张 AI 画像/记忆/挂起运行表 + 3 张 FTS5 虚拟表）
+- `electron/storage/zhSegmenter.ts`（`Intl.Segmenter` 中文预分词）
+- `electron/storage/ftsIndexRepository.ts`
+- `electron/storage/agentMemoryRepository.ts`
+- `electron/storage/agentPendingRunRepository.ts`
+- `electron/ai/agentIpc.ts`、`electron/ai/memoryIpc.ts`
 - `src/services/db.ts`
 - `src/global.d.ts`
 
@@ -636,6 +673,10 @@
 - `db:update`
 - `DB_UPDATED_EVENT`
 - `ai:parse-input`
+- `SCHEMA_VERSION`
+- `segmentForFtsIndex`
+- `ai:agent-run`
+- `ai:memory-snapshot`
 
 ## 15. 我想改同步客户端 / 登录态 / 设备诊断
 

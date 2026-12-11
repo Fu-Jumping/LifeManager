@@ -2,7 +2,7 @@
 
 适用范围：修改 AI 解析、候选结构、候选确认动作、提示词、provider 适配、对话助手与自动执行策略
 
-最后更新时间：2026-12-10（第 6 批：AI 设置慢检查拆分、960px 窄窗发送按钮回归与全站标准组件防回流收口）
+最后更新时间：2026-12-11（Phase A–E AI Agent 运行时、SQLite v2 / FTS5、工具总线、14 项内置技能、双层画像记忆中心、无痕控件与分层评测文档同步）
 
 ## 1. 模块边界
 
@@ -733,6 +733,32 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - **陪跑多轮历史**：`AIAssistantCoachInput` 新增可选 `history`；编排器 `handleAdvice` 从 `chatHistory` 过滤非 `contextExcluded`、非空文本后截取最近最多 6 条传入 `coach`（无有效历史时不传 `history` 字段）；`electron/ai/coach.ts` 安全规范化 `history`（仅 `user`/`assistant`、最多 6 条、单条截断）并拼入 `userPrompt` 的「近期对话脉络」段，省略 `history` 时保持 100% 向后兼容。
 - **兼容性**：`scripts/eval/run-eval.mjs` 动态导入 `/src/services/aiChatOrchestrator.ts` 与默认导出 `runAIChatTurn` 契约零改动；不传 `turnContext` 时 `shouldContinuePreviousIntent` 返回 `null`，原有单轮/评测链路默认行为完全一致；AI 聊天 4 集合与反思信继续排除在 `SYNC_DOMAINS` 之外。
 
+#### 2.1.47 Phase A–E AI Agent 运行时、记忆中心、界面控制与分层评测基建（2026-12-11，当前生效形态）
+
+在保留既有 `aiChatOrchestrator.ts` 与 `run-eval.mjs` 契约兼容的前提下，主进程侧与渲染工作台已分阶段落地统一 Agent 运行时、持久化检索、工具总线、渐进技能加载、双层画像/记忆中心、无痕模式及分层评测基建：
+
+- **Provider 原生工具调用与前缀缓存冻结（Phase A）**：
+  - `electron/ai/providers/openaiCompatible.ts`（`prepareAgentStepContext` / `buildResponsesAgentBody` / `readAgentStepStreamingBody` / `readAgentStepNonStreamingBody` / `finalizeAgentStepResult` / `isNativeToolUnsupportedHttpError`）、`electron/ai/providers/azureOpenAI.ts`、`electron/ai/providers/structuredOutput.ts` 与 `electron/ai/providerRegistry.ts`（`createProviderRegistry`）承接原生工具调用 step 执行（测试锁定在 `electron/ai/providers/agentStep.test.ts`）；共享合同在 `electron/ai/agentToolTypes.ts`（`AgentToolDefinition` / `AgentToolCall` / `AgentMessage` / `AgentStepRequest` / `AgentStepSuccess`）。
+  - `electron/ai/toolSchemaFreeze.ts`（`freezeToolDefinitions` / `canonicalizeJsonValue` / `stripForeignProviderMeta`）按工具名字典升序规范化并冻结 schema 与 SHA-256 摘要，保证多轮前缀缓存字节级一致。
+  - 当模型不支持原生工具调用时，`src/shared/ai/agentModelCapabilities.ts`（`resolveAgentModelToolProfile` / `markModelNativeToolUnsupported` / `isModelNativeToolUnsupported`）与 `electron/ai/xmlReactFallback.ts`（`buildXmlReactToolInstructions` / `parseXmlToolCalls` / `createXmlToolTagStreamFilter` / `formatXmlToolResultMessage`）提供 XML ReAct 备用通道；增量推送与取消控制由 `electron/ai/streamBridge.ts` 与 `electron/ai/runCancellation.ts` 承接。
+- **SQLite Schema v2 与中文分词 FTS5（Phase A）**：
+  - `electron/storage/schema.ts`（`SCHEMA_VERSION = 2`）在 27 张 v1 核心表基础上新增 6 张 v2 扩展实体表（`user_profile_fields` / `profile_revision_proposals` / `memory_items` / `memory_provenance` / `memory_audit_log` / `agent_pending_runs`）与 3 张 FTS5 虚拟表（`memory_items_fts` / `fts_records` / `fts_notes`）。
+  - `electron/storage/zhSegmenter.ts` 基于 `Intl.Segmenter` 提供中文预分词（`tokenizeForSearch` / `segmentForFtsIndex` / `extractFallbackSearchTerms` / `buildFtsMatchQuery`），由 `electron/storage/ftsIndexRepository.ts`（`createFtsIndexRepository`）、`electron/storage/agentMemoryRepository.ts`（`createAgentMemoryRepository`）与 `electron/storage/agentPendingRunRepository.ts`（`createAgentPendingRunRepository`）消费。
+- **主进程 Agent Loop、Tier 0 感知、工具总线与 HITL（Phase B）**：
+  - `electron/ai/agent/agentLoop.ts`（`DEFAULT_AGENT_SYSTEM_PROMPT` / `runAgentLoop` / `resumeAgentLoop` / `rejectPendingAgentRun`）保持静态系统提示词前缀跨轮字节级不变，动态日期、昼夜时段、情绪状态、当前视图与记忆均拼入用户轮次尾部；配合 `electron/ai/agent/tier0Perception.ts`（`analyzeTier0Perception` / `routeTier0` / `detectEmotionLevel` / `getCircadianWindow` / `buildDynamicTailContext`）与 `electron/ai/agent/contextHygiene.ts`（`pruneToolObservations` / `compactConversationHistory`）实现分流与上下文裁剪。
+  - 工具总线（`electron/ai/tools/toolContract.ts`、`toolRegistry.ts` `createAgentToolRegistry`）汇聚 7 类工具集：`readTools.ts`（`createReadTools`：7 个只读工具 `records.query` / `records.search_fulltext` / `journal.read_range` / `context.get_daily_snapshot` / `memory.search` / `profile.get` / `web.search`）、`writeTools.ts`（`createWriteTools`：29 个 Tier A/B 写工具 + 4 个 Tier C 永久禁止占位 `records.hard_delete` / `system.clear_all` / `settings.api_key` / `settings.privacy`）、`notesTools.ts`（`createNotesTools`：6 个笔记读写工具）、`signatureTools.ts`（`createSignatureTools`：`planning.get_energy_budget` / `patterns.correlate`）、`skillTools.ts`（`createSkillTools`：`skills.load` / `skills.read_reference`）、`memoryTools.ts`（`createMemoryTools`：5 个记忆/软承诺/画像提案工具）及 `hitlGate.ts`（`classifyWriteRisk` / `computeIdempotencyKey` / `captureExpectedVersions` / `verifyExpectedVersions` 三级风险与乐观锁版本校验）。
+  - `electron/ai/agentIpc.ts`（`AI_AGENT_IPC_CHANNELS`：`ai:agent-run` / `ai:agent-resume` / `ai:agent-reject` / `ai:agent-pending-list`，`createAIAgentService` / `setupAIAgent`）与 `electron/preload.ts` 对接渲染层；共享类型在 `src/types/aiAgent.ts`。
+- **14 项内置核心 `SKILL.md` 技能与三级渐进加载（Phase C1）**：
+  - `electron/ai/skills/skillLoader.ts`（`loadSkillCatalog` / `buildLevel1SkillsIndexPrompt` / `loadSkillBody` / `readSkillReference` / `createRunSkillState` / `getEffectiveAllowedTools` / `activateSkillInRun`）与 `skillTypes.ts` 实现 Level 1 索引、Level 2 正文按需激活与 Level 3 `references/*` 读取及动态工具白名单门禁。
+  - 内置 14 项技能目录位于 `electron/ai/skills/<name>/SKILL.md`：`academic-coaching`（含 `references/formula-and-diagram-guide.md`）、`brain-dump-triage`、`daily-checkin-and-closing`、`diary-deep-analysis`、`emotional-support`、`focus-session-coach`、`health-and-rhythm-detective`、`memory-and-profile-steward`、`notes-knowledge-curator`、`output-formatting-aesthetics`（含 `references/format-matrix.md`）、`periodic-reflection`（含 `references/weekly-template.md`）、`project-and-milestone-coaching`、`quick-capture-organizer`、`task-and-energy-planning`。
+- **双层画像、双时态记忆守卫、无痕模式与界面富文本/工作台（Phase C2–E）**：
+  - 记忆守护与整合：`electron/ai/memory/memoryGuards.ts`（`PROFILE_FIELD_SLOTS_MAX = 12`、`PROFILE_TOKEN_BUDGET_DEFAULT = 700`、`MEMORY_TOKEN_BUDGET_DEFAULT = 900`、`hasConcreteBehavioralAnchor` / `isBarnumOrVagueStatement` / `buildMemoryTailContext` 防巴纳姆与锚点校验）、`inlineMemoryExtractor.ts`（`extractAndPersistInlineMemories`）、`sleepTimeConsolidator.ts`（`consolidateOfflineMemories`）、`softCommitments.ts`（`MAX_ACTIVE_SOFT_COMMITMENTS = 3`、`listSoftCommitmentSummaries` / `formatSoftCommitmentsForContext`）与 `electron/ai/memoryIpc.ts`（`AI_MEMORY_IPC_CHANNELS`：`ai:memory-snapshot` / `ai:profile-upsert` / `ai:profile-set-lock` / `ai:profile-resolve-proposal` / `ai:memory-update` / `ai:memory-forget` / `ai:memory-consolidate`）；`src/services/aiPendingMemoryReminder.ts`（`buildPendingMemoryReminder`）生成待确认画像修订轻提醒。
+  - 无痕隔离：当 `incognito: true` 时，`agentIpc.ts`、`agentLoop.ts`、`readTools.ts`、`memoryTools.ts` 与 `inlineMemoryExtractor.ts` 严格执行零读取、零注入、零沉淀；`ComposerBar.tsx` 新增可选 `incognito` / `onToggleIncognito` 开关（`data-testid="ai-composer-incognito-toggle"`，缺省回调时不渲染以保持现有布局兼容），`ProfileAndMemoryPanel.tsx` 同步渲染 `ai-memory-incognito-badge` 与 `ai-memory-incognito-banner`。
+  - 桥接与 Hook：`src/services/aiAgentBridge.ts`（`isAgentRuntimeAvailable` / `isMemoryCenterAvailable` / `mapAgentRunResultToChatTurn` / `runAgentTurnThroughBridge` / `resumeAgentRun` / `rejectAgentRun` / `listPendingAgentRuns` / `getMemoryCenterSnapshot` 等）与 `src/pages/AIAssistant/hooks/useAIMemoryCenter.ts`（`useAIMemoryCenter`）将主进程运行态、流事件与记忆中心接入渲染层。
+  - 富文本与双向工作台 UI：`chatMarkdown.tsx` 支持 GFM 表格、`<details>`、块级/行内 KaTeX（带货币防误判）及围栏分派至 `ChatCodeBlock.tsx`、`ChatMermaidBlock.tsx`、`ChatMiniChartBlock.tsx`（`parseAgentMiniChartSpec`）；`AgentPendingApprovalCard.tsx` 支持 Tier B 参数行内编辑/勾选审批与冲突刷新；`InspectorPanel.tsx` 与 `workbenchSync.ts`（`createInitialWorkbenchState` / `applyAgentStreamWorkbenchEvent` / `applyUserWorkbenchEdit`）实现右栏「本轮依据 / 画像与记忆」子切换与交互产物同步；`ChatMessageList.tsx` 提供内联待审批卡挂载及 `ai-msg-save-to-note` 一键存入笔记按钮。
+- **分层 `pass@k` / `pass^k` 评测基建（Phase E）**：
+  - `electron/ai/eval/agentEvalTypes.ts`（`AgentEvalCategory` / `AgentEvalScorecard` / `AgentEvalCaseResult` / `AgentEvalTrialResult`）、`electron/ai/eval/agentEvalSuite.ts`（`AGENT_EVAL_SUITE`）、`electron/ai/eval/agentEvalRunner.ts`（`computePassAtK` / `computePassPowK` / `runAgentEvalSuite` / `formatEvalScorecardMarkdown`）与启动脚本 `scripts/eval/run-agent-eval.mjs` 提供回归红线（`regression_redline` 要求 `pass^k === 1`）与能力评估（`capability` 计算平均 `pass@k`）的独立隔离评测内核，与既有 `scripts/eval/run-eval.mjs` 及探索脚本并存。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：
@@ -776,9 +802,25 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 ### Provider 与验证
 
 - `electron/ai/providerRegistry.ts`
-- `electron/ai/providers/*`
+- `electron/ai/providers/*`（`openaiCompatible.ts` / `azureOpenAI.ts` / `structuredOutput.ts`，原生工具调用步执行测试在 `agentStep.test.ts`）
+- `electron/ai/agentToolTypes.ts`
+- `electron/ai/toolSchemaFreeze.ts`
+- `electron/ai/xmlReactFallback.ts`
+- `electron/ai/streamBridge.ts`
+- `electron/ai/runCancellation.ts`
 - `electron/ai/providerValidation.ts`
+- `src/shared/ai/agentModelCapabilities.ts`
 - `src/services/aiConnectionValidation.ts`
+
+### 主进程 Agent 运行时、SQLite v2 / FTS5、技能与记忆中心（Phase A–E）
+
+- SQLite v2 与全文检索：`electron/storage/schema.ts`、`electron/storage/zhSegmenter.ts`、`electron/storage/ftsIndexRepository.ts`、`electron/storage/agentMemoryRepository.ts`、`electron/storage/agentPendingRunRepository.ts`
+- 主循环与感知：`electron/ai/agent/agentLoop.ts`、`electron/ai/agent/tier0Perception.ts`、`electron/ai/agent/contextHygiene.ts`、`electron/ai/agentIpc.ts`、`src/types/aiAgent.ts`
+- 工具总线与 HITL：`electron/ai/tools/toolContract.ts`、`electron/ai/tools/toolRegistry.ts`、`electron/ai/tools/readTools.ts`、`electron/ai/tools/writeTools.ts`、`electron/ai/tools/notesTools.ts`、`electron/ai/tools/signatureTools.ts`、`electron/ai/tools/skillTools.ts`、`electron/ai/tools/memoryTools.ts`、`electron/ai/tools/hitlGate.ts`
+- 内置技能加载与 14 项技能：`electron/ai/skills/skillLoader.ts`、`electron/ai/skills/skillTypes.ts`、`electron/ai/skills/*/SKILL.md`
+- 画像与记忆中心：`electron/ai/memory/memoryGuards.ts`、`electron/ai/memory/inlineMemoryExtractor.ts`、`electron/ai/memory/sleepTimeConsolidator.ts`、`electron/ai/memory/softCommitments.ts`、`electron/ai/memoryIpc.ts`、`src/services/aiPendingMemoryReminder.ts`、`src/types/aiMemory.ts`
+- 渲染层桥接、工作台与富文本：`src/services/aiAgentBridge.ts`、`src/pages/AIAssistant/hooks/useAIMemoryCenter.ts`、`src/types/aiWorkbench.ts`、`src/components/AIAssistant/workbenchSync.ts`、`src/components/AIAssistant/ProfileAndMemoryPanel.tsx`、`src/components/AIAssistant/AgentPendingApprovalCard.tsx`、`src/components/AIAssistant/ChatCodeBlock.tsx`、`src/components/AIAssistant/ChatMermaidBlock.tsx`、`src/components/AIAssistant/ChatMiniChartBlock.tsx`
+- Agent 分层评测：`electron/ai/eval/agentEvalTypes.ts`、`electron/ai/eval/agentEvalSuite.ts`、`electron/ai/eval/agentEvalRunner.ts`、`scripts/eval/run-agent-eval.mjs`、`scripts/eval/run-eval.mjs`
 
 ### 自动动作
 
@@ -1140,6 +1182,13 @@ UI 实现注意：
 - `src/services/aiAssistantQuery.test.ts`（只读查询与日期锚定）
 - `src/services/wellnessTrends.test.ts`（晚睡谓词 / 逐日质量口径）
 - `src/services/aiAssistantContextPack.test.ts`（证据排序 / 区间召回 / 证据扩容）
+- `electron/ai/providers/agentStep.test.ts`、`electron/ai/toolSchemaFreeze.test.ts`、`electron/ai/xmlReactFallback.test.ts`
+- `electron/storage/zhSegmenter.test.ts`、`electron/storage/ftsIndexRepository.test.ts`、`electron/storage/agentMemoryRepository.test.ts`、`electron/storage/agentPendingRunRepository.test.ts`
+- `electron/ai/agent/agentLoop.test.ts`、`electron/ai/agent/tier0Perception.test.ts`、`electron/ai/agent/contextHygiene.test.ts`、`electron/ai/agentIpc.test.ts`
+- `electron/ai/tools/*.test.ts`（`readTools` / `writeTools` / `notesTools` / `signatureTools` / `skillTools` / `memoryTools` / `hitlGate` / `toolRegistry`）
+- `electron/ai/skills/skillLoader.test.ts`、`electron/ai/skills/skillTriggerBoundaries.test.ts`
+- `electron/ai/memory/*.test.ts`（`memoryGuards` / `inlineMemoryExtractor` / `sleepTimeConsolidator` / `softCommitments`）、`electron/ai/memoryIpc.test.ts`
+- `src/components/AIAssistant/ProfileAndMemoryPanel.test.tsx`、`src/components/AIAssistant/AgentPendingApprovalCard.test.tsx`、`src/components/AIAssistant/ChatMiniChartBlock.test.tsx`、`src/components/AIAssistant/ChatMermaidBlock.test.tsx`、`src/components/AIAssistant/ChatCodeBlock.test.tsx`、`src/components/AIAssistant/workbenchSync.test.ts`、`src/components/AIAssistant/ComposerBar.test.tsx`、`src/components/AIAssistant/ChatMessageList.test.tsx`、`src/components/AIAssistant/InspectorPanel.test.tsx`、`src/services/aiAgentBridge.test.ts`、`src/pages/AIAssistant/hooks/useAIMemoryCenter.test.ts`、`electron/ai/eval/agentEvalRunner.test.ts`
 
 ## 6. 搜索关键词
 
@@ -1200,3 +1249,35 @@ UI 实现注意：
 - `CONTINUATION_EMOTIONAL_SUPPORT_PATTERN`
 - `CONTINUATION_RECORD_OR_DOMAIN_GUARD_PATTERN`
 - `normalizeCoachHistory`
+- `prepareAgentStepContext`
+- `freezeToolDefinitions`
+- `parseXmlToolCalls`
+- `resolveAgentModelToolProfile`
+- `SCHEMA_VERSION`
+- `segmentForFtsIndex`
+- `createFtsIndexRepository`
+- `createAgentMemoryRepository`
+- `createAgentPendingRunRepository`
+- `runAgentLoop`
+- `analyzeTier0Perception`
+- `createAgentToolRegistry`
+- `classifyWriteRisk`
+- `AI_AGENT_IPC_CHANNELS`
+- `loadSkillCatalog`
+- `activateSkillInRun`
+- `buildMemoryTailContext`
+- `isBarnumOrVagueStatement`
+- `consolidateOfflineMemories`
+- `AI_MEMORY_IPC_CHANNELS`
+- `runAgentTurnThroughBridge`
+- `useAIMemoryCenter`
+- `ProfileAndMemoryPanel`
+- `AgentPendingApprovalCard`
+- `ChatMiniChartBlock`
+- `applyAgentStreamWorkbenchEvent`
+- `ai-composer-incognito-toggle`
+- `ai-msg-save-to-note`
+- `computePassAtK`
+- `computePassPowK`
+- `runAgentEvalSuite`
+- `AGENT_EVAL_SUITE`
