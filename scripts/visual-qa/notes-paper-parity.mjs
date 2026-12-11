@@ -94,18 +94,6 @@ const createFixturePage = async (pageKey, viewport) => {
     const readSettings = () => JSON.parse(localStorage.getItem(storageKey) ?? 'null');
     const state = {
       settings: readSettings(),
-      syncState: {
-        deviceId: 'notes-paper-qa-fixture',
-        lastPullAt: null,
-        lastPushAt: null,
-        lastSuccessfulSyncAt: null,
-        deviceRegisteredAt: null,
-        pushCursor: null,
-        pullCursor: null,
-        pullEchoes: {},
-        pendingOutboxCount: 0,
-        syncEnabled: false,
-      },
     };
     window.electronAPI = {
       dbRead: async () => ({ ...state }),
@@ -114,12 +102,6 @@ const createFixturePage = async (pageKey, viewport) => {
         if (key === 'settings') localStorage.setItem(storageKey, JSON.stringify(value));
         return { ...state };
       },
-      syncStateRead: async () => ({ ...state.syncState }),
-      syncStateUpdate: async (patch) => {
-        state.syncState = { ...state.syncState, ...patch };
-        return { ...state.syncState };
-      },
-      authSessionRead: async () => ({ session: null, updatedAt: null }),
     };
   });
   const page = await context.newPage();

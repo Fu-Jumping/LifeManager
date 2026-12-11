@@ -298,9 +298,9 @@
   - `resolveNextCycleState(current, config)` 是纯函数；返回 `null` 表示整套循环结束
   - 只有 `focus` 段落 `focusLogs`；阶段切换只发 `phase-changed`，只有整套循环结束才发 `completed` 并触发完成通知
   - `autoStartNext = false` 时阶段切换停在暂停态等待用户继续；`sets = 0` 为持续循环，只能手动结束
-- 配置真源：`DBData.settings.focus.pomodoro`（`PomodoroSettings`），注册为**单条** `userSettings` 路径 `focus.pomodoro`，整组 LWW 参与跨设备同步。
-  - `src/shared/pomodoroSettings.ts` 的 `normalizePomodoroSettings` 是设置合并、表单回填、同步下发、runtime 入参共用的规范化入口
-  - 同步链路涉及 `src/shared/settings.ts`、`src/services/syncApply.ts`、`src/services/syncRepository.ts`、`src/types/index.ts`
+- 配置真源：`DBData.settings.focus.pomodoro`（`PomodoroSettings`），整组持久化在 `settings_kv`。
+  - `src/shared/pomodoroSettings.ts` 的 `normalizePomodoroSettings` 是设置合并、表单回填、runtime 入参共用的规范化入口
+  - 涉及 `src/shared/settings.ts`、`src/commands/settings.ts`、`src/types/index.ts`
   - 运行中修改不打断当前循环，下一次「开始」才生效
 - 番茄钟专注时长不再写死 25 分钟，改为读取 `settings.focus.defaultDuration`。
 - 三处展示端沿用 `modeStatusText`，并通过 `data-focus-phase` 暴露阶段：
@@ -312,13 +312,11 @@
 - 新增测试入口：
   - `electron/focusSessionRuntime.pomodoro.test.ts`
   - `src/shared/pomodoroSettings.test.ts`
-  - `src/services/syncApply.pomodoro.test.ts`
   - `src/pages/focus-timer/useFocusTimerController.pomodoro.test.tsx`
   - `src/pages/focus-timer/focusPomodoroSurfaces.test.tsx`
   - `src/focus-floating/FocusFloatingWindowApp.pomodoro.test.tsx`
   - `src/components/settings/UserOptionsFocusTab.test.tsx`
   - `src/components/UserOptionsModal.pomodoro.test.tsx`
-  - `src/services/syncRepository.test.ts`（`focus.pomodoro` 路径 round-trip）
 - 关键词：`focus.pomodoro`、`PomodoroSettings`、`FocusCycleState`、`resolveNextCycleState`、`phase-changed`、`data-focus-phase`、`番茄钟循环`。
 - 详细实施计划：`docs/plans/2026-11-04-pomodoro-interval-break-and-repeat-implementation-plan.md`。
 
@@ -576,7 +574,7 @@
 - 行动落地走统一动作总线：构造 `task.create` 提案（稳定 id `reflection-action:{letterId}`）→ `decideAIActionExecutionMode` 本地裁决 → `executeAIActionProposal(executor:'user-confirmed')` 执行并持久化 → 信回写 `actionExecutionId`；撤销走 `undoAIActionExecution` 并把信状态回退待确认；聊天与周复盘中心共用 `src/services/reflectionActionBridge.ts`（聊天确认=按提案原样确认，改写标题在周复盘中心）。
 - 定时提醒（可选，默认关）：`src/services/weeklyReflectionSchedule.ts`（仅周五/六/日/一可选；`isWeeklyReflectionDue`=启用+设定星期+当日未提示+当周窗口无信；每周最多一次）；配置存 `AppSettings.ai.weeklyReflectionSchedule`（设备级不进同步）；到点检查在 `src/App.tsx`（挂载+每 30 分钟），应用内固定悬浮轻提示（不做系统通知、不后台监录）。
 - 隐私硬约束（产品定义 §3.6 落地）：
-  - 同步域合同测试：`src/types/sync.contract.test.ts` 断言 reflectionLetters 与 ai* 本地域永不进白名单
+  - `reflectionLetters` 与 `ai*` 集合仅作为本地数据持久化，不向外发送明文隐私
   - 外发默认最小化：日记正文不出聚合器，发起前有一次性确认弹层；任务写回仅行为语义；AI 操作周记纯本地聚合渲染
 - 典型测试：
   - `src/commands/reflectionLetters.test.ts`、`src/services/reflectionWindow.test.ts`、`src/services/reflectionActionBridge.test.ts`、`src/services/weeklyReflectionSchedule.test.ts`
@@ -612,7 +610,7 @@
   - `src/components/AIAssistant/useAIChatController.ts`（`lastRouteId` 运行态生命周期：恢复/更新/清零）
   - `src/pages/AIAssistant/hooks/useAIAssistantTurnOrchestration.ts`（`deriveTurnContext` 注入与取消竞态保护回写）
   - `src/services/aiChat/intentVocabulary.ts`、`src/services/aiIntentRouting.ts`、`src/services/aiChatOrchestrator.ts`、`electron/ai/coach.ts`
-- 硬边界：显式记录/任务/饮食/睡眠/习惯/饮水/反思/动作词一律走显式路由或 `capture`；省略 `history` 与缺省 `turnContext` 保持 100% 向后兼容；`run-eval.mjs` 契约与 `SYNC_DOMAINS` 隔离不变。
+- 硬边界：显式记录/任务/饮食/睡眠/习惯/饮水/反思/动作词一律走显式路由或 `capture`；省略 `history` 与缺省 `turnContext` 保持 100% 向后兼容；`run-eval.mjs` 契约与本地持久化边界不变。
 
 ### 11.4 智能体主进程运行时、工具总线与 14 项内置技能（Phase A–C1，2026-12-11 更新）
 
@@ -661,56 +659,31 @@
   - 侧边栏用户卡片新增用户选项入口提示图标
   - 默认头像 fallback 统一 `DEFAULT_AVATAR`
 
-## 13. 同步客户端 / 账号壳层 / 设备诊断
+## 13. 本地完整备份与恢复 / 软删除过滤
 
-- 主要入口：
-  - `src/services/authSessionStore.ts`
-  - `src/services/syncManager.ts`
-  - `src/services/syncClient.ts`
-  - `src/services/syncRepository.ts`
-  - `src/services/syncHttpTransport.ts`
-  - `src/services/deviceDiagnostics.ts`
+- 归档底层：
+  - `electron/backup/zipArchive.ts`（零依赖 PKZIP 2.0 归档读写：STORED / DEFLATE、UTF-8 文件名、Zip-Slip 路径校验、CRC32 与资源上限校验）
+- 备份与恢复服务：
+  - `electron/backup/backupService.ts`（SQLite v2 `db.backup()` 在线热快照、`notes` 工作区及 `.lifemanager/note-meta.json`、安全 `electron-store` 与渲染层偏好 `backup-prefs.json`、`manifest.json` SHA-256 校验、强制恢复前 `<userData>/backups/pre-restore-*.zip` 应急备份、JSON 快照导出、严格排除 `safeStorage` 加密的 AI/搜索 API Key）
+  - `electron/db.ts`（`swapMainSqliteFile` 原子替换主库）
+  - `electron/journalLibrary.ts`（`reconcileJournalLibraryMirror` 日记库镜像对账）
+  - `electron/main.ts`（恢复后触发 FTS5 索引重建 `syncFtsAfterRestore`）
+- 共享类型与 IPC 桥接：
+  - `src/types/backup.ts`
+  - `electron/preload.ts`、`src/global.d.ts`（`backup:export-package`、`backup:export-json`、`backup:pick-and-inspect`、`backup:restore-package`）
 - 典型 UI：
-  - `src/components/UserOptionsModalContent.tsx`（同步与设备诊断 UI 内联在数据设置分区）
+  - `src/components/UserOptionsModalContent.tsx`
   - `src/components/settings/UserOptionsDataTab.tsx`
+- 本地软删除过滤与规范化工具：
+  - `src/utils/syncFilters.ts`、`src/shared/expandedSyncNormalization.ts`、`deletedAt` 与 `updatedAt`（云同步服务端与同步客户端已退役，仅保留本地软删除/规范化职责）
 - 典型测试：
-  - `src/services/syncManager.test.ts`
-  - `src/services/deviceDiagnostics.test.ts`
+  - `electron/backup/zipArchive.test.ts`
+  - `electron/backup/backupService.test.ts`
+  - `electron/db.restore.test.ts`
+  - `electron/journalLibrary.test.ts`
   - `src/components/UserOptionsModal.settingsPaper.test.tsx`
 
-## 14. 共享同步协议 Sync Contract
-
-- 共享类型：
-  - `src/types/sync.ts`
-- 典型测试：
-  - `src/types/sync.contract.test.ts`
-- 适合搜索的关键词：
-  - `SyncRecordEnvelope`
-  - `SyncCursor`
-  - `idempotencyKey`
-  - `compareSyncCursorPosition`
-
-## 15. 服务端 Auth / Devices / Sync
-
-- 服务端入口：
-  - `apps/server/src/main.ts`
-  - `apps/server/src/app.module.ts`
-- 认证：
-  - `apps/server/src/modules/auth/*`
-- 设备：
-  - `apps/server/src/modules/devices/*`
-- 同步：
-  - `apps/server/src/modules/sync/*`
-- 数据模型：
-  - `apps/server/prisma/schema.prisma`
-  - `apps/server/prisma/migrations/*`
-- 典型测试：
-  - `apps/server/test/devices.register.e2e-spec.ts`
-  - `apps/server/test/sync.push.e2e-spec.ts`
-  - `apps/server/test/sync.pull.e2e-spec.ts`
-  - `apps/server/test/desktop-sync-roundtrip.sync-spec.ts`
-
-## 16. 构建体积优化 / 懒加载边界
+## 14. 构建体积优化 / 懒加载边界
 
 - 主要入口：
   - `src/App.tsx`
@@ -729,7 +702,7 @@
   - `lazyPanels`
   - `lazyTimeUtils`
 
-## 17. 新版界面标准组件库与图标规范（2026-12-10 收口）
+## 15. 新版界面标准组件库与图标规范（2026-12-10 收口）
 
 - 唯一基础控件来源：`src/components/design-system/`
   - 基础控件：`DSButton`、`DSGhostButton`、`DSSwitch`、`DSCheckbox`、`DSCheckmark`、`DSTodoCheck`、`DSInput`、`DSInputClearAll`、`DSTextarea`、`DSTextareaResizeHandle`、`DSSegmented`、`DSSegmentedItem`、`DSTag`、`DSAvatar`

@@ -334,9 +334,7 @@
 
 - `src/shared/pomodoroSettings.ts`
 - `src/shared/settings.ts`
-- `src/types/index.ts`（`PomodoroSettings` / `UserSettingsPath`）
-- `src/services/syncApply.ts`
-- `src/services/syncRepository.ts`
+- `src/types/index.ts`（`PomodoroSettings`）
 - `src/shared/focusSessionTypes.ts`
 - `electron/focusSessionRuntime.ts`
 - `src/pages/focus-timer/useFocusTimerController.ts`
@@ -346,14 +344,14 @@
 - `src/components/UserOptionsModal.pomodoro.test.tsx`
 - `docs/plans/2026-11-04-pomodoro-interval-break-and-repeat-implementation-plan.md`
 
-搜索：`focus.pomodoro`、`PomodoroSettings`、`FocusCycleState`、`resolveNextCycleState`、`phase-changed`、`data-focus-phase`、`番茄钟循环`、`USER_SETTINGS_PATHS`。
+搜索：`focus.pomodoro`、`PomodoroSettings`、`FocusCycleState`、`resolveNextCycleState`、`phase-changed`、`data-focus-phase`、`番茄钟循环`。
 
 注意：
 
 - 循环阶段状态机只在主进程 `focusSessionRuntime`；不要在 renderer 监听 `completed` 后二次 `start()`，否则破坏唯一真源并让悬浮窗断链。
-- `focus.pomodoro` 属于 `userSettings` 路径级同步，整组对象 LWW；不要拆成 6 条逐字段路径，也不要放进 `deviceSettings` 或页面 localStorage。
+- `focus.pomodoro` 整组保存在 `DBData.settings.focus.pomodoro`；不要放进页面 localStorage。
 - 运行中修改在下次「开始」才生效；只有 `focus` 段落 `focusLogs`，休息段与阶段切换不产生记录或完成通知。
-- 远端值必须经 `normalizePomodoroSettings` clamp 后才能进入状态机。
+- 入参必须经 `normalizePomodoroSettings` clamp 后才能进入状态机。
 - 番茄钟专注时长读取 `settings.focus.defaultDuration`，不要再写死 25 分钟。
 
 ## 7.1 我想改健康记录睡眠、饮食/饮水纸面工作台
@@ -657,7 +655,9 @@
 看：
 
 - `electron/preload.ts`
-- `electron/db.ts`
+- `electron/db.ts`（含 `swapMainSqliteFile` 原子替换主库）
+- `electron/backup/zipArchive.ts`
+- `electron/backup/backupService.ts`
 - `electron/storage/schema.ts`（`SCHEMA_VERSION = 2`：27 张 v1 核心表 + 6 张 AI 画像/记忆/挂起运行表 + 3 张 FTS5 虚拟表）
 - `electron/storage/zhSegmenter.ts`（`Intl.Segmenter` 中文预分词）
 - `electron/storage/ftsIndexRepository.ts`
@@ -665,6 +665,7 @@
 - `electron/storage/agentPendingRunRepository.ts`
 - `electron/ai/agentIpc.ts`、`electron/ai/memoryIpc.ts`
 - `src/services/db.ts`
+- `src/types/backup.ts`
 - `src/global.d.ts`
 
 搜索：
@@ -672,46 +673,40 @@
 - `contextBridge.exposeInMainWorld`
 - `db:update`
 - `DB_UPDATED_EVENT`
+- `backup:export-package`
+- `backup:export-json`
+- `backup:pick-and-inspect`
+- `backup:restore-package`
+- `swapMainSqliteFile`
 - `ai:parse-input`
 - `SCHEMA_VERSION`
 - `segmentForFtsIndex`
 - `ai:agent-run`
 - `ai:memory-snapshot`
 
-## 15. 我想改同步客户端 / 登录态 / 设备诊断
+## 15. 我想改本地完整备份与恢复 / 软删除过滤工具
 
 看：
 
-- `src/services/syncManager.ts`
-- `src/services/syncClient.ts`
-- `src/services/syncRepository.ts`
-- `src/services/syncHttpTransport.ts`
-- `src/services/authSessionStore.ts`
-- `src/services/deviceDiagnostics.ts`
-- `src/components/UserOptionsModalContent.tsx`（同步与设备诊断 UI 内联在数据设置分区；旧 `UserOptionsSyncTab.tsx` 已删除）
+- 归档底层：`electron/backup/zipArchive.ts`
+- 备份与恢复服务：`electron/backup/backupService.ts`
+- 类型定义：`src/types/backup.ts`
+- 主库原子替换：`electron/db.ts`（`swapMainSqliteFile`）
+- 日记库镜像对账：`electron/journalLibrary.ts`（`reconcileJournalLibraryMirror`）
+- 预加载与全局声明：`electron/preload.ts`、`src/global.d.ts`
+- 设置页 UI：`src/components/UserOptionsModalContent.tsx`、`src/components/settings/UserOptionsDataTab.tsx`
+- 本地软删除过滤与规范化工具：`src/utils/syncFilters.ts`、`src/shared/expandedSyncNormalization.ts`
 
 搜索：
 
-- `syncNow`
-- `pushCursor`
-- `pullCursor`
-- `deviceRegisteredAt`
-
-## 16. 我想改服务端认证 / 设备 / push / pull
-
-看：
-
-- `apps/server/src/modules/auth/*`
-- `apps/server/src/modules/devices/*`
-- `apps/server/src/modules/sync/*`
-- `apps/server/prisma/schema.prisma`
-
-搜索：
-
-- `registerDevice`
-- `getUserDevicesWithCursor`
-- `sync_records`
-- `nextCursor`
+- `createBackupService`
+- `createZipBuffer` / `readZipBuffer`
+- `backup:export-package` / `backup:export-json` / `backup:pick-and-inspect` / `backup:restore-package`
+- `pre-restore-`
+- `secretsExcluded`
+- `swapMainSqliteFile`
+- `reconcileJournalLibraryMirror`
+- `isActiveSyncEntity` / `EXPANDED_SYNC_COLLECTION_KEYS`
 
 ## 17. 我想改打包、懒加载或最终验证规则
 

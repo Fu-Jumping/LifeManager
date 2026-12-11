@@ -2,7 +2,7 @@
 
 适用范围：理解 DB 结构、主数据源和镜像层
 
-最后更新时间：2026-10-18
+最后更新时间：2026-12-11
 
 建议先读：`ARCHITECTURE.md`
 
@@ -58,7 +58,8 @@ export interface DBData {
 - 本轮明确不做 FTS5 全文检索，仅预留列化字段（迁移计划硬红线）。
 - 写入策略为单事务全量落库（各表 DELETE + 批量 INSERT）；契约是整集合替换，行级增量写留作后续优化。
 - **语义微差**：SQLite 路径下 `db:read` 返回的 DBData 恒为 26 键全集（空集合为空数组、`journals` 为 `{}`、`settings` 缺席时为 undefined）；JSON 回退路径下从未写入的可缺省键保持缺席。渲染端 `ensureArray` 补齐使两种形状对页面等价。
-- 机器级备份口径：SQLite 保持默认 DELETE journal 模式（不启用 WAL），应用关闭后数据库为单个自洽文件，复制 `lifemanager.db` 单文件即备份；用户可见导出仍为渲染层整库 JSON 快照。
+- 机器级备份口径：SQLite 保持默认 DELETE journal 模式（不启用 WAL），应用关闭后数据库为单个自洽文件；应用内正式备份支持完整 `.zip` 备份包（`electron/backup/backupService.ts` 通过 `db.backup()` 生成热快照，附带 Notes 工作区、安全偏好与 `manifest.json` SHA-256 摘要）与 `.json` 整库快照。
+- 本地软删除与规范化语义：`deletedAt` / `updatedAt` 字段以及 `src/utils/syncFilters.ts`、`src/shared/expandedSyncNormalization.ts` 仅作为本地软删除过滤、回收与字段规范化工具使用。
 
 ## 2. 高频业务模型
 
@@ -94,7 +95,7 @@ export interface DBData {
   - 当前仍主要服务于历史回看、统计趋势和兼容迁移
 - `dailyStats`
   - 是 `focusLogs` 的派生缓存
-  - 不是独立 source of truth，也不进入未来同步真源
+  - 不是独立 source of truth
 
 ### 2.2 DailyJournal
 
@@ -150,26 +151,12 @@ Notes 仍然是纯文件工作区。标签保存在笔记根目录：
 
 补充边界说明：
 
-- `DBData.settings` 是持久化落点，但不能把它整体理解成“全部可同步设置”
-- 需要继续区分：
-  - `userSettings`：跨设备一致的正式偏好
-  - `deviceSettings`：只在本机生效的设备配置
-- 当前明确属于 `deviceSettings` / 本地侧的典型字段包括：
-  - `general.exportPath`
-  - `focus.sounds.volume`
-  - `interface.*`
-  - `sync.serverBaseUrl`
-- 当前明确属于 `userSettings` / 可同步偏好的典型字段包括：
-  - `schedule.*`
-  - `focus.allowManualEntry`
-  - `focus.defaultDuration`
-  - `focus.pomodoro`（整组对象，单条路径）
-  - `focus.sounds.enabled`
-  - `focus.display.*`
-  - `notifications.*`
-  - `dailySummary.sections.*`
-- `userSettings` 的同步语义依赖 `syncMetadata.userSettingsPathUpdatedAt` 与 `syncMetadata.userSettingsPathOperations`
-- 因此后续新增设置项时，第一步不是“往 settings 里加字段”，而是先判断它属于 `userSettings` 还是 `deviceSettings`
+- `DBData.settings` 是本机配置的主要持久化落点（SQLite `settings_kv` 表）
+- 云同步退役后，历史遗留的 `sync` 与 `syncMetadata` 键会在 `src/shared/settings.ts` 合并/规范化时被自动剥离，不再持久化
+- 在本地完整备份体系中（`src/types/backup.ts`）：
+  - `DBData.settings` 随 `lifemanager.db`（或 JSON 快照）一并备份与恢复
+  - 额外安全偏好单独打包为 `backup-prefs.json`：`BackupSafeStorePrefs`（`aiWebSearchConfig`、`focusFloatingWindowDisplay`）与 `BackupRendererPrefs`（`dailyJournalTemplate`、`focusSettings`、`sidebarOrder`、`sidebarOrderVersion`、`sidebarCollapsed`、`notesShowTags`、`customBackgrounds`、`customNoises`）
+  - `safeStorage` 加密的 AI 与联网搜索 API Key 永久排除在备份包之外（`secretsExcluded: true`）
 
 `AppSettings` 结构较大，重点分区有：
 
@@ -178,7 +165,9 @@ Notes 仍然是纯文件工作区。标签保存在笔记根目录：
 - `schedule`
 - `focus`
 - `notifications`
+- `dailySummary`
 - `interface`
+- `ai`
 
 ### 2.4 AI Memory
 
@@ -195,7 +184,7 @@ Notes 仍然是纯文件工作区。标签保存在笔记根目录：
 - `focus.display`
 - `interface.showSplashScreen`
 
-`focus.display` 是专注时钟的基础显示偏好，属于跨设备 userSettings：
+`focus.display` 是专注时钟的基础显示偏好，保存在 `DBData.settings.focus.display`：
 
 - `clockMode`：专注计时 / 真实时钟 / 双显
 - `clockHourCycle`：`24h` 或 `12h`
@@ -203,14 +192,13 @@ Notes 仍然是纯文件工作区。标签保存在笔记根目录：
 - `fontFamily`：主时间数字字体风格
 - `timeSize`：主时间数字字号档位
 
-悬浮窗版式、任务名显隐和实际宽高不属于 `DBData.settings`，也不进入 userSettings；它们由 Electron 本地 store 保存为 `focusFloatingWindow.display`，当前字段为 `layoutPreset`、`showTargetName`、`width` 和 `height`。三档预设只是快捷入口，实际窗口尺寸以 `width / height` 为准。
+悬浮窗版式、任务名显隐和实际宽高不属于 `DBData.settings`；它们由 Electron 本地 store 保存为 `focusFloatingWindow.display`，当前字段为 `layoutPreset`、`showTargetName`、`width` 和 `height`。三档预设只是快捷入口，实际窗口尺寸以 `width / height` 为准（导出完整本地备份时随 `BackupSafeStorePrefs.focusFloatingWindowDisplay` 打包）。
 
-`focus.pomodoro` 属于跨设备 `userSettings`，但注册为**单条对象型路径**而非 6 条逐字段路径：
+`focus.pomodoro` 整组保存在 `DBData.settings.focus.pomodoro`：
 
 - 字段：`enabled`、`rounds`（1..12）、`shortBreakMinutes`（1..60）、`longBreakMinutes`（0..60，0 跳过）、`sets`（0..12，0 持续循环）、`autoStartNext`
-- 默认值与 clamp 统一在 `src/shared/pomodoroSettings.ts` 的 `normalizePomodoroSettings`，供设置合并、表单回填、远端下发和主进程状态机入口共用
-- 单条路径 LWW 与设置页「整表单一次保存」的写入模式一致，避免远端逐字段下发产生半配置状态
-- 改动会写 `syncMetadata.userSettingsPathUpdatedAt['focus.pomodoro']` 与 `userSettingsPathOperations['focus.pomodoro']`
+- 默认值与 clamp 统一在 `src/shared/pomodoroSettings.ts` 的 `normalizePomodoroSettings`，供设置合并、表单回填与主进程状态机入口共用
+- 整组对象随设置表单一次保存写入 `DBData.settings.focus.pomodoro`，避免产生半配置状态
 - 循环运行态只存在于主进程 runtime 内存，不落 `DBData`，不跨应用重启恢复
 
 ### 2.5 DietRecord / DietFavorite
@@ -260,7 +248,7 @@ Notes 仍然是纯文件工作区。标签保存在笔记根目录：
 - 专注悬浮窗位置 `focusFloatingWindow.bounds`
 - 专注悬浮窗本地显示偏好 `focusFloatingWindow.display`
 
-这些内容即使出现在 `settings`、preload bridge 或本地主进程能力中，也不进入当前跨端第一波同步真源。
+这些内容均保存在本地工作区或本机存储中；其中 Notes 工作区与 `.lifemanager/note-meta.json` 会随完整 `.zip` 本地备份包一并打包与恢复。
 
 Notes 不依赖 `DBData` 存储文档正文，而是：
 

@@ -149,7 +149,7 @@ flowchart LR
 
 循环模式下，主进程 runtime 内建专注 / 短休息 / 长休息阶段状态机，是阶段推进、计时与落库的唯一真源。只有专注段落库，阶段切换只发 `phase-changed`，整套循环结束才发 `completed`。配置在启动时以快照形式传入，运行中修改在下次开始时生效。
 
-显示偏好与会话状态分开管理：专注会话状态来自主进程 runtime；基础显示偏好保存在 `settings.focus.display` 并可同步；番茄钟循环配置保存在 `settings.focus.pomodoro`，注册为单条 `userSettings` 同步路径；悬浮窗版式和任务名显隐是设备本地偏好，不参与跨设备同步。
+显示偏好与会话状态分开管理：专注会话状态来自主进程 runtime；基础显示偏好保存在 `settings.focus.display`；番茄钟循环配置保存在 `settings.focus.pomodoro`；悬浮窗版式和任务名显隐保存在 `focusFloatingWindow.display`（随完整本地备份打包）。
 
 ## 当前实现映射
 
@@ -159,7 +159,7 @@ flowchart LR
 - 悬浮窗管理：`electron/focusFloatingWindow.ts`
 - 共享类型：`src/shared/focusSessionTypes.ts`
 - 循环配置规范化：`src/shared/pomodoroSettings.ts`
-- 设置同步路径：`src/shared/settings.ts`、`src/services/syncApply.ts`、`src/services/syncRepository.ts`
+- 设置持久化与规范化：`src/shared/settings.ts`、`src/commands/settings.ts`
 - renderer 会话桥接：`src/pages/focus-timer/useFocusSessionBridge.ts`
 - 页面计时控制：`src/pages/focus-timer/useFocusTimerController.ts`
 - 基础显示设置：`src/pages/focus-timer/useFocusDisplaySettings.ts`

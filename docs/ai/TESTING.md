@@ -2,7 +2,7 @@
 
 适用范围：运行自动化测试、选择定向测试入口、完成前验证
 
-最后更新时间：2026-12-10
+最后更新时间：2026-12-11
 
 ## 0. 阶段 5 温室拆除后的验证入口（2026-11-27）
 
@@ -22,7 +22,6 @@ npm run test
 npm run test:renderer
 npm run test:electron
 npm run build
-npm run server:build
 npm run dev
 ```
 
@@ -32,7 +31,6 @@ npm run dev
 - `test:electron`：Electron 侧测试，使用 `vitest.electron.config.ts`
 - `test`：依次执行 renderer 和 electron 测试
 - `build`：做 TypeScript + Vite 正式构建校验
-- `server:build`：服务端 Prisma 生成 + NestJS 构建校验
 - `dev`：本项目规定的最终启动验证，需在本轮所有收尾命令都完成后最后再跑一次
 
 ## 2. 测试目录分布
@@ -203,7 +201,7 @@ npx vitest run src/startup/startupReadiness.test.ts src/startup/startupPreload.t
 主进程启动顺序定向命令：
 
 ```powershell
-npx vitest run --config vitest.electron.config.ts electron/main.test.ts electron/db.handlers.test.ts electron/db.syncApply.test.ts --reporter=verbose
+npx vitest run --config vitest.electron.config.ts electron/main.test.ts electron/db.handlers.test.ts --reporter=verbose
 ```
 
 构建产物检查：
@@ -349,8 +347,6 @@ node scripts/visual-qa/paper-modal-height-regression.mjs --phase=after --expect=
 - `electron/notifications.test.ts`
 - `src/shared/settings.test.ts`
 - `src/shared/pomodoroSettings.test.ts`
-- `src/services/syncApply.pomodoro.test.ts`
-- `src/services/syncRepository.test.ts`（`focus.pomodoro` round-trip）
 - `src/components/settings/UserOptionsFocusTab.test.tsx`
 - `src/components/UserOptionsModal.pomodoro.test.tsx`
 - `src/pages/focus-timer/useFocusTimerController.pomodoro.test.tsx`
@@ -396,7 +392,7 @@ npx vitest run --config vitest.electron.config.ts electron/db.handlers.test.ts e
 - 独立悬浮窗 renderer 不能依赖主窗口 localStorage；主窗口设置变化需要通过主进程 `db:updated` 广播让悬浮窗实时更新。
 - 系统专注休息提醒归主进程 `focusSessionRuntime -> notificationManager` 快照链路；renderer 页面级测试只验证 UI、页面不反向同步系统提醒、刷新联动和 IPC 调用，不重新断言 renderer 自己保存 focus log。
 - 跨午夜拆分、任务耗时、习惯记录、dailyStats 和 progress 派生归主进程 runtime / command adapter 测试覆盖。
-- 番茄钟循环回归必须覆盖：focus / shortBreak / longBreak 阶段推进、只有 focus 段落库、`sets = 0` 持续循环、`autoStartNext = false` 手动衔接、`enabled = false` 与 `custom` / `stopwatch` 保持旧行为、阶段切换只发 `phase-changed` 不触发完成通知；`focus.pomodoro` 路径还要覆盖设置规范化 clamp、同步 upsert / delete tombstone 与 `userSettingsPath*` 元数据。
+- 番茄钟循环回归必须覆盖：focus / shortBreak / longBreak 阶段推进、只有 focus 段落库、`sets = 0` 持续循环、`autoStartNext = false` 手动衔接、`enabled = false` 与 `custom` / `stopwatch` 保持旧行为、阶段切换只发 `phase-changed` 不触发完成通知；`focus.pomodoro` 路径还要覆盖设置规范化 clamp 与持久化。
 - 关闭/退出相关回归必须把主窗口 close、托盘退出、托盘菜单退出取消、`before-quit` 专注确认取消、second-instance 唤起和悬浮窗返回主界面一起覆盖；主窗口缺失时应验证恢复路径会重建主界面，并在窗口加载完成后再打开专注时钟。
 
 ### 3.6 WeekView / 课程
@@ -418,22 +414,17 @@ npx vitest run --config vitest.electron.config.ts electron/db.handlers.test.ts e
 - Notes 主题绑定测试
 - 主题相关 snapshot / regression 测试
 
-### 3.8 Sync / Release
+### 3.8 Local Backup / Release
 
 优先看：
 
-- `src/services/syncManager.test.ts`
-- `src/services/syncRepository.test.ts`
-- `src/services/syncApply.test.ts`
+- `electron/backup/zipArchive.test.ts`
+- `electron/backup/backupService.test.ts`
+- `electron/db.restore.test.ts`
+- `electron/journalLibrary.test.ts`
 - `src/services/db.backfill.test.ts`
-- `electron/db.syncApply.test.ts`
-- `src/types/sync.contract.test.ts`
 - `src/commands/waterModel.test.ts`
 - `src/shared/settings.test.ts`
-- `apps/server/test/desktop-sync-roundtrip.sync-spec.ts`
-- `apps/server/test/devices.register.e2e-spec.ts`
-- `apps/server/test/sync.push.e2e-spec.ts`
-- `apps/server/test/sync.pull.e2e-spec.ts`
 
 ### 3.9 AI 助手评测集（基线评测）
 
@@ -526,14 +517,12 @@ npx vitest run --config vitest.electron.config.ts electron/storage/sqliteStore.t
 
 如果本轮最终仍要对外声称“已完成”，收尾时依然要按项目规则在最后补跑一次 `npm run dev`。
 
-### 4.4 改同步、服务端或部署说明时
+### 4.4 改本地备份、恢复或数据设置时
 
 推荐至少跑：
 
-- `npx vitest run src/services/syncManager.test.ts src/services/syncRepository.test.ts src/services/syncApply.test.ts src/services/db.backfill.test.ts electron/db.syncApply.test.ts src/types/sync.contract.test.ts src/commands/waterModel.test.ts src/shared/settings.test.ts --reporter=verbose`
-- `npm --prefix apps/server run test:desktop-sync -- --runTestsByPath test/desktop-sync-roundtrip.sync-spec.ts`
-- `npm --prefix apps/server run test:e2e -- --runTestsByPath test/devices.register.e2e-spec.ts test/sync.push.e2e-spec.ts test/sync.pull.e2e-spec.ts`
-- `npm run server:build`
+- `npx vitest run --config vitest.electron.config.ts electron/backup/zipArchive.test.ts electron/backup/backupService.test.ts electron/db.restore.test.ts electron/journalLibrary.test.ts --reporter=verbose`
+- `npx vitest run src/shared/settings.test.ts src/commands/waterModel.test.ts src/components/UserOptionsModal.settingsPaper.test.tsx --reporter=verbose`
 
 ### 4.5 做最终启动验证时
 
@@ -581,8 +570,6 @@ node scripts/visual-qa/task-manager-paper-parity.mjs --base-url http://127.0.0.1
 - `npm run lint`
 - `npm run test`
 - `npm run build`
-- `npm run server:build`
-- 如涉及同步链路，再补对应的桌面端 / 服务端定向同步验证
 - 最后一次命令为 `npm run dev`
 
 不要用“应该没问题”“理论上可以”替代验证。
@@ -594,14 +581,9 @@ node scripts/visual-qa/task-manager-paper-parity.mjs --base-url http://127.0.0.1
 1. `npm run lint`
 2. `npm run test`
 3. `npm run build`
-4. `npm run server:build`
-5. 如同步链路会一起交付，补跑：
-   `npm --prefix apps/server run test:desktop-sync -- --runTestsByPath test/desktop-sync-roundtrip.sync-spec.ts`
-6. 如同步链路会一起交付，再补跑：
-   `npm --prefix apps/server run test:e2e -- --runTestsByPath test/devices.register.e2e-spec.ts test/sync.push.e2e-spec.ts test/sync.pull.e2e-spec.ts`
-7. 检查 `release/${version}` 产物目录下至少已有桌面端可执行产物与安装包
-8. 当前版本 `2.3.0` 的实际例子是：
+4. 检查 `release/${version}` 产物目录下至少已有桌面端可执行产物与安装包
+5. 当前版本 `2.3.0` 的实际例子是：
    `release/2.3.0/win-unpacked/LifeManager.exe`
-9. 当前版本 `2.3.0` 的安装包例子是：
+6. 当前版本 `2.3.0` 的安装包例子是：
    `release/2.3.0/LifeManager Setup 2.3.0.exe`
-10. 最后清理仓库相关残留开发进程后，再跑一次 `npm run dev`
+7. 最后清理仓库相关残留开发进程后，再跑一次 `npm run dev`

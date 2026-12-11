@@ -639,11 +639,6 @@ const createFixture = async (viewport, options = {}) => {
       aiChatMessages: [],
       aiActionProposals: [],
       aiActionExecutions: [],
-      syncState: {
-        deviceId: 'task-manager-paper-visual-fixture', lastPullAt: null, lastPushAt: null,
-        lastSuccessfulSyncAt: null, deviceRegisteredAt: null, pushCursor: null, pullCursor: null,
-        pullEchoes: {}, pendingOutboxCount: 0, syncEnabled: false,
-      },
     };
     const date = (offset) => {
       const value = new Date(2026, 5, 20 + offset, 12, 0, 0);
@@ -738,9 +733,6 @@ const createFixture = async (viewport, options = {}) => {
         if (key === 'settings') localStorage.setItem(storageKey, JSON.stringify(value));
         return { ...state };
       },
-      syncStateRead: async () => ({ ...state.syncState }),
-      syncStateUpdate: async (patch) => Object.assign(state.syncState, patch),
-      authSessionRead: async () => ({ session: null, updatedAt: null }),
       taskCreate: async (task) => {
         window.__taskPaperMutations = { ...window.__taskPaperMutations, create: (window.__taskPaperMutations?.create ?? 0) + 1 };
         return { ...task, id: 'qa-created-task' };

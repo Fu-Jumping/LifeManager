@@ -104,18 +104,6 @@ const createFixturePage = async (viewport) => {
         }
         return {};
       },
-      syncStateRead: async () => ({
-        deviceId: 'settings-paper-fixture',
-        syncEnabled: false,
-        pendingOutboxCount: 0,
-        lastPullAt: null,
-        lastPushAt: null,
-        lastSuccessfulSyncAt: null,
-        deviceRegisteredAt: null,
-        serverConfigured: false,
-        authPhase: 'empty',
-      }),
-      authSessionRead: async () => ({ session: null, updatedAt: null }),
     };
   });
   const page = await context.newPage();

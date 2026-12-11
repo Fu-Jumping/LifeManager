@@ -4,8 +4,8 @@ LifeManager 是一个以个人成长、生活管理和长期陪跑为核心的�
 
 - Electron 桌面端
 - React 渲染进程
-- lowdb 本地数据层
-- NestJS + Prisma + PostgreSQL 同步服务端
+- SQLite 本地主库（better-sqlite3）与 lowdb JSON 回退路径
+- 零依赖 ZIP 本地完整备份与恢复
 - 已接入正式产品面的 AI 助手
 
 ## 当前能力
@@ -18,13 +18,12 @@ LifeManager 是一个以个人成长、生活管理和长期陪跑为核心的�
 - 健康记录：睡眠、饮食、饮水
 - 统计与导出：周报、月报、区间统计与多类图表
 - AI 助手：多 provider 本地配置、结构化解析、候选确认写入、记忆中心、本地回看、页面内入口
-- 桌面端同步 Beta v1：已覆盖 `tasks / userSettings / habits / habitRecords / focusLogs / journals / sleepRecords / dietRecords / waterRecords / courses / courseExceptions / semesters / weeklyReviews`
+- 本地完整备份与恢复：支持 `.zip` 完整备份包与 `.json` 快照导出、校验与原子恢复（含 SQLite 热快照、Notes 工作区与安全偏好，严格排除加密 API Key，并在恢复前自动创建应急备份）
 
 ## 仓库结构
 
 - `src/`：渲染进程 React + TypeScript 代码
-- `electron/`：主进程、预加载、桌面能力与 IPC
-- `apps/server/`：同步服务端
+- `electron/`：主进程、预加载、桌面能力、SQLite 存储、本地备份与 IPC
 - `docs/ai/`：AI 代理统一入口文档
 - `docs/product/`：桌面端产品说明文档
 - `docs/plans/`：阶段计划、路线图、handoff
@@ -36,9 +35,8 @@ LifeManager 是一个以个人成长、生活管理和长期陪跑为核心的�
 - TypeScript 5.9
 - Vite 7
 - Ant Design 6
-- lowdb 7
+- better-sqlite3 13 + lowdb 7
 - Vitest + React Testing Library
-- NestJS + Prisma + PostgreSQL
 
 ## 快速开始
 
@@ -52,7 +50,6 @@ LifeManager 是一个以个人成长、生活管理和长期陪跑为核心的�
 - `npm run lint`
 - `npm run test`
 - `npm run build`
-- `npm run server:build`
 - `npm run migrate`
 
 ### 构建产物
@@ -65,7 +62,7 @@ LifeManager 是一个以个人成长、生活管理和长期陪跑为核心的�
 - 项目 AI 入口：[AGENTS.md](./AGENTS.md)
 - AI 文档中心：[docs/ai/README.md](./docs/ai/README.md)
 - 产品说明总览：[docs/product/README.md](./docs/product/README.md)
-- 当前同步基线与同步流说明：[docs/ai/ARCHITECTURE.md](./docs/ai/ARCHITECTURE.md)（同步流见 5.4 / 6.4）
+- 架构与本地备份说明：[docs/ai/ARCHITECTURE.md](./docs/ai/ARCHITECTURE.md)（本地备份与恢复流见 5.4 / 6.4）
 - AI 助手模块说明：[docs/ai/MODULES/ai-assistant.md](./docs/ai/MODULES/ai-assistant.md)
 - 用户调研资料索引：[docs/pm/README.md](./docs/pm/README.md)
 

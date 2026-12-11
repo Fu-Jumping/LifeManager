@@ -2,7 +2,7 @@
 
 适用范围：本仓库内的 Claude / Codex / Cursor / Trae 等所有 AI 编程工具
 
-最后更新时间：2026-12-10
+最后更新时间：2026-12-11
 
 ## 1. 纸面与标准组件基线说明
 
@@ -40,25 +40,23 @@
   - 说明：`docs/pm/*` 是调研资料归档，不替代产品现状说明文档
 - 想做仓库卫生、忽略规则检查、提交前清理：优先看 [WORKFLOWS.md](WORKFLOWS.md)，必要时看 [TESTING.md](TESTING.md)
 
-## 3. 当前同步 / 服务端入口
+## 3. 当前本地备份与恢复入口
 
-想改同步、设备或服务端，按以下顺序：
+想改本地备份、导出快照、ZIP 归档或恢复链路，按以下顺序：
 
 1. 文档：[LOCATIONS.md](LOCATIONS.md)、[FEATURE_MAP.md](FEATURE_MAP.md)，必要时再看 [ARCHITECTURE.md](ARCHITECTURE.md)
-2. 渲染进程同步代码：
-   - `src/services/syncManager.ts`
-   - `src/services/syncRepository.ts`
-   - `src/services/syncHttpTransport.ts`
-3. 服务端模块：
-   - `apps/server/src/modules/auth/`
-   - `apps/server/src/modules/devices/`
-   - `apps/server/src/modules/sync/`
-4. 服务端测试：`apps/server/test/` 下的 `*.sync-spec.ts`
-5. 共享协议类型：`src/types/sync.ts`
-
-> 历史说明：早期 Beta v1 同步计划文档未随仓库保留，不要引用不存在的
-> docs/architecture/sync-*beta-v1.md、docs/plans/2026-03-25-beta-v1-sync-stage-handoff.md
-> 等路径。同步的现状与边界以 `ARCHITECTURE.md` 与上述代码入口为准。
+2. 主进程归档与备份服务：
+   - `electron/backup/zipArchive.ts`（零依赖 ZIP 归档读写）
+   - `electron/backup/backupService.ts`（SQLite v2 热快照、Notes 工作区与安全偏好打包、SHA-256 校验、强制恢复前应急备份与恢复编排）
+   - `electron/db.ts`（`swapMainSqliteFile` 原子替换主库）
+   - `electron/journalLibrary.ts`（`reconcileJournalLibraryMirror` 日记库镜像对账）
+3. 共享类型与 IPC 桥接：
+   - `src/types/backup.ts`
+   - `electron/preload.ts` 与 `src/global.d.ts`（`backup:export-package`、`backup:export-json`、`backup:pick-and-inspect`、`backup:restore-package`）
+4. UI 入口：
+   - `src/components/UserOptionsModalContent.tsx`
+   - `src/components/settings/UserOptionsDataTab.tsx`
+5. 本地软删除/规范化保留工具：`src/utils/syncFilters.ts`、`src/shared/expandedSyncNormalization.ts`（仅用于本地 `deletedAt` 过滤与数据规范化；云同步客户端与同步服务端已退役）
 
 ## 4. 模块文档
 

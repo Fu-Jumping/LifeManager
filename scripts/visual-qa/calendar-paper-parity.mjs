@@ -96,11 +96,6 @@ const createFixturePage = async (viewport, { progressTask = false, interaction =
         general: { theme: initialTheme, username: '日历验收' },
         interface: { showSplashScreen: false },
       },
-      syncState: {
-        deviceId: 'calendar-paper-visual-fixture', lastPullAt: null, lastPushAt: null,
-        lastSuccessfulSyncAt: null, deviceRegisteredAt: null, pushCursor: null,
-        pullCursor: null, pullEchoes: {}, pendingOutboxCount: 0, syncEnabled: false,
-      },
     };
     window.electronAPI = {
       dbRead: async () => {
@@ -126,12 +121,6 @@ const createFixturePage = async (viewport, { progressTask = false, interaction =
         if (key === 'settings') localStorage.setItem(storageKey, JSON.stringify(value));
         return structuredClone(state);
       },
-      syncStateRead: async () => ({ ...state.syncState }),
-      syncStateUpdate: async (patch) => {
-        state.syncState = { ...state.syncState, ...patch };
-        return { ...state.syncState };
-      },
-      authSessionRead: async () => ({ session: null, updatedAt: null }),
     };
   }, theme);
   const page = await context.newPage();

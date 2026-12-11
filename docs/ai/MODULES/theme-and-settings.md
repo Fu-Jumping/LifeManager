@@ -2,7 +2,7 @@
 
 适用范围：修改强调色系统、固定浅色视觉基底、设置保存、用户选项分组与 AI 连接配置
 
-最后更新时间：2026-12-10
+最后更新时间：2026-12-11
 
 > **Figma 组件库全面对齐（2026-12-04）**：当前已落地统一 Figma 设计系统（`src/styles/figma-tokens.css` + `src/assets/figma-icons/` + `src/components/design-system/` 共 18 个组件/子组件及 `<FigmaIcon />`）。Light + Emerald 1:1 匹配 Figma 变量真源，并与 4 档外观模式（`light`/`dark`/`schedule`/`system`，含深色暖炭）× 6 套主题强调色（含 `soil` 沃土）实时衔接。`src/styles/greenhouse.css` 等历史温室资产已整体拆除。
 
@@ -15,7 +15,8 @@
 - tooltip / popover / 滚动条等全局样式基线
 - 用户选项弹窗与设置写回
 - AI provider 配置、连接验证和模型发现
-- 专注设置中的番茄钟循环配置及其跨设备同步归属
+- 数据设置中的本地完整备份包（`.zip`）与 JSON 快照导出 / 恢复
+- 专注设置中的番茄钟循环配置与持久化规范化
 
 ## 2. 关键文件
 
@@ -46,12 +47,12 @@
 
 ### 数据与类型
 
-- `src/types/index.ts`（`AppSettings`、`PomodoroSettings`、`UserSettingsPath`）
+- `src/types/index.ts`（`AppSettings`、`PomodoroSettings`）
+- `src/types/backup.ts`（`BackupManifest`、`BackupInspectionResult`、`BackupExportResult`、`BackupRestoreResult`）
 - `src/commands/settings.ts`
 - `src/shared/settings.ts`
 - `src/shared/pomodoroSettings.ts`
-- `src/services/syncApply.ts`
-- `src/services/syncRepository.ts`
+- `electron/backup/zipArchive.ts`、`electron/backup/backupService.ts`
 
 ## 3. 当前实现心智模型
 
@@ -106,7 +107,7 @@ AI 设置通过 `UserOptionsAiTab`：
 - `settings.general.theme` 仍是兼容字段名，与 `colorMode`、`themeTimeAuto` 共同通过 `src/context/ThemeProvider.tsx` 同步 AntD `ConfigProvider`、DOM `data-theme`/`data-color-mode` 与 `--lm-paper-*`/`--lm-ds-*` CSS 变量
 - 2026-12-05 窗口外壳与底色同步升级为「L 型一体外壳 + 四角圆角独立主画布」（方案 21）：`--lm-sidebar-bg` 在浅色下为 `color-mix(in srgb, var(--lm-paper-accent) 4%, var(--lm-paper-surface-subtle))`、深色暖炭下为 `color-mix(in srgb, var(--lm-paper-accent) 2.5%, #121110)`，统一作为 `body`、`.lm-app-shell`、顶部 `38px` `.lm-shell-titlebar` 与左侧栏底色，主画布 `.lm-content-surface` 呈现 `top: 38px; right: 8px; bottom: 8px;` 的 `12px` 四角圆角卡片，页面顶栏右侧不再额外避让窗口按钮（`--lm-win-controls-inset: 20px`）
 
-### 3.6 番茄钟循环设置与同步归属（2026-11-04）
+### 3.6 番茄钟循环设置（2026-11-04；2026-12-11 移除云同步链路）
 
 「专注设置」新增子分组 `番茄钟循环`，6 个控件：
 
@@ -121,10 +122,10 @@ AI 设置通过 `UserOptionsAiTab`：
 
 关键边界：
 
-- `settings.focus.pomodoro` 属于 `userSettings`，注册为**单条对象型路径** `focus.pomodoro`，整组 LWW 参与跨设备同步；不拆成 6 条逐字段路径，不进入 `deviceSettings` 或页面 localStorage。
-- `src/shared/pomodoroSettings.ts` 的 `normalizePomodoroSettings` 是设置合并、表单回填、同步下发、主进程 runtime 入参共用的规范化入口，对非法远端值逐字段 clamp。
+- `settings.focus.pomodoro` 整组持久化在 `DBData.settings.focus.pomodoro`，不进入页面 localStorage。
+- `src/shared/pomodoroSettings.ts` 的 `normalizePomodoroSettings` 是设置合并、表单回填与主进程 runtime 入参共用的规范化入口，对越界值逐字段 clamp。
 - 关闭循环开关时，4 个数字控件与「自动进入下一段」禁用，由 `Form.useWatch('pomodoroEnabled', form)` 驱动。
-- 表单带说明 `运行中修改在下次开始时生效`：配置在 `start` 时以快照形式传入主进程，运行中途同步改写不会让状态机变轨。
+- 表单带说明 `运行中修改在下次开始时生效`：配置在 `start` 时以快照形式传入主进程，运行中途修改不会让状态机变轨。
 - 番茄钟专注时长复用 `settings.focus.defaultDuration`，不新增重复字段。
 
 ### 3.5 全站默认 110% 缩放与显示设置控制
@@ -171,13 +172,14 @@ AI 设置通过 `UserOptionsAiTab`：
 - `src/services/aiModelDiscovery.ts`
 - `src/shared/ai/providerPresets.ts`
 
-### 4.5 改番茄钟循环设置或同步路径
+### 4.5 改番茄钟循环设置或本地备份导入导出
 
 先看：
 
 - `src/shared/pomodoroSettings.ts`
-- `src/shared/settings.ts`（`USER_SETTINGS_PATHS`）
-- `src/services/syncApply.ts`、`src/services/syncRepository.ts`
+- `src/shared/settings.ts`
+- `src/components/settings/UserOptionsDataTab.tsx`
+- `electron/backup/backupService.ts`、`electron/backup/zipArchive.ts`、`src/types/backup.ts`
 - `docs/plans/2026-11-04-pomodoro-interval-break-and-repeat-implementation-plan.md`
 
 ## 5. 高频测试入口
@@ -195,7 +197,8 @@ AI 设置通过 `UserOptionsAiTab`：
 - 共享夹具：`src/test/userOptionsAiSettingsMocks.ts`、`src/test/userOptionsAiSettingsHarness.tsx`（2026-12-10 拆分，共 6 份 / 32 条；整组命令 `npx vitest run --maxWorkers=8 UserOptionsModal.aiSettings`）
 - `src/components/UserOptionsModal.lazyTabs.test.tsx`
 - `src/shared/pomodoroSettings.test.ts`
-- `src/services/syncApply.pomodoro.test.ts`
+- `electron/backup/backupService.test.ts`
+- `electron/backup/zipArchive.test.ts`
 - `src/App.aiAssistantSurface.test.tsx`
 
 ## 6. 搜索关键词
@@ -210,4 +213,5 @@ AI 设置通过 `UserOptionsAiTab`：
 - `focus.pomodoro`
 - `pomodoroEnabled`
 - `normalizePomodoroSettings`
-- `USER_SETTINGS_PATHS`
+- `backup:export-package`
+- `backup:restore-package`

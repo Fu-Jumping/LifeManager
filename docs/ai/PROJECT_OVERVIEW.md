@@ -2,7 +2,7 @@
 
 适用范围：快速建立对 LifeManager 的整体认识
 
-最后更新时间：2026-10-18
+最后更新时间：2026-12-11
 
 建议先读：`README.md`
 
@@ -10,10 +10,7 @@
 
 ## 1. 产品定位
 
-LifeManager 的主体仍是桌面端个人成长与生活管理应用，但当前仓库已经同时包含：
-
-- 桌面端 Electron 应用
-- 配套同步服务端 `apps/server`
+LifeManager 是纯本地桌面端个人成长与生活管理应用（Electron + React + 本地 SQLite/Notes 存储与完整备份恢复，已退役云同步客户端与服务端）。
 
 桌面端核心功能覆盖：
 
@@ -37,8 +34,6 @@ LifeManager 的主体仍是桌面端个人成长与生活管理应用，但当�
 - better-sqlite3 13（本地 SQLite 持久化主路径）
 - lowdb 7（JSON 回退路径）
 - Vitest 4 + React Testing Library
-- NestJS 11
-- Prisma + PostgreSQL
 
 常用命令：
 
@@ -53,9 +48,8 @@ npm run test
 
 ### 根目录
 
-- `electron/`：主进程、预加载、IPC、桌面能力
+- `electron/`：主进程、预加载、IPC、SQLite 存储、本地备份与桌面能力
 - `src/`：渲染进程页面、组件、服务、类型、样式
-- `apps/server/`：同步服务端、Prisma schema、e2e 测试
 - `docs/`：设计、计划、评审与 AI 文档
 - `scripts/`：迁移或辅助脚本
 
@@ -76,14 +70,7 @@ npm run test
 - `db.ts`：DB 初始化与读写（SQLite 主路径 + JSON 回退，见 `electron/storage/*`）
 - `notes.ts`：Notes 文件系统相关 IPC
 - `journalLibrary.ts`：日记库镜像与 IPC
-
-### `apps/server/`
-
-- `src/modules/auth/*`：Bearer JWT、issuer / audience / JWKS 校验
-- `src/modules/devices/*`：设备注册、诊断、移除
-- `src/modules/sync/*`：`push` / `pull` 与游标持久化
-- `prisma/schema.prisma`：用户、设备、同步记录、同步游标模型
-- `test/*`：设备注册、拉取与双桌面 round-trip e2e
+- `backup/zipArchive.ts`、`backup/backupService.ts`：零依赖 ZIP 归档、完整本地备份与原子恢复服务
 
 ## 4. 应用入口
 
@@ -125,8 +112,8 @@ npm run test
 
 这些目录说明本项目长期与多种 AI 工具协作开发，因此新的 AI 文档体系强调“统一入口 + 共享文档中心 + 薄适配层”。
 
-### 5.4 已进入“桌面端 + 同步服务端”并行演进阶段
+### 5.4 纯本地存储与完整备份恢复阶段
 
-- 桌面端同步相关 UI 和状态壳层已经落在 `src/services/*` 与设置弹窗中
-- 服务端同步边界已经落在 `apps/server`
-- 因此后续涉及同步、账号、设备、游标、幂等的问题，不要只在桌面端目录里找
+- 云同步客户端与同步服务端已退役，应用运行不依赖远端账号、登录态或同步服务端
+- 本地完整备份与恢复由 `electron/backup/*`、`src/types/backup.ts` 与设置弹窗「数据设置」承载，覆盖 SQLite v2 热快照、Notes 工作区与安全偏好，并严格排除 `safeStorage` 加密的 AI/搜索 API Key
+- `src/utils/syncFilters.ts`、`src/shared/expandedSyncNormalization.ts`、`deletedAt` 与 `updatedAt` 保留为本地软删除过滤与数据规范化工具

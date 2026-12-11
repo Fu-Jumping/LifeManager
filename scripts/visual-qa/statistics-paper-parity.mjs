@@ -310,13 +310,6 @@ const createFixture = async (viewport) => {
         if (key === 'settings') localStorage.setItem(settingsKey, JSON.stringify(value));
         return { ...state };
       },
-      syncStateRead: async () => ({
-        deviceId: 'statistics-paper-qa', lastPullAt: null, lastPushAt: null,
-        lastSuccessfulSyncAt: null, deviceRegisteredAt: null, pushCursor: null,
-        pullCursor: null, pullEchoes: {}, pendingOutboxCount: 0, syncEnabled: false,
-      }),
-      syncStateUpdate: async () => ({}),
-      authSessionRead: async () => ({ session: null, updatedAt: null }),
     };
   });
   const page = await context.newPage();

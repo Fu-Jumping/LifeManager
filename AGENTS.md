@@ -41,7 +41,7 @@ LifeManager 是一个面向个人成长与生活管理的桌面应用，核心�
 - React 19 + TypeScript 5.9 渲染进程
 - Vite 7 构建
 - Ant Design 6 为主的 UI
-- lowdb 本地 JSON 持久化
+- better-sqlite3 本地 SQLite 持久化（含 lowdb JSON 回退）与本地完整备份恢复
 
 当前主要功能入口包括：
 
@@ -56,21 +56,12 @@ LifeManager 是一个面向个人成长与生活管理的桌面应用，核心�
 
 页面入口和主导航由 `src/App.tsx` 统一组织。
 
-当前仓库还包含同步服务端工程：
-
-- `apps/server`：NestJS + Prisma + PostgreSQL 的同步服务端
-- 当前已落地的主模块包括：
-  - `auth`
-  - `devices`
-  - `sync`
-
 ## 3. 高优先级项目约束
 
 ### 3.1 技术边界
 
 - 主进程代码在 `electron/*`
 - 渲染进程代码在 `src/*`
-- 服务端代码在 `apps/server/*`
 - 渲染进程不要直接使用 Node.js API
 - 通过 `contextBridge` 暴露的 API 访问主进程能力
 - 当前主要桥接对象有：
@@ -80,12 +71,12 @@ LifeManager 是一个面向个人成长与生活管理的桌面应用，核心�
 
 ### 3.2 数据边界
 
-- 结构化数据以 lowdb 为主，核心类型定义在 `src/types/index.ts`
+- 结构化数据以主进程 SQLite（`electron/storage/sqliteStore.ts`）为主、lowdb JSON 为回退，核心类型定义在 `src/types/index.ts`
 - 绝大多数业务数据通过 `window.electronAPI` 读写
 - 日记库是 `journals` 数据的镜像 / 文件化视图，不是独立主数据源
-- Notes 是独立文件系统工作区，不与 lowdb 共享同一存储模型
-- 同步协议共享类型在 `src/types/sync.ts`
-- 服务端同步正式落点在 `apps/server/prisma/*` 与 `apps/server/src/modules/sync/*`
+- Notes 是独立文件系统工作区，不与主数据库共享同一存储模型
+- 本地完整备份与恢复类型定义在 `src/types/backup.ts`，实现位于 `electron/backup/backupService.ts` 与 `electron/backup/zipArchive.ts`（严格排除 `safeStorage` 加密的 AI/搜索 API Key）
+- `src/utils/syncFilters.ts`、`src/shared/expandedSyncNormalization.ts`、`deletedAt` 与 `updatedAt` 保留为本地软删除过滤与数据规范化工具
 
 ### 3.3 代码与测试约束
 
@@ -99,15 +90,15 @@ LifeManager 是一个面向个人成长与生活管理的桌面应用，核心�
 ### 3.4 架构演进约束
 
 - 禁止为了缩短当前实现路径，而选择会明显削弱后续发展空间的方案
-- 涉及账号、云同步、移动端、存储、共享协议的决策时，优先选择职责清晰、边界稳定、可迁移、可测试的正统架构
-- 新增功能、较大行为修改、跨模块改动、跨进程/持久化/同步边界改动，以及任何需要多文件协同的重构，必须先写详细实施计划文档并自检准确完整后，才允许开始写代码。没有计划文档时绝对禁止直接实现。
+- 涉及本地存储、备份恢复、共享类型或跨进程边界的决策时，优先选择职责清晰、边界稳定、可迁移、可测试的正统架构
+- 新增功能、较大行为修改、跨模块改动、跨进程/持久化/备份边界改动，以及任何需要多文件协同的重构，必须先写详细实施计划文档并自检准确完整后，才允许开始写代码。没有计划文档时绝对禁止直接实现。
 - 详细计划文档必须具体到原子步骤，至少包含：目标、架构取舍、涉及文件、每步要做什么、测试/验证命令、提交切片、验收清单；不得只写笼统方案或口头计划。
 - 新增功能或修复 bug 时，不得默认固化为“最小补丁优先”。如果存在改动更大、但对整体架构更合适、后续发展更友好的方案，应主动提出重构建议。
 - 重构建议不受“必须小改”的默认心智限制；只要能明显改善边界稳定性、复用性、可维护性、测试性或未来扩展路径，可以建议较大范围重构。
 - 在准备打补丁之前，必须先做一次方案级思考与规划：比较“局部补丁”与“更大改动但更稳妥”的路线，再决定是否落补丁。
 - 允许阶段性过渡方案，但前提是：
-  - 不锁死未来向 `apps/desktop`、`apps/mobile`、`apps/server` 与共享 package 演进的路径
-  - 不破坏 repository / command / sync contract 这类已建立的边界
+  - 不锁死未来桌面端存储与共享 package 的演进路径
+  - 不破坏 repository / command / storage / backup 这类已建立的边界
   - 不引入未来必须大规模回滚的数据模型或 API 形态
 - 当“更快但会留下结构性死角”和“稍慢但长期正确”冲突时，默认选择后者；只有用户明确接受短期折中，才允许例外
 
@@ -177,17 +168,13 @@ LifeManager 是一个面向个人成长与生活管理的桌面应用，核心�
 - 对应模块文档
 - 必要时补读 `ARCHITECTURE`、`DATA_MODEL`
 
-如果任务是在续接当前桌面端同步主线、更新同步文档或判断当前阶段进度，再额外先读：
+如果任务涉及本地备份、恢复或数据迁移，再额外先读：
 
-- `docs/ai/ARCHITECTURE.md`（同步流 / 同步边界）
+- `docs/ai/ARCHITECTURE.md`（本地备份与恢复流）
 - `docs/ai/LOCATIONS.md`、`docs/ai/FEATURE_MAP.md`
-- `src/services/syncManager.ts`、`syncRepository.ts`、`syncHttpTransport.ts`
-- `apps/server/src/modules/auth|devices|sync/*`
-- `apps/server/test/*.sync-spec.ts`
-- `src/types/sync.ts`
-
-> 说明：历史 Beta v1 同步计划文档未随仓库保留，不要引用不存在的
-> docs/plans/2026-03-25-beta-v1-sync-stage-handoff.md 或 docs/architecture/sync-*beta-v1.md 等路径。
+- `electron/backup/zipArchive.ts`、`electron/backup/backupService.ts`
+- `electron/db.ts`（`swapMainSqliteFile`）、`electron/journalLibrary.ts`（`reconcileJournalLibraryMirror`）
+- `src/types/backup.ts`
 
 ### 4.4 Bug 修复 / 异常行为
 
@@ -217,8 +204,6 @@ npm run lint
 npm run test
 npm run test:renderer
 npm run test:electron
-npm run server:build
-npm run server:test
 npm run migrate
 ```
 

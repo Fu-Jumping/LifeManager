@@ -2,7 +2,7 @@
 
 适用范围：理解进程边界、IPC、持久化和页面层关系
 
-最后更新时间：2026-10-18
+最后更新时间：2026-12-11
 
 建议先读：`PROJECT_OVERVIEW.md`
 
@@ -10,17 +10,11 @@
 
 ## 1. 执行模型
 
-LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”的双侧结构。
-
-桌面端仍是标准 Electron 三层结构：
+LifeManager 是纯本地桌面端 Electron 应用，采用标准 Electron 三层结构（云同步服务端与客户端同步链路已退役）：
 
 1. 主进程：`electron/main.ts`
 2. 预加载：`electron/preload.ts`
 3. 渲染进程：`src/*`
-
-服务端单独位于：
-
-4. `apps/server/*`
 
 ## 2. 主进程职责
 
@@ -32,6 +26,7 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 - 注册媒体授权与图片保存相关能力
 - 注册 AI 解析与 provider 校验相关 IPC
 - 注册专注会话运行态与专注悬浮窗 IPC
+- 注册本地完整备份与恢复 IPC（`backup:*`）
 - 初始化 DB
 - 连接 Notes 和 JournalLibrary handler
 
@@ -41,6 +36,8 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 - `electron/db.ts`
 - `electron/notes.ts`
 - `electron/journalLibrary.ts`
+- `electron/backup/zipArchive.ts`
+- `electron/backup/backupService.ts`
 - `electron/focusSessionRuntime.ts`
 - `electron/focusSessionCommandAdapter.ts`
 - `electron/focusFloatingWindow.ts`
@@ -57,6 +54,7 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 - `dbUpdate`
 - `dbReplaceAll`
 - `dbClearAll`
+- 本地备份与恢复：`backupExportPackage`（`backup:export-package`）、`backupExportJson`（`backup:export-json`）、`backupPickAndInspect`（`backup:pick-and-inspect`）、`backupRestorePackage`（`backup:restore-package`）
 - `ai:parse-input`
 - `ai:validate-connection`
 - `ai:discover-models`
@@ -121,14 +119,7 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 - 纯 helper / 派生逻辑
 - 页面或模块级 orchestration
 
-其中同步相关新增服务主要集中在：
-
-- `authSessionStore.ts`
-- `syncManager.ts`
-- `syncClient.ts`
-- `syncRepository.ts`
-- `syncHttpTransport.ts`
-- `deviceDiagnostics.ts`
+本地软删除过滤与数据规范化工具保留在 `src/utils/syncFilters.ts` 与 `src/shared/expandedSyncNormalization.ts`（基于本地 `deletedAt` / `updatedAt` 字段，不涉及云同步）。
 
 ### 4.3 组件层
 
@@ -148,7 +139,7 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 补充约束：
 
 - 主进程 `db:update` 写入后会通过 `db:updated` 把 `{ key, value }` 广播给其它 renderer window；发起窗口仍由 `src/services/db.ts` 本地派发 `DB_UPDATED_EVENT`。
-- 这个跨窗口广播目前用于独立专注悬浮窗实时响应主窗口里的 `settings` 变更，不能替代同步协议或 command 层 source of truth。
+- 这个跨窗口广播目前用于独立专注悬浮窗实时响应主窗口里的 `settings` 变更，不能替代 command 层 source of truth。
 
 ### 5.2 Notes 文件系统流
 
@@ -170,23 +161,21 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 4. `electron/journalLibrary.ts`
 5. 存储层 `journals`（SQLite `journals` 表）与 Markdown 镜像同步
 
-### 5.4 正式同步流
+### 5.4 本地备份与恢复流
 
-设置边界在这条链路上有一个额外约束：
+本地完整备份与恢复覆盖 SQLite 主库、Notes 工作区及安全偏好，同时严格隔离加密密钥：
 
-- `settings` 虽然统一存一份，但命令层必须继续区分 `userSettings` 与 `deviceSettings`
-- `userSettings` 的路径级变更由 `src/commands/settings.ts` 结合 `src/shared/settings.ts` 写入 `syncMetadata`
-- `deviceSettings` 继续只在本地生效，不进入当前跨端第一波真源
-- 因此看到设置保存逻辑时，要优先判断“它会不会影响同步 metadata”，而不是只看它有没有落到 `settings`
-
-典型路径：
-
-1. UI 入口在 `src/components/UserOptionsModalContent.tsx`
-2. 同步编排由 `src/services/syncManager.ts` 负责
-3. 本地待推与本地 apply 由 `src/services/syncRepository.ts` 负责
-4. HTTP 传输由 `src/services/syncHttpTransport.ts` 负责
-5. 服务端入口位于 `apps/server/src/modules/auth|devices|sync/*`
-6. 服务端数据落点位于 `apps/server/prisma/schema.prisma`
+1. UI 入口位于 `src/components/UserOptionsModalContent.tsx` 与 `src/components/settings/UserOptionsDataTab.tsx`
+2. 类型定义在 `src/types/backup.ts`，预加载桥接 `electron/preload.ts` 与 `src/global.d.ts` 暴露 4 个 IPC 通道：
+   - `backup:export-package`（导出 `.zip` 完整备份包）
+   - `backup:export-json`（导出 `.json` 整库快照）
+   - `backup:pick-and-inspect`（选择文件并校验元数据/摘要）
+   - `backup:restore-package`（执行强制应急备份并恢复）
+3. 归档底层 `electron/backup/zipArchive.ts` 提供零依赖 PKZIP 2.0 读写（基于 `node:zlib`，支持 STORED/DEFLATE、UTF-8 文件名、Zip-Slip 路径校验、CRC32 与资源上限防护）
+4. 业务编排 `electron/backup/backupService.ts`：
+   - 导出 `.zip` 时通过 `db.backup()` 截取 SQLite v2 在线热快照 `lifemanager.db`（设 `journal_mode = DELETE` 并过期挂起的 `agent_pending_runs`；JSON 回退模式写 `db-snapshot.json`），打包 Notes 工作区与 `.lifemanager/note-meta.json`、安全 `electron-store` 与渲染层 `localStorage` 偏好（`backup-prefs.json`），并写入含逐项 SHA-256 摘要的 `manifest.json`（`secretsExcluded: true`）
+   - 恢复前强制在 `<userData>/backups/pre-restore-*.zip` 生成应急备份；校验 `manifest.json` 与 SHA-256 后，通过 `swapMainSqliteFile`（`electron/db.ts`）原子替换主库（或回退写回 JSON 快照）、恢复 Notes 与安全偏好、调用 `reconcileJournalLibraryMirror` 对账日记库镜像，并触发 FTS5 索引重建（`syncFtsAfterRestore`）
+5. `safeStorage` 加密的 AI 与联网搜索 API Key（`electron/ai/secretStore.ts`）永远不写入备份包，恢复后提示用户重新核对/填写密钥（`apiKeysExcludedNotice: true`）
 
 ### 5.5 AI 解析流
 
@@ -214,9 +203,9 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 
 - 专注会话运行态的唯一 source of truth 是主进程 runtime，renderer 不再自行维护 interval 或直接保存 focus log。
 - 主页面和悬浮窗都订阅 `focus-session:snapshot`，UI 状态来自同一份 `FocusSessionSnapshot`。
-- 基础显示偏好属于 `settings.focus.display`，进入 userSettings 路径级同步；普通主卡、全屏沉浸窗和悬浮窗必须消费同一显示计算结果。
+- 基础显示偏好属于 `settings.focus.display`，保存于 `DBData.settings`；普通主卡、全屏沉浸窗和悬浮窗必须消费同一显示计算结果。
 - `FocusSessionSnapshot` 不承载字体、真实时钟、秒数、字号或悬浮窗版式等 UI 偏好，避免 runtime 混入 renderer 显示策略。
-- 悬浮窗位置和悬浮窗本地显示偏好属于设备本地偏好，存储键为 `focusFloatingWindow.bounds` 和 `focusFloatingWindow.display`，不进入同步合同。
+- 悬浮窗位置和悬浮窗本地显示偏好属于设备本地偏好，由 `electron-store` 保存，键为 `focusFloatingWindow.bounds` 和 `focusFloatingWindow.display`（其中 `focusFloatingWindow.display` 随安全 `electron-store` 偏好纳入本地完整备份）。
 - `focusFloatingWindow.display` 包含 `layoutPreset / showTargetName / width / height`；三档预设为 `compact 220x96`、`standard 260x128`、`bar 320x72`，切换预设时会重置实际宽高。
 - 悬浮窗宽高范围限制为 `220..420` 与 `72..220`，主进程按实际尺寸重新约束 bounds；renderer 由实际尺寸推导 `bar / stack / standard` 响应式布局。
 - 悬浮窗窗口本体使用非透明、非白色背景、`roundedCorners:true` 与 `thickFrame:true`，让 Windows 原生窗口边缘和四角负责真实 resize 命中；入口层和 renderer 层必须保证 `html / body / #root / main` 使用同源 chrome 背景并填满视口，不自绘第二套固定外框、白边或描线。renderer 使用整卡 `-webkit-app-region: drag` 交给 Electron 原生拖动，按钮区 `no-drag`；renderer 不再渲染贴边 resize 热区，也不在 `pointermove` 中高频调用窗口 move/resize IPC。
@@ -233,7 +222,7 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
   2. 仅 `db.json` 存在 → 首启自动迁移（`electron/storage/jsonMigrator.ts`）。
   3. 都不存在（全新安装）→ 新建库并种入 26 键空库 + 三个 starter habits（对齐旧 JSON 路径的初始数据）。
 - 首启自动迁移：只认 `db.json` 本体（目录内 `db.json.import-backup-*` 旧快照与仓库内评测快照一律不作为迁移基线）；迁移前复制备份 `db.json.pre-sqlite-<时间戳>` 并写同名 `.md5`；单事务写库后做「内存比对 + 重连读回比对」双层校验，通过后删除原 `db.json`（其逐字节备份即唯一备份）；任一步失败删除半成品库并回退 JSON 路径，全程幂等（已有可用库时直接跳过，不重复导入）。
-- 备份口径：SQLite 显式保持默认 DELETE journal 模式（不启用 WAL），保证「应用关闭后数据库就是单个自洽文件」——机器级备份与评测备份只需复制 `lifemanager.db` 单文件并比对 md5；用户可见导出仍走渲染层整库 JSON 快照，导入 / 导出对用户零感知。
+- 备份口径：SQLite 显式保持默认 DELETE journal 模式（不启用 WAL），保证「应用关闭后数据库就是单个自洽文件」——机器级备份与评测备份可复制 `lifemanager.db` 单文件并比对 md5；应用内正式导出支持完整 `.zip` 备份包（`backup:export-package`，含 `db.backup()` 热快照 + Notes 工作区 + 安全偏好 + `manifest.json`）与 `.json` 整库快照（`backup:export-json`）。
 
 ## 6. 当前关键边界
 
@@ -255,23 +244,16 @@ LifeManager 当前是“桌面端 Electron 应用 + 仓库内同步服务端”�
 - 样式变量主要落在 `src/styles/themes.css`
 - 页面与组件再通过 CSS 变量消费
 
-### 6.4 同步边界
+### 6.4 本地备份与密钥隔离边界
 
-- 共享同步协议类型位于 `src/types/sync.ts`
-- 桌面端不直接写远端表，只通过正式 `push / pull` API 与服务端交互
-- 服务端负责：
-  - Bearer JWT 认证校验
-  - 设备归属与生命周期
-  - `sync_records` 持久化
-  - `sync_cursors` 持久化
-- 桌面端负责：
-  - 本地待推准备
-  - 本地拉取应用
-  - 登录态与设备状态壳层
+- 云同步客户端与同步服务端已退役，桌面端运行与备份恢复均纯本地完成，不连接外部同步服务端
+- 本地完整备份包（`.zip`）涵盖 SQLite 主库热快照、Notes 工作区（含 `.lifemanager/note-meta.json`）以及安全偏好（`backup-prefs.json`），并通过 `manifest.json` 的逐文件 SHA-256 校验完整性
+- `safeStorage` 加密存储的 AI 接口密钥与联网搜索密钥（`electron/ai/secretStore.ts`）严格排除在任何备份导出之外（`secretsExcluded: true`、`apiKeysExcludedNotice: true`）
+- `src/utils/syncFilters.ts`、`src/shared/expandedSyncNormalization.ts`、`deletedAt` 与 `updatedAt` 仅承担本地软删除过滤、回收与记录规范化职责
 
 ### 6.5 本地专属能力边界
 
-- `window.notesAPI` 对应的是本地文件系统工作区，不是同步域
-- `window.electronAPI.selectMedia / authorizeMediaPaths / getPathForFile` 对应的是本地桌面文件能力，不是跨端共享数据
-- `JournalLibrary` 仍然是 `journals` 的本地镜像桥，不是独立主数据源
-- 默认导出路径、本地媒体素材、窗口 / 托盘行为等内容继续保持本地，不纳入当前跨端第一波设计
+- `window.notesAPI` 对应本地文件系统工作区，其 Markdown 文件与 `.lifemanager/note-meta.json` 随完整 `.zip` 本地备份打包与恢复
+- `window.electronAPI.selectMedia / authorizeMediaPaths / getPathForFile` 对应本地桌面文件能力
+- `JournalLibrary` 仍然是 `journals` 的本地镜像桥，恢复后通过 `reconcileJournalLibraryMirror` 对账，不是独立主数据源
+- 本地媒体素材、窗口大小/位置（`focusFloatingWindow.bounds`）与加密密钥继续保持设备本机状态
