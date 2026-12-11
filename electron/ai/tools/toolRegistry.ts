@@ -1,0 +1,178 @@
+import { freezeToolDefinitions } from '../toolSchemaFreeze';
+import type {
+  AgentRegisteredTool,
+  AgentToolBus,
+  AgentToolContext,
+  AgentToolDefinition,
+  AgentToolExecutionOutcome,
+} from './toolContract';
+
+const compareLexicographical = (left: string, right: string): number => {
+  if (left < right) {
+    return -1;
+  }
+  if (left > right) {
+    return 1;
+  }
+  return 0;
+};
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const buildAbortedOutcome = (): AgentToolExecutionOutcome => ({
+  kind: 'blocked',
+  code: 'error',
+  message: '调用已取消（运行已中止）',
+  recoverable: false,
+});
+
+/**
+ * 创建 AI Agent 统一工具注册中心与执行总线。
+ *
+ * 设计要点：
+ * - 构造期按 `definition.name` 字典升序规范化并冻结工具定义，保证多轮 Prompt 前缀缓存字节级稳定；
+ * - 严格拒绝重名工具注册；
+ * - 对外暴露清单默认屏蔽 `tier_c`，并在 `executeToolCall` 内按中止信号 -> 存在性 -> 授权白名单 ->
+ *   Tier C 禁令 -> 参数校验的顺序执行强门禁。
+ */
+export const createAgentToolRegistry = (
+  tools: readonly AgentRegisteredTool[],
+): AgentToolBus => {
+  const toolMap = new Map<string, AgentRegisteredTool>();
+  const sortedTools: AgentRegisteredTool[] = [];
+
+  for (const tool of tools) {
+    const rawName = tool?.definition?.name;
+    if (typeof rawName !== 'string' || rawName.trim().length === 0) {
+      throw new Error('工具注册失败：definition.name 必须是非空字符串');
+    }
+    const name = rawName.trim();
+    if (name !== rawName) {
+      throw new Error(`工具注册失败：工具名「${rawName}」不能包含首尾空白`);
+    }
+    if (toolMap.has(name)) {
+      throw new Error(`工具注册失败：检测到重复工具名「${name}」`);
+    }
+
+    const frozenDefinition = freezeToolDefinitions([tool.definition]).tools[0];
+    const registered: AgentRegisteredTool = {
+      ...tool,
+      definition: frozenDefinition,
+    };
+
+    toolMap.set(name, registered);
+    sortedTools.push(registered);
+  }
+
+  sortedTools.sort((left, right) =>
+    compareLexicographical(left.definition.name, right.definition.name),
+  );
+
+  const listDefinitions = (allowedTools?: ReadonlySet<string>): AgentToolDefinition[] =>
+    sortedTools
+      .filter((tool) => {
+        if (tool.riskTier === 'tier_c') {
+          return false;
+        }
+        if (allowedTools !== undefined && !allowedTools.has(tool.definition.name)) {
+          return false;
+        }
+        return true;
+      })
+      .map((tool) => tool.definition);
+
+  const getTool = (name: string): AgentRegisteredTool | undefined => toolMap.get(name);
+
+  const executeToolCall = async (
+    call: { id: string; name: string; args: Record<string, unknown> },
+    ctx: AgentToolContext,
+  ): Promise<AgentToolExecutionOutcome> => {
+    if (ctx.signal?.aborted) {
+      return buildAbortedOutcome();
+    }
+
+    const tool = toolMap.get(call.name);
+    if (!tool) {
+      return {
+        kind: 'blocked',
+        code: 'not_found',
+        message: `未找到工具：${call.name}`,
+        recoverable: true,
+      };
+    }
+
+    if (ctx.allowedTools !== undefined && !ctx.allowedTools.has(call.name)) {
+      return {
+        kind: 'blocked',
+        code: 'tool_not_allowed',
+        message: `当前会话未授权调用工具：${call.name}`,
+        recoverable: false,
+      };
+    }
+
+    if (tool.riskTier === 'tier_c') {
+      return {
+        kind: 'blocked',
+        code: 'tier_c_forbidden',
+        message: `工具 ${call.name} 属于 Tier C 高危操作，严禁 AI 调用`,
+        recoverable: false,
+      };
+    }
+
+    if (call.args !== undefined && !isPlainObject(call.args)) {
+      return {
+        kind: 'blocked',
+        code: 'invalid_args',
+        message: '工具参数必须是 JSON 对象',
+        recoverable: true,
+      };
+    }
+
+    const rawArgs = call.args ?? {};
+    let normalizedArgs: Record<string, unknown> = rawArgs;
+    if (tool.validateArgs) {
+      const validation = tool.validateArgs(rawArgs);
+      if (!validation.ok) {
+        return {
+          kind: 'blocked',
+          code: 'invalid_args',
+          message: validation.error,
+          recoverable: true,
+        };
+      }
+      normalizedArgs = validation.normalized;
+    }
+
+    const toolCtx: AgentToolContext = {
+      ...ctx,
+      currentToolCallId: call.id,
+    };
+
+    try {
+      const outcome = await tool.execute(normalizedArgs, toolCtx);
+      if (ctx.signal?.aborted) {
+        return buildAbortedOutcome();
+      }
+      return outcome;
+    } catch (error) {
+      if (ctx.signal?.aborted) {
+        return buildAbortedOutcome();
+      }
+      return {
+        kind: 'blocked',
+        code: 'error',
+        message: error instanceof Error && error.message.trim()
+          ? error.message
+          : `工具 ${call.name} 执行失败`,
+        recoverable: true,
+      };
+    }
+  };
+
+  return {
+    listDefinitions,
+    getTool,
+    executeToolCall,
+  };
+};

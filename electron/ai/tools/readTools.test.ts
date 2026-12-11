@@ -1,0 +1,760 @@
+// @vitest-environment node
+import Database from 'better-sqlite3';
+import { describe, expect, it, vi } from 'vitest';
+import type { DBData } from '../../../src/types';
+import { createAgentMemoryRepository } from '../../storage/agentMemoryRepository';
+import { createFtsIndexRepository } from '../../storage/ftsIndexRepository';
+import { ensureSchema } from '../../storage/schema';
+import type { AIWebSearchService } from '../webSearch';
+import type { AgentToolContext } from './toolContract';
+import { createAgentToolRegistry } from './toolRegistry';
+import { createReadTools } from './readTools';
+
+const ISO = '2026-10-18T08:00:00.000Z';
+
+const makeContext = (overrides: Partial<AgentToolContext> = {}): AgentToolContext => ({
+  runId: 'run-read-1',
+  sessionId: 'session-read-1',
+  nowIso: '2026-10-18T10:00:00.000Z',
+  userInput: '帮我查一下最近的记录',
+  ...overrides,
+});
+
+const buildSampleSnapshot = (): DBData => ({
+  tasks: [
+    {
+      id: 't1',
+      title: '完成高数作业',
+      description: '第三章积分练习',
+      status: 'todo',
+      planDate: '2026-10-18',
+      dateMode: 'single',
+      isDailyPlan: true,
+      estimatedTime: 60,
+      timeSpent: 20,
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+    {
+      id: 't2',
+      title: '逾期任务：整理简历',
+      status: 'todo',
+      planDate: '2026-10-15',
+      dateMode: 'single',
+      isDailyPlan: true,
+      estimatedTime: 45,
+      timeSpent: 0,
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+    {
+      id: 't3',
+      title: '已完成任务：晨跑打卡',
+      status: 'completed',
+      planDate: '2026-10-18',
+      dateMode: 'single',
+      isDailyPlan: true,
+      timeSpent: 30,
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+    {
+      id: 't-range',
+      title: '跨天项目：AI Agent 开发',
+      status: 'in_review',
+      startDate: '2026-10-16',
+      endDate: '2026-10-20',
+      dateMode: 'range',
+      isDailyPlan: false,
+      timeSpent: 120,
+      progressConfig: {
+        type: 'count',
+        total: 10,
+        unit: '步',
+        currentCount: 4,
+        logs: [{ date: '2026-10-16', value: 1, absoluteValue: 1, timestamp: 1 }],
+      },
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+    {
+      id: 't-deleted',
+      title: '已删除高数草稿',
+      status: 'todo',
+      planDate: '2026-10-18',
+      dateMode: 'single',
+      isDailyPlan: true,
+      timeSpent: 0,
+      createdAt: ISO,
+      updatedAt: ISO,
+      deletedAt: ISO,
+    },
+  ],
+  habits: [
+    {
+      id: 'h1',
+      title: '早睡早起',
+      type: 'boolean',
+      goal: 1,
+      unit: '次',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: ISO,
+    },
+    {
+      id: 'h-deleted',
+      title: '已删除习惯',
+      type: 'boolean',
+      goal: 1,
+      unit: '次',
+      frequency: { type: 'daily' },
+      archived: false,
+      createdAt: ISO,
+      deletedAt: ISO,
+    },
+  ],
+  habitRecords: [
+    { id: 'hr1', habitId: 'h1', date: '2026-10-18', value: 1, completed: true },
+    { id: 'hr-del', habitId: 'h1', date: '2026-10-18', value: 1, completed: true, deletedAt: ISO },
+  ],
+  focusLogs: [
+    {
+      id: 'f1',
+      taskId: 't1',
+      date: '2026-10-18',
+      startTime: '09:00',
+      endTime: '09:45',
+      duration: 45,
+      tag: '高数',
+    },
+    {
+      id: 'f2',
+      date: '2026-10-17',
+      startTime: '14:00',
+      endTime: '15:00',
+      duration: 60,
+      tag: '编程',
+    },
+    {
+      id: 'f-del',
+      date: '2026-10-18',
+      startTime: '20:00',
+      endTime: '21:00',
+      duration: 60,
+      tag: '高数',
+      deletedAt: ISO,
+    },
+  ],
+  sleepRecords: [
+    {
+      id: 's1',
+      date: '2026-10-18',
+      bedTime: '23:20',
+      wakeTime: '07:20',
+      duration: 480,
+      quality: 4,
+      tags: ['规律'],
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+    {
+      id: 's2',
+      date: '2026-10-17',
+      bedTime: '00:30',
+      wakeTime: '06:30',
+      duration: 360,
+      quality: 2,
+      tags: ['熬夜'],
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+  ],
+  dietRecords: [
+    {
+      id: 'd1',
+      date: '2026-10-18',
+      time: '08:15',
+      type: 'breakfast',
+      name: '牛奶燕麦鸡蛋',
+      image: 'data:image/png;base64,HUGE_BASE64_DATA',
+      tags: ['homemade', 'healthy'],
+      feeling: 'perfect',
+      cost: 12.5,
+      healthScore: 5,
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+  ],
+  waterRecords: [
+    {
+      id: 'w1',
+      date: '2026-10-18',
+      amount: 1800,
+      goal: 2000,
+      goalUpdatedAt: ISO,
+      intakes: [
+        { intakeId: 'i1', time: '09:00', amount: 500, createdAt: ISO, updatedAt: ISO },
+        { intakeId: 'i-del', time: '10:00', amount: 300, createdAt: ISO, updatedAt: ISO, deletedAt: ISO },
+      ],
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+  ],
+  countdowns: [
+    {
+      id: 'cd1',
+      title: '英语六级考试',
+      targetDate: '2026-10-25',
+      category: '考试',
+      createdAt: ISO,
+    },
+    {
+      id: 'cd-far',
+      title: '寒假返乡',
+      targetDate: '2026-12-25',
+      category: '生活',
+      createdAt: ISO,
+    },
+  ],
+  journals: {
+    '2026-10-10': {
+      date: '2026-10-10',
+      lifeLog: '上周去了图书馆自习。',
+      mood: '平静',
+      updatedAt: ISO,
+    },
+    '2026-10-18': {
+      date: '2026-10-18',
+      lifeLog: 'A'.repeat(420),
+      mood: '充实',
+      starred: true,
+      updatedAt: ISO,
+    },
+  },
+  courses: [],
+  courseExceptions: [],
+  semesters: [],
+  weeklyReviews: [
+    {
+      id: 'wr1',
+      startDate: '2026-10-12',
+      endDate: '2026-10-18',
+      content: '本周高数推进顺利，睡眠也改善了。',
+      nextWeekPlan: '下周开始刷真题。',
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+  ],
+  reflectionLetters: [
+    {
+      id: 'rl1',
+      weekStart: '2026-10-05',
+      weekEnd: '2026-10-11',
+      generatedAt: ISO,
+      observations: [
+        {
+          dimension: 'focus',
+          text: '你在图书馆的专注时长明显更高。',
+          dataStatus: 'sufficient',
+          evidence: ['2026-10-10'],
+        },
+      ],
+      suggestedAction: {
+        title: '固定每周去图书馆两次',
+        status: 'suggested',
+      },
+      encouragement: '继续保持。',
+      privacyLevel: 'S1-local',
+      derivedFrom: ['focus'],
+      createdAt: ISO,
+      updatedAt: ISO,
+    },
+  ],
+  progressRecords: [
+    {
+      id: 'pr1',
+      taskId: 't-range',
+      date: '2026-10-18',
+      unitType: 'minute',
+      delta: 45,
+      note: '推进工具层实现',
+      createdAt: ISO,
+    },
+  ],
+});
+
+describe('readTools', () => {
+  it('records.query filters soft-deleted records, matches collection dates, compacts payload, and computes aggregates', async () => {
+    const bus = createAgentToolRegistry(
+      createReadTools({ getSnapshot: buildSampleSnapshot }),
+    );
+
+    const taskQuery = await bus.executeToolCall(
+      {
+        id: 'q1',
+        name: 'records.query',
+        args: {
+          collection: 'tasks',
+          dateRange: { start: '2026-10-18', end: '2026-10-18' },
+          aggregate: 'groupByStatus',
+        },
+      },
+      makeContext(),
+    );
+
+    expect(taskQuery.kind).toBe('ok');
+    if (taskQuery.kind === 'ok') {
+      const data = taskQuery.data as {
+        items: Array<Record<string, unknown>>;
+        total: number;
+        aggregateResult: Record<string, number>;
+      };
+      // 命中 t1, t3, 以及跨天任务 t-range（排除已删除 t-deleted 和不在今天的 t2）
+      expect(data.total).toBe(3);
+      expect(data.items.map((item) => item.id)).not.toContain('t-deleted');
+      const rangeTask = data.items.find((item) => item.id === 't-range');
+      expect(rangeTask?.progressConfig).toBeUndefined();
+      expect(rangeTask?.progressSummary).toEqual({
+        type: 'count',
+        total: 10,
+        unit: '步',
+        currentCount: 4,
+      });
+      expect(data.aggregateResult).toEqual({
+        todo: 1,
+        completed: 1,
+        in_review: 1,
+      });
+    }
+
+    const focusQuery = await bus.executeToolCall(
+      {
+        id: 'q2',
+        name: 'records.query',
+        args: {
+          collection: 'focusLogs',
+          keyword: '高数',
+          aggregate: 'sumDuration',
+        },
+      },
+      makeContext(),
+    );
+    expect(focusQuery.kind).toBe('ok');
+    if (focusQuery.kind === 'ok') {
+      const data = focusQuery.data as {
+        total: number;
+        aggregateResult: { count: number; totalDurationMinutes: number };
+      };
+      expect(data.total).toBe(1);
+      expect(data.aggregateResult).toEqual({ count: 1, totalDurationMinutes: 45 });
+    }
+
+    const sleepQuery = await bus.executeToolCall(
+      {
+        id: 'q3',
+        name: 'records.query',
+        args: { collection: 'sleepRecords', aggregate: 'avgQuality' },
+      },
+      makeContext(),
+    );
+    expect(sleepQuery.kind).toBe('ok');
+    if (sleepQuery.kind === 'ok') {
+      const data = sleepQuery.data as {
+        aggregateResult: { count: number; avgQuality: number };
+      };
+      expect(data.aggregateResult).toEqual({ count: 2, avgQuality: 3 });
+    }
+
+    const dietQuery = await bus.executeToolCall(
+      { id: 'q4', name: 'records.query', args: { collection: 'dietRecords' } },
+      makeContext(),
+    );
+    expect(dietQuery.kind).toBe('ok');
+    if (dietQuery.kind === 'ok') {
+      const item = (dietQuery.data as { items: Array<Record<string, unknown>> }).items[0];
+      expect(item?.image).toBeUndefined();
+      expect(item?.hasImage).toBe(true);
+    }
+
+    const badRange = await bus.executeToolCall(
+      {
+        id: 'q5',
+        name: 'records.query',
+        args: {
+          collection: 'tasks',
+          dateRange: { start: '2026-10-20', end: '2026-10-10' },
+        },
+      },
+      makeContext(),
+    );
+    expect(badRange).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+  });
+
+  it('records.search_fulltext uses ftsRepo when available and falls back safely when null', async () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const ftsRepo = createFtsIndexRepository(db);
+    const snapshot = buildSampleSnapshot();
+    ftsRepo.syncRecordsFromSnapshot(snapshot);
+
+    const busWithFts = createAgentToolRegistry(
+      createReadTools({ getSnapshot: () => snapshot, ftsRepo }),
+    );
+    const ftsOutcome = await busWithFts.executeToolCall(
+      {
+        id: 'fts-1',
+        name: 'records.search_fulltext',
+        args: { query: '图书馆', sourceTypes: ['journal', 'reflectionLetter'] },
+      },
+      makeContext(),
+    );
+    expect(ftsOutcome.kind).toBe('ok');
+    if (ftsOutcome.kind === 'ok') {
+      const data = ftsOutcome.data as {
+        usedFts: boolean;
+        results: Array<{ recordKey: string }>;
+      };
+      expect(data.usedFts).toBe(true);
+      expect(data.results.map((r) => r.recordKey)).toEqual(
+        expect.arrayContaining(['journal:2026-10-10', 'reflectionLetter:rl1']),
+      );
+    }
+    db.close();
+
+    const busFallback = createAgentToolRegistry(
+      createReadTools({ getSnapshot: () => snapshot, ftsRepo: null }),
+    );
+    const fallbackOutcome = await busFallback.executeToolCall(
+      {
+        id: 'fts-2',
+        name: 'records.search_fulltext',
+        args: { query: '高数', startDate: '2026-10-12', endDate: '2026-10-18' },
+      },
+      makeContext(),
+    );
+    expect(fallbackOutcome.kind).toBe('ok');
+    if (fallbackOutcome.kind === 'ok') {
+      const data = fallbackOutcome.data as {
+        usedFts: boolean;
+        results: Array<{ recordKey: string }>;
+      };
+      expect(data.usedFts).toBe(false);
+      expect(data.results.map((r) => r.recordKey)).toEqual(
+        expect.arrayContaining(['task:t1', 'weeklyReview:wr1']),
+      );
+      expect(data.results.map((r) => r.recordKey)).not.toContain('task:t-deleted');
+    }
+  });
+
+  it('journal.read_range truncates snippet in summary_list and preserves full lifeLog in full_entries', async () => {
+    const bus = createAgentToolRegistry(
+      createReadTools({ getSnapshot: buildSampleSnapshot }),
+    );
+
+    const summaryOutcome = await bus.executeToolCall(
+      {
+        id: 'j1',
+        name: 'journal.read_range',
+        args: { mode: 'summary_list' },
+      },
+      makeContext(),
+    );
+    expect(summaryOutcome.kind).toBe('ok');
+    if (summaryOutcome.kind === 'ok') {
+      const entries = (summaryOutcome.data as {
+        entries: Array<{ date: string; snippet: string; length: number }>;
+      }).entries;
+      expect(entries.map((e) => e.date)).toEqual(['2026-10-18', '2026-10-10']);
+      expect(entries[0]!.length).toBe(420);
+      expect(entries[0]!.snippet.length).toBeLessThanOrEqual(160);
+    }
+
+    const fullOutcome = await bus.executeToolCall(
+      {
+        id: 'j2',
+        name: 'journal.read_range',
+        args: { mode: 'full_entries', startDate: '2026-10-18', endDate: '2026-10-18' },
+      },
+      makeContext(),
+    );
+    expect(fullOutcome.kind).toBe('ok');
+    if (fullOutcome.kind === 'ok') {
+      const entry = (fullOutcome.data as {
+        entries: Array<{ lifeLog: string; mood: string; starred: boolean }>;
+      }).entries[0]!;
+      expect(entry.lifeLog).toBe('A'.repeat(420));
+      expect(entry.mood).toBe('充实');
+      expect(entry.starred).toBe(true);
+    }
+  });
+
+  it('context.get_daily_snapshot aggregates unified daily summary and upcoming 14d countdowns', async () => {
+    const bus = createAgentToolRegistry(
+      createReadTools({
+        getSnapshot: buildSampleSnapshot,
+        now: () => '2026-10-18T12:00:00.000Z',
+      }),
+    );
+
+    const outcome = await bus.executeToolCall(
+      { id: 'snap-1', name: 'context.get_daily_snapshot', args: {} },
+      makeContext(),
+    );
+    expect(outcome.kind).toBe('ok');
+    if (outcome.kind === 'ok') {
+      const data = outcome.data as {
+        date: string;
+        tasks: { plannedCount: number; completedCount: number; overdueCount: number };
+        sleep: { totalDurationMinutes: number; averageQuality: number };
+        diet: { count: number; totalCost: number };
+        water: { amount: number; goal: number; intakeCount: number };
+        habits: { totalActiveHabits: number; completedCount: number };
+        focus: { totalMinutes: number; sessionCount: number };
+        journal: { exists: boolean; mood: string };
+        upcomingCountdowns: Array<{ id: string; daysRemaining: number }>;
+      };
+      expect(data.date).toBe('2026-10-18');
+      expect(data.tasks).toMatchObject({ plannedCount: 3, completedCount: 1, overdueCount: 1 });
+      expect(data.sleep).toMatchObject({ totalDurationMinutes: 480, averageQuality: 4 });
+      expect(data.diet).toMatchObject({ count: 1, totalCost: 12.5 });
+      expect(data.water).toMatchObject({ amount: 1800, goal: 2000, intakeCount: 1 });
+      expect(data.habits).toMatchObject({ totalActiveHabits: 1, completedCount: 1 });
+      expect(data.focus).toMatchObject({ totalMinutes: 45, sessionCount: 1 });
+      expect(data.journal).toMatchObject({ exists: true, mood: '充实' });
+      expect(data.upcomingCountdowns).toEqual([
+        expect.objectContaining({ id: 'cd1', daysRemaining: 7 }),
+      ]);
+    }
+  });
+
+  it('memory.search and profile.get exclude excluded_from_ai items and degrade safely when memoryRepo is null', async () => {
+    const db = new Database(':memory:');
+    ensureSchema(db);
+    const memoryRepo = createAgentMemoryRepository(db);
+
+    memoryRepo.upsertProfileField({
+      fieldKey: 'wake_target',
+      category: 'wellness',
+      label: '目标起床时间',
+      valueText: '07:00',
+      actor: 'user',
+      privacyLevel: 'standard',
+    });
+    memoryRepo.upsertProfileField({
+      fieldKey: 'private_secret',
+      category: 'personal',
+      label: '隐私标记',
+      valueText: '绝不给AI',
+      actor: 'user',
+      privacyLevel: 'excluded_from_ai',
+    });
+
+    memoryRepo.addMemoryItem({
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '图书馆专注效果更好',
+      content: '在图书馆学习时平均每次可专注 60 分钟。',
+      privacyLevel: 'standard',
+    });
+    memoryRepo.addMemoryItem({
+      memoryType: 'episodic',
+      domain: 'study',
+      title: '隐私日记记忆',
+      content: '在图书馆写下的私人情绪',
+      privacyLevel: 'excluded_from_ai',
+    });
+
+    const bus = createAgentToolRegistry(
+      createReadTools({ getSnapshot: buildSampleSnapshot, memoryRepo }),
+    );
+
+    const memRes = await bus.executeToolCall(
+      { id: 'm1', name: 'memory.search', args: { query: '图书馆' } },
+      makeContext(),
+    );
+    expect(memRes.kind).toBe('ok');
+    if (memRes.kind === 'ok') {
+      const items = (memRes.data as { items: Array<Record<string, unknown>> }).items;
+      expect(items).toHaveLength(1);
+      expect(items[0]?.title).toBe('图书馆专注效果更好');
+      expect(items[0]?.segmentedText).toBeUndefined();
+    }
+
+    const profRes = await bus.executeToolCall(
+      { id: 'p1', name: 'profile.get', args: {} },
+      makeContext(),
+    );
+    expect(profRes.kind).toBe('ok');
+    if (profRes.kind === 'ok') {
+      const fields = (profRes.data as { fields: Array<{ fieldKey: string }> }).fields;
+      expect(fields.map((f) => f.fieldKey)).toEqual(['wake_target']);
+    }
+    db.close();
+
+    const busNoRepo = createAgentToolRegistry(
+      createReadTools({ getSnapshot: buildSampleSnapshot, memoryRepo: null }),
+    );
+    const noRepoMem = await busNoRepo.executeToolCall(
+      { id: 'm2', name: 'memory.search', args: { query: '图书馆' } },
+      makeContext(),
+    );
+    expect(noRepoMem).toMatchObject({
+      kind: 'ok',
+      data: { available: false, items: [], total: 0 },
+    });
+    const noRepoProf = await busNoRepo.executeToolCall(
+      { id: 'p2', name: 'profile.get', args: {} },
+      makeContext(),
+    );
+    expect(noRepoProf).toMatchObject({
+      kind: 'ok',
+      data: { available: false, fields: [], total: 0 },
+    });
+  });
+
+  it('web.search guards against private/internal queries and delegates public queries transparently', async () => {
+    const runSearch = vi.fn(async (query: string) => ({
+      ok: true,
+      status: 'disabled' as const,
+      message: `未开启：${query}`,
+      answer: '',
+      citations: [],
+    }));
+    const webSearch: AIWebSearchService = {
+      readConfig: () => ({ enabled: false, provider: 'tavily' }),
+      saveConfig: (cfg) => cfg,
+      runSearch,
+    };
+
+    const bus = createAgentToolRegistry(
+      createReadTools({ getSnapshot: buildSampleSnapshot, webSearch }),
+    );
+
+    const leakedPath = await bus.executeToolCall(
+      { id: 'w1', name: 'web.search', args: { query: 'C:\\Users\\alice\\secret.md' } },
+      makeContext(),
+    );
+    expect(leakedPath).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+    const leakedKey = await bus.executeToolCall(
+      { id: 'w2', name: 'web.search', args: { query: 'sk-1234567890abcdef' } },
+      makeContext(),
+    );
+    expect(leakedKey).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+    const tooLong = await bus.executeToolCall(
+      { id: 'w3', name: 'web.search', args: { query: 'x'.repeat(301) } },
+      makeContext(),
+    );
+    expect(tooLong).toMatchObject({ kind: 'blocked', code: 'invalid_args' });
+
+    expect(runSearch).not.toHaveBeenCalled();
+
+    const valid = await bus.executeToolCall(
+      { id: 'w4', name: 'web.search', args: { query: '番茄工作法 休息时长建议' } },
+      makeContext(),
+    );
+    expect(runSearch).toHaveBeenCalledWith('番茄工作法 休息时长建议', {
+      runId: 'run-read-1',
+      signal: undefined,
+    });
+    expect(valid).toMatchObject({
+      kind: 'ok',
+      data: { ok: true, status: 'disabled' },
+    });
+
+    const busNullWeb = createAgentToolRegistry(
+      createReadTools({ getSnapshot: buildSampleSnapshot, webSearch: null }),
+    );
+    const nullWebRes = await busNullWeb.executeToolCall(
+      { id: 'w5', name: 'web.search', args: { query: '番茄工作法' } },
+      makeContext(),
+    );
+    expect(nullWebRes).toMatchObject({
+      kind: 'ok',
+      data: { ok: false, status: 'unavailable' },
+    });
+  });
+
+  it('records.query supports sorting, pagination, weeklyReviews/countdowns date filtering, and journal ascending pagination', async () => {
+    const bus = createAgentToolRegistry(
+      createReadTools({ getSnapshot: buildSampleSnapshot }),
+    );
+
+    const pagedFocus = await bus.executeToolCall(
+      {
+        id: 'p-focus',
+        name: 'records.query',
+        args: {
+          collection: 'focusLogs',
+          sortBy: 'duration',
+          sortOrder: 'asc',
+          limit: 1,
+          offset: 1,
+        },
+      },
+      makeContext(),
+    );
+    expect(pagedFocus.kind).toBe('ok');
+    if (pagedFocus.kind === 'ok') {
+      const data = pagedFocus.data as {
+        total: number;
+        returned: number;
+        items: Array<{ id: string }>;
+      };
+      expect(data.total).toBe(2);
+      expect(data.returned).toBe(1);
+      expect(data.items[0]?.id).toBe('f2');
+    }
+
+    const reviewRange = await bus.executeToolCall(
+      {
+        id: 'p-wr',
+        name: 'records.query',
+        args: {
+          collection: 'weeklyReviews',
+          dateRange: { start: '2026-10-15', end: '2026-10-15' },
+        },
+      },
+      makeContext(),
+    );
+    expect(reviewRange.kind).toBe('ok');
+    if (reviewRange.kind === 'ok') {
+      expect((reviewRange.data as { total: number }).total).toBe(1);
+    }
+
+    const countdownRange = await bus.executeToolCall(
+      {
+        id: 'p-cd',
+        name: 'records.query',
+        args: {
+          collection: 'countdowns',
+          dateRange: { start: '2026-10-20', end: '2026-10-30' },
+        },
+      },
+      makeContext(),
+    );
+    expect(countdownRange.kind).toBe('ok');
+    if (countdownRange.kind === 'ok') {
+      expect((countdownRange.data as { items: Array<{ id: string }> }).items.map((c) => c.id)).toEqual(['cd1']);
+    }
+
+    const ascJournals = await bus.executeToolCall(
+      {
+        id: 'j-asc',
+        name: 'journal.read_range',
+        args: { sortOrder: 'asc', limit: 1, offset: 1 },
+      },
+      makeContext(),
+    );
+    expect(ascJournals.kind).toBe('ok');
+    if (ascJournals.kind === 'ok') {
+      const data = ascJournals.data as {
+        total: number;
+        entries: Array<{ date: string }>;
+      };
+      expect(data.total).toBe(2);
+      expect(data.entries.map((e) => e.date)).toEqual(['2026-10-18']);
+    }
+  });
+});

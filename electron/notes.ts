@@ -70,7 +70,7 @@ const toErrorResult = (error: unknown, fallbackMessage: string) => {
   };
 };
 
-const getNotesRoot = (): string => {
+export const getNotesRoot = (): string => {
   const customPath = store.get('notesRootPath') as string | undefined;
   if (customPath) {
     return path.resolve(customPath);
@@ -79,7 +79,7 @@ const getNotesRoot = (): string => {
   return path.join(app.getPath('documents'), 'LifeManager', 'Notes');
 };
 
-const isMarkdownFileName = (name: string): boolean => {
+export const isMarkdownFileName = (name: string): boolean => {
   return name.toLowerCase().endsWith('.md');
 };
 
@@ -101,7 +101,7 @@ const isNestedPath = (candidatePath: string, parentPath: string): boolean => {
   return relativePath !== '' && !relativePath.startsWith('..') && !path.isAbsolute(relativePath);
 };
 
-const resolvePathInRoot = (inputPath: string, rootPath: string): string => {
+export const resolvePathInRoot = (inputPath: string, rootPath: string): string => {
   const resolvedRoot = path.resolve(rootPath);
   const candidate = path.isAbsolute(inputPath)
     ? path.resolve(inputPath)
@@ -114,7 +114,7 @@ const resolvePathInRoot = (inputPath: string, rootPath: string): string => {
   return candidate;
 };
 
-const pathExists = async (targetPath: string): Promise<boolean> => {
+export const pathExists = async (targetPath: string): Promise<boolean> => {
   try {
     await fs.access(targetPath);
     return true;
@@ -123,7 +123,7 @@ const pathExists = async (targetPath: string): Promise<boolean> => {
   }
 };
 
-const ensureRootExists = async () => {
+export const ensureRootExists = async () => {
   const root = getNotesRoot();
   try {
     await fs.access(root);
