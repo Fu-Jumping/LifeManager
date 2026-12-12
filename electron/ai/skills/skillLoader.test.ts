@@ -252,13 +252,14 @@ describe('skillLoader', () => {
 
       const memorySteward = catalog.byName.get('memory-and-profile-steward')!;
       expect(memorySteward.summary.allowedTools).toContain('memory.list_commitments');
+      expect(memorySteward.summary.allowedTools).toContain('memory.save_commitment');
       expect(memorySteward.summary.allowedTools).toContain('memory.forget');
       expect(memorySteward.summary.allowedTools).toContain('profile.propose_update');
       expect(memorySteward.summary.allowedTools).not.toContain('memory.save_fact');
-      expect(memorySteward.summary.allowedTools).not.toContain('memory.save_commitment');
 
       const periodicReflection = catalog.byName.get('periodic-reflection')!;
       expect(periodicReflection.summary.allowedTools).toContain('memory.list_commitments');
+      expect(periodicReflection.summary.allowedTools).toContain('memory.save_commitment');
     });
 
     it('builds a byte-deterministic Level 1 index prompt within compact token budget', () => {

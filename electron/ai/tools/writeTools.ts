@@ -2076,6 +2076,26 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             break;
           }
         }
+        if (!targetIntake) {
+          const dayById = days.find((day) => day.id === intakeId);
+          if (dayById) {
+            const active = (dayById.intakes ?? []).filter((i) => !i.deletedAt);
+            if (active.length > 1) {
+              return {
+                ok: false,
+                outcome: blockedOutcome(
+                  'invalid_args',
+                  `${dayById.date} 存在多条饮水记录，请提供具体的 intakeId（而非按日汇总记录 id）以明确删除目标`,
+                  true,
+                ),
+              };
+            }
+            if (active.length === 1) {
+              targetDate = dayById.date;
+              targetIntake = active[0];
+            }
+          }
+        }
       } else {
         targetDate = targetDate ?? resolveDefaultDate(ctx, nowIso);
         const day = waterRecords.find((r) => r.date === targetDate && !r.deletedAt);

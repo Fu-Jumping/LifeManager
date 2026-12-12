@@ -448,6 +448,11 @@ const compactCollectionItem = (
       amount: water.amount,
       goal: water.goal,
       intakeCount: activeIntakes.length,
+      intakes: activeIntakes.map((intake) => ({
+        intakeId: intake.intakeId,
+        amount: intake.amount,
+        time: intake.time,
+      })),
       updatedAt: water.updatedAt,
     };
   }

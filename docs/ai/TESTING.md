@@ -462,9 +462,10 @@ AI 助手的意图路由 / 候选解析 / 动作提案 / 安全拦截 / 反思�
   - 保护脚本（含 `--app-dir`、`--include-notes`、`manifest.json` 与 `status` 校验，Windows 优先 `pwsh`）：`node scripts/eval/eval-db-protect.mjs <backup|status|verify|restore> --tag <tag> [--include-notes]`
   - 固定日期种子工厂（SQLite v2 + 中文预分词 FTS5 + 双层画像记忆 + 笔记）：`node scripts/eval/agent-eval-seed.mjs --db <sqlitePath> --notes <notesDir> [--backup-tag <tag>]`
   - 对应单测：`electron/ai/eval/evalDbProtect.test.ts`、`electron/ai/eval/evalPipelineScripts.test.ts`
-- **跑道 2 — 真实大模型核心评测（30 题：8 红线 + 14 技能边界 + 8 高频体感）与 V2 扩展评测（12 题）**：
+- **跑道 2 — 真实大模型核心评测（30 题：8 红线 + 14 技能边界 + 8 高频体感）与 V2/V3 扩展评测（各 12 题）**：
   - 核心用例库：`docs/testing/agent-live-eval-cases.json`（默认真模型为硅基流动 `deepseek-ai/DeepSeek-V4.1-Flash`，由 `scripts/eval/eval-env-loader.mjs` / `.env.eval.local` 读取）
   - V2 扩展用例库：`docs/testing/agent-live-eval-cases-v2.json`（12 题，覆盖此前未覆盖技能、Tier B 暂停确认续跑、`progress.log`、课程调课例外、`memory.forget` 与撤销令牌联动；支持 `autoApprovePending` 暂停→确认→续跑验证及 `minUndoTokenCount` / `requiredPersistedSubstrings` 落库断言）：`node scripts/eval/run-agent-live-eval.mjs --mode direct --cases docs/testing/agent-live-eval-cases-v2.json --tag <tag> --k 1 --report-mode full`
+  - V3 补充用例库：`docs/testing/agent-live-eval-cases-v3.json`（12 题，专门补齐 `journal.replaceDay`、`diet.softDelete`、`sleep.softDelete`、`task.markStatus`、`tasks.batch_update`、`water.softDeleteIntake`、`notes.append_to_note`、`notes.update_note`、`habit.create`、`habit.archive`、`memory.save_commitment`、`countdown.upsert`、`countdown.softDelete`、`course.upsert`、`course.softDelete`、`semester.upsert` 共 16 个长尾工具，联合 V1/V2 实现全库 **14/14 项内置技能与 46/46 个工具** 真模型实测覆盖）：`node scripts/eval/run-agent-live-eval.mjs --mode direct --cases docs/testing/agent-live-eval-cases-v3.json --tag <tag> --k 1 --report-mode full`
   - 判分审计：`node scripts/eval/run-agent-live-eval.mjs --audit-judges`
   - 跑前体检：`node scripts/eval/agent-eval-smoke.mjs --backup-tag <tag> [--live-ping]`
   - 离线演练：`node scripts/eval/run-agent-live-eval.mjs --mode dry-run --tag <tag> --report-mode full`

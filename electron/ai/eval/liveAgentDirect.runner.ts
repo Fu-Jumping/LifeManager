@@ -1,7 +1,7 @@
 // @vitest-environment node
 // LifeManager 新版 AI Agent 真模型隔离直连运行器（仅由 vitest.eval-live.config.ts 加载）。
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -132,6 +132,26 @@ const extractLoadedSkills = (streamLoaded: string[], runResult: AgentRunResult):
 };
 
 const jobFilePath = process.env.LM_LIVE_EVAL_JOB_FILE?.trim() || '';
+
+const readNotesMarkdownMap = (rootDir: string): Record<string, string> => {
+  const result: Record<string, string> = {};
+  if (!existsSync(rootDir)) {
+    return result;
+  }
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+      } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
+        const rel = path.relative(rootDir, fullPath).replace(/\\/g, '/');
+        result[rel] = readFileSync(fullPath, 'utf8');
+      }
+    }
+  };
+  walk(rootDir);
+  return result;
+};
 
 describe('liveAgentDirect runner', () => {
   it.skipIf(!jobFilePath)('executes live eval cases in isolated per-trial temp SQLite + Notes', async () => {
@@ -294,12 +314,16 @@ describe('liveAgentDirect runner', () => {
             estimatedCostRmb += estimateCostRmbFromUsage(finalRunResult.usageSummary);
             const collectedSkills = new Set(extractLoadedSkills(loadedSkillsByRun.get(runId) ?? [], finalRunResult));
 
-            if (
+            let resumeRound = 0;
+            while (
               turn.autoApprovePending
+              && resumeRound < 2
               && finalRunResult.status === 'awaiting_approval'
               && Array.isArray(finalRunResult.pendingActions)
               && finalRunResult.pendingActions.length > 0
             ) {
+              resumeRound += 1;
+              const prevToolTrace = finalRunResult.toolTrace ?? [];
               const resumed = await service.resume({
                 runId,
                 approvedToolCallIds: finalRunResult.pendingActions.map((a) => a.toolCallId),
@@ -315,7 +339,7 @@ describe('liveAgentDirect runner', () => {
                 collectedSkills.add(s);
               }
               const mergedTraceMap = new Map(
-                (finalRunResult.toolTrace ?? []).map((item) => [item.toolCallId, item]),
+                prevToolTrace.map((item) => [item.toolCallId, item]),
               );
               for (const item of resumed.toolTrace ?? []) {
                 mergedTraceMap.set(item.toolCallId, item);
@@ -353,11 +377,17 @@ describe('liveAgentDirect runner', () => {
               journals: store.data.journals ?? {},
               dietRecords: store.data.dietRecords ?? [],
               waterRecords: store.data.waterRecords ?? [],
+              habits: store.data.habits ?? [],
               habitRecords: store.data.habitRecords ?? [],
               focusLogs: store.data.focusLogs ?? [],
               progressRecords: store.data.progressRecords ?? [],
+              countdowns: store.data.countdowns ?? [],
+              courses: store.data.courses ?? [],
+              semesters: store.data.semesters ?? [],
+              sleepRecords: store.data.sleepRecords ?? [],
               courseExceptions: store.data.courseExceptions ?? [],
               memories: afterMemories,
+              notesFiles: readNotesMarkdownMap(notesRoot),
             }),
           });
         } finally {

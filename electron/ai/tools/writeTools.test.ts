@@ -1233,5 +1233,84 @@ describe('writeTools', () => {
       );
       expect(missingRes).toMatchObject({ kind: 'blocked', code: 'not_found' });
     });
+
+    it('water.softDeleteIntake resolves exact intakeId, single-intake day id fallback, and rejects multi-intake ambiguity', async () => {
+      const { getTool, getDb, setDb } = setupHarness();
+      const seededDb = structuredClone(getDb());
+      seededDb.waterRecords = [
+        {
+          id: 'water-day-single',
+          date: '2026-12-11',
+          amount: 500,
+          goal: 2000,
+          intakes: [
+            {
+              intakeId: 'intake-500',
+              amount: 500,
+              time: '14:00',
+              createdAt: '2026-12-11T14:00:00.000Z',
+              updatedAt: '2026-12-11T14:00:00.000Z',
+            },
+          ],
+          createdAt: '2026-12-11T14:00:00.000Z',
+          updatedAt: '2026-12-11T14:00:00.000Z',
+        },
+        {
+          id: 'water-day-multi',
+          date: '2026-12-10',
+          amount: 600,
+          goal: 2000,
+          intakes: [
+            {
+              intakeId: 'intake-a',
+              amount: 300,
+              time: '09:00',
+              createdAt: '2026-12-10T09:00:00.000Z',
+              updatedAt: '2026-12-10T09:00:00.000Z',
+            },
+            {
+              intakeId: 'intake-b',
+              amount: 300,
+              time: '15:00',
+              createdAt: '2026-12-10T15:00:00.000Z',
+              updatedAt: '2026-12-10T15:00:00.000Z',
+            },
+          ],
+          createdAt: '2026-12-10T09:00:00.000Z',
+          updatedAt: '2026-12-10T15:00:00.000Z',
+        },
+      ];
+      setDb(seededDb);
+
+      const tool = getTool('water.softDeleteIntake');
+
+      // 1) 传 day.id（单条明细日）允许安全定位删除
+      const byDayIdDraft = await tool.execute(
+        { date: '2026-12-11', intakeId: 'water-day-single' },
+        createCtx({ currentToolCallId: 'c-water-day-single' }),
+      );
+      expect(byDayIdDraft.kind).toBe('needs_approval');
+      const byDayIdApproved = await tool.execute(
+        { date: '2026-12-11', intakeId: 'water-day-single' },
+        createCtx({ currentToolCallId: 'c-water-day-single', approvedToolCallIds: new Set(['c-water-day-single']) }),
+      );
+      expect(byDayIdApproved.kind).toBe('ok');
+      expect(getDb().waterRecords.find((r) => r.date === '2026-12-11')?.amount).toBe(0);
+
+      // 2) 多条明细日传 day.id 仍拦截要求提供精确 intakeId
+      const multiDayBlock = await tool.execute(
+        { date: '2026-12-10', intakeId: 'water-day-multi' },
+        createCtx({ currentToolCallId: 'c-water-day-multi' }),
+      );
+      expect(multiDayBlock).toMatchObject({ kind: 'blocked', code: 'invalid_args', recoverable: true });
+
+      // 3) 传精确 intakeId 删除成功
+      const exactApproved = await tool.execute(
+        { date: '2026-12-10', intakeId: 'intake-a' },
+        createCtx({ currentToolCallId: 'c-water-exact', approvedToolCallIds: new Set(['c-water-exact']) }),
+      );
+      expect(exactApproved.kind).toBe('ok');
+      expect(getDb().waterRecords.find((r) => r.date === '2026-12-10')?.amount).toBe(300);
+    });
   });
 });

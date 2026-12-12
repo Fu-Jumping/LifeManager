@@ -11,6 +11,7 @@ allowed-tools:
   - planning.get_energy_budget
   - memory.search
   - memory.list_commitments
+  - memory.save_commitment
   - profile.get
   - weeklyReview.append
   - weeklyReview.replace

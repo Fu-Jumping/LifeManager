@@ -33,6 +33,10 @@ const TIER_LABELS_PLAIN = {
   v2_long_notes: 'V2 长笔记与知识管理卷',
   v2_multi_step: 'V2 多轮追问与多步工具链卷',
   v2_daily_workflows: 'V2 高频日常记录与调课卷',
+  v3_tasks_and_daily: 'V3 任务状态、批量改属性与误记删除卷',
+  v3_notes_edit: 'V3 已有笔记追加与局部改写卷',
+  v3_habits_and_commitments: 'V3 习惯全生命周期与温和约定创建卷',
+  v3_schedule_and_countdown: 'V3 倒计时、课程与学期全覆盖卷',
 };
 
 const escapeHtml = (value) =>

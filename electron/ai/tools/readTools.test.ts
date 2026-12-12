@@ -376,6 +376,19 @@ describe('readTools', () => {
       expect(item?.hasImage).toBe(true);
     }
 
+    const waterQuery = await bus.executeToolCall(
+      { id: 'q-water', name: 'records.query', args: { collection: 'waterRecords' } },
+      makeContext(),
+    );
+    expect(waterQuery.kind).toBe('ok');
+    if (waterQuery.kind === 'ok') {
+      const items = (waterQuery.data as { items: Array<Record<string, unknown>> }).items;
+      expect(Array.isArray(items)).toBe(true);
+      if (items.length > 0) {
+        expect(Array.isArray(items[0]?.intakes)).toBe(true);
+      }
+    }
+
     const badRange = await bus.executeToolCall(
       {
         id: 'q5',
