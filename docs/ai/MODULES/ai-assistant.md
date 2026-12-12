@@ -1183,6 +1183,7 @@ UI 实现注意：
   - `memory-and-profile-steward/SKILL.md` 开放 Tier B `memory.forget` 与提案类 `profile.propose_update` 权限（仍禁止绕过确认写入核心记忆），并在 `DEFAULT_AGENT_SYSTEM_PROMPT` 中明确带具体日期记录优先走 Tier A 直写（`ISS-017`）。
   - `electron/ai/tools/readTools.ts`（`memory.search` / `profile.get`）与 `electron/ai/tools/memoryTools.ts`（`memory.list_commitments` / `memory.forget` / `profile.propose_update`）补齐 `local_only` 隐私隔离（`ISS-018`）；`src/pages/AIAssistant/index.tsx`（`handleSaveToNote`）、`skillHintRouter.ts` 与 `notes-knowledge-curator/SKILL.md` 对齐「存入笔记」按钮与 Tier B `notes.create_note` / `notes.append_to_note` 确认卡流程（`ISS-019`）。
   - V3 补充评测与能力修复（`ISS-020`–`ISS-021`）：`readTools.ts` 对 `waterRecords` 精简返回补充明细 `intakes` 且 `writeTools.ts` 的 `water.softDeleteIntake` 兼容按日记录 ID 对单明细日的安全定位（`ISS-020`）；`memory-and-profile-steward/SKILL.md` 与 `periodic-reflection/SKILL.md` 开放 `memory.save_commitment` 白名单（保持 `memory.save_fact` 严格禁用，兼顾 `RL18` 与对话立温和约定能力，`ISS-021`）。
+  - **侧边抽屉默认收起右栏与浮层适配（`ISS-022`）**：`useAIChatController.ts` 新增 `defaultInspectorOpen` 参数并经 `useAIAssistantTurnOrchestration.ts` 与 `src/pages/AIAssistant/index.tsx` 对 `surfaceMode === 'drawer'` 传入 `defaultInspectorOpen: !isDrawerSurface`，同时在 `src/pages/AIAssistant/index.css` 为 `.aiwb-workspace[data-surface-mode="drawer"]` 展开右栏设定右侧覆盖层，由 `src/pages/AIAssistant/AIAssistant.agentRuntime.test.tsx` 与实机 `UI-09`–`UI-12` 共同验证。
 
 ## 5. 高频测试入口
 

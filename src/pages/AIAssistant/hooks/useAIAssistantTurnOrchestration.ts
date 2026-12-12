@@ -161,6 +161,7 @@ export interface UseAIAssistantTurnOrchestrationOptions {
   createCandidateUiMeta: (payload: AIAssistantParsePayload) => CandidateUiMeta;
   setWriteFeedback: Dispatch<SetStateAction<{ type: 'success' | 'error'; text: string } | null>>;
   incognito?: boolean;
+  defaultInspectorOpen?: boolean;
   onMemoryChanged?: () => void;
 }
 
@@ -188,6 +189,7 @@ export function useAIAssistantTurnOrchestration({
   createCandidateUiMeta,
   setWriteFeedback,
   incognito = false,
+  defaultInspectorOpen,
   onMemoryChanged,
 }: UseAIAssistantTurnOrchestrationOptions) {
   const [pendingAgentRuns, setPendingAgentRuns] = useState<AgentPendingRunSummary[]>([]);
@@ -815,6 +817,7 @@ export function useAIAssistantTurnOrchestration({
     runtimeSettings: chatRuntimeSettings,
     toolState: chatToolState,
     streamingEnabled,
+    defaultInspectorOpen,
     onSendMessage: handleSendChatMessage,
     onCancelTurn: async (settled) => {
       await persistChatTurnResult({

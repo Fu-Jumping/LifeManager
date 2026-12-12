@@ -409,6 +409,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     createCandidateUiMeta,
     setWriteFeedback,
     incognito,
+    defaultInspectorOpen: !isDrawerSurface,
     onMemoryChanged: memoryCenter.refreshMemory,
   });
 

@@ -230,7 +230,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
 
     const aiAgentRunMock = vi.fn(async (input: AgentRunInput): Promise<AgentRunResult> => {
       const emit = subscribers.get(input.runId ?? '');
-      if (input.input.includes('整理并新建或追加为本地笔记')) {
+      if (input.input.includes('整理为 Markdown 笔记')) {
         return {
           ok: true,
           status: 'completed',
@@ -495,7 +495,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
     await waitFor(() => {
       expect(aiAgentRunMock).toHaveBeenCalledTimes(2);
     });
-    expect(aiAgentRunMock.mock.calls[1]?.[0]?.input).toContain('整理并新建或追加为本地笔记');
+    expect(aiAgentRunMock.mock.calls[1]?.[0]?.input).toContain('整理为 Markdown 笔记');
     expect(await screen.findByText('已为你准备好笔记保存草稿。')).toBeInTheDocument();
 
     // 打开记忆中心，审批待审画像提案
@@ -803,5 +803,47 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
     });
     expect(screen.queryByRole('button', { name: '立即撤销' })).not.toBeInTheDocument();
     expect(await screen.findByTestId('ai-inspector-history-undone-agent-exec:call-water-tier-a')).toBeInTheDocument();
+  });
+
+  it('collapses right workbench inspector by default in drawer mode so send button stays accessible (ISS-022)', async () => {
+    (window as unknown as { electronAPI: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => ({
+        tasks: [],
+        taskOccurrences: [],
+        habits: [],
+        habitRecords: [],
+        focusLogs: [],
+        progressRecords: [],
+        countdowns: [],
+        journals: {},
+        dailyStats: [],
+        courses: [],
+        courseExceptions: [],
+        semesters: [],
+        weeklyReviews: [],
+        sleepRecords: [],
+        dietRecords: [],
+        dietFavorites: [],
+        waterRecords: [],
+        reflectionLetters: [],
+        aiChatSessions: [],
+        aiChatMessages: [],
+        aiActionProposals: [],
+        aiActionExecutions: [],
+        aiMemoryCards: [],
+        settings: { general: {}, interface: {}, ai: {} },
+      })),
+      dbUpdate: vi.fn(async () => ({})),
+      aiAgentListPending: vi.fn(async () => []),
+      aiStreamSubscribe: vi.fn(() => () => undefined),
+      aiMemoryGetSnapshot: vi.fn(async () => memorySnapshotState),
+    };
+
+    render(<AIAssistantPage surfaceMode="drawer" />);
+
+    const inspector = await screen.findByTestId('ai-chat-inspector');
+    expect(inspector).toHaveAttribute('data-open', 'false');
+    expect(screen.getByTestId('ai-topbar-inspector-toggle')).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: '发送' })).toBeInTheDocument();
   });
 });

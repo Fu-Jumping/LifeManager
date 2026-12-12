@@ -94,6 +94,7 @@ export interface UseAIChatControllerOptions {
   toolState: AIAssistantDefaultToolState;
   /** 全局设置里的流式开关：开启时发送走「占位消息 + delta 增量拼接」路径。 */
   streamingEnabled?: boolean;
+  defaultInspectorOpen?: boolean;
   onSendMessage?: (
     text: string,
     stream?: AIChatTurnStreamHandle,
@@ -179,8 +180,8 @@ export const useAIChatController = (
   const [composerText, setComposerText] = useState('');
   const [chatBusy, setChatBusy] = useState(false);
   const [streamVersion, setStreamVersion] = useState(0);
-  // 设计稿（87_534）详情面板默认展开；抽屉草稿 hydrate 时可覆盖。
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  // 设计稿（87_534）工作台默认展开；抽屉模式可通过 defaultInspectorOpen 收起以免遮挡输入栏。
+  const [inspectorOpen, setInspectorOpen] = useState(() => options.defaultInspectorOpen ?? true);
   const [inspectorSelection, setInspectorSelection] =
     useState<AIInspectorSelection | null>(null);
   // 会话级候选池内存态（S2）：source of truth 在 controller；会话实体上的
