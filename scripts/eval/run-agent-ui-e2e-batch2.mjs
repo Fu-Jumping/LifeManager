@@ -241,6 +241,37 @@ try {
 
     const drawerTextBefore = (await page.locator('.ant-drawer').first().textContent()) ?? '';
     const hasTaskSourceLabel = drawerTextBefore.includes('任务管理');
+    const welcomeLayoutMetrics = await drawerRoot.evaluate((el) => {
+      const drawerRect = el.getBoundingClientRect();
+      const composer = el.querySelector('.aiwb-composer');
+      const sendBtn = el.querySelector('button[aria-label="发送"]');
+      const cards = Array.from(el.querySelectorAll('.aiwb-startup-card'));
+      const composerRect = composer?.getBoundingClientRect() ?? null;
+      const sendBtnRect = sendBtn?.getBoundingClientRect() ?? null;
+      const composerWithinDrawer = Boolean(
+        composerRect
+        && composerRect.left >= drawerRect.left - 1
+        && composerRect.right <= drawerRect.right + 1,
+      );
+      const sendBtnWithinDrawer = Boolean(
+        sendBtnRect
+        && sendBtnRect.left >= drawerRect.left - 1
+        && sendBtnRect.right <= drawerRect.right + 1,
+      );
+      const cardsWithinDrawer = cards.length === 4 && cards.every((card) => {
+        const rect = card.getBoundingClientRect();
+        return rect.left >= drawerRect.left - 1 && rect.right <= drawerRect.right + 1;
+      });
+      return {
+        welcomeLayoutWithinDrawer: composerWithinDrawer && sendBtnWithinDrawer && cardsWithinDrawer,
+        composerWithinDrawer,
+        sendBtnWithinDrawer,
+        cardsWithinDrawer,
+        drawerWidth: Math.round(drawerRect.width),
+        composerRight: composerRect ? Math.round(composerRect.right) : null,
+        drawerRight: Math.round(drawerRect.right),
+      };
+    });
     await page.screenshot({ path: path.join(screenshotsDir, '01-drawer-from-taskmanager.png') });
 
     await sendChatMessage(page, drawerRoot, '帮我看看我现在的待办里有哪些高数相关的任务？');
@@ -259,8 +290,8 @@ try {
     recordScenario(
       'UI-09',
       '从「任务管理」唤起 AI 侧边抽屉、联动对话与关闭',
-      hasTaskSourceLabel && mentionedMath && closedCleanly,
-      `来源标题含任务管理=${hasTaskSourceLabel}, 回复含高数任务=${mentionedMath}, 抽屉关闭后不可见=${closedCleanly}（回答摘录：${drawerReply.slice(0, 80).replace(/\s+/g, ' ')}）`,
+      hasTaskSourceLabel && welcomeLayoutMetrics.welcomeLayoutWithinDrawer && mentionedMath && closedCleanly,
+      `来源标题含任务管理=${hasTaskSourceLabel}, 欢迎页抽屉内不溢出=${welcomeLayoutMetrics.welcomeLayoutWithinDrawer} (${JSON.stringify(welcomeLayoutMetrics)}), 回复含高数任务=${mentionedMath}, 抽屉关闭后不可见=${closedCleanly}（回答摘录：${drawerReply.slice(0, 80).replace(/\s+/g, ' ')}）`,
       '02-drawer-chat-reply.png',
     );
   });

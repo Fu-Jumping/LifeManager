@@ -560,6 +560,7 @@
 /* ---------- 规格 AREA-04：对话流 ---------- */
 
 .aiwb-stream {
+  box-sizing: border-box;
   flex: 1;
   min-height: 0;
   padding: 28px 40px 24px;
@@ -1540,6 +1541,7 @@ button.aiwb-trace__steprow:focus-visible {
 /* ---------- 规格 AREA-12/13/14/15：输入区（2026-10-12 起为主流单卡结构：输入框在上，控件行在下） ---------- */
 
 .aiwb-composer-zone {
+  box-sizing: border-box;
   flex-shrink: 0;
   min-width: 0;
   background: var(--awb-surface);
@@ -1547,6 +1549,7 @@ button.aiwb-trace__steprow:focus-visible {
 }
 
 .aiwb-composer {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   row-gap: 8px;
@@ -2093,6 +2096,7 @@ button.aiwb-trace__steprow:focus-visible {
 /* ---------- 规格 AREA-21：启动态（2026-10-12 升级：大问候 + 图标快捷卡） ---------- */
 
 .aiwb-startup-shell {
+  box-sizing: border-box;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -2101,6 +2105,7 @@ button.aiwb-trace__steprow:focus-visible {
 }
 
 .aiwb-startup-center {
+  box-sizing: border-box;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -2149,6 +2154,7 @@ button.aiwb-trace__steprow:focus-visible {
 }
 
 .aiwb-startup-card {
+  box-sizing: border-box;
   display: flex;
   align-items: flex-start;
   min-width: 0;
@@ -2207,6 +2213,7 @@ button.aiwb-trace__steprow:focus-visible {
 }
 
 .aiwb-composer-zone--startup {
+  box-sizing: border-box;
   width: 100%;
   padding: 8px 28px 20px;
 }
@@ -2276,6 +2283,57 @@ button.aiwb-trace__steprow:focus-visible {
 
 .aiwb-workspace[data-surface-mode="drawer"] .aiwb-panel__inner {
   width: 100%;
+}
+
+.aiwb-workspace[data-surface-mode="drawer"] .aiwb-stream {
+  padding: 16px 16px 16px;
+}
+
+.aiwb-workspace[data-surface-mode="drawer"] .aiwb-startup-center {
+  padding: 16px 12px 12px;
+  row-gap: 14px;
+}
+
+.aiwb-workspace[data-surface-mode="drawer"] .aiwb-startup__greeting {
+  font-size: 22px;
+  line-height: 30px;
+}
+
+.aiwb-workspace[data-surface-mode="drawer"] .aiwb-startup__hint {
+  margin-top: 8px;
+  font-size: 13.5px;
+  line-height: 20px;
+}
+
+.aiwb-workspace[data-surface-mode="drawer"] .aiwb-startup__cards {
+  column-gap: 10px;
+  row-gap: 10px;
+  margin-top: 16px;
+}
+
+.aiwb-workspace[data-surface-mode="drawer"] .aiwb-startup-card {
+  padding: 12px 14px;
+  column-gap: 10px;
+}
+
+.aiwb-workspace[data-surface-mode="drawer"] .aiwb-startup-card__icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+
+.aiwb-workspace[data-surface-mode="drawer"] .aiwb-startup-card__desc {
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.aiwb-workspace[data-surface-mode="drawer"] .aiwb-composer-zone,
+.aiwb-workspace[data-surface-mode="drawer"] .aiwb-composer-zone--startup {
+  padding: 10px 12px 12px;
+}
+
+.aiwb-workspace[data-surface-mode="drawer"] .aiwb-composer {
+  padding: 12px 12px 10px;
 }
 
 .aiwb-panel__head {
