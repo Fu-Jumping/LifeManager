@@ -99,7 +99,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
   const buildMenu = (path: string, isDirectory: boolean): MenuProps => {
     const moveTargets = [
       ...(rootPath && canMovePath(path, rootPath)
-        ? [{ key: `move:${rootPath}`, label: '根目录' }]
+        ? [{ key: `move:${rootPath}`, label: '主文件夹' }]
         : []),
       ...directoryPaths
         .filter((target) => canMovePath(path, target))

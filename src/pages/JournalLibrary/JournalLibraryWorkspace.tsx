@@ -11,6 +11,7 @@ import { scrollToOutlineHeading, type NotesOutlineItem } from '../Notes/utils/ou
 import { getBasename, getDirname, getPathSeparator, isDescendantPath, isSamePath } from '../Notes/utils/path';
 import { useJournalLibrary } from './hooks/useJournalLibrary';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
+import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
 import { getJournalMoodColor, JOURNAL_MOODS, type JournalMood } from './journalMoods';
 import {
   WORKSPACE_SIDEBAR_KEYBOARD_STEP,
@@ -307,7 +308,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
 
         setSearchResults([]);
         setSearchState('error');
-        message.error((error as Error).message || '搜索日记失败');
+        message.error(toAppUserFriendlyError(error, '搜索日记失败'));
       }
     }, SEARCH_DEBOUNCE_MS);
 
@@ -396,7 +397,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       if (key === 'open-in-explorer') {
         const result = await reveal(activeFile);
         if (!result.success) {
-          message.error(result.error || '打开失败');
+          message.error(toAppUserFriendlyError(result.error, '打开失败'));
         }
       }
     } catch (error) {
@@ -471,7 +472,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   const handleOpenRoot = async () => {
     const result = await openRoot();
     if (!result.success) {
-      message.error(result.error || '打开失败');
+      message.error(toAppUserFriendlyError(result.error, '打开失败'));
     }
   };
 
@@ -833,7 +834,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                         { key: 'font-lg', label: `大号字${fontSize === 'lg' ? ' ✓' : ''}` },
                         { type: 'divider' as const },
                         { key: 'refresh', label: '刷新' },
-                        { key: 'open-root', label: '打开日记库根目录' },
+                        { key: 'open-root', label: '打开日记主文件夹' },
                         { key: 'open-notes', label: '打开笔记' },
                         { type: 'divider' as const },
                         { key: 'delete-journal', label: '删除', disabled: !activeFile },
@@ -941,7 +942,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
             onSelectHeading={handleOutlineSelect}
             onClose={() => setIsOutlineOpen(false)}
             updatedText={formatJournalUpdatedAt(activeMeta?.updatedAt)
-              ?? (saveState === 'saving' ? '保存中' : saveState === 'dirty' ? '未保存' : '已同步每日总结')}
+              ?? (saveState === 'saving' ? '保存中' : saveState === 'dirty' ? '未保存' : '已更新到每日总结')}
           />
         ) : null}
       </div>

@@ -296,7 +296,8 @@ describe('UserOptionsModal 本地完整备份与恢复', () => {
     );
     fireEvent.click(pickBtn);
 
-    expect(await screen.findByText(/清单摘要校验失败（SHA-256 不匹配）/)).toBeInTheDocument();
+    expect(await screen.findByText('备份文件不完整或已损坏，无法恢复。')).toBeInTheDocument();
+    expect(screen.queryByText(/SHA-256/)).toBeNull();
     expect(backupRestorePackageMock).not.toHaveBeenCalled();
   });
 });

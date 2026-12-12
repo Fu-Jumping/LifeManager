@@ -59,7 +59,7 @@ const getPrimaryButtonMeta = (
   }
 
   return {
-    title: '暂无可控制的专注会话',
+    title: '当前没有进行中的专注',
     icon: <FigmaIcon name="play" aria-hidden={true} size={16} />,
     disabled: true,
   };

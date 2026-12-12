@@ -786,12 +786,12 @@ if (acquiredSingleInstanceLock) {
 
     const filters = kind === 'audio'
       ? [
-          { name: 'Audio', extensions: ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac'] },
-          { name: 'All Files', extensions: ['*'] },
+          { name: '音频文件', extensions: ['mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac'] },
+          { name: '所有文件', extensions: ['*'] },
         ]
       : [
-          { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] },
-          { name: 'All Files', extensions: ['*'] },
+          { name: '图片文件', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] },
+          { name: '所有文件', extensions: ['*'] },
         ];
 
     const res = await dialog.showOpenDialog({
@@ -843,8 +843,8 @@ if (acquiredSingleInstanceLock) {
       const { canceled, filePath: dialogPath } = await dialog.showSaveDialog({
         defaultPath: defaultDialogPath,
         filters: [
-          { name: 'Images', extensions: ['png'] },
-          { name: 'All Files', extensions: ['*'] },
+          { name: '图片文件', extensions: ['png'] },
+          { name: '所有文件', extensions: ['*'] },
         ],
       });
 
@@ -1019,7 +1019,7 @@ if (acquiredSingleInstanceLock) {
         defaultPath: defaultDialogPath,
         filters: [
           { name: filterName, extensions: [extension] },
-          { name: 'All Files', extensions: ['*'] },
+          { name: '所有文件', extensions: ['*'] },
         ],
       });
       if (canceled || !dialogPath) {
@@ -1067,7 +1067,7 @@ if (acquiredSingleInstanceLock) {
         properties: ['openFile'],
         filters: [
           { name: 'LifeManager 备份文件', extensions: ['zip', 'json'] },
-          { name: 'All Files', extensions: ['*'] },
+          { name: '所有文件', extensions: ['*'] },
         ],
       });
       if (canceled || !Array.isArray(filePaths) || filePaths.length === 0) {
@@ -1316,7 +1316,7 @@ app.on('before-quit', (event) => {
       cancelId: 1,
       title: '退出 LifeManager',
       message: '当前有进行中的专注计时，确定要退出吗？',
-      detail: '退出会结束本次专注会话；选择取消可继续计时。',
+      detail: '退出会结束当前这次专注；选择取消可继续计时。',
       noLink: true,
     }).then(async (result) => {
       if (result.response !== 0) {

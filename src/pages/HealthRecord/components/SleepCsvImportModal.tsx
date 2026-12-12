@@ -116,13 +116,13 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
     if (vendorDrafts && vendorDrafts.length > 0) {
       setPendingDrafts(vendorDrafts);
       setMappingMode(false);
-      setImportReport(`已按 ${importVendor === 'huawei' ? '华为' : '小米'}固定解析识别 ${vendorDrafts.length} 条记录。`);
+      setImportReport(`已按${importVendor === 'huawei' ? '华为' : '小米'}格式自动识别出 ${vendorDrafts.length} 条记录。`);
       return;
     }
 
     setPendingDrafts([]);
     setMappingMode(true);
-    setImportReport('固定解析失败，请手动映射列后生成预览。');
+    setImportReport('未能自动识别格式，请手动对应各列后生成预览。');
   };
 
   const buildMappedPreview = () => {
@@ -131,19 +131,19 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
     }
 
     if (!columnMapping.date || !columnMapping.bedTime || !columnMapping.wakeTime) {
-      message.warning('请先完成日期、入睡时间、起床时间列映射');
+      message.warning('请先完成日期、入睡时间、起床时间列的对应');
       return;
     }
 
     const drafts = parseMappedSleepCsv(parsedTable, columnMapping);
     if (drafts.length === 0) {
-      message.warning('映射后没有识别到有效睡眠记录');
+      message.warning('按当前列对应没有识别到有效睡眠记录');
       return;
     }
 
     setPendingDrafts(drafts);
     setMappingMode(true);
-    setImportReport(`已通过映射生成 ${drafts.length} 条预览记录。`);
+    setImportReport(`已按手动对应生成 ${drafts.length} 条预览记录。`);
   };
 
   const handleConfirmImport = async () => {
@@ -158,7 +158,7 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
       const { records: toSave, result } = mergeSleepImportBatch(records, pendingDrafts, nowIso);
 
       if (toSave.length === 0) {
-        message.warning('没有可写入的记录');
+        message.warning('没有可导入的新睡眠记录');
         return;
       }
 
@@ -221,7 +221,7 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
                 options={[
                   { label: '华为运动健康', value: 'huawei' },
                   { label: '小米运动健康', value: 'xiaomi' },
-                  { label: '通用表格手动映射', value: 'mapped' },
+                  { label: '通用表格手动对应列', value: 'mapped' },
                 ]}
               />
             </div>

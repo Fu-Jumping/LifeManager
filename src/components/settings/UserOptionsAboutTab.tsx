@@ -80,7 +80,7 @@ const UserOptionsAboutTab: React.FC<UserOptionsAboutTabProps> = ({
 
         <Space orientation="vertical" align="center" size={4}>
           <Text type="secondary" style={{ fontSize: 12 }}>
-            Designed for Personal Growth
+            陪伴你的个人成长与日常记录
           </Text>
           <Text type="secondary" style={{ fontSize: 12 }}>
             © 2026 付jumping

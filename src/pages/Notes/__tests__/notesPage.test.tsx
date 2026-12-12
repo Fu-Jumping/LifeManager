@@ -243,7 +243,7 @@ describe('NotesPage UI', () => {
 
     render(<NotesPage />);
 
-    expect(screen.getByRole('button', { name: '未设置工作区' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '未设置笔记文件夹' })).toBeInTheDocument();
     expect(screen.queryByText('鏈缃伐浣滃尯')).not.toBeInTheDocument();
   });
 
@@ -269,12 +269,12 @@ describe('NotesPage UI', () => {
 
     render(<NotesPage />);
 
-    const workspaceTrigger = screen.getByRole('button', { name: '根目录' });
+    const workspaceTrigger = screen.getByRole('button', { name: '主文件夹' });
     expect(workspaceTrigger).toHaveAttribute('title', 'C:\\Users\\sky\\Documents\\very-long-notes-workspace');
 
     fireEvent.click(workspaceTrigger);
 
-    const workspaceDialog = screen.getByRole('dialog', { name: '工作区详情' });
+    const workspaceDialog = screen.getByRole('dialog', { name: '笔记位置详情' });
     expect(screen.getByDisplayValue('C:\\Users\\sky\\Documents\\very-long-notes-workspace')).toBeInTheDocument();
     fireEvent.click(within(workspaceDialog).getByRole('button', { name: '复制路径' }));
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith('C:\\Users\\sky\\Documents\\very-long-notes-workspace');
@@ -282,7 +282,7 @@ describe('NotesPage UI', () => {
     fireEvent.click(within(workspaceDialog).getByRole('button', { name: '在资源管理器中打开' }));
     expect(openPathMock).toHaveBeenCalledWith('C:\\Users\\sky\\Documents\\very-long-notes-workspace');
 
-    fireEvent.click(within(workspaceDialog).getByRole('button', { name: '切换工作区' }));
+    fireEvent.click(within(workspaceDialog).getByRole('button', { name: '更换笔记文件夹' }));
     await act(async () => {
       await Promise.resolve();
     });

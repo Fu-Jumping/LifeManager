@@ -57,7 +57,7 @@ export const FocusDock: React.FC<FocusDockProps> = ({
             className="focus-dock__btn"
             id="focus-dock-timer"
             data-testid="focus-dock-timer"
-            aria-label="打开计时参数"
+            aria-label="打开计时设置"
             aria-expanded={timerParamOpen}
             onClick={(event) => onOpenTimerParam(event)}
           >

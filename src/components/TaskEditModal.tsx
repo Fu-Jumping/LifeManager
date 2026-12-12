@@ -266,7 +266,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
           <DSButton key="cancel" intent="solid" mode="secondary" onClick={onCancel}>
             取消
           </DSButton>,
-          <DSButton key="submit" intent="themed" mode="primary" loading={isSaving} onClick={handleOk} aria-label="task-edit-submit">
+          <DSButton key="submit" intent="themed" mode="primary" loading={isSaving} onClick={handleOk} aria-label="保存任务" data-testid="task-edit-submit">
             确定
           </DSButton>,
         ].filter(Boolean)}

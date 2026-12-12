@@ -13,6 +13,7 @@ import {
   writeLastActiveFile,
 } from '../utils/workspacePreferences';
 import type { NotesSaveState } from '../types';
+import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
 
 type NotesNavigationState = {
   stack: string[];
@@ -128,7 +129,7 @@ export const useFileSystem = () => {
         return res.data;
       }
 
-      message.error(res.error || '加载笔记失败');
+      message.error(toAppUserFriendlyError(res.error, '加载笔记失败'));
       return null;
     } finally {
       setIsLoading(false);
@@ -174,7 +175,7 @@ export const useFileSystem = () => {
             if (!res.success) {
               pendingSaveRef.current = nextSave;
               setSaveState('error');
-              message.error(res.error || '保存文件失败');
+              message.error(toAppUserFriendlyError(res.error, '保存文件失败'));
               return false;
             }
 
@@ -190,7 +191,7 @@ export const useFileSystem = () => {
           .catch((error: unknown) => {
             pendingSaveRef.current = nextSave;
             setSaveState('error');
-            message.error((error as Error).message || '保存文件失败');
+            message.error(toAppUserFriendlyError(error, '保存文件失败'));
             return false;
           })
           .finally(() => {
@@ -321,7 +322,7 @@ export const useFileSystem = () => {
           writeLastActiveFile('notes', path);
         }
       } else {
-        message.error(res.error || 'Failed to read file');
+        message.error(toAppUserFriendlyError(res.error, '读取笔记内容失败'));
         return;
       }
 
@@ -384,7 +385,7 @@ export const useFileSystem = () => {
     async (path: string, type: 'file' | 'directory') => {
       const res = await api.create(path, type);
       if (!res.success) {
-        message.error(res.error || 'Failed to create');
+        message.error(toAppUserFriendlyError(res.error, '新建笔记或文件夹失败'));
         return false;
       }
 
@@ -404,7 +405,7 @@ export const useFileSystem = () => {
 
       const res = await api.rename(oldPath, newPath);
       if (!res.success) {
-        message.error(res.error || 'Failed to rename');
+        message.error(toAppUserFriendlyError(res.error, '重命名失败'));
         return false;
       }
 
@@ -428,7 +429,7 @@ export const useFileSystem = () => {
 
       const res = await api.delete(path);
       if (!res.success) {
-        message.error(res.error || 'Failed to delete');
+        message.error(toAppUserFriendlyError(res.error, '删除失败'));
         return false;
       }
 
@@ -454,7 +455,7 @@ export const useFileSystem = () => {
 
       const res = await api.move(sourcePath, targetPath);
       if (!res.success) {
-        message.error(res.error || 'Failed to move');
+        message.error(toAppUserFriendlyError(res.error, '移动失败'));
         return false;
       }
 
@@ -472,7 +473,7 @@ export const useFileSystem = () => {
 
       const res = await api.setRoot(nextRoot);
       if (!res.success) {
-        message.error(res.error || 'Failed to set notes root');
+        message.error(toAppUserFriendlyError(res.error, '更换笔记文件夹失败'));
         return false;
       }
 

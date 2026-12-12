@@ -3,6 +3,7 @@ import { message } from 'antd';
 import type { FileNode, JournalMetaEntry, NoteSearchResult } from '../../../global';
 import { getJournalLibraryAPI } from '../../../services/journalLibrary';
 import type { NotesSaveState } from '../../Notes/types';
+import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
 import { getBasename, isSamePath } from '../../Notes/utils/path';
 import {
   findMatchingLeafPath,
@@ -138,7 +139,7 @@ export const useJournalLibrary = () => {
   const syncTreeState = useCallback(async () => {
     const result = await api.readDir();
     if (!result.success) {
-      message.error(result.error || '加载日记库失败');
+      message.error(toAppUserFriendlyError(result.error, '加载日记库失败'));
       return null;
     }
 
@@ -170,7 +171,7 @@ export const useJournalLibrary = () => {
             if (!result.success) {
               pendingSaveRef.current = nextSave;
               setSaveState('error');
-              message.error(result.error || '保存日记失败');
+              message.error(toAppUserFriendlyError(result.error, '保存日记失败'));
               return false;
             }
 
@@ -186,7 +187,7 @@ export const useJournalLibrary = () => {
           .catch((error: unknown) => {
             pendingSaveRef.current = nextSave;
             setSaveState('error');
-            message.error((error as Error).message || '保存日记失败');
+            message.error(toAppUserFriendlyError(error, '保存日记失败'));
             return false;
           })
           .finally(() => {
@@ -244,7 +245,7 @@ export const useJournalLibrary = () => {
       }
 
       if (!result || !result.success || typeof result.content !== 'string') {
-        message.error(result?.error || '读取日记失败');
+        message.error(toAppUserFriendlyError(result?.error, '读取日记失败'));
         return false;
       }
 
@@ -377,7 +378,7 @@ export const useJournalLibrary = () => {
       });
 
       if (!result.success) {
-        message.error(result.error || '创建今日日记失败');
+        message.error(toAppUserFriendlyError(result.error, '创建今日日记失败'));
         return false;
       }
 

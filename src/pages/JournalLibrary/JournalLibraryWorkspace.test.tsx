@@ -343,7 +343,7 @@ describe('JournalLibraryWorkspace', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
-    fireEvent.click(await screen.findByText('打开日记库根目录'));
+    fireEvent.click(await screen.findByText('打开日记主文件夹'));
 
     await waitFor(() => {
       expect(openRootMock).toHaveBeenCalledTimes(1);

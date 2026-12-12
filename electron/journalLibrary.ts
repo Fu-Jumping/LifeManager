@@ -2,6 +2,7 @@ import * as electron from 'electron';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { getMainDB } from './db';
+import { toAppUserFriendlyError } from '../src/shared/userFacingErrors';
 
 const { app, ipcMain, shell } = electron;
 
@@ -53,9 +54,10 @@ const createJournalLibraryError = (code: JournalLibraryErrorCode, message: strin
 
 const toErrorResult = (error: unknown, fallbackMessage: string) => {
   const resolvedError = error as JournalLibraryError;
+  const friendlyFallback = toAppUserFriendlyError(fallbackMessage, '操作未能完成，请稍后重试。');
   return {
     success: false as const,
-    error: resolvedError?.message || fallbackMessage,
+    error: toAppUserFriendlyError(resolvedError?.message || fallbackMessage, friendlyFallback),
     code: resolvedError?.code || 'JOURNAL_LIBRARY_UNKNOWN_ERROR',
   };
 };

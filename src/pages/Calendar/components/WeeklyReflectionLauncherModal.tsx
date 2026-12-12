@@ -27,6 +27,7 @@ import { readSettingsSnapshot } from '../../../services/settingsSnapshot';
 import { updateDeviceSettings } from '../../../commands/settings';
 import { buildAIAssistantLaunchRequest } from '../../../shared/ai/entrySourceUi';
 import { WEEKLY_REFLECTION_COMMAND_TEXT } from '../../../services/aiChatOrchestrator';
+import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
 import type { AIAssistantLaunchRequest } from '../../../types/ai';
 import type { ReflectionLetter, ReflectionScheduleWeekday } from '../../../types';
 import './WeeklyReflectionLauncherModal.css';
@@ -159,15 +160,13 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                 },
             );
             if (!result.ok) {
-                setActionError(result.reason ?? '写入未完成');
+                setActionError(toAppUserFriendlyError(result.reason, '保存任务未完成'));
                 return;
             }
             setActionModalOpen(false);
             await refreshLetters();
         } catch (error) {
-            setActionError(
-                error instanceof Error && error.message.trim() ? error.message : '写入任务失败',
-            );
+            setActionError(toAppUserFriendlyError(error, '保存任务失败'));
         } finally {
             setActionBusy(false);
         }
@@ -196,14 +195,12 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
         try {
             const result = await undoReflectionLetterAction(selectedLetter);
             if (!result.ok) {
-                setActionError(result.reason ?? '撤销未完成');
+                setActionError(toAppUserFriendlyError(result.reason, '撤销未完成'));
                 return;
             }
             await refreshLetters();
         } catch (error) {
-            setActionError(
-                error instanceof Error && error.message.trim() ? error.message : '撤销失败',
-            );
+            setActionError(toAppUserFriendlyError(error, '撤销失败'));
         } finally {
             setActionBusy(false);
         }
@@ -273,14 +270,14 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                 <section className="calendar-reflection-launcher__launch">
                     <p className="calendar-reflection-launcher__paragraph">
                         AI 会基于你最近 7 天（{reflectionWindow.weekStart} 至 {reflectionWindow.weekEnd}）的
-                        任务、专注、睡眠、饮食与习惯记录，在对话里写一封带证据的复盘，并和你确认一个小行动。
+                        任务、专注、睡眠、饮食与习惯记录，在对话里写一封有据可查的复盘，并和你确认一个小行动。
                     </p>
                     {currentWindowLetter && (
                         <p
                             className="calendar-reflection-launcher__paragraph calendar-reflection-launcher__paragraph--muted"
                         >
-                            本窗口已有一份复盘（{currentWindowLetter.generatedAt.slice(0, 10)} 生成），
-                            重新发起会覆盖这一窗口的内容。
+                            这一周已有过一份复盘（{currentWindowLetter.generatedAt.slice(0, 10)} 生成），
+                            重新发起会替换掉原来的那一份。
                         </p>
                     )}
                 </section>
@@ -362,7 +359,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                                                     确认写入任务（可改写）
                                                 </DSButton>
                                                 <span className="calendar-reflection-launcher__hint">
-                                                    计划日期 {getReflectionActionPlanDate(selectedLetter)} · 低风险 · 可撤销
+                                                    计划日期 {getReflectionActionPlanDate(selectedLetter)} · 可随时撤销
                                                 </span>
                                             </div>
                                         )}
@@ -389,7 +386,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                     </div>
                 )}
                 <p className="calendar-reflection-launcher__privacy">
-                    复盘内容仅保存在本机设备（数据分级 S1）；行动确认走统一的 AI 动作通道，可随时撤销。
+                    复盘内容仅保存在你的本机设备里；待办行动会在你点确认后才添加，且随时可以撤销。
                 </p>
             </div>
 
@@ -427,8 +424,8 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
             >
                 <div className="weekly-reflection-action-form">
                     <p className="calendar-reflection-launcher__paragraph">
-                        确认后会通过统一的 AI 动作通道创建任务（计划日期为复盘窗口结束的次日），只保存行动本身，不携带反思内容。
-                        你也可以先改写成一个更适合自己的版本；写入后可随时撤销（任务会移入回收站）。
+                        确认后会把这条小行动加入待办（计划日期为本周复盘结束后的第二天），只保存行动内容本身，不带复盘感想。
+                        你也可以先改成更适合自己的说法；添加后随时都能撤销（任务会移入回收站）。
                     </p>
                     <textarea
                         className="weekly-reflection-action-input"

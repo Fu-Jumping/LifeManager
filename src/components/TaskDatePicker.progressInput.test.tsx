@@ -43,7 +43,7 @@ async function openConfigDialog() {
 }
 
 async function clickProjectConfigSave() {
-  fireEvent.click(screen.getByRole('button', { name: 'task-date-config-save' }));
+  fireEvent.click(screen.getByRole('button', { name: '保存日期设置' }));
 }
 
 describe('TaskDatePicker project input', () => {

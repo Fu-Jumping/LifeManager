@@ -90,7 +90,7 @@ describe('JournalLibrary prototype workbench scene', () => {
     ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
-    expect(await screen.findByText('打开日记库根目录')).toBeInTheDocument();
+    expect(await screen.findByText('打开日记主文件夹')).toBeInTheDocument();
     fireEvent.click(await screen.findByText('删除'));
     expect(infoSpy).toHaveBeenCalledWith(
       '当前阶段日记库仍不开放正式删除入口，清空正文只会保留为空白日记。',

@@ -13,6 +13,7 @@ import {
   getAIProviderPreset,
 } from '../../shared/ai/providerPresets';
 import { resolveAIEndpointProfile } from '../../shared/ai/endpointProfile';
+import { toAppUserFriendlyError, toSettingsUserFriendlyWarning } from '../../shared/userFacingErrors';
 import { paperFloatingPanelClassNames } from '../paper';
 
 const { Title, Text } = Typography;
@@ -130,11 +131,11 @@ const getSecretStatusLine = (
   return status.hasKey
     ? {
         type: 'warning',
-        text: '当前环境仅会话内保存 API Key，重启后需要重新填写。',
+        text: '当前环境仅在打开软件期间临时保存 API Key，关闭后需要重新填写。',
       }
     : {
         type: 'warning',
-        text: '当前环境不支持持久化安全存储。',
+        text: '当前环境不支持长期安全保存密钥。',
       };
 };
 
@@ -151,20 +152,20 @@ const getValidationStatusLine = (
   if (!result.ok) {
     return {
       type: 'danger',
-      text: result.error?.message ?? result.message,
+      text: toAppUserFriendlyError(result.error?.message ?? result.message, '连接失败，请核对配置后重试。'),
     };
   }
 
   if (result.readiness === 'yellow') {
     return {
       type: 'warning',
-      text: result.message,
+      text: toAppUserFriendlyError(result.message, result.message),
     };
   }
 
   return {
     type: 'success',
-    text: result.message,
+    text: toAppUserFriendlyError(result.message, result.message),
   };
 };
 
@@ -213,7 +214,7 @@ const getModelDiscoveryLine = (
   if (loading) {
     return {
       type: 'secondary',
-      text: '正在探测模型...',
+      text: '正在获取模型列表...',
     };
   }
 
@@ -224,7 +225,7 @@ const getModelDiscoveryLine = (
   if (!result.ok) {
     return {
       type: 'warning',
-      text: `${result.error?.message ?? result.message}，可继续手动填写。`,
+      text: `${toAppUserFriendlyError(result.error?.message ?? result.message, '获取模型列表失败')}，可继续手动填写。`,
     };
   }
 
@@ -246,16 +247,16 @@ const getProviderModelHint = (
 ): string | null => {
   switch (providerPreset) {
     case 'moonshot-kimi':
-      return '建议优先选择非思考型或更快的 Kimi 模型；长文本结构化解析对慢思考模型更敏感。';
+      return '建议优先选择响应更快的 Kimi 模型；长文本整理对慢思考模型更耗时。';
     case 'siliconflow':
-      return '建议优先选择 Qwen/GLM 一类稳定输出 JSON 的模型；部分 DeepSeek/R1 类模型更容易返回说明文本包裹 JSON。';
+      return '建议优先选择 Qwen/GLM 一类格式稳定的模型；部分 DeepSeek/R1 类模型更容易在结果外附带多余说明。';
     case 'zhipu':
-      return '建议优先选择 flash/非重推理模型做结构化解析；重推理模型更容易拖慢首包时间。';
+      return '建议优先选择 flash 等轻量快速模型；重推理模型更容易拖慢出字速度。';
     case 'dashscope-qwen':
-      return '当前官方链路可能回退到 chat-completions，长文本日记类解析稳定性会弱于 Responses 主链。';
+      return '当前官方通道整理长篇日记的稳定性略有波动，建议按需实测后再用。';
     case 'new-api':
     case 'custom-openai-compatible':
-      return '兼容中转链路更适合任务短句；长文本日记/总结更容易出现格式漂移，优先选官方直连。';
+      return '中转或自定义线路更适合处理日常短句；长篇日记或总结容易出现格式偏差，建议优先用官方直连。';
     default:
       return null;
   }
@@ -337,7 +338,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
           <Form.Item
             name="aiProviderPreset"
             label="提供商"
-            rules={[{ required: true, message: '请选择 AI provider' }]}
+            rules={[{ required: true, message: '请选择 AI 服务商' }]}
           >
             <Select
               placeholder="选择要接入的模型服务"
@@ -376,7 +377,7 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
               >
                 <DSInput
                   aria-label="AI Model"
-                  placeholder={selectedPreset?.modelPlaceholder ?? 'your-model-name'}
+                  placeholder={selectedPreset?.modelPlaceholder ?? '输入模型名称'}
                 />
               </AutoComplete>
             </Form.Item>
@@ -474,9 +475,12 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
                 {validationStatusLine.text}
               </Text>
             </div>
-            {inlineWarnings.map((warning) => (
-              <Text key={warning} type="warning">{warning}</Text>
-            ))}
+            {inlineWarnings
+              .map((warning) => toSettingsUserFriendlyWarning(warning))
+              .filter(Boolean)
+              .map((warning) => (
+                <Text key={warning} type="warning">{warning}</Text>
+              ))}
           </Space>
         </section>
       </div>

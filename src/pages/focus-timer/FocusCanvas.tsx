@@ -141,7 +141,7 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
 
   const handleRingClick = () => {
     if (state.hasStarted) {
-      showToast('计时进行中，可在底部查看参数');
+      showToast('计时进行中，可在底部查看计时设置');
       return;
     }
     setTimerRingAnchored(true);
@@ -282,7 +282,7 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
             data-testid="focus-ring-wrapper"
             role="button"
             tabIndex={0}
-            aria-label="打开计时参数"
+            aria-label="打开计时设置"
             onClick={handleRingClick}
             onKeyDown={(event) => {
               if (event.key === 'Enter' || event.key === ' ') {
@@ -365,7 +365,7 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
         id="focus-timer-pop"
         className={`focus-pop focus-timer-pop${timerRingAnchored ? ' is-ring-anchored' : ''}`}
         role="dialog"
-        aria-label="计时参数"
+        aria-label="计时设置"
         data-testid="focus-timer-pop"
         ref={timerPopEl}
         data-open={timerPopover.open || undefined}

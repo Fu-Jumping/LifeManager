@@ -156,7 +156,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
             data-testid="focus-fullscreen-ring"
             role="button"
             tabIndex={0}
-            aria-label="打开计时参数"
+            aria-label="打开计时设置"
             onClick={() => timerPopover.show()}
             onKeyDown={(event) => {
               if (event.key === 'Enter' || event.key === ' ') {
@@ -252,7 +252,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
         id="focus-timer-pop"
         className="focus-pop focus-timer-pop"
         role="dialog"
-        aria-label="计时参数"
+        aria-label="计时设置"
         data-testid="focus-timer-pop"
         ref={timerPopEl}
         data-open={timerPopover.open || undefined}

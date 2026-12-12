@@ -15,6 +15,7 @@ import { clearAllData, DEFAULT_SETTINGS, getDB, normalizeSettings, replaceAllDat
 import { normalizePomodoroSettings } from '../shared/pomodoroSettings';
 import { saveSettings } from '../commands/settings';
 import { resolveStartupAppearance } from '../shared/startupTheme';
+import { toAppUserFriendlyError, toBackupUserWarning } from '../shared/userFacingErrors';
 import type { DBData, AppSettings } from '../types';
 import type { BackupRendererPrefs } from '../types/backup';
 import type {
@@ -521,11 +522,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             }
         } catch (error) {
             console.error('Failed to persist AI API key', error);
-            message.error(
-                error instanceof Error && error.message.trim()
-                    ? error.message
-                    : 'AI API Key 保存失败',
-            );
+            message.error(toAppUserFriendlyError(error, 'AI API Key 保存失败'));
         } finally {
             setAiSecretLoading(false);
         }
@@ -642,15 +639,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     secretVersion: currentSecretStatus?.secretVersion ?? 0,
                     discoveredAt: new Date().toISOString(),
                     latencyMs: 0,
-                    message: '模型探测失败，可继续手动填写',
+                    message: '获取模型列表失败',
                     warnings: resolveAIEndpointProfile(providerPreset, normalizedBaseUrl).warnings,
                     models: [],
                     error: {
                         code: 'unknown',
                         retryable: false,
-                        message: error instanceof Error && error.message.trim()
-                            ? error.message
-                            : '模型探测失败，可继续手动填写',
+                        message: toAppUserFriendlyError(error, '获取模型列表失败'),
                     },
                 });
             } finally {
@@ -960,11 +955,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             message.success(requestedValue ? '联网搜索密钥已保存' : '联网搜索密钥已清除');
         } catch (error) {
             console.error('Failed to persist web search key', error);
-            message.error(
-                error instanceof Error && error.message.trim()
-                    ? error.message
-                    : '联网搜索密钥保存失败',
-            );
+            message.error(toAppUserFriendlyError(error, '联网搜索密钥保存失败'));
         } finally {
             setAiWebSearchKeySaving(false);
         }
@@ -1079,12 +1070,15 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
 
                 setAiValidationResult(result);
                 if (result.ok) {
-                    message.success(result.message);
+                    message.success(toAppUserFriendlyError(result.message, '连接成功'));
                 } else {
-                    message.warning(result.error?.message ?? result.message);
+                    message.warning(
+                        toAppUserFriendlyError(result.error?.message ?? result.message, '连接测试未通过'),
+                    );
                 }
             } catch (error) {
                 console.error('Failed to validate AI connection', error);
+                const friendlyError = toAppUserFriendlyError(error, '连接测试失败');
                 const fallbackResult: AIConnectionValidationResult = {
                     ok: false,
                     providerPreset: form.getFieldValue('aiProviderPreset') ?? DEFAULT_AI_SETTINGS.providerPreset,
@@ -1111,14 +1105,12 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     error: {
                         code: 'unknown',
                         retryable: false,
-                        message: error instanceof Error && error.message.trim()
-                            ? error.message
-                            : '连接测试失败',
+                        message: friendlyError,
                     },
                 };
 
                 setAiValidationResult(fallbackResult);
-                message.error(fallbackResult.error?.message ?? fallbackResult.message);
+                message.error(friendlyError);
             } finally {
                 setAiValidationLoading(false);
             }
@@ -1166,11 +1158,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             await exportLegacyJsonBlob();
             message.success('数据导出成功');
         } catch (error) {
-            message.error(
-                error instanceof Error && error.message.trim()
-                    ? `完整备份导出失败：${error.message}`
-                    : '数据导出失败',
-            );
+            message.error(toAppUserFriendlyError(error, '数据导出失败'));
         }
     };
 
@@ -1190,11 +1178,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             await exportLegacyJsonBlob();
             message.success('JSON 数据导出成功');
         } catch (error) {
-            message.error(
-                error instanceof Error && error.message.trim()
-                    ? `JSON 备份导出失败：${error.message}`
-                    : 'JSON 导出失败',
-            );
+            message.error(toAppUserFriendlyError(error, 'JSON 导出失败'));
         }
     };
 
@@ -1213,11 +1197,11 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             }
 
             if (!inspection.valid) {
-                message.error(inspection.error || '备份文件校验失败，无法导入');
+                message.error(toAppUserFriendlyError(inspection.error, '备份文件检查未通过，无法导入'));
                 return;
             }
 
-            const kindLabel = inspection.kind === 'zip' ? '完整压缩备份包 (.zip)' : 'JSON 快照文件 (.json)';
+            const kindLabel = inspection.kind === 'zip' ? '完整压缩备份包 (.zip)' : 'JSON 备份文件 (.json)';
             const exportedLabel = inspection.exportedAt
                 ? dayjs(inspection.exportedAt).format('YYYY-MM-DD HH:mm:ss')
                 : '未记录';
@@ -1237,7 +1221,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                         )}
                         {inspection.warnings.length > 0 && (
                             <div style={{ color: 'var(--lm-ds-warning-base, #D97706)' }}>
-                                注意：{inspection.warnings.join('；')}
+                                注意：{inspection.warnings.map((w) => toBackupUserWarning(w)).filter(Boolean).join('；')}
                             </div>
                         )}
                         <div>覆盖前会自动在本机备份目录生成恢复前应急备份。</div>
@@ -1261,11 +1245,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 },
             });
         } catch (error) {
-            message.error(
-                error instanceof Error && error.message.trim()
-                    ? `备份校验或恢复失败：${error.message}`
-                    : '备份导入失败，请确认文件完整有效',
-            );
+            message.error(toAppUserFriendlyError(error, '备份导入失败，请确认文件完整有效'));
         }
     };
 
@@ -1294,7 +1274,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     },
                 });
             } catch (error) {
-                message.error('文件解析失败，请确认这是有效的备份文件');
+                message.error('无法读取这份备份文件，请确认文件完整有效');
             }
         };
         reader.readAsText(file);
@@ -1544,10 +1524,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                                     </Form.Item>
                                     <Form.Item name="dateFormat" label="日期格式">
                                         <Select classNames={selectClassNames}>
-                                            <Option value="YYYY-MM-DD">YYYY-MM-DD</Option>
-                                            <Option value="YYYY年MM月DD日">YYYY年MM月DD日</Option>
-                                            <Option value="MM/DD/YYYY">MM/DD/YYYY</Option>
-                                            <Option value="DD.MM.YYYY">DD.MM.YYYY</Option>
+                                            <Option value="YYYY-MM-DD">2026-12-31（年-月-日）</Option>
+                                            <Option value="YYYY年MM月DD日">2026年12月31日</Option>
+                                            <Option value="MM/DD/YYYY">12/31/2026（月/日/年）</Option>
+                                            <Option value="DD.MM.YYYY">31.12.2026（日.月.年）</Option>
                                         </Select>
                                     </Form.Item>
                                     <Form.Item name="dateSeparator" label="日期分隔符">

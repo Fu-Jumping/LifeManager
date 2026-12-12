@@ -301,7 +301,8 @@ describe('UserOptionsModal AI settings - 模型自动发现与重开刷新', () 
       });
     });
 
-    await expectAiModelFieldToContain('discovery failed');
+    await expectAiModelFieldToContain('获取模型列表失败，可继续手动填写。');
+    await expectAiModelFieldNotToContain('discovery failed');
 
     fireEvent.change(modelInput, {
       target: { value: 'manual-fallback-model' },

@@ -92,7 +92,7 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
               <div style={settingsCardCopyStyle}>
                 <div style={{ fontWeight: 600, color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>导出完整备份</div>
                 <div style={{ fontSize: 12, color: 'var(--lm-ds-label-secondary, var(--lm-paper-text-secondary))' }}>
-                  打包全部本地数据、笔记工作区及常用偏好（.zip），不含 AI 接口密钥。
+                  打包全部本地数据、本地笔记及常用偏好（.zip），不含 AI 接口密钥。
                 </div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -113,7 +113,7 @@ const UserOptionsDataTab: React.FC<UserOptionsDataTabProps> = ({
               <div style={settingsCardCopyStyle}>
                 <div style={{ fontWeight: 600, color: 'var(--lm-ds-label-primary, var(--lm-paper-text))' }}>导入备份</div>
                 <div style={{ fontSize: 12, color: 'var(--lm-ds-label-secondary, var(--lm-paper-text-secondary))' }}>
-                  支持完整备份包（.zip）或 JSON 快照恢复；导入前会自动保留一份本机应急备份。
+                  支持完整备份包（.zip）或 JSON 备份恢复；导入前会自动保留一份本机应急备份。
                 </div>
               </div>
               {useNativeImport && onPickAndImport ? (

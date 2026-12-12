@@ -275,10 +275,10 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
       fixedFooter
       footer={(
         <div className="task-date-config-paper__footer-actions">
-          <DSButton intent="solid" mode="secondary" aria-label="task-date-config-cancel" onClick={onCancel}>
+          <DSButton intent="solid" mode="secondary" aria-label="取消日期设置" data-testid="task-date-config-cancel" onClick={onCancel}>
             取消
           </DSButton>
-          <DSButton intent="themed" mode="primary" aria-label="task-date-config-save" onClick={() => void handleSave()}>
+          <DSButton intent="themed" mode="primary" aria-label="保存日期设置" data-testid="task-date-config-save" onClick={() => void handleSave()}>
             保存
           </DSButton>
         </div>
@@ -439,7 +439,8 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
 
                     <Form.Item name="projectStatus" label="项目状态" rules={[{ required: true }]}>
                       <Select
-                        aria-label="project-status-select"
+                        aria-label="项目状态"
+                        data-testid="project-status-select"
                         onChange={() => {
                           setFieldValue('projectStatusLocked', true);
                         }}

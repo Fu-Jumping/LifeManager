@@ -123,7 +123,7 @@ describe('UserOptionsModal AI settings - 提供商预设与品牌展示', () => 
 
     fireEvent.mouseDown(within(providerItem as HTMLElement).getByRole('combobox'));
     fireEvent.click(await screen.findByText('中转接口'));
-    expect(await screen.findByText('兼容中转链路更适合任务短句；长文本日记/总结更容易出现格式漂移，优先选官方直连。')).toBeInTheDocument();
+    expect(await screen.findByText('中转或自定义线路更适合处理日常短句；长篇日记或总结容易出现格式偏差，建议优先用官方直连。')).toBeInTheDocument();
 
     fireEvent.mouseDown(within(providerItem as HTMLElement).getByRole('combobox'));
     fireEvent.click(await screen.findByText('深度求索'));

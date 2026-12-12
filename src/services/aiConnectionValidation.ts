@@ -76,7 +76,7 @@ export const getAIValidationMismatchLabels = (
   const labels: string[] = [];
 
   if (normalizedConfig.providerPreset !== validationResult.providerPreset) {
-    labels.push('Provider');
+    labels.push('AI 服务商');
   }
 
   if (normalizedConfig.baseUrl !== validationResult.normalizedBaseUrl) {

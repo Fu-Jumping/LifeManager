@@ -142,12 +142,12 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
           />
         </label>
         <label className="task-manager-filter-panel__field">
-          <span>对象类型</span>
+          <span>任务类型</span>
           <Select
             value={objectTypeFilter}
             onChange={onObjectTypeFilterChange}
             options={[
-              { value: 'all', label: '全部对象' },
+              { value: 'all', label: '全部类型' },
               { value: 'task', label: '普通任务' },
               { value: 'project', label: '项目' },
             ]}

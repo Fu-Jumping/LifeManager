@@ -52,7 +52,7 @@ const TEXT = {
   postponedToTomorrow: '\u5df2\u63a8\u8fdf\u5230\u660e\u5929',
   postponeFailed: '\u63a8\u8fdf\u5931\u8d25',
   featuredTask: '\u7cbe\u9009\u4efb\u52a1',
-  repeatedInstance: '\u91cd\u590d\u5b9e\u4f8b',
+  repeatedInstance: '重复日程',
   editTask: '\u7f16\u8f91\u4efb\u52a1',
   postponeToTomorrow: '\u63a8\u8fdf\u5230\u660e\u5929',
   deleteTask: '\u5220\u9664\u4efb\u52a1',

@@ -28,6 +28,7 @@ import {
   resolveActiveCourseSessionsForWeek,
 } from './utils';
 import PageLoadingState from '../../components/PageLoadingState';
+import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
 import { PaperModal } from '../../components/paper';
 import {
   DSCalendarWeek,
@@ -173,7 +174,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       setData(dbData);
     } catch (error) {
       console.error(error);
-      message.error('Failed to load data');
+      message.error(toAppUserFriendlyError(error, '加载日历数据失败，请稍后重试'));
     } finally {
       setLoading(false);
     }

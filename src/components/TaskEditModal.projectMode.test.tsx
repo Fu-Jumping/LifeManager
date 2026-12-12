@@ -80,7 +80,7 @@ describe('TaskEditModal project mode', () => {
     expect(screen.getByText('任务名称')).toBeInTheDocument();
     expect(screen.getByText('任务状态')).toBeInTheDocument();
     expect(screen.getByText('日期设置')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'task-edit-submit' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存任务' })).toBeInTheDocument();
   });
 
   it('使用纸面兼容弹窗两列布局，并固定底部操作区', () => {
@@ -92,7 +92,7 @@ describe('TaskEditModal project mode', () => {
     expect(document.querySelector('.task-edit-paper-form__main')).toHaveAttribute('aria-label', '任务内容');
     expect(document.querySelector('.task-edit-paper-form__side')).toHaveAttribute('aria-label', '任务属性');
     expect(document.querySelector('.paper-modal__footer')).toContainElement(
-      screen.getByRole('button', { name: 'task-edit-submit' }),
+      screen.getByRole('button', { name: '保存任务' }),
     );
 
     const timeModeSwitch = screen.getByTestId('task-edit-time-mode-switch');
@@ -112,7 +112,7 @@ describe('TaskEditModal project mode', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'mock-set-continuous-project' }));
-    fireEvent.click(screen.getByRole('button', { name: 'task-edit-submit' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
 
     await waitFor(() => {
       expect((window as any).electronAPI.dbUpdate).toHaveBeenCalledWith('tasks', expect.any(Array));
@@ -132,7 +132,7 @@ describe('TaskEditModal project mode', () => {
     fireEvent.change(screen.getByRole('textbox', { name: /任务名称/ }), {
       target: { value: '普通任务' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'task-edit-submit' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存任务' }));
 
     await waitFor(() => {
       expect((window as any).electronAPI.dbUpdate).toHaveBeenCalledWith('tasks', expect.any(Array));

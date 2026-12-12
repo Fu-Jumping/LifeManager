@@ -26,6 +26,7 @@ import {
 import './notes.css';
 import './notes-prototype.css';
 import PageLoadingState from '../../components/PageLoadingState';
+import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
 import {
   WORKSPACE_SIDEBAR_KEYBOARD_STEP,
   WORKSPACE_SIDEBAR_MAX_WIDTH,
@@ -246,7 +247,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const trimmedSearchQuery = searchQuery.trim();
   const isSearchMode = trimmedSearchQuery.length > 0;
   const activeRelativePath = useMemo(() => getRelativePath(activeFile, rootPath), [activeFile, rootPath]);
-  const workspaceName = useMemo(() => (rootPath ? getBasename(rootPath) : '未设置工作区'), [rootPath]);
+  const workspaceName = useMemo(() => (rootPath ? getBasename(rootPath) : '未设置笔记文件夹'), [rootPath]);
   const activeTags = activeFile ? noteTags[activeFile] ?? [] : [];
 
   const persistNoteMeta = useCallback(
@@ -538,7 +539,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       if (!result.success) {
         setSearchState('error');
         setSearchResults([]);
-        message.error(result.error || '搜索失败');
+        message.error(toAppUserFriendlyError(result.error, '搜索失败'));
         return;
       }
 
@@ -701,8 +702,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     { key: 'new-file', label: '新建笔记' },
     { key: 'new-folder', label: '新建文件夹' },
     { key: 'refresh', label: '刷新' },
-    { key: 'open-root', label: '打开笔记根目录' },
-    { key: 'set-root', label: '切换笔记根目录' },
+    { key: 'open-root', label: '打开笔记主文件夹' },
+    { key: 'set-root', label: '更换笔记主文件夹' },
   ];
 
   const handleOpenRoot = async () => {
@@ -710,7 +711,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
     const res = await notesAPI.openPath(rootPath);
     if (!res.success) {
-      message.error(res.error || '打开失败');
+      message.error(toAppUserFriendlyError(res.error, '打开失败'));
     }
   };
 
@@ -726,7 +727,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
     await setRoot(picked.filePaths[0]);
     setIsWorkspacePanelOpen(false);
-    message.success('笔记根目录已更新');
+    message.success('笔记主文件夹已更新');
   };
 
   const handleCopyRootPath = async () => {
@@ -734,7 +735,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
     try {
       await navigator.clipboard.writeText(rootPath);
-      message.success('已复制工作区路径');
+      message.success('已复制笔记文件夹路径');
     } catch (error) {
       void error;
       message.error('复制失败');
@@ -803,7 +804,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     if (key === 'open-root') {
       if (!rootPath) return;
       const res = await notesAPI.openPath(rootPath);
-      if (!res.success) message.error(res.error || '打开失败');
+      if (!res.success) message.error(toAppUserFriendlyError(res.error, '打开失败'));
     }
 
     if (key === 'set-root') {
@@ -817,7 +818,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       if (picked.canceled || picked.filePaths.length === 0) return;
 
       await setRoot(picked.filePaths[0]);
-      message.success('笔记根目录已更新');
+      message.success('笔记主文件夹已更新');
     }
 
     if (key === 'export-pdf') {
@@ -830,7 +831,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       if (res.success) {
         message.success(`已导出到 ${res.filePath}`);
       } else if (!res.canceled) {
-        message.error(res.error || '导出失败');
+        message.error(toAppUserFriendlyError(res.error, '导出失败'));
       }
     }
   };
@@ -849,7 +850,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       const sourcePath = window.electronAPI.getPathForFile(file);
       const res = await notesAPI.importMarkdown(sourcePath, targetDir || undefined);
       if (!res.success || !res.importedPath) {
-        message.error(res.error || '导入失败');
+        message.error(toAppUserFriendlyError(res.error, '导入失败'));
         continue;
       }
 
@@ -1246,7 +1247,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                     title={rootPath || workspaceName}
                     onClick={() => setIsWorkspacePanelOpen((open) => !open)}
                   >
-                    {activeRelativePath ? getDirname(activeRelativePath) || '根目录' : workspaceName}
+                    {activeRelativePath ? getDirname(activeRelativePath) || '主文件夹' : workspaceName}
                   </button>
                   <span className="notes-head-sep" aria-hidden="true">/</span>
                   <label htmlFor="notes-title-input" className="notes-sr-only">文档标题</label>
@@ -1404,7 +1405,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                   {isSearchMode
                     ? '试试更换关键词或清空筛选条件，也可以直接新建一篇继续记录。'
                     : fileTree.length > 0
-                      ? '从左侧目录树选择已有笔记，或新建、导入一篇继续记录。'
+                      ? '从左侧文件列表选择已有笔记，或新建、导入一篇继续记录。'
                       : '点击下方按钮开始写下今天的第一条想法。'}
                 </p>
                 <div className="notes-empty-stage__actions">
@@ -1441,14 +1442,14 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
               ref={workspacePanelRef}
               className="notes-workspace-panel"
               role="dialog"
-              aria-label="工作区详情"
+              aria-label="笔记位置详情"
               style={workspacePanelStyle}
             >
               <div className="notes-workspace-panel-label">完整路径</div>
               <DSInput
                 value={rootPath || ''}
                 readOnly
-                aria-label="工作区完整路径"
+                aria-label="笔记完整路径"
                 className="notes-workspace-panel-path"
               />
               <div className="notes-workspace-panel-actions">
@@ -1459,7 +1460,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                   在资源管理器中打开
                 </DSButton>
                 <DSButton htmlType="button" mode="primary" onClick={() => void handleSwitchWorkspace()}>
-                  切换工作区
+                  更换笔记文件夹
                 </DSButton>
               </div>
             </div>,

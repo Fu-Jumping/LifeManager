@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import Store from 'electron-store';
 import { fileURLToPath } from 'node:url';
+import { toAppUserFriendlyError } from '../src/shared/userFacingErrors';
 
 const { app, BrowserWindow, dialog, ipcMain, shell } = electron;
 
@@ -63,9 +64,10 @@ const createNotesError = (code: NotesErrorCode, message: string): NotesError => 
 
 const toErrorResult = (error: unknown, fallbackMessage: string) => {
   const resolvedError = error as NotesError;
+  const friendlyFallback = toAppUserFriendlyError(fallbackMessage, '操作未能完成，请稍后重试。');
   return {
     success: false as const,
-    error: resolvedError?.message || fallbackMessage,
+    error: toAppUserFriendlyError(resolvedError?.message || fallbackMessage, friendlyFallback),
     code: resolvedError?.code || 'NOTES_UNKNOWN_ERROR',
   };
 };

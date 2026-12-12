@@ -66,7 +66,7 @@ describe('SleepCsvImportModal（CSV 弹窗化，决策 H-3）', () => {
     fireEvent.mouseDown(vendorSelect);
     await screen.findByRole('option', { name: '小米运动健康' });
     expect(screen.getAllByText('华为运动健康').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('通用表格手动映射').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('通用表格手动对应列').length).toBeGreaterThan(0);
     // 确认钮在无预览时禁用，且未选文件时文案保持「确认导入」
     expect(screen.getByTestId('sleep-csv-import-confirm')).toBeDisabled();
     expect(screen.getByTestId('sleep-csv-import-confirm').textContent).toContain('确认导入');
@@ -86,7 +86,7 @@ describe('SleepCsvImportModal（CSV 弹窗化，决策 H-3）', () => {
     await screen.findByText('导入手表 / 手环睡眠 CSV');
     await loadCsv(HUAWEI_CSV);
 
-    expect(await screen.findByText(/已按 华为固定解析识别 2 条记录/)).toBeInTheDocument();
+    expect(await screen.findByText(/已按华为格式自动识别出 2 条记录/)).toBeInTheDocument();
     // 组合控件右侧显示已选文件名
     expect(screen.getByText('sleep.csv')).toBeInTheDocument();
 
@@ -128,7 +128,7 @@ describe('SleepCsvImportModal（CSV 弹窗化，决策 H-3）', () => {
     await screen.findByText('导入手表 / 手环睡眠 CSV');
     await loadCsv(UNKNOWN_CSV);
 
-    expect(await screen.findByText(/固定解析失败，请手动映射列后生成预览/)).toBeInTheDocument();
+    expect(await screen.findByText(/未能自动识别格式，请手动对应各列后生成预览/)).toBeInTheDocument();
 
     // 手动映射区出现（7 列映射），且初始映射已按表头自动匹配（三个必填列全部命中，无占位符）
     await waitFor(() => {
@@ -141,7 +141,7 @@ describe('SleepCsvImportModal（CSV 弹窗化，决策 H-3）', () => {
     expect(mappingGrid?.textContent).toContain('醒来时刻');
 
     fireEvent.click(screen.getByTestId('sleep-csv-build-preview'));
-    expect(await screen.findByText(/已通过映射生成 1 条预览记录/)).toBeInTheDocument();
+    expect(await screen.findByText(/已按手动对应生成 1 条预览记录/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId('sleep-csv-import-confirm'));
     await waitFor(() => {

@@ -599,7 +599,7 @@ describe('FocusFloatingWindowApp', () => {
     expect(screen.getByText('未开始')).toBeInTheDocument();
     expect(screen.getByText('选择专注内容')).toBeInTheDocument();
 
-    const primaryButton = screen.getByTitle('暂无可控制的专注会话');
+    const primaryButton = screen.getByTitle('当前没有进行中的专注');
     expect(primaryButton).toBeDisabled();
 
     fireEvent.click(primaryButton);
@@ -627,7 +627,7 @@ describe('FocusFloatingWindowApp', () => {
     });
     expect(screen.getByText('已完成')).toBeInTheDocument();
     expect(screen.getByText('完成设计收口')).toBeInTheDocument();
-    expect(screen.getByTitle('暂无可控制的专注会话')).toBeDisabled();
+    expect(screen.getByTitle('当前没有进行中的专注')).toBeDisabled();
   });
 
   it('enables marquee only when the selected content overflows', async () => {

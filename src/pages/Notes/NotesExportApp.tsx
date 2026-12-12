@@ -1,6 +1,7 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import { getNotesAPI } from '../../services/notes';
 import { getBasename } from './utils/path';
+import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
 
 type ExportStatus = 'loading' | 'ready' | 'error';
 
@@ -30,7 +31,7 @@ const NotesExportApp: React.FC = () => {
 
       if (!res.success || typeof res.content !== 'string') {
         setStatus('error');
-        setError(res.error || '加载笔记失败');
+        setError(toAppUserFriendlyError(res.error, '加载笔记失败'));
         return;
       }
 

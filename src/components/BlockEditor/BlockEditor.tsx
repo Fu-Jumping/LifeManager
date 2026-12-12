@@ -396,7 +396,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     }
 
     if (urls.length === 0) {
-      const url = prompt('Enter Image URL:');
+      const url = prompt('请输入图片链接：');
       if (url) urls = [url];
     }
 

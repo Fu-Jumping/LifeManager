@@ -939,7 +939,7 @@ const AppInner: React.FC = () => {
     if (currentKey === '1') {
       return createAIAssistantEntryContext(buildAIAssistantLaunchRequest('daily-summary', {
         activeDate,
-        contextSummary: '已自动注入当前每日总结页面上下文。',
+        contextSummary: '已了解你当前在「每日总结」页面的内容。',
         sourceState: {
           activeDate: dailySummaryRestoreState?.activeDate ?? activeDate,
         },
@@ -949,7 +949,7 @@ const AppInner: React.FC = () => {
     if (currentKey === '2') {
       return createAIAssistantEntryContext(buildAIAssistantLaunchRequest('task-manager', {
         activeDate,
-        contextSummary: '已自动注入当前任务管理页面上下文。',
+        contextSummary: '已了解你当前在「任务管理」页面的内容。',
         sourceState: {
           ...DEFAULT_TASK_MANAGER_AI_SOURCE_STATE,
           activeDate,
@@ -991,8 +991,8 @@ const AppInner: React.FC = () => {
       return createAIAssistantEntryContext(buildAIAssistantLaunchRequest('health-record', {
         activeDate: selectedDate,
         suggestedInput: activeSection === 'sleep'
-          ? `请结合 ${selectedDate} 的睡眠记录上下文，帮我补记、回看或分析睡眠和恢复感：\n\n`
-          : `请结合 ${selectedDate} 的饮食/饮水记录上下文，帮我补记、回看或分析健康线索：\n\n`,
+          ? `请结合 ${selectedDate} 的睡眠记录，帮我补记、回看或分析睡眠和恢复感：\n\n`
+          : `请结合 ${selectedDate} 的饮食和饮水记录，帮我补记、回看或分析健康情况：\n\n`,
         contextSummary: buildHealthRecordAIContextSummary({
           selectedDate,
           activeSection,
@@ -1013,7 +1013,7 @@ const AppInner: React.FC = () => {
       source: 'ai-assistant',
       currentPage: currentKey,
       sourceLabel,
-      description: '已自动注入当前页面上下文，可直接开始对话。',
+      description: '已了解当前页面内容，可直接开始对话。',
       contextSummary: `当前页面：${sourceLabel}`,
       suggestedInput: '',
       requestId: `ai-entry:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,

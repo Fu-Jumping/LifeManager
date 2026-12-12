@@ -270,11 +270,11 @@ describe('Notes prototype workbench scene', () => {
     fireEvent.contextMenu(treeScroll);
     expect(await screen.findByText('刷新')).toBeInTheDocument();
 
-    // 文件「移动到」子菜单包含「根目录」
+    // 文件「移动到」子菜单包含「主文件夹」
     const docMoreBtn = container.querySelector('.notes-doc-more')!;
     fireEvent.click(docMoreBtn);
     const moveMenu = await screen.findByText('移动到');
     fireEvent.mouseEnter(moveMenu);
-    expect(await screen.findByText('根目录')).toBeInTheDocument();
+    expect(await screen.findByText('主文件夹')).toBeInTheDocument();
   });
 });

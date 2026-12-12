@@ -167,7 +167,7 @@ describe('UserOptionsModal AI settings - 连接验证状态与失效清理', () 
     } = await renderAiSettingsModal();
 
     fireEvent.click(validateConnectionButton);
-    expect(await screen.findByText('validated')).toBeInTheDocument();
+    expect(await screen.findByText('连接成功')).toBeInTheDocument();
 
     fireEvent.change(apiKeyInput, {
       target: { value: ' sk-new-key ' },
@@ -217,7 +217,7 @@ describe('UserOptionsModal AI settings - 连接验证状态与失效清理', () 
       });
     });
 
-    expect(await screen.findByText('validated')).toBeInTheDocument();
+    expect(await screen.findByText('连接成功')).toBeInTheDocument();
   });
 
   it('renders validation feedback as a compact icon-and-text status row', async () => {
@@ -327,7 +327,7 @@ describe('UserOptionsModal AI settings - 连接验证状态与失效清理', () 
     });
     fireEvent.click(validateConnectionButton);
 
-    expect(await screen.findByText('gateway-validated')).toBeInTheDocument();
+    expect(await screen.findByText('连接成功')).toBeInTheDocument();
     expect(screen.queryByText('验证后的执行判断')).not.toBeInTheDocument();
     expect(screen.queryByText((_, element) => element?.textContent === '结构化输出：受限')).not.toBeInTheDocument();
     expect(screen.queryByText((_, element) => element?.textContent === '工具调用：受限')).not.toBeInTheDocument();
@@ -340,7 +340,7 @@ describe('UserOptionsModal AI settings - 连接验证状态与失效清理', () 
       target: { value: 'https://relay.example.com/v1' },
     });
 
-    expect(await screen.findByText('当前 Base URL 不属于所选 provider 的官方 endpoint，已按网关/兼容渠道处理。')).toBeInTheDocument();
+    expect(await screen.findByText('当前 Base URL 不是官方默认地址，已按兼容中转线路处理。')).toBeInTheDocument();
     expect(screen.queryByText('执行判断')).not.toBeInTheDocument();
     expect(screen.queryByText((_, element) => element?.textContent === '结构化输出：待验证')).not.toBeInTheDocument();
     expect(screen.queryByText((_, element) => element?.textContent === '工具调用：待验证')).not.toBeInTheDocument();
@@ -372,7 +372,7 @@ describe('UserOptionsModal AI settings - 连接验证状态与失效清理', () 
     } = await renderAiSettingsModal();
 
     fireEvent.click(validateConnectionButton);
-    expect(await screen.findByText('validated')).toBeInTheDocument();
+    expect(await screen.findByText('连接成功')).toBeInTheDocument();
 
     fireEvent.change(baseUrlInput, {
       target: { value: 'https://custom.example.com/v1' },

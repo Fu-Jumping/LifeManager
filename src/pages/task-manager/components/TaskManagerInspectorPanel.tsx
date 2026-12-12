@@ -245,7 +245,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
         mode: 'delta',
         value: delta,
         source: 'manager',
-        deltaNote: delta > 0 ? '详情边栏打卡' : '详情边栏回调进度',
+        deltaNote: delta > 0 ? '详情边栏打卡' : '详情边栏调减进度',
       });
       if (result.changed) {
         message?.success?.(result.reopened ? '项目已重新开始，进度已更新' : '进度已更新');
@@ -351,7 +351,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
 
         {isRecurringTemplate ? (
           <div className="task-manager-inspector__notice" role="note">
-            <span>当前为重复规则模板，请在完整编辑中修改频率或日期。</span>
+            <span>这是一条重复任务，请在完整编辑中修改重复频率或日期。</span>
           </div>
         ) : null}
 
