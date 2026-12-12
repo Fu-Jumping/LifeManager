@@ -23,6 +23,10 @@ import {
 } from '../storage/agentMemoryRepository';
 import { consolidateOfflineMemories } from './memory/sleepTimeConsolidator';
 import { listSoftCommitmentSummaries } from './memory/softCommitments';
+import {
+  formatProfileFieldLabel,
+  MEMORY_ERROR_REASON_MESSAGES,
+} from '../../src/shared/ai/userFacingCopy';
 
 const { ipcMain } = electron;
 
@@ -120,7 +124,7 @@ export const createAIMemoryService = (
   const upsertProfileField = (req: ProfileFieldUpsertRequest): ProfileFieldMutationResult => {
     const repo = ensureMemoryRepo();
     if (!repo) {
-      return { ok: false, error: '记忆数据库未就绪' };
+      return { ok: false, error: '记忆功能尚未准备好，请稍后再试' };
     }
 
     const fieldKey = req.fieldKey?.trim() ?? '';
@@ -129,7 +133,7 @@ export const createAIMemoryService = (
     const category = req.category?.trim() || 'custom';
 
     if (!fieldKey || !label || !valueText) {
-      return { ok: false, error: '画像字段标识、名称与内容不能为空' };
+      return { ok: false, error: '请把偏好名称和内容填写完整' };
     }
 
     const res = repo.upsertProfileField({
@@ -153,17 +157,17 @@ export const createAIMemoryService = (
   const setProfileLock = (req: ProfileSetLockRequest): ProfileFieldMutationResult => {
     const repo = ensureMemoryRepo();
     if (!repo) {
-      return { ok: false, error: '记忆数据库未就绪' };
+      return { ok: false, error: '记忆功能尚未准备好，请稍后再试' };
     }
 
     const fieldKey = req.fieldKey?.trim() ?? '';
     if (!fieldKey) {
-      return { ok: false, error: '画像字段标识不能为空' };
+      return { ok: false, error: '未指定要调整的个人偏好' };
     }
 
     const updated = repo.setProfileFieldLock(fieldKey, Boolean(req.locked), now());
     if (!updated) {
-      return { ok: false, error: '未找到对应的画像字段', field: null };
+      return { ok: false, error: '未找到对应的个人偏好', field: null };
     }
     return { ok: true, field: updated };
   };
@@ -176,6 +180,7 @@ export const createAIMemoryService = (
       return {
         ok: false,
         reason: 'unavailable',
+        error: MEMORY_ERROR_REASON_MESSAGES.unavailable,
         proposal: null,
         field: null,
       };
@@ -211,7 +216,7 @@ export const createAIMemoryService = (
       const upserted = repo.upsertProfileField({
         fieldKey: resolved.proposal.fieldKey,
         category: baseField?.category ?? req.category ?? 'preference',
-        label: baseField?.label ?? req.label ?? resolved.proposal.fieldKey,
+        label: formatProfileFieldLabel(resolved.proposal.fieldKey, baseField?.label ?? req.label),
         valueText: editedValue,
         actor: 'user',
         authority: wasLocked ? 'user_locked' : 'user_edited',
@@ -240,6 +245,13 @@ export const createAIMemoryService = (
     return {
       ok: resolved.ok,
       ...(resolved.reason ? { reason: resolved.reason } : {}),
+      ...(!resolved.ok
+        ? {
+            error:
+              (resolved.reason && MEMORY_ERROR_REASON_MESSAGES[resolved.reason])
+              || '处理这条更新建议失败，请稍后重试。',
+          }
+        : {}),
       proposal: resolved.proposal,
       field: resolved.field,
     };
@@ -248,7 +260,7 @@ export const createAIMemoryService = (
   const updateMemoryItem = (req: MemoryItemUpdateRequest): MemoryItemMutationResult => {
     const repo = ensureMemoryRepo();
     if (!repo) {
-      return { ok: false, error: '记忆数据库未就绪' };
+      return { ok: false, error: '记忆功能尚未准备好，请稍后再试' };
     }
 
     const updated = repo.updateMemoryItem(req.id, {
@@ -264,7 +276,7 @@ export const createAIMemoryService = (
     });
 
     if (!updated) {
-      return { ok: false, error: '未找到对应记忆条目', memory: null };
+      return { ok: false, error: '未找到对应的记忆内容', memory: null };
     }
 
     return { ok: true, memory: updated };
@@ -273,7 +285,7 @@ export const createAIMemoryService = (
   const forgetMemoryItem = (req: MemoryItemForgetRequest): MemoryForgetResult => {
     const repo = ensureMemoryRepo();
     if (!repo) {
-      return { ok: false, forgotten: false, error: '记忆数据库未就绪' };
+      return { ok: false, forgotten: false, error: '记忆功能尚未准备好，请稍后再试' };
     }
 
     const forgotten = repo.forgetMemoryItem(req.id, {

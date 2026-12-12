@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AIModelDiscoveryService } from '../../services/aiModelDiscovery';
 import { aiModelDiscoveryService } from '../../services/aiModelDiscovery';
+import { toUserFriendlyErrorMessage } from '../../shared/ai/userFacingCopy';
 import {
   buildAIModelOptionsCacheKey,
   isAIModelOptionsCacheFresh,
@@ -96,15 +97,18 @@ export const useAIChatModelOptions = (
           // 只缓存成功结果：失败不落缓存，下次进入页面自动重试而不是静默展示空列表。
           cacheStore.set(cacheKey, { cachedAt: nowRef.current(), models: result.models });
         } else {
-          setError(result.error?.message ?? result.message);
+          setError(
+            toUserFriendlyErrorMessage(
+              result.error?.message ?? result.message,
+              '模型列表获取失败，请检查网络或配置',
+            ),
+          );
         }
       } catch (caught) {
         if (requestIdRef.current !== requestId) {
           return;
         }
-        setError(caught instanceof Error && caught.message.trim()
-          ? caught.message
-          : '模型列表获取失败');
+        setError(toUserFriendlyErrorMessage(caught, '模型列表获取失败，请检查网络或配置'));
       } finally {
         if (requestIdRef.current === requestId) {
           setLoading(false);

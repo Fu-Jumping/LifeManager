@@ -112,7 +112,7 @@ const undoWaterRecords = (
   if (token.kind === 'create-rollback') {
     const intakeId = typeof token.intakeId === 'string' ? token.intakeId : '';
     if (!date || !intakeId) {
-      return { ok: false, changedKeys: [], message: '饮水撤销凭据缺少日期或条目编号' };
+      return { ok: false, changedKeys: [], message: '撤销信息缺少日期或记录明细，暂时无法撤销' };
     }
     const targetRecord = currentRecords.find((record) => record.date === date);
     if (!targetRecord) {
@@ -143,7 +143,7 @@ const undoWaterRecords = (
   if (token.kind === 'restore-water-intake') {
     const intake = token.intake as WaterIntake | undefined;
     if (!date || !intake?.intakeId) {
-      return { ok: false, changedKeys: [], message: '饮水恢复凭据缺少条目信息' };
+      return { ok: false, changedKeys: [], message: '饮水恢复信息不完整，暂时无法恢复' };
     }
     const restored = restoreWaterIntakeToRecords(
       currentRecords,
@@ -158,7 +158,7 @@ const undoWaterRecords = (
     };
   }
 
-  return { ok: false, changedKeys: [], message: `不支持的饮水撤销类型：${token.kind}` };
+  return { ok: false, changedKeys: [], message: '这项饮水操作暂不支持自动撤销' };
 };
 
 const undoTasks = (
@@ -175,7 +175,7 @@ const undoTasks = (
       ? token.previousUpdatedAt
       : nowIso;
     if (!entityId || !previousFields) {
-      return { ok: false, changedKeys: [], message: '任务字段撤销凭据无效' };
+      return { ok: false, changedKeys: [], message: '任务撤销信息无效，暂时无法恢复' };
     }
     let matched = false;
     draft.tasks = currentTasks.map((task) => {
@@ -188,8 +188,8 @@ const undoTasks = (
       };
     });
     return matched
-      ? { ok: true, changedKeys: ['tasks'], message: '已恢复任务原有字段' }
-      : { ok: false, changedKeys: [], message: `未找到任务 ${entityId}` };
+      ? { ok: true, changedKeys: ['tasks'], message: '已恢复任务原有内容' }
+      : { ok: false, changedKeys: [], message: '找不到原来的那条待办任务，可能已经被清理了' };
   }
 
   if (token.kind === 'restore-soft-delete') {
@@ -199,7 +199,7 @@ const undoTasks = (
       : nowIso;
     const previousDeletedAt = (token.previousDeletedAt as string | null | undefined) ?? null;
     if (!entityId) {
-      return { ok: false, changedKeys: [], message: '任务删除撤销凭据缺少任务编号' };
+      return { ok: false, changedKeys: [], message: '任务恢复信息不完整，暂时无法撤回删除' };
     }
     let matched = false;
     draft.tasks = currentTasks.map((task) => {
@@ -213,7 +213,7 @@ const undoTasks = (
     });
     return matched
       ? { ok: true, changedKeys: ['tasks'], message: '已从回收站恢复该任务' }
-      : { ok: false, changedKeys: [], message: `未找到任务 ${entityId}` };
+      : { ok: false, changedKeys: [], message: '找不到原来的那条待办任务，可能已经被清理了' };
   }
 
   if (token.kind === 'batch-restore-fields') {
@@ -225,7 +225,7 @@ const undoTasks = (
       }
     }
     if (byId.size === 0) {
-      return { ok: false, changedKeys: [], message: '批量任务撤销凭据为空' };
+      return { ok: false, changedKeys: [], message: '批量任务撤销信息为空' };
     }
     let restoredCount = 0;
     draft.tasks = currentTasks.map((task) => {
@@ -254,7 +254,7 @@ const undoTasks = (
       : { ok: false, changedKeys: [], message: '未匹配到待恢复的任务记录' };
   }
 
-  return { ok: false, changedKeys: [], message: `不支持的任务撤销类型：${token.kind}` };
+  return { ok: false, changedKeys: [], message: '这项任务操作暂不支持自动撤销' };
 };
 
 const undoJournals = (
@@ -264,7 +264,7 @@ const undoJournals = (
 ): { ok: boolean; changedKeys: Array<keyof DBData>; message: string } => {
   const date = typeof token.date === 'string' ? token.date : '';
   if (!date) {
-    return { ok: false, changedKeys: [], message: '日记撤销凭据缺少日期' };
+    return { ok: false, changedKeys: [], message: '日记撤销信息缺少日期' };
   }
   const currentJournals = { ...(draft.journals ?? {}) };
 
@@ -302,10 +302,10 @@ const undoJournals = (
       delete currentJournals[date];
     }
     draft.journals = currentJournals;
-    return { ok: true, changedKeys: ['journals'], message: `已恢复 ${date} 日记快照` };
+    return { ok: true, changedKeys: ['journals'], message: `已恢复 ${date} 的日记内容` };
   }
 
-  return { ok: false, changedKeys: [], message: `不支持的日记撤销类型：${token.kind}` };
+  return { ok: false, changedKeys: [], message: '这项日记操作暂不支持自动撤销' };
 };
 
 /**
@@ -317,7 +317,7 @@ export const executeAgentUndoToken = async (
 ): Promise<AgentUndoResult> => {
   const parsed = parseUndoToken(input.undoToken);
   if (!parsed) {
-    return { ok: false, message: '撤销凭据格式无效或已损坏' };
+    return { ok: false, message: '撤销信息无效或已失效，暂时无法撤销' };
   }
 
   const nowIso = deps.now?.() ?? new Date().toISOString();
@@ -341,7 +341,7 @@ export const executeAgentUndoToken = async (
       if (!recordId || !previousTask?.id) {
         return {
           changedKeys: [],
-          result: { ok: false, message: '项目进度撤销凭据不完整' },
+          result: { ok: false, message: '项目进度撤销信息不完整，暂时无法撤销' },
         };
       }
       draft.progressRecords = (draft.progressRecords ?? []).filter(
@@ -372,7 +372,7 @@ export const executeAgentUndoToken = async (
         if (!entityId) {
           return {
             changedKeys: [],
-            result: { ok: false, message: '新建回退凭据缺少条目编号' },
+            result: { ok: false, message: '记录撤销信息不完整，暂时无法撤回新增' },
           };
         }
         const currentList = (draft[collectionKey] ?? []) as Array<{ id: string }>;
@@ -414,7 +414,7 @@ export const executeAgentUndoToken = async (
         if (previousLogs.length === 0) {
           return {
             changedKeys: [],
-            result: { ok: false, message: '专注记录恢复凭据为空' },
+            result: { ok: false, message: '专注记录恢复信息为空，暂时无法恢复' },
           };
         }
         let nextLogs = draft.focusLogs ?? [];
@@ -448,7 +448,7 @@ export const executeAgentUndoToken = async (
         if (!snapshot?.id) {
           return {
             changedKeys: [],
-            result: { ok: false, message: `缺少恢复快照字段 ${propName}` },
+            result: { ok: false, message: '缺少修改前的记录内容，暂时无法恢复' },
           };
         }
         (draft[collectionKey] as Array<{ id: string }>) = upsertEntityById(
@@ -468,7 +468,7 @@ export const executeAgentUndoToken = async (
 
     return {
       changedKeys: [],
-      result: { ok: false, message: `暂不支持撤销类型 ${domain}/${kind}` },
+      result: { ok: false, message: '这项操作暂不支持自动撤销' },
     };
   });
 };

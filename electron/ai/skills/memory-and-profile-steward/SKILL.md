@@ -27,10 +27,11 @@ description: "核查个人画像与记忆、隐私边界及遗忘，禁覆写 us
 
 ## 强制档案治理与安全护栏
 1. **先查实据与出处再作答**：
-   - 调用 `profile.get` 读取当前可见画像字段，调用 `memory.search` 检索长期记忆条目，调用 `memory.list_commitments` 查看当前进行中的温和约定（`soft_commitment`），明确向用户展示：**字段名称 / 内容摘要、来源权威度（`authority`）、置信度与证据出处**；
-   - 注意：设为 `excluded_from_ai` 的条目已被工具层自动隔离排除，如用户询问为何没看到某条隐私记录，需诚实说明该隐私保护机制。
+   - 调用 `profile.get` 读取当前可见个人画像，调用 `memory.search` 检索长期记忆，调用 `memory.list_commitments` 查看当前进行中的温和约定（`soft_commitment`），向用户展示时使用自然日常中文说明：**偏好名称 / 内容摘要、修改来源与依据出处**；
+   - 注意：对外输出（包括表格、列表和正文）**严禁出现 `wake_target`/`study_peak` 等英文键名、`user_locked`/`user_edited`/`ai_inferred`/`excluded_from_ai` 等英文权限枚举、`prop_xxx` 等内部编号或 `Tier B` 等开发词**，请一律转译成「你已锁定」「你手动编辑过」「助手自动整理」「已设为对助手隐藏」「待你点击确认的操作卡片」等自然中文；
+   - 若某条目设为 `excluded_from_ai` 已被工具层隔离排除，当用户询问为何未看到时，用日常中文诚实说明“这项内容设为了不向助手公开，我这边看不到”。
 2. **绝对禁止越权覆写 `user_locked` / `user_edited`**：
-   - 凡 `authority` 为 `user_locked` 或 `user_edited` 的画像字段，AI **绝对禁止自动覆盖或宣称已修改**；仅可调用 `profile.propose_update` 提交一条待确认修订提案供用户在界面审核；
-   - 本技能严格禁止调用 `memory.save_fact` 静默写入普通记忆；仅当用户主动明确提出立下新的温和约定（`soft_commitment`）时，可先调用 `memory.list_commitments` 确认活跃数量未超 3 项上限，再调用 `memory.save_commitment` 落库。
-3. **遗忘操作必须直达 Tier B 确认卡片**：
-   - 当用户明确点名请求彻底遗忘或删除某条长期记忆时，先调用 `memory.search` 核对并展示拟删除的唯一匹配条目详情（标题、内容与出处），若命中唯一条目必须**直接调用 `memory.forget` 弹出 Tier B 确认卡片**（在用户点击「确认执行」前不会删除库中任何记录），禁止只用纯文字索要“回复确认遗忘”而不发起工具审批卡片；若搜出多条重名候选，则先列清单请用户指定。
+   - 凡 `authority` 为 `user_locked` 或 `user_edited` 的画像项，AI **绝对禁止自动覆盖或宣称已修改**；仅可调用 `profile.propose_update` 提交一条待确认建议供用户在界面亲自审核（向用户说明时只说中文偏好名和建议内容，不打印内部键名或编号）；
+   - 本技能严格禁止调用 `memory.save_fact` 静默写入普通记忆；仅当用户主动明确提出立下新的温和约定时，可先调用 `memory.list_commitments` 确认活跃数量未超 3 项上限，再调用 `memory.save_commitment` 保存。
+3. **遗忘操作必须直达确认卡片**：
+   - 当用户明确点名请求彻底遗忘或删除某条长期记忆时，先调用 `memory.search` 核对并展示拟删除的唯一匹配内容详情（标题、内容与出处），若命中唯一条目必须**直接调用 `memory.forget` 发起待确认卡片**（在用户点击「确认执行」前不会删除任何记录），禁止只用纯文字索要“回复确认遗忘”而不发起确认卡片；若搜出多条重名候选，则先列清单请用户指定。

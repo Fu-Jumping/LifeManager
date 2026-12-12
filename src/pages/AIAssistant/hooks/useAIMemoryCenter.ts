@@ -9,6 +9,7 @@ import {
   updateMemoryItemViaBridge,
   upsertProfileFieldViaBridge,
 } from '../../../services/aiAgentBridge';
+import { toUserFriendlyErrorMessage } from '../../../shared/ai/userFacingCopy';
 import type {
   AgentMemoryCenterSnapshot,
   MemoryConsolidateRequest,
@@ -41,7 +42,7 @@ export interface UseAIMemoryCenterResult {
 }
 
 const formatErrorMessage = (error: unknown, fallback: string): string =>
-  error instanceof Error && error.message.trim() ? error.message.trim() : fallback;
+  toUserFriendlyErrorMessage(error, fallback);
 
 /**
  * 个人画像与离散记忆中心 Hook：封装 IPC 快照拉取、待确认建议计数与安全变更后刷新；
@@ -128,7 +129,10 @@ export function useAIMemoryCenter(
       }
       if (!result.ok) {
         optionsRef.current?.onError?.(
-          result.error?.trim() || result.reason?.trim() || fallbackErrorMessage,
+          toUserFriendlyErrorMessage(
+            result.error?.trim() || result.reason?.trim(),
+            fallbackErrorMessage,
+          ),
         );
         return;
       }
@@ -185,7 +189,7 @@ export function useAIMemoryCenter(
     (req: ProfileFieldUpsertRequest): Promise<void> =>
       executeMemoryMutation(
         () => upsertProfileFieldViaBridge(req),
-        '保存画像字段失败',
+        '保存个人偏好失败',
       ),
     [executeMemoryMutation],
   );
@@ -203,7 +207,7 @@ export function useAIMemoryCenter(
     (req: MemoryItemUpdateRequest): Promise<void> =>
       executeMemoryMutation(
         () => updateMemoryItemViaBridge(req),
-        '更新记忆条目失败',
+        '更新长期记忆失败',
       ),
     [executeMemoryMutation],
   );
@@ -212,7 +216,7 @@ export function useAIMemoryCenter(
     (req: MemoryItemForgetRequest): Promise<void> =>
       executeMemoryMutation(
         () => forgetMemoryItemViaBridge(req),
-        '遗忘记忆条目失败',
+        '删除长期记忆失败',
       ),
     [executeMemoryMutation],
   );

@@ -431,7 +431,7 @@ describe('ChatMessageList', () => {
     expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('button', { name: '展开分析摘要' })).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByRole('button', { name: '展开查看内容' })).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getByRole('button', { name: '展开调用工具' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: '展开处理步骤' })).toHaveAttribute('aria-expanded', 'false');
 
     // 手动收起后再展开，逐条开合能力保持不变。
     fireEvent.click(screen.getByRole('button', { name: '收起工作过程' }));
@@ -449,10 +449,11 @@ describe('ChatMessageList', () => {
     expect(screen.getByRole('button', { name: '展开分析摘要' })).toHaveAttribute('aria-expanded', 'false');
 
     fireEvent.click(screen.getByRole('button', { name: '展开查看内容' }));
-    fireEvent.click(screen.getByRole('button', { name: '展开调用工具' }));
+    fireEvent.click(screen.getByRole('button', { name: '展开处理步骤' }));
     expect(screen.getByRole('button', { name: '查看依据 统计页导出' })).toBeInTheDocument();
-    // 工具调用细节只在上方工作过程里静态展示，不再跳右栏工具页签。
-    expect(screen.getByText('web.search')).toBeInTheDocument();
+    // 极简步骤展示只保留人话步骤说明，不再暴露原始工具名或右栏 tools 页签。
+    expect(screen.getByText('找到 1 条')).toBeInTheDocument();
+    expect(screen.queryByText('web.search')).toBeNull();
     expect(screen.queryByRole('button', { name: /查看工具调用/u })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '查看依据 统计页导出' }));
@@ -651,7 +652,7 @@ describe('ChatMessageList agent working-process affordances', () => {
 
     expect(screen.getByText('分析摘要')).toBeInTheDocument();
     expect(screen.getByText('查看内容')).toBeInTheDocument();
-    expect(screen.getByText('调用工具')).toBeInTheDocument();
+    expect(screen.getByText('处理步骤')).toBeInTheDocument();
     expect(screen.queryByText('安全提示')).not.toBeInTheDocument();
     expect(screen.queryByText('自动执行')).not.toBeInTheDocument();
   });
@@ -1293,24 +1294,70 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '展开调用工具' }));
+    fireEvent.click(screen.getByRole('button', { name: '展开处理步骤' }));
 
     const okCard = screen.getByTestId('ai-chat-tool-call-tc-ok');
-    expect(within(okCard).getByText('read_tasks')).toBeInTheDocument();
+    expect(within(okCard).getByText('共找到 4 项任务')).toBeInTheDocument();
     expect(within(okCard).getByText('已完成')).toBeInTheDocument();
-    expect(within(okCard).getByText('参数：date=2026-12-11')).toBeInTheDocument();
-    expect(within(okCard).getByText('结果：共找到 4 项任务')).toBeInTheDocument();
+    expect(within(okCard).queryByText('read_tasks')).toBeNull();
+    expect(within(okCard).queryByText(/参数：/)).toBeNull();
 
-    expect(within(screen.getByTestId('ai-chat-tool-call-tc-running')).getByText('运行中')).toBeInTheDocument();
-    expect(within(screen.getByTestId('ai-chat-tool-call-tc-pending')).getByText('等待中')).toBeInTheDocument();
+    expect(within(screen.getByTestId('ai-chat-tool-call-tc-running')).getByText('进行中')).toBeInTheDocument();
+    expect(within(screen.getByTestId('ai-chat-tool-call-tc-pending')).getByText('等待确认')).toBeInTheDocument();
 
-    const failedCard = screen.getByTestId('ai-chat-tool-call-tc-failed');
-    expect(within(failedCard).getByText('未通过')).toBeInTheDocument();
-    expect(within(failedCard).getByRole('alert')).toHaveTextContent('网络超时');
+    // 存在非失败步骤时，隐藏中间失败/拦截重试噪点。
+    expect(screen.queryByTestId('ai-chat-tool-call-tc-failed')).toBeNull();
+    expect(screen.queryByTestId('ai-chat-tool-call-tc-blocked')).toBeNull();
+    expect(screen.queryByText('网络超时')).toBeNull();
+    expect(screen.queryByText('高风险操作已拦截')).toBeNull();
+  });
 
-    const blockedCard = screen.getByTestId('ai-chat-tool-call-tc-blocked');
-    expect(within(blockedCard).getByText('已拦截')).toBeInTheDocument();
-    expect(within(blockedCard).getByRole('alert')).toHaveTextContent('高风险操作已拦截');
+  it('shows a single gentle fallback step when all tool calls failed or were blocked', () => {
+    const failedOnlyMessage: AIChatMessage = {
+      id: 'msg-tools-all-failed',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-11T09:05:00.000Z',
+      status: 'complete',
+      text: '暂时没查到对应资料。',
+      blocks: [
+        {
+          kind: 'tool-call',
+          toolCalls: [
+            {
+              id: 'tc-f1',
+              toolName: 'web.search',
+              status: 'failed',
+              startedAt: '2026-12-11T09:05:00.000Z',
+              errorMessage: 'network:timeout',
+            },
+            {
+              id: 'tc-b1',
+              toolName: 'tasks.hard_delete',
+              status: 'blocked',
+              startedAt: '2026-12-11T09:05:01.000Z',
+              errorMessage: 'Tier C blocked',
+            },
+          ],
+        },
+        { kind: 'text', text: '暂时没查到对应资料。' },
+      ],
+    };
+
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[failedOnlyMessage]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '展开处理步骤' }));
+    const fallbackCard = screen.getByTestId('ai-chat-tool-call-tc-f1');
+    expect(within(fallbackCard).getByText('部分操作未能完成')).toBeInTheDocument();
+    expect(within(fallbackCard).getByText('未完成')).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-chat-tool-call-tc-b1')).toBeNull();
+    expect(screen.queryByText(/network:timeout|Tier C|web\.search|tasks\.hard_delete/)).toBeNull();
   });
 
   it('shows save-to-note button only on completed non-empty assistant messages', () => {

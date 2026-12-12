@@ -37,8 +37,8 @@ description: "聚合本周记录与承诺生成周/月复盘（参考 weekly-tem
    - 撰写正式周/月复盘报告前，调用 `skills.read_reference` 读取 `skillName: "periodic-reflection"`, `fileName: "weekly-template.md"`，保持结构清晰克制。
 2. **多源事实聚合（禁止凭空凑数）**：
    - 并行或按序调用：`records.query`（查询目标区间的 `tasks`、`focusLogs`、`sleepRecords`、`dietRecords`、`waterRecords`、`habitRecords`、`weeklyReviews`）、`journal.read_range`（读取该周期内日记）、以及 `memory.search`（检索 `soft_commitment` 温和承诺与近期关键记忆）；
-   - 如需补充节律洞察，可调用 `patterns.correlate`（严格遵守样本天数 `N < 5` 诚实提示）。
+   - 如需补充节律洞察，可调用 `patterns.correlate`（严格遵守有效同日记录不足 5 天时用自然中文诚实提示，不输出 `N < 5` 或统计术语）。
 3. **上期回顾与无压迭代**：
-   - 对照上期 `weeklyReviews` 或温和承诺核对真实执行情况：已完成给予肯定；未完成不采用打低分或说教批评，而是共同分析摩擦点（是否门槛过高或本周突发事件多）。
-4. **收口与可选落盘**：
-   - 提出下周期 **1–3 个**具体、可执行的小行动建议，交由用户确认是否创建任务（`task.create`）、追加周复盘（`weeklyReview.append`；如需整篇替换须经 `weeklyReview.replace` Tier B 确认）或存入笔记。
+   - 对照上期 `weeklyReviews` 或温和约定核对真实执行情况：已完成给予肯定；未完成不采用打低分或说教批评，而是共同分析摩擦点（是否门槛过高或本周突发事件多）。
+4. **收口与可选保存**：
+   - 提出下周期 **1–3 个**具体、可执行的小行动建议，交由用户确认是否创建任务（`task.create`）、追加周复盘（`weeklyReview.append`；如需整篇替换须通过 `weeklyReview.replace` 发起确认卡片）或存入笔记（正文不提及 `Tier B` 等内部术语）。

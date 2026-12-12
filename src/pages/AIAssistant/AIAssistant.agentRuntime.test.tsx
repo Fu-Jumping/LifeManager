@@ -230,7 +230,7 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
 
     const aiAgentRunMock = vi.fn(async (input: AgentRunInput): Promise<AgentRunResult> => {
       const emit = subscribers.get(input.runId ?? '');
-      if (input.input.includes('整理为 Markdown 笔记')) {
+      if (input.input.includes('存成一篇本地笔记')) {
         return {
           ok: true,
           status: 'completed',
@@ -495,7 +495,8 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
     await waitFor(() => {
       expect(aiAgentRunMock).toHaveBeenCalledTimes(2);
     });
-    expect(aiAgentRunMock.mock.calls[1]?.[0]?.input).toContain('整理为 Markdown 笔记');
+    expect(aiAgentRunMock.mock.calls[1]?.[0]?.input).toContain('存成一篇本地笔记');
+    expect(aiAgentRunMock.mock.calls[1]?.[0]?.input).not.toContain('Markdown');
     expect(await screen.findByText('已为你准备好笔记保存草稿。')).toBeInTheDocument();
 
     // 打开记忆中心，审批待审画像提案

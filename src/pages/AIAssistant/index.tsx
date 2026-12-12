@@ -32,6 +32,7 @@ import {
   aiSecretStore,
 } from '../../services/aiSecretStore';
 import { readSettingsSnapshot } from '../../services/settingsSnapshot';
+import { toUserFriendlyErrorMessage } from '../../shared/ai/userFacingCopy';
 import type { AISecretStatus } from '../../shared/ai/providerTypes';
 import type {
   AIAssistantDefaultToolState,
@@ -161,9 +162,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         }
 
         setStatusError(
-          error instanceof Error && error.message.trim()
-            ? error.message
-            : '无法读取当前设备的 AI 配置状态',
+          toUserFriendlyErrorMessage(error, '无法读取当前设备的 AI 配置状态'),
         );
       }
     };
@@ -184,9 +183,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         }
 
         setStatusError(
-          error instanceof Error && error.message.trim()
-            ? error.message
-            : '无法读取当前设备的 AI 配置状态',
+          toUserFriendlyErrorMessage(error, '无法读取当前设备的 AI 配置状态'),
         );
       }
     };
@@ -421,7 +418,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     if (isAgentRuntimeAvailable()) {
       const snippet = trimmed.length > 1500 ? `${trimmed.slice(0, 1500)}\n...` : trimmed;
       handleSendComposerMessage(
-        `请将以下内容整理为 Markdown 笔记，并直接调用 Notes 笔记库写入工具（notes.create_note 或 notes.append_to_note）发起待确认卡片，不要只输出文字草稿：\n\n${snippet}`,
+        `请将以下内容整理并存成一篇本地笔记，直接发起保存确认卡片：\n\n${snippet}`,
       );
       return;
     }
@@ -430,12 +427,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       void window.notesAPI
         .writeFile(filePath, `# AI 助手整理笔记\n\n${trimmed}\n`)
         .then(() => {
-          showWriteSuccess(`已存入本地笔记（${filePath}）`);
+          showWriteSuccess('已保存到本地笔记');
         })
         .catch((error: unknown) => {
           setWriteFeedback({
             type: 'error',
-            text: error instanceof Error && error.message.trim() ? error.message : '存入笔记失败',
+            text: toUserFriendlyErrorMessage(error, '存入笔记失败'),
           });
         });
       return;
@@ -693,7 +690,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             <span className="aiwb-notice__text">
               <span className="aiwb-notice__title">对话记录保存失败</span>
               <span className="aiwb-notice__desc">
-                本轮内容已生成并展示，已执行动作的撤销凭据已优先保存；其余记录可重试写入。
+                本轮内容已生成并展示，已自动完成操作的撤销记录已优先保存；其余记录可重试写入。
               </span>
             </span>
             <button
@@ -823,7 +820,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             <p className="aiwb-startup__greeting">今天想让我帮你做点什么？</p>
             <p className="aiwb-startup__hint">
               {sourceLabel
-                ? `已结合「${sourceLabel}」的当前上下文，可以直接记录、提问或发起整理。`
+                ? `已了解你当前在「${sourceLabel}」的内容，可以直接记录、提问或发起整理。`
                 : '可以直接记录、提问、发起整理，或从下面的入口开始。'}
             </p>
             <div className="aiwb-startup__cards">
@@ -838,7 +835,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                 </span>
                 <span className="aiwb-startup-card__body">
                   <span className="aiwb-startup-card__title">本周复盘</span>
-                  <span className="aiwb-startup-card__desc">基于最近 7 天真实记录，生成一封带证据的温和复盘，并确认一个小行动。</span>
+                  <span className="aiwb-startup-card__desc">基于最近 7 天真实记录，生成一封有据可查的温和复盘，并确认一个小行动。</span>
                 </span>
               </button>
               <button
@@ -866,7 +863,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                 </span>
                 <span className="aiwb-startup-card__body">
                   <span className="aiwb-startup-card__title">快速记录</span>
-                  <span className="aiwb-startup-card__desc">用一段自然语言记下任务、睡眠、饮食和心情，我来整理成候选。</span>
+                  <span className="aiwb-startup-card__desc">像平时聊天一样记下任务、睡眠、饮食和心情，我来帮你整理成待确认卡片。</span>
                 </span>
               </button>
               <button

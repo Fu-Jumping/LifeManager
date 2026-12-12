@@ -127,7 +127,8 @@ describe('AI web search service', () => {
     const missingKeyResult = await missingKeyService.runSearch('q');
     expect(missingKeyResult.ok).toBe(false);
     expect(missingKeyResult.status).toBe('unavailable');
-    expect(missingKeyResult.message).toContain('API Key');
+    expect(missingKeyResult.message).toContain('联网搜索密钥');
+    expect(missingKeyResult.message).not.toContain('API Key');
     expect(fetchMock).not.toHaveBeenCalled();
 
     const nativeService = createAIWebSearchService({
@@ -142,7 +143,7 @@ describe('AI web search service', () => {
     const nativeResult = await nativeService.runSearch('q');
     expect(nativeResult.ok).toBe(false);
     expect(nativeResult.status).toBe('unavailable');
-    expect(nativeResult.message).toContain('原生联网搜索');
+    expect(nativeResult.message).toContain('暂不支持直接联网搜索');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

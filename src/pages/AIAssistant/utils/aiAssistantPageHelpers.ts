@@ -15,6 +15,7 @@ import {
 } from '../../../services/aiChatOrchestrator';
 import { normalizeAIReasoningEffort } from '../../../shared/ai/modelRuntimeSettings';
 import { createEmptyAIAssistantParsePayload } from '../../../shared/ai/schemas';
+import { toUserFriendlyErrorMessage } from '../../../shared/ai/userFacingCopy';
 import {
   getDefaultTaskColorFromSettings,
   getFallbackTaskQuadrant,
@@ -812,7 +813,7 @@ export const buildMergedExecutionHistoryItems = (
     id: execution.id,
     kind: resolveExecutionHistoryKind(execution.commandName),
     label: execution.failureMessage?.trim()
-      ? `${execution.resultSummary}（失败：${execution.failureMessage}）`
+      ? `${execution.resultSummary}（失败：${toUserFriendlyErrorMessage(execution.failureMessage, '操作未能完成')}）`
       : execution.resultSummary,
     executedAt: execution.executedAt,
     mode: execution.executor === 'auto' ? 'auto-execute' : 'confirm-required',

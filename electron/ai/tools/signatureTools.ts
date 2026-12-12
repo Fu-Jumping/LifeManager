@@ -11,6 +11,11 @@ import type {
   AgentRegisteredTool,
   AgentToolValidationResult,
 } from './toolContract';
+import {
+  CORRELATION_DIRECTION_LABELS,
+  CORRELATION_STRENGTH_LABELS,
+  ENERGY_LEVEL_LABELS,
+} from '../../../src/shared/ai/userFacingCopy';
 
 export interface SignatureToolsDeps {
   getSnapshot: () => DBData;
@@ -673,7 +678,7 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
           overloadedDaysCount,
           days,
         },
-        summary: `已测算 ${startDate} 至 ${endDate}（共 ${days.length} 天）的精力与时间预算：精力状态 ${sleepContext.energyLevel}，日均建议专注上限 ${recommendedFocusCapMinutes} 分钟，其中 ${overloadedDaysCount} 天存在超负荷风险。`,
+        summary: `已测算 ${startDate} 至 ${endDate}（共 ${days.length} 天）的精力与时间安排：精力状态${ENERGY_LEVEL_LABELS[sleepContext.energyLevel] ?? '平稳'}，建议每日专注不超过 ${recommendedFocusCapMinutes} 分钟，其中 ${overloadedDaysCount} 天安排偏满。`,
       };
     },
   };
@@ -966,8 +971,8 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
           const labelA = DIMENSION_LABELS[dimA];
           const labelB = DIMENSION_LABELS[dimB];
           const summary = pearsonR === null
-            ? `${labelA}与${labelB}共有 ${xs.length} 天成对样本，但其中至少一项数值无波动，无法计算线性相关方向。`
-            : `${labelA}与${labelB}基于 ${xs.length} 天同日样本的相关系数 r = ${pearsonR}（${strength} / ${direction}）。`;
+            ? `${labelA}与${labelB}共有 ${xs.length} 天同日记录，但其中至少一项数值没有变化，暂时看不出关联方向。`
+            : `${labelA}与${labelB}在近 ${xs.length} 天同日记录中的变化趋势：${CORRELATION_STRENGTH_LABELS[strength] ?? '有一定关联'}（${CORRELATION_DIRECTION_LABELS[direction] ?? '趋势平缓'}）。`;
 
           correlations.push({
             dimensionA: dimA,
@@ -983,8 +988,8 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
 
       const dataSufficiency = validSampleDays >= 14 ? 'sufficient' : 'limited';
       const honestyNote = correlations.length === 0
-        ? `当前共有 ${validSampleDays} 天满足多维记录，但任意两两维度交叉同日样本均不足 ${MIN_RELIABLE_SAMPLE_DAYS} 天，暂无法给出成对相关系数。`
-        : `基于 ${validSampleDays} 天有效跨维度样本（样本量评估：${dataSufficiency}）；相关性仅反映同日统计伴随趋势，不能直接推断因果关系。`;
+        ? `目前共有 ${validSampleDays} 天同时有多项记录，任意两项之间同日记录还不足 ${MIN_RELIABLE_SAMPLE_DAYS} 天，暂时不便总结规律。`
+        : `以上基于 ${validSampleDays} 天同日有效记录（${dataSufficiency === 'sufficient' ? '记录天数较充足' : '记录天数还偏少，仅供参考'}）；同步变化不代表因果关系。`;
 
       return {
         kind: 'ok',

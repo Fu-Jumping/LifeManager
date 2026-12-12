@@ -97,9 +97,9 @@ const ENTRY_SOURCE_UI: Record<AIAssistantEntrySource, AIAssistantEntrySourceUi> 
   },
   'diet-record': {
     currentPage: 'diet-record',
-    sourceLabel: '饮食记录（兼容）',
-    description: '补记饮食、饮水和健康记录（兼容入口）',
-    entryButtonLabel: 'AI 补记饮食 / 饮水（兼容）',
+    sourceLabel: '饮食记录',
+    description: '补记饮食、饮水和健康记录',
+    entryButtonLabel: 'AI 补记饮食 / 饮水',
     defaultSuggestedInput: '请帮我补记今天的饮食、饮水和相关健康记录：\n\n',
     inputTitle: '补记饮食 / 饮水',
     intro: '输入饮食、饮水或健康线索，AI 会生成候选。',

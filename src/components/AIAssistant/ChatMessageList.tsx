@@ -27,6 +27,10 @@ import {
 } from './chatCards';
 import type { ChatClarificationStatusByQuestionId } from './chatCards';
 import { getModelModeLabel } from './chatCardUtils';
+import {
+  formatToolCompletedStep,
+  toUserFriendlyErrorMessage,
+} from '../../shared/ai/userFacingCopy';
 import { isReflectionProposalId } from '../../services/reflectionActionBridge';
 // 思考超长截断尾注：与编排器（toThinkingBlock）共用同一常量，保证拆分判定与
 // 拼接来源是单一事实来源；服务模块不反向导入组件，不存在循环依赖。
@@ -119,10 +123,10 @@ export interface ChatMessageRowSharedProps {
 
 const TOOL_CALL_STATUS_LABELS: Record<AIToolCallTrace['status'], string> = {
   succeeded: '已完成',
-  running: '运行中',
-  pending: '等待中',
-  failed: '未通过',
-  blocked: '已拦截',
+  running: '进行中',
+  pending: '等待确认',
+  failed: '未完成',
+  blocked: '已暂停',
 };
 
 const EMPTY_CONFLICTS_MAP = new Map<string, Readonly<Record<string, string>>>();
@@ -345,19 +349,36 @@ const buildProcessSteps = (
         ),
       });
     } else if (block.kind === 'tool-call' && block.toolCalls.length > 0) {
+      const nonErrorCalls = block.toolCalls.filter(
+        (call) => call.status !== 'failed' && call.status !== 'blocked',
+      );
+      const visibleCalls = nonErrorCalls.length > 0
+        ? nonErrorCalls
+        : block.toolCalls.slice(0, 1);
+
       steps.push({
         key: `trace-tools-${index}`,
-        label: '调用工具',
-        detail: `${block.toolCalls.length} 次`,
+        label: '处理步骤',
+        detail: `${visibleCalls.length} 步`,
         icon: WrenchIcon,
         content: (
           <div className="aiwb-card-stack">
-            {block.toolCalls.map((toolCall) => {
-              const statusLabel = TOOL_CALL_STATUS_LABELS[toolCall.status] ?? toolCall.status;
-              const isErrorStatus = toolCall.status === 'failed' || toolCall.status === 'blocked';
-              const hasDetails = Boolean(
-                toolCall.argumentSummary || toolCall.resultSummary || toolCall.errorMessage,
-              );
+            {visibleCalls.map((toolCall) => {
+              const isAllFailedFallback = nonErrorCalls.length === 0
+                && (toolCall.status === 'failed' || toolCall.status === 'blocked');
+              const mappedStatus: AIToolCallTrace['status'] = isAllFailedFallback
+                ? 'failed'
+                : toolCall.status;
+              const statusLabel = TOOL_CALL_STATUS_LABELS[mappedStatus] ?? '已完成';
+              const isErrorStatus = mappedStatus === 'failed' || mappedStatus === 'blocked';
+              const stepText = isAllFailedFallback
+                ? '部分操作未能完成'
+                : formatToolCompletedStep(
+                    toolCall.toolName,
+                    mappedStatus === 'pending' ? 'awaiting_approval' : mappedStatus,
+                    toolCall.resultSummary,
+                  );
+
               return (
                 <div
                   key={toolCall.id}
@@ -375,37 +396,12 @@ const buildProcessSteps = (
                     }}
                   >
                     <span style={{ fontWeight: 600, color: 'var(--awb-text-title)' }}>
-                      {toolCall.toolName}
+                      {stepText}
                     </span>
                     <span className={isErrorStatus ? 'aiwb-btn aiwb-btn--state' : 'aiwb-btn aiwb-btn--tag'}>
                       {statusLabel}
                     </span>
                   </div>
-                  {hasDetails ? (
-                    <div
-                      style={{
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 2,
-                        fontSize: 12,
-                        lineHeight: '18px',
-                        color: 'var(--awb-text-muted)',
-                        wordBreak: 'break-word',
-                      }}
-                    >
-                      {toolCall.argumentSummary ? (
-                        <span>{`参数：${toolCall.argumentSummary}`}</span>
-                      ) : null}
-                      {toolCall.resultSummary ? (
-                        <span>{`结果：${toolCall.resultSummary}`}</span>
-                      ) : null}
-                      {toolCall.errorMessage ? (
-                        <span className="aiwb-msg__error" role="alert">
-                          {toolCall.errorMessage}
-                        </span>
-                      ) : null}
-                    </div>
-                  ) : null}
                 </div>
               );
             })}
@@ -838,7 +834,9 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
         ) : null}
       </span>
       {message.errorMessage ? (
-        <p className="aiwb-msg__error" role="alert">{message.errorMessage}</p>
+        <p className="aiwb-msg__error" role="alert">
+          {toUserFriendlyErrorMessage(message.errorMessage, '消息发送未能完成，请重试。')}
+        </p>
       ) : (
         <span className="aiwb-msg__time aiwb-msg__time--user">
           {formatTime(message.createdAt)}
@@ -930,7 +928,9 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
           </span>
         </span>
         {message.errorMessage ? (
-          <p className="aiwb-msg__error" role="alert">{message.errorMessage}</p>
+          <p className="aiwb-msg__error" role="alert">
+            {toUserFriendlyErrorMessage(message.errorMessage, '回复生成未能完成，请重试。')}
+          </p>
         ) : null}
         {pendingRuns && pendingRuns.length > 0 ? (
           <div className="aiwb-card-stack">

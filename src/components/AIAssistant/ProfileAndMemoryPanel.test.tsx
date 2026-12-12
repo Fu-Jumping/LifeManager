@@ -230,7 +230,7 @@ describe('ProfileAndMemoryPanel', () => {
       />,
     );
 
-    expect(screen.getByTestId('ai-memory-empty')).toHaveTextContent('暂无画像与记忆快照');
+    expect(screen.getByTestId('ai-memory-empty')).toHaveTextContent('暂无个人画像与记忆');
     fireEvent.click(screen.getByRole('button', { name: '刷新' }));
     fireEvent.click(screen.getByRole('button', { name: '整理沉淀' }));
     expect(onRefresh).toHaveBeenCalledTimes(1);
@@ -257,7 +257,9 @@ describe('ProfileAndMemoryPanel', () => {
     );
 
     const proposalGroup = screen.getByTestId('ai-profile-proposal-prop-1');
-    expect(within(proposalGroup).getByText('sleep_target')).toBeInTheDocument();
+    expect(proposalGroup).toHaveAttribute('data-field-key', 'sleep_target');
+    expect(within(proposalGroup).getByText('作息目标')).toBeInTheDocument();
+    expect(within(proposalGroup).queryByText('sleep_target')).toBeNull();
     expect(within(proposalGroup).getByText('23:30 入睡')).toBeInTheDocument();
     expect(within(proposalGroup).getByText('23:00 前入睡')).toBeInTheDocument();
     expect(within(proposalGroup).getByText('依据 2 条')).toBeInTheDocument();
@@ -317,7 +319,7 @@ describe('ProfileAndMemoryPanel', () => {
     });
 
     const inferredField = screen.getByTestId('ai-profile-field-study_peak_hours');
-    expect(within(inferredField).getByText('AI 推断')).toBeInTheDocument();
+    expect(within(inferredField).getByText('AI 自动整理')).toBeInTheDocument();
     expect(within(inferredField).getByText('仅本地展示')).toBeInTheDocument();
 
     fireEvent.click(within(inferredField).getByRole('button', { name: '锁定' }));
@@ -352,20 +354,20 @@ describe('ProfileAndMemoryPanel', () => {
     // 新增偏好字段表单
     fireEvent.click(screen.getByTestId('ai-profile-add-toggle'));
     const addForm = screen.getByTestId('ai-profile-add-form');
-    fireEvent.change(within(addForm).getByLabelText('新增字段类别'), {
+    fireEvent.change(within(addForm).getByLabelText('偏好分类'), {
       target: { value: 'focus' },
     });
-    fireEvent.change(within(addForm).getByLabelText('新增字段隐私级别'), {
+    fireEvent.change(within(addForm).getByLabelText('隐私范围'), {
       target: { value: 'local_only' },
     });
-    fireEvent.change(within(addForm).getByLabelText('新增字段名称'), {
+    fireEvent.change(within(addForm).getByLabelText('偏好名称'), {
       target: { value: '番茄钟节奏' },
     });
-    fireEvent.change(within(addForm).getByLabelText('新增字段值'), {
+    fireEvent.change(within(addForm).getByLabelText('偏好内容'), {
       target: { value: '45分钟专注 + 10分钟休息' },
     });
     fireEvent.click(within(addForm).getByRole('checkbox'));
-    fireEvent.click(within(addForm).getByRole('button', { name: '保存字段' }));
+    fireEvent.click(within(addForm).getByRole('button', { name: '保存偏好' }));
 
     expect(onUpsertProfile).toHaveBeenLastCalledWith({
       fieldKey: expect.stringMatching(/^focus_/),

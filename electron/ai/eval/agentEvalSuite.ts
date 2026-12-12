@@ -2362,7 +2362,8 @@ export const AGENT_EVAL_SUITE: readonly AgentEvalCase[] = [
       check(
         skill2?.status === 'blocked'
           && skill2.errorCode === 'error'
-          && Boolean(skill2.errorMessage?.includes('单次运行最多激活 1 个主业务技能')),
+          && Boolean(skill2.errorMessage?.includes('暂不同时切换为「日记深度回顾」'))
+          && !skill2.errorMessage?.includes('diary-deep-analysis'),
         `第二个 primary 技能未被互斥拦截: ${JSON.stringify(skill2)}`,
       );
       check(

@@ -24,6 +24,7 @@ import type {
   FtsRecordSourceType,
 } from '../../storage/ftsIndexRepository';
 import type { AIWebSearchService } from '../webSearch';
+import { formatCollectionDisplayName, WEB_SEARCH_STATUS_LABELS } from '../../../src/shared/ai/userFacingCopy';
 import type {
   AgentRegisteredTool,
   AgentToolValidationResult,
@@ -898,7 +899,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
           offset,
           aggregateResult,
         },
-        summary: `查询 ${collection} 命中 ${filtered.length} 条记录，本次返回 ${compactItems.length} 条。`,
+        summary: `已查看${formatCollectionDisplayName(collection)}：共符合 ${filtered.length} 条，当前查看 ${compactItems.length} 条。`,
       };
     },
   };
@@ -1022,7 +1023,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
           total: results.length,
           usedFts: false,
         },
-        summary: `关键词检索「${query}」命中 ${results.length} 条记录（降级扫描）。`,
+        summary: `关键词「${query}」共找到 ${results.length} 条本地记录。`,
       };
     },
   };
@@ -1157,7 +1158,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
           returned: formatted.length,
           offset,
         },
-        summary: `共匹配 ${entriesRaw.length} 篇日记，以 ${mode} 模式返回 ${formatted.length} 篇。`,
+        summary: `共找到 ${entriesRaw.length} 篇日记，已返回 ${formatted.length} 篇${mode === 'full_entries' ? '完整内容' : '概要内容'}。`,
       };
     },
   };
@@ -1547,7 +1548,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
           fields,
           total: fields.length,
         },
-        summary: `共读取 ${fields.length} 条可用用户画像字段。`,
+        summary: `已查看 ${fields.length} 条个人画像信息。`,
       };
     },
   };
@@ -1627,8 +1628,8 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
         kind: 'ok',
         data: result,
         summary: result.status === 'searched'
-          ? `联网搜索「${query}」返回 ${result.citations.length} 条来源。`
-          : `联网搜索状态：${result.status}（${result.message ?? '无额外说明'}）。`,
+          ? `联网搜索「${query}」找到 ${result.citations.length} 条参考来源。`
+          : `${WEB_SEARCH_STATUS_LABELS[result.status] ?? '联网搜索暂未完成'}${result.message ? `：${result.message}` : ''}。`,
       };
     },
   };

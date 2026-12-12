@@ -10,6 +10,7 @@ import { buildCandidateSummaryRows } from './chatCardUtils';
 import { aiAssistantRenderCounters } from './useAIChatController';
 import { applyUserWorkbenchEdit, type WorkbenchUserEditAction } from './workbenchSync';
 import { DSButton, DSCheckbox, DSInput, DSTextarea } from '../design-system';
+import { CHART_XKEY_LABELS } from '../../shared/ai/userFacingCopy';
 import {
   BoltIcon,
   ChevronsLeftIcon,
@@ -332,7 +333,7 @@ const WorkbenchCandidateArtifactEditor = ({
               </div>
               <DSInput
                 size="sm"
-                aria-label={`整理项标题 ${item.id}`}
+                aria-label={`整理项标题 ${item.title || '未命名'}`}
                 value={item.title}
                 onChange={(event) =>
                   dispatchEdit({
@@ -344,8 +345,8 @@ const WorkbenchCandidateArtifactEditor = ({
               />
               <DSInput
                 size="sm"
-                aria-label={`整理项日期 ${item.id}`}
-                placeholder="YYYY-MM-DD"
+                aria-label={`整理项日期 ${item.title || '未命名'}`}
+                placeholder="日期，如 2026-05-10"
                 value={item.date ?? ''}
                 onChange={(event) =>
                   dispatchEdit({
@@ -403,7 +404,7 @@ const WorkbenchCandidateArtifactEditor = ({
               <DSInput
                 size="sm"
                 aria-label={`${slot.title} 计划日期`}
-                placeholder="YYYY-MM-DD"
+                placeholder="日期，如 2026-05-10"
                 value={slot.planDate}
                 onChange={(event) =>
                   dispatchEdit({
@@ -423,7 +424,7 @@ const WorkbenchCandidateArtifactEditor = ({
                 <DSInput
                   size="sm"
                   aria-label={`${slot.title} 开始时间`}
-                  placeholder="开始 HH:mm"
+                  placeholder="开始时间，如 09:00"
                   value={slot.startTime ?? ''}
                   onChange={(event) =>
                     dispatchEdit({
@@ -436,7 +437,7 @@ const WorkbenchCandidateArtifactEditor = ({
                 <DSInput
                   size="sm"
                   aria-label={`${slot.title} 结束时间`}
-                  placeholder="结束 HH:mm"
+                  placeholder="结束时间，如 10:30"
                   value={slot.endTime ?? ''}
                   onChange={(event) =>
                     dispatchEdit({
@@ -505,7 +506,9 @@ const WorkbenchEvidenceArtifactView = ({
             >
               <thead>
                 <tr style={{ borderBottom: '1px solid var(--awb-divider)', textAlign: 'left' }}>
-                  <th style={{ padding: '4px 6px', fontWeight: 600 }}>{chart.xKey}</th>
+                  <th style={{ padding: '4px 6px', fontWeight: 600 }}>
+                    {CHART_XKEY_LABELS[chart.xKey] ?? '时间'}
+                  </th>
                   {chart.series.map((series) => (
                     <th key={series.key} style={{ padding: '4px 6px', fontWeight: 600 }}>
                       {series.unit ? `${series.label} (${series.unit})` : series.label}
@@ -677,7 +680,7 @@ export const InspectorPanel = memo(function InspectorPanel ({
         testIdPrefix={`ai-inspector-reflection-${selectedLetter.id}`}
       />
       <p className="aiwb-empty" style={{ textAlign: 'left' }}>
-        复盘内容仅保存在本机设备（数据分级 S1）。
+        复盘内容仅保存在你的本机设备中，不会上传到云端。
       </p>
     </article>
   ) : selectedCitation ? (
@@ -694,7 +697,7 @@ export const InspectorPanel = memo(function InspectorPanel ({
         </div>
       </div>
       <p className="aiwb-card__subtitle" style={{ whiteSpace: 'normal', paddingTop: 6 }}>
-        <span>来源类型：{CITATION_SOURCE_TYPE_LABELS[selectedCitation.sourceType] ?? selectedCitation.sourceType}</span>
+        <span>来源类型：{CITATION_SOURCE_TYPE_LABELS[selectedCitation.sourceType] ?? '本地记录'}</span>
         {selectedCitation.date ? <span> · {selectedCitation.date}</span> : null}
       </p>
       {selectedCitation.excerpt ? (

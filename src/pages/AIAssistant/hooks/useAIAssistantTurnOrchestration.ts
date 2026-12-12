@@ -32,6 +32,11 @@ import {
   mergePendingCandidateRefs,
 } from '../../../services/aiChat/pendingCandidateCarryOver';
 import { deriveTurnContext } from '../../../services/aiChat/turnContext';
+import {
+  formatToolDisplayName,
+  formatVersionConflictMessage,
+  toUserFriendlyErrorMessage,
+} from '../../../shared/ai/userFacingCopy';
 import type { AIRouteId } from '../../../services/aiIntentRouting';
 import {
   runAIChatTurn,
@@ -104,7 +109,11 @@ const buildAgentUndoableExecutions = (
     if (item.status !== 'succeeded' || !item.undoToken?.trim()) {
       continue;
     }
-    const summary = (item.resultSummary || item.argumentSummary || item.toolName).trim();
+    const summary = (
+      item.resultSummary
+      || item.argumentSummary
+      || formatToolDisplayName(item.toolName)
+    ).trim();
     const executionId = `agent-exec:${item.toolCallId}`;
     const execution: AIActionExecution = {
       id: executionId,
@@ -408,7 +417,7 @@ export function useAIAssistantTurnOrchestration({
             ...assistantMessage.blocks,
             {
               kind: 'warning' as const,
-              warnings: ['本轮内容已生成，但保存到本地记录时部分失败（已执行动作的撤销凭据已优先保存）。可点击顶部通知条的「重试保存」。'],
+              warnings: ['本轮内容已生成，但保存到本地记录时部分失败（已自动完成操作的撤销记录已优先保存）。可点击顶部通知条的「重试保存」。'],
             },
           ],
         },
@@ -680,9 +689,7 @@ export function useAIAssistantTurnOrchestration({
       } catch (error) {
         setWriteFeedback({
           type: 'error',
-          text: error instanceof Error && error.message.trim()
-            ? `复盘信保存失败：${error.message}`
-            : '复盘信保存失败',
+          text: `复盘信保存失败：${toUserFriendlyErrorMessage(error, '请稍后重试')}`,
         });
       }
       if (stream?.isCancelled?.()) {
@@ -797,7 +804,7 @@ export function useAIAssistantTurnOrchestration({
         text: result.execution.resultSummary,
       });
     } catch (error) {
-      const failureText = error instanceof Error ? error.message : '动作执行失败';
+      const failureText = toUserFriendlyErrorMessage(error, '操作执行失败');
       await aiChatRepository.updateProposalStatus(proposalId, {
         status: 'failed',
         failureMessage: failureText,
@@ -918,7 +925,7 @@ export function useAIAssistantTurnOrchestration({
             summary: execution.resultSummary,
           });
           if (!undoRes.ok) {
-            throw new Error(undoRes.message || '撤销智能体操作失败');
+            throw new Error(toUserFriendlyErrorMessage(undoRes.message, '撤销操作失败'));
           }
           const undone: AIActionExecution = {
             ...execution,
@@ -972,7 +979,7 @@ export function useAIAssistantTurnOrchestration({
             : current);
         setWriteFeedback({ type: 'success', text: '已撤销该动作' });
       } catch (error) {
-        const failureText = error instanceof Error ? error.message : '撤销失败';
+        const failureText = toUserFriendlyErrorMessage(error, '撤销失败');
         setWriteFeedback({ type: 'error', text: failureText });
       }
     },
@@ -1024,7 +1031,9 @@ export function useAIAssistantTurnOrchestration({
         // 且跨消息同 optionId 时翻消息流可能找错）。
         const optionLabel = answeredState?.question.options
           .find((option) => option.id === input.optionId)?.label;
-        await chatController.sendMessage(optionLabel ?? input.optionId);
+        if (optionLabel?.trim()) {
+          await chatController.sendMessage(optionLabel);
+        }
       }
     },
   });
@@ -1118,7 +1127,10 @@ export function useAIAssistantTurnOrchestration({
     });
 
     if (!res.ok && res.error?.code === 'version_conflict') {
-      const conflictText = res.error.message || '本地记录已被改动，请刷新后再确认。';
+      const conflictText = toUserFriendlyErrorMessage(
+        res.error.message,
+        formatVersionConflictMessage(),
+      );
       setAgentConflictByRunId((current) => ({
         ...current,
         [approveInput.runId]: conflictText,
@@ -1207,7 +1219,10 @@ export function useAIAssistantTurnOrchestration({
         onMemoryChangedRef.current?.();
       }
     } else if (!res.ok) {
-      setWriteFeedback({ type: 'error', text: res.error?.message || '操作执行失败' });
+      setWriteFeedback({
+        type: 'error',
+        text: toUserFriendlyErrorMessage(res.error?.message, '操作执行失败'),
+      });
     }
   }, [
     activeChatModel,
@@ -1235,7 +1250,10 @@ export function useAIAssistantTurnOrchestration({
     if (res.ok) {
       setWriteFeedback({ type: 'success', text: '已拒绝并取消该待确认操作' });
     } else {
-      setWriteFeedback({ type: 'error', text: res.message || '取消待确认操作失败' });
+      setWriteFeedback({
+        type: 'error',
+        text: toUserFriendlyErrorMessage(res.message, '取消待确认操作失败'),
+      });
     }
   }, [setWriteFeedback]);
 

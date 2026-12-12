@@ -342,7 +342,7 @@ describe('useAIMemoryCenter', () => {
     expect(result.current.memoryLoading).toBe(false);
     expect(onError.mock.calls.map(([msg]) => msg)).toEqual([
       '画像字段校验失败',
-      'proposal_not_found',
+      '处理画像更新建议失败',
       '整理通道异常',
       '遗忘操作异常',
       '快照刷新失败',

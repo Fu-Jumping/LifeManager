@@ -15,6 +15,7 @@ import {
 } from './dsPrimitives';
 import { describeDateRange } from '../../shared/ai/dateRangePhraseLexicon';
 import { describeRecurring } from '../../shared/ai/recurringPhraseLexicon';
+import { HABIT_TYPE_LABELS, toUserFriendlyErrorMessage } from '../../shared/ai/userFacingCopy';
 import type {
   AIAssistantClarificationQuestion,
   AIAssistantDietCandidate,
@@ -1002,7 +1003,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
           type="error"
           showIcon
           title={result.message}
-          description={result.error.message}
+          description={toUserFriendlyErrorMessage(result.error.message, '整理未能完成，请重试。')}
           action={onRetryParse ? (
             <Button aria-label="重试" onClick={onRetryParse} disabled={busy} loading={parsing}>
               重试
@@ -1456,7 +1457,23 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                           {candidate.estimatedMinutes ? <Tag>{candidate.estimatedMinutes} 分钟</Tag> : null}
                           {candidate.startTime ? <Tag>开始 {candidate.startTime}</Tag> : null}
                           {candidate.endTime ? <Tag>结束 {candidate.endTime}</Tag> : null}
-                          {candidate.color ? <Tag color={candidate.color}>颜色 {candidate.color}</Tag> : null}
+                          {candidate.color ? (
+                            <Tag>
+                              <span
+                                aria-hidden="true"
+                                style={{
+                                  display: 'inline-block',
+                                  width: 8,
+                                  height: 8,
+                                  borderRadius: '50%',
+                                  backgroundColor: candidate.color,
+                                  marginRight: 4,
+                                  verticalAlign: 'middle',
+                                }}
+                              />
+                              <span>标记颜色</span>
+                            </Tag>
+                          ) : null}
                           {candidate.scene ? <Tag>{renderTaskSceneLabel(candidate.scene)}</Tag> : null}
                           {candidate.quadrant ? <Tag>{renderTaskQuadrantLabel(candidate.quadrant)}</Tag> : null}
                           {candidate.status ? <Tag>{renderTaskStatusLabel(candidate.status)}</Tag> : null}
@@ -2219,7 +2236,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
                       <Space orientation="vertical" size={4} style={{ width: '100%' }}>
                         <Space wrap>
                           <Text strong>{candidate.title}</Text>
-                          <Tag>{candidate.type}</Tag>
+                          <Tag>{HABIT_TYPE_LABELS[candidate.type] ?? '打卡习惯'}</Tag>
                           <Tag>{candidate.goal} {candidate.unit}</Tag>
                           <Tag>{formatHabitFrequency(candidate)}</Tag>
                           {candidate.timeOfDay ? <Tag>{formatTimeOfDayLabel(candidate.timeOfDay)}</Tag> : null}
@@ -3063,7 +3080,7 @@ const CandidateCards: React.FC<CandidateCardsProps> = ({
       )) : null}
 
       {parsed.unclassifiedText ? renderSection('unclassified', (
-        <Card size="small" title="未归类残余内容">
+        <Card size="small" title="其他未归类内容">
           <Paragraph style={{ whiteSpace: 'pre-wrap', marginBottom: 0 }}>
             {parsed.unclassifiedText}
           </Paragraph>

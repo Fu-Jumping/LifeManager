@@ -16,6 +16,7 @@ import type {
   AgentUndoResult,
 } from '../../src/types/aiAgent';
 import { getMainDB, getMainSqliteDatabase, mutateMainDB } from '../db';
+import { formatSkillDisplayName } from '../../src/shared/ai/userFacingCopy';
 import { ensureRootExists, resolvePathInRoot } from '../notes';
 import {
   createAgentMemoryRepository,
@@ -213,6 +214,7 @@ export const createAIAgentService = (
           kind: 'skill-loaded',
           payload: JSON.stringify({
             name: summary.name,
+            title: formatSkillDisplayName(summary.name),
             category: summary.category,
             composability: summary.composability,
             references: summary.references,

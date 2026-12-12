@@ -211,7 +211,9 @@ export const ChatMermaidBlock = ({
         data-testid="ai-chat-mermaid"
       >
         <p className="aiwb-mermaid__error">图表渲染失败</p>
-        <p className="aiwb-mermaid__errdetail">{error}</p>
+        <p className="aiwb-mermaid__errdetail">
+          这张图表的格式有误，暂时无法画出来。你可以让 AI 重新生成一次。
+        </p>
         <ChatCodeBlock code={source} language="mermaid" />
       </section>
     );

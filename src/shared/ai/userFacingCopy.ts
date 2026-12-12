@@ -1,0 +1,696 @@
+export interface ToolUserCopyMeta {
+  label: string;
+  progress: string;
+  done: string;
+}
+
+export const COLLECTION_LABELS: Readonly<Record<string, string>> = {
+  tasks: '待办任务',
+  habits: '习惯',
+  habitRecords: '习惯打卡记录',
+  dietRecords: '饮食记录',
+  waterRecords: '饮水记录',
+  sleepRecords: '睡眠记录',
+  focusLogs: '专注记录',
+  journals: '日记',
+  weeklyReviews: '周回顾',
+  countdowns: '倒计时',
+  courses: '课程',
+  semesters: '学期',
+  notes: '本地笔记',
+  progressRecords: '项目进度',
+};
+
+export const SKILL_DISPLAY_LABELS: Readonly<Record<string, string>> = {
+  'academic-coaching': '学习答疑与备考',
+  'brain-dump-triage': '随手记整理',
+  'daily-checkin-and-closing': '晨起与睡前日结',
+  'diary-deep-analysis': '日记深度回顾',
+  'emotional-support': '情绪陪伴',
+  'focus-session-coach': '专注陪跑',
+  'health-and-rhythm-detective': '作息与健康规律分析',
+  'memory-and-profile-steward': '个人画像与记忆',
+  'notes-knowledge-curator': '笔记检索与整理',
+  'output-formatting-aesthetics': '内容排版整理',
+  'periodic-reflection': '周期复盘',
+  'project-and-milestone-coaching': '项目与习惯推进',
+  'quick-capture-organizer': '长文信息拆解',
+  'task-and-energy-planning': '日程与精力规划',
+};
+
+export const TOOL_COPY_META: Readonly<Record<string, ToolUserCopyMeta>> = {
+  // 只读检索与分析
+  'records.query': {
+    label: '查看个人记录',
+    progress: '正在查看你的本地记录…',
+    done: '查看了你的本地记录',
+  },
+  'records.search_fulltext': {
+    label: '搜索历史记录',
+    progress: '正在搜索你的历史记录…',
+    done: '搜索了你的历史记录',
+  },
+  'journal.read_range': {
+    label: '回看近期日记',
+    progress: '正在翻看你的历史日记…',
+    done: '翻看了你的历史日记',
+  },
+  'context.get_daily_snapshot': {
+    label: '核对当日安排',
+    progress: '正在核对当天的日程与状态…',
+    done: '核对了当天的日程与状态',
+  },
+  'memory.search': {
+    label: '回忆过往信息',
+    progress: '正在回忆以前记住的信息…',
+    done: '查看了长期记忆与个人画像',
+  },
+  'profile.get': {
+    label: '查看个人画像',
+    progress: '正在查看你的个人画像…',
+    done: '查看了你的个人画像',
+  },
+  'web.search': {
+    label: '联网查找资料',
+    progress: '正在联网查找参考资料…',
+    done: '联网查找了参考资料',
+  },
+  'planning.get_energy_budget': {
+    label: '测算精力与空闲时间',
+    progress: '正在测算今日精力与空闲时间…',
+    done: '测算了今日精力与空闲时间',
+  },
+  'patterns.correlate': {
+    label: '分析作息与状态规律',
+    progress: '正在梳理近期的生活规律…',
+    done: '梳理了近期的生活规律',
+  },
+  'skills.load': {
+    label: '准备回复方法',
+    progress: '正在准备合适的处理方式…',
+    done: '准备好了对应的处理方式',
+  },
+  'skills.read_reference': {
+    label: '查看排版示例',
+    progress: '正在参考回复格式示例…',
+    done: '参考了回复格式示例',
+  },
+
+  // 笔记工作区
+  'notes.list_tree': {
+    label: '浏览笔记目录',
+    progress: '正在浏览你的笔记目录…',
+    done: '浏览了你的笔记目录',
+  },
+  'notes.search': {
+    label: '搜索笔记内容',
+    progress: '正在搜索你的笔记…',
+    done: '搜索了你的笔记内容',
+  },
+  'notes.read': {
+    label: '查看笔记内容',
+    progress: '正在查看这篇笔记…',
+    done: '查看了笔记内容',
+  },
+  'notes.create_note': {
+    label: '准备新建笔记',
+    progress: '正在准备新建笔记…',
+    done: '准备好了新建笔记确认卡片',
+  },
+  'notes.append_to_note': {
+    label: '准备补充笔记',
+    progress: '正在准备补充笔记内容…',
+    done: '准备好了补充笔记确认卡片',
+  },
+  'notes.update_note': {
+    label: '准备修改笔记',
+    progress: '正在准备修改笔记内容…',
+    done: '准备好了修改笔记确认卡片',
+  },
+
+  // 记忆与画像
+  'memory.save_fact': {
+    label: '记下个人信息',
+    progress: '正在记下你的相关信息…',
+    done: '记下了一条个人信息',
+  },
+  'memory.save_commitment': {
+    label: '记下温和约定',
+    progress: '正在记下这条温和约定…',
+    done: '记下了一条温和约定',
+  },
+  'memory.list_commitments': {
+    label: '查看温和约定',
+    progress: '正在查看你的温和约定…',
+    done: '查看了你的温和约定',
+  },
+  'memory.forget': {
+    label: '准备忘记记忆',
+    progress: '正在准备忘记这条记忆…',
+    done: '准备好了忘记记忆确认卡片',
+  },
+  'profile.propose_update': {
+    label: '提交个人画像建议',
+    progress: '正在提交个人画像更新建议…',
+    done: '提交了个人画像更新建议',
+  },
+
+  // 写入与修改
+  'task.create': {
+    label: '创建待办任务',
+    progress: '正在创建待办任务…',
+    done: '创建了待办任务',
+  },
+  'task.updateFields': {
+    label: '准备修改待办',
+    progress: '正在准备修改待办任务…',
+    done: '准备好了修改待办确认卡片',
+  },
+  'task.markStatus': {
+    label: '更新待办状态',
+    progress: '正在更新待办完成状态…',
+    done: '更新了待办完成状态',
+  },
+  'task.softDelete': {
+    label: '准备删除待办',
+    progress: '正在准备删除待办任务…',
+    done: '准备好了删除待办确认卡片',
+  },
+  'tasks.batch_reschedule': {
+    label: '准备调整多个待办日期',
+    progress: '正在准备调整多个待办日期…',
+    done: '准备好了批量改期确认卡片',
+  },
+  'tasks.batch_update': {
+    label: '准备批量修改待办',
+    progress: '正在准备批量修改待办…',
+    done: '准备好了批量修改确认卡片',
+  },
+  'sleep.upsert': {
+    label: '记录睡眠',
+    progress: '正在记录睡眠时间…',
+    done: '记录了睡眠时间',
+  },
+  'sleep.softDelete': {
+    label: '准备删除睡眠记录',
+    progress: '正在准备删除睡眠记录…',
+    done: '准备好了删除睡眠确认卡片',
+  },
+  'diet.create': {
+    label: '记录饮食',
+    progress: '正在记录饮食内容…',
+    done: '记录了饮食内容',
+  },
+  'diet.softDelete': {
+    label: '准备删除饮食记录',
+    progress: '正在准备删除饮食记录…',
+    done: '准备好了删除饮食确认卡片',
+  },
+  'water.setAmount': {
+    label: '记录饮水',
+    progress: '正在记录今日饮水…',
+    done: '记录了今日饮水',
+  },
+  'water.softDeleteIntake': {
+    label: '删除单笔饮水',
+    progress: '正在删除这笔饮水记录…',
+    done: '删除了指定的饮水记录',
+  },
+  'habit.create': {
+    label: '创建习惯',
+    progress: '正在创建新习惯…',
+    done: '创建了新习惯',
+  },
+  'habit.checkIn': {
+    label: '习惯打卡',
+    progress: '正在完成习惯打卡…',
+    done: '完成了习惯打卡',
+  },
+  'habit.archive': {
+    label: '准备归档习惯',
+    progress: '正在准备归档习惯…',
+    done: '准备好了归档习惯确认卡片',
+  },
+  'focusLog.create': {
+    label: '记录专注时段',
+    progress: '正在记录专注时长…',
+    done: '记录了专注时段',
+  },
+  'focusLog.delete': {
+    label: '准备删除专注记录',
+    progress: '正在准备删除专注记录…',
+    done: '准备好了删除专注确认卡片',
+  },
+  'journal.appendDailySummary': {
+    label: '补充每日总结',
+    progress: '正在记入每日总结…',
+    done: '记入了每日总结',
+  },
+  'journal.replaceDay': {
+    label: '准备替换每日总结',
+    progress: '正在准备更新每日总结…',
+    done: '准备好了替换日记确认卡片',
+  },
+  'weeklyReview.append': {
+    label: '补充周回顾',
+    progress: '正在补充周回顾…',
+    done: '补充了周回顾',
+  },
+  'weeklyReview.replace': {
+    label: '准备替换周回顾',
+    progress: '正在准备替换周回顾…',
+    done: '准备好了替换周回顾确认卡片',
+  },
+  'weeklyReview.softDelete': {
+    label: '准备删除周回顾',
+    progress: '正在准备删除周回顾…',
+    done: '准备好了删除周回顾确认卡片',
+  },
+  'course.upsert': {
+    label: '维护课程信息',
+    progress: '正在整理课程信息…',
+    done: '整理了课程信息',
+  },
+  'course.softDelete': {
+    label: '准备删除课程',
+    progress: '正在准备删除课程…',
+    done: '准备好了删除课程确认卡片',
+  },
+  'course.setException': {
+    label: '准备设置调课或停课',
+    progress: '正在准备调课或停课安排…',
+    done: '准备好了课程变动确认卡片',
+  },
+  'semester.upsert': {
+    label: '更新学期安排',
+    progress: '正在更新学期日期设置…',
+    done: '更新了学期日期设置',
+  },
+  'countdown.upsert': {
+    label: '更新倒计时',
+    progress: '正在更新倒计时…',
+    done: '更新了倒计时',
+  },
+  'countdown.softDelete': {
+    label: '准备删除倒计时',
+    progress: '正在准备删除倒计时…',
+    done: '准备好了删除倒计时确认卡片',
+  },
+  'progress.log': {
+    label: '记录项目进度',
+    progress: '正在更新项目进度…',
+    done: '更新了项目进度',
+  },
+
+  // 历史测试别名
+  read_tasks: {
+    label: '查看待办任务',
+    progress: '正在查看你的待办任务…',
+    done: '查看了你的待办任务',
+  },
+  'tasks.list': {
+    label: '查看待办任务',
+    progress: '正在查看你的待办任务…',
+    done: '查看了你的待办任务',
+  },
+};
+
+export const PROFILE_CATEGORY_LABELS: Readonly<Record<string, string>> = {
+  wellness: '作息与健康',
+  sleep: '作息睡眠',
+  rhythm: '节奏作息',
+  study: '学习节奏',
+  focus: '专注习惯',
+  work: '工作风格',
+  habit: '日常习惯',
+  diet: '饮食偏好',
+  personal: '个人偏好',
+  preferences: '个人偏好',
+  identity: '基础信息',
+  communication: '沟通偏好',
+  goals: '阶段目标',
+  constraints: '固定限制',
+  general: '通用',
+};
+
+export const PROFILE_FIELD_LABELS: Readonly<Record<string, string>> = {
+  wake_target: '目标起床时间',
+  sleep_target: '目标入睡时间',
+  study_peak: '高效学习时段',
+  study_peak_hours: '高效学习时段',
+  focus_peak_hours: '高效专注时段',
+  preferred_name: '常用称呼',
+  communication_style: '沟通风格',
+  caffeine_habit: '咖啡因习惯',
+  diet_allergies: '饮食忌口',
+  diet_preference: '饮食偏好',
+  current_focus: '近期重心',
+  hydration_target: '每日饮水目标',
+  water_target: '每日饮水目标',
+  exercise_routine: '运动习惯',
+  commute_schedule: '通勤作息',
+};
+
+export const TASK_FIELD_LABELS: Readonly<Record<string, string>> = {
+  title: '标题',
+  description: '备注说明',
+  planDate: '计划日期',
+  startDate: '开始日期',
+  endDate: '结束日期',
+  dateMode: '日期方式',
+  recurringRule: '重复规则',
+  estimatedTime: '预计耗时',
+  startTime: '开始时间',
+  endTime: '结束时间',
+  color: '颜色',
+  scene: '场景分类',
+  quadrant: '优先级',
+  status: '完成状态',
+  isDailyPlan: '今日计划状态',
+};
+
+export const TASK_STATUS_LABELS: Readonly<Record<string, string>> = {
+  todo: '待办',
+  blocked: '受阻',
+  in_review: '待复核',
+  completed: '已完成',
+};
+
+export const COURSE_EXCEPTION_ACTION_LABELS: Readonly<Record<string, string>> = {
+  cancel: '停课',
+  modify: '调课',
+  note: '课程备注',
+};
+
+export const ENERGY_LEVEL_LABELS: Readonly<Record<string, string>> = {
+  high: '充沛',
+  normal: '平稳',
+  low: '偏低',
+  unknown: '待记录',
+};
+
+export const MEMORY_DOMAIN_LABELS: Readonly<Record<string, string>> = {
+  study: '学习',
+  sleep: '睡眠',
+  diet: '饮食',
+  preference: '偏好',
+  life: '生活',
+  wellness: '健康',
+  work: '工作',
+};
+
+export const HABIT_TYPE_LABELS: Readonly<Record<string, string>> = {
+  boolean: '打钩',
+  count: '计数',
+  time: '计时',
+};
+
+export const CHART_XKEY_LABELS: Readonly<Record<string, string>> = {
+  date: '日期',
+  day: '日期',
+  week: '周次',
+  month: '月份',
+  time: '时间',
+  hour: '时段',
+};
+
+export const PENDING_RUN_STATUS_LABELS: Readonly<Record<string, string>> = {
+  resumed: '已确认执行',
+  rejected: '已取消',
+  expired: '已过期',
+  pending: '等待确认中',
+};
+
+export const MEMORY_ERROR_REASON_MESSAGES: Readonly<Record<string, string>> = {
+  unavailable: '个人画像与记忆功能尚未准备好，请稍后再试。',
+  not_found: '未找到对应的记录或更新建议，可能已经处理过。',
+  already_resolved: '这条更新建议已经处理过了。',
+  locked: '这项个人画像已锁定，如需改动请先解除锁定。',
+  cooldown: '这项更新建议不久前刚暂缓过，近期不再重复提示。',
+  already_pending: '这条更新建议已经在待确认列表中了。',
+  permission_denied: '这项内容当前设为不向 AI 公开，暂不支持改动。',
+};
+
+export const SOFT_COMMITMENT_STATUS_LABELS: Readonly<Record<string, string>> = {
+  recently_met: '近期已达成',
+  due_soon: '临近窗口',
+  gentle_nudge: '温和轻提醒',
+  active: '温和进行中',
+};
+
+export const CORRELATION_STRENGTH_LABELS: Readonly<Record<string, string>> = {
+  strong: '关联较明显',
+  moderate: '存在一定关联',
+  weak: '关联较弱',
+  negligible: '暂无明显关联',
+};
+
+export const CORRELATION_DIRECTION_LABELS: Readonly<Record<string, string>> = {
+  positive: '同向变化',
+  negative: '反向变化',
+  neutral: '趋势平缓',
+};
+
+export const EMOTION_LEVEL_LABELS: Readonly<Record<string, string>> = {
+  neutral: '平静',
+  stressed: '压力偏大',
+  distressed: '情绪低落',
+  crisis: '需要即时关怀',
+};
+
+export const WEB_SEARCH_STATUS_LABELS: Readonly<Record<string, string>> = {
+  searched: '已完成搜索',
+  disabled: '未开启联网搜索',
+  unavailable: '联网搜索暂不可用',
+  error: '联网搜索未能成功',
+  cancelled: '已取消联网搜索',
+};
+
+const KEBAB_SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+){1,}$/;
+const HAS_CJK_REGEX = /[\u4e00-\u9fff]/;
+const IPC_PREFIX_REGEX = /^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i;
+
+export const USER_VISIBLE_TECHNICAL_LEAK_REGEXES: readonly RegExp[] = [
+  /\bversion_mismatch\b/i,
+  /\bcontent_hash_mismatch\b/i,
+  /\bmissing_or_deleted\b/i,
+  /\bcreated_concurrently\b/i,
+  /\bOCC\b/,
+  /\b(?:tasks|habits|habitRecords|dietRecords|waterRecords|sleepRecords|focusLogs|journals|weeklyReviews|countdowns|courses|semesters|progressRecords)\b(?::[a-z0-9_-]+)?/,
+  /\bwake_target\b/,
+  /\bstudy_peak(?:_hours)?\b/,
+  /\bsleep_target\b/,
+  /\boutput-formatting-aesthetics\b/,
+  /\b(?:user_locked|user_edited|ai_inferred|excluded_from_ai|local_only)\b/,
+  /\b(?:summary_list|full_entries|recently_met|due_soon|gentle_nudge|distressed|crisis)\b/,
+  /\bTier\s*[ABC0]\b/i,
+  /\brecords\.(?:query|search_fulltext)\b/,
+  /\bnotes\.(?:create_note|append_to_note|update_note)\b/,
+  /\bnetwork:[a-z-]+/i,
+  /数据分级\s*S1/,
+  /参数：\s*\{/,
+  /审计日志|检索索引|降级扫描|哈希不一致/,
+];
+
+export const formatCollectionDisplayName = (collection?: string | null): string => {
+  const key = typeof collection === 'string' ? collection.trim() : '';
+  return COLLECTION_LABELS[key] ?? '相关记录';
+};
+
+export const formatSkillDisplayName = (slugOrTitle?: string | null): string => {
+  const value = typeof slugOrTitle === 'string' ? slugOrTitle.trim() : '';
+  if (!value) {
+    return '专业辅助能力';
+  }
+  if (SKILL_DISPLAY_LABELS[value]) {
+    return SKILL_DISPLAY_LABELS[value];
+  }
+  if (HAS_CJK_REGEX.test(value) && !KEBAB_SLUG_REGEX.test(value)) {
+    return value;
+  }
+  return '专业辅助能力';
+};
+
+export const formatSkillLoadingStatus = (slugOrTitle?: string | null): string =>
+  `正在准备「${formatSkillDisplayName(slugOrTitle)}」…`;
+
+export const formatToolDisplayName = (toolName?: string | null): string => {
+  const key = typeof toolName === 'string' ? toolName.trim() : '';
+  return TOOL_COPY_META[key]?.label ?? '相关操作';
+};
+
+export const formatToolProgressStatus = (toolName?: string | null): string => {
+  const key = typeof toolName === 'string' ? toolName.trim() : '';
+  return TOOL_COPY_META[key]?.progress ?? '正在处理你的请求…';
+};
+
+export const containsTechnicalCopyLeak = (text?: string | null): boolean => {
+  if (!text) {
+    return false;
+  }
+  return USER_VISIBLE_TECHNICAL_LEAK_REGEXES.some((pattern) => pattern.test(text));
+};
+
+export const formatToolCompletedStep = (
+  toolName?: string | null,
+  status?: 'running' | 'succeeded' | 'failed' | 'blocked' | 'awaiting_approval',
+  resultSummary?: string | null,
+): string => {
+  const key = typeof toolName === 'string' ? toolName.trim() : '';
+  const meta = TOOL_COPY_META[key];
+
+  if (status === 'running') {
+    return meta?.progress ?? '正在处理中…';
+  }
+  if (status === 'awaiting_approval') {
+    return meta?.done ?? '准备好了待确认操作卡片';
+  }
+  if (status === 'failed' || status === 'blocked') {
+    return '部分操作未能完成';
+  }
+
+  const trimmedSummary = typeof resultSummary === 'string' ? resultSummary.trim() : '';
+  if (
+    trimmedSummary
+    && trimmedSummary.length <= 42
+    && HAS_CJK_REGEX.test(trimmedSummary)
+    && !containsTechnicalCopyLeak(trimmedSummary)
+    && !/[{}`]|ID[:：]|\bprop_[a-z0-9]+/i.test(trimmedSummary)
+  ) {
+    return trimmedSummary;
+  }
+
+  return meta?.done ?? '已完成相关操作';
+};
+
+export const formatProfileCategoryLabel = (category?: string | null): string => {
+  const key = typeof category === 'string' ? category.trim() : '';
+  return PROFILE_CATEGORY_LABELS[key] ?? '其他';
+};
+
+export const formatProfileFieldLabel = (
+  fieldKey?: string | null,
+  existingLabel?: string | null,
+): string => {
+  const existing = typeof existingLabel === 'string' ? existingLabel.trim() : '';
+  if (existing && HAS_CJK_REGEX.test(existing)) {
+    return existing;
+  }
+  const key = typeof fieldKey === 'string' ? fieldKey.trim() : '';
+  if (PROFILE_FIELD_LABELS[key]) {
+    return PROFILE_FIELD_LABELS[key];
+  }
+  if (existing) {
+    return existing;
+  }
+  return '个人偏好';
+};
+
+export const formatVersionConflictMessage = (
+  conflicts: ReadonlyArray<{ collection?: string; entityId?: string; reason?: string }> = [],
+): string => {
+  const domainNames: string[] = [];
+  for (const conflict of conflicts) {
+    const label = formatCollectionDisplayName(conflict.collection);
+    if (!domainNames.includes(label)) {
+      domainNames.push(label);
+    }
+  }
+
+  if (domainNames.length === 1) {
+    return `相关${domainNames[0]}在等待你确认期间发生了变动，为避免覆盖你的最新修改，本次操作已暂停。请点击「刷新最新数据」后再试。`;
+  }
+  if (domainNames.length > 1) {
+    return `以下内容在等待你确认期间发生了变动（${domainNames.join('、')}），为避免覆盖你的最新修改，本次操作已暂停。请点击「刷新最新数据」后再试。`;
+  }
+  return '相关内容在等待你确认期间发生了变动，为避免覆盖你的最新修改，本次操作已暂停。请点击「刷新最新数据」后再试。';
+};
+
+export const toUserFriendlyErrorMessage = (
+  error: unknown,
+  fallback = '操作暂时没能完成，请稍后重试。',
+): string => {
+  const rawMessage = error instanceof Error
+    ? error.message
+    : (typeof error === 'string' ? error : '');
+  const stripped = rawMessage.replace(IPC_PREFIX_REGEX, '').trim();
+
+  if (!stripped) {
+    return fallback;
+  }
+
+  if (MEMORY_ERROR_REASON_MESSAGES[stripped]) {
+    return MEMORY_ERROR_REASON_MESSAGES[stripped];
+  }
+
+  if (/^(?:version_conflict|version_mismatch)$/i.test(stripped) || /数据版本冲突|OCC\s*版本冲突/.test(stripped)) {
+    return formatVersionConflictMessage();
+  }
+
+  if (/哈希不一致/.test(stripped)) {
+    return '笔记内容刚刚在别处被改过，为避免覆盖最新内容，请刷新后再试。';
+  }
+
+  if (/^network(?::|$)|ECONNREFUSED|ENOTFOUND|ECONNRESET|ERR_NETWORK|Failed to fetch|fetch failed/i.test(stripped)) {
+    return '网络连接失败，请检查网络或设置中的服务地址后重试。';
+  }
+
+  if (/^(?:timeout|TimeoutError|AbortError)$/i.test(stripped) || /timed?\s*out|请求超时/i.test(stripped)) {
+    return '连接超时，请稍后再试。';
+  }
+
+  if (/Unsupported AI provider|provider kind/i.test(stripped)) {
+    return '暂不支持当前选择的 AI 服务类型，请在设置中重新选择。';
+  }
+
+  if (/Provider returned invalid JSON|Provider returned an empty|Provider returned an error/i.test(stripped)) {
+    return 'AI 服务返回的数据格式异常，请稍后重试。';
+  }
+
+  if (/Incorrect API key|invalid[_ ]api[_ ]key|\b401\b|unauthorized/i.test(stripped)) {
+    return '访问密钥无效或已过期，请在设置中核对后重试。';
+  }
+
+  if (/\b403\b|forbidden/i.test(stripped)) {
+    return '当前配置暂无访问权限，请检查设置中的服务与密钥。';
+  }
+
+  if (/rate[_ ]limit|too many requests|\b429\b/i.test(stripped)) {
+    return '请求太频繁了，请稍等片刻再试。';
+  }
+
+  if (/\b50[0234]\b|internal server error|bad gateway|service unavailable/i.test(stripped)) {
+    return 'AI 服务暂时繁忙或不可用，请稍后重试。';
+  }
+
+  if (/SQLITE_BUSY|database is locked/i.test(stripped)) {
+    return '本地数据正在保存中，请稍后再试。';
+  }
+
+  if (/aiAgentRun is unavailable/i.test(stripped)) {
+    return '当前环境暂不支持 AI 助手对话功能。';
+  }
+
+  if (/<tool_call>|Tool (?:call )?arguments|Invalid tool call|JSON\.parse|Unexpected token|not valid JSON/i.test(stripped)) {
+    return '助手在整理操作格式时出了点小状况，请再试一次。';
+  }
+
+  if (/^(?:TypeError|ReferenceError|SyntaxError|RangeError|Error):/i.test(stripped) || /\n\s+at\s+\S+/.test(stripped)) {
+    return fallback;
+  }
+
+  if (!HAS_CJK_REGEX.test(stripped)) {
+    return fallback;
+  }
+
+  const normalized = stripped
+    .replace(/\bAPI Key(?:\s+(?=[\u4e00-\u9fff]))?/gi, '访问密钥')
+    .replace(/\bBase URL(?:\s+(?=[\u4e00-\u9fff]))?/gi, '服务地址')
+    .replace(/\bAgent(?:\s+(?=[\u4e00-\u9fff]))?/g, 'AI 助手');
+
+  if (containsTechnicalCopyLeak(normalized)) {
+    return fallback;
+  }
+
+  return normalized;
+};

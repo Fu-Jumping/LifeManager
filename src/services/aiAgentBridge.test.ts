@@ -370,7 +370,7 @@ describe('aiAgentBridge', () => {
           input: createBaseRunInput(),
           userText: '你好',
         }),
-      ).rejects.toThrow('aiAgentRun is unavailable');
+      ).rejects.toThrow('当前环境暂不支持 AI 助手对话功能');
     });
 
     it('subscribes to stream events, forwards deltas, handles skill/tool/workbench events, and unsubscribes in finally', async () => {
@@ -535,8 +535,10 @@ describe('aiAgentBridge', () => {
         'status',
         'reset',
       ]);
-      expect(onDelta.mock.calls[0]?.[0]?.payload).toContain('task-and-energy-planning');
-      expect(onDelta.mock.calls[1]?.[0]?.payload).toContain('tasks.list');
+      expect(onDelta.mock.calls[0]?.[0]?.payload).toBe('正在准备「日程与精力规划」…');
+      expect(onDelta.mock.calls[0]?.[0]?.payload).not.toContain('task-and-energy-planning');
+      expect(onDelta.mock.calls[1]?.[0]?.payload).toBe('正在查看你的待办任务…');
+      expect(onDelta.mock.calls[1]?.[0]?.payload).not.toContain('tasks.list');
       expect(output.userMessage.id).toBe('user-stream-1');
       expect(output.assistantMessage.id).toBe('msg-stream-1');
     });
@@ -619,6 +621,7 @@ describe('aiAgentBridge', () => {
       ).toEqual({
         ok: false,
         reason: 'unavailable',
+        error: '个人画像与记忆功能尚未准备好，请稍后再试。',
         proposal: null,
         field: null,
       });

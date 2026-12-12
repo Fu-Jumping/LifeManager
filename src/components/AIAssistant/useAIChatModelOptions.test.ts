@@ -108,7 +108,7 @@ describe('useAIChatModelOptions', () => {
     ));
 
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.error).toBe('API Key 无效');
+    expect(result.current.error).toBe('访问密钥无效');
     expect(result.current.models).toEqual([]);
 
     // 失败不落缓存：重新挂载会再次请求而不是静默复用空列表。
@@ -118,7 +118,7 @@ describe('useAIChatModelOptions', () => {
     ));
     await waitFor(() => {
       expect(service.listModels).toHaveBeenCalledTimes(2);
-      expect(again.result.current.error).toBe('API Key 无效');
+      expect(again.result.current.error).toBe('访问密钥无效');
     });
   });
 
@@ -133,7 +133,7 @@ describe('useAIChatModelOptions', () => {
     ));
 
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.error).toBe('network down');
+    expect(result.current.error).toBe('模型列表获取失败，请检查网络或配置');
   });
 
   it('refresh() forces a cache bypass', async () => {

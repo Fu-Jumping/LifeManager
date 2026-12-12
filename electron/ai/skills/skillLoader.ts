@@ -15,6 +15,10 @@ import type {
   SkillCatalog,
   SkillFrontmatter,
 } from './skillTypes';
+import {
+  EMOTION_LEVEL_LABELS,
+  formatSkillDisplayName,
+} from '../../../src/shared/ai/userFacingCopy';
 
 const VALID_CATEGORIES = new Set<AgentSkillCategory>([
   'capture',
@@ -495,6 +499,7 @@ export const parseSkillMarkdown = (
 
   const summary: AgentSkillSummary = {
     name,
+    title: formatSkillDisplayName(name),
     category: frontmatter.category,
     composability: frontmatter.composability,
     description,
@@ -846,21 +851,21 @@ const isEmotionBlockedForSkill = (
   }
 
   if (skill.forbidWithEmotion.includes(emotionLevel)) {
-    return `当前情绪状态为「${emotionLevel}」，禁止激活技能「${skill.summary.name}」。`;
+    return `你现在处于${EMOTION_LEVEL_LABELS[emotionLevel] ?? '比较疲惫'}状态，暂不开启「${formatSkillDisplayName(skill.summary.name)}」。`;
   }
 
   if (
     skill.maxEmotionAllowed !== undefined
     && EMOTION_SEVERITY[emotionLevel] > EMOTION_SEVERITY[skill.maxEmotionAllowed]
   ) {
-    return `当前情绪状态「${emotionLevel}」超过技能「${skill.summary.name}」允许上限（${skill.maxEmotionAllowed}），已阻止激活。`;
+    return `你现在${EMOTION_LEVEL_LABELS[emotionLevel] ?? '压力偏大'}，暂不开启「${formatSkillDisplayName(skill.summary.name)}」，先照顾好当下感受。`;
   }
 
   if (
     skill.summary.name === FORMATTING_SKILL_NAME
     && (emotionLevel === 'distressed' || emotionLevel === 'crisis')
   ) {
-    return '用户处于低落崩溃或危机状态，已由情绪安全护栏禁止加载排版美化技能 output-formatting-aesthetics。';
+    return '你现在状态不太好，先温柔陪你聊聊，不急着用复杂表格排版。';
   }
 
   return null;
@@ -892,7 +897,7 @@ export const activateSkillInRun = (
     return {
       ok: false,
       code: 'emotion_blocked',
-      message: '当前已激活情绪守护技能 emotional-support，禁止叠加排版美化技能 output-formatting-aesthetics。',
+      message: '当前正在优先安抚情绪，先不叠加复杂的表格与流程图排版。',
     };
   }
 
@@ -919,14 +924,14 @@ export const activateSkillInRun = (
       return {
         ok: false,
         code: 'composability_conflict',
-        message: `单次运行最多激活 1 个主业务技能（已激活「${state.activePrimary}」，无法再激活「${skill.summary.name}」）。`,
+        message: `当前正在进行「${formatSkillDisplayName(state.activePrimary)}」，本轮暂不同时切换为「${formatSkillDisplayName(skill.summary.name)}」。`,
       };
     }
   } else if (state.activeOverlays.length >= 1) {
     return {
       ok: false,
       code: 'composability_conflict',
-      message: `单次运行最多激活 1 个横切护栏/排版技能（已激活「${state.activeOverlays[0]}」，无法再激活「${skill.summary.name}」）。`,
+      message: `当前已启用「${formatSkillDisplayName(state.activeOverlays[0])}」，本轮暂不同时叠加「${formatSkillDisplayName(skill.summary.name)}」。`,
     };
   }
 

@@ -471,7 +471,8 @@ describe('memoryTools', () => {
       data: { created: false, reason: 'already_pending' },
     });
     if (dupRes.kind === 'ok') {
-      expect(dupRes.summary).toContain('already_pending');
+      expect(dupRes.summary).toContain('已经有一条相同内容的修改建议');
+      expect(dupRes.summary).not.toMatch(/already_pending|prop_|sleep_target/);
     }
 
     // Reject proposal -> cooldown blocks subsequent proposal for the same field
@@ -497,7 +498,8 @@ describe('memoryTools', () => {
       data: { created: false, reason: 'cooldown' },
     });
     if (cooldownRes.kind === 'ok') {
-      expect(cooldownRes.summary).toContain('cooldown');
+      expect(cooldownRes.summary).toContain('暂不修改');
+      expect(cooldownRes.summary).not.toMatch(/cooldown|sleep_target/);
     }
 
     // Barnum & empty proposedValue -> validation_error

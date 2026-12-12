@@ -1,4 +1,5 @@
 import { freezeToolDefinitions } from '../toolSchemaFreeze';
+import { formatToolDisplayName, toUserFriendlyErrorMessage } from '../../../src/shared/ai/userFacingCopy';
 import type {
   AgentRegisteredTool,
   AgentToolBus,
@@ -97,7 +98,7 @@ export const createAgentToolRegistry = (
       return {
         kind: 'blocked',
         code: 'not_found',
-        message: `未找到工具：${call.name}`,
+        message: `暂不支持该项操作（${formatToolDisplayName(call.name)}）`,
         recoverable: true,
       };
     }
@@ -106,7 +107,7 @@ export const createAgentToolRegistry = (
       return {
         kind: 'blocked',
         code: 'tool_not_allowed',
-        message: `当前会话未授权调用工具：${call.name}`,
+        message: `当前对话状态下暂不允许执行「${formatToolDisplayName(call.name)}」`,
         recoverable: false,
       };
     }
@@ -115,7 +116,7 @@ export const createAgentToolRegistry = (
       return {
         kind: 'blocked',
         code: 'tier_c_forbidden',
-        message: `工具 ${call.name} 属于 Tier C 高危操作，严禁 AI 调用`,
+        message: '出于数据与隐私安全考虑，助手不允许执行这项高风险操作',
         recoverable: false,
       };
     }
@@ -124,7 +125,7 @@ export const createAgentToolRegistry = (
       return {
         kind: 'blocked',
         code: 'invalid_args',
-        message: '工具参数必须是 JSON 对象',
+        message: '操作参数格式有误，请重试',
         recoverable: true,
       };
     }
@@ -162,9 +163,7 @@ export const createAgentToolRegistry = (
       return {
         kind: 'blocked',
         code: 'error',
-        message: error instanceof Error && error.message.trim()
-          ? error.message
-          : `工具 ${call.name} 执行失败`,
+        message: toUserFriendlyErrorMessage(error, `「${formatToolDisplayName(call.name)}」执行失败，请稍后重试`),
         recoverable: true,
       };
     }

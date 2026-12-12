@@ -287,11 +287,12 @@ try {
     const closedCleanly = !(await closeBtn.isVisible().catch(() => false));
 
     const mentionedMath = drawerReply.includes('高数错题整理') && drawerReply.includes('高数作业');
+    const drawerClean = !/records\.query|参数：\s*\{|\bTier\s*[ABC0]\b/i.test(drawerReply);
     recordScenario(
       'UI-09',
       '从「任务管理」唤起 AI 侧边抽屉、联动对话与关闭',
-      hasTaskSourceLabel && welcomeLayoutMetrics.welcomeLayoutWithinDrawer && mentionedMath && closedCleanly,
-      `来源标题含任务管理=${hasTaskSourceLabel}, 欢迎页抽屉内不溢出=${welcomeLayoutMetrics.welcomeLayoutWithinDrawer} (${JSON.stringify(welcomeLayoutMetrics)}), 回复含高数任务=${mentionedMath}, 抽屉关闭后不可见=${closedCleanly}（回答摘录：${drawerReply.slice(0, 80).replace(/\s+/g, ' ')}）`,
+      hasTaskSourceLabel && welcomeLayoutMetrics.welcomeLayoutWithinDrawer && mentionedMath && drawerClean && closedCleanly,
+      `来源标题含任务管理=${hasTaskSourceLabel}, 欢迎页抽屉内不溢出=${welcomeLayoutMetrics.welcomeLayoutWithinDrawer} (${JSON.stringify(welcomeLayoutMetrics)}), 回复含高数任务=${mentionedMath}, 抽屉回复无技术词=${drawerClean}, 抽屉关闭后不可见=${closedCleanly}（回答摘录：${drawerReply.slice(0, 80).replace(/\s+/g, ' ')}）`,
       '02-drawer-chat-reply.png',
     );
   });
@@ -328,11 +329,11 @@ try {
   };
 
   // UI-10：AI 主动提交「画像更新建议」，在记忆中心面板分别点击「采纳」与「暂不修改（14天内不再提示）」
-  await runScenario(page, 'UI-10', '右侧画像更新建议：采纳「07:30」与暂不修改「study_peak」', '04-profile-proposals-resolved.png', async () => {
+  await runScenario(page, 'UI-10', '右侧画像更新建议：采纳「07:30」与暂不修改「高效学习时段」', '04-profile-proposals-resolved.png', async () => {
     await sendChatMessage(
       page,
       workbenchRoot,
-      '我最近作息改了，目标起床时间改为每天 07:30，请调用画像修订提案工具为我提交「目标起床时间（wake_target）」的新建议；另外再给「高效学习时段（study_peak）」提交一条改为「晚上 19:30-21:30」的修订提案（不要直接覆盖锁定字段，让我自己点按钮决定）。',
+      '我最近作息改了，目标起床时间想改成每天 07:30，高效学习时段也想改成晚上 19:30-21:30，请你只帮我提交更新建议让我自己点按钮决定（不要直接改掉我锁定和编辑过的偏好）。',
     );
 
     const panel = workbenchRoot.locator('[data-testid="ai-profile-memory-panel"]').first();
@@ -350,10 +351,16 @@ try {
 
     await page.screenshot({ path: path.join(screenshotsDir, '03-profile-proposals-pending.png') });
 
-    const wakeProposal = workbenchRoot.locator('[role="group"][aria-label="更新建议 wake_target"]').first();
-    const peakProposal = workbenchRoot.locator('[role="group"][aria-label="更新建议 study_peak"]').first();
+    const wakeProposal = workbenchRoot.locator('[data-field-key="wake_target"]').first();
+    const peakProposal = workbenchRoot.locator('[data-field-key="study_peak"]').first();
     const wakeVisible = await wakeProposal.isVisible().catch(() => false);
     const peakVisible = await peakProposal.isVisible().catch(() => false);
+
+    const pendingPanelText = (await panel.textContent().catch(() => '')) ?? '';
+    const lastUi10ReplyText = await workbenchRoot.evaluate((el) => {
+      const msgs = Array.from(el.querySelectorAll('.aiwb-msg--assistant'));
+      return msgs[msgs.length - 1]?.textContent ?? '';
+    });
 
     if (wakeVisible) {
       await wakeProposal.scrollIntoViewIfNeeded();
@@ -367,6 +374,10 @@ try {
     }
 
     await page.screenshot({ path: path.join(screenshotsDir, '04-profile-proposals-resolved.png') });
+
+    const resolvedPanelText = (await panel.textContent().catch(() => '')) ?? '';
+    const combinedVisibleCopy = `${pendingPanelText}\n${resolvedPanelText}\n${lastUi10ReplyText}`;
+    const noTechLeak = !/\b(?:wake_target|study_peak|rhythm|user_locked|user_edited|ai_inferred)\b|\bprop_[a-z0-9]+|\bTier\s*[ABC0]\b/i.test(combinedVisibleCopy);
 
     const memCheck = await page.evaluate(async () => {
       const snap = await window.electronAPI.aiMemoryGetSnapshot({ includeExcluded: true, limit: 200 });
@@ -382,15 +393,16 @@ try {
 
     const passed = wakeVisible
       && peakVisible
+      && noTechLeak
       && String(memCheck.wakeValue || '').includes('07:30')
       && String(memCheck.peakValue || '').includes('9:00-11:00')
       && !memCheck.pendingTargets.includes('wake_target')
       && !memCheck.pendingTargets.includes('study_peak');
     recordScenario(
       'UI-10',
-      '右侧画像更新建议：采纳「07:30」与暂不修改「study_peak」',
+      '右侧画像更新建议：采纳「07:30」与暂不修改「高效学习时段」',
       passed,
-      `自动刷新提案数=${autoRefreshedProposalCount}, 卡片可见=(wake:${wakeVisible}, peak:${peakVisible}), 采纳后wake=${memCheck.wakeValue}, 拒改后peak保持=${memCheck.peakValue}, 剩余待审=${JSON.stringify(memCheck.pendingTargets)}`,
+      `自动刷新提案数=${autoRefreshedProposalCount}, 卡片可见=(wake:${wakeVisible}, peak:${peakVisible}), 无英文键名及内部术语泄露=${noTechLeak}, 采纳后起床=${memCheck.wakeValue}, 拒改后高峰保持=${memCheck.peakValue}, 剩余待审=${JSON.stringify(memCheck.pendingTargets)}`,
       '04-profile-proposals-resolved.png',
     );
   });
@@ -410,6 +422,10 @@ try {
     const stopBtn = workbenchRoot.locator('[data-testid="ai-chat-stop"]').first();
     await stopBtn.waitFor({ state: 'visible', timeout: 20_000 });
     await page.waitForTimeout(1_600);
+    const streamStatusDuringWait = await workbenchRoot.evaluate((el) => {
+      const msgs = Array.from(el.querySelectorAll('.aiwb-msg--assistant'));
+      return msgs[msgs.length - 1]?.textContent ?? '';
+    });
     await page.screenshot({ path: path.join(screenshotsDir, '05-mid-stream-before-stop.png') });
 
     await stopBtn.click();
@@ -434,11 +450,14 @@ try {
     await page.screenshot({ path: path.join(screenshotsDir, '07-after-stop-followup-ok.png') });
 
     const followupOk = followupReply.includes('高等数学') && followupReply.includes('数据结构');
+    const streamAndFollowupClean = !/output-formatting-aesthetics|context\.get_daily_snapshot|参数：\s*\{/i.test(
+      `${streamStatusDuringWait}\n${followupReply}`,
+    );
     recordScenario(
       'UI-11',
       '流式回复中途点击「停止生成」按钮止流与续聊',
-      stoppedState.sendEnabled && stoppedState.stopGone && followupOk,
-      `停止后发送钮恢复=${stoppedState.sendEnabled}, 停止钮消失=${stoppedState.stopGone}, 续聊查出两门课=${followupOk}（回答摘录：${followupReply.slice(0, 75).replace(/\s+/g, ' ')}）`,
+      stoppedState.sendEnabled && stoppedState.stopGone && followupOk && streamAndFollowupClean,
+      `停止后发送钮恢复=${stoppedState.sendEnabled}, 停止钮消失=${stoppedState.stopGone}, 续聊查出两门课=${followupOk}, 无技能/工具英文泄露=${streamAndFollowupClean}（回答摘录：${followupReply.slice(0, 75).replace(/\s+/g, ' ')}）`,
       '07-after-stop-followup-ok.png',
     );
   });
@@ -496,7 +515,10 @@ try {
       };
     });
 
+    const conflictClean = conflictText.includes('刷新最新数据')
+      && !/version_mismatch|tasks:|task-overdue-1|\bOCC\b|数据版本冲突/i.test(conflictText);
     const passed = conflictText.trim().length > 0
+      && conflictClean
       && aliveAfterConflict
       && afterRefreshSnap.taskIntact
       && afterRefreshSnap.remainingConflicts === 0;
@@ -504,7 +526,7 @@ try {
       'UI-12',
       '并发修改触发待确认卡防覆盖冲突告警与刷新恢复',
       passed,
-      `弹出冲突告警=${conflictText.slice(0, 60).replace(/\s+/g, ' ')}, 拦截误删=${aliveAfterConflict}, 刷新后残留卡片=${afterRefreshSnap.remainingCards}, 残留告警=${afterRefreshSnap.remainingConflicts}, 任务完好=${afterRefreshSnap.taskIntact}`,
+      `弹出大白话冲突告警=${conflictText.slice(0, 60).replace(/\s+/g, ' ')}, 无英文技术泄露=${conflictClean}, 拦截误删=${aliveAfterConflict}, 刷新后残留卡片=${afterRefreshSnap.remainingCards}, 残留告警=${afterRefreshSnap.remainingConflicts}, 任务完好=${afterRefreshSnap.taskIntact}`,
       '09-occ-conflict-refreshed.png',
     );
   });

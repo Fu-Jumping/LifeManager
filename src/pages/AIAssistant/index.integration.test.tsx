@@ -295,7 +295,8 @@ describe('AIAssistantPage integration', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
 
-    expect(await screen.findByText('tasks write failed')).toBeInTheDocument();
+    expect(await screen.findByText('任务保存失败')).toBeInTheDocument();
+    expect(screen.queryByText('tasks write failed')).toBeNull();
     expect(screen.getByText('处理统计页导出问题')).toBeInTheDocument();
   });
 });

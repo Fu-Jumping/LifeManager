@@ -3534,12 +3534,12 @@ describe('AI 助手工作过程：思考过程与工具页签', () => {
     renderPage({ surfaceMode: 'workbench' });
 
     expect(await screen.findByText('最新建议仍然强调固定作息。')).toBeInTheDocument();
-    // 最新回复时间线自动展开；调用工具步骤仍需手动展开。
+    // 最新回复时间线自动展开；处理步骤仍需手动展开。
     expect(screen.getByRole('button', { name: '收起工作过程' })).toHaveAttribute('aria-expanded', 'true');
-    await clickWithAct(screen.getByRole('button', { name: '展开调用工具' }));
+    await clickWithAct(screen.getByRole('button', { name: '展开处理步骤' }));
 
-    // 工具调用细节只在上方工作过程内静态展示，右栏不再提供工具页签。
-    expect(screen.getByText('联网搜索')).toBeInTheDocument();
+    // 处理步骤只在上方工作过程内静态展示，右栏不再提供工具页签。
+    expect(screen.getByText('3 条来源')).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: '工具' })).toBeNull();
     expect(screen.queryByTestId('ai-inspector-tab-tools')).toBeNull();
   });

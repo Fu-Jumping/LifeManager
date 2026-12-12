@@ -15,7 +15,7 @@
 ```json
 {
   "title": "近 7 日睡眠与专注时长对比",
-  "subtitle": "样本天数 N = 7（单位：分钟）",
+  "subtitle": "基于近 7 天真实记录（单位：分钟）",
   "kind": "bar",
   "xKey": "date",
   "sampleDays": 7,

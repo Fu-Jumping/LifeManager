@@ -22,6 +22,10 @@ import {
   X,
 } from 'lucide-react';
 import { DSButton, DSCheckbox, DSInput, DSTag, type DSTagColor } from '../design-system';
+import {
+  formatProfileCategoryLabel,
+  formatProfileFieldLabel,
+} from '../../shared/ai/userFacingCopy';
 import type {
   AgentMemoryCenterSnapshot,
   MemoryItemForgetRequest,
@@ -79,23 +83,24 @@ const DEFAULT_NEW_PROFILE_DRAFT: NewProfileDraft = {
 const PROFILE_CATEGORY_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'wellness', label: '作息与健康' },
   { value: 'sleep', label: '作息睡眠' },
+  { value: 'rhythm', label: '节奏作息' },
   { value: 'study', label: '学习节奏' },
   { value: 'focus', label: '专注习惯' },
   { value: 'work', label: '工作风格' },
   { value: 'habit', label: '日常习惯' },
   { value: 'diet', label: '饮食偏好' },
   { value: 'personal', label: '个人偏好' },
+  { value: 'goals', label: '阶段目标' },
+  { value: 'communication', label: '沟通偏好' },
+  { value: 'identity', label: '基础信息' },
+  { value: 'constraints', label: '固定限制' },
   { value: 'general', label: '通用' },
 ];
-
-const PROFILE_CATEGORY_LABELS: Record<string, string> = Object.fromEntries(
-  PROFILE_CATEGORY_OPTIONS.map((item) => [item.value, item.label]),
-);
 
 const AUTHORITY_META: Record<ProfileAuthority, { label: string; color: DSTagColor }> = {
   user_locked: { label: '已锁定 · 仅你可改', color: 'green' },
   user_edited: { label: '你已编辑', color: 'blue' },
-  ai_inferred: { label: 'AI 推断', color: 'grey' },
+  ai_inferred: { label: 'AI 自动整理', color: 'grey' },
 };
 
 const PRIVACY_LABELS: Record<PrivacyLevel, string> = {
@@ -463,7 +468,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
         {renderHeaderControls()}
         {renderIncognitoNotice()}
         <p className="aiwb-empty" data-testid="ai-memory-empty">
-          暂无画像与记忆快照
+          暂无个人画像与记忆
         </p>
       </div>
     );
@@ -500,6 +505,10 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
           ) : (
             pendingProposals.map((proposal) => {
               const existingField = profileFieldByKey.get(proposal.fieldKey);
+              const fieldDisplayLabel = formatProfileFieldLabel(
+                proposal.fieldKey,
+                existingField?.label,
+              );
               const draftValue = proposalDrafts[proposal.id] ?? proposal.proposedValue;
 
               return (
@@ -507,7 +516,8 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                   key={proposal.id}
                   className="aiwb-fieldcard aiwb-fieldcard--highlight"
                   role="group"
-                  aria-label={`更新建议 ${proposal.fieldKey}`}
+                  aria-label={`更新建议 ${fieldDisplayLabel}`}
+                  data-field-key={proposal.fieldKey}
                   data-testid={`ai-profile-proposal-${proposal.id}`}
                   style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 11 }}
                 >
@@ -520,16 +530,9 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                       flexWrap: 'wrap',
                     }}
                   >
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      {existingField ? (
-                        <span style={{ fontWeight: 700, color: 'var(--awb-text-title)' }}>
-                          {existingField.label}
-                        </span>
-                      ) : null}
-                      <DSTag size="sm" color="blue">
-                        {proposal.fieldKey}
-                      </DSTag>
-                    </div>
+                    <span style={{ fontWeight: 700, color: 'var(--awb-text-title)' }}>
+                      {fieldDisplayLabel}
+                    </span>
                     <DSTag size="sm" color="grey">
                       {`依据 ${proposal.evidenceRefs.length} 条`}
                     </DSTag>
@@ -537,7 +540,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
 
                   <div className="aiwb-diff" style={{ fontSize: 12.5 }}>
                     <span className="aiwb-diff__value">{proposal.currentValue ?? '未设置'}</span>
-                    <span aria-hidden="true">-&gt;</span>
+                    <span aria-hidden="true">→</span>
                     <span className="aiwb-diff__value aiwb-diff__value--target">
                       {proposal.proposedValue}
                     </span>
@@ -549,7 +552,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
 
                   <DSInput
                     size="sm"
-                    aria-label={`修改建议值 ${proposal.fieldKey}`}
+                    aria-label={`修改建议值 ${fieldDisplayLabel}`}
                     data-testid={`ai-proposal-input-${proposal.id}`}
                     value={draftValue}
                     disabled={controlsBusy}
@@ -619,7 +622,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
               data-testid="ai-profile-add-toggle"
               onClick={() => setIsAddFormOpen((open) => !open)}
             >
-              新增偏好字段
+              新增个人偏好
             </DSButton>
           </span>
         </header>
@@ -631,7 +634,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
             <div
               className="aiwb-fieldcard"
               role="group"
-              aria-label="新增偏好字段表单"
+              aria-label="新增个人偏好表单"
               data-testid="ai-profile-add-form"
               style={{
                 display: 'flex',
@@ -642,7 +645,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
             >
               <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 6 }}>
                 <select
-                  aria-label="新增字段类别"
+                  aria-label="偏好分类"
                   style={SELECT_STYLE}
                   value={newProfileDraft.category}
                   disabled={controlsBusy}
@@ -657,7 +660,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                   ))}
                 </select>
                 <select
-                  aria-label="新增字段隐私级别"
+                  aria-label="隐私范围"
                   style={SELECT_STYLE}
                   value={newProfileDraft.privacyLevel}
                   disabled={controlsBusy}
@@ -677,8 +680,8 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
               </div>
               <DSInput
                 size="sm"
-                aria-label="新增字段名称"
-                placeholder="字段名称，如：午休偏好"
+                aria-label="偏好名称"
+                placeholder="偏好名称，如：午休偏好"
                 value={newProfileDraft.label}
                 disabled={controlsBusy}
                 onChange={(event) =>
@@ -687,7 +690,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
               />
               <DSInput
                 size="sm"
-                aria-label="新增字段值"
+                aria-label="偏好内容"
                 placeholder="偏好内容，如：午饭后休息 20 分钟"
                 value={newProfileDraft.valueText}
                 disabled={controlsBusy}
@@ -726,7 +729,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                     }
                     onClick={handleAddFieldSubmit}
                   >
-                    保存字段
+                    保存偏好
                   </DSButton>
                   <DSButton
                     size="sm"
@@ -748,14 +751,14 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
 
           {profileFields.length === 0 ? (
             <p className="aiwb-ds-text--secondary" style={{ margin: 0, fontSize: 12.5 }}>
-              暂无长期个人画像字段
+              暂无长期个人画像
             </p>
           ) : (
             profileFields.map((field) => {
               const isLocked = field.authority === 'user_locked';
               const isEditing = editingField?.fieldKey === field.fieldKey;
               const authorityMeta = AUTHORITY_META[field.authority];
-              const categoryLabel = PROFILE_CATEGORY_LABELS[field.category] ?? field.category;
+              const categoryLabel = formatProfileCategoryLabel(field.category);
 
               return (
                 <div
@@ -800,7 +803,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                       <DSInput
                         size="sm"
-                        aria-label={`编辑字段值 ${field.label}`}
+                        aria-label={`编辑偏好内容 ${field.label}`}
                         data-testid={`ai-profile-edit-input-${field.fieldKey}`}
                         value={editingField.valueText}
                         disabled={controlsBusy}
@@ -935,15 +938,15 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
         </div>
       </section>
 
-      {/* Section 3: 温和软承诺 */}
+      {/* Section 3: 温和约定 */}
       <section
         className="aiwb-candidate-section"
-        aria-label="温和软承诺"
+        aria-label="温和约定"
         data-testid="ai-memory-section-commitments"
         style={{ marginBottom: 0 }}
       >
         <header className="aiwb-candidate-section__head">
-          <span>温和软承诺</span>
+          <span>温和约定</span>
           <span className="aiwb-candidate-section__extra">
             <DSTag color="grey" size="sm">
               {softCommitments.length}
@@ -956,7 +959,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
         >
           {softCommitments.length === 0 ? (
             <p className="aiwb-ds-text--secondary" style={{ margin: 0, fontSize: 12.5 }}>
-              暂无进行中的温和软承诺
+              暂无进行中的温和约定
             </p>
           ) : (
             softCommitments.map((commitment) => {
@@ -1031,15 +1034,15 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
         </div>
       </section>
 
-      {/* Section 4: 离散记忆库 */}
+      {/* Section 4: 记忆库 */}
       <section
         className="aiwb-candidate-section"
-        aria-label="离散记忆库"
+        aria-label="记忆库"
         data-testid="ai-memory-section-memories"
         style={{ marginBottom: 0 }}
       >
         <header className="aiwb-candidate-section__head">
-          <span>离散记忆库</span>
+          <span>记忆库</span>
           <span className="aiwb-candidate-section__extra">
             <DSTag color="grey" size="sm">
               {filteredMemories.length}
@@ -1095,7 +1098,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
 
           {filteredMemories.length === 0 ? (
             <p className="aiwb-ds-text--secondary" style={{ margin: 0, fontSize: 12.5 }}>
-              没有匹配的离散记忆
+              没有匹配的长期记忆
             </p>
           ) : (
             filteredMemories.map((memory) => {

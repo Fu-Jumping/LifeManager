@@ -55,7 +55,8 @@ describe('ChatMermaidBlock', () => {
     const { getByText, container } = render(<ChatMermaidBlock source={'graph TD\nA-->-B'} />);
 
     await waitFor(() => expect(getByText('图表渲染失败')).toBeTruthy());
-    expect(getByText('Diagram syntax contains errors')).toBeTruthy();
+    expect(getByText('这张图表的格式有误，暂时无法画出来。你可以让 AI 重新生成一次。')).toBeTruthy();
+    expect(container.textContent).not.toContain('Diagram syntax contains errors');
     const fallbackCode = container.querySelector('.aiwb-codeblock pre code');
     expect(fallbackCode?.textContent).toBe('graph TD\nA-->-B');
     expect(container.textContent).toContain('mermaid');
@@ -113,7 +114,8 @@ describe('ChatMermaidBlock', () => {
     const { rerender } = render(<ChatMermaidBlock source={'bad mermaid'} />);
 
     await waitFor(() => expect(screen.getByText('图表渲染失败')).toBeInTheDocument());
-    expect(screen.getByText('Parse syntax error')).toBeInTheDocument();
+    expect(screen.getByText('这张图表的格式有误，暂时无法画出来。你可以让 AI 重新生成一次。')).toBeInTheDocument();
+    expect(screen.queryByText('Parse syntax error')).toBeNull();
     expect(parseMock).toHaveBeenCalledWith('bad mermaid');
     expect(mermaidRender).not.toHaveBeenCalled();
 

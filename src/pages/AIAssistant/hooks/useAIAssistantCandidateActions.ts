@@ -32,6 +32,7 @@ import { aiClientService } from '../../../services/aiClient';
 import { getDB } from '../../../services/db';
 import { buildRecentWellnessDigest } from '../../../services/wellnessTrends';
 import { getAIProviderPreset } from '../../../shared/ai/providerPresets';
+import { toUserFriendlyErrorMessage } from '../../../shared/ai/userFacingCopy';
 import type { AIProviderPreset } from '../../../shared/ai/providerTypes';
 import { createEmptyAIAssistantParsePayload } from '../../../shared/ai/schemas';
 import type { AppSettings, Habit, ProgressRecord, Task } from '../../../types';
@@ -268,7 +269,7 @@ export function useAIAssistantCandidateActions({
         } catch (auditError) {
           setWriteFeedback({
             type: 'error',
-            text: `任务已写入，但审计记录保存失败：${auditError instanceof Error && auditError.message.trim() ? auditError.message : '未知原因'}`,
+            text: `任务已保存，但操作记录未能同步写入：${toUserFriendlyErrorMessage(auditError, '请稍后重试')}`,
           });
         }
         applyAvailableTasks(await taskRepository.readAll());
@@ -293,9 +294,7 @@ export function useAIAssistantCandidateActions({
     } catch (error) {
       setWriteFeedback({
         type: 'error',
-        text: error instanceof Error && error.message.trim()
-          ? error.message
-          : '批量确认写入失败',
+        text: toUserFriendlyErrorMessage(error, '批量确认保存失败'),
       });
     } finally {
       finishConfirmAction();
@@ -616,10 +615,7 @@ export function useAIAssistantCandidateActions({
     } catch (error) {
       setWriteFeedback({
         type: 'error',
-        text:
-          error instanceof Error && error.message.trim()
-            ? error.message
-            : '任务写入失败',
+        text: toUserFriendlyErrorMessage(error, '任务保存失败'),
       });
     } finally {
       finishConfirmAction();

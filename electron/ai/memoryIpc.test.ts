@@ -245,7 +245,7 @@ describe('memoryIpc', () => {
     expect(service.forgetMemoryItem({ id: 'm' })).toEqual({
       ok: false,
       forgotten: false,
-      error: '记忆数据库未就绪',
+      error: '记忆功能尚未准备好，请稍后再试',
     });
     expect(service.consolidate().scannedJournals).toBe(0);
 

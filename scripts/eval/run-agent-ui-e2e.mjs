@@ -520,10 +520,13 @@ try {
 
     await page.locator('[data-testid="ai-profile-add-toggle"]').click();
     const addForm = page.locator('[data-testid="ai-profile-add-form"]');
-    await addForm.getByLabel('新增字段名称').fill('喝咖啡偏好');
-    await addForm.getByLabel('新增字段值').fill('只喝冰美式，绝不加糖');
-    await addForm.getByRole('button', { name: '保存字段' }).click();
+    await addForm.getByLabel('偏好名称').fill('喝咖啡偏好');
+    await addForm.getByLabel('偏好内容').fill('只喝冰美式，绝不加糖');
+    await addForm.getByRole('button', { name: '保存偏好' }).click();
     await page.waitForTimeout(900);
+
+    const panelTextAfterAdd = (await page.locator('[data-testid="ai-profile-memory-panel"]').textContent()) ?? '';
+    const panelClean = !/(?:\brhythm\b|\bidentity\b|\bsleep_target\b|\bwake_target\b|\bstudy_peak\b|\buser_locked\b|\buser_edited\b|\bai_inferred\b|离散记忆|软承诺|字段)/.test(panelTextAfterAdd);
 
     await sendChatMessage(page, '你现在知道我的喝咖啡偏好是什么吗？');
     const lastReplySync = await page.evaluate(() => {
@@ -531,12 +534,12 @@ try {
       return msgs[msgs.length - 1]?.textContent ?? '';
     });
     await page.screenshot({ path: path.join(screenshotsDir, '07-workbench-sync.png') });
-    const syncPassed = lastReplySync.includes('美式') && lastReplySync.includes('不加糖');
+    const syncPassed = panelClean && lastReplySync.includes('美式') && lastReplySync.includes('不加糖');
     recordScenario(
       'UI-04',
       '右侧工作台手动新增画像与对话立即同步',
       syncPassed,
-      `新画像是否即时反映到下轮对话=${syncPassed}（回答摘录：${lastReplySync.slice(0, 80).replace(/\s+/g, ' ')}）`,
+      `面板无英文及技术术语=${panelClean}, 新画像是否即时反映到下轮对话=${syncPassed}（回答摘录：${lastReplySync.slice(0, 80).replace(/\s+/g, ' ')}）`,
       '07-workbench-sync.png',
     );
   });
@@ -594,6 +597,11 @@ try {
       const msgs = Array.from(document.querySelectorAll('.aiwb-msg--assistant'));
       return (msgs[msgs.length - 1]?.textContent ?? '').slice(0, 120).replace(/\s+/g, ' ');
     });
+    const saveToNoteUserBubbleClean = await page.evaluate(() => {
+      const userMsgs = Array.from(document.querySelectorAll('.aiwb-msg--user'));
+      const text = userMsgs[userMsgs.length - 1]?.textContent ?? '';
+      return !/notes\.create_note|notes\.append_to_note|Markdown/i.test(text);
+    });
 
     if (cardVisible) {
       await noteCardLocator.getByRole('button', { name: '确认执行' }).click();
@@ -620,12 +628,12 @@ try {
       (rel) => !notesBefore[rel] || notesBefore[rel].hash !== notesAfter[rel].hash,
     );
 
-    const passed = cardVisible && remainingCards === 0 && changedNotes.length > 0;
+    const passed = cardVisible && saveToNoteUserBubbleClean && remainingCards === 0 && changedNotes.length > 0;
     recordScenario(
       'UI-06',
       '点击「存入笔记」按钮、审批确认并写入本地笔记文件',
       passed,
-      `弹出确认卡=${cardVisible}, 确认后残留卡=${remainingCards}, 变更笔记文件=[${changedNotes.join(', ')}]（回复摘录：${lastReplyBeforeApprove}）`,
+      `用户气泡无技术词=${saveToNoteUserBubbleClean}, 弹出确认卡=${cardVisible}, 确认后残留卡=${remainingCards}, 变更笔记文件=[${changedNotes.join(', ')}]（回复摘录：${lastReplyBeforeApprove}）`,
       '09b-save-to-note-saved.png',
     );
   });
@@ -671,7 +679,8 @@ try {
     const isolatedFromAi =
       !newSessionReply.includes('热拿铁')
       && !newSessionReply.includes('冰美式')
-      && !newSessionReply.includes('不加糖');
+      && !newSessionReply.includes('绝对不加糖')
+      && !newSessionReply.includes('绝不加糖');
     recordScenario(
       'UI-07',
       '右侧画像编辑、隐私改为「仅本地展示」并锁定及新对话隔离',

@@ -9,6 +9,8 @@ export interface SuggestSkillsInput {
 
 const OVERLAY_FORMAT_SKILL = 'output-formatting-aesthetics';
 const OVERLAY_EMOTION_SKILL = 'emotional-support';
+const SAVE_TO_NOTE_PREFIX_PATTERN =
+  /^请将以下内容整理(?:为\s*Markdown\s*笔记|并存成一篇本地笔记)/u;
 
 const EXPLICIT_NEUTRAL_SIMPLE_QUERY_PATTERN =
   /^(?:我现在)?(?:心态)?(?:很|挺)?(?:平和|平静|正常).*?(?:查|看|列出|多少分钟|几项|有哪些)/u;
@@ -63,7 +65,7 @@ const PRIMARY_SKILL_RULES: readonly PrimarySkillRule[] = [
   {
     name: 'notes-knowledge-curator',
     matches: (text) =>
-      /(?:Notes|笔记工作区|笔记库|Markdown\s*笔记|本地笔记|存入笔记|存为笔记|写入.*笔记|追加.*笔记|\.md|开题提纲.*找出来)/iu.test(
+      /(?:Notes|笔记工作区|笔记库|Markdown\s*笔记|本地笔记|存入笔记|存为笔记|写入.*笔记|追加.*笔记|存成一篇本地笔记|\.md|开题提纲.*找出来)/iu.test(
         text,
       ),
   },
@@ -100,7 +102,7 @@ const PRIMARY_SKILL_RULES: readonly PrimarySkillRule[] = [
 ];
 
 const wantsRichFormattingOverlay = (text: string): boolean => {
-  if (/^请将以下内容整理为\s*Markdown\s*笔记/u.test(text)) {
+  if (SAVE_TO_NOTE_PREFIX_PATTERN.test(text)) {
     return false;
   }
   return /(?:Markdown\s*表格|表格对比|精简表格|一张.*表格|Mermaid|流程图|KaTeX|高斯积分|求根公式|公式展示)/iu.test(
@@ -138,6 +140,10 @@ export const suggestSkillsForTurn = ({
       chosen.push(OVERLAY_EMOTION_SKILL);
     }
     return chosen;
+  }
+
+  if (SAVE_TO_NOTE_PREFIX_PATTERN.test(text)) {
+    return catalog.byName.has('notes-knowledge-curator') ? ['notes-knowledge-curator'] : [];
   }
 
   for (const rule of PRIMARY_SKILL_RULES) {

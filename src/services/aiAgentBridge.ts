@@ -42,6 +42,11 @@ import type {
   AgentWorkbenchStateDelta,
   AgentWorkbenchStateSnapshot,
 } from '../types/aiWorkbench';
+import {
+  formatSkillLoadingStatus,
+  formatToolProgressStatus,
+  toUserFriendlyErrorMessage,
+} from '../shared/ai/userFacingCopy';
 
 const DEFAULT_PENDING_RUN_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -138,6 +143,9 @@ const extractSkillNameFromPayload = (payload: string): string | null => {
   }
   const parsed = safeParseJson(trimmed);
   if (isPlainRecord(parsed)) {
+    if (typeof parsed.title === 'string' && parsed.title.trim()) {
+      return parsed.title.trim();
+    }
     if (typeof parsed.name === 'string' && parsed.name.trim()) {
       return parsed.name.trim();
     }
@@ -267,7 +275,9 @@ const resolveAssistantReplyText = (result: AgentRunResult): string => {
     return result.error?.message?.trim() || '已手动停止本次生成。';
   }
   if (result.status === 'error') {
-    return result.error?.message?.trim() || 'Agent 运行失败，请稍后重试。';
+    return result.error?.message?.trim()
+      ? toUserFriendlyErrorMessage(result.error.message, 'AI 助手暂时没能完成回复，请稍后重试。')
+      : 'AI 助手暂时没能完成回复，请稍后重试。';
   }
   return typeof result.replyText === 'string' ? result.replyText : '';
 };
@@ -292,7 +302,7 @@ const createUnavailableAgentRunResult = (runId = ''): AgentRunResult => ({
   },
   error: {
     code: 'unavailable',
-    message: 'Agent 运行时桥接不可用',
+    message: '当前环境暂不支持 AI 助手自动执行功能',
     retryable: false,
   },
 });
@@ -372,7 +382,10 @@ export const mapAgentRunResultToChatTurn = (
   if (clarification) {
     blocks.push({ kind: 'clarification', questions: [clarification.question] });
   }
-  const errorText = result.error?.message?.trim();
+  const rawErrorText = result.error?.message?.trim();
+  const errorText = rawErrorText
+    ? toUserFriendlyErrorMessage(rawErrorText, 'AI 助手暂时没能完成回复，请稍后重试。')
+    : '';
   if ((result.status === 'error' || result.status === 'cancelled') && errorText) {
     blocks.push({ kind: 'warning', warnings: [errorText] });
   }
@@ -385,7 +398,7 @@ export const mapAgentRunResultToChatTurn = (
     text: replyText,
     blocks,
     status: result.status === 'error' ? 'failed' : 'complete',
-    ...(result.error?.message ? { errorMessage: result.error.message } : {}),
+    ...(errorText ? { errorMessage: errorText } : {}),
   };
 
   let pendingRun: AgentPendingRunSummary | undefined;
@@ -422,7 +435,7 @@ export const runAgentTurnThroughBridge = async (
 ): Promise<BridgeAgentTurnOutput> => {
   const api = getElectronAPIWithAIStream();
   if (!api || typeof api.aiAgentRun !== 'function') {
-    throw new Error('aiAgentRun is unavailable');
+    throw new Error('当前环境暂不支持 AI 助手对话功能');
   }
 
   const runId = params.streamHandle?.runId?.trim()
@@ -456,7 +469,7 @@ export const runAgentTurnThroughBridge = async (
             params.streamHandle?.onDelta?.({
               runId: event.runId || runId,
               kind: 'status',
-              payload: `已载入技能：${skillName}`,
+              payload: formatSkillLoadingStatus(skillName),
               at: event.at,
             });
           }
@@ -467,7 +480,7 @@ export const runAgentTurnThroughBridge = async (
           params.streamHandle?.onDelta?.({
             runId: event.runId || runId,
             kind: 'status',
-            payload: toolName ? `正在调用工具：${toolName}…` : '正在调用工具…',
+            payload: formatToolProgressStatus(toolName),
             at: event.at,
           });
           return;
@@ -537,7 +550,7 @@ export const rejectAgentRun = async (input: AgentRejectInput): Promise<AgentReje
       ok: false,
       runId: input.runId,
       status: 'not_found',
-      message: 'Agent 运行时桥接不可用',
+      message: '当前环境暂不支持 AI 助手自动执行功能',
     };
   }
   return api.aiAgentReject(input);
@@ -560,7 +573,7 @@ export const undoAgentActionViaBridge = async (
   if (!api || typeof api.aiAgentUndo !== 'function') {
     return {
       ok: false,
-      message: 'Agent 撤销桥接不可用',
+      message: '当前环境暂不支持撤销该操作',
     };
   }
   return api.aiAgentUndo(input);
@@ -581,7 +594,7 @@ export const upsertProfileFieldViaBridge = async (
 ): Promise<ProfileFieldMutationResult> => {
   const api = getElectronAPIWithAIStream();
   if (!api || typeof api.aiProfileUpsert !== 'function') {
-    return { ok: false, error: '记忆中心桥接不可用' };
+    return { ok: false, error: '当前环境暂不支持个人画像与记忆功能' };
   }
   return api.aiProfileUpsert(req);
 };
@@ -591,7 +604,7 @@ export const setProfileLockViaBridge = async (
 ): Promise<ProfileFieldMutationResult> => {
   const api = getElectronAPIWithAIStream();
   if (!api || typeof api.aiProfileSetLock !== 'function') {
-    return { ok: false, error: '记忆中心桥接不可用' };
+    return { ok: false, error: '当前环境暂不支持个人画像与记忆功能' };
   }
   return api.aiProfileSetLock(req);
 };
@@ -604,6 +617,7 @@ export const resolveProfileProposalViaBridge = async (
     return {
       ok: false,
       reason: 'unavailable',
+      error: '个人画像与记忆功能尚未准备好，请稍后再试。',
       proposal: null,
       field: null,
     };
@@ -616,7 +630,7 @@ export const updateMemoryItemViaBridge = async (
 ): Promise<MemoryItemMutationResult> => {
   const api = getElectronAPIWithAIStream();
   if (!api || typeof api.aiMemoryUpdate !== 'function') {
-    return { ok: false, error: '记忆中心桥接不可用' };
+    return { ok: false, error: '当前环境暂不支持个人画像与记忆功能' };
   }
   return api.aiMemoryUpdate(req);
 };
@@ -626,7 +640,7 @@ export const forgetMemoryItemViaBridge = async (
 ): Promise<MemoryForgetResult> => {
   const api = getElectronAPIWithAIStream();
   if (!api || typeof api.aiMemoryForget !== 'function') {
-    return { ok: false, forgotten: false, error: '记忆中心桥接不可用' };
+    return { ok: false, forgotten: false, error: '当前环境暂不支持个人画像与记忆功能' };
   }
   return api.aiMemoryForget(req);
 };

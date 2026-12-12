@@ -235,7 +235,7 @@ export const AgentPendingApprovalCard = ({
                       size="sm"
                       disabled={busy}
                       value={currentValue}
-                      placeholder={spec.field === 'planDate' ? 'YYYY-MM-DD' : undefined}
+                      placeholder={spec.field === 'planDate' ? '日期，如 2026-05-10' : undefined}
                       onChange={(event) =>
                         updateFieldValue(draft.toolCallId, spec.field, event.target.value)
                       }

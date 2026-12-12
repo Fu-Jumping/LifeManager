@@ -49,6 +49,12 @@ import type {
 import type { AgentPendingRunRepository } from '../../storage/agentPendingRunRepository';
 import { analyzeTier0Perception, getCircadianWindow } from './tier0Perception';
 import { compactConversationHistory, pruneToolObservations } from './contextHygiene';
+import {
+  formatToolDisplayName,
+  formatVersionConflictMessage,
+  PENDING_RUN_STATUS_LABELS,
+  toUserFriendlyErrorMessage,
+} from '../../../src/shared/ai/userFacingCopy';
 
 const DEFAULT_AGENT_BUDGET_MS = 90_000;
 const DEFAULT_STEP_TIMEOUT_MS = 30_000;
@@ -72,6 +78,7 @@ export const DEFAULT_AGENT_SYSTEM_PROMPT = [
   '5. 技能先行规程：凡用户需求命中下方 `[可用技能目录]` 中任一技能的适用场景（多域生活倾倒分拣、晨起/睡前日结、教务/长通知拆解、精力预算与课表排期、项目里程碑与习惯卡点、番茄专注起步微复盘、学科答疑与复习法、跨月历史日记深挖、每周/月度复盘、Notes 笔记检索与伴读、跨维度健康规律排查、结构化表格/公式/流程图排版、个人画像与记忆及软承诺管理，以及 `distressed` 低落崩溃陪伴），你的第一步工具调用必须先调用 `skills.load({ name })` 读取该技能完整规程，再严格按规程的工具顺序、权限与格式要求执行，严禁跳过 `skills.load` 直接凭经验调用业务工具或直接回答；仅纯寒暄问候、单条简单直查/直记或明确命中 `[不触发]` 条件时免加载；每轮最多 1 个 primary + 1 个 overlay；平和状态下查数据严禁误载 `emotional-support`，`distressed`/`crisis` 状态下严禁加载 `output-formatting-aesthetics`。',
   '6. 实事求是与先查后排：凡涉及用户今日/近期/历史的课表、待办、项目进度、日记、笔记、记忆与统计，必须先调只读工具核实真实数据再回答或排版，严禁凭空编造任何课程、待办标题、时间或金额。',
   '7. 模糊多候选先澄清：当用户要求修改、顺延或删除某项任务/记录（且未明确说出“全部”“所有”），而你查库命中了 2 条及以上相似或重名候选时，必须先完整列出这些候选名称并向用户追问确认要操作哪一条，严禁擅自直接发起批量修改或删除工具调用。',
+  '8. 对外表达去技术化（面向普通用户）：你面向的是不懂编程与系统内部细节的普通用户。在给用户看的所有自然语言回复（含表格、标题、列表与提示语）中，严禁出现任何内部工具名（如 records.query、memory.forget、skills.load、profile.propose_update）、技能英文代号（如 emotional-support、output-formatting-aesthetics）、权限或风险分级术语（如 Tier A/B/C、Tier 0、primary/overlay）、数据库集合名或字段键名（如 tasks、sleepRecords、wake_target、sleep_target、study_peak、study_peak_hours、planDate）、内部状态或权限枚举（如 user_locked、user_edited、ai_inferred、excluded_from_ai、local_only、distressed、crisis）、内部条目或提案编号（如 prop_xxx、task-xxx、mem-xxx、UUID）以及工程黑话（如 SQLite、FTS5、OCC、JSON、哈希、落库、落盘、幂等、熔断、Agent、N = X、sampleDays）。请一律转译成日常简体中文（例如把 user_locked 说成「你已锁定」、把 user_edited 说成「你手动编辑过」、把待确认提案说成「待确认的修改建议」、把 Tier B 卡片说成「待你点击确认的操作卡片」）。',
 ].join('\n');
 
 export interface AgentVersionConflict {
@@ -251,7 +258,12 @@ const normalizeProviderError = (
       statusCode: error.statusCode,
       surface: error.surface,
       retryable: code === 'rate-limit' || code === 'server-error',
-      message: error.message.trim() || `请求失败（HTTP ${error.statusCode}）`,
+      message: toUserFriendlyErrorMessage(
+        error,
+        error.statusCode >= 500
+          ? 'AI 服务暂时繁忙，请稍后重试。'
+          : '模型请求失败，请检查设置或稍后重试。',
+      ),
     };
   }
 
@@ -268,9 +280,7 @@ const normalizeProviderError = (
 
   return {
     code: 'network',
-    message: error instanceof Error && error.message.trim()
-      ? error.message.trim()
-      : '模型调用失败',
+    message: toUserFriendlyErrorMessage(error, 'AI 服务调用失败，请检查网络或配置后重试。'),
     retryable: true,
   };
 };
@@ -362,7 +372,7 @@ const validateProviderPreflight = (
       ok: false,
       error: {
         code: 'unknown',
-        message: 'Unsupported AI provider preset',
+        message: '暂不支持当前选择的 AI 服务类型，请在设置中重新选择。',
         retryable: false,
       },
     };
@@ -374,7 +384,7 @@ const validateProviderPreflight = (
       ok: false,
       error: {
         code: 'missing-api-key',
-        message: '请先保存 API Key',
+        message: '请先在设置中填写并保存访问密钥',
         retryable: false,
       },
     };
@@ -386,7 +396,7 @@ const validateProviderPreflight = (
       ok: false,
       error: {
         code: 'missing-base-url',
-        message: '请先填写有效的 Base URL',
+        message: '请先在设置中填写有效的服务地址',
         retryable: false,
       },
     };
@@ -493,7 +503,7 @@ const parseToolArguments = (
     if (isPlainObject(call.argumentsParsed)) {
       return { ok: true, args: call.argumentsParsed };
     }
-    return { ok: false, error: 'Tool arguments must be a plain JSON object' };
+    return { ok: false, error: '操作参数格式有误' };
   }
 
   const trimmed = call.argumentsRaw.trim();
@@ -504,13 +514,13 @@ const parseToolArguments = (
   try {
     const parsed = JSON.parse(trimmed) as unknown;
     if (!isPlainObject(parsed)) {
-      return { ok: false, error: 'Tool arguments must be a plain JSON object' };
+      return { ok: false, error: '操作参数格式有误' };
     }
     return { ok: true, args: parsed };
-  } catch (error) {
+  } catch {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : 'Invalid tool arguments JSON',
+      error: '操作参数格式异常，正在尝试重新整理。',
     };
   }
 };
@@ -590,43 +600,26 @@ const buildFallbackSummary = (
   if (succeeded.length > 0) {
     const items = succeeded
       .slice(-4)
-      .map((item) => `- ${item.toolName}: ${item.resultSummary || '已完成'}`);
-    parts.push('已完成查询/操作：', ...items);
+      .map((item) => `- ${formatToolDisplayName(item.toolName)}：${item.resultSummary || '已完成'}`);
+    parts.push('已完成项目：', ...items);
   }
 
   if (failedOrBlocked.length > 0) {
     const issues = failedOrBlocked
       .slice(-3)
-      .map((item) => `- ${item.toolName}: ${item.errorMessage || item.errorCode || '未成功'}`);
-    parts.push('受阻或失败项：', ...issues);
+      .map((item) => `- ${formatToolDisplayName(item.toolName)}：${toUserFriendlyErrorMessage(item.errorMessage, '未能完成')}`);
+    parts.push('未能完成项：', ...issues);
   }
 
   if (succeeded.length === 0 && failedOrBlocked.length === 0) {
-    parts.push('暂时没有获得可展示的工具结果，请补充更具体的信息后重试。');
+    parts.push('暂时没有获得可展示的结果，请补充更具体的信息后重试。');
   }
 
   return parts.join('\n');
 };
 
-const DEFERRED_TOOL_LABELS: Record<string, string> = {
-  'task.create': '创建待办',
-  'task.updateFields': '修改待办',
-  'task.markStatus': '更新待办状态',
-  'water.setAmount': '记录饮水',
-  'diet.create': '记录饮食',
-  'sleep.upsert': '记录睡眠',
-  'focusLog.create': '记录专注',
-  'habit.create': '创建习惯',
-  'habit.checkIn': '习惯打卡',
-  'journal.appendDailySummary': '追加日记',
-  'progress.log': '记录进度',
-  'countdown.upsert': '维护倒计时',
-  'course.upsert': '维护课程',
-  'profile.propose_update': '提交画像修订建议',
-};
-
 const formatDeferredToolLabel = (toolName: string): string =>
-  DEFERRED_TOOL_LABELS[toolName] ?? toolName;
+  formatToolDisplayName(toolName);
 
 const buildAwaitingApprovalFallbackText = (
   toolTrace: readonly AgentToolTraceItem[],
@@ -819,7 +812,7 @@ const executeAgentLoopSteps = async (
     const budgetExceeded = state.budgetMs <= 0
       || (step > state.startStep && elapsedMs >= state.budgetMs);
     if (budgetExceeded) {
-      const budgetMessage = 'Agent 运行超出时间预算，已停止继续调用工具。';
+      const budgetMessage = '本次处理耗时较长，已自动停止，先为你整理目前查到的情况。';
       emitDelta('error', budgetMessage);
       return buildErrorRunResult({
         runId: state.runId,
@@ -1077,7 +1070,7 @@ const executeAgentLoopSteps = async (
             call.id,
             call.name,
             'loop_stopped',
-            '已触发保护熔断，未继续执行本条工具调用。',
+            '已达到本轮操作次数限制，未继续执行下一步。',
             false,
           ),
         );
@@ -1099,7 +1092,7 @@ const executeAgentLoopSteps = async (
           status: 'blocked',
           argumentSummary,
           errorCode: 'loop_stagnation',
-          errorMessage: '检测到连续重复或交替往返的工具调用模式，已阻止继续重复调用。',
+          errorMessage: '检测到连续重复的操作请求，已自动停止重复尝试。',
           durationMs: 0,
         });
 
@@ -1634,7 +1627,7 @@ export const runAgentLoop = async (
       circadianWindow: perception.circadianWindow,
       error: {
         code: 'unsupported_agent_step',
-        message: '当前渠道适配器不支持 Agent Step 运行能力',
+        message: '当前连接的 AI 服务暂不支持助手自动操作，请更换模型或服务设置。',
         retryable: false,
       },
     });
@@ -1908,7 +1901,7 @@ export const resumeAgentLoop = async (
       circadianWindow: fallbackCircadian,
       error: {
         code: 'missing_pending_run_repo',
-        message: '未配置待审批断点存储仓库，无法恢复挂起运行。',
+        message: '待确认操作存储暂不可用，请重启应用后再试。',
         retryable: false,
       },
     });
@@ -1973,7 +1966,7 @@ export const resumeAgentLoop = async (
       usageSummary: checkpoint?.usageSummary ?? createEmptyUsageSummary(),
       error: {
         code: 'already_resolved',
-        message: `该待审批操作当前状态为 ${existingRun.status}，无法重复恢复。`,
+        message: `这项待确认操作${PENDING_RUN_STATUS_LABELS[existingRun.status] ?? '已处理'}，无需重复执行。`,
         retryable: false,
       },
     });
@@ -1989,7 +1982,7 @@ export const resumeAgentLoop = async (
       circadianWindow,
       error: {
         code: 'invalid_checkpoint',
-        message: '待审批断点状态损坏，无法恢复执行。',
+        message: '这条待确认操作已失效，请重新向助手发起请求。',
         retryable: false,
       },
     });
@@ -2024,7 +2017,7 @@ export const resumeAgentLoop = async (
       usageSummary: checkpoint.usageSummary,
       error: {
         code: 'unsupported_agent_step',
-        message: '当前渠道适配器不支持 Agent Step 运行能力',
+        message: '当前连接的 AI 服务暂不支持助手自动操作，请更换模型或服务设置。',
         retryable: false,
       },
     });
@@ -2055,8 +2048,8 @@ export const resumeAgentLoop = async (
       error: {
         code,
         message: code === 'concurrent_resume'
-          ? '该待审批操作已被其他请求处理，本次并发恢复已安全中止。'
-          : '该待审批操作已无法恢复。',
+          ? '这项操作刚刚已经处理过了，无需重复点击。'
+          : '这项待确认操作已无法继续执行。',
         retryable: false,
       },
     });
@@ -2083,10 +2076,7 @@ export const resumeAgentLoop = async (
         sessionId,
       });
       if (!versionCheck.ok) {
-        const conflictSummary = versionCheck.conflicts
-          .map((item) => `${item.collection}:${item.entityId}(${item.reason})`)
-          .join('；');
-        const conflictMessage = `数据版本冲突，无法执行待审批写操作：${conflictSummary}`;
+        const conflictMessage = formatVersionConflictMessage(versionCheck.conflicts);
         emitDelta('error', conflictMessage);
         return buildErrorRunResult({
           runId,
@@ -2293,7 +2283,7 @@ export const resumeAgentLoop = async (
               status: 'blocked',
               argumentSummary: summarizeArgsText(finalArgs),
               errorCode: 'unexpected_needs_approval',
-              errorMessage: '恢复执行阶段仍返回待审批状态，操作未落库。',
+              errorMessage: '确认状态核对未通过，本次操作未保存，请重新试一次。',
               durationMs,
             });
             toolResultByCallId.set(
@@ -2302,7 +2292,7 @@ export const resumeAgentLoop = async (
                 draft.toolCallId,
                 draft.toolName,
                 'unexpected_needs_approval',
-                '恢复执行阶段未完成审批校验，操作未落库。',
+                '确认状态核对未通过，本次操作未保存。',
                 false,
               ),
             );
@@ -2533,7 +2523,7 @@ export const rejectPendingAgentRun = async (
       ok: false,
       runId,
       status: 'not_found',
-      message: '未配置待审批断点存储仓库。',
+      message: '待确认操作存储暂不可用，请重启应用后再试。',
     };
   }
 
@@ -2545,7 +2535,7 @@ export const rejectPendingAgentRun = async (
       ok: false,
       runId,
       status: 'not_found',
-      message: '未找到对应的待审批操作。',
+      message: '未找到对应的待确认操作。',
     };
   }
 
@@ -2557,7 +2547,7 @@ export const rejectPendingAgentRun = async (
       ok: false,
       runId,
       status: 'expired',
-      message: '该待审批操作已过期。',
+      message: '这项待确认操作已过期，请重新向助手发起。',
     };
   }
 
@@ -2566,7 +2556,7 @@ export const rejectPendingAgentRun = async (
       ok: false,
       runId,
       status: 'status_mismatch',
-      message: `该待审批操作当前状态为 ${existing.status}，无法拒绝。`,
+      message: `这项待确认操作${PENDING_RUN_STATUS_LABELS[existing.status] ?? '已处理'}，无需再次取消。`,
     };
   }
 

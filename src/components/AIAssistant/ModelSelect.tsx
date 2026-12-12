@@ -182,7 +182,7 @@ export const ModelSelect = ({
           <div className="aiwb-model-menu__list">
             {notConfigured ? (
               <p className="aiwb-model-menu__hint" data-testid="ai-chat-model-not-configured">
-                请先在设置中完成 AI 接入配置（提供商 / Base URL / API Key）。
+                请先在设置中完成 AI 接入配置（服务商 / 服务地址 / 访问密钥）。
               </p>
             ) : (
               <>

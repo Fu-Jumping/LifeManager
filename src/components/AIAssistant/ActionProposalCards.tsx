@@ -31,7 +31,7 @@ const getModeTag = (proposal: AIActionProposal): string => {
 
 const formatChange = (
   change: NonNullable<AIActionProposal['preview']>['fieldChanges'][number],
-): string => `${change.before ?? '空'} -> ${change.after ?? '空'}`;
+): string => `${change.before ?? '空'} → ${change.after ?? '空'}`;
 
 /** 规格 AREA-08/09：动作提案卡（更新类含变更行 + 联动展开按钮）。 */
 export const ActionProposalCards = ({

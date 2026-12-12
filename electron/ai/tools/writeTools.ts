@@ -13,6 +13,13 @@ import {
   inferTaskSceneFromText,
   normalizeAIAssistantTaskScene,
 } from '../../../src/shared/taskDefaults';
+import {
+  COURSE_EXCEPTION_ACTION_LABELS,
+  formatToolDisplayName,
+  formatVersionConflictMessage as formatUserFacingConflictMessage,
+  TASK_FIELD_LABELS,
+  TASK_STATUS_LABELS,
+} from '../../../src/shared/ai/userFacingCopy';
 import type {
   Countdown,
   Course,
@@ -402,12 +409,8 @@ const validateTaskPatchObject = (
   return { ok: true, changes: normalized };
 };
 
-const formatVersionConflictMessage = (conflicts: readonly VersionConflict[]): string => {
-  const details = conflicts
-    .map((conflict) => `${conflict.collection}:${conflict.entityId} (${conflict.reason})`)
-    .join('; ');
-  return `目标数据在审批期间已发生变化（OCC 版本冲突）：${details}`;
-};
+const formatVersionConflictMessage = (conflicts: readonly VersionConflict[]): string =>
+  formatUserFacingConflictMessage(conflicts);
 
 const resolveApprovalExpectedVersions = (
   ctx: AgentToolContext,
@@ -554,7 +557,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     execute: async () =>
       blockedOutcome(
         'tier_c_forbidden',
-        `操作 ${name} 属于 Tier C 永久禁止边界，AI Agent 不允许执行此类操作。`,
+        '出于数据与隐私安全考虑，助手不允许执行这项高风险操作。',
         false,
       ),
   });
@@ -577,7 +580,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       if (preClassification === 'tier_c') {
         return blockedOutcome(
           'tier_c_forbidden',
-          `请求触发 Tier C 永久阻断边界（${spec.name}），操作已拒绝。`,
+          '出于数据与隐私安全考虑，助手不允许执行这项高风险操作。',
           false,
         );
       }
@@ -585,7 +588,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       if (ctx.allowedTools !== undefined && !ctx.allowedTools.has(spec.name)) {
         return blockedOutcome(
           'tool_not_allowed',
-          `工具 ${spec.name} 未在当前运行允许列表中。`,
+          `当前对话状态下暂不允许执行「${formatToolDisplayName(spec.name)}」。`,
           false,
         );
       }
@@ -615,7 +618,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       ) {
         return blockedOutcome(
           'duplicate_idempotency',
-          `幂等键 ${idempotencyKey} 已执行过，已阻止重复写入。`,
+          '这项操作刚刚已经执行过了，已自动防止重复保存。',
           false,
         );
       }
@@ -1011,13 +1014,15 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         };
       }
 
+      const changedLabels = Object.keys(changes).map((key) => TASK_FIELD_LABELS[key] ?? '相关内容');
+
       return {
         ok: true,
         plan: {
           versionRefs: [{ collection: 'tasks', entityId: target.id }],
           targetCount: 1,
-          label: '修改任务字段',
-          summary: `更新任务「${target.title}」字段（${Object.keys(changes).join(', ')}）`,
+          label: '修改待办',
+          summary: `修改任务「${target.title}」的${Array.from(new Set(changedLabels)).join('、')}`,
           mutate: (draft, nowIso) => {
             const idx = (draft.tasks ?? []).findIndex((t) => t.id === taskId && !t.deletedAt);
             const current = draft.tasks[idx];
@@ -1097,13 +1102,15 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         };
       }
 
+      const statusLabel = TASK_STATUS_LABELS[status] ?? '最新状态';
+
       return {
         ok: true,
         plan: {
           versionRefs: [{ collection: 'tasks', entityId: target.id }],
           targetCount: 1,
-          label: '标记任务状态',
-          summary: `将任务「${target.title}」标记为 ${status}`,
+          label: '更新待办状态',
+          summary: `将任务「${target.title}」标记为「${statusLabel}」`,
           mutate: (draft, nowIso) => {
             const idx = (draft.tasks ?? []).findIndex((t) => t.id === taskId && !t.deletedAt);
             const current = draft.tasks[idx];
@@ -1117,7 +1124,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             return {
               changedKeys: ['tasks'],
               data: { task: updatedTask },
-              summary: `已将任务「${updatedTask.title}」状态更新为 ${status}`,
+              summary: `已将任务「${updatedTask.title}」状态更新为「${statusLabel}」`,
               undoToken: JSON.stringify({
                 kind: 'restore-fields',
                 domain: 'tasks',
@@ -2683,7 +2690,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             return {
               changedKeys: ['focusLogs', 'dailyStats'],
               data: { deletedLogs, deletedIds: [...idsToDelete] },
-              summary: `已删除 ${target.date} ${target.startTime}-${target.endTime} 的专注记录（${targetId}）`,
+              summary: `已删除 ${target.date} ${target.startTime}-${target.endTime} 的专注记录`,
               undoToken: JSON.stringify({
                 kind: 'restore-soft-delete',
                 domain: 'focusLogs',
@@ -2812,8 +2819,8 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
   const journalReplaceDayTool = buildWriteTool({
     name: 'journal.replaceDay',
-    description: '覆写指定日期的每日总结',
-    label: '覆写每日总结',
+    description: '替换指定日期的每日总结',
+    label: '替换每日总结',
     defaultRiskTier: 'tier_b',
     parameters: buildObjectSchema(['content'], {
       date: { type: 'string' },
@@ -2858,8 +2865,8 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         plan: {
           versionRefs: [{ collection: 'journals', entityId: date, date }],
           targetCount: 1,
-          label: '覆写每日总结',
-          summary: `覆写 ${date} 的每日总结`,
+          label: '替换每日总结',
+          summary: `替换 ${date} 的每日总结`,
           mutate: (draft, writeNowIso) => {
             const previous = draft.journals?.[date] ?? null;
             const nextJournal: DailyJournal = {
@@ -2882,7 +2889,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             return {
               changedKeys: ['journals'],
               data: { journal: nextJournal },
-              summary: `已覆写 ${date} 的每日总结`,
+              summary: `已替换 ${date} 的每日总结`,
               undoToken: JSON.stringify({
                 kind: 'snapshot-restore',
                 domain: 'journals',
@@ -3014,8 +3021,8 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
   const weeklyReviewReplaceTool = buildWriteTool({
     name: 'weeklyReview.replace',
-    description: '覆写周回顾内容',
-    label: '覆写周回顾',
+    description: '替换周回顾内容',
+    label: '替换周回顾',
     defaultRiskTier: 'tier_b',
     parameters: buildObjectSchema(['content'], {
       recordId: { type: 'string' },
@@ -3103,9 +3110,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               : { collection: 'weeklyReviews', entityId: startDate, date: startDate },
           ],
           targetCount: 1,
-          label: '覆写周回顾',
+          label: '替换周回顾',
           summary: existing
-            ? `覆写 ${existing.startDate} ~ ${existing.endDate} 的周回顾`
+            ? `替换 ${existing.startDate} ~ ${existing.endDate} 的周回顾`
             : `新建 ${startDate} ~ ${endDate} 的周回顾`,
           mutate: (draft, writeNowIso, makeId) => {
             const list = draft.weeklyReviews ?? [];
@@ -3137,7 +3144,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             return {
               changedKeys: ['weeklyReviews'],
               data: { review: nextReview },
-              summary: `已覆写 ${nextReview.startDate} 的周回顾`,
+              summary: `已替换 ${nextReview.startDate} 的周回顾`,
               undoToken: JSON.stringify(
                 prev
                   ? { kind: 'snapshot-restore', domain: 'weeklyReviews', previousReview: prev }
@@ -3645,14 +3652,15 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
       const date = args.date as string;
       const action = args.action as CourseException['type'];
+      const actionLabel = COURSE_EXCEPTION_ACTION_LABELS[action] ?? '课程调整';
 
       return {
         ok: true,
         plan: {
           versionRefs: [{ collection: 'courses', entityId: course.id }],
           targetCount: 1,
-          label: '设置课程例外',
-          summary: `为课程「${course.name}」在 ${date} 设置 ${action} 例外`,
+          label: '设置调课或停课',
+          summary: `为课程「${course.name}」在 ${date} 登记${actionLabel}`,
           mutate: (draft, nowIso, makeId) => {
             const exception: CourseException = {
               id: makeId(),

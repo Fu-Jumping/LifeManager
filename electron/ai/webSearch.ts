@@ -17,6 +17,7 @@ import type {
   AIAssistantParseErrorCode,
 } from '../../src/types/ai';
 import { getAiSecretStore, type AISecretStore } from './secretStore';
+import { toUserFriendlyErrorMessage } from '../../src/shared/ai/userFacingCopy';
 import { createAbortSignal, createLinkedAbortSignal } from './providers/openaiCompatible';
 import {
   AI_RUN_CANCELLED_MESSAGE,
@@ -177,7 +178,7 @@ export const createAIWebSearchService = (
       return {
         ok: false,
         status: 'unavailable',
-        message: '尚未配置搜索服务的 API Key，暂时无法联网搜索。',
+        message: '尚未填写联网搜索密钥，暂时无法联网查询，请先在设置中配置。',
         answer: '',
         citations: [],
       };
@@ -209,14 +210,13 @@ export const createAIWebSearchService = (
       }
 
       if (!response.ok) {
-        const errorText = await response.text().catch(() => '');
-        if (signal?.aborted) {
-          return buildCancelledSearchResult();
-        }
         return {
           ok: false,
           status: 'error',
-          message: `搜索服务返回 ${response.status}${errorText ? `：${errorText.slice(0, 200)}` : ''}`,
+          message: toUserFriendlyErrorMessage(
+            `HTTP ${response.status} ${errorText.slice(0, 120)}`,
+            '联网搜索服务暂时不可用，请稍后重试。',
+          ),
           answer: '',
           citations: [],
         };
@@ -233,7 +233,7 @@ export const createAIWebSearchService = (
       return {
         ok: false,
         status: 'error',
-        message: `联网搜索请求失败：${error instanceof Error && error.message ? error.message : '未知原因'}`,
+        message: toUserFriendlyErrorMessage(error, '联网搜索请求失败，请检查网络连接后重试。'),
         answer: '',
         citations: [],
       };
@@ -318,7 +318,7 @@ export const createAIWebSearchService = (
             return {
               ok: false,
               status: 'unavailable',
-              message: '当前模型服务的原生联网搜索尚未接入，请改用 Tavily 搜索路径。',
+              message: '当前所选 AI 服务暂不支持直接联网搜索，请在设置中切换为专用搜索服务。',
               answer: '',
               citations: [],
             };

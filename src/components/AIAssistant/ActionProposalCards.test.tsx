@@ -109,7 +109,7 @@ describe('ActionProposalCards', () => {
     );
 
     expect(screen.getByText('调整任务日期')).toBeInTheDocument();
-    expect(screen.getByText('2026-05-24 -> 2026-05-25')).toBeInTheDocument();
+    expect(screen.getByText('2026-05-24 → 2026-05-25')).toBeInTheDocument();
     expect(screen.getByText('需确认')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '确认' }));

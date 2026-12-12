@@ -1056,7 +1056,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         return {
           kind: 'blocked',
           code: 'version_conflict',
-          message: `笔记「${resolved.relativePath}」内容已被修改（哈希不一致），请重新读取后再试`,
+          message: `笔记「${resolved.relativePath}」刚刚在别处被修改过，为避免覆盖最新内容，请先重新查看后再修改`,
           recoverable: true,
         };
       }
@@ -1244,7 +1244,7 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         return {
           kind: 'blocked',
           code: 'version_conflict',
-          message: `笔记「${resolved.relativePath}」内容已被修改（哈希不一致），请重新读取后再试`,
+          message: `笔记「${resolved.relativePath}」刚刚在别处被修改过，为避免覆盖最新内容，请先重新查看后再修改`,
           recoverable: true,
         };
       }

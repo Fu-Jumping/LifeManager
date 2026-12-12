@@ -460,7 +460,8 @@ describe('agentLoop', () => {
       expect(result.status).toBe('error');
       expect(result.error?.code).toBe('budget_exceeded');
       expect(stepIndex).toBe(1);
-      expect(result.replyText).toContain('list_tasks');
+      expect(result.replyText).toContain('查询到 2026-12-11 共 2 条任务');
+      expect(result.replyText).not.toContain('list_tasks');
     });
 
     it('deduplicates repeated read-only calls using canonicalized args cache and marks fromCache: true', async () => {
@@ -1399,7 +1400,8 @@ describe('agentLoop', () => {
       expect(result.replyText.trim().length).toBeGreaterThan(0);
       expect(result.replyText).toContain('已先为你完成：已将今日饮水量设为 500ml。');
       expect(result.replyText).toContain('以下操作需要你确认后才会执行：记录昨晚睡眠（将记录 23:30-07:30 的睡眠）。');
-      expect(result.replyText).toContain('确认后将继续处理余下尚未执行的事项（diet.log）');
+      expect(result.replyText).toContain('确认后将继续处理余下尚未执行的事项（相关操作）');
+      expect(result.replyText).not.toContain('diet.log');
 
       db.close();
     });

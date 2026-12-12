@@ -24,6 +24,6 @@ description: "启用表格/Mermaid/KaTeX/迷你图排版（参考 format-matrix.
    - **表格控制在 ≤ 5 列**，避免在窄窗下横向挤压；
    - **Mermaid 流程图节点含中文括号时必须加双引号**（如 `A["周三上午 (高专注窗口)"]`），且单图节点建议 ≤ 10 个；
    - **KaTeX 公式严格区分金额**，不要让 `$100` 等价格文本误触发公式；
-   - **迷你趋势图（`chart` / `lm-chart` 围栏）必须注明 `sampleDays` 与数据来源**，绝不伪造趋势数据；
+   - **迷你趋势图（`chart` / `lm-chart` 代码块）** JSON 内部按格式填 `sampleDays` 与真实对齐数据，但在可见正文和图表小标题中请写日常中文（如「基于近 7 天记录」，不暴露 `N = 7` 或 `sampleDays` 字段名），绝不伪造趋势数据；
    - **冗余原始明细**可收纳进 `<details><summary>...</summary>...</details>` 原生折叠区块中，保持主回答一屏聚焦。
 3. **安全约束**：除 `<details>`/`<summary>` 与纯 Markdown/KaTeX/Mermaid/chart 围栏外，禁止输出原生 HTML 标签或非 `http:`/`https:` 外链。

@@ -11,6 +11,11 @@ import {
   MAX_ACTIVE_SOFT_COMMITMENTS,
 } from '../memory/softCommitments';
 import { containsSensitiveCredential } from '../memory/memoryGuards';
+import {
+  formatProfileFieldLabel,
+  MEMORY_DOMAIN_LABELS,
+  SOFT_COMMITMENT_STATUS_LABELS,
+} from '../../../src/shared/ai/userFacingCopy';
 import { freezeToolDefinitions } from '../toolSchemaFreeze';
 import { computeIdempotencyKey } from './hitlGate';
 import type {
@@ -337,7 +342,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
       if (checkBarnum(titleRes.value) || checkBarnum(contentRes.value)) {
         return blockedOutcome(
           'validation_error',
-          '拒绝保存空泛或巴纳姆式笼统陈述，请提供具体、可核查的个人事实或习惯偏好。',
+          '请不要保存过于笼统、对谁都适用的泛泛描述，请提供具体的个人事实或习惯偏好。',
           true,
         );
       }
@@ -377,7 +382,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           memoryId: saved.id,
           memory: publicMemory,
         },
-        summary: `已记录${domainRes.value}记忆「${saved.title}」（重要度 ${saved.importance}/10）。`,
+        summary: `已记录${MEMORY_DOMAIN_LABELS[domainRes.value] ?? '相关'}记忆「${saved.title}」（重要度 ${saved.importance}/10）。`,
       };
     },
   };
@@ -440,7 +445,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
       if (checkBarnum(titleRes.value) || checkBarnum(contentRes.value)) {
         return blockedOutcome(
           'validation_error',
-          '软承诺内容过于笼统或属于巴纳姆式泛化描述，请写明具体可落地的小约定。',
+          '请不要记录过于笼统、对谁都适用的泛泛描述，请写明具体可落地的小约定。',
           true,
         );
       }
@@ -556,9 +561,9 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
       });
 
       const summary = commitments.length === 0
-        ? '当前暂无进行中的温和承诺。'
-        : `当前有 ${commitments.length} 项进行中的温和承诺：${commitments
-          .map((item) => `「${item.title}」（${item.statusLabel}）`)
+        ? '当前暂无进行中的温和约定。'
+        : `当前有 ${commitments.length} 项进行中的温和约定：${commitments
+          .map((item) => `「${item.title}」（${SOFT_COMMITMENT_STATUS_LABELS[item.statusLabel] ?? '温和进行中'}）`)
           .join('、')}。`;
 
       return {
@@ -639,11 +644,11 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           ? previewItem.title
           : null;
         const label = visibleTitle
-          ? `永久遗忘记忆「${visibleTitle}」`
-          : `永久遗忘记忆 ${memoryId}`;
+          ? `永久忘记「${visibleTitle}」`
+          : '永久忘记该条记忆';
         const summary = visibleTitle
-          ? `将永久删除记忆「${visibleTitle}」（ID: ${memoryId}）及其来源出处与检索索引，操作不可撤销${reason ? `；原因：${reason}` : ''}。`
-          : `将永久删除记忆条目（ID: ${memoryId}）及其来源出处与检索索引，操作不可撤销${reason ? `；原因：${reason}` : ''}。`;
+          ? `将永久删除关于「${visibleTitle}」的长期记忆，删除后无法恢复${reason ? `；原因：${reason}` : ''}。`
+          : `将永久删除这条长期记忆，删除后无法恢复${reason ? `；原因：${reason}` : ''}。`;
 
         const draft: AgentPendingActionDraft = {
           toolCallId,
@@ -664,7 +669,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
 
       const existing = deps.memoryRepo.getMemoryItem(memoryId);
       if (!existing) {
-        return blockedOutcome('not_found', `未找到记忆条目「${memoryId}」，无法执行遗忘。`, false);
+        return blockedOutcome('not_found', '未找到要遗忘的那条记忆，可能已经被删除了。', false);
       }
 
       const forgotten = deps.memoryRepo.forgetMemoryItem(memoryId, {
@@ -674,7 +679,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
       });
 
       if (!forgotten) {
-        return blockedOutcome('not_found', `未找到记忆条目「${memoryId}」，无法执行遗忘。`, false);
+        return blockedOutcome('not_found', '未找到要遗忘的那条记忆，可能已经被删除了。', false);
       }
 
       const safeTitle = existing.privacyLevel === 'standard' ? existing.title : undefined;
@@ -687,8 +692,8 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           ...(safeTitle ? { title: safeTitle } : {}),
         },
         summary: safeTitle
-          ? `已永久遗忘记忆「${safeTitle}」（${memoryId}），并写入审计日志。`
-          : `已永久遗忘记忆条目「${memoryId}」，并写入审计日志。`,
+          ? `已永久删除关于「${safeTitle}」的记忆。`
+          : '已永久删除该条记忆。',
       };
     },
   };
@@ -765,7 +770,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
       if (checkBarnum(proposedValueRes.value)) {
         return blockedOutcome(
           'validation_error',
-          '画像建议值过于空泛或属于巴纳姆式笼统描述，请给出具体可核查的表述。',
+          '画像建议值过于笼统，请给出具体、清晰的个人偏好描述。',
           true,
         );
       }
@@ -791,13 +796,14 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
       }
 
       const existingField = deps.memoryRepo.getProfileField(fieldKeyRes.value);
+      const displayFieldLabel = formatProfileFieldLabel(fieldKeyRes.value, existingField?.label);
       if (
         existingField?.privacyLevel === 'excluded_from_ai'
         || existingField?.privacyLevel === 'local_only'
       ) {
         return blockedOutcome(
           'permission_denied',
-          `画像字段「${fieldKeyRes.value}」已设为对 AI 不可见或仅本地展示（${existingField.privacyLevel}），禁止读取或提出修订。`,
+          `「${displayFieldLabel}」已设为不对助手公开或仅本机可见，暂不支持读取或提交修改。`,
           false,
         );
       }
@@ -812,12 +818,10 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
         nowIso: ctx.nowIso,
       });
 
-      const fieldLabel = existingField?.label || fieldKeyRes.value;
-
       if (!proposalResult.created) {
         const reasonSummary = proposalResult.reason === 'cooldown'
-          ? `画像字段「${fieldLabel}」正处于被拒冷却期（至 ${proposalResult.cooldownUntil ?? '未知时间'}），本次未创建修订提案（reason: cooldown）。`
-          : `画像字段「${fieldLabel}」已存在相同的待确认修订提案（${proposalResult.proposal?.id ?? ''}），未重复创建（reason: already_pending）。`;
+          ? `「${displayFieldLabel}」不久前刚选择暂不修改（暂停提示至 ${proposalResult.cooldownUntil ?? '稍后'}），这次先不重复提醒。`
+          : `「${displayFieldLabel}」已经有一条相同内容的修改建议正在等你确认，没有重复提交。`;
 
         return {
           kind: 'ok',
@@ -835,7 +839,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
 
       const lockNote = existingField
         && (existingField.authority === 'user_locked' || existingField.authority === 'user_edited')
-        ? `（原字段为 ${existingField.authority}，已保留原值等待用户确认）`
+        ? '（你之前手动设置或锁定过这一项，原设置已保留，等待你亲自确认是否采纳）'
         : '';
 
       return {
@@ -847,7 +851,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
           existingAuthority: existingField?.authority ?? null,
           currentValue: existingField?.valueText ?? null,
         },
-        summary: `已为画像字段「${fieldLabel}」提交修订提案 ${proposalResult.proposal.id}${lockNote}。`,
+        summary: `已为你提交「${displayFieldLabel}」的更新建议${lockNote}。`,
       };
     },
   };

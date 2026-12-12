@@ -98,6 +98,7 @@ describe('skillLoader', () => {
       const folded = parseSkillMarkdown(foldedRaw, 'fallback-name', ['b.md', 'a.md', 'b.md']);
       expect(folded.summary).toEqual({
         name: 'demo-folded',
+        title: '专业辅助能力',
         category: 'planning',
         composability: 'primary',
         description: '第一行说明 第二行补充 [不触发] 纯闲聊',

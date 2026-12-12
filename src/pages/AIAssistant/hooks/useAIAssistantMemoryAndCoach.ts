@@ -5,6 +5,7 @@ import {
   type MutableRefObject,
   type SetStateAction,
 } from 'react';
+import { toUserFriendlyErrorMessage } from '../../../shared/ai/userFacingCopy';
 import {
   activateMemoryCard,
   archiveMemoryCard,
@@ -198,10 +199,7 @@ export function useAIAssistantMemoryAndCoach({
     } catch (error) {
       setWriteFeedback({
         type: 'error',
-        text:
-          error instanceof Error && error.message.trim()
-            ? error.message
-            : '保存记忆草稿失败',
+        text: toUserFriendlyErrorMessage(error, '保存记忆草稿失败'),
       });
     } finally {
       finishConfirmAction();
@@ -226,10 +224,7 @@ export function useAIAssistantMemoryAndCoach({
     } catch (error) {
       setWriteFeedback({
         type: 'error',
-        text:
-          error instanceof Error && error.message.trim()
-            ? error.message
-            : '确认记忆草稿失败',
+        text: toUserFriendlyErrorMessage(error, '确认记忆草稿失败'),
       });
     } finally {
       finishConfirmAction();
@@ -271,10 +266,7 @@ export function useAIAssistantMemoryAndCoach({
     } catch (error) {
       setWriteFeedback({
         type: 'error',
-        text:
-          error instanceof Error && error.message.trim()
-            ? error.message
-            : '更新记忆状态失败',
+        text: toUserFriendlyErrorMessage(error, '更新记忆状态失败'),
       });
     } finally {
       finishConfirmAction();
@@ -307,10 +299,7 @@ export function useAIAssistantMemoryAndCoach({
     } catch (error) {
       setWriteFeedback({
         type: 'error',
-        text:
-          error instanceof Error && error.message.trim()
-            ? error.message
-            : '归档记忆失败',
+        text: toUserFriendlyErrorMessage(error, '归档记忆失败'),
       });
     } finally {
       finishConfirmAction();
@@ -345,10 +334,7 @@ export function useAIAssistantMemoryAndCoach({
     } catch (error) {
       setWriteFeedback({
         type: 'error',
-        text:
-          error instanceof Error && error.message.trim()
-            ? error.message
-            : '删除记忆失败',
+        text: toUserFriendlyErrorMessage(error, '删除记忆失败'),
       });
     } finally {
       finishConfirmAction();
@@ -424,10 +410,7 @@ export function useAIAssistantMemoryAndCoach({
     } catch (error) {
       setWriteFeedback({
         type: 'error',
-        text:
-          error instanceof Error && error.message.trim()
-            ? error.message
-            : '更新记忆失败',
+        text: toUserFriendlyErrorMessage(error, '更新记忆失败'),
       });
     } finally {
       finishConfirmAction();
@@ -479,11 +462,7 @@ export function useAIAssistantMemoryAndCoach({
         touchedCards.forEach((card) => maybeUpsertMemoryCard(card));
       }
     } catch (error) {
-      setRecallError(
-        error instanceof Error && error.message.trim()
-          ? error.message
-          : '本地回看失败',
-      );
+      setRecallError(toUserFriendlyErrorMessage(error, '本地回看失败'));
     } finally {
       setIsRecalling(false);
     }
@@ -540,11 +519,7 @@ export function useAIAssistantMemoryAndCoach({
       setCoachResult(result);
     } catch (error) {
       setCoachResult(null);
-      setCoachError(
-        error instanceof Error && error.message.trim()
-          ? error.message
-          : '学业陪跑请求失败',
-      );
+      setCoachError(toUserFriendlyErrorMessage(error, '学业陪跑请求失败'));
     } finally {
       coachInFlightRef.current = false;
       setIsCoaching(false);

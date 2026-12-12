@@ -178,6 +178,7 @@ export interface ProfileFieldMutationResult {
 export interface ProfileProposalResolveResultView {
   ok: boolean;
   reason?: string;
+  error?: string;
   proposal: ProfileRevisionProposalView | null;
   field: UserProfileFieldView | null;
 }

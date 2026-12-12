@@ -16,6 +16,7 @@ import type {
   AgentToolExecutionOutcome,
   AgentToolValidationResult,
 } from './toolContract';
+import { formatSkillDisplayName } from '../../../src/shared/ai/userFacingCopy';
 
 export interface SkillToolsDeps {
   catalog: SkillCatalog;
@@ -110,7 +111,7 @@ export const createSkillTools = (deps: SkillToolsDeps): AgentRegisteredTool[] =>
       if (!skillRecord || !loaded) {
         return blocked(
           'not_found',
-          `未找到技能「${name}」，请核对 Level 1 技能目录名称。`,
+          `未找到对应的专题能力（${formatSkillDisplayName(name)}）`,
           true,
         );
       }
@@ -145,8 +146,8 @@ export const createSkillTools = (deps: SkillToolsDeps): AgentRegisteredTool[] =>
           alreadyActive: activation.alreadyActive,
         },
         summary: activation.alreadyActive
-          ? `技能「${loaded.summary.name}」已在当前运行中激活（复用规程）。`
-          : `已加载技能「${loaded.summary.name}」（${loaded.summary.composability}），参考模板 ${loaded.summary.references.length} 份。`,
+          ? `已开启「${formatSkillDisplayName(loaded.summary.name)}」引导方式。`
+          : `已准备「${formatSkillDisplayName(loaded.summary.name)}」引导方式。`,
       };
     },
   };
@@ -217,7 +218,7 @@ export const createSkillTools = (deps: SkillToolsDeps): AgentRegisteredTool[] =>
           fileName: result.fileName,
           content: result.content,
         },
-        summary: `已读取技能「${result.skillName}」参考模板「${result.fileName}」。`,
+        summary: `已参考「${formatSkillDisplayName(result.skillName)}」的展示模板。`,
       };
     },
   };

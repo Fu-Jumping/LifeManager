@@ -82,9 +82,10 @@ describe('AIAssistant entry source metadata', () => {
     }));
   });
 
-  it('keeps diet-record source metadata as a temporary compatibility entry', () => {
+  it('keeps diet-record source metadata with clean user-facing entry label', () => {
     const sourceUi = getAIAssistantEntrySourceUi('diet-record');
     expect(sourceUi.currentPage).toBe('diet-record');
-    expect(sourceUi.entryButtonLabel).toContain('兼容');
+    expect(sourceUi.entryButtonLabel).toBe('AI 补记饮食 / 饮水');
+    expect(sourceUi.entryButtonLabel).not.toContain('兼容');
   });
 });

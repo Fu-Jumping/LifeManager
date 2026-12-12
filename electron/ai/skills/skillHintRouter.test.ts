@@ -95,6 +95,16 @@ describe('skillHintRouter', () => {
     }
   });
 
+  it('routes save-to-note prompts strictly to notes-knowledge-curator even when quoted text mentions tasks or check-in keywords', () => {
+    expect(
+      suggestSkillsForTurn({
+        input: '请将以下内容整理并存成一篇本地笔记，直接发起保存确认卡片：\n\n今天（12月12日）计划内待办、今日总结、睡前复盘和 Mermaid 流程图',
+        emotionLevel: 'neutral',
+        catalog,
+      }),
+    ).toEqual(['notes-knowledge-curator']);
+  });
+
   it('does not falsely trigger emotional-support or planning on neutral simple queries and greetings', () => {
     expect(
       suggestSkillsForTurn({

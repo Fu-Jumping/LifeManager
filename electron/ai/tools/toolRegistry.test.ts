@@ -143,9 +143,10 @@ describe('toolRegistry', () => {
     expect(tierCOutcome).toEqual({
       kind: 'blocked',
       code: 'tier_c_forbidden',
-      message: expect.stringContaining('Tier C'),
+      message: expect.stringContaining('高风险操作'),
       recoverable: false,
     });
+    expect(tierCOutcome.kind === 'blocked' ? tierCOutcome.message : '').not.toContain('Tier C');
 
     expect(executeSpy).not.toHaveBeenCalled();
   });

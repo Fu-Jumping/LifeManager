@@ -4,6 +4,7 @@ export type AgentSkillComposability = 'primary' | 'overlay';
 
 export interface AgentSkillSummary {
   name: string;
+  title?: string;
   category: AgentSkillCategory;
   composability: AgentSkillComposability;
   description: string;
