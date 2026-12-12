@@ -1403,5 +1403,66 @@ describe('agentLoop', () => {
 
       db.close();
     });
+
+    it('renders localized Chinese label instead of raw English toolName for deferred task.create in fallback text', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+
+      const rescheduleTool: AgentRegisteredTool = {
+        definition: {
+          name: 'tasks.batch_reschedule',
+          description: '批量改期（Tier B）',
+          parameters: { type: 'object', properties: {}, required: [] },
+        },
+        riskTier: 'tier_b',
+        readOnly: false,
+        execute: async () => ({
+          kind: 'needs_approval',
+          draft: {
+            toolCallId: 'tc_resched',
+            toolName: 'tasks.batch_reschedule',
+            riskTier: 'tier_b',
+            label: '批量改期任务',
+            summary: '修改高数作业第一章日期',
+            args: {},
+            expectedVersions: [],
+            idempotencyKey: 'idem_resched',
+          },
+        }),
+      };
+
+      const createTaskTool: AgentRegisteredTool = {
+        definition: {
+          name: 'task.create',
+          description: '新建任务',
+          parameters: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'] },
+        },
+        riskTier: 'tier_a',
+        readOnly: false,
+        execute: async () => ({ kind: 'ok', summary: 'ok', mutatedCollections: ['tasks'], data: {} }),
+      };
+
+      const toolBus = createMockToolBus([rescheduleTool, createTaskTool]);
+      const registry = createTestRegistry(async () => ({
+        surface: 'responses',
+        message: 'deferred-task-create',
+        text: '',
+        toolCalls: [
+          { id: 'tc_resched', name: 'tasks.batch_reschedule', argumentsRaw: '{}', argumentsParsed: {} },
+          { id: 'tc_create', name: 'task.create', argumentsRaw: '{"title":"背英语单词"}', argumentsParsed: { title: '背英语单词' } },
+        ],
+        finishReason: 'tool_calls',
+      }));
+
+      const result = await runAgentLoop(
+        createBaseInput({ runId: 'run-deferred-cn', input: '改期并建待办', nowIso: '2026-12-11T12:00:00.000Z' }),
+        { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
+      );
+
+      expect(result.status).toBe('awaiting_approval');
+      expect(result.replyText).toContain('创建待办');
+      expect(result.replyText).not.toContain('task.create');
+
+      db.close();
+    });
   });
 });

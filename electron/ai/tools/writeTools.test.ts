@@ -1167,5 +1167,71 @@ describe('writeTools', () => {
 
       expect(mutateSpy).toHaveBeenCalledTimes(mutateCountBeforeBlock);
     });
+
+    it('progress.log resolves project task via taskTitle or progressRecord id and rejects ambiguous/missing targets', async () => {
+      const { getTool, getDb, setDb } = setupHarness();
+      const seededDb = structuredClone(getDb());
+      seededDb.tasks.push({
+        id: 'task-proj-thesis',
+        title: '毕业论文进度',
+        status: 'todo',
+        scene: 'study',
+        quadrant: 'q1',
+        planDate: '2026-12-11',
+        startDate: '2026-11-15',
+        endDate: '2026-12-28',
+        dateMode: 'range',
+        isDailyPlan: false,
+        estimatedTime: 120,
+        timeSpent: 0,
+        progressConfig: {
+          type: 'count',
+          total: 100,
+          unit: '%',
+          currentCount: 45,
+          logs: [],
+        },
+        createdAt: '2026-11-15T10:00:00.000Z',
+        updatedAt: '2026-12-10T18:00:00.000Z',
+        deletedAt: null,
+      });
+      seededDb.progressRecords.push({
+        id: 'prog-thesis',
+        taskId: 'task-proj-thesis',
+        date: '2026-12-10',
+        unitType: 'count',
+        delta: 45,
+        source: 'manual',
+        createdAt: '2026-11-15T10:00:00.000Z',
+        updatedAt: '2026-12-10T18:00:00.000Z',
+        deletedAt: null,
+      });
+      setDb(seededDb);
+
+      const tool = getTool('progress.log');
+
+      // 1) 通过 progressRecord id ('prog-thesis') 反向定位父任务写入 60%
+      const byRecordId = await tool.execute(
+        { taskId: 'prog-thesis', value: 60, mode: 'absolute', date: '2026-12-11' },
+        createCtx({ currentToolCallId: 'c-prog-1' }),
+      );
+      expect(byRecordId.kind).toBe('ok');
+      expect(getDb().tasks.find((t) => t.id === 'task-proj-thesis')?.progressConfig?.currentCount).toBe(60);
+
+      // 2) 通过 taskTitle 定位写入 75%
+      const byTitle = await tool.execute(
+        { taskTitle: '毕业论文进度', value: 75, mode: 'absolute', date: '2026-12-11' },
+        createCtx({ currentToolCallId: 'c-prog-2' }),
+      );
+      expect(byTitle.kind).toBe('ok');
+      expect(getDb().tasks.find((t) => t.id === 'task-proj-thesis')?.progressConfig?.currentCount).toBe(75);
+
+      // 3) 不存在的项目返回 not_found
+      const missingRes = await tool.execute(
+        { taskTitle: '不存在的研究课题', value: 10, mode: 'absolute' },
+        createCtx({ currentToolCallId: 'c-prog-3' }),
+      );
+      expect(missingRes).toMatchObject({ kind: 'blocked', code: 'not_found' });
+    });
   });
 });

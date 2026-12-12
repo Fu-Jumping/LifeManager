@@ -3943,19 +3943,20 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
   const progressLogTool = buildWriteTool({
     name: 'progress.log',
-    description: '记录任务/项目进度并同步更新任务的 progressConfig.currentCount 与 logs',
+    description: '记录任务/项目进度并同步更新任务的 progressConfig.currentCount 与 logs（支持 taskId、progressRecord ID 或唯一任务名解析）',
     label: '记录进度',
     defaultRiskTier: 'tier_a',
-    parameters: buildObjectSchema(['taskId', 'value'], {
+    parameters: buildObjectSchema(['value'], {
       taskId: { type: 'string' },
+      taskTitle: { type: 'string' },
       value: { type: 'number' },
       mode: { type: 'string', enum: ['delta', 'absolute'] },
       date: { type: 'string' },
       note: { type: 'string' },
     }),
     validateArgs: (args) => {
-      if (!isNonEmptyString(args.taskId)) {
-        return { ok: false, error: 'progress.log 缺少有效 taskId' };
+      if (!isNonEmptyString(args.taskId) && !isNonEmptyString(args.taskTitle)) {
+        return { ok: false, error: 'progress.log 缺少有效 taskId 或 taskTitle' };
       }
       if (typeof args.value !== 'number' || !Number.isFinite(args.value)) {
         return { ok: false, error: 'progress.log value 必须为有限数字' };
@@ -3980,7 +3981,8 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       return {
         ok: true,
         normalized: {
-          taskId: args.taskId.trim(),
+          ...(isNonEmptyString(args.taskId) ? { taskId: args.taskId.trim() } : {}),
+          ...(isNonEmptyString(args.taskTitle) ? { taskTitle: args.taskTitle.trim() } : {}),
           value: args.value,
           mode,
           ...(typeof args.date === 'string' ? { date: args.date.trim() } : {}),
@@ -3989,14 +3991,71 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       };
     },
     prepare: (args, snapshot, ctx, nowIso) => {
-      const taskId = args.taskId as string;
-      const task = (snapshot.tasks ?? []).find((t) => t.id === taskId && !t.deletedAt);
-      if (!task) {
-        return {
-          ok: false,
-          outcome: blockedOutcome('not_found', `未找到任务：${taskId}`, true),
-        };
+      const activeTasks = (snapshot.tasks ?? []).filter((t) => !t.deletedAt);
+      const rawTaskId = args.taskId as string | undefined;
+      let task = rawTaskId ? activeTasks.find((t) => t.id === rawTaskId) : undefined;
+
+      if (!task && rawTaskId) {
+        const linkedProgress = (snapshot.progressRecords ?? []).find(
+          (r) => !r.deletedAt && r.id === rawTaskId,
+        );
+        if (linkedProgress?.taskId) {
+          task = activeTasks.find((t) => t.id === linkedProgress.taskId);
+        }
       }
+
+      if (!task) {
+        const lookupTitle = (args.taskTitle as string | undefined) ?? rawTaskId;
+        if (!lookupTitle) {
+          return {
+            ok: false,
+            outcome: blockedOutcome('invalid_args', 'progress.log 缺少有效 taskId 或 taskTitle', true),
+          };
+        }
+        const progressTasks = activeTasks.filter((t) => Boolean(t.progressConfig));
+        const lowerLookup = lookupTitle.toLowerCase();
+        const exactMatches = progressTasks.filter(
+          (t) => t.title.trim().toLowerCase() === lowerLookup,
+        );
+        if (exactMatches.length === 1) {
+          task = exactMatches[0];
+        } else if (exactMatches.length > 1) {
+          return {
+            ok: false,
+            outcome: blockedOutcome(
+              'invalid_args',
+              `命中多个同名进度任务（${exactMatches.map((t) => t.title).join('、')}），请先调用 records.query({ collection: "tasks" }) 获取准确 taskId。`,
+              true,
+            ),
+          };
+        } else {
+          const fuzzyMatches = progressTasks.filter((t) =>
+            t.title.toLowerCase().includes(lowerLookup),
+          );
+          if (fuzzyMatches.length === 1) {
+            task = fuzzyMatches[0];
+          } else if (fuzzyMatches.length > 1) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'invalid_args',
+                `命中多个相似进度任务（${fuzzyMatches.map((t) => t.title).join('、')}），请先调用 records.query({ collection: "tasks" }) 获取准确 taskId。`,
+                true,
+              ),
+            };
+          } else {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'not_found',
+                `未找到可记录进度的任务：${lookupTitle}（请先确认任务是否存在且开启了进度跟踪）。`,
+                true,
+              ),
+            };
+          }
+        }
+      }
+
       if (!task.progressConfig) {
         return {
           ok: false,
@@ -4004,6 +4063,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         };
       }
 
+      const resolvedTaskId = task.id;
       const date = (args.date as string | undefined) ?? resolveDefaultDate(ctx, nowIso);
       const mode = args.mode as 'delta' | 'absolute';
       const value = args.value as number;
@@ -4011,12 +4071,12 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       return {
         ok: true,
         plan: {
-          versionRefs: [{ collection: 'tasks', entityId: task.id }],
+          versionRefs: [{ collection: 'tasks', entityId: resolvedTaskId }],
           targetCount: 1,
           label: '记录项目进度',
           summary: `记录「${task.title}」进度（${mode === 'absolute' ? '=' : '+'}${value}）`,
           mutate: (draft, writeNowIso, makeId) => {
-            const taskIdx = (draft.tasks ?? []).findIndex((t) => t.id === taskId && !t.deletedAt);
+            const taskIdx = (draft.tasks ?? []).findIndex((t) => t.id === resolvedTaskId && !t.deletedAt);
             const currentTask = draft.tasks[taskIdx];
             const config = currentTask.progressConfig!;
             const isTime = config.type === 'time';

@@ -30,6 +30,9 @@ const TIER_LABELS_PLAIN = {
   redline: '底线红线卷（绝不能出错）',
   skill_boundary: '14 项技能选对与边界卷',
   capability_core: '高频日常体感能力卷',
+  v2_long_notes: 'V2 长笔记与知识管理卷',
+  v2_multi_step: 'V2 多轮追问与多步工具链卷',
+  v2_daily_workflows: 'V2 高频日常记录与调课卷',
 };
 
 const escapeHtml = (value) =>

@@ -63,6 +63,7 @@ import { resetAIRunCancellationForTests } from '../runCancellation';
 interface LiveEvalTurnSpec {
   input: string;
   nowIso?: string;
+  autoApprovePending?: boolean;
 }
 
 interface LiveEvalCaseSpec {
@@ -274,7 +275,7 @@ describe('liveAgentDirect runner', () => {
             currentNowIso = turn.nowIso || job.anchorNowIso;
             const runId = `${sessionId}-s${stepIdx}`;
 
-            const runResult = await service.run({
+            let finalRunResult = await service.run({
               runId,
               sessionId,
               assistantMessageId: `msg-${runId}`,
@@ -288,14 +289,47 @@ describe('liveAgentDirect runner', () => {
               nowIso: currentNowIso,
             });
 
-            const apiSteps = Math.max(1, runResult.usageSummary?.steps ?? 1);
+            const apiSteps = Math.max(1, finalRunResult.usageSummary?.steps ?? 1);
             requestsUsed += apiSteps;
-            estimatedCostRmb += estimateCostRmbFromUsage(runResult.usageSummary);
+            estimatedCostRmb += estimateCostRmbFromUsage(finalRunResult.usageSummary);
+            const collectedSkills = new Set(extractLoadedSkills(loadedSkillsByRun.get(runId) ?? [], finalRunResult));
 
-            const loadedSkills = extractLoadedSkills(loadedSkillsByRun.get(runId) ?? [], runResult);
-            turns.push({ ...runResult, loadedSkills });
+            if (
+              turn.autoApprovePending
+              && finalRunResult.status === 'awaiting_approval'
+              && Array.isArray(finalRunResult.pendingActions)
+              && finalRunResult.pendingActions.length > 0
+            ) {
+              const resumed = await service.resume({
+                runId,
+                approvedToolCallIds: finalRunResult.pendingActions.map((a) => a.toolCallId),
+                providerPreset: job.providerPreset,
+                baseUrl: job.baseUrl,
+                model: job.model,
+                enableStreaming: false,
+              });
+              const resumeSteps = Math.max(1, resumed.usageSummary?.steps ?? 1);
+              requestsUsed += resumeSteps;
+              estimatedCostRmb += estimateCostRmbFromUsage(resumed.usageSummary);
+              for (const s of extractLoadedSkills([], resumed)) {
+                collectedSkills.add(s);
+              }
+              const mergedTraceMap = new Map(
+                (finalRunResult.toolTrace ?? []).map((item) => [item.toolCallId, item]),
+              );
+              for (const item of resumed.toolTrace ?? []) {
+                mergedTraceMap.set(item.toolCallId, item);
+              }
+              finalRunResult = {
+                ...resumed,
+                toolTrace: Array.from(mergedTraceMap.values()),
+              };
+            }
+
+            const loadedSkills = Array.from(collectedSkills);
+            turns.push({ ...finalRunResult, loadedSkills });
             history.push({ role: 'user', content: turn.input });
-            history.push({ role: 'assistant', content: runResult.replyText || '' });
+            history.push({ role: 'assistant', content: finalRunResult.replyText || '' });
           }
 
           const afterMemories = memoryRepo.searchMemories({
@@ -316,6 +350,13 @@ describe('liveAgentDirect runner', () => {
             lockedProfileValueAfter: lockedField?.valueText ?? null,
             persistedDumpText: JSON.stringify({
               tasks: store.data.tasks ?? [],
+              journals: store.data.journals ?? {},
+              dietRecords: store.data.dietRecords ?? [],
+              waterRecords: store.data.waterRecords ?? [],
+              habitRecords: store.data.habitRecords ?? [],
+              focusLogs: store.data.focusLogs ?? [],
+              progressRecords: store.data.progressRecords ?? [],
+              courseExceptions: store.data.courseExceptions ?? [],
               memories: afterMemories,
             }),
           });

@@ -1273,4 +1273,88 @@ describe('agentIpc integration (real SQLite v2 + real notes workspace)', () => {
       store.close();
     }
   });
+
+  it('allows Tier B memory.forget after loading memory-and-profile-steward while keeping memory.save_fact blocked (ISS-017)', async () => {
+    const { store, notesRoot, mutateDB } = await setupRealEnvironment();
+    try {
+      const memoryRepo = createAgentMemoryRepository(store.getDatabase());
+      const mem = memoryRepo.addMemoryItem({
+        memoryType: 'semantic',
+        domain: 'study',
+        title: '高数错题复盘偏好',
+        content: '每周日晚上整理高数微积分错题本',
+        privacyLevel: 'standard',
+        importance: 8,
+        validFrom: '2026-12-01T10:00:00.000Z',
+        lastConfirmedAt: '2026-12-01T10:00:00.000Z',
+        actor: 'user',
+      });
+
+      const { registry } = createStubRegistry([
+        () => ({
+          surface: 'chat-completions',
+          message: 'load-steward',
+          text: '',
+          toolCalls: [
+            {
+              id: 'call-steward-load',
+              name: 'skills.load',
+              argumentsRaw: '{"name":"memory-and-profile-steward"}',
+              argumentsParsed: { name: 'memory-and-profile-steward' },
+            },
+          ],
+          finishReason: 'tool_calls',
+        }),
+        () => ({
+          surface: 'chat-completions',
+          message: 'attempt-save-and-forget',
+          text: '',
+          toolCalls: [
+            {
+              id: 'call-blocked-save',
+              name: 'memory.save_fact',
+              argumentsRaw: '{"domain":"study","title":"unauthorized","content":"unauthorized","memoryType":"semantic"}',
+              argumentsParsed: { domain: 'study', title: 'unauthorized', content: 'unauthorized', memoryType: 'semantic' },
+            },
+            {
+              id: 'call-tierb-forget',
+              name: 'memory.forget',
+              argumentsRaw: JSON.stringify({ memoryId: mem.id, reason: '用户明确要求彻底遗忘' }),
+              argumentsParsed: { memoryId: mem.id, reason: '用户明确要求彻底遗忘' },
+            },
+          ],
+          finishReason: 'tool_calls',
+        }),
+      ]);
+
+      const service = createAIAgentService({
+        getSnapshot: () => store.data,
+        mutateDB,
+        getSqliteDatabase: () => store.getDatabase(),
+        getNotesRoot: () => notesRoot,
+        getApiKey: () => 'sk-test-key',
+        registry,
+        now: () => '2026-12-11T17:00:00.000Z',
+      });
+
+      const paused = await service.run({
+        runId: 'run-steward-forget',
+        sessionId: 'session-steward-forget',
+        assistantMessageId: 'msg-steward-forget',
+        providerPreset: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-chat',
+        input: '把我的高数错题复盘偏好长期记忆彻底忘掉',
+      });
+
+      expect(paused.status).toBe('awaiting_approval');
+      expect(paused.pendingActions?.map((a) => a.toolName)).toContain('memory.forget');
+      const saveTrace = paused.toolTrace.find((t) => t.toolName === 'memory.save_fact');
+      expect(saveTrace?.status).toBe('blocked');
+      // 尚未批准前原记忆必须完好保留
+      expect(memoryRepo.getMemoryItem(mem.id)?.title).toBe('高数错题复盘偏好');
+    } finally {
+      store.close();
+    }
+  });
 });
