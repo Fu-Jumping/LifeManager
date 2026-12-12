@@ -527,7 +527,7 @@ describe('readTools', () => {
     }
   });
 
-  it('memory.search and profile.get exclude excluded_from_ai items and degrade safely when memoryRepo is null', async () => {
+  it('memory.search and profile.get exclude excluded_from_ai and local_only items and degrade safely when memoryRepo is null', async () => {
     const db = new Database(':memory:');
     ensureSchema(db);
     const memoryRepo = createAgentMemoryRepository(db);
@@ -539,6 +539,14 @@ describe('readTools', () => {
       valueText: '07:00',
       actor: 'user',
       privacyLevel: 'standard',
+    });
+    memoryRepo.upsertProfileField({
+      fieldKey: 'coffee_local',
+      category: 'diet',
+      label: '喝咖啡偏好',
+      valueText: '只喝热拿铁，绝对不加糖',
+      actor: 'user',
+      privacyLevel: 'local_only',
     });
     memoryRepo.upsertProfileField({
       fieldKey: 'private_secret',
@@ -555,6 +563,13 @@ describe('readTools', () => {
       title: '图书馆专注效果更好',
       content: '在图书馆学习时平均每次可专注 60 分钟。',
       privacyLevel: 'standard',
+    });
+    memoryRepo.addMemoryItem({
+      memoryType: 'semantic',
+      domain: 'study',
+      title: '本地私密笔记',
+      content: '在图书馆写下的仅本地备忘',
+      privacyLevel: 'local_only',
     });
     memoryRepo.addMemoryItem({
       memoryType: 'episodic',

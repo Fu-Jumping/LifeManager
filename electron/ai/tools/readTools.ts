@@ -1366,7 +1366,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const memorySearchTool: AgentRegisteredTool = {
     definition: {
       name: 'memory.search',
-      description: '检索长期记忆仓库（自动排除用户标记为不给 AI 使用的记忆项）。',
+      description: '检索长期记忆仓库（自动排除设为 excluded_from_ai 与 local_only 的记忆项）。',
       parameters: {
         type: 'object',
         properties: {
@@ -1457,6 +1457,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
         domains: args.domains as string[] | undefined,
         memoryTypes: args.memoryTypes as MemoryType[] | undefined,
         includeExcluded: false,
+        includeLocalOnly: false,
         limit: args.limit as number,
         nowIso: ctx.nowIso,
       });
@@ -1478,7 +1479,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const profileGetTool: AgentRegisteredTool = {
     definition: {
       name: 'profile.get',
-      description: '读取用户结构化画像字段（自动排除设为 excluded_from_ai 的字段）。',
+      description: '读取用户结构化画像字段（自动排除设为 excluded_from_ai 与 local_only 的字段）。',
       parameters: {
         type: 'object',
         properties: {
@@ -1530,6 +1531,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       const category = args.category as string | undefined;
       const fields = deps.memoryRepo.getProfileFields({
         includeExcluded: false,
+        includeLocalOnly: false,
         category,
       });
 

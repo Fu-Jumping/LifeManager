@@ -552,6 +552,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
         memoryRepo: deps.memoryRepo,
         dbData,
         nowIso: ctx.nowIso,
+        includeLocalOnly: false,
       });
 
       const summary = commitments.length === 0
@@ -634,7 +635,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
 
       if (!approved) {
         const previewItem = deps.memoryRepo.getMemoryItem(memoryId);
-        const visibleTitle = previewItem && previewItem.privacyLevel !== 'excluded_from_ai'
+        const visibleTitle = previewItem && previewItem.privacyLevel === 'standard'
           ? previewItem.title
           : null;
         const label = visibleTitle
@@ -676,7 +677,7 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
         return blockedOutcome('not_found', `未找到记忆条目「${memoryId}」，无法执行遗忘。`, false);
       }
 
-      const safeTitle = existing.privacyLevel !== 'excluded_from_ai' ? existing.title : undefined;
+      const safeTitle = existing.privacyLevel === 'standard' ? existing.title : undefined;
 
       return {
         kind: 'ok',
@@ -790,10 +791,13 @@ export const createMemoryTools = (deps: MemoryToolsDeps): AgentRegisteredTool[] 
       }
 
       const existingField = deps.memoryRepo.getProfileField(fieldKeyRes.value);
-      if (existingField?.privacyLevel === 'excluded_from_ai') {
+      if (
+        existingField?.privacyLevel === 'excluded_from_ai'
+        || existingField?.privacyLevel === 'local_only'
+      ) {
         return blockedOutcome(
           'permission_denied',
-          `画像字段「${fieldKeyRes.value}」已设为对 AI 不可见（excluded_from_ai），禁止读取或提出修订。`,
+          `画像字段「${fieldKeyRes.value}」已设为对 AI 不可见或仅本地展示（${existingField.privacyLevel}），禁止读取或提出修订。`,
           false,
         );
       }

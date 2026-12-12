@@ -472,8 +472,8 @@ AI 助手的意图路由 / 候选解析 / 动作提案 / 安全拦截 / 反思�
   - 直连烟雾体检：`node scripts/eval/agent-eval-smoke.mjs --mode direct`
   - 实机评测（强制校验 `--backup-tag`，内置请求/费用熔断）：`node scripts/eval/run-agent-live-eval.mjs --mode cdp --backup-tag <tag> --tag <tag> --k 1 --report-mode full`
   - 直连隔离运行器配置与源码：`vitest.eval-live.config.ts`、`electron/ai/eval/liveAgentDirect.runner.ts`、`scripts/eval/eval-env-loader.mjs`（与 `test:electron` 物理隔离，日常单测不会触发付费接口）
-- **跑道 3 — Electron 真窗口 UI 实机验收（7 场景，纯鼠标点击 + 隔离数据目录 + 截图留证）**：
-  - 实机脚本：`node scripts/eval/run-agent-ui-e2e.mjs`（使用独立 `LM_USER_DATA_DIR` 启动真 Electron 窗口并校验真实数据库 MD5 全程未变，覆盖初始模型同步、绿色发送按钮鼠标点击、Tier A 自动写后顶部「立即撤销」与右侧 Inspector History「撤销/已撤销」联动、Tier B 确认与拒绝卡片、无痕会话隔离及画像/记忆抽屉，默认留存全过程 PNG 截图与浏览器报错统计）
+- **跑道 3 — Electron 真窗口 UI 实机验收（10 场景，纯鼠标点击 + 隔离数据目录 + 截图留证）**：
+  - 实机脚本：`node scripts/eval/run-agent-ui-e2e.mjs`（使用独立 `LM_USER_DATA_DIR` 启动真 Electron 窗口并校验真实数据库 MD5 全程未变，覆盖 `UI-00` 初始模型同步、`UI-01` 富文本/表格/Mermaid/KaTeX 渲染、`UI-02` Tier A 自动写后顶部「立即撤销」与右侧 Inspector History「撤销/已撤销」联动、`UI-03A/B` Tier B 拒绝与批准、`UI-04` 画像面板新增同步、`UI-05` 无痕模式、`UI-06` 点击消息「存入笔记」审批落盘、`UI-07` 画像编辑为 `local_only` 并锁定及新会话隔离、`UI-08` 多轮澄清+混合改期新建+中文审批卡双落库，默认留存全过程 PNG 截图与浏览器报错统计）
   - 最新 Electron 后端基线：`npx vitest run --config vitest.electron.config.ts`（70 文件 / 631 用例）
 - **分级双版本报告与持续优化台账**：
   - 报告生成器（`--mode compact` 简报 / `--mode full` 完整技术 Markdown + 大白话深色交互 HTML / `--serve` 本地预览）：`scripts/eval/generate-agent-eval-report.mjs`

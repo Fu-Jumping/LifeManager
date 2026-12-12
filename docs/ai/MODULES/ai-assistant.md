@@ -1176,11 +1176,12 @@ UI 实现注意：
 
 - **智能体操作撤销全链路（`ISS-012`）**：`electron/ai/tools/agentUndo.ts` 与 `ai:agent-undo` IPC（`electron/ai/agentIpc.ts`、`electron/preload.ts`、`undoAgentWriteByToken`）按写前逆操作语义撤销 Tier A/Tier B 修改，并与界面顶部「立即撤销」横幅及右侧 Inspector History「撤销 / 已撤销」状态联动；`water.setAmount` 等旧日汇总字段记录在清空流水时同步清除遗留摘要，避免重读恢复旧值。
 - **前端初始化竞态与发送按键修复（`ISS-010` / `ISS-011`）**：`useAIAssistantSessionLifecycle.ts` 同步初始默认模型，修复刚进入页面时的发送按钮锁定竞态；发送按钮通过 `onMouseDown preventDefault` 与图标 `pointer-events: none` 保障纯鼠标左键稳定触发。
-- **V2 扩展评测落地与能力修复（`ISS-014`–`ISS-017`）**：
+- **V2 扩展评测落地与能力修复（`ISS-014`–`ISS-019`）**：
   - `electron/ai/tools/writeTools.ts` 的 `progress.log` 新增可选 `taskTitle` / `progressRecords.id` 反查（`ISS-014`）。
   - `electron/ai/agent/agentLoop.ts` 新增 `DEFERRED_TOOL_LABELS` 中文待确认动作标签映射，避免待确认卡片展示裸英文工具名（`ISS-015`）。
   - `quick-capture-organizer/SKILL.md` 明确无歧义调课触发 `course.setException` Tier B 待确认卡（`ISS-016`）。
   - `memory-and-profile-steward/SKILL.md` 开放 Tier B `memory.forget` 与提案类 `profile.propose_update` 权限（仍禁止绕过确认写入核心记忆），并在 `DEFAULT_AGENT_SYSTEM_PROMPT` 中明确带具体日期记录优先走 Tier A 直写（`ISS-017`）。
+  - `electron/ai/tools/readTools.ts`（`memory.search` / `profile.get`）与 `electron/ai/tools/memoryTools.ts`（`memory.list_commitments` / `memory.forget` / `profile.propose_update`）补齐 `local_only` 隐私隔离（`ISS-018`）；`src/pages/AIAssistant/index.tsx`（`handleSaveToNote`）、`skillHintRouter.ts` 与 `notes-knowledge-curator/SKILL.md` 对齐「存入笔记」按钮与 Tier B `notes.create_note` / `notes.append_to_note` 确认卡流程（`ISS-019`）。
 
 ## 5. 高频测试入口
 
@@ -1196,7 +1197,7 @@ UI 实现注意：
 - `electron/storage/zhSegmenter.test.ts`、`electron/storage/ftsIndexRepository.test.ts`、`electron/storage/agentMemoryRepository.test.ts`、`electron/storage/agentPendingRunRepository.test.ts`
 - `electron/ai/agent/agentLoop.test.ts`、`electron/ai/agent/tier0Perception.test.ts`、`electron/ai/agent/contextHygiene.test.ts`、`electron/ai/agentIpc.test.ts`
 - `electron/ai/tools/*.test.ts`（`readTools` / `writeTools` / `notesTools` / `signatureTools` / `skillTools` / `memoryTools` / `hitlGate` / `toolRegistry`）
-- `electron/ai/skills/skillLoader.test.ts`、`electron/ai/skills/skillTriggerBoundaries.test.ts`
+- `electron/ai/skills/skillLoader.test.ts`、`electron/ai/skills/skillHintRouter.test.ts`、`electron/ai/skills/skillTriggerBoundaries.test.ts`
 - `electron/ai/memory/*.test.ts`（`memoryGuards` / `inlineMemoryExtractor` / `sleepTimeConsolidator` / `softCommitments`）、`electron/ai/memoryIpc.test.ts`
 - `src/components/AIAssistant/ProfileAndMemoryPanel.test.tsx`、`src/components/AIAssistant/AgentPendingApprovalCard.test.tsx`、`src/components/AIAssistant/ChatMiniChartBlock.test.tsx`、`src/components/AIAssistant/ChatMermaidBlock.test.tsx`、`src/components/AIAssistant/ChatCodeBlock.test.tsx`、`src/components/AIAssistant/workbenchSync.test.ts`、`src/components/AIAssistant/ComposerBar.test.tsx`、`src/components/AIAssistant/ChatMessageList.test.tsx`、`src/components/AIAssistant/InspectorPanel.test.tsx`、`src/services/aiAgentBridge.test.ts`、`src/pages/AIAssistant/hooks/useAIMemoryCenter.test.ts`、`electron/ai/tools/agentUndo.test.ts`、`electron/ai/eval/agentEvalRunner.test.ts`、`electron/ai/eval/evalPipelineScripts.test.ts`
 

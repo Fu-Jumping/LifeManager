@@ -127,4 +127,14 @@ describe('skillHintRouter', () => {
     expect(hint).toContain('[技能路由提示]');
     expect(hint).toContain('skills.load({ name: "diary-deep-analysis" })');
   });
+
+  it('routes Save-to-Note payload cleanly to notes-knowledge-curator without output-formatting overlay', () => {
+    expect(
+      suggestSkillsForTurn({
+        input: '请将以下内容整理为 Markdown 笔记，并直接调用 Notes 笔记库写入工具（notes.create_note 或 notes.append_to_note）发起待确认卡片，不要只输出文字草稿：\n\n复习顺序 Mermaid 流程图与二次方程求根公式',
+        emotionLevel: 'neutral',
+        catalog,
+      }),
+    ).toEqual(['notes-knowledge-curator']);
+  });
 });

@@ -63,7 +63,9 @@ const PRIMARY_SKILL_RULES: readonly PrimarySkillRule[] = [
   {
     name: 'notes-knowledge-curator',
     matches: (text) =>
-      /(?:Notes|笔记工作区|笔记库|Markdown\s*笔记|\.md|开题提纲.*找出来)/iu.test(text),
+      /(?:Notes|笔记工作区|笔记库|Markdown\s*笔记|本地笔记|存入笔记|存为笔记|写入.*笔记|追加.*笔记|\.md|开题提纲.*找出来)/iu.test(
+        text,
+      ),
   },
   {
     name: 'health-and-rhythm-detective',
@@ -97,10 +99,14 @@ const PRIMARY_SKILL_RULES: readonly PrimarySkillRule[] = [
   },
 ];
 
-const wantsRichFormattingOverlay = (text: string): boolean =>
-  /(?:Markdown\s*表格|表格对比|精简表格|一张.*表格|Mermaid|流程图|KaTeX|高斯积分|求根公式|公式展示)/iu.test(
+const wantsRichFormattingOverlay = (text: string): boolean => {
+  if (/^请将以下内容整理为\s*Markdown\s*笔记/u.test(text)) {
+    return false;
+  }
+  return /(?:Markdown\s*表格|表格对比|精简表格|一张.*表格|Mermaid|流程图|KaTeX|高斯积分|求根公式|公式展示)/iu.test(
     text,
   );
+};
 
 const wantsSoftEmotionalOverlay = (text: string): boolean =>
   /(?:不想被催|好累|心好累|焦虑|崩溃|扛不住|哭了|委屈|说说话|陪我聊)/u.test(text)

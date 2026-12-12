@@ -420,7 +420,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     if (isAgentRuntimeAvailable()) {
       const snippet = trimmed.length > 1500 ? `${trimmed.slice(0, 1500)}\n...` : trimmed;
       handleSendComposerMessage(
-        `请将以下内容整理并新建或追加为本地笔记（请先展示待确认草稿让我确认后再写入）：\n\n${snippet}`,
+        `请将以下内容整理为 Markdown 笔记，并直接调用 Notes 笔记库写入工具（notes.create_note 或 notes.append_to_note）发起待确认卡片，不要只输出文字草稿：\n\n${snippet}`,
       );
       return;
     }

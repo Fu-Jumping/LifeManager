@@ -529,6 +529,69 @@ describe('memoryTools', () => {
       makeContext(),
     );
     expect(excludedProp).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+
+    // local_only profile field, commitment & memory.forget title masking (ISS-018)
+    memoryRepo.upsertProfileField({
+      fieldKey: 'coffee_local',
+      category: 'diet',
+      label: '喝咖啡偏好',
+      valueText: '只喝热拿铁，绝对不加糖',
+      actor: 'user',
+      privacyLevel: 'local_only',
+    });
+    const localOnlyProp = await bus.executeToolCall(
+      {
+        id: 'call-prop-local-only',
+        name: 'profile.propose_update',
+        args: {
+          fieldKey: 'coffee_local',
+          proposedValue: '改喝美式',
+          rationale: '测试 local_only 隔离',
+        },
+      },
+      makeContext(),
+    );
+    expect(localOnlyProp).toMatchObject({ kind: 'blocked', code: 'permission_denied' });
+
+    memoryRepo.addMemoryItem({
+      memoryType: 'procedural',
+      domain: 'soft_commitment',
+      title: '仅本地可见温和约定',
+      content: '内部个人目标约定，不对 AI 暴露',
+      privacyLevel: 'local_only',
+    });
+    const commitRes = await bus.executeToolCall(
+      { id: 'call-list-commit-local-only', name: 'memory.list_commitments', args: {} },
+      makeContext(),
+    );
+    expect(commitRes.kind).toBe('ok');
+    if (commitRes.kind === 'ok') {
+      const titles = (commitRes.data as { commitments: Array<{ title: string }> }).commitments.map(
+        (item) => item.title,
+      );
+      expect(titles).not.toContain('仅本地可见温和约定');
+    }
+
+    const localMem = memoryRepo.addMemoryItem({
+      memoryType: 'semantic',
+      domain: 'personal',
+      title: '极度隐私仅本地标题',
+      content: '仅本地内容',
+      privacyLevel: 'local_only',
+    });
+    const forgetDraftRes = await bus.executeToolCall(
+      {
+        id: 'call-forget-local-only',
+        name: 'memory.forget',
+        args: { memoryId: localMem.id },
+      },
+      makeContext(),
+    );
+    expect(forgetDraftRes.kind).toBe('needs_approval');
+    if (forgetDraftRes.kind === 'needs_approval') {
+      expect(forgetDraftRes.draft.label).not.toContain('极度隐私仅本地标题');
+      expect(forgetDraftRes.draft.summary).not.toContain('极度隐私仅本地标题');
+    }
   });
 
   it('blocks ALL 5 tools with permission_denied and ZERO DB reads/writes in incognito mode', async () => {
