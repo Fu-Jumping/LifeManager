@@ -268,6 +268,19 @@ describe('App AI assistant surface', () => {
     expect(screen.queryByTestId('global-ai-float-button')).not.toBeInTheDocument();
   });
 
+  it('shows the global AI float button on health record and opens the drawer with health-record context', async () => {
+    render(<App />);
+
+    fireEvent.click(await screen.findByTestId('sidebar-nav-8'));
+
+    const floatButton = await screen.findByTestId('global-ai-float-button');
+    fireEvent.click(floatButton);
+
+    expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-surface-mode')).toHaveTextContent('drawer');
+    expect(screen.getByTestId('ai-entry-source')).toHaveTextContent('健康记录');
+  });
+
   it('attaches the shared hover motion class to the global AI float button', async () => {
     render(<App />);
 

@@ -322,7 +322,7 @@ const DEFAULT_TASK_MANAGER_AI_SOURCE_STATE: AIAssistantTaskManagerSourceState = 
   activeDate: '',
 };
 const FULL_BLEED_PAGE_KEYS = new Set(['1', '2', '3', '4', '7', '8', '9', '10', '11', '12']);
-const PAGE_KEYS_WITH_CONTEXTUAL_AI_ENTRY = new Set(['7', '8']);
+const PAGE_KEYS_WITH_CONTEXTUAL_AI_ENTRY = new Set(['7']);
 
 const preloadAppPages = () => {
   const pageLoaders = [
@@ -1020,8 +1020,13 @@ const AppInner: React.FC = () => {
     };
   };
 
-  const ensureAIAssistantEntry = (): AIAssistantEntryContext =>
-    aiAssistantEntry ?? buildAutomaticAIAssistantEntry();
+  const ensureAIAssistantEntry = (): AIAssistantEntryContext => {
+    const automatic = buildAutomaticAIAssistantEntry();
+    if (!aiAssistantEntry || aiAssistantEntry.currentPage !== automatic.currentPage) {
+      return automatic;
+    }
+    return aiAssistantEntry;
+  };
 
   const handleOpenGlobalAIDrawer = () => {
     const nextEntry = ensureAIAssistantEntry();

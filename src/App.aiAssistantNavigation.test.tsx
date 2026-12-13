@@ -645,7 +645,6 @@ describe('App AI assistant navigation', () => {
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-8'));
     fireEvent.click(await findPageAction('HealthRecord Set Sleep Context'));
-    expect(screen.queryByTestId('global-ai-float-button')).not.toBeInTheDocument();
     fireEvent.click(await findPageAction('HealthRecord AI Recall'));
 
     expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();

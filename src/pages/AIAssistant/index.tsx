@@ -556,6 +556,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     chatHydrate: chatController.hydrate,
     setChatComposerText: chatController.setComposerText,
     startWeeklyReflectionConversation,
+    isDrawerSurface,
   });
 
   const candidateActions = useAIAssistantCandidateActions({
@@ -645,6 +646,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     candidateActions,
     memoryAndCoach,
   });
+
+  useEffect(() => {
+    if (isDrawerSurface) {
+      chatController.closeInspector();
+    }
+  }, [isDrawerSurface, entryContext?.requestId, chatController.closeInspector]);
 
   const noticesContent = (statusError
     || writeFeedback?.type === 'error'

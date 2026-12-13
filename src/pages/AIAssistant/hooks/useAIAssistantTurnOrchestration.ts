@@ -566,7 +566,9 @@ export function useAIAssistantTurnOrchestration({
           bridgeOut.pendingRun!,
           ...current.filter((item) => item.runId !== bridgeOut.pendingRun!.runId),
         ]);
-        chatController.openInspector({ tab: 'actions' });
+        if (defaultInspectorOpen !== false) {
+          chatController.openInspector({ tab: 'actions' });
+        }
       }
 
       const nextClarifications = bridgeOut.clarification

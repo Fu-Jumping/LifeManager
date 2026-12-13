@@ -64,6 +64,7 @@ export interface UseAIAssistantDraftAndEntryOptions {
   }) => void;
   setChatComposerText: (text: string) => void;
   startWeeklyReflectionConversation: () => Promise<void>;
+  isDrawerSurface?: boolean;
 }
 
 export function useAIAssistantDraftAndEntry({
@@ -96,6 +97,7 @@ export function useAIAssistantDraftAndEntry({
   chatHydrate,
   setChatComposerText,
   startWeeklyReflectionConversation,
+  isDrawerSurface = false,
 }: UseAIAssistantDraftAndEntryOptions) {
   // 2026-11-12 跨日草稿提示：日记草稿候选没有日期字段，确认恒写入当前生效日期。
   // 提示内容由下方生效日期监听统一写入（随候选镜像与翻日变化刷新）。
@@ -150,14 +152,14 @@ export function useAIAssistantDraftAndEntry({
       return;
     }
     const draft = recoverableDraft;
-    if (!draft || (!draft.chatComposerText?.trim() && !draft.chatInspectorOpen)) {
+    if (!draft || (!draft.chatComposerText?.trim() && (!draft.chatInspectorOpen || isDrawerSurface))) {
       return;
     }
     chatDraftRestoreAppliedRef.current = true;
     chatHydrate({
       composerText: draft.chatComposerText?.trim() ? draft.chatComposerText : '',
-      inspectorOpen: Boolean(draft.chatInspectorOpen),
-      inspectorSelection: draft.chatInspectorSelection ?? null,
+      inspectorOpen: isDrawerSurface ? false : Boolean(draft.chatInspectorOpen),
+      inspectorSelection: isDrawerSurface ? null : (draft.chatInspectorSelection ?? null),
     });
     // 仅在挂载时恢复一次。
   }, []);
@@ -170,8 +172,8 @@ export function useAIAssistantDraftAndEntry({
     coachInput,
     coachResult,
     chatComposerText,
-    chatInspectorOpen,
-    chatInspectorSelection,
+    chatInspectorOpen: isDrawerSurface ? false : chatInspectorOpen,
+    chatInspectorSelection: isDrawerSurface ? null : chatInspectorSelection,
   });
 
   // 草稿留存合同保留旧澄清字段形状（兼容已存草稿）；交互下线后恒写空值。
@@ -203,8 +205,17 @@ export function useAIAssistantDraftAndEntry({
       return;
     }
 
-    writeLocalAIAssistantDraft(snapshot, snapshotScopeKey);
-    setRecoverableDraft(snapshot);
+    // 侧边抽屉打开时保留全屏工作台既有右栏展开偏好，避免互相覆盖。
+    const persistedSnapshot: AIAssistantLocalDraftSnapshot = isDrawerSurface
+      ? {
+          ...snapshot,
+          chatInspectorOpen: recoverableDraft?.chatInspectorOpen,
+          chatInspectorSelection: recoverableDraft?.chatInspectorSelection,
+        }
+      : snapshot;
+
+    writeLocalAIAssistantDraft(persistedSnapshot, snapshotScopeKey);
+    setRecoverableDraft(persistedSnapshot);
   }, [
     coachInput,
     coachResult,
@@ -216,6 +227,7 @@ export function useAIAssistantDraftAndEntry({
     recallQuery,
     recallResult,
     activeEntryContext,
+    isDrawerSurface,
   ]);
 
   useEffect(() => {

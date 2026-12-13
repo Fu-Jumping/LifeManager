@@ -847,4 +847,127 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
     expect(screen.getByTestId('ai-topbar-inspector-toggle')).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByRole('button', { name: '发送' })).toBeInTheDocument();
   });
+
+  it('keeps drawer inspector closed even when local draft has chatInspectorOpen=true or pending approval arrives (ISS-027)', async () => {
+    localStorage.setItem('lifemanager:ai-assistant-draft', JSON.stringify({
+      version: 2,
+      scopes: {
+        'source:daily-summary': {
+          savedAt: '2026-12-13T09:00:00.000Z',
+          input: '',
+          followUpInput: '',
+          clarificationThread: { baseInput: '', followUps: [] },
+          clarificationSelections: {},
+          parseResult: null,
+          chatComposerText: '抽屉内已有草稿',
+          chatInspectorOpen: true,
+          chatInspectorSelection: { tab: 'actions' },
+        },
+      },
+    }));
+
+    const dbSnapshot: ChatCollectionsSnapshot & Record<string, unknown> = {
+      tasks: [],
+      taskOccurrences: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      dietFavorites: [],
+      waterRecords: [],
+      reflectionLetters: [],
+      aiChatSessions: [],
+      aiChatMessages: [],
+      aiActionProposals: [],
+      aiActionExecutions: [],
+      aiMemoryCards: [],
+      settings: { general: {}, interface: {}, ai: {} },
+    };
+
+    const aiAgentRunMock = vi.fn(async (input: AgentRunInput): Promise<AgentRunResult> => ({
+      ok: true,
+      status: 'awaiting_approval',
+      runId: input.runId ?? 'run-drawer-pending',
+      sessionId: input.sessionId,
+      assistantMessageId: input.assistantMessageId,
+      route: 'agent_loop',
+      emotionLevel: 'neutral',
+      circadianWindow: 'morning',
+      replyText: '请确认以下操作。',
+      pendingActions: [
+        {
+          toolCallId: 'call-drawer-1',
+          toolName: 'task.softDelete',
+          riskTier: 'tier_b',
+          label: '删除任务',
+          summary: '删除示例任务',
+          args: { taskId: 't1' },
+          expectedVersions: [],
+          idempotencyKey: 'idem-drawer-1',
+        },
+      ],
+      toolTrace: [],
+      usageSummary: { promptTokens: 5, completionTokens: 5, cachedInputTokens: 0, steps: 1, durationMs: 2 },
+      error: null,
+    }));
+
+    (window as unknown as { electronAPI: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => dbSnapshot),
+      dbUpdate: vi.fn(async () => dbSnapshot),
+      dbChatRead: vi.fn(async (request: ChatCollectionReadRequest) =>
+        readFromChatCollections(dbSnapshot, request)),
+      dbChatMutate: vi.fn(async (mutation: ChatCollectionMutation) => {
+        const applied = applyChatCollectionMutation(dbSnapshot, mutation);
+        Object.assign(dbSnapshot, applied.snapshot);
+        return {
+          ok: true,
+          changedKeys: applied.changedKeys,
+          snapshot: dbSnapshot,
+        };
+      }),
+      aiAgentRun: aiAgentRunMock,
+      aiAgentListPending: vi.fn(async () => []),
+      aiStreamSubscribe: vi.fn(() => () => undefined),
+      aiMemoryGetSnapshot: vi.fn(async () => memorySnapshotState),
+    };
+
+    render(
+      <AntdApp>
+        <AIAssistantPage
+          surfaceMode="drawer"
+          entryContext={{
+            source: 'daily-summary',
+            currentPage: 'daily-summary',
+            requestId: 'req-drawer-iss027',
+          }}
+        />
+      </AntdApp>,
+    );
+
+    const inspector = await screen.findByTestId('ai-chat-inspector');
+    expect(inspector).toHaveAttribute('data-open', 'false');
+
+    const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
+    await act(async () => {
+      fireEvent.change(textbox, { target: { value: '帮我删除刚才那条示例任务' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+
+    await waitFor(() => {
+      expect(aiAgentRunMock).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByTestId('ai-chat-inspector')).toHaveAttribute('data-open', 'false');
+    expect(screen.getByRole('button', { name: '发送' })).toBeInTheDocument();
+  });
 });
