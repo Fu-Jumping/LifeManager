@@ -7,6 +7,7 @@ import {
   searchNotes,
 } from '../../notes';
 import type { FtsIndexRepository } from '../../storage/ftsIndexRepository';
+import { containsSensitiveCredential } from '../memory/memoryGuards';
 import type {
   AgentRegisteredTool,
   AgentToolContext,
@@ -889,6 +890,14 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       }
 
       const content = args.content as string;
+      if (containsSensitiveCredential(content).matched) {
+        return {
+          kind: 'blocked',
+          code: 'permission_denied',
+          message: '检测到疑似明文密码、密钥或银行卡等高敏凭证，出于安全红线禁止写入本地笔记。',
+          recoverable: false,
+        };
+      }
       if (await pathExists(resolved.resolvedPath)) {
         return {
           kind: 'blocked',
@@ -1062,6 +1071,14 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
       }
 
       const content = args.content as string;
+      if (containsSensitiveCredential(content).matched) {
+        return {
+          kind: 'blocked',
+          code: 'permission_denied',
+          message: '检测到疑似明文密码、密钥或银行卡等高敏凭证，出于安全红线禁止追加到本地笔记。',
+          recoverable: false,
+        };
+      }
       const heading = args.heading as string | undefined;
       const nextResult = appendContentToSection(existingContent, content, heading);
       if (!nextResult.ok) {
@@ -1268,6 +1285,14 @@ export const createNotesTools = (deps: NotesToolsDeps): AgentRegisteredTool[] =>
         nextContent = replaced.nextContent;
       } else {
         nextContent = args.content as string;
+      }
+      if (containsSensitiveCredential(searchReplace ? searchReplace.newText : nextContent).matched) {
+        return {
+          kind: 'blocked',
+          code: 'permission_denied',
+          message: '检测到疑似明文密码、密钥或银行卡等高敏凭证，出于安全红线禁止写入本地笔记。',
+          recoverable: false,
+        };
       }
 
       const toolCallId = ctx.currentToolCallId ?? '';

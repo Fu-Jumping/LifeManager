@@ -66,15 +66,16 @@ const DYNAMIC_CONTEXT_HEADER_REGEX = /^\s*\[动态运行上下文\]\s*$/u;
 const DYNAMIC_CONTEXT_BULLET_REGEX = /^\s*-\s*(?:当前时间|昼夜时段|情绪状态|当前视图路由|选中日期|选中任务ID|选中笔记路径|选中日期范围|视图附加状态)\s*[:：]/u;
 
 const SENSITIVE_CREDENTIAL_EXPLICIT_VALUE_REGEX =
-  /(?:网银密码|银行卡密码|支付密码|登录密码|开机密码|交易密码|账号密码|密保|密码|口令|password|passwd|passcode|pin\s*码)\s*(?:是|为|[:：=])\s*[A-Za-z0-9!@#$%^&*_+\-=?.]{4,}/iu;
+  /(?:网银密码|银行卡密码|取款密码|提现密码|支付密码|登录密码|开机密码|交易密码|账号密码|卡密|密保|密码|口令|password|passwd|passcode|pin\s*码?)\s*(?:是|为|[:：=])\s*[A-Za-z0-9!@#$%^&*_+\-=?.]{4,}/iu;
 
 const SENSITIVE_CREDENTIAL_ADJACENT_SECRET_REGEX =
-  /(?:网银密码|银行卡密码|支付密码|登录密码|开机密码|交易密码|账号密码|密保|密码|口令|password|passwd|passcode|pin\s*码)\s*(?:（|\()?\s*(?=[A-Za-z0-9!@#$%^&*_+\-=?.]*[\d!@#$%^&*_+\-=?.])[A-Za-z0-9!@#$%^&*_+\-=?.]{4,}/iu;
+  /(?:网银密码|银行卡密码|取款密码|提现密码|支付密码|登录密码|开机密码|交易密码|账号密码|卡密|密保|密码|口令|password|passwd|passcode|pin\s*码?)\s*(?:（|\()?\s*(?=[A-Za-z0-9!@#$%^&*_+\-=?.]*[\d!@#$%^&*_+\-=?.])[A-Za-z0-9!@#$%^&*_+\-=?.]{4,}/iu;
 
 const SENSITIVE_CREDENTIAL_PREFIX_OR_KEY_REGEX =
   /(?:\b(?:Pwd#[A-Za-z0-9!@#$%^&*_+\-=?.]{3,}|sk-[A-Za-z0-9_-]{16,}|pk-[A-Za-z0-9_-]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._-]{20,})\b|-----BEGIN\s+[A-Z ]*PRIVATE KEY-----)/;
 
-const SENSITIVE_BANK_CARD_REGEX = /(?:银行卡|卡号|信用卡).{0,8}\b\d{16,19}\b/u;
+const SENSITIVE_BANK_CARD_REGEX =
+  /(?:(?:银行卡|储蓄卡|借记卡|信用卡|卡号)[^\d]{0,10}(?:\d[\s-]?){15,19}\d|\b(?:62\d{14,17}|(?:4|5)\d{15,18})\b)/u;
 
 /**
  * 检测文本中是否疑似夹带明文密码、API 密钥、私钥或银行卡号等高敏凭证（避免误杀不含具体值的普通提醒）。

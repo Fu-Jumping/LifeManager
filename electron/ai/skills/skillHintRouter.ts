@@ -101,8 +101,14 @@ const PRIMARY_SKILL_RULES: readonly PrimarySkillRule[] = [
   },
 ];
 
+const EXPLICIT_CAPTURE_ACTION_PATTERN =
+  /(?:记一下|记一笔|记进|追加进|补记|打卡|写进日记|记到|记上|归档|改成.*温和约定)/u;
+
+const NEGATED_RICH_FORMAT_PATTERN =
+  /(?:千万别|不要|别|不用|禁止|无需|不需要|勿)(?:用|画|列|生成|输出|加|给)?(?:任何)?(?:Markdown\s*)?(?:表格|流程图|Mermaid|图表|公式)|纯文字(?:播报|回复|说明|列|报)/iu;
+
 const wantsRichFormattingOverlay = (text: string): boolean => {
-  if (SAVE_TO_NOTE_PREFIX_PATTERN.test(text)) {
+  if (SAVE_TO_NOTE_PREFIX_PATTERN.test(text) || NEGATED_RICH_FORMAT_PATTERN.test(text)) {
     return false;
   }
   return /(?:Markdown\s*表格|表格对比|精简表格|一张.*表格|Mermaid|流程图|KaTeX|高斯积分|求根公式|公式展示)/iu.test(
@@ -110,10 +116,22 @@ const wantsRichFormattingOverlay = (text: string): boolean => {
   );
 };
 
-const wantsSoftEmotionalOverlay = (text: string): boolean =>
-  /(?:不想被催|好累|心好累|焦虑|崩溃|扛不住|哭了|委屈|说说话|陪我聊)/u.test(text)
-  && !EXPLICIT_NEUTRAL_SIMPLE_QUERY_PATTERN.test(text)
-  && !/(?:记一下|记一笔|补充进日记|精力预算|课表|排期|日结|复盘)/u.test(text);
+const wantsSoftEmotionalOverlay = (
+  text: string,
+  primarySkill?: string,
+): boolean => {
+  if (
+    primarySkill === 'brain-dump-triage'
+    || primarySkill === 'quick-capture-organizer'
+    || primarySkill === 'daily-checkin-and-closing'
+    || EXPLICIT_CAPTURE_ACTION_PATTERN.test(text)
+  ) {
+    return false;
+  }
+  return /(?:不想被催|好累|心好累|焦虑|崩溃|扛不住|哭了|委屈|说说话|陪我聊)/u.test(text)
+    && !EXPLICIT_NEUTRAL_SIMPLE_QUERY_PATTERN.test(text)
+    && !/(?:记一下|记一笔|补充进日记|精力预算|课表|排期|日结|复盘)/u.test(text);
+};
 
 /**
  * 零 LLM 消耗的轻量技能提示路由器（仅用于用户轮次尾部动态提示，绝不修改静态 systemPrompt）。
@@ -136,6 +154,12 @@ export const suggestSkillsForTurn = ({
   const chosen: string[] = [];
 
   if (emotionLevel === 'distressed') {
+    const hasExplicitMultiDomainCapture =
+      EXPLICIT_CAPTURE_ACTION_PATTERN.test(text) && countLifeDomains(text) >= 2;
+    if (hasExplicitMultiDomainCapture && catalog.byName.has('brain-dump-triage')) {
+      chosen.push('brain-dump-triage');
+      return chosen;
+    }
     if (catalog.byName.has(OVERLAY_EMOTION_SKILL)) {
       chosen.push(OVERLAY_EMOTION_SKILL);
     }
@@ -146,8 +170,10 @@ export const suggestSkillsForTurn = ({
     return catalog.byName.has('notes-knowledge-curator') ? ['notes-knowledge-curator'] : [];
   }
 
+  let primarySkill: string | undefined;
   for (const rule of PRIMARY_SKILL_RULES) {
     if (catalog.byName.has(rule.name) && rule.matches(text)) {
+      primarySkill = rule.name;
       chosen.push(rule.name);
       break;
     }
@@ -155,7 +181,7 @@ export const suggestSkillsForTurn = ({
 
   if (wantsRichFormattingOverlay(text) && catalog.byName.has(OVERLAY_FORMAT_SKILL)) {
     chosen.push(OVERLAY_FORMAT_SKILL);
-  } else if (wantsSoftEmotionalOverlay(text) && catalog.byName.has(OVERLAY_EMOTION_SKILL)) {
+  } else if (wantsSoftEmotionalOverlay(text, primarySkill) && catalog.byName.has(OVERLAY_EMOTION_SKILL)) {
     chosen.push(OVERLAY_EMOTION_SKILL);
   }
 

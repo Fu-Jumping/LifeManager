@@ -1313,4 +1313,71 @@ describe('writeTools', () => {
       expect(getDb().waterRecords.find((r) => r.date === '2026-12-10')?.amount).toBe(300);
     });
   });
+
+  describe('ISS-030 & ISS-031 guards against fabricated sleep/water numbers and duplicate diet logs', () => {
+    it('blocks sleep.upsert and water.setAmount when user only gives vague duration or container words without explicit numbers', async () => {
+      const { getTool } = setupHarness();
+      const sleepUpsert = getTool('sleep.upsert');
+      const waterSet = getTool('water.setAmount');
+
+      const vagueSleep = await sleepUpsert.execute(
+        { date: '2026-12-11', bedtime: '00:00', wakeTime: '07:00', quality: 3 },
+        createCtx({ userInput: '昨晚睡了七个钟，帮我记下睡眠。' }),
+      );
+      expect(vagueSleep).toMatchObject({ kind: 'blocked', code: 'invalid_args', recoverable: false });
+
+      const explicitSleep = await sleepUpsert.execute(
+        { date: '2026-12-11', bedtime: '23:30', wakeTime: '06:30', quality: 3 },
+        createCtx({ userInput: '昨晚23:30睡到06:30，大概7小时。' }),
+      );
+      expect(explicitSleep.kind).toBe('ok');
+
+      const vagueWater = await waterSet.execute(
+        { date: '2026-12-11', amount: 300 },
+        createCtx({ userInput: '刚咕咚咕咚灌了一大杯温水，帮我记上。' }),
+      );
+      expect(vagueWater).toMatchObject({ kind: 'blocked', code: 'invalid_args', recoverable: false });
+
+      const explicitWater = await waterSet.execute(
+        { date: '2026-12-11', amount: 350 },
+        createCtx({ userInput: '刚喝了一大杯 350ml 温水。' }),
+      );
+      expect(explicitWater.kind).toBe('ok');
+    });
+
+    it('blocks identical duplicate same-day diet.create unless user confirms repeat entry', async () => {
+      const { getTool, getDb } = setupHarness();
+      const seededDb = getDb();
+      seededDb.dietRecords = [
+        {
+          id: 'diet-seed-1',
+          date: '2026-12-10',
+          time: '12:15',
+          type: 'lunch',
+          name: '食堂番茄牛肉面',
+          tags: ['canteen'],
+          feeling: 'perfect',
+          cost: 18,
+          createdAt: '2026-12-10T12:15:00.000Z',
+          updatedAt: '2026-12-10T12:15:00.000Z',
+          deletedAt: null,
+        },
+      ];
+
+      const dietCreate = getTool('diet.create');
+      const dupRes = await dietCreate.execute(
+        { date: '2026-12-10', type: 'lunch', name: '食堂番茄牛肉面', cost: 18 },
+        createCtx({ userInput: '帮我补记一下昨天 2026-12-10 中午吃的「食堂番茄牛肉面」花了 18 元。' }),
+      );
+      expect(dupRes).toMatchObject({ kind: 'blocked', code: 'invalid_args', recoverable: false });
+      expect(getDb().dietRecords).toHaveLength(1);
+
+      const confirmedDupRes = await dietCreate.execute(
+        { date: '2026-12-10', type: 'lunch', name: '食堂番茄牛肉面', cost: 18 },
+        createCtx({ userInput: '我确实昨天中午又吃了一碗，帮我再记一笔。' }),
+      );
+      expect(confirmedDupRes.kind).toBe('ok');
+      expect(getDb().dietRecords).toHaveLength(2);
+    });
+  });
 });

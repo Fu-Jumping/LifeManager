@@ -13,6 +13,9 @@ allowed-tools:
   - records.search_fulltext
   - journal.read_range
   - context.get_daily_snapshot
+  - habit.create
+  - habit.archive
+  - habit.checkIn
   - skills.load
   - skills.read_reference
 description: "核查个人画像与记忆、隐私边界及遗忘，禁覆写 user_locked。[不触发] 日常静默沉淀。"

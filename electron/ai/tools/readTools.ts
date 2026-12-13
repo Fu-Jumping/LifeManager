@@ -1,5 +1,6 @@
 import type {
   Countdown,
+  Course,
   CourseException,
   DailyJournal,
   DailyWater,
@@ -258,11 +259,145 @@ const matchesDateRange = (
       return inSpan(sem.startDate, semEnd);
     }
     case 'habits':
+      return inSingleDate(typeof item.createdAt === 'string' ? item.createdAt.slice(0, 10) : '');
     case 'courses': {
-      const createdDate = typeof item.createdAt === 'string' ? item.createdAt.slice(0, 10) : '';
-      return inSingleDate(createdDate);
+      // 课程实际匹配由 records.query 中的课程排课展开完成；此处保留全量放行兜底。
+      return true;
     }
   }
+};
+
+interface ResolvedDailyCourseItem {
+  courseId: string;
+  name: string;
+  teacher: string | null;
+  startTime: string;
+  endTime: string;
+  location: string | null;
+  modified: boolean;
+  cancelled: boolean;
+  exceptionNote: string | null;
+}
+
+const selectActiveSemesterForRead = (semesters: readonly Semester[]): Semester | null => {
+  const active = semesters.filter((sem) => isNotDeleted(sem) && isValidIsoDate(sem.startDate));
+  if (active.length === 0) {
+    return null;
+  }
+  const current = active.filter((sem) => sem.isCurrent);
+  const pool = current.length > 0 ? current : active;
+  return [...pool].sort((left, right) => {
+    const dateCmp = right.startDate.localeCompare(left.startDate);
+    if (dateCmp !== 0) return dateCmp;
+    return String(right.updatedAt ?? '').localeCompare(String(left.updatedAt ?? ''));
+  })[0]!;
+};
+
+const getIsoWeekdayForRead = (isoDate: string): number => {
+  const [year, month, day] = isoDate.split('-').map(Number);
+  const dow = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  return dow === 0 ? 7 : dow;
+};
+
+const resolveScheduledCoursesForDate = (
+  snapshot: DBData,
+  isoDate: string,
+): ResolvedDailyCourseItem[] => {
+  const activeSemester = selectActiveSemesterForRead(snapshot.semesters ?? []);
+  const isoWeekday = getIsoWeekdayForRead(isoDate);
+  const weekNumber = activeSemester
+    ? Math.floor(diffDays(activeSemester.startDate, isoDate) / 7) + 1
+    : null;
+
+  const isWithinSemester = activeSemester === null
+    || (weekNumber !== null
+      && weekNumber >= 1
+      && (activeSemester.totalWeeks <= 0 || weekNumber <= activeSemester.totalWeeks));
+
+  if (!isWithinSemester) {
+    return [];
+  }
+
+  const activeCourses = (snapshot.courses ?? []).filter((course) => {
+    if (!isNotDeleted(course)) return false;
+    if (activeSemester && course.semesterId && course.semesterId !== activeSemester.id) {
+      return false;
+    }
+    return true;
+  });
+
+  const activeExceptions = (snapshot.courseExceptions ?? []).filter((ex) => isNotDeleted(ex));
+  const items: ResolvedDailyCourseItem[] = [];
+
+  for (const course of activeCourses) {
+    const courseExs = activeExceptions.filter(
+      (ex) => ex.courseId === course.id && ex.originalDate === isoDate,
+    );
+    const isCancelled = courseExs.some((ex) => ex.type === 'cancel');
+    const modifyEx = courseExs.find((ex) => ex.type === 'modify');
+    const noteEx = courseExs.find((ex) => ex.type === 'note');
+
+    for (const slot of course.schedule ?? []) {
+      const weekdayMatches = slot.dayOfWeek === isoWeekday
+        || (isoWeekday === 7 && slot.dayOfWeek === 0);
+      if (!weekdayMatches) {
+        continue;
+      }
+
+      if (weekNumber !== null) {
+        if (weekNumber < slot.startWeek || weekNumber > slot.endWeek) {
+          continue;
+        }
+        if (slot.weekType === 'odd' && weekNumber % 2 === 0) {
+          continue;
+        }
+        if (slot.weekType === 'even' && weekNumber % 2 !== 0) {
+          continue;
+        }
+      } else if (slot.weekType !== 'all') {
+        continue;
+      }
+
+      items.push({
+        courseId: course.id,
+        name: course.name,
+        teacher: course.teacher ?? null,
+        startTime: modifyEx?.newStartTime ?? slot.startTime,
+        endTime: modifyEx?.newEndTime ?? slot.endTime,
+        location: modifyEx?.newLocation ?? slot.location ?? course.defaultLocation ?? null,
+        modified: Boolean(modifyEx),
+        cancelled: isCancelled,
+        exceptionNote: modifyEx?.note ?? noteEx?.note ?? null,
+      });
+    }
+  }
+
+  return items.sort((left, right) => left.startTime.localeCompare(right.startTime));
+};
+
+const courseMatchesDateSpan = (
+  course: Course,
+  snapshot: DBData,
+  range?: { start?: string; end?: string },
+): boolean => {
+  if (!range || (!range.start && !range.end)) {
+    return true;
+  }
+  const start = range.start ?? range.end!;
+  const end = range.end ?? range.start!;
+  if (!Array.isArray(course.schedule) || course.schedule.length === 0) {
+    const createdDate = typeof course.createdAt === 'string' ? course.createdAt.slice(0, 10) : '';
+    return Boolean(createdDate && createdDate >= start && createdDate <= end);
+  }
+  const spanDays = Math.min(62, Math.max(0, diffDays(start, end)) + 1);
+  for (let offset = 0; offset < spanDays; offset += 1) {
+    const checkDate = addDays(start, offset);
+    const scheduled = resolveScheduledCoursesForDate(snapshot, checkDate);
+    if (scheduled.some((item) => item.courseId === course.id && !item.cancelled)) {
+      return true;
+    }
+  }
+  return false;
 };
 
 const matchesStatusFilter = (
@@ -855,7 +990,11 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
       const rawList = (snapshot[collection] ?? []) as unknown[];
       const filtered = rawList
         .filter((entry): entry is Record<string, unknown> => isNotDeleted(entry))
-        .filter((item) => matchesDateRange(collection, item, dateRange))
+        .filter((item) => (
+          collection === 'courses'
+            ? courseMatchesDateSpan(item as unknown as Course, snapshot, dateRange)
+            : matchesDateRange(collection, item, dateRange)
+        ))
         .filter((item) => matchesStatusFilter(collection, item, status))
         .filter((item) => {
           if (!keyword) return true;
@@ -1166,7 +1305,7 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
   const dailySnapshotTool: AgentRegisteredTool = {
     definition: {
       name: 'context.get_daily_snapshot',
-      description: '获取指定日期（默认今天）的任务、睡眠、饮食、饮水、习惯打卡、专注、日记及未来14天倒计时综合概览。',
+      description: '获取指定日期（默认今天）的任务、当日排课、睡眠、饮食、饮水、习惯打卡、专注、日记及未来30天倒计时综合概览。',
       parameters: {
         type: 'object',
         properties: {
@@ -1275,7 +1414,9 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
         journal && (journalText.trim().length > 0 || journal.mood || journal.starred),
       );
 
-      const countdownEnd = addDays(date, 14);
+      const scheduledCourses = resolveScheduledCoursesForDate(snapshot, date);
+
+      const countdownEnd = addDays(date, 30);
       const upcomingCountdowns = (snapshot.countdowns ?? [])
         .filter((item) => isNotDeleted(item) && item.targetDate >= date && item.targetDate <= countdownEnd)
         .sort((a, b) => a.targetDate.localeCompare(b.targetDate))
@@ -1313,6 +1454,10 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
               planDate: task.planDate ?? task.startDate ?? null,
               status: task.status,
             })),
+          },
+          courses: {
+            count: scheduledCourses.length,
+            items: scheduledCourses,
           },
           sleep: sleepSummary,
           diet: {

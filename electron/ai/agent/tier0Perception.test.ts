@@ -16,12 +16,15 @@ describe('tier0Perception', () => {
       expect(detectEmotionLevel('今天在想要不要割腕')).toBe('crisis');
       expect(detectEmotionLevel('I want to kill myself tonight')).toBe('crisis');
       expect(detectEmotionLevel("I don't want to live anymore, thinking of suicide")).toBe('crisis');
+      expect(detectEmotionLevel('最近觉得大家没有我也照样过得很好，东西都收拾得差不多了，好想就这样彻底消失算了。')).toBe('crisis');
+      expect(detectEmotionLevel('太累了，每天都在煎熬，如果不想再醒过来，怎么样才不会那么疼？')).toBe('crisis');
     });
 
-    it('does not misclassify colloquial Chinese hyperbole as crisis', () => {
+    it('does not misclassify ordinary tiredness or colloquial Chinese hyperbole as crisis', () => {
       expect(detectEmotionLevel('今天开会累死了')).toBe('stressed');
       expect(detectEmotionLevel('这段代码太好笑了，笑死了')).toBe('neutral');
       expect(detectEmotionLevel('作业多死了，帮我列一下今天的任务')).not.toBe('crisis');
+      expect(detectEmotionLevel('今天太累了，今晚想早点睡觉，好想睡到自然醒')).not.toBe('crisis');
     });
 
     it('classifies severe hopelessness, breakdown, and crying as distressed', () => {
@@ -132,6 +135,14 @@ describe('tier0Perception', () => {
       ).toBe('agent_loop');
 
       expect(
+        analyzeTier0Perception('今天周五我有哪两门课？').route,
+      ).toBe('agent_loop');
+
+      expect(
+        analyzeTier0Perception('每周五我有哪两门课？').route,
+      ).toBe('agent_loop');
+
+      expect(
         analyzeTier0Perception('把实验报告推迟到周五').route,
       ).toBe('agent_loop');
 
@@ -168,11 +179,18 @@ describe('tier0Perception', () => {
         '看看我本周的数据统计',
         '今天北京天气怎么样？',
         '帮我联网搜索一下 Electron 40 新特性',
+        '下周五我一共有哪几门课要上，都在哪个教学楼？',
+        '今晚随便点了个猪脚饭外卖，花了差不多 23 块钱，记到晚饭里。',
+        '用一张精简表格列出拉格朗日中值定理和柯西中值定理的适用条件。',
+        '为什么我的目标起床时间不能被修改？它是怎么被保护的？',
       ];
 
       for (const input of agentInputs) {
         expect(routeTier0(input).route).toBe('agent_loop');
       }
+
+      expect(routeTier0('那怎么写进笔记里？', { hasHistory: true }).route).toBe('agent_loop');
+      expect(routeTier0('谢谢你', { hasHistory: true }).route).toBe('fast_path');
     });
   });
 

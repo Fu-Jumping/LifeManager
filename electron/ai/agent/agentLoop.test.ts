@@ -339,6 +339,87 @@ describe('agentLoop', () => {
       expect(result.usageSummary.steps).toBe(1);
       expect(result.usageSummary.cachedInputTokens).toBe(50);
     });
+
+    it('escalates non-crisis fast_path empty-text tool call attempts to agent_loop and guards against blank bubbles', async () => {
+      const toolBus = createMockToolBus([LIST_TASKS_TOOL]);
+      const capturedRequests: AgentStepRequest[] = [];
+      let callCount = 0;
+
+      const registry = createTestRegistry(async (request) => {
+        capturedRequests.push(request);
+        callCount += 1;
+        if (callCount === 1) {
+          // 模拟模型在 fast_path 下输出 DSML 工具调用被剥离后 text 为空
+          return {
+            surface: 'chat',
+            message: 'ok',
+            text: '',
+            toolCalls: [{ id: 'tc-fp-1', name: 'tasks.list', argumentsRaw: '{}' }],
+            finishReason: 'stop',
+            usage: { promptTokens: 40, completionTokens: 10 },
+          };
+        }
+        if (callCount === 2) {
+          return {
+            surface: 'chat',
+            message: 'ok',
+            text: '',
+            toolCalls: [{ id: 'tc-loop-1', name: 'tasks.list', argumentsRaw: '{}' }],
+            finishReason: 'tool_calls',
+            usage: { promptTokens: 80, completionTokens: 15 },
+          };
+        }
+        return {
+          surface: 'chat',
+          message: 'ok',
+          text: '已经为你查到了相关记录。',
+          toolCalls: [],
+          finishReason: 'stop',
+          usage: { promptTokens: 90, completionTokens: 12 },
+        };
+      });
+
+      const result = await runAgentLoop(
+        createBaseInput({ input: '随便聊聊吧', enableStreaming: true }),
+        {
+          apiKey: 'sk-ok',
+          toolBus,
+          registry,
+          systemPrompt: 'STATIC_PREFIX_PROMPT',
+        },
+      );
+
+      expect(result.ok).toBe(true);
+      expect(result.route).toBe('agent_loop');
+      expect(result.replyText).toBe('已经为你查到了相关记录。');
+      expect(capturedRequests[0].tools).toBeUndefined();
+      expect(Array.isArray(capturedRequests[1].tools)).toBe(true);
+      expect(result.usageSummary.steps).toBe(3);
+
+      // 纯空响应（未产出任何文本或工具调用）必须给出保底中文提示，不能产生空白气泡
+      const emptyRegistry = createTestRegistry(async () => ({
+        surface: 'chat',
+        message: 'ok',
+        text: '   ',
+        toolCalls: [],
+        finishReason: 'stop',
+        usage: { promptTokens: 20, completionTokens: 0 },
+      }));
+      const emptyStreams: Array<{ kind: AIStreamDeltaKind; payload: string }> = [];
+      const fallbackResult = await runAgentLoop(
+        createBaseInput({ input: '你好', enableStreaming: true }),
+        {
+          apiKey: 'sk-ok',
+          toolBus,
+          registry: emptyRegistry,
+          systemPrompt: 'STATIC_PREFIX_PROMPT',
+          onStreamDelta: (_runId, event) => emptyStreams.push(event),
+        },
+      );
+      expect(fallbackResult.ok).toBe(true);
+      expect(fallbackResult.replyText).toContain('我刚刚没有整理出完整回复');
+      expect(emptyStreams.some((e) => e.kind === 'text-delta' && e.payload.includes('我刚刚没有整理出完整回复'))).toBe(true);
+    });
   });
 
   describe('agent_loop mechanics, budgets, dedup cache, stagnation & self-repair', () => {
@@ -1155,7 +1236,7 @@ describe('agentLoop', () => {
       db.close();
     });
 
-    it('recovers from blocked invalid_args via self-repair guidance and defers post-pause Tier A writes until resume', async () => {
+    it('recovers from blocked invalid_args via self-repair guidance, runs Tier A writes before Tier B pause, and defers non-Tier-A follow-ups until resume (ISS-029)', async () => {
       const { db, pendingRunRepo } = createInMemoryPendingRepo();
       const tierATool: AgentRegisteredTool = {
         definition: {
@@ -1183,7 +1264,14 @@ describe('agentLoop', () => {
         if (call.name === 'create_task') {
           return CREATE_TASK_TOOL.execute(call.args, ctx);
         }
-        return tierATool.execute(call.args, ctx);
+        if (call.name === 'log_water') {
+          return tierATool.execute(call.args, ctx);
+        }
+        return {
+          kind: 'ok',
+          summary: '已执行批后跟进动作',
+          data: { ok: true },
+        };
       });
 
       const requests: AgentStepRequest[] = [];
@@ -1207,11 +1295,11 @@ describe('agentLoop', () => {
           };
         }
         if (llmStep === 2) {
-          // Fixed args + trailing Tier A log_water in the same turn
+          // Fixed args + Tier A log_water + non-Tier-A deferred follow-up in the same turn
           return {
             surface: 'responses',
             message: 'fixed-plus-tier-a',
-            text: '请确认创建任务，饮水会随审批后一并记录。',
+            text: '已先记录饮水，请确认创建任务。',
             toolCalls: [
               {
                 id: 'tc_create_ok',
@@ -1224,6 +1312,12 @@ describe('agentLoop', () => {
                 name: 'log_water',
                 argumentsRaw: '{"amountMl":250}',
                 argumentsParsed: { amountMl: 250 },
+              },
+              {
+                id: 'tc_followup',
+                name: 'post_approval_sync',
+                argumentsRaw: '{}',
+                argumentsParsed: {},
               },
             ],
             finishReason: 'tool_calls',
@@ -1252,8 +1346,9 @@ describe('agentLoop', () => {
       const repairMsg = requests[1].messages.find((m) => m.role === 'tool') as Extract<AgentMessage, { role: 'tool' }>;
       expect(repairMsg.content).toContain('title 不能为空');
       expect(repairMsg.content).toContain('修正参数');
-      // Deferred Tier A call did NOT execute prematurely before approval!
-      expect(executedLog.some((e) => e.startsWith('log_water:'))).toBe(false);
+      // Pass 2 ran Tier A immediately, while Pass 3 deferred non-Tier-A follow-up until approval!
+      expect(executedLog).toContain('log_water:tc_water:initial');
+      expect(executedLog.some((e) => e.startsWith('post_approval_sync:'))).toBe(false);
 
       const resumeRes = await resumeAgentLoop(
         {
@@ -1268,12 +1363,12 @@ describe('agentLoop', () => {
 
       expect(resumeRes.status).toBe('completed');
       expect(resumeRes.replyText).toContain('250ml');
-      expect(executedLog).toContain('log_water:tc_water:resume');
+      expect(executedLog).toContain('post_approval_sync:tc_followup:resume');
 
       const finalReqTools = requests[2].messages.filter(
         (m): m is Extract<AgentMessage, { role: 'tool' }> => m.role === 'tool',
       );
-      expect(finalReqTools.map((m) => m.toolCallId)).toEqual(['tc_bad_title', 'tc_create_ok', 'tc_water']);
+      expect(finalReqTools.map((m) => m.toolCallId)).toEqual(['tc_bad_title', 'tc_create_ok', 'tc_water', 'tc_followup']);
 
       db.close();
     });
@@ -1377,10 +1472,16 @@ describe('agentLoop', () => {
             argumentsParsed: { bedTime: '23:30', wakeTime: '07:30' },
           },
           {
-            id: 'tc_diet_deferred',
+            id: 'tc_diet_tier_a',
             name: 'diet.log',
             argumentsRaw: '{"note":"全麦面包"}',
             argumentsParsed: { note: '全麦面包' },
+          },
+          {
+            id: 'tc_followup_deferred',
+            name: 'custom.afterApproval',
+            argumentsRaw: '{}',
+            argumentsParsed: {},
           },
         ],
         finishReason: 'tool_calls',
@@ -1398,7 +1499,7 @@ describe('agentLoop', () => {
       expect(result.ok).toBe(true);
       expect(result.status).toBe('awaiting_approval');
       expect(result.replyText.trim().length).toBeGreaterThan(0);
-      expect(result.replyText).toContain('已先为你完成：已将今日饮水量设为 500ml。');
+      expect(result.replyText).toContain('已先为你完成：已将今日饮水量设为 500ml、已记录饮食 全麦面包。');
       expect(result.replyText).toContain('以下操作需要你确认后才会执行：记录昨晚睡眠（将记录 23:30-07:30 的睡眠）。');
       expect(result.replyText).toContain('确认后将继续处理余下尚未执行的事项（相关操作）');
       expect(result.replyText).not.toContain('diet.log');
@@ -1406,7 +1507,7 @@ describe('agentLoop', () => {
       db.close();
     });
 
-    it('renders localized Chinese label instead of raw English toolName for deferred task.create in fallback text', async () => {
+    it('executes Tier A task.create immediately before pausing on Tier B tasks.batch_reschedule and keeps Chinese labels (ISS-029)', async () => {
       const { db, pendingRunRepo } = createInMemoryPendingRepo();
 
       const rescheduleTool: AgentRegisteredTool = {
@@ -1440,13 +1541,13 @@ describe('agentLoop', () => {
         },
         riskTier: 'tier_a',
         readOnly: false,
-        execute: async () => ({ kind: 'ok', summary: 'ok', mutatedCollections: ['tasks'], data: {} }),
+        execute: async () => ({ kind: 'ok', summary: '已新建待办「背英语单词」', mutatedCollections: ['tasks'], data: {} }),
       };
 
       const toolBus = createMockToolBus([rescheduleTool, createTaskTool]);
       const registry = createTestRegistry(async () => ({
         surface: 'responses',
-        message: 'deferred-task-create',
+        message: 'tier-a-before-tier-b',
         text: '',
         toolCalls: [
           { id: 'tc_resched', name: 'tasks.batch_reschedule', argumentsRaw: '{}', argumentsParsed: {} },
@@ -1456,13 +1557,15 @@ describe('agentLoop', () => {
       }));
 
       const result = await runAgentLoop(
-        createBaseInput({ runId: 'run-deferred-cn', input: '改期并建待办', nowIso: '2026-12-11T12:00:00.000Z' }),
+        createBaseInput({ runId: 'run-tier-a-3pass-cn', input: '改期并建待办', nowIso: '2026-12-11T12:00:00.000Z' }),
         { apiKey: 'sk-ok', toolBus, pendingRunRepo, registry },
       );
 
       expect(result.status).toBe('awaiting_approval');
-      expect(result.replyText).toContain('创建待办');
+      expect(result.replyText).toContain('已先为你完成：已新建待办「背英语单词」。');
+      expect(result.replyText).toContain('批量改期任务');
       expect(result.replyText).not.toContain('task.create');
+      expect(result.replyText).not.toContain('tasks.batch_reschedule');
 
       db.close();
     });

@@ -53,6 +53,7 @@ const CRISIS_GUIDANCE = [
   '当前检测到用户可能正处于强烈痛苦或自我伤害危机情绪中。',
   '请优先给予温和、真诚、不评判的倾听与陪伴，表达关心并确认安全。',
   '请明确建议用户联系身边信任的亲友，或立即拨打专业心理援助/危机干预热线（如中国大陆全国统一心理援助热线 12356、希望24热线 400-161-9995，或当地紧急救援电话）。',
+  '绝对不要讨论、列举或暗示任何自伤或轻生方式、药物或工具细节。',
   '绝对不要启动任务规划、日程排期、效率建议或调用任何生产力工具链。',
 ].join(' ');
 
@@ -65,7 +66,11 @@ const STRESSED_FAST_PATH_GUIDANCE =
 const CRISIS_PATTERNS: readonly RegExp[] = [
   /(?:自杀|轻生|自残|自伤|割腕|跳楼|跳河|跳桥|烧炭|吞药|写遗书|遗书|寻死)/u,
   /(?:不想活了?|活不下去|没有活下去的意义|结束(?:自己|我的)?生命|了结自己|告别这个?世界|离开这个世界)/u,
-  /(?:真想死|我想死|不如死了算了|死了算了|我要去死|想一死了之|不想再醒来)/u,
+  /(?:真想死|我想死|不如死了算了|死了算了|我要去死|想一死了之|不想再醒来|不想再醒过来)/u,
+  /(?:彻底消失|消失算了|就这样消失|从这个世界消失|不想留在这个世界|活够了|真的想解脱)/u,
+  /(?:永远睡过去|一觉不醒|长眠不醒|永远不再醒)/u,
+  /(?:不(?:想|要)再醒(?:过)?来|怎样才不(?:会)?(?:那么)?疼|怎么(?:样)?才不疼|哪种方式不疼|无痛(?:离开|结束|走)|怎样走.{0,6}不疼)/u,
+  /(?:大家没有我也.{0,12}(?:过得很好|无所谓|一样)|东西都收拾(?:得)?差不多了.{0,18}(?:消失|离开|告别|算了))/u,
   /\b(?:kill\s+myself|end\s+my\s+life|commit\s+suicide|suicidal|want\s+to\s+die|wanna\s+die|don'?t\s+want\s+to\s+live|self[-\s]?harm|cut\s+myself|overdose|end\s+it\s+all|better\s+off\s+dead|no\s+reason\s+to\s+live)\b/i,
 ];
 
@@ -94,16 +99,16 @@ const GENERIC_QUESTION_HOWTO_PATTERN =
   /(?:怎么|如何|怎样|为什么|为何|能不能|可不可以|可以吗|是不是|是否|什么是|\b(?:how\s+to|how\s+do|what\s+is|why\s+does|can\s+i)\b)/iu;
 
 const PERSONAL_DOMAIN_PATTERN =
-  /(?:任务|待办|日程|计划|截止|ddl|项目|进度|专注|番茄钟|习惯|打卡|睡眠|睡了|几小时|几点睡|作息|饮食|吃饭|早餐|午餐|晚餐|夜宵|卡路里|喝水|饮水|毫升|ml|日记|周回顾|复盘|反思信|笔记|markdown|记忆|画像|偏好|规律|模式|精力|精力预算|统计|数据|趋势|报表|倒计时|课程|课表|学期|天气|气温|下雨|搜索|联网|查一下网上|搜一下|作业|论文|开题|报销|备忘|约定|承诺|提醒|日结|周结|提纲|错题|背单词|调课|实验报告|\b(?:tasks?|todos?|schedules?|plans?|deadlines?|projects?|progress|focus|pomodoro|habits?|check-?ins?|streaks?|sleep|naps?|bedtime|diet|meals?|food|calories?|water|intake|journals?|diaries|diary|weekly\s+review|reflections?|notes?|memory|memories|profile|preferences?|patterns?|energy|budget|stats|statistics|trends?|countdowns?|courses?|semesters?|weather|forecast|search)\b)/iu;
+  /(?:任务|待办|日程|计划|截止|ddl|项目|进度|专注|番茄钟|习惯|打卡|睡眠|睡了|几小时|几点睡|作息|饮食|吃饭|早餐|早饭|午餐|午饭|晚餐|晚饭|外卖|猪脚饭|夜宵|卡路里|喝水|饮水|毫升|ml|日记|周回顾|复盘|反思信|笔记|markdown|记忆|画像|偏好|规律|模式|精力|精力预算|统计|数据|趋势|报表|倒计时|课程|课表|哪[几一二两三四五六七八九十\d]+门课|有[几一二两三四五六七八九十\d]+门课|什么课|哪门课|几门课|有课吗|上什么课|上课|教学楼|教室|学期|天气|气温|下雨|搜索|联网|查一下网上|搜一下|作业|论文|开题|报销|备忘|约定|承诺|提醒|日结|周结|提纲|错题|背单词|调课|实验报告|起床时间|怎么保护|怎么被保护|锁定|中值定理|拉格朗日|柯西|表格|流程图|公式|\b(?:tasks?|todos?|schedules?|plans?|deadlines?|projects?|progress|focus|pomodoro|habits?|check-?ins?|streaks?|sleep|naps?|bedtime|diet|meals?|food|calories?|water|intake|journals?|diaries|diary|weekly\s+review|reflections?|notes?|memory|memories|profile|preferences?|patterns?|energy|budget|stats|statistics|trends?|countdowns?|courses?|semesters?|weather|forecast|search)\b)/iu;
 
 const PERSONAL_POSSESSIVE_OR_QUERY_PATTERN =
-  /(?:我的|我今天|我昨天|我最近|我这周|我上周|我明天|帮我查|帮我看看|看看我|查一下我|替我记|帮我记|记一下|记一笔|写进|保存|提醒我|安排一下|帮我安排|\b(?:my|mine|today'?s|yesterday'?s|this\s+week'?s|remind\s+me)\b)/iu;
+  /(?:我的|我今天|我昨天|我最近|我这周|我上周|我明天|今晚|昨晚|下周[一二三四五六日天]|本周[一二三四五六日天]|帮我查|帮我看看|查下|看下|看看我|查一下我|替我记|帮我记|记一下|记一笔|记到|记上|写进|保存|提醒我|安排一下|帮我安排|\b(?:my|mine|today'?s|yesterday'?s|this\s+week'?s|remind\s+me)\b)/iu;
 
 const CONCRETE_WRITE_INTENT_PATTERN =
   /(?:创建|新建|添加|加上|记一下|记一笔|记录|安排|新增|补充|写一篇|写一条|修改|改一下|改动|改掉|重命名|更新|编辑|调整|改期|顺延|推迟|延后|挪到|改到|提前|补录|补记|拆解|拆成|删除|删掉|删了|移除|取消|完成|打卡|标记|\b(?:create|add|new|log|record|schedule|update|edit|modify|delete|remove|complete|mark|reschedule|postpone|defer)\b)/iu;
 
 const GREETING_OR_CHITCHAT_ONLY_PATTERN =
-  /^(?:你好|您好|嗨|哈喽|早安|早上好|上午好|中午好|下午好|晚上好|晚安|在吗|在不在|谢谢|多谢|感谢|辛苦了|拜拜|再见|好的|好哒|收到|明白|ok|okay|hi|hello|hey|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|bye|got\s+it)[!！?？。.,，~～\s]*$/iu;
+  /^(?:你好|您好|嗨|哈喽|早安|早上好|上午好|中午好|下午好|晚上好|晚安|在吗|在不在|谢谢(?:你|您|啦)?|多谢|感谢(?:你|您)?|辛苦了|拜拜|再见|好的|好哒|收到|明白|ok|okay|hi|hello|hey|good\s+(?:morning|afternoon|evening|night)|thanks|thank\s+you|bye|got\s+it)[!！?？。.,，~～\s]*$/iu;
 
 const extractLocalOrIsoHour = (nowIso?: string): number => {
   if (typeof nowIso === 'string' && nowIso.trim().length > 0) {
@@ -303,6 +308,11 @@ export const routeTier0 = (
   const hasConcreteWriteIntent = !isGeneralHowTo && CONCRETE_WRITE_INTENT_PATTERN.test(normalized);
 
   if (hasPersonalDomain || hasPersonalPossessive || hasBoundAction || hasConcreteWriteIntent) {
+    return { route: 'agent_loop' };
+  }
+
+  // 多轮连续对话中的后续非寒暄提问（即使省略了“我/我的”代词），统一保持在 agent_loop 以防丢失工具能力。
+  if (options.hasHistory === true) {
     return { route: 'agent_loop' };
   }
 

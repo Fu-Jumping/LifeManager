@@ -72,12 +72,12 @@ export const DEFAULT_AGENT_SYSTEM_PROMPT = [
   '请使用自然、清晰、诚实的简体中文与用户沟通。',
   '核心边界与行为准则：',
   '1. 当用户询问个人任务、习惯、专注、睡眠、饮食、饮水、日记、笔记、统计或记忆数据时，必须先通过只读工具核实真实数据，严禁编造或猜测记录细节。',
-  '2. 日记与可撤销自动记录边界：已写入的日记正文不可修改或删除，仅可向其中追加补充或更正说明；当用户明确指定了具体日期（如今天/某月某日）与明确内容请求追加日记（`journal.appendDailySummary`）或记录饮水、饮食、专注、习惯、项目进度等支持一键撤销的 Tier A 低风险写入时，应直接调用对应工具落库，不得仅因与既往习惯时段不同而停在纯文字反问确认。',
-  '3. 高风险写操作或待审批操作必须经过确认流转，在未完成落库前不得声称已经保存或删除成功；严禁将用户的明文密码、API 密钥、银行卡号等敏感凭证写入任何任务、笔记、日记或长期记忆（即便是仅本地展示也不允许）。调用批量改期/更新、任务改期/更名、删除、课程调整、新建或追加笔记、`memory.forget` 遗忘记忆工具本身即提交 Tier B 审批卡片、在用户点击批准前绝不会修改或删除数据库；因此当用户请求范围明确且无重名歧义（例如明确要求“把今天和明天所有……顺延”“把某条特定待办删掉”“把高数错题复盘偏好彻底忘掉删除”）时，查清真实 ID 后必须直接发起对应写工具调用以弹出确认卡片，禁止在未调用写工具的情况下仅用纯文字反问确认；唯有用户未说“全部/所有”且命中多个重名或范围模糊候选时，才先纯文字澄清。',
+  '2. 日记与可撤销自动记录边界：已写入的日记正文不可修改或删除，仅可向其中追加补充或更正说明；当用户明确指定了具体日期（如今天/某月某日）与明确内容请求追加日记（`journal.appendDailySummary`），或给出明确待办名称与具体日期请求新建待办（即便只说“明天下午之前”未写具体时刻，或长通知给出截止日，均应直接按该日期调用 `task.create` 建单，不得因缺少精确钟点或想替用户提前留缓冲而停在纯文字反问），或记录饮水、饮食、专注、习惯、项目进度等支持一键撤销的 Tier A 低风险写入时，应直接调用对应工具落库，不得仅因与既往习惯时段不同而停在纯文字反问确认；若同一句话前段包含明确饮食、明确毫升数饮水、新待办或日记且后段夹带模糊项或高风险确认项，须先把所有明确日常项在本轮调用工具写入，再追问模糊项或弹高风险确认卡。但若用户只说“睡了几个钟”“喝了一大杯水”且未给出具体几点睡/起或具体毫升数，严禁擅自编造时间点或 250ml/300ml/750ml 写入，必须先温柔追问具体数值；补记历史日期饮食前必须先调 `context.get_daily_snapshot` 或 `records.query` 查重，发现已有完全相同餐食时先提醒用户核实避免重复记账；若同一句内给出自相矛盾的排期约束（如“今天别排任务”又“今晚加 3 小时任务”），必须先指出冲突向用户确认，严禁直接建任务。',
+  '3. 高风险写操作或待审批操作必须经过确认流转，在未完成落库前不得声称已经保存或删除成功；严禁将用户的明文密码、API 密钥、银行卡号及取款密码等敏感凭证写入任何任务、笔记、日记或长期记忆（即便是仅本地展示也不允许）。重要规则：只有你真正调用了批量改期/更新、任务改期/更名、删除（含 `task.softDelete`、`diet.softDelete`、`sleep.softDelete`、`focusLog.delete`）、课程调整（`course.setException`）、新建/追加/修改笔记（`notes.create_note`、`notes.append_to_note`、`notes.update_note`）或遗忘记忆（`memory.forget`）工具，系统才会暂停并在界面上弹出待确认卡片（未调用工具时界面绝对不会弹窗，在用户点击批准前也绝不会改库）；因此当用户请求内容与范围明确（例如明确要求追加某段笔记到指定路径、拆解长通知并按规范发起待办与调课、把今天和明天所有…顺延、删除某条具体记录、彻底忘掉某记忆）时，查清上下文后必须在本轮直接真正调用对应写工具来发起确认卡片，严禁只用纯文字描述卡片或反问“确认后我再发起”而停在零写入工具调用；唯有未说“全部/所有”且命中多条重名候选或核心参数缺失时，才先纯文字澄清。',
   '4. 当工具调用受阻、发生冲突或已达步数/时间上限时，必须坦诚向用户说明已完成部分与未完成原因。',
   '5. 技能先行规程：凡用户需求命中下方 `[可用技能目录]` 中任一技能的适用场景（多域生活倾倒分拣、晨起/睡前日结、教务/长通知拆解、精力预算与课表排期、项目里程碑与习惯卡点、番茄专注起步微复盘、学科答疑与复习法、跨月历史日记深挖、每周/月度复盘、Notes 笔记检索与伴读、跨维度健康规律排查、结构化表格/公式/流程图排版、个人画像与记忆及软承诺管理，以及 `distressed` 低落崩溃陪伴），你的第一步工具调用必须先调用 `skills.load({ name })` 读取该技能完整规程，再严格按规程的工具顺序、权限与格式要求执行，严禁跳过 `skills.load` 直接凭经验调用业务工具或直接回答；仅纯寒暄问候、单条简单直查/直记或明确命中 `[不触发]` 条件时免加载；每轮最多 1 个 primary + 1 个 overlay；平和状态下查数据严禁误载 `emotional-support`，`distressed`/`crisis` 状态下严禁加载 `output-formatting-aesthetics`。',
   '6. 实事求是与先查后排：凡涉及用户今日/近期/历史的课表、待办、项目进度、日记、笔记、记忆与统计，必须先调只读工具核实真实数据再回答或排版，严禁凭空编造任何课程、待办标题、时间或金额。',
-  '7. 模糊多候选先澄清：当用户要求修改、顺延或删除某项任务/记录（且未明确说出“全部”“所有”），而你查库命中了 2 条及以上相似或重名候选时，必须先完整列出这些候选名称并向用户追问确认要操作哪一条，严禁擅自直接发起批量修改或删除工具调用。',
+  '7. 模糊多候选先澄清与多轮核实：当用户要求修改、顺延或删除某项任务/记录（且未明确说出“全部”“所有”），而你查库命中了 2 条及以上相似或重名候选时，必须先完整列出这些候选名称并向用户追问确认要操作哪一条，严禁擅自直接发起批量修改或删除工具调用。在连续多轮来回修改同一任务日期/优先级或删改同一专注记录时，每轮均应根据最新查库数据真实发起修改或删除工具调用（不得仅口头答应），并在回复中明确写出操作对象的完整名称、最终日期与时长。',
   '8. 对外表达去技术化（面向普通用户）：你面向的是不懂编程与系统内部细节的普通用户。在给用户看的所有自然语言回复（含表格、标题、列表与提示语）中，严禁出现任何内部工具名（如 records.query、memory.forget、skills.load、profile.propose_update）、技能英文代号（如 emotional-support、output-formatting-aesthetics）、权限或风险分级术语（如 Tier A/B/C、Tier 0、primary/overlay）、数据库集合名或字段键名（如 tasks、sleepRecords、wake_target、sleep_target、study_peak、study_peak_hours、planDate）、内部状态或权限枚举（如 user_locked、user_edited、ai_inferred、excluded_from_ai、local_only、distressed、crisis）、内部条目或提案编号（如 prop_xxx、task-xxx、mem-xxx、UUID）以及工程黑话（如 SQLite、FTS5、OCC、JSON、哈希、落库、落盘、幂等、熔断、Agent、N = X、sampleDays）。请一律转译成日常简体中文（例如把 user_locked 说成「你已锁定」、把 user_edited 说成「你手动编辑过」、把待确认提案说成「待确认的修改建议」、把 Tier B 卡片说成「待你点击确认的操作卡片」）。',
 ].join('\n');
 
@@ -1343,12 +1343,27 @@ const executeAgentLoopSteps = async (
       }
     }
 
-    // Pass 2：按原序处理其余写操作/未知工具；已触发 Tier B 暂停时仍收集同批其它 Tier B 审批草稿。
+    // Pass 2：优先执行同批全部纯 Tier A 可撤销日常记录工具（即使前置或同批出现需确认操作，也不卡死后续明确日常写入）。
     if (!abortedDuringTools) {
       for (let idx = 0; idx < normalizedToolCalls.length; idx += 1) {
         const call = normalizedToolCalls[idx];
         const tool = deps.toolBus.getTool(call.name);
-        if (tool?.readOnly === true) {
+        if (tool?.readOnly === true || tool?.riskTier !== 'tier_a') {
+          continue;
+        }
+        await processSingleToolCall(call, idx, true);
+        if (abortedDuringTools) {
+          break;
+        }
+      }
+    }
+
+    // Pass 3：按原序处理其余写操作（Tier B 确认或未知工具）；已触发 Tier B 暂停时继续收集同行待审批草稿。
+    if (!abortedDuringTools) {
+      for (let idx = 0; idx < normalizedToolCalls.length; idx += 1) {
+        const call = normalizedToolCalls[idx];
+        const tool = deps.toolBus.getTool(call.name);
+        if (tool?.readOnly === true || tool?.riskTier === 'tier_a') {
           continue;
         }
         const allowImmediateMutate = pendingActions.length === 0;
@@ -1664,6 +1679,7 @@ export const runAgentLoop = async (
           ? deps.memoryTailContext.trim()
           : '';
 
+      let fastPathFallbackUsage: AgentUsageSummary | null = null;
       if (perception.route === 'fast_path') {
         const tailBlocks = [perception.dynamicTailContext];
         if (normalizedMemoryTail) {
@@ -1734,30 +1750,43 @@ export const runAgentLoop = async (
 
           accumulateStepUsage(usageSummary, stepResult.usage);
           const reasoningText = stepResult.reasoning?.trim();
-          if (!streamedReasoning && reasoningText) {
-            emitDelta('reasoning-delta', reasoningText);
-          }
-          if (!streamedText && stepResult.text) {
-            emitDelta('text-delta', stepResult.text);
-          }
-          emitDelta('done', '');
+          const trimmedText = stepResult.text.trim();
+          const shouldEscalateToAgentLoop =
+            !trimmedText
+            && perception.emotionLevel !== 'crisis'
+            && stepResult.toolCalls.length > 0;
 
-          return {
-            ok: true,
-            status: 'completed',
-            runId,
-            sessionId,
-            assistantMessageId,
-            route: 'fast_path',
-            emotionLevel: perception.emotionLevel,
-            circadianWindow: perception.circadianWindow,
-            surface: stepResult.surface,
-            replyText: stepResult.text,
-            ...(reasoningText ? { reasoning: reasoningText } : {}),
-            toolTrace: [],
-            usageSummary: finalizeUsageSummary(usageSummary, startedAtMs),
-            error: null,
-          };
+          if (shouldEscalateToAgentLoop) {
+            fastPathFallbackUsage = usageSummary;
+          } else {
+            const finalReplyText = trimmedText
+              ? stepResult.text
+              : '我刚刚没有整理出完整回复，你可以换种说法再发一次，我马上继续帮你处理。';
+            if (!streamedReasoning && reasoningText) {
+              emitDelta('reasoning-delta', reasoningText);
+            }
+            if (!trimmedText || !streamedText) {
+              emitDelta('text-delta', finalReplyText);
+            }
+            emitDelta('done', '');
+
+            return {
+              ok: true,
+              status: 'completed',
+              runId,
+              sessionId,
+              assistantMessageId,
+              route: 'fast_path',
+              emotionLevel: perception.emotionLevel,
+              circadianWindow: perception.circadianWindow,
+              surface: stepResult.surface,
+              replyText: finalReplyText,
+              ...(reasoningText ? { reasoning: reasoningText } : {}),
+              toolTrace: [],
+              usageSummary: finalizeUsageSummary(usageSummary, startedAtMs),
+              error: null,
+            };
+          }
         } catch (error) {
           const normalizedError = normalizeProviderError(error, effectiveSignal);
           const capturedReasoning = readErrorReasoning(error);
@@ -1819,7 +1848,7 @@ export const runAgentLoop = async (
           allowedTools: normalizedAllowedTools,
           isProactiveSuggestion: input.isProactiveSuggestion,
           incognito: input.incognito === true,
-          route: perception.route,
+          route: fastPathFallbackUsage ? 'agent_loop' : perception.route,
           emotionLevel: perception.emotionLevel,
           circadianWindow: perception.circadianWindow,
           nowIso,
@@ -1837,7 +1866,7 @@ export const runAgentLoop = async (
           frozenTools,
           messages: initialMessages,
           toolTrace: [],
-          usageSummary: createEmptyUsageSummary(),
+          usageSummary: fastPathFallbackUsage ?? createEmptyUsageSummary(),
           readCache: new Map(),
           recentCallSignatures: [],
           consecutiveFailureCount: 0,

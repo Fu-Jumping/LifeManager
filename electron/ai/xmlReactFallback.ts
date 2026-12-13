@@ -3,6 +3,12 @@ import type { AgentToolCall, AgentToolDefinition } from './agentToolTypes';
 const TOOL_CALL_OPEN_TAG = '<tool_call>';
 const TOOL_CALL_CLOSE_TAG = '</tool_call>';
 const TOOL_CALL_BLOCK_REGEX = /```(?:xml|json)?\s*<tool_call\b[^>]*>([\s\S]*?)<\/tool_call>\s*```|<tool_call\b[^>]*>([\s\S]*?)<\/tool_call>/gi;
+const DSML_CALLS_BLOCK_REGEX = /```(?:xml|dsml)?\s*<[｜|]DSML[｜|]\s*(?:function_)?calls\b[^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]\s*(?:function_)?calls>\s*```|<[｜|]DSML[｜|]\s*(?:function_)?calls\b[^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]\s*(?:function_)?calls>/gi;
+const DSML_INVOKE_REGEX = /<[｜|]DSML[｜|]\s*invoke\s+name="([^"]+)"[^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]\s*invoke>/gi;
+const DSML_PARAMETER_REGEX = /<[｜|]DSML[｜|]\s*parameter\s+name="([^"]+)"(?:\s+string="(true|false)")?[^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]\s*parameter>/gi;
+const DSML_OPEN_TAG_REGEX = /<[｜|]DSML[｜|]/i;
+const DSML_CLOSE_TAG_REGEX = /<\/[｜|]DSML[｜|]\s*(?:function_)?calls>/i;
+const UNCLOSED_TOOL_MARKUP_REGEX = /(?:<tool_call\b[\s\S]*$|<[｜|]DSML[｜|][\s\S]*$)/gi;
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -208,8 +214,83 @@ export const buildXmlReactToolInstructions = (
   ].join('\n');
 };
 
+const normalizeVisibleMarkupText = (rawText: string): string =>
+  rawText
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+const parseDsmlInvokesFromContent = (
+  innerContent: string,
+  toolCalls: AgentToolCall[],
+): boolean => {
+  let matchedAny = false;
+  DSML_INVOKE_REGEX.lastIndex = 0;
+  let invokeMatch: RegExpExecArray | null = DSML_INVOKE_REGEX.exec(innerContent);
+  while (invokeMatch !== null) {
+    matchedAny = true;
+    const name = (invokeMatch[1] ?? '').trim();
+    const body = invokeMatch[2] ?? '';
+    const args: Record<string, unknown> = {};
+
+    DSML_PARAMETER_REGEX.lastIndex = 0;
+    let paramMatch: RegExpExecArray | null = DSML_PARAMETER_REGEX.exec(body);
+    while (paramMatch !== null) {
+      const paramName = (paramMatch[1] ?? '').trim();
+      const isStringAttr = paramMatch[2];
+      const rawParamValue = (paramMatch[3] ?? '').trim();
+      if (paramName) {
+        if (isStringAttr === 'false') {
+          try {
+            args[paramName] = JSON.parse(rawParamValue);
+          } catch {
+            args[paramName] = rawParamValue;
+          }
+        } else {
+          args[paramName] = rawParamValue;
+        }
+      }
+      paramMatch = DSML_PARAMETER_REGEX.exec(body);
+    }
+
+    const id = `dsml_call_${toolCalls.length + 1}`;
+    if (!name) {
+      toolCalls.push({
+        id,
+        name: '',
+        argumentsRaw: body,
+        parseError: 'Missing tool name in DSML invoke block',
+      });
+    } else {
+      toolCalls.push({
+        id,
+        name,
+        argumentsRaw: JSON.stringify(args),
+        argumentsParsed: args,
+      });
+    }
+    invokeMatch = DSML_INVOKE_REGEX.exec(innerContent);
+  }
+  return matchedAny;
+};
+
 /**
- * 提取响应文本中的全部 <tool_call>...</tool_call> 块并返回去除标签后的可见文本。
+ * 剥离模型正文中残留的内部工具指令标记（<tool_call> 与 DeepSeek DSML 调用块），防止原样展示给用户。
+ */
+export const stripInternalToolMarkup = (text: string): string => {
+  if (!text) {
+    return '';
+  }
+
+  let cleaned = text.replace(TOOL_CALL_BLOCK_REGEX, '');
+  cleaned = cleaned.replace(DSML_CALLS_BLOCK_REGEX, '');
+  cleaned = cleaned.replace(DSML_INVOKE_REGEX, '');
+  cleaned = cleaned.replace(UNCLOSED_TOOL_MARKUP_REGEX, '');
+  return normalizeVisibleMarkupText(cleaned);
+};
+
+/**
+ * 提取响应文本中的全部 <tool_call>...</tool_call> 与 DeepSeek DSML 工具调用块，并返回去除标签后的可见文本。
  */
 export const parseXmlToolCalls = (
   text: string,
@@ -233,13 +314,25 @@ export const parseXmlToolCalls = (
   }
   visibleText += text.slice(visibleIndex);
 
-  const normalizedVisible = visibleText
-    .replace(/\r\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  let afterDsmlVisible = '';
+  let dsmlVisibleIndex = 0;
+  DSML_CALLS_BLOCK_REGEX.lastIndex = 0;
+  let dsmlMatch: RegExpExecArray | null = DSML_CALLS_BLOCK_REGEX.exec(visibleText);
+  while (dsmlMatch !== null) {
+    afterDsmlVisible += visibleText.slice(dsmlVisibleIndex, dsmlMatch.index);
+    const inner = dsmlMatch[1] ?? dsmlMatch[2] ?? '';
+    parseDsmlInvokesFromContent(inner, toolCalls);
+    dsmlVisibleIndex = dsmlMatch.index + dsmlMatch[0].length;
+    dsmlMatch = DSML_CALLS_BLOCK_REGEX.exec(visibleText);
+  }
+  afterDsmlVisible += visibleText.slice(dsmlVisibleIndex);
+
+  if (DSML_OPEN_TAG_REGEX.test(afterDsmlVisible)) {
+    parseDsmlInvokesFromContent(afterDsmlVisible, toolCalls);
+  }
 
   return {
-    visibleText: normalizedVisible,
+    visibleText: stripInternalToolMarkup(afterDsmlVisible),
     toolCalls,
   };
 };
@@ -250,41 +343,86 @@ export interface XmlToolTagStreamFilter {
 }
 
 /**
- * 创建流式 XML 工具标签过滤器：即使 <tool_call> 或 </tool_call> 被从任意位置切断跨 chunk 到达，
- * 也不会把标签及其内部 JSON 提前透传给 onVisibleDelta。
+ * 创建流式内部工具标签过滤器：即使 <tool_call> 或 <｜DSML｜...> 被从任意位置切断跨 chunk 到达，
+ * 也不会把标签及其内部指令提前透传给 onVisibleDelta。
  */
 export const createXmlToolTagStreamFilter = (
   onVisibleDelta: (chunk: string) => void,
 ): XmlToolTagStreamFilter => {
   let buffer = '';
-  let inToolCall = false;
+  let activeMarkupKind: 'xml' | 'dsml' | null = null;
 
-  const findPartialTagTailStart = (candidateBuffer: string, targetTag: string): number => {
+  const OPEN_TAG_PREFIX_TARGETS = [TOOL_CALL_OPEN_TAG, '<｜dsml｜', '<|dsml|'];
+
+  const findPartialOpenTailStart = (candidateBuffer: string): number => {
     const lastLtIndex = candidateBuffer.lastIndexOf('<');
     if (lastLtIndex < 0) {
       return -1;
     }
 
     const tailLower = candidateBuffer.slice(lastLtIndex).toLowerCase();
-    if (tailLower.length < targetTag.length && targetTag.startsWith(tailLower)) {
-      return lastLtIndex;
+    for (const targetTag of OPEN_TAG_PREFIX_TARGETS) {
+      if (tailLower.length < targetTag.length && targetTag.startsWith(tailLower)) {
+        return lastLtIndex;
+      }
     }
 
     return -1;
   };
 
+  const findPartialCloseTailStart = (
+    candidateBuffer: string,
+    kind: 'xml' | 'dsml',
+  ): number => {
+    const lastClosePrefixIndex = candidateBuffer.lastIndexOf('</');
+    if (lastClosePrefixIndex < 0) {
+      return -1;
+    }
+
+    const tailLower = candidateBuffer.slice(lastClosePrefixIndex).toLowerCase();
+    if (kind === 'xml') {
+      return tailLower.length < TOOL_CALL_CLOSE_TAG.length && TOOL_CALL_CLOSE_TAG.startsWith(tailLower)
+        ? lastClosePrefixIndex
+        : -1;
+    }
+
+    if (
+      /^<\/(?:[｜|](?:d(?:s(?:m(?:l(?:[｜|][^>]*)?)?)?)?)?)?$/i.test(tailLower)
+    ) {
+      return lastClosePrefixIndex;
+    }
+    return -1;
+  };
+
   const drain = (isFlush: boolean): void => {
     for (;;) {
-      if (!inToolCall) {
+      if (activeMarkupKind === null) {
         const lowerBuffer = buffer.toLowerCase();
-        const openIndex = lowerBuffer.indexOf(TOOL_CALL_OPEN_TAG);
-        if (openIndex >= 0) {
-          const visibleBefore = buffer.slice(0, openIndex);
+        const xmlOpenIndex = lowerBuffer.indexOf(TOOL_CALL_OPEN_TAG);
+        const dsmlOpenMatch = DSML_OPEN_TAG_REGEX.exec(buffer);
+        const dsmlOpenIndex = dsmlOpenMatch ? dsmlOpenMatch.index : -1;
+
+        let chosenKind: 'xml' | 'dsml' | null = null;
+        let chosenIndex = -1;
+        let chosenLength = 0;
+
+        if (xmlOpenIndex >= 0 && (dsmlOpenIndex < 0 || xmlOpenIndex <= dsmlOpenIndex)) {
+          chosenKind = 'xml';
+          chosenIndex = xmlOpenIndex;
+          chosenLength = TOOL_CALL_OPEN_TAG.length;
+        } else if (dsmlOpenIndex >= 0 && dsmlOpenMatch) {
+          chosenKind = 'dsml';
+          chosenIndex = dsmlOpenIndex;
+          chosenLength = dsmlOpenMatch[0].length;
+        }
+
+        if (chosenKind !== null && chosenIndex >= 0) {
+          const visibleBefore = buffer.slice(0, chosenIndex);
           if (visibleBefore) {
             onVisibleDelta(visibleBefore);
           }
-          buffer = buffer.slice(openIndex + TOOL_CALL_OPEN_TAG.length);
-          inToolCall = true;
+          buffer = buffer.slice(chosenIndex + chosenLength);
+          activeMarkupKind = chosenKind;
           continue;
         }
 
@@ -296,7 +434,7 @@ export const createXmlToolTagStreamFilter = (
           return;
         }
 
-        const partialStart = findPartialTagTailStart(buffer, TOOL_CALL_OPEN_TAG);
+        const partialStart = findPartialOpenTailStart(buffer);
         if (partialStart >= 0) {
           const safePrefix = buffer.slice(0, partialStart);
           if (safePrefix) {
@@ -310,21 +448,29 @@ export const createXmlToolTagStreamFilter = (
         return;
       }
 
-      const lowerBuffer = buffer.toLowerCase();
-      const closeIndex = lowerBuffer.indexOf(TOOL_CALL_CLOSE_TAG);
-      if (closeIndex >= 0) {
-        buffer = buffer.slice(closeIndex + TOOL_CALL_CLOSE_TAG.length);
-        inToolCall = false;
-        continue;
+      if (activeMarkupKind === 'xml') {
+        const closeIndex = buffer.toLowerCase().indexOf(TOOL_CALL_CLOSE_TAG);
+        if (closeIndex >= 0) {
+          buffer = buffer.slice(closeIndex + TOOL_CALL_CLOSE_TAG.length);
+          activeMarkupKind = null;
+          continue;
+        }
+      } else {
+        const closeMatch = DSML_CLOSE_TAG_REGEX.exec(buffer);
+        if (closeMatch) {
+          buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
+          activeMarkupKind = null;
+          continue;
+        }
       }
 
       if (isFlush) {
-        // 未闭合的 <tool_call> 在流结束时丢弃残留缓冲区，避免把残片 JSON 吐给用户界面。
+        // 未闭合的内部调用标签在流结束时丢弃残留缓冲区，避免把内部指令残片吐给用户界面。
         buffer = '';
         return;
       }
 
-      const partialCloseStart = findPartialTagTailStart(buffer, TOOL_CALL_CLOSE_TAG);
+      const partialCloseStart = findPartialCloseTailStart(buffer, activeMarkupKind);
       buffer = partialCloseStart >= 0 ? buffer.slice(partialCloseStart) : '';
       return;
     }

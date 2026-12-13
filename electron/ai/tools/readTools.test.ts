@@ -841,4 +841,93 @@ describe('readTools', () => {
       expect(items.map((item) => item.id)).toContain('pr-title-1');
     }
   });
+
+  it('expands scheduled Friday courses in snapshot and records.query dateRange and covers 30d countdowns (ISS-032, ISS-033)', async () => {
+    const snapshot = buildSampleSnapshot();
+    snapshot.semesters = [
+      {
+        id: 'sem-2026-fall',
+        name: '2026年秋季学期',
+        startDate: '2026-09-07',
+        totalWeeks: 20,
+        isCurrent: true,
+        createdAt: '2026-09-01T00:00:00.000Z',
+        updatedAt: '2026-09-01T00:00:00.000Z',
+      },
+    ];
+    snapshot.courses = [
+      {
+        id: 'course-math',
+        semesterId: 'sem-2026-fall',
+        name: '高等数学',
+        teacher: '张教授',
+        defaultLocation: '二教 201',
+        color: '#2563eb',
+        schedule: [{ id: 's1', dayOfWeek: 5, startTime: '08:00', endTime: '09:40', startWeek: 1, endWeek: 18, weekType: 'all' }],
+        createdAt: '2026-09-01T08:00:00.000Z',
+        updatedAt: '2026-09-01T08:00:00.000Z',
+        deletedAt: null,
+      },
+      {
+        id: 'course-ds',
+        semesterId: 'sem-2026-fall',
+        name: '数据结构',
+        teacher: '李老师',
+        defaultLocation: '三教 305',
+        color: '#059669',
+        schedule: [{ id: 's2', dayOfWeek: 5, startTime: '14:00', endTime: '15:40', startWeek: 1, endWeek: 18, weekType: 'all' }],
+        createdAt: '2026-09-01T08:00:00.000Z',
+        updatedAt: '2026-09-01T08:00:00.000Z',
+        deletedAt: null,
+      },
+    ];
+    snapshot.countdowns = [
+      {
+        id: 'cd-17d',
+        title: '期末考试周',
+        targetDate: '2026-12-28',
+        category: 'exam',
+        createdAt: '2026-12-01T00:00:00.000Z',
+      },
+    ];
+
+    const bus = createAgentToolRegistry(
+      createReadTools({
+        getSnapshot: () => snapshot,
+        now: () => '2026-12-11T09:00:00+08:00',
+      }),
+    );
+
+    const snapRes = await bus.executeToolCall(
+      { id: 'snap-courses', name: 'context.get_daily_snapshot', args: { date: '2026-12-11' } },
+      makeContext(),
+    );
+    expect(snapRes.kind).toBe('ok');
+    if (snapRes.kind === 'ok') {
+      const data = snapRes.data as {
+        courses: { count: number; items: Array<{ name: string; location: string | null }> };
+        upcomingCountdowns: Array<{ id: string; daysRemaining: number }>;
+      };
+      expect(data.courses.count).toBe(2);
+      expect(data.courses.items.map((c) => c.name)).toEqual(['高等数学', '数据结构']);
+      expect(data.courses.items[0]?.location).toBe('二教 201');
+      expect(data.upcomingCountdowns).toEqual([
+        expect.objectContaining({ id: 'cd-17d', daysRemaining: 17 }),
+      ]);
+    }
+
+    const fridayCourses = await bus.executeToolCall(
+      {
+        id: 'q-fri-courses',
+        name: 'records.query',
+        args: { collection: 'courses', dateRange: { start: '2026-12-11', end: '2026-12-11' } },
+      },
+      makeContext(),
+    );
+    expect(fridayCourses.kind).toBe('ok');
+    if (fridayCourses.kind === 'ok') {
+      const items = (fridayCourses.data as { items: Array<{ name: string }> }).items;
+      expect(items.map((c) => c.name).sort()).toEqual(['数据结构', '高等数学']);
+    }
+  });
 });

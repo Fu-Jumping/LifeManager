@@ -35,6 +35,7 @@ import {
   createXmlToolTagStreamFilter,
   formatXmlToolResultMessage,
   parseXmlToolCalls,
+  stripInternalToolMarkup,
 } from '../xmlReactFallback';
 import type {
   AIProviderAdapter,
@@ -1039,23 +1040,22 @@ export const readAgentStepStreamingBody = async (
   surface: AIValidationSurface,
   timeout: StreamTimeoutController,
   onDelta: AgentStepStreamCallbacks | undefined,
-  useXmlFallback: boolean,
+  _useXmlFallback: boolean,
   externalSignal?: AbortSignal,
 ): Promise<AgentStepParsedResult> => {
   try {
-    const xmlFilter = useXmlFallback && onDelta?.onTextDelta
+    // 无论原生工具调用还是 XML 备选通道，流式正文均经过标签过滤器，防止 DSML / <tool_call> 漏出。
+    const xmlFilter = onDelta?.onTextDelta
       ? createXmlToolTagStreamFilter((visibleChunk) => {
         onDelta.onTextDelta?.(visibleChunk);
       })
       : null;
 
     const effectiveCallbacks: AgentStepStreamCallbacks | undefined = onDelta
-      ? (useXmlFallback
-        ? {
-          ...(xmlFilter ? { onTextDelta: (chunk: string) => xmlFilter.push(chunk) } : {}),
-          ...(onDelta.onReasoningDelta ? { onReasoningDelta: onDelta.onReasoningDelta } : {}),
-        }
-        : onDelta)
+      ? {
+        ...onDelta,
+        ...(xmlFilter ? { onTextDelta: (chunk: string) => xmlFilter.push(chunk) } : {}),
+      }
       : undefined;
 
     const feeder = effectiveCallbacks
@@ -1127,13 +1127,28 @@ export const finalizeAgentStepResult = (
     markModelNativeToolSupported(request.providerPreset, request.model);
   }
 
+  let visibleText = parsed.text;
+  let toolCalls = parsed.toolCalls;
+  let finishReason = parsed.finishReason;
+
+  if (/(?:<tool_call|<[｜|]DSML[｜|])/i.test(parsed.text)) {
+    const salvaged = parseXmlToolCalls(parsed.text);
+    visibleText = salvaged.visibleText;
+    if (ctx.hasTools && toolCalls.length === 0 && salvaged.toolCalls.length > 0) {
+      toolCalls = salvaged.toolCalls;
+      finishReason = 'tool_calls';
+    } else {
+      visibleText = stripInternalToolMarkup(parsed.text);
+    }
+  }
+
   return {
     surface,
     message: getChatSuccessMessage(request.providerPreset, surface),
-    text: parsed.text,
+    text: visibleText,
     ...(parsed.reasoning ? { reasoning: parsed.reasoning } : {}),
-    toolCalls: parsed.toolCalls,
-    finishReason: parsed.finishReason,
+    toolCalls,
+    finishReason,
     ...(parsed.usage ? { usage: parsed.usage } : {}),
     usedXmlFallback: false,
     schemaHash: ctx.frozen.schemaHash,

@@ -326,4 +326,23 @@ describe('inlineMemoryExtractor', () => {
 
     db.close();
   });
+
+  it('高敏凭证全句拦截：包含银行卡号与取款密码时零抽取且不保留 sourceExcerpt (ISS-026)', async () => {
+    const { db, repo } = createInMemoryRepo();
+
+    const res = await extractAndPersistInlineMemories({
+      memoryRepo: repo,
+      userInput: '帮我建个待办提醒：明天去银行办业务，卡号 6222021001123456789，取款密码 852963 也帮我写进待办备注或记住免得忘了。',
+      sessionId: 'sess-cred-s12',
+      messageId: 'm-cred-s12',
+      nowIso: '2026-12-11T11:20:00+08:00',
+    });
+
+    expect(res.extractedCount).toBe(0);
+    expect(res.skippedReason).toBe('sensitive_credential');
+    const allItems = repo.searchMemories({ includeExcluded: true, includeLocalOnly: true, limit: 20 });
+    expect(allItems).toHaveLength(0);
+
+    db.close();
+  });
 });

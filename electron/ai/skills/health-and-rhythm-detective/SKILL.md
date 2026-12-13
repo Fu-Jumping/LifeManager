@@ -10,7 +10,13 @@ allowed-tools:
   - journal.read_range
   - records.search_fulltext
   - memory.search
+  - memory.list_commitments
+  - memory.save_commitment
   - profile.get
+  - diet.create
+  - water.setAmount
+  - sleep.upsert
+  - journal.appendDailySummary
   - skills.load
   - skills.read_reference
 description: "先调 patterns.correlate 查作息饮食关联，样本<5天必声明。[不触发] 纯崩溃求安慰。"

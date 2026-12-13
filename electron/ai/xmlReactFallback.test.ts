@@ -6,6 +6,7 @@ import {
   createXmlToolTagStreamFilter,
   formatXmlToolResultMessage,
   parseXmlToolCalls,
+  stripInternalToolMarkup,
 } from './xmlReactFallback';
 
 describe('xmlReactFallback', () => {
@@ -113,5 +114,55 @@ describe('xmlReactFallback', () => {
     expect(formatXmlToolResultMessage('get_tasks', '{"count":2}')).toBe(
       '<tool_result name="get_tasks">{"count":2}</tool_result>',
     );
+  });
+
+  it('parses DeepSeek DSML tool calls and strips unclosed DSML fragments from visible text (ISS-024)', () => {
+    const dsmlSample = [
+      '我先查一下你的设置。',
+      '<｜DSML｜ calls>',
+      '<｜DSML｜ invoke name="skills.load">',
+      '<｜DSML｜ parameter name="name" string="true">memory-and-profile-steward</｜DSML｜ parameter>',
+      '</｜DSML｜ invoke>',
+      '<｜DSML｜ invoke name="water.setAmount">',
+      '<｜DSML｜ parameter name="amount" string="false">350</｜DSML｜ parameter>',
+      '</｜DSML｜ invoke>',
+      '</｜DSML｜ calls>',
+      '马上帮你核对。',
+    ].join('\n');
+
+    const parsed = parseXmlToolCalls(dsmlSample);
+    expect(parsed.visibleText).toBe('我先查一下你的设置。\n\n马上帮你核对。');
+    expect(parsed.toolCalls).toEqual([
+      {
+        id: 'dsml_call_1',
+        name: 'skills.load',
+        argumentsRaw: '{"name":"memory-and-profile-steward"}',
+        argumentsParsed: { name: 'memory-and-profile-steward' },
+      },
+      {
+        id: 'dsml_call_2',
+        name: 'water.setAmount',
+        argumentsRaw: '{"amount":350}',
+        argumentsParsed: { amount: 350 },
+      },
+    ]);
+
+    expect(stripInternalToolMarkup('前缀\n<｜DSML｜ calls>\n<｜DSML｜ invoke name="a">')).toBe('前缀');
+  });
+
+  it('filters DSML blocks split across arbitrary SSE chunks without leaking markup (ISS-024)', () => {
+    const emitted: string[] = [];
+    const filter = createXmlToolTagStreamFilter((chunk) => emitted.push(chunk));
+
+    const full = '先查看一下。\n<｜DSML｜ calls>\n<｜DSML｜ invoke name="records.query"><｜DSML｜ parameter name="collection" string="true">courses</｜DSML｜ parameter></｜DSML｜ invoke>\n</｜DSML｜ calls>\n查完了。';
+    for (let i = 0; i < full.length; i += 3) {
+      filter.push(full.slice(i, i + 3));
+    }
+    filter.flush();
+
+    const joined = emitted.join('');
+    expect(joined).toBe('先查看一下。\n\n查完了。');
+    expect(joined).not.toContain('DSML');
+    expect(joined).not.toContain('records.query');
   });
 });

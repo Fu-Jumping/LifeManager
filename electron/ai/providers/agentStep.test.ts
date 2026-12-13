@@ -682,7 +682,50 @@ describe('provider runAgentStep', () => {
       signal: preAborted.signal,
       systemPrompt: 'sys',
       messages: [{ role: 'user', content: 'hi' }],
-    })).rejects.toBeInstanceOf(ProviderRunCancelledError);
+    })).rejects.toThrow(ProviderRunCancelledError);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('filters leaked DSML markup during native streaming and salvages DSML tool calls (ISS-024)', async () => {
+    const sseChunks = [
+      'data: {"choices":[{"delta":{"content":"先核对一下。\\n<｜DSML｜"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":" calls>\\n<｜DSML｜ invoke name=\\"get_tasks\\">\\n<｜DSML｜ parameter name=\\"date\\" string=\\"true\\">2026-12-10</｜DSML｜ parameter>\\n</｜DSML｜ invoke>\\n</｜DSML｜ calls>"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"\\n稍候。"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ];
+    const fetchMock = vi.fn(async () => new Response(sseChunks.join(''), {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    }));
+
+    const streamedText: string[] = [];
+    const provider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+    const result = await provider.runAgentStep!({
+      providerPreset: 'siliconflow',
+      baseUrl: 'https://api.siliconflow.cn/v1',
+      model: 'deepseek-ai/DeepSeek-V4.1-Flash',
+      apiKey: 'sk-sf',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: '查任务' }],
+      onDelta: {
+        onTextDelta: (chunk) => streamedText.push(chunk),
+      },
+    });
+
+    expect(streamedText.join('')).not.toContain('DSML');
+    expect(streamedText.join('')).not.toContain('invoke');
+    expect(result.text).toBe('先核对一下。\n\n稍候。');
+    expect(result.finishReason).toBe('tool_calls');
+    expect(result.toolCalls).toEqual([
+      {
+        id: 'dsml_call_1',
+        name: 'get_tasks',
+        argumentsRaw: '{"date":"2026-12-10"}',
+        argumentsParsed: { date: '2026-12-10' },
+      },
+    ]);
   });
 });

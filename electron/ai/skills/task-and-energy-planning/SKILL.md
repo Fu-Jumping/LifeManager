@@ -17,6 +17,14 @@ allowed-tools:
   - tasks.batch_update
   - course.upsert
   - course.setException
+  - diet.create
+  - water.setAmount
+  - sleep.upsert
+  - journal.appendDailySummary
+  - habit.checkIn
+  - focusLog.create
+  - progress.log
+  - countdown.upsert
   - skills.load
   - skills.read_reference
 description: "先调 planning.get_energy_budget 读课表睡眠再排期改期。[不触发] 学科答疑或项目里程碑。"

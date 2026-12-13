@@ -392,14 +392,16 @@ export const createAIAgentService = (
         tailSections.push(assembled);
       }
     }
-    const suggestedSkills = suggestSkillsForTurn({
-      input: input.input,
-      emotionLevel: perception.emotionLevel,
-      catalog: skillCatalog,
-    });
-    const skillTailHint = formatSkillRoutingTailHint(suggestedSkills);
-    if (skillTailHint) {
-      tailSections.push(skillTailHint);
+    if (perception.route === 'agent_loop') {
+      const suggestedSkills = suggestSkillsForTurn({
+        input: input.input,
+        emotionLevel: perception.emotionLevel,
+        catalog: skillCatalog,
+      });
+      const skillTailHint = formatSkillRoutingTailHint(suggestedSkills);
+      if (skillTailHint) {
+        tailSections.push(skillTailHint);
+      }
     }
     if (tailSections.length > 0) {
       memoryTailContext = tailSections.join('\n\n');

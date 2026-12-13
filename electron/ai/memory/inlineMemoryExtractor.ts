@@ -801,7 +801,19 @@ export const extractAndPersistInlineMemories = async (
   }
 
   const nowIso = input.nowIso ?? new Date().toISOString();
-  const sanitized = sanitizeUserUtteranceForMemory(input.userInput ?? '');
+  const rawInput = input.userInput ?? '';
+  const sanitized = sanitizeUserUtteranceForMemory(rawInput);
+  if (
+    containsSensitiveCredential(rawInput).matched
+    || containsSensitiveCredential(sanitized).matched
+  ) {
+    return {
+      extractedCount: 0,
+      invalidatedIds: [],
+      proposedFieldKeys: [],
+      skippedReason: 'sensitive_credential',
+    };
+  }
   if (!sanitized) {
     return {
       extractedCount: 0,
@@ -916,6 +928,7 @@ export const extractAndPersistInlineMemories = async (
     const candidateText = [
       candidate.title,
       candidate.content,
+      candidate.excerpt,
       candidate.profileField?.valueText ?? '',
     ].join('\n');
     if (containsSensitiveCredential(candidateText).matched) {

@@ -526,6 +526,8 @@ describe('memoryGuards', () => {
       'API Key: sk-1234567890abcdef123456',
       '密钥 pk-testtoken_12345678901234',
       '信用卡卡号 6222021001123456789',
+      '卡号 6222021001123456789，取款密码 852963 也帮我记住',
+      '明天去银行，6222021001123456789',
     ];
     for (const sample of blockedSamples) {
       expect(containsSensitiveCredential(sample).matched, `应拦截凭证: ${sample}`).toBe(true);

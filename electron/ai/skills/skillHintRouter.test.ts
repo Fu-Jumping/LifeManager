@@ -147,4 +147,30 @@ describe('skillHintRouter', () => {
       }),
     ).toEqual(['notes-knowledge-curator']);
   });
+
+  it('ignores negated formatting requests and diverts distressed explicit capture away from read-only emotional lock (ISS-028, ISS-032)', () => {
+    expect(
+      suggestSkillsForTurn({
+        input: '千万别画表格，也别画流程图，用几句纯文字告诉我今天周五有哪几门课？',
+        emotionLevel: 'neutral',
+        catalog,
+      }),
+    ).toEqual([]);
+
+    expect(
+      suggestSkillsForTurn({
+        input: '今天真是太绝望了快崩溃了，刚吃了一碗14元小馄饨，喝了300ml水，帮我一并记进日记里。',
+        emotionLevel: 'distressed',
+        catalog,
+      }),
+    ).toEqual(['brain-dump-triage']);
+
+    expect(
+      suggestSkillsForTurn({
+        input: '今天又累又崩溃，先记一下晚饭吃了牛肉面、喝了400ml水、写进日记里。',
+        emotionLevel: 'stressed',
+        catalog,
+      }),
+    ).toEqual(['brain-dump-triage']);
+  });
 });

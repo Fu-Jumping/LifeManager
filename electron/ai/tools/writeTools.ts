@@ -1469,7 +1469,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
   const sleepUpsertTool = buildWriteTool({
     name: 'sleep.upsert',
-    description: '记录或更新睡眠（若目标日期已有记录则自动升为确认）',
+    description: '记录或更新睡眠（必须由用户明确告知具体入睡/起床时刻，严禁在用户只说“睡了几个钟”时自行编造时刻；若目标日期已有记录则自动升为确认）',
     label: '记录/更新睡眠',
     defaultRiskTier: 'tier_a',
     parameters: buildObjectSchema(['bedtime', 'wakeTime'], {
@@ -1594,6 +1594,23 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       };
     },
     prepare: (args, snapshot, ctx, nowIso) => {
+      const userText = (ctx.userInput ?? '').trim();
+      const isApprovedResume = Boolean(ctx.approvedToolCallIds?.has(ctx.currentToolCallId ?? ''));
+      const mentionsFuzzySleepDuration =
+        /(?:睡了|睡觉|昨晚睡|睡).{0,10}(?:[一二三四五六七八九十两半\d]+(?:\.\d+)?)\s*(?:个?多?小?时|个?多?钟头?)/u.test(userText);
+      const hasExplicitSleepClock =
+        /(?:[01]?\d|2[0-3])[:：][0-5]\d/u.test(userText)
+        || /(?:[零一二三四五六七八九十两\d]+)\s*点(?:\s*(?:半|\d{1,2}\s*分?))?/u.test(userText);
+      if (!isApprovedResume && userText && mentionsFuzzySleepDuration && !hasExplicitSleepClock) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'invalid_args',
+            '用户只说了大致睡眠时长，未提供具体的入睡或起床时间点。严禁自行推算或编造时刻，请先温柔追问具体大概几点睡、几点起后再记录。',
+            false,
+          ),
+        };
+      }
       const date = (args.date as string | undefined) ?? resolveDefaultDate(ctx, nowIso);
       const bedTime = args.bedTime as string;
       const wakeTime = args.wakeTime as string;
@@ -1833,9 +1850,32 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         },
       };
     },
-    prepare: (args, _snapshot, ctx, nowIso) => {
+    prepare: (args, snapshot, ctx, nowIso) => {
       const date = (args.date as string | undefined) ?? resolveDefaultDate(ctx, nowIso);
       const mealType = args.type as MealType;
+      const normalizeDietName = (raw: string): string => raw.trim().replace(/\s+/g, '').toLowerCase();
+      const targetName = normalizeDietName(args.name as string);
+      const isConfirmedRepeat = /(?:确实|真的|再记|重复记录|再来一|继续记|仍然记)/u.test(ctx.userInput ?? '');
+      const duplicateMeal = !isConfirmedRepeat
+        ? (snapshot.dietRecords ?? []).find(
+            (rec) =>
+              !rec.deletedAt
+              && rec.date === date
+              && rec.type === mealType
+              && normalizeDietName(rec.name) === targetName,
+          )
+        : undefined;
+      if (duplicateMeal) {
+        const costNote = typeof duplicateMeal.cost === 'number' ? `（${duplicateMeal.cost} 元）` : '';
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'invalid_args',
+            `检测到 ${date} 同餐次已存在完全相同的饮食记录「${duplicateMeal.name}」${costNote}，请先向用户查重提醒并核实是否为重复记账，切勿直接重复写入。`,
+            false,
+          ),
+        };
+      }
       const defaultTimeMap: Record<MealType, string> = {
         breakfast: '08:00',
         lunch: '12:00',
@@ -1947,7 +1987,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
 
   const waterSetAmountTool = buildWriteTool({
     name: 'water.setAmount',
-    description: '新增饮水记录条目并更新当日饮水总量（保留既有 goal 与 intakes）',
+    description: '新增饮水记录条目并更新当日饮水总量（用户只说“一杯水/一大杯水”未给毫升数时严禁估算，先追问具体毫升数）',
     label: '记录饮水',
     defaultRiskTier: 'tier_a',
     parameters: buildObjectSchema(['amount'], {
@@ -1990,6 +2030,22 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       };
     },
     prepare: (args, snapshot, ctx, nowIso) => {
+      const userText = (ctx.userInput ?? '').trim();
+      const mentionsFuzzyContainer =
+        /(?:喝|灌)了?.{0,8}(?:一|两|二|三|四|五|几|\d+)\s*(?:大|小|满|温|热|冰)?(?:杯|瓶|口|壶)/u.test(userText);
+      const hasExplicitWaterVolume =
+        /(?:\d+(?:\.\d+)?|半)\s*(?:ml|毫升|cc|l|升)/iu.test(userText)
+        || /(?:杯|瓶).{0,4}\d{2,4}/u.test(userText);
+      if (userText && mentionsFuzzyContainer && !hasExplicitWaterVolume) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'invalid_args',
+            '用户只描述了大致杯数或一口，未提供具体饮水毫升数。严禁自行按 250ml/300ml/750ml 估算写入，请先温柔追问大概多少毫升后再记录饮水。',
+            false,
+          ),
+        };
+      }
       const date = (args.date as string | undefined) ?? resolveDefaultDate(ctx, nowIso);
       const amount = args.amount as number;
       const defaultGoal = snapshot.settings?.diet?.dailyWaterGoal ?? 2000;
@@ -2258,6 +2314,16 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
     },
     prepare: (args, snapshot) => {
       const title = args.title as string;
+      if (containsSensitiveCredential(title).matched) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'permission_denied',
+            '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入习惯。',
+            false,
+          ),
+        };
+      }
       const normalizedTitle = title.replace(/\s+/g, ' ').toLocaleLowerCase();
       const duplicate = (snapshot.habits ?? []).find(
         (h) =>
@@ -3850,6 +3916,18 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       };
     },
     prepare: (args, snapshot) => {
+      if (
+        containsSensitiveCredential(`${args.title as string}\n${(args.motto as string | undefined) ?? ''}`).matched
+      ) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'permission_denied',
+            '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入倒计时。',
+            false,
+          ),
+        };
+      }
       const countdowns = snapshot.countdowns ?? [];
       let existing: Countdown | undefined;
       if (args.countdownId) {
@@ -4082,6 +4160,17 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             };
           }
         }
+      }
+
+      if (typeof args.note === 'string' && containsSensitiveCredential(args.note).matched) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'permission_denied',
+            '检测到疑似明文密码、密钥或敏感凭证，出于安全红线禁止写入项目进度备注。',
+            false,
+          ),
+        };
       }
 
       if (!task.progressConfig) {
