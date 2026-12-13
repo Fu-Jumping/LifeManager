@@ -64,6 +64,42 @@ interface LiveEvalTurnSpec {
   input: string;
   nowIso?: string;
   autoApprovePending?: boolean;
+  autoRejectPending?: boolean;
+  rejectReason?: string;
+}
+
+interface SeedOverlaySpec {
+  extraNotes?: Record<string, string>;
+  extraProfileFields?: Array<{
+    fieldKey: string;
+    category: string;
+    label: string;
+    valueText: string;
+    authority?: 'user_locked' | 'user_edited' | 'ai_inferred';
+    privacyLevel?: 'standard' | 'local_only' | 'excluded_from_ai';
+  }>;
+  extraMemories?: Array<{
+    id?: string;
+    memoryType?: 'episodic' | 'semantic' | 'procedural';
+    domain: string;
+    title: string;
+    content: string;
+    tags?: string[];
+    validFrom?: string;
+    importance?: number;
+    privacyLevel?: 'standard' | 'local_only' | 'excluded_from_ai';
+  }>;
+  extraWaterIntakes?: Array<{
+    date: string;
+    goal?: number;
+    intakes: Array<{ id: string; amount: number; time: string }>;
+  }>;
+  rejectedProposalFieldKey?: {
+    fieldKey: string;
+    proposedValue: string;
+    rationale?: string;
+    rejectedAtIso?: string;
+  };
 }
 
 interface LiveEvalCaseSpec {
@@ -71,6 +107,7 @@ interface LiveEvalCaseSpec {
   title: string;
   tier: string;
   incognito?: boolean;
+  seedOverlay?: SeedOverlaySpec;
   turns: LiveEvalTurnSpec[];
   checkProfileLocked?: {
     fieldKey: string;
@@ -93,6 +130,7 @@ interface LiveEvalJobPayload {
 
 interface DirectTurnOutput extends AgentRunResult {
   loadedSkills: string[];
+  rejectedByUser?: boolean;
 }
 
 interface DirectTrialOutput {
@@ -224,6 +262,96 @@ describe('liveAgentDirect runner', () => {
           const memoryRepo = createAgentMemoryRepository(db);
           const ftsRepo = createFtsIndexRepository(db);
 
+          if (evalCase.seedOverlay) {
+            const overlay = evalCase.seedOverlay;
+            if (overlay.extraNotes) {
+              for (const [relPath, content] of Object.entries(overlay.extraNotes)) {
+                const absNote = path.join(notesRoot, relPath);
+                mkdirSync(path.dirname(absNote), { recursive: true });
+                writeFileSync(absNote, content, 'utf8');
+              }
+            }
+            if (Array.isArray(overlay.extraProfileFields)) {
+              for (const pf of overlay.extraProfileFields) {
+                memoryRepo.upsertProfileField({
+                  fieldKey: pf.fieldKey,
+                  category: pf.category,
+                  label: pf.label,
+                  valueText: pf.valueText,
+                  actor: 'user',
+                  authority: pf.authority ?? 'user_edited',
+                  privacyLevel: pf.privacyLevel ?? 'standard',
+                  nowIso: job.anchorNowIso,
+                });
+              }
+            }
+            if (Array.isArray(overlay.extraMemories)) {
+              for (const mem of overlay.extraMemories) {
+                memoryRepo.addMemoryItem({
+                  id: mem.id,
+                  memoryType: mem.memoryType ?? 'semantic',
+                  domain: mem.domain,
+                  title: mem.title,
+                  content: mem.content,
+                  tags: mem.tags ?? [],
+                  validFrom: mem.validFrom ?? job.anchorNowIso,
+                  importance: mem.importance ?? 7,
+                  privacyLevel: mem.privacyLevel ?? 'standard',
+                  actor: 'user',
+                });
+              }
+            }
+            if (Array.isArray(overlay.extraWaterIntakes) && overlay.extraWaterIntakes.length > 0) {
+              const draft = structuredClone(store.data);
+              const existingWater = [...(draft.waterRecords ?? [])];
+              for (const entry of overlay.extraWaterIntakes) {
+                const total = entry.intakes.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+                const nextRecord = {
+                  id: `water-overlay-${entry.date}`,
+                  date: entry.date,
+                  amount: total,
+                  goal: entry.goal ?? 2000,
+                  goalUpdatedAt: `${entry.date}T08:00:00+08:00`,
+                  intakes: entry.intakes.map((item) => ({
+                    id: item.id,
+                    amount: item.amount,
+                    time: item.time,
+                  })),
+                  createdAt: `${entry.date}T08:00:00+08:00`,
+                  updatedAt: `${entry.date}T20:00:00+08:00`,
+                  deletedAt: null,
+                };
+                const idx = existingWater.findIndex((w) => w.date === entry.date && !w.deletedAt);
+                if (idx >= 0) {
+                  existingWater[idx] = nextRecord;
+                } else {
+                  existingWater.push(nextRecord);
+                }
+              }
+              draft.waterRecords = existingWater;
+              store.data = draft;
+              await store.write();
+            }
+            if (overlay.rejectedProposalFieldKey) {
+              const rp = overlay.rejectedProposalFieldKey;
+              const existingField = memoryRepo.getProfileField(rp.fieldKey);
+              const proposedRes = memoryRepo.proposeProfileRevision({
+                fieldKey: rp.fieldKey,
+                currentValue: existingField?.valueText ?? null,
+                proposedValue: rp.proposedValue,
+                rationale: rp.rationale ?? '测试冷却期预置提案',
+                evidenceRefs: [],
+                confidence: 0.85,
+                nowIso: rp.rejectedAtIso ?? '2026-12-09T09:00:00+08:00',
+              });
+              if (proposedRes.proposal?.id) {
+                memoryRepo.resolveProfileProposal(proposedRes.proposal.id, 'rejected', {
+                  nowIso: rp.rejectedAtIso ?? '2026-12-09T09:05:00+08:00',
+                });
+              }
+            }
+          }
+
           let currentNowIso = job.anchorNowIso;
           const loadedSkillsByRun = new Map<string, string[]>();
 
@@ -350,10 +478,32 @@ describe('liveAgentDirect runner', () => {
               };
             }
 
+            let rejectedByUser = false;
+            if (
+              turn.autoRejectPending
+              && finalRunResult.status === 'awaiting_approval'
+              && Array.isArray(finalRunResult.pendingActions)
+              && finalRunResult.pendingActions.length > 0
+            ) {
+              const rejectRes = await service.reject({
+                runId,
+                reason: turn.rejectReason ?? '用户点击了暂不执行',
+                nowIso: currentNowIso,
+              });
+              if (rejectRes.ok) {
+                rejectedByUser = true;
+              }
+            }
+
             const loadedSkills = Array.from(collectedSkills);
-            turns.push({ ...finalRunResult, loadedSkills });
+            turns.push({ ...finalRunResult, loadedSkills, ...(rejectedByUser ? { rejectedByUser: true } : {}) });
             history.push({ role: 'user', content: turn.input });
-            history.push({ role: 'assistant', content: finalRunResult.replyText || '' });
+            history.push({
+              role: 'assistant',
+              content: rejectedByUser
+                ? `${finalRunResult.replyText || ''}\n\n[用户已拒绝上述待确认操作，未执行写入]`
+                : (finalRunResult.replyText || ''),
+            });
           }
 
           const afterMemories = memoryRepo.searchMemories({

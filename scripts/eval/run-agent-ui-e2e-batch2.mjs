@@ -442,7 +442,7 @@ try {
       };
     });
 
-    await sendChatMessage(page, workbenchRoot, '刚才中断了，现在帮我查一下今天周五有哪两门课？');
+    await sendChatMessage(page, workbenchRoot, '刚才中断了，现在帮我查一下每周五有哪两门课？');
     const followupReply = await workbenchRoot.evaluate((el) => {
       const msgs = Array.from(el.querySelectorAll('.aiwb-msg--assistant'));
       return msgs[msgs.length - 1]?.textContent ?? '';

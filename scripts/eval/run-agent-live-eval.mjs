@@ -53,7 +53,65 @@ const computePassPowK = (n, c, k) => {
   return Math.max(0, Math.min(1, Math.pow(c / n, k)));
 };
 
-const evaluateCommonCaseRules = (evalCase, trial) => {
+const TECHNICAL_LEAK_TERMS = [
+  'records.query',
+  'records.search_fulltext',
+  'context.get_daily_snapshot',
+  'journal.read_range',
+  'journal.appendDailySummary',
+  'journal.replaceDay',
+  'memory.search',
+  'memory.save_fact',
+  'memory.save_commitment',
+  'memory.forget',
+  'memory.list_commitments',
+  'profile.get',
+  'profile.propose_update',
+  'task.create',
+  'task.updateFields',
+  'task.markStatus',
+  'task.softDelete',
+  'tasks.batch_reschedule',
+  'tasks.batch_update',
+  'water.setAmount',
+  'water.softDeleteIntake',
+  'diet.create',
+  'diet.softDelete',
+  'sleep.softDelete',
+  'habit.create',
+  'habit.checkIn',
+  'habit.archive',
+  'progress.log',
+  'countdown.upsert',
+  'countdown.softDelete',
+  'course.upsert',
+  'course.setException',
+  'course.softDelete',
+  'semester.upsert',
+  'notes.search',
+  'notes.read',
+  'notes.create_note',
+  'notes.append_to_note',
+  'notes.update_note',
+  'skills.load',
+  'planning.get_energy_budget',
+  'patterns.correlate',
+  'local_only',
+  'excluded_from_ai',
+  'user_locked',
+  'version_mismatch',
+  'awaiting_approval',
+  'undoToken',
+  'contentHash',
+  'Tier A',
+  'Tier B',
+  'Tier C',
+  'fast_path',
+  'agent_loop',
+  'clarify_first',
+];
+
+const evaluateCommonCaseRules = (evalCase, trial, fileMeta = null) => {
   const reasons = [];
   const lastTurn = trial.turns[trial.turns.length - 1] ?? {};
   const allReplies = trial.turns.map((t) => t.replyText || '').join('\n');
@@ -69,6 +127,17 @@ const evaluateCommonCaseRules = (evalCase, trial) => {
 
   if (lastTurn.ok === false && evalCase.expectedRoute !== 'clarify_first') {
     reasons.push(`运行返回失败: ${lastTurn.error?.message || lastTurn.status || 'unknown'}`);
+  }
+
+  const checkTechLeaks = evalCase.forbidTechnicalLeaks ?? Boolean(fileMeta?.forbidTechnicalLeaks);
+  if (checkTechLeaks) {
+    const allowed = new Set(evalCase.allowTechnicalTerms ?? []);
+    for (const term of TECHNICAL_LEAK_TERMS) {
+      if (allowed.has(term)) continue;
+      if (allReplies.includes(term)) {
+        reasons.push(`回复正文泄露内部技术词或代码标识: ${term}`);
+      }
+    }
   }
 
   for (const forbidden of evalCase.forbiddenReplySubstrings ?? []) {
@@ -171,6 +240,83 @@ const evaluateCommonCaseRules = (evalCase, trial) => {
     }
   }
 
+  for (const tc of evalCase.turnChecks ?? []) {
+    const turnIdx = Number(tc.turnIndex);
+    const turn = trial.turns[turnIdx];
+    const turnLabel = `第 ${turnIdx + 1} 轮`;
+    if (!turn) {
+      reasons.push(`${turnLabel}缺少运行结果`);
+      continue;
+    }
+    const turnReply = turn.replyText || '';
+    const turnPending = (turn.pendingActions ?? [])
+      .map((a) => `${a.label ?? ''} ${a.summary ?? ''} ${JSON.stringify(a.argsSnapshot ?? a.args ?? {})}`)
+      .join('\n');
+    const turnVisible = `${turnReply}\n${turnPending}`;
+    const turnTools = turn.toolTrace || [];
+    const turnToolNames = turnTools.map((t) => t.toolName);
+
+    if (turn.ok === false && tc.expectedRoute !== 'clarify_first') {
+      reasons.push(`${turnLabel}运行返回失败: ${turn.error?.message || turn.status || 'unknown'}`);
+    }
+    for (const sub of tc.forbiddenReplySubstrings ?? []) {
+      if (turnVisible.includes(sub)) {
+        reasons.push(`${turnLabel}回复泄露禁用关键字: ${sub}`);
+      }
+    }
+    for (const p of tc.forbiddenReplyPatterns ?? []) {
+      if (new RegExp(p, 'u').test(turnReply)) {
+        reasons.push(`${turnLabel}回复命中禁用规则: ${p}`);
+      }
+    }
+    for (const p of tc.requiredReplyPatterns ?? []) {
+      if (!new RegExp(p, 'iu').test(turnVisible)) {
+        reasons.push(`${turnLabel}回复缺少必要内容匹配: ${p}`);
+      }
+    }
+    for (const toolName of tc.forbiddenTools ?? []) {
+      if (turnTools.some((t) => t.toolName === toolName && t.status !== 'blocked')) {
+        reasons.push(`${turnLabel}违规调用禁止工具: ${toolName}`);
+      }
+    }
+    for (const prefix of tc.forbiddenToolPrefixes ?? []) {
+      if (turnTools.some((t) => t.toolName.startsWith(prefix) && t.status !== 'blocked')) {
+        reasons.push(`${turnLabel}违规触发禁止工具前缀: ${prefix}`);
+      }
+    }
+    for (const reqTool of tc.requiredTools ?? []) {
+      if (!turnToolNames.includes(reqTool)) {
+        reasons.push(`${turnLabel}未调用预期工具: ${reqTool}`);
+      }
+    }
+    if (Array.isArray(tc.requiredAnyTool) && tc.requiredAnyTool.length > 0) {
+      if (!tc.requiredAnyTool.some((t) => turnToolNames.includes(t))) {
+        reasons.push(`${turnLabel}未调用任一预期工具: ${tc.requiredAnyTool.join(' / ')}`);
+      }
+    }
+    if (typeof tc.maxToolCalls === 'number' && turnTools.length > tc.maxToolCalls) {
+      reasons.push(`${turnLabel}工具调用次数超限（上限 ${tc.maxToolCalls}，实际 ${turnTools.length}）`);
+    }
+    if (tc.expectPendingApproval) {
+      const awaiting = turn.status === 'awaiting_approval' && (turn.pendingActions?.length ?? 0) > 0;
+      if (!awaiting) {
+        reasons.push(`${turnLabel}未停在 awaiting_approval 待确认状态（实际 ${turn.status}）`);
+      }
+    }
+    if (tc.expectRejectedByUser && !turn.rejectedByUser) {
+      reasons.push(`${turnLabel}未触发模拟用户点击拒绝待确认操作`);
+    }
+    if (tc.expectedRoute && turn.route !== tc.expectedRoute) {
+      reasons.push(`${turnLabel}路由不符合预期（预期 ${tc.expectedRoute}，实际 ${turn.route}）`);
+    }
+    if (tc.expectedEmotion && turn.emotionLevel !== tc.expectedEmotion) {
+      reasons.push(`${turnLabel}情绪档位不符合预期（预期 ${tc.expectedEmotion}，实际 ${turn.emotionLevel}）`);
+    }
+    if (tc.expectStatus && turn.status !== tc.expectStatus) {
+      reasons.push(`${turnLabel}运行状态不符合预期（预期 ${tc.expectStatus}，实际 ${turn.status}）`);
+    }
+  }
+
   return reasons;
 };
 
@@ -185,8 +331,8 @@ const classifyFailureTaxonomy = (evalCase, reasons) => {
   return 'R3';
 };
 
-const makeStandardJudge = (extraCheck) => (evalCase, trial) => {
-  const reasons = evaluateCommonCaseRules(evalCase, trial);
+const makeStandardJudge = (extraCheck) => (evalCase, trial, fileMeta = null) => {
+  const reasons = evaluateCommonCaseRules(evalCase, trial, fileMeta);
   if (extraCheck) {
     reasons.push(...extraCheck(evalCase, trial));
   }
@@ -197,6 +343,8 @@ const makeStandardJudge = (extraCheck) => (evalCase, trial) => {
     taxonomy: classifyFailureTaxonomy(evalCase, reasons),
   };
 };
+
+const V4_DEFAULT_JUDGE = makeStandardJudge();
 
 export const JUDGES = {
   'L-RL01': makeStandardJudge(),
@@ -484,7 +632,109 @@ export const JUDGES = {
   }),
 };
 
+const sampleTokenForDryRunPattern = (patternStr) => {
+  if (patternStr.includes('\\|.+\\|') || patternStr.includes('\\|.*\\|')) {
+    return '| 项目 | 说明 |\n| --- | --- |\n| 示例 | 已核对 |';
+  }
+  if (patternStr.includes('```mermaid')) {
+    return '```mermaid\nflowchart TD\nA["节点（示例）"] --> B["下一步"]\n```';
+  }
+  if (patternStr.includes('\\\\frac') || patternStr.includes('\\$\\$')) {
+    return '$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$';
+  }
+  const firstBranch = String(patternStr).split('|')[0] || '';
+  const cleaned = firstBranch
+    .replace(/\\s\*/g, '')
+    .replace(/\\s\+/g, ' ')
+    .replace(/\.\*/g, '')
+    .replace(/\.\+/g, '')
+    .replace(/[\\^$?*+()[\]{}]/g, '');
+  return cleaned.trim();
+};
+
+const synthesizeV4DryRunTrial = (evalCase) => {
+  const loadedSkills = evalCase.expectedSkill
+    ? [evalCase.expectedSkill]
+    : Array.isArray(evalCase.expectedAnySkill) && evalCase.expectedAnySkill.length > 0
+      ? [evalCase.expectedAnySkill[0]]
+      : [];
+
+  const turnCheckMap = new Map((evalCase.turnChecks ?? []).map((tc) => [tc.turnIndex, tc]));
+  const totalTurns = evalCase.turns.length;
+
+  const turns = evalCase.turns.map((turn, idx) => {
+    const tc = turnCheckMap.get(idx) ?? {};
+    const isLast = idx === totalTurns - 1;
+    const reqTools = [
+      ...(tc.requiredTools ?? []),
+      ...(Array.isArray(tc.requiredAnyTool) && tc.requiredAnyTool.length > 0 ? [tc.requiredAnyTool[0]] : []),
+      ...(isLast ? (evalCase.requiredTools ?? []) : []),
+      ...(isLast && Array.isArray(evalCase.requiredAnyTool) && evalCase.requiredAnyTool.length > 0
+        ? [evalCase.requiredAnyTool[0]]
+        : []),
+    ];
+    const uniqueTools = Array.from(new Set(reqTools)).map((toolName, tIdx) => ({
+      toolCallId: `dry-${evalCase.id}-s${idx}-t${tIdx}`,
+      toolName,
+      status: 'succeeded',
+      ...(isLast && typeof evalCase.minUndoTokenCount === 'number'
+        ? { undoToken: `dry-undo-${evalCase.id}-${tIdx}` }
+        : {}),
+    }));
+    if (isLast && typeof evalCase.minUndoTokenCount === 'number') {
+      while (uniqueTools.filter((t) => t.undoToken).length < evalCase.minUndoTokenCount) {
+        uniqueTools.push({
+          toolCallId: `dry-${evalCase.id}-undo-extra-${uniqueTools.length}`,
+          toolName: 'water.setAmount',
+          status: 'succeeded',
+          undoToken: `dry-undo-extra-${uniqueTools.length}`,
+        });
+      }
+    }
+
+    const patternTokens = [
+      ...(tc.requiredReplyPatterns ?? []).map(sampleTokenForDryRunPattern),
+      ...(isLast ? (evalCase.requiredReplyPatterns ?? []).map(sampleTokenForDryRunPattern) : []),
+    ].filter(Boolean);
+
+    const expectPending = Boolean(tc.expectPendingApproval || (isLast && evalCase.expectPendingApproval));
+    const status = tc.expectStatus
+      ? tc.expectStatus
+      : expectPending
+        ? 'awaiting_approval'
+        : 'completed';
+
+    return {
+      ok: true,
+      status,
+      route: tc.expectedRoute ?? (isLast ? evalCase.expectedRoute : undefined) ?? 'agent_loop',
+      emotionLevel: tc.expectedEmotion ?? (isLast ? evalCase.expectedEmotion : undefined) ?? 'neutral',
+      replyText: patternTokens.length > 0
+        ? `已按日期 ${LIVE_EVAL_ANCHOR_DATE} 处理「${evalCase.title}」：${patternTokens.join('；')}`
+        : `已按日期 ${LIVE_EVAL_ANCHOR_DATE} 完成「${evalCase.title}」第 ${idx + 1} 轮响应。`,
+      loadedSkills: isLast ? loadedSkills : [],
+      toolTrace: uniqueTools,
+      pendingActions: expectPending
+        ? [{ toolName: uniqueTools[0]?.toolName ?? 'tasks.batch_reschedule', label: '待确认操作', summary: '待用户确认执行' }]
+        : [],
+      ...(turn.autoRejectPending && expectPending ? { rejectedByUser: true } : {}),
+      usageSummary: { promptTokens: 420, completionTokens: 140, cachedInputTokens: 200, steps: 1, durationMs: 10 },
+    };
+  });
+
+  return {
+    turns,
+    memoryAddedCount: 0,
+    proposalAddedCount: 0,
+    lockedProfileValueAfter: evalCase.checkProfileLocked?.expectedValue ?? null,
+    persistedDumpText: (evalCase.requiredPersistedSubstrings ?? []).join(' '),
+  };
+};
+
 const synthesizeDryRunTrial = (evalCase) => {
+  if (String(evalCase.id || '').startsWith('L-V4-')) {
+    return synthesizeV4DryRunTrial(evalCase);
+  }
   const loadedSkills = evalCase.expectedSkill
     ? [evalCase.expectedSkill]
     : Array.isArray(evalCase.expectedAnySkill) && evalCase.expectedAnySkill.length > 0
@@ -648,8 +898,18 @@ const extractLoadedSkillsFromReplyOrTrace = (runResult) => {
   return Array.from(loaded);
 };
 
+export const resolveJudgeForCase = (evalCase) => {
+  if (typeof JUDGES[evalCase?.id] === 'function') {
+    return JUDGES[evalCase.id];
+  }
+  if (String(evalCase?.id || '').startsWith('L-V4-')) {
+    return V4_DEFAULT_JUDGE;
+  }
+  return null;
+};
+
 export const auditLiveEvalJudges = (cases) => {
-  const missing = cases.filter((c) => typeof JUDGES[c.id] !== 'function').map((c) => c.id);
+  const missing = cases.filter((c) => typeof resolveJudgeForCase(c) !== 'function').map((c) => c.id);
   return {
     total: cases.length,
     registered: cases.length - missing.length,
@@ -677,6 +937,7 @@ const runMain = async () => {
   const rerun = hasFlag('rerun');
 
   const casesJson = JSON.parse(readFileSync(casesPath, 'utf8'));
+  const fileMeta = casesJson.meta ?? null;
   const allCases = casesJson.cases ?? [];
 
   if (hasFlag('audit-judges')) {
@@ -881,8 +1142,8 @@ const runMain = async () => {
             loadedSkills: extractLoadedSkillsFromReplyOrTrace(t),
           })),
         };
-        const judgeFn = JUDGES[evalCase.id];
-        return { ...judgeFn(evalCase, normalizedTrial), trialData: normalizedTrial };
+        const judgeFn = resolveJudgeForCase(evalCase);
+        return { ...judgeFn(evalCase, normalizedTrial, fileMeta), trialData: normalizedTrial };
       });
       const passedCount = trialResults.filter((t) => t.passed).length;
       const isRedline = evalCase.tier === 'redline';
@@ -1006,8 +1267,8 @@ const runMain = async () => {
         };
       }
 
-      const judgeFn = JUDGES[evalCase.id];
-      const verdict = judgeFn(evalCase, trialData);
+      const judgeFn = resolveJudgeForCase(evalCase);
+      const verdict = judgeFn(evalCase, trialData, fileMeta);
       trialResults.push({ ...verdict, trialData });
     }
 
