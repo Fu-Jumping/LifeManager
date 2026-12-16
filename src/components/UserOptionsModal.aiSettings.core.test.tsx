@@ -91,11 +91,34 @@ describe('UserOptionsModal AI settings - 基础读写保存', () => {
         expect.objectContaining({
           ai: expect.objectContaining({
             allowWellnessWrites: false,
+            replyLength: 'detailed',
           }),
         }),
       );
     });
   });
+
+  it('persists default replyLength when changed in global AI settings', async () => {
+    const { saveSettingsButton } = await renderAiSettingsModal();
+    const replyLengthSelect = screen.getByTestId('ai-settings-reply-length');
+    expect(replyLengthSelect).toBeInTheDocument();
+
+    const combobox = replyLengthSelect.querySelector('[role="combobox"]') as HTMLElement;
+    fireEvent.mouseDown(combobox);
+    const conciseOption = await screen.findByText('简洁（2～4 句自然口语直达重点）');
+    fireEvent.click(conciseOption);
+    fireEvent.click(saveSettingsButton);
+
+    await waitFor(() => {
+      expect(saveSettingsMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ai: expect.objectContaining({
+            replyLength: 'concise',
+          }),
+        }),
+      );
+    });
+  }, SLOW_AI_SETTINGS_TEST_TIMEOUT_MS);
 
   it('persists the web search config and API key through the device-local slots', async () => {
     const { saveSettingsButton } = await renderAiSettingsModal();

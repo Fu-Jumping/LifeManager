@@ -144,6 +144,7 @@ describe('shared settings normalization', () => {
       model: 'gpt-4.1-mini',
       enableStreaming: true,
       allowWellnessWrites: true,
+      replyLength: 'detailed',
       lastValidatedAt: '2026-03-23T09:05:00.000Z',
       lastValidation: validation,
       weeklyReflectionSchedule: {
@@ -230,6 +231,7 @@ describe('shared settings normalization', () => {
       model: 'deepseek-chat',
       enableStreaming: false,
       allowWellnessWrites: false,
+      replyLength: 'detailed',
       lastValidatedAt: '2026-03-23T12:30:00.000Z',
       lastValidation: validation,
       weeklyReflectionSchedule: {
@@ -239,6 +241,13 @@ describe('shared settings normalization', () => {
       },
     });
     expect(normalized.userSettings).not.toHaveProperty('ai');
+  });
+
+  it('defaults replyLength to detailed and accepts valid concise/balanced/detailed overrides', () => {
+    expect(normalizeSettings({}).deviceSettings.ai.replyLength).toBe('detailed');
+    expect(normalizeSettings({ ai: { replyLength: 'concise' } }).deviceSettings.ai.replyLength).toBe('concise');
+    expect(normalizeSettings({ ai: { replyLength: 'balanced' } }).deviceSettings.ai.replyLength).toBe('balanced');
+    expect(normalizeSettings({ ai: { replyLength: 'invalid' as never } }).deviceSettings.ai.replyLength).toBe('detailed');
   });
 
   it('strips legacy sync and syncMetadata keys when merging raw DB settings', () => {

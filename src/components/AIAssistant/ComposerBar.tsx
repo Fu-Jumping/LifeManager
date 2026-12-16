@@ -4,6 +4,7 @@ import { EyeOff } from 'lucide-react';
 import type {
   AIAssistantDefaultToolState,
   AIModelReasoningEffort,
+  AIReplyLength,
 } from '../../types/ai';
 import {
   BookIcon,
@@ -14,6 +15,7 @@ import {
 } from './aiWorkbenchIcons';
 import { ModelSelect } from './ModelSelect';
 import { ReasoningEffortSelect } from './ReasoningEffortSelect';
+import { ReplyLengthSelect } from './ReplyLengthSelect';
 import { aiAssistantRenderCounters } from './useAIChatController';
 import type { ResolvedAIModelOption } from './modelSelectUtils';
 
@@ -26,6 +28,7 @@ export interface ComposerBarProps {
   modelOptionsNotConfigured: boolean;
   modelProviderLabel?: string;
   reasoningEffort: AIModelReasoningEffort;
+  replyLength?: AIReplyLength;
   toolState: AIAssistantDefaultToolState;
   quickPhrases: string[];
   busy: boolean;
@@ -45,6 +48,7 @@ export interface ComposerBarProps {
   onModelChange: (model: string) => void;
   onModelOptionsRefresh: () => void;
   onReasoningEffortChange: (effort: AIModelReasoningEffort) => void;
+  onReplyLengthChange?: (length: AIReplyLength) => void;
   onToolStateChange: (toolState: AIAssistantDefaultToolState) => void;
   onQuickPhrase: (phrase: string) => void;
   onClearContext: () => void;
@@ -83,6 +87,7 @@ export const ComposerBar = memo(function ComposerBar ({
   modelOptionsNotConfigured,
   modelProviderLabel,
   reasoningEffort,
+  replyLength = 'detailed',
   toolState,
   quickPhrases,
   busy,
@@ -95,6 +100,7 @@ export const ComposerBar = memo(function ComposerBar ({
   onModelChange,
   onModelOptionsRefresh,
   onReasoningEffortChange,
+  onReplyLengthChange,
   onToolStateChange,
   onQuickPhrase,
   onClearContext,
@@ -190,6 +196,12 @@ export const ComposerBar = memo(function ComposerBar ({
             value={reasoningEffort}
             onChange={onReasoningEffortChange}
           />
+          {onReplyLengthChange ? (
+            <ReplyLengthSelect
+              value={replyLength}
+              onChange={onReplyLengthChange}
+            />
+          ) : null}
           <button
             type="button"
             className="aiwb-chip-toggle"

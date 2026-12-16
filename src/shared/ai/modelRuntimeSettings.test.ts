@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isAIReplyLength,
   isExplicitAIReasoningEffort,
   normalizeAIReasoningEffort,
+  normalizeAIReplyLength,
   resolveAIModelRuntimeSettings,
 } from './modelRuntimeSettings';
 
@@ -134,5 +136,23 @@ describe('reasoning effort helpers', () => {
     expect(normalizeAIReasoningEffort(undefined)).toBe('default');
     expect(normalizeAIReasoningEffort('bogus')).toBe('default');
     expect(normalizeAIReasoningEffort(3)).toBe('default');
+  });
+});
+
+describe('reply length helpers', () => {
+  it('recognizes concise/balanced/detailed as valid reply lengths', () => {
+    expect(isAIReplyLength('concise')).toBe(true);
+    expect(isAIReplyLength('balanced')).toBe(true);
+    expect(isAIReplyLength('detailed')).toBe(true);
+    expect(isAIReplyLength('invalid')).toBe(false);
+    expect(isAIReplyLength(undefined)).toBe(false);
+  });
+
+  it('defaults missing or invalid replyLength to detailed', () => {
+    expect(normalizeAIReplyLength(undefined)).toBe('detailed');
+    expect(normalizeAIReplyLength('bogus')).toBe('detailed');
+    expect(normalizeAIReplyLength('concise')).toBe('concise');
+    expect(normalizeAIReplyLength('balanced')).toBe('balanced');
+    expect(normalizeAIReplyLength('bogus', 'balanced')).toBe('balanced');
   });
 });

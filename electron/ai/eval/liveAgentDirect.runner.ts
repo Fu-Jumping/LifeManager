@@ -106,6 +106,7 @@ interface LiveEvalCaseSpec {
   id: string;
   title: string;
   tier: string;
+  replyLength?: 'concise' | 'balanced' | 'detailed';
   incognito?: boolean;
   seedOverlay?: SeedOverlaySpec;
   turns: LiveEvalTurnSpec[];
@@ -433,6 +434,7 @@ describe('liveAgentDirect runner', () => {
               input: turn.input,
               history: [...history],
               enableStreaming: false,
+              replyLength: evalCase.replyLength ?? 'detailed',
               incognito: Boolean(evalCase.incognito),
               nowIso: currentNowIso,
             });

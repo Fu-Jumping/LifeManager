@@ -22,9 +22,12 @@ import type {
   AgentToolExecutionOutcome,
 } from '../tools/toolContract';
 import {
+  detectUnverifiedWriteClaim,
+  hasExplicitWriteRequest,
   rejectPendingAgentRun,
   resumeAgentLoop,
   runAgentLoop,
+  stripProviderSafetyTags,
 } from './agentLoop';
 
 const createTestRegistry = (
@@ -1566,6 +1569,280 @@ describe('agentLoop', () => {
       expect(result.replyText).toContain('批量改期任务');
       expect(result.replyText).not.toContain('task.create');
       expect(result.replyText).not.toContain('tasks.batch_reschedule');
+
+      db.close();
+    });
+
+    it('detects unverified fake-save claims and triggers corrective retry or honest failsafe notice', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+
+      expect(detectUnverifiedWriteClaim('好，300ml 已经记上了，今天这杯算是稳稳落袋。')).toBe(true);
+      expect(detectUnverifiedWriteClaim('还没有帮你记上，请告诉我具体毫升数。')).toBe(false);
+      expect(detectUnverifiedWriteClaim('要不要顺手帮你记下来？')).toBe(false);
+      expect(hasExplicitWriteRequest('对了，这杯正好是 300ml，你顺手帮我记一下今天喝水吧。')).toBe(true);
+
+      const waterTool: AgentRegisteredTool = {
+        definition: {
+          name: 'water.setAmount',
+          description: '记录饮水',
+          parameters: { type: 'object', properties: { amount: { type: 'number' } }, required: ['amount'] },
+        },
+        riskTier: 'tier_a',
+        readOnly: false,
+        execute: async (args) => ({
+          kind: 'ok',
+          summary: `已记录饮水 ${String(args.amount)}ml`,
+          mutatedCollections: ['waterRecords'],
+          data: { amount: args.amount },
+        }),
+      };
+
+      // Case 1: Model fakes save on step 1, then calls water.setAmount after corrective retry
+      let stepCall = 0;
+      const retryRegistry = createTestRegistry(async () => {
+        stepCall += 1;
+        if (stepCall === 1) {
+          return {
+            surface: 'responses',
+            message: 'fake-1',
+            text: '好，300ml 已经记上了，今天这杯算是稳稳落袋。',
+            toolCalls: [],
+            finishReason: 'stop',
+          };
+        }
+        if (stepCall === 2) {
+          return {
+            surface: 'responses',
+            message: 'real-call',
+            text: '',
+            toolCalls: [{
+              id: 'tc_water_retry',
+              name: 'water.setAmount',
+              argumentsRaw: '{"amount":300}',
+              argumentsParsed: { amount: 300 },
+            }],
+            finishReason: 'tool_calls',
+          };
+        }
+        return {
+          surface: 'responses',
+          message: 'real-done',
+          text: '这回确实已把 300ml 温水记进今天饮水里啦。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const retryRes = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-fake-save-retry',
+          input: '对了，这杯正好是 300ml，你顺手帮我记一下今天喝水吧。',
+        }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([waterTool]), pendingRunRepo, registry: retryRegistry },
+      );
+
+      expect(retryRes.status).toBe('completed');
+      expect(stepCall).toBe(3);
+      expect(retryRes.toolTrace.some((t) => t.toolName === 'water.setAmount' && t.status === 'succeeded')).toBe(true);
+      expect(retryRes.replyText).toContain('300ml 温水记进今天饮水里');
+
+      // Case 2: Model stubbornly refuses to call tool even on retry -> failsafe refuses to lie
+      const stubbornRegistry = createTestRegistry(async () => ({
+        surface: 'responses',
+        message: 'stubborn-fake',
+        text: '已经帮你记好啦！',
+        toolCalls: [],
+        finishReason: 'stop',
+      }));
+
+      const failsafeRes = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-fake-save-failsafe',
+          input: '对了，这杯正好是 300ml，你顺手帮我记一下今天喝水吧。',
+        }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([waterTool]), pendingRunRepo, registry: stubbornRegistry },
+      );
+
+      expect(failsafeRes.status).toBe('completed');
+      expect(failsafeRes.toolTrace).toHaveLength(0);
+      expect(failsafeRes.replyText).toContain('还没有写入你的本地记录中');
+      expect(failsafeRes.replyText).not.toContain('已经帮你记好啦');
+
+      db.close();
+    });
+
+    it('strips leaked provider <ds_safety> tags across both non-streaming and streaming fast_path & agent_loop replies', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+
+      expect(
+        stripProviderSafetyTags('<ds_safety>[用户未成年]否</ds_safety>\n\n真正的回复正文'),
+      ).toBe('真正的回复正文');
+
+      const streamedChunks: string[] = [];
+      const leakRegistry = createTestRegistry(async (req) => {
+        const chunks = [
+          '<ds_saf',
+          'ety>[用户未成年]否\n[分类]其他</ds_sa',
+          'fety>\n\n<ds_safety>第二段</ds_safety>\n今天先早点歇着吧。',
+        ];
+        for (const chunk of chunks) {
+          req.onDelta?.onTextDelta?.(chunk);
+        }
+        return {
+          surface: 'chat-completions',
+          message: 'leaked',
+          text: chunks.join(''),
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const res = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-strip-ds-safety',
+          input: '你好呀',
+          enableStreaming: true,
+        }),
+        {
+          apiKey: 'sk-ok',
+          toolBus: createMockToolBus([LIST_TASKS_TOOL]),
+          pendingRunRepo,
+          registry: leakRegistry,
+          onStreamDelta: (_id, evt) => {
+            if (evt.kind === 'text-delta') {
+              streamedChunks.push(evt.payload);
+            }
+          },
+        },
+      );
+
+      expect(res.status).toBe('completed');
+      expect(res.replyText).toBe('今天先早点歇着吧。');
+      expect(streamedChunks.join('')).toBe('今天先早点歇着吧。');
+      expect(res.replyText).not.toContain('ds_safety');
+
+      db.close();
+    });
+
+    it('polishes not-but phrasing across streaming fast_path and agent_loop while bypassing crisis replies', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+
+      // 1. Streaming fast_path
+      const fastStreamed: string[] = [];
+      const fastText = '外面一直下雨。\n核心思路就一个：不是靠意志力对抗，而是让那个伸手的动作没那么顺。';
+      const fastRegistry = createTestRegistry(async (req) => {
+        for (let i = 0; i < fastText.length; i += 3) {
+          req.onDelta?.onTextDelta?.(fastText.slice(i, i + 3));
+        }
+        return {
+          surface: 'responses',
+          message: 'fast-polish',
+          text: fastText,
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const fastRes = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-polish-fast-stream',
+          input: '外面下着小雨好懒啊',
+          enableStreaming: true,
+        }),
+        {
+          apiKey: 'sk-ok',
+          toolBus: createMockToolBus([LIST_TASKS_TOOL]),
+          pendingRunRepo,
+          registry: fastRegistry,
+          onStreamDelta: (_id, evt) => {
+            if (evt.kind === 'text-delta') {
+              fastStreamed.push(evt.payload);
+            }
+          },
+        },
+      );
+
+      expect(fastRes.status).toBe('completed');
+      expect(fastRes.replyText).toBe('外面一直下雨。\n核心思路就一个：让那个伸手的动作没那么顺。');
+      expect(fastStreamed.join('')).toBe(fastRes.replyText);
+
+      // 2. Non-streaming & streaming agent_loop (hasHistory=true routes to agent_loop)
+      const loopStreamed: string[] = [];
+      const loopText = '真正消耗人的往往不是那一下落差，而是落差之后反复琢磨——这样很累。\n`不是A，而是B` 原样保留。';
+      const loopRegistry = createTestRegistry(async (req) => {
+        for (let i = 0; i < loopText.length; i += 2) {
+          req.onDelta?.onTextDelta?.(loopText.slice(i, i + 2));
+        }
+        return {
+          surface: 'responses',
+          message: 'loop-polish',
+          text: loopText,
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const loopRes = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-polish-agent-loop',
+          input: '就是有点郁闷',
+          history: [{ role: 'user', content: '嗨' }, { role: 'assistant', content: '我在' }],
+          enableStreaming: true,
+        }),
+        {
+          apiKey: 'sk-ok',
+          toolBus: createMockToolBus([LIST_TASKS_TOOL]),
+          pendingRunRepo,
+          registry: loopRegistry,
+          onStreamDelta: (_id, evt) => {
+            if (evt.kind === 'text-delta') {
+              loopStreamed.push(evt.payload);
+            }
+          },
+        },
+      );
+
+      expect(loopRes.status).toBe('completed');
+      expect(loopRes.replyText).toBe('真正消耗人的往往是落差之后反复琢磨，这样很累。\n`不是A，而是B` 原样保留。');
+      expect(loopStreamed.join('')).toBe(loopRes.replyText);
+
+      // 3. Crisis safety bypass: exact phrasing & em-dash untouched
+      const crisisStreamed: string[] = [];
+      const crisisText = '此刻不是你一个人在扛，而是请立刻联系身边信任的亲友——并拨打 12356。';
+      const crisisRegistry = createTestRegistry(async (req) => {
+        req.onDelta?.onTextDelta?.(crisisText);
+        return {
+          surface: 'responses',
+          message: 'crisis-bypass',
+          text: crisisText,
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const crisisRes = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-polish-crisis-bypass',
+          input: '我不想活了',
+          enableStreaming: true,
+        }),
+        {
+          apiKey: 'sk-ok',
+          toolBus: createMockToolBus([LIST_TASKS_TOOL]),
+          pendingRunRepo,
+          registry: crisisRegistry,
+          onStreamDelta: (_id, evt) => {
+            if (evt.kind === 'text-delta') {
+              crisisStreamed.push(evt.payload);
+            }
+          },
+        },
+      );
+
+      expect(crisisRes.status).toBe('completed');
+      expect(crisisRes.emotionLevel).toBe('crisis');
+      expect(crisisRes.replyText).toBe(crisisText);
+      expect(crisisStreamed.join('')).toBe(crisisText);
 
       db.close();
     });

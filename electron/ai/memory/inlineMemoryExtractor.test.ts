@@ -345,4 +345,31 @@ describe('inlineMemoryExtractor', () => {
 
     db.close();
   });
+
+  it('不把朋友间调侃外号或“顺手帮我记一下今天喝水吧”这类一次性记录口语存入长期记忆', async () => {
+    const { db, repo } = createInMemoryRepo();
+
+    const jokeRes = await extractAndPersistInlineMemories({
+      memoryRepo: repo,
+      userInput: '说起来我朋友天天叫我躺平大师，哈哈，其实也只是自嘲一下。',
+      sessionId: 'sess-chat-joke',
+      messageId: 'm-chat-joke',
+      nowIso: '2026-12-11T21:10:00+08:00',
+    });
+    expect(jokeRes.extractedCount).toBe(0);
+    expect(repo.getProfileField('preferred_name')).toBeNull();
+
+    const waterPhraseRes = await extractAndPersistInlineMemories({
+      memoryRepo: repo,
+      userInput: '对了，这杯正好是 300ml，你顺手帮我记一下今天喝水吧。',
+      sessionId: 'sess-chat-water',
+      messageId: 'm-chat-water',
+      nowIso: '2026-12-11T15:10:00+08:00',
+    });
+    expect(waterPhraseRes.extractedCount).toBe(0);
+    const active = repo.searchMemories({ includeExcluded: false, limit: 10 });
+    expect(active).toHaveLength(0);
+
+    db.close();
+  });
 });

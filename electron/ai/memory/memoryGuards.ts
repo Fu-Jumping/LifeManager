@@ -425,5 +425,12 @@ export const buildMemoryTailContext = (input: BuildMemoryTailContextInput): stri
     buildMemoriesSection(input.memoryRepo, input.userInput, input.nowIso, memoryTokenBudget),
   ].filter((section) => section.length > 0);
 
-  return sections.join('\n\n');
+  if (sections.length === 0) {
+    return '';
+  }
+
+  return [
+    ...sections,
+    '[记忆与画像使用边界]\n- 以上画像偏好、软承诺与回忆仅作静默背景参考：日常闲聊、吐槽、喊饿、逗猫或晚间道晚安时严禁直接背诵复述其中的具体作息时刻或微习惯来督促提醒，也绝不借机盘点今日未完成待办/逾期报销单，更不在聊天末尾顺口附带“回来告诉我我帮你记上”“接着帮你记”“要不要帮你追加到今天日记”“告诉我几点睡着帮你补准”等任何记账或写日记邀约；若记忆写明不吃辣、对某食材过敏或喜欢清淡，推荐吃食必须严格给真正清淡无辣无过敏原方案（绝不推麻辣烫、酸汤或辣底面）；当用户自我否定这周“啥也没干成”时，全程每一轮都绝不提及未完成或逾期任务，只在困惑连续几天犯迷糊/睡不好、自我否定或怀旧找当初方向时，用只读工具悄悄翻查真实努力与历史日记来温和托底。',
+  ].join('\n\n');
 };

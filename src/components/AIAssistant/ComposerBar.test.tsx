@@ -342,5 +342,22 @@ describe('ComposerBar', () => {
         'true',
       );
     });
+
+    it('renders ReplyLengthSelect when onReplyLengthChange is provided and emits new length', () => {
+      const onReplyLengthChange = vi.fn();
+      renderComposer({
+        replyLength: 'detailed',
+        onReplyLengthChange,
+      });
+
+      const trigger = screen.getByTestId('ai-chat-reply-length-trigger');
+      expect(trigger).toHaveTextContent('篇幅 · 详尽');
+
+      fireEvent.click(trigger);
+      const options = screen.getAllByTestId('ai-chat-reply-length-option');
+      fireEvent.click(options[2]);
+
+      expect(onReplyLengthChange).toHaveBeenCalledWith('concise');
+    });
   });
 });

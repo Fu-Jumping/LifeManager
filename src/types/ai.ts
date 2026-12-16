@@ -1052,6 +1052,14 @@ export type AIModelRuntimeMode = 'fast' | 'standard' | 'deep' | 'custom';
  */
 export type AIModelReasoningEffort = 'default' | 'low' | 'medium' | 'high';
 
+/**
+ * 回复篇幅与表达风格：
+ * - `concise` 简洁（2～4 句直达重点）
+ * - `balanced` 中等（1～2 段正文配少量要点）
+ * - `detailed` 详尽（默认：分块标题 + 正文分点 + 总结）
+ */
+export type AIReplyLength = 'concise' | 'balanced' | 'detailed';
+
 export interface AIModelRuntimeSettings {
   mode: AIModelRuntimeMode;
   model: string;
@@ -1061,6 +1069,7 @@ export interface AIModelRuntimeSettings {
   contextWindow?: number;
   streaming?: boolean;
   reasoningEffort?: AIModelReasoningEffort;
+  replyLength?: AIReplyLength;
   autoCollapseThinking?: boolean;
   customParameters?: Record<string, unknown>;
 }

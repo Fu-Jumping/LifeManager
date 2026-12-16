@@ -10,6 +10,7 @@ import type {
   AIChatSession,
   AIExternalToolConfig,
   AIMemoryCard,
+  AIReplyLength,
   AIAssistantProfile,
 } from './ai';
 
@@ -669,6 +670,7 @@ export interface AppSettings {
     model?: string;
     enableStreaming: boolean;
     allowWellnessWrites: boolean;
+    replyLength?: AIReplyLength;
     lastValidatedAt?: string | null;
     lastValidation?: AIConnectionValidationResult | null;
     weeklyReflectionSchedule?: WeeklyReflectionScheduleSettings;

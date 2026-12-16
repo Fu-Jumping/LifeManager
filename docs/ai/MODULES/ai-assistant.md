@@ -759,6 +759,15 @@ R3 全集 100 条实测（被测 `6323960`，报告与逐条结果见评测交�
 - **分层 `pass@k` / `pass^k` 评测基建（Phase E）**：
   - `electron/ai/eval/agentEvalTypes.ts`（`AgentEvalCategory` / `AgentEvalScorecard` / `AgentEvalCaseResult` / `AgentEvalTrialResult`）、`electron/ai/eval/agentEvalSuite.ts`（`AGENT_EVAL_SUITE`）、`electron/ai/eval/agentEvalRunner.ts`（`computePassAtK` / `computePassPowK` / `runAgentEvalSuite` / `formatEvalScorecardMarkdown`）与启动脚本 `scripts/eval/run-agent-eval.mjs` 提供回归红线（`regression_redline` 要求 `pass^k === 1`）与能力评估（`capability` 计算平均 `pass@k`）的独立隔离评测内核，与既有 `scripts/eval/run-eval.mjs` 及探索脚本并存。
 
+#### 2.1.48 日常多轮闲聊陪伴打磨、去机器味表达与回复篇幅三档可配（2026-12-14，当前生效形态）
+
+- **三档回复篇幅配置（`AIReplyLength`：`concise` | `balanced` | `detailed`，默认 `detailed`）**：
+  - 共享类型与配置规范化落在 `src/types/ai.ts`、`src/types/index.ts`、`src/types/aiAgent.ts`、`src/shared/ai/modelRuntimeSettings.ts` 与 `src/shared/settings.ts`；支持在全局 AI 设置（`UserOptionsAiTab.tsx` / `UserOptionsModalContent.tsx`）设默认值，并在对话输入框工具条通过 `ReplyLengthSelect.tsx`（`ComposerBar.tsx` / `useAIAssistantSessionLifecycle.ts` / `useAIAssistantTurnOrchestration.ts`）随会话按需切换。
+  - 主进程 `electron/ai/agent/tier0Perception.ts` 的 `buildDynamicTailContext` 按档位注入 `[回复篇幅与表达风格]` 阶梯指引：`concise`（80～150 字、2～4 句完整口语，禁止碎句）、`balanced`（220～380 字自然段落、不强加分块标题；轻收尾 60～150 字）、`detailed`（默认，实质回合 450～750 字且按当前话题现起 2～4 个不重复 Markdown 小标题与分点；轻过渡/涂护手霜/喝口水/道别等小动作收在 80～200 字自然口语、严禁凑字数写教程）。
+- **去 AI 味表达、假保存拦截、乱码过滤与日常闲聊克制边界**：
+  - `electron/ai/agent/agentLoop.ts` 新增系统提示第 `9.` 条，并在多轮进全工具链时把 `perception.fastPathGuidance` 注入 `[响应指引]`：纯闲聊与道晚安严禁擅自写库、顺手调用今日快览盘点未完成待办/逾期报销单、推销记账/写日记/建待办（含“回来告诉我我帮你记上 / 要不要追加到今天日记”等委婉尾巴）、生硬复述画像时刻或连续多轮复读同一建议，同时硬禁用“我懂/我理解你”、长破折号（`——`）、全变体“不是……而是……”（含“往往/主要/其实不是……而是……”与“不在于……而在于……”）及零散碎句；遇到连续多天迷糊/自我否定/回望日记时悄悄调用只读工具核查真实记录再温柔托底，且在自我否定的连续每一轮均过滤未完成/逾期任务；推荐饮食严格贴合清淡无辣与过敏原禁忌；同时增加**假保存防伪造核查**（用户明确请求写入但写工具调用为 0 且回复声称“已记上/已保存”时重跑一次纠偏，仍未落库则替换为诚实未保存提示）、`<ds_safety>` 内部安全标签流式/静态过滤，以及 `electron/ai/agent/replyStylePolish.ts`（`polishAssistantReplyStyle` / `createAssistantReplyStreamPolisher`：在流式与非流式输出出口一致地将普通正文里残留的「不是……而是……」「不在于……而在于……」转折句及偶发单个长破折号 `——` 润色为自然正面口语，并严格跳过分隔线、署名行、代码块、行内代码、Markdown 表格、引用块、未配对引号、`前者/后者` 指代句及 `crisis` 危机求助状态）。`electron/ai/memory/memoryGuards.ts` 与 `electron/ai/skills/emotional-support/SKILL.md` 同步更新只读陪跑与背景参考边界。
+  - `electron/ai/skills/skillHintRouter.ts` 收紧 `daily-checkin-and-closing` 规则，避免普通聊及“睡前”误触发日结技能；`electron/ai/memory/inlineMemoryExtractor.ts` 过滤调侃自嘲外号与“记一下今天喝水吧”等一次性动作口语；`electron/ai/tools/writeTools.ts` 的 `sleep.upsert` 在用户仅抱怨晚睡未提供具体起床时刻时拦截编造起床时间。
+
 ### 2.2 复刻基线结构（2026-10-11，结构锚点继续有效）
 
 只替换了壳层与卡片 renderer，消息合同、动作合同、风险策略、执行器、编排器、`useAIChatController` 对外交接未变：

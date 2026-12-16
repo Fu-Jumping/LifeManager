@@ -15,6 +15,7 @@ import type {
   AIClarificationState,
   AIModelReasoningEffort,
   AIModelRuntimeSettings,
+  AIReplyLength,
 } from '../../../types/ai';
 import {
   createEphemeralAIChatSessionId,
@@ -29,6 +30,7 @@ import {
 export interface UseAIAssistantSessionLifecycleOptions {
   settingsLoaded?: boolean;
   normalizedModel: string;
+  defaultReplyLength?: AIReplyLength;
   effectiveActiveDate: string;
   chatTopicKeys: string[];
   chatTopicKey: string;
@@ -37,6 +39,7 @@ export interface UseAIAssistantSessionLifecycleOptions {
   chatModel: string;
   setChatModel: Dispatch<SetStateAction<string>>;
   setChatReasoningEffort: Dispatch<SetStateAction<AIModelReasoningEffort>>;
+  setChatReplyLength?: Dispatch<SetStateAction<AIReplyLength>>;
   setChatToolState: Dispatch<SetStateAction<AIAssistantDefaultToolState>>;
   setActiveChatSession: Dispatch<SetStateAction<AIChatSession | null>>;
   chatSession: AIChatSession;
@@ -60,6 +63,7 @@ export interface UseAIAssistantSessionLifecycleOptions {
 export function useAIAssistantSessionLifecycle({
   settingsLoaded = false,
   normalizedModel,
+  defaultReplyLength = 'detailed',
   effectiveActiveDate,
   chatTopicKeys,
   chatTopicKey,
@@ -68,6 +72,7 @@ export function useAIAssistantSessionLifecycle({
   chatModel,
   setChatModel,
   setChatReasoningEffort,
+  setChatReplyLength,
   setChatToolState,
   setActiveChatSession,
   chatSession,
@@ -86,6 +91,18 @@ export function useAIAssistantSessionLifecycle({
   const [composerFocusSignal, setComposerFocusSignal] = useState(0);
   const hasExplicitSessionModelRef = useRef(false);
   const userSelectedModelRef = useRef(false);
+  const hasExplicitSessionReplyLengthRef = useRef(false);
+  const userSelectedReplyLengthRef = useRef(false);
+
+  useEffect(() => {
+    if (!settingsLoaded || !setChatReplyLength) {
+      return;
+    }
+    if (hasExplicitSessionReplyLengthRef.current || userSelectedReplyLengthRef.current) {
+      return;
+    }
+    setChatReplyLength(defaultReplyLength);
+  }, [defaultReplyLength, setChatReplyLength, settingsLoaded]);
 
   useEffect(() => {
     if (!normalizedModel || hasExplicitSessionModelRef.current || userSelectedModelRef.current) {
@@ -109,6 +126,8 @@ export function useAIAssistantSessionLifecycle({
     let cancelled = false;
     hasExplicitSessionModelRef.current = false;
     userSelectedModelRef.current = false;
+    hasExplicitSessionReplyLengthRef.current = false;
+    userSelectedReplyLengthRef.current = false;
 
     const hydrateChatState = async () => {
       try {
@@ -158,6 +177,9 @@ export function useAIAssistantSessionLifecycle({
           }
         }
         setChatReasoningEffort(nextRuntimeSettings.reasoningEffort ?? 'default');
+        const persistedReplyLength = persistedSession?.runtimeSettings?.replyLength;
+        hasExplicitSessionReplyLengthRef.current = Boolean(persistedReplyLength);
+        setChatReplyLength?.(persistedReplyLength ?? defaultReplyLength);
         setChatToolState(nextToolState);
         chatController.hydrate({
           session: selectedSession,
@@ -245,6 +267,9 @@ export function useAIAssistantSessionLifecycle({
       userSelectedModelRef.current = false;
       setChatModel(nextRuntimeSettings.model);
       setChatReasoningEffort(nextRuntimeSettings.reasoningEffort ?? 'default');
+      const persistedReplyLength = session.runtimeSettings?.replyLength;
+      hasExplicitSessionReplyLengthRef.current = Boolean(persistedReplyLength);
+      setChatReplyLength?.(persistedReplyLength ?? defaultReplyLength);
       setChatToolState(normalizeChatToolState(session.toolState));
       chatController.hydrate({
         session,
@@ -276,6 +301,9 @@ export function useAIAssistantSessionLifecycle({
     });
     hasExplicitSessionModelRef.current = false;
     userSelectedModelRef.current = false;
+    hasExplicitSessionReplyLengthRef.current = false;
+    userSelectedReplyLengthRef.current = false;
+    setChatReplyLength?.(defaultReplyLength);
     if (normalizedModel) {
       setChatModel(normalizedModel);
     }
@@ -325,6 +353,18 @@ export function useAIAssistantSessionLifecycle({
       toolState: chatToolState,
     });
   }, [chatRuntimeSettings, chatToolState, persistChatSessionPatch, setChatReasoningEffort]);
+
+  const handleChatReplyLengthChange = useCallback((replyLength: AIReplyLength) => {
+    userSelectedReplyLengthRef.current = true;
+    setChatReplyLength?.(replyLength);
+    void persistChatSessionPatch({
+      runtimeSettings: {
+        ...chatRuntimeSettings,
+        replyLength,
+      },
+      toolState: chatToolState,
+    });
+  }, [chatRuntimeSettings, chatToolState, persistChatSessionPatch, setChatReplyLength]);
 
   const handleChatToolStateChange = useCallback((toolState: AIAssistantDefaultToolState) => {
     setChatToolState(toolState);
@@ -376,6 +416,7 @@ export function useAIAssistantSessionLifecycle({
     handleChatComposerChange,
     handleChatModelChange,
     handleChatReasoningEffortChange,
+    handleChatReplyLengthChange,
     handleChatToolStateChange,
     handleQuickPhrase,
     handleEditUserMessage,

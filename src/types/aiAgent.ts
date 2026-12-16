@@ -1,5 +1,5 @@
 import type { AIProviderPreset, AIValidationSurface } from '../shared/ai/providerTypes';
-import type { AIModelReasoningEffort } from './ai';
+import type { AIModelReasoningEffort, AIReplyLength } from './ai';
 
 export type AgentEmotionLevel = 'neutral' | 'stressed' | 'distressed' | 'crisis';
 
@@ -99,6 +99,7 @@ export interface AgentRunInput {
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   enableStreaming?: boolean;
   reasoningEffort?: AIModelReasoningEffort;
+  replyLength?: AIReplyLength;
   activeViewContext?: AgentActiveViewContext;
   allowedTools?: string[];
   maxSteps?: number;

@@ -431,6 +431,22 @@ const UserOptionsAiTab: React.FC<UserOptionsAiTabProps> = ({
             </Form.Item>
           </div>
 
+          <Form.Item
+            name="aiReplyLength"
+            label="默认回复篇幅与风格"
+          >
+            <Select
+              aria-label="默认回复篇幅与风格"
+              data-testid="ai-settings-reply-length"
+              classNames={{ popup: { root: `${paperFloatingPanelClassNames.select} settings-paper-floating` } }}
+              options={[
+                { value: 'detailed', label: '详尽（分块小标题 + 正文分点 + 总结，默认）' },
+                { value: 'balanced', label: '中等（1～2 段正文配少量要点）' },
+                { value: 'concise', label: '简洁（2～4 句自然口语直达重点）' },
+              ]}
+            />
+          </Form.Item>
+
           <Space wrap size={12}>
             <DSButton
               intent="solid"

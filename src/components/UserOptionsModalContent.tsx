@@ -85,6 +85,7 @@ const DEFAULT_AI_SETTINGS: AppSettings['ai'] = {
     model: undefined,
     enableStreaming: false,
     allowWellnessWrites: true,
+    replyLength: 'detailed',
     lastValidatedAt: null,
     lastValidation: null,
 };
@@ -409,6 +410,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     aiModel: currentAiSettings.model,
                     aiEnableStreaming: currentAiSettings.enableStreaming,
                     aiAllowWellnessWrites: currentAiSettings.allowWellnessWrites,
+                    aiReplyLength: currentAiSettings.replyLength ?? 'detailed',
                 });
             }
         } catch (error) {
@@ -932,6 +934,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 model: nextAiModel,
                 enableStreaming: values.aiEnableStreaming ?? baseAi.enableStreaming,
                 allowWellnessWrites: values.aiAllowWellnessWrites ?? baseAi.allowWellnessWrites,
+                replyLength: values.aiReplyLength ?? baseAi.replyLength ?? 'detailed',
                 lastValidatedAt: nextAiValidation?.testedAt ?? null,
                 lastValidation: nextAiValidation,
             },
@@ -1002,6 +1005,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             form.setFieldValue('aiModel', result.settings.ai.model);
             form.setFieldValue('aiEnableStreaming', result.settings.ai.enableStreaming);
             form.setFieldValue('aiAllowWellnessWrites', result.settings.ai.allowWellnessWrites);
+            form.setFieldValue('aiReplyLength', result.settings.ai.replyLength ?? 'detailed');
             setAiValidationResult(result.settings.ai.lastValidation ?? null);
             message.success('设置已保存');
             onClose();

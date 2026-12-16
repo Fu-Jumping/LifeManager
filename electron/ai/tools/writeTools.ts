@@ -1611,6 +1611,25 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           ),
         };
       }
+      const mentionsPartialSleepState =
+        hasExplicitSleepClock
+        || /(?:晚睡|睡着|入睡|躺下|起得[很太]?晚|醒得|失眠|熬夜)/u.test(userText);
+      const clockPattern = '(?:(?:[01]?\\d|2[0-3])[:：][0-5]\\d|(?:[零一二三四五六七八九十两\\d]+)\\s*点(?:\\s*(?:半|一刻|三刻|\\d{1,2}\\s*分?))?)';
+      const hasExplicitWakeClock =
+        new RegExp(`(?:睡到|睡至|[-~～])\\s*${clockPattern}(?!.{0,6}(?:睡着|入睡|才睡|躺下))`, 'u').test(userText)
+        || new RegExp(`${clockPattern}.{0,6}(?:醒|起|起床)`, 'u').test(userText)
+        || new RegExp(`(?:醒|起|起床).{0,6}${clockPattern}`, 'u').test(userText)
+        || new RegExp(`(?:今早|早上|清晨|上午)\\s*${clockPattern}(?!.{0,6}(?:睡着|入睡|才睡|躺下))`, 'u').test(userText);
+      if (!isApprovedResume && userText && mentionsPartialSleepState && !hasExplicitWakeClock) {
+        return {
+          ok: false,
+          outcome: blockedOutcome(
+            'invalid_args',
+            '用户未提供具体的起床时间点（可能只是在吐槽晚睡）。严禁套用个人画像中的目标起床时间或自行编造时刻，请先自然回应或温柔确认具体入睡与起床时间后再记录。',
+            false,
+          ),
+        };
+      }
       const date = (args.date as string | undefined) ?? resolveDefaultDate(ctx, nowIso);
       const bedTime = args.bedTime as string;
       const wakeTime = args.wakeTime as string;

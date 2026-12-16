@@ -2,8 +2,20 @@ import type {
   AIModelReasoningEffort,
   AIModelRuntimeMode,
   AIModelRuntimeSettings,
+  AIReplyLength,
 } from '../../types/ai';
 import type { AIProviderCapabilitySnapshot } from './providerTypes';
+
+export const AI_REPLY_LENGTHS = ['concise', 'balanced', 'detailed'] as const;
+
+export const isAIReplyLength = (value: unknown): value is AIReplyLength =>
+  AI_REPLY_LENGTHS.includes(value as AIReplyLength);
+
+/** 回复篇幅归一化：缺省或非法值默认回落「详尽」模式。 */
+export const normalizeAIReplyLength = (
+  value: unknown,
+  fallback: AIReplyLength = 'detailed',
+): AIReplyLength => (isAIReplyLength(value) ? value : fallback);
 
 export const AI_EXPLICIT_REASONING_EFFORTS = ['low', 'medium', 'high'] as const;
 

@@ -44,6 +44,7 @@ import type {
   AIModelReasoningEffort,
   AIModelRuntimeSettings,
   AIMemoryCard,
+  AIReplyLength,
 } from '../../types/ai';
 import type { AppSettings, Habit, ProgressRecord, Task } from '../../types';
 import {
@@ -94,6 +95,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   // 思考强度：会话级设置，default 不发送参数（跟随服务商默认）。
   const [chatReasoningEffort, setChatReasoningEffort] =
     useState<AIModelReasoningEffort>('default');
+  const [chatReplyLength, setChatReplyLength] =
+    useState<AIReplyLength>('detailed');
   const [chatToolState, setChatToolState] =
     useState<AIAssistantDefaultToolState>(DEFAULT_CHAT_TOOL_STATE);
   const [activeChatSession, setActiveChatSession] = useState<AIChatSession | null>(null);
@@ -236,6 +239,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const normalizedModel = aiSettings?.model?.trim() ?? '';
   const lastValidation = aiSettings?.lastValidation ?? null;
   const streamingEnabled = aiSettings?.enableStreaming ?? false;
+  const defaultReplyLength: AIReplyLength = aiSettings?.replyLength ?? 'detailed';
   const configured = Boolean(
     secretStatus?.hasKey
     && normalizedBaseUrl
@@ -311,8 +315,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     topP: 1,
     streaming: streamingEnabled,
     reasoningEffort: chatReasoningEffort,
+    replyLength: chatReplyLength,
     autoCollapseThinking: true,
-  }), [activeChatModel, chatReasoningEffort, streamingEnabled]);
+  }), [activeChatModel, chatReasoningEffort, chatReplyLength, streamingEnabled]);
   const chatTopicKeys = useMemo(
     () => resolveAIChatTopicKeys(activeEntryContext, effectiveActiveDate),
     [activeEntryContext, effectiveActiveDate],
@@ -449,12 +454,14 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     handleChatComposerChange,
     handleChatModelChange,
     handleChatReasoningEffortChange,
+    handleChatReplyLengthChange,
     handleChatToolStateChange,
     handleQuickPhrase,
     handleEditUserMessage,
   } = useAIAssistantSessionLifecycle({
     settingsLoaded: settings !== null,
     normalizedModel,
+    defaultReplyLength,
     effectiveActiveDate,
     chatTopicKeys,
     chatTopicKey,
@@ -463,6 +470,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     chatModel,
     setChatModel,
     setChatReasoningEffort,
+    setChatReplyLength,
     setChatToolState,
     setActiveChatSession,
     chatSession,
@@ -964,6 +972,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             modelOptionsNotConfigured={chatModelOptionsState.notConfigured}
             modelProviderLabel={providerPreset?.label}
             reasoningEffort={chatReasoningEffort}
+            replyLength={chatReplyLength}
             toolState={chatToolState}
             incognito={incognito}
             onToggleIncognito={handleToggleIncognito}
@@ -977,6 +986,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onModelChange={handleChatModelChange}
             onModelOptionsRefresh={chatModelOptionsState.refresh}
             onReasoningEffortChange={handleChatReasoningEffortChange}
+            onReplyLengthChange={handleChatReplyLengthChange}
             onToolStateChange={handleChatToolStateChange}
             onQuickPhrase={handleQuickPhrase}
             onClearContext={chatController.clearContext}

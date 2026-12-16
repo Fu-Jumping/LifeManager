@@ -46,7 +46,7 @@ const PRIMARY_SKILL_RULES: readonly PrimarySkillRule[] = [
   {
     name: 'daily-checkin-and-closing',
     matches: (text) =>
-      /(?:今天的?日结|做.*日结|睡前|准备睡觉|临睡前|今日总结)/u.test(text)
+      /(?:今天的?日结|做.*日结|睡前(?:日结|总结|复盘|整理|记一下|清单)|准备(?:做|写|记).*(?:日结|今日总结)|临睡前(?:日结|总结|复盘|整理|记一下)|今日总结)/u.test(text)
       && !/(?:每周复盘|本周复盘|月度复盘)/u.test(text),
   },
   {

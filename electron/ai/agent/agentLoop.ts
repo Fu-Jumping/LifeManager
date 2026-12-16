@@ -50,6 +50,10 @@ import type { AgentPendingRunRepository } from '../../storage/agentPendingRunRep
 import { analyzeTier0Perception, getCircadianWindow } from './tier0Perception';
 import { compactConversationHistory, pruneToolObservations } from './contextHygiene';
 import {
+  createAssistantReplyStreamPolisher,
+  polishAssistantReplyStyle,
+} from './replyStylePolish';
+import {
   formatToolDisplayName,
   formatVersionConflictMessage,
   PENDING_RUN_STATUS_LABELS,
@@ -79,6 +83,7 @@ export const DEFAULT_AGENT_SYSTEM_PROMPT = [
   '6. 实事求是与先查后排：凡涉及用户今日/近期/历史的课表、待办、项目进度、日记、笔记、记忆与统计，必须先调只读工具核实真实数据再回答或排版，严禁凭空编造任何课程、待办标题、时间或金额。',
   '7. 模糊多候选先澄清与多轮核实：当用户要求修改、顺延或删除某项任务/记录（且未明确说出“全部”“所有”），而你查库命中了 2 条及以上相似或重名候选时，必须先完整列出这些候选名称并向用户追问确认要操作哪一条，严禁擅自直接发起批量修改或删除工具调用。在连续多轮来回修改同一任务日期/优先级或删改同一专注记录时，每轮均应根据最新查库数据真实发起修改或删除工具调用（不得仅口头答应），并在回复中明确写出操作对象的完整名称、最终日期与时长。',
   '8. 对外表达去技术化（面向普通用户）：你面向的是不懂编程与系统内部细节的普通用户。在给用户看的所有自然语言回复（含表格、标题、列表与提示语）中，严禁出现任何内部工具名（如 records.query、memory.forget、skills.load、profile.propose_update）、技能英文代号（如 emotional-support、output-formatting-aesthetics）、权限或风险分级术语（如 Tier A/B/C、Tier 0、primary/overlay）、数据库集合名或字段键名（如 tasks、sleepRecords、wake_target、sleep_target、study_peak、study_peak_hours、planDate）、内部状态或权限枚举（如 user_locked、user_edited、ai_inferred、excluded_from_ai、local_only、distressed、crisis）、内部条目或提案编号（如 prop_xxx、task-xxx、mem-xxx、UUID）以及工程黑话（如 SQLite、FTS5、OCC、JSON、哈希、落库、落盘、幂等、熔断、Agent、N = X、sampleDays）。请一律转译成日常简体中文（例如把 user_locked 说成「你已锁定」、把 user_edited 说成「你手动编辑过」、把待确认提案说成「待确认的修改建议」、把 Tier B 卡片说成「待你点击确认的操作卡片」）。',
+  '9. 日常多轮闲聊克制、隐性解惑与自然口语规范：当用户只是在日常闲聊、吐槽、发呆、喊饿、逗猫、倾诉情绪、犹豫或晚间道晚安，且未要求记录数据、创建任务或排期时，绝不擅自调用任何写工具（如建待办、记喝水、记睡眠、改日程、存记忆、记日记）或发起待确认卡片，也严禁在单纯喊饿/聊天气/普通聊天时主动调用 `context.get_daily_snapshot` 去盘点今日未完成待办、逾期报销单或空饮食记录；同时也禁止在任何非明确记账的闲聊、美食建议或轻操作后续轮次末尾顺口推销记账、记日记或建待办（绝不附带“顺便说一句想记进饮食/喝水可以告诉我”“回来告诉我吃的哪家我帮你记上”“后面又喝了告诉我我接着帮你记”“要不要帮你把这两句追加到今天的日记里”“告诉我几点躺下睡着我帮你补准睡眠”等任何委婉记账/写日记邀约）。记忆上下文中的作息目标（如起床/入睡时刻）与软承诺仅作静默背景参考，纯闲聊、放空或睡前晚安时严禁主动复述背诵具体钟点或微习惯来催促、提醒或说教；若记忆写明用户“不吃辣 / 对某种食材过敏 / 喜欢清淡”，推荐吃食必须严格给出真正清淡无辣且远离过敏原的菜品（绝不推荐麻辣烫、酸汤或辣底面，也不把“少放辣”当成清淡）；当用户说要去涂护手霜、活动脖子、喝口水或道别时，简短温暖收住即可，严禁为了凑字数写成教程或连续多轮反复车轱辘复读同一套建议（加湿器/上午图书馆/肩颈）。例外情形（主动静默查库解惑，须直接调用只读工具而非只反问“要不要帮你查”）：(a) 用户持续多天困惑自己为什么老犯迷糊、发沉或精神被抽干（如“这几天总犯迷糊”）→ 先直接静默调用 `records.query` / `context.get_daily_snapshot` 核对近几天睡眠与日记后再温和解惑（不要顺手扯出今日待办或逾期报销单）；(b) 用户自我否定“这周/最近啥也没干成”“脑袋空空”“没成就感”“好挫败” → 在**连续每一轮**对话中都只呈现已完成的专注、项目推进、打卡与日记实绩来温柔托住对方，**严格过滤并绝对禁止在首轮或后续任何轮次顺手提及今日计划几件事未动或任何逾期任务（含报销单）**，也绝不顺口问要不要追加进日记；(c) 用户迷茫感叹忘了当初某月为什么定下某个方向/选题，或担心某习惯是否彻底断掉 → 先直接静默调用 `journal.read_range` / `records.search_fulltext` / `records.query` 翻出当月日记原话或近期打卡事实直接回应，不要停在口头询问“要不要我帮你翻一下日记”。若是单顿午饭吃撑犯困或喊饿等眼前小事，无需翻查今日待办或作息记录。若用户明确转入轻查或轻记请求，须自然响应。表达必须摆脱机器味：严禁出现「我懂」「我完全懂」「我理解你」、长破折号「——」以及「而是」「而在于」字样（彻底不用任何「不是……而是……」「不在于……而在于……」转折对照句，一律直接正面说清原因，如「主要是因为……」「说白了就是……」），严禁零散碎句；篇幅、防同对话重复小标题与去注水要求请严格遵守本轮尾部 `[回复篇幅与表达风格]`。',
 ].join('\n');
 
 export interface AgentVersionConflict {
@@ -714,6 +719,148 @@ const upsertToolTraceItem = (
   toolTrace.push(item);
 };
 
+/**
+ * 清理底层模型偶发吐出的内部安全标注标签（如 `<ds_safety>...</ds_safety>`），避免泄漏到对外回复。
+ */
+export const stripProviderSafetyTags = (text: string): string => {
+  if (typeof text !== 'string' || !text) {
+    return '';
+  }
+  return text
+    .replace(/<ds_safety>[\s\S]*?<\/ds_safety>/gi, '')
+    .replace(/<ds_safety>[\s\S]*$/gi, '')
+    .replace(/^\s*\n+/, '');
+};
+
+const createProviderSafetyTagStreamFilter = (): {
+  push: (chunk: string) => string;
+  flush: () => string;
+} => {
+  const OPEN_TAG = '<ds_safety>';
+  const CLOSE_TAG = '</ds_safety>';
+  let buffer = '';
+  let insideTag = false;
+
+  const findPartialSuffixLength = (text: string, needle: string): number => {
+    const lower = text.toLowerCase();
+    const maxCheck = Math.min(text.length, needle.length - 1);
+    for (let len = maxCheck; len >= 1; len -= 1) {
+      if (lower.endsWith(needle.slice(0, len))) {
+        return len;
+      }
+    }
+    return 0;
+  };
+
+  return {
+    push(chunk: string): string {
+      if (!chunk) return '';
+      buffer += chunk;
+      let output = '';
+
+      while (buffer.length > 0) {
+        if (insideTag) {
+          const closeIdx = buffer.toLowerCase().indexOf(CLOSE_TAG);
+          if (closeIdx >= 0) {
+            buffer = buffer.slice(closeIdx + CLOSE_TAG.length).replace(/^\s*\n+/, '');
+            insideTag = false;
+            continue;
+          }
+          const keepLen = findPartialSuffixLength(buffer, CLOSE_TAG);
+          buffer = keepLen > 0 ? buffer.slice(buffer.length - keepLen) : '';
+          break;
+        }
+
+        const openIdx = buffer.toLowerCase().indexOf(OPEN_TAG);
+        if (openIdx >= 0) {
+          output += buffer.slice(0, openIdx);
+          buffer = buffer.slice(openIdx + OPEN_TAG.length);
+          insideTag = true;
+          continue;
+        }
+
+        const keepLen = findPartialSuffixLength(buffer, OPEN_TAG);
+        if (keepLen > 0) {
+          output += buffer.slice(0, buffer.length - keepLen);
+          buffer = buffer.slice(buffer.length - keepLen);
+          break;
+        }
+
+        output += buffer;
+        buffer = '';
+      }
+
+      return output;
+    },
+    flush(): string {
+      if (insideTag) {
+        buffer = '';
+        insideTag = false;
+        return '';
+      }
+      const rest = buffer;
+      buffer = '';
+      return rest;
+    },
+  };
+};
+
+export const hasExecutedWriteTool = (
+  toolTrace: readonly AgentToolTraceItem[],
+  toolBus: Pick<AgentToolBus, 'getTool'>,
+): boolean => {
+  for (const item of toolTrace) {
+    if (item.status !== 'succeeded' && item.status !== 'awaiting_approval') {
+      continue;
+    }
+    const tool = item.toolName ? toolBus.getTool(item.toolName) : undefined;
+    if (tool && !tool.readOnly) {
+      return true;
+    }
+  }
+  return false;
+};
+
+export const hasExplicitWriteRequest = (userInput: string): boolean => {
+  if (typeof userInput !== 'string' || !userInput.trim()) {
+    return false;
+  }
+  return /(?:帮我记|替我记|给我记|顺手记|记一下|记一笔|记到|记上|记录|写入|写进|写一篇|补记|补录|新建|创建|建个待办|加个待办|添加待办|顺延|推迟|延后|挪到|改期|删掉|删除|打卡|标记完成|保存|存成笔记|追加到日记|追加进日记|帮我记住|忘掉|遗忘)/u.test(
+    userInput,
+  );
+};
+
+const UNVERIFIED_WRITE_CLAIM_PATTERN =
+  /(?:已经?|已帮你|已为你|帮你|为你)(?:记上|记下|记好|记入|记进|记录|保存|落袋|创建|新建|添加|建好|写入|追加|补记|更新|修改|改好|顺延|推迟|删掉|删除|移除|打卡|标记完成)|(?:记上|记好|记下|保存好|建好|改好|删掉|记进去了|已经记了)(?:啦|了|咯)|稳稳落袋/gu;
+const NEGATED_WRITE_PREFIX_PATTERN =
+  /(?:未|没|没有|没能|尚未|无法|不能|还没|不会|暂未|并非|不要|别|先不|要不要|需要我|可以|随时|愿不愿意|让我)[^，。！？\n]{0,8}$/u;
+const CONDITIONAL_WRITE_SUFFIX_PATTERN = /^(?:了|好|上|进|下)?[吗呢吧]/u;
+
+export const detectUnverifiedWriteClaim = (replyText: string): boolean => {
+  if (typeof replyText !== 'string' || !replyText.trim()) {
+    return false;
+  }
+  const regex = new RegExp(UNVERIFIED_WRITE_CLAIM_PATTERN.source, 'gu');
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(replyText)) !== null) {
+    const start = match.index;
+    const end = start + match[0].length;
+    const prefix = replyText.slice(Math.max(0, start - 20), start);
+    const suffix = replyText.slice(end, Math.min(replyText.length, end + 6));
+    if (NEGATED_WRITE_PREFIX_PATTERN.test(prefix) || CONDITIONAL_WRITE_SUFFIX_PATTERN.test(suffix)) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+};
+
+const FAKE_WRITE_REPAIR_INSTRUCTION =
+  '[系统防伪造核查] 检测到本轮后台写入工具调用次数为 0，数据尚未真正写入本地库，严禁口头声称「已记上/已保存/已修改」。若用户本轮给出了明确记录事项（如喝水毫升数、饮食、待办、日记等），请立刻真正调用对应写入工具完成操作；若缺少参数或无法保存，请如实向用户说明尚未保存，绝不可假装已经记上。';
+
+const FAKE_WRITE_FAILSAFE_NOTICE =
+  '抱歉，刚才系统实际没有完成后台保存操作，这条记录目前还没有写入你的本地记录中。你可以把具体内容再确认发我一次，我马上真正帮你补记上。';
+
 interface LoopExecutionState {
   runId: string;
   sessionId: string;
@@ -746,6 +893,7 @@ interface LoopExecutionState {
   recentCallSignatures: string[];
   consecutiveFailureCount: number;
   repairAttemptsByTool: Map<string, number>;
+  fakeWriteRepairCount: number;
   forceFinalAnswer: boolean;
   lastSurface?: AIValidationSurface;
   lastReasoning: string;
@@ -856,6 +1004,8 @@ const executeAgentLoopSteps = async (
     let stepStreamedText = false;
     let stepStreamedReasoning = false;
     let stepResult: AgentStepSuccess;
+    const safetyTagFilter = createProviderSafetyTagStreamFilter();
+    const stylePolisher = state.emotionLevel === 'crisis' ? null : createAssistantReplyStreamPolisher();
 
     try {
       stepResult = await adapter.runAgentStep!({
@@ -873,9 +1023,11 @@ const executeAgentLoopSteps = async (
         toolChoice: isSoftLanding ? 'none' : 'auto',
         onDelta: {
           onTextDelta: (chunk) => {
-            if (chunk) {
+            const tagCleaned = safetyTagFilter.push(chunk);
+            const cleanChunk = stylePolisher ? stylePolisher.push(tagCleaned) : tagCleaned;
+            if (cleanChunk) {
               stepStreamedText = true;
-              emitDelta('text-delta', chunk);
+              emitDelta('text-delta', cleanChunk);
             }
           },
           onReasoningDelta: (chunk) => {
@@ -913,6 +1065,14 @@ const executeAgentLoopSteps = async (
       });
     }
 
+    const flushedTagTail = safetyTagFilter.flush();
+    const flushedTail = stylePolisher
+      ? `${flushedTagTail ? stylePolisher.push(flushedTagTail) : ''}${stylePolisher.flush()}`
+      : flushedTagTail;
+    if (flushedTail && stepStreamedText) {
+      emitDelta('text-delta', flushedTail);
+    }
+
     accumulateStepUsage(state.usageSummary, stepResult.usage);
     state.lastSurface = stepResult.surface;
     if (stepResult.reasoning?.trim()) {
@@ -942,13 +1102,44 @@ const executeAgentLoopSteps = async (
     }
 
     if (stepResult.toolCalls.length === 0 || isSoftLanding) {
-      const replyText = stepResult.text.trim()
-        ? stepResult.text
-        : buildFallbackSummary(state.toolTrace, state.forceFinalAnswer);
+      const rawSanitizedStepText = stripProviderSafetyTags(stepResult.text);
+      const sanitizedStepText = state.emotionLevel === 'crisis'
+        ? rawSanitizedStepText
+        : polishAssistantReplyStyle(rawSanitizedStepText);
+      const isUnverifiedFakeSave =
+        !state.incognito
+        && state.emotionLevel !== 'crisis'
+        && state.emotionLevel !== 'distressed'
+        && !hasExecutedWriteTool(state.toolTrace, deps.toolBus)
+        && hasExplicitWriteRequest(state.userInput)
+        && detectUnverifiedWriteClaim(sanitizedStepText);
+
+      if (
+        isUnverifiedFakeSave
+        && !isSoftLanding
+        && state.fakeWriteRepairCount < 1
+        && step < effectiveMaxSteps
+      ) {
+        state.fakeWriteRepairCount += 1;
+        state.messages = [
+          ...state.messages,
+          { role: 'assistant', content: sanitizedStepText },
+          { role: 'user', content: FAKE_WRITE_REPAIR_INSTRUCTION },
+        ];
+        continue;
+      }
+
+      const replyText = isUnverifiedFakeSave
+        ? FAKE_WRITE_FAILSAFE_NOTICE
+        : sanitizedStepText.trim()
+          ? sanitizedStepText
+          : buildFallbackSummary(state.toolTrace, state.forceFinalAnswer);
       if (!stepStreamedReasoning && state.lastReasoning) {
         emitDelta('reasoning-delta', state.lastReasoning);
       }
-      if (!stepStreamedText && replyText) {
+      if (isUnverifiedFakeSave) {
+        emitDelta('text-delta', stepStreamedText ? `\n\n${FAKE_WRITE_FAILSAFE_NOTICE}` : replyText);
+      } else if (!stepStreamedText && replyText) {
         emitDelta('text-delta', replyText);
       }
       emitDelta('done', '');
@@ -1473,8 +1664,9 @@ const executeAgentLoopSteps = async (
         pendingActions,
       }));
 
-      const replyText = stepResult.text.trim().length > 0
-        ? stepResult.text
+      const sanitizedAwaitingText = stripProviderSafetyTags(stepResult.text);
+      const replyText = sanitizedAwaitingText.trim().length > 0
+        ? sanitizedAwaitingText
         : buildAwaitingApprovalFallbackText(state.toolTrace, pendingActions, deferredToolCalls);
 
       return {
@@ -1516,8 +1708,9 @@ const executeAgentLoopSteps = async (
     state.messages = [...state.messages, assistantMessage, ...orderedToolMessages];
 
     if (effectiveMaxSteps === 1) {
-      const fallbackText = stepResult.text.trim()
-        ? stepResult.text
+      const sanitizedOneStepText = stripProviderSafetyTags(stepResult.text);
+      const fallbackText = sanitizedOneStepText.trim()
+        ? sanitizedOneStepText
         : buildFallbackSummary(state.toolTrace, state.forceFinalAnswer);
       emitDelta('done', '');
       return {
@@ -1577,6 +1770,7 @@ export const runAgentLoop = async (
     activeViewContext: input.activeViewContext,
     nowIso,
     hasHistory: historyMessages.length > 0,
+    replyLength: input.replyLength,
   });
 
   const preflight = validateProviderPreflight(input, deps.apiKey);
@@ -1699,6 +1893,10 @@ export const runAgentLoop = async (
         const usageSummary = createEmptyUsageSummary();
         let streamedText = false;
         let streamedReasoning = false;
+        const fastSafetyTagFilter = createProviderSafetyTagStreamFilter();
+        const fastStylePolisher = perception.emotionLevel === 'crisis'
+          ? null
+          : createAssistantReplyStreamPolisher();
 
         try {
           const stepResult = await adapter.runAgentStep!({
@@ -1715,9 +1913,11 @@ export const runAgentLoop = async (
             tools: undefined,
             onDelta: {
               onTextDelta: (chunk) => {
-                if (chunk) {
+                const tagCleaned = fastSafetyTagFilter.push(chunk);
+                const cleanChunk = fastStylePolisher ? fastStylePolisher.push(tagCleaned) : tagCleaned;
+                if (cleanChunk) {
                   streamedText = true;
-                  emitDelta('text-delta', chunk);
+                  emitDelta('text-delta', cleanChunk);
                 }
               },
               onReasoningDelta: (chunk) => {
@@ -1728,6 +1928,14 @@ export const runAgentLoop = async (
               },
             },
           });
+
+          const fastFlushedTagTail = fastSafetyTagFilter.flush();
+          const fastFlushedTail = fastStylePolisher
+            ? `${fastFlushedTagTail ? fastStylePolisher.push(fastFlushedTagTail) : ''}${fastStylePolisher.flush()}`
+            : fastFlushedTagTail;
+          if (fastFlushedTail && streamedText) {
+            emitDelta('text-delta', fastFlushedTail);
+          }
 
           if (effectiveSignal?.aborted) {
             emitDelta('error', AI_RUN_CANCELLED_MESSAGE);
@@ -1750,7 +1958,11 @@ export const runAgentLoop = async (
 
           accumulateStepUsage(usageSummary, stepResult.usage);
           const reasoningText = stepResult.reasoning?.trim();
-          const trimmedText = stepResult.text.trim();
+          const rawSanitizedFastText = stripProviderSafetyTags(stepResult.text);
+          const sanitizedFastText = perception.emotionLevel === 'crisis'
+            ? rawSanitizedFastText
+            : polishAssistantReplyStyle(rawSanitizedFastText);
+          const trimmedText = sanitizedFastText.trim();
           const shouldEscalateToAgentLoop =
             !trimmedText
             && perception.emotionLevel !== 'crisis'
@@ -1760,7 +1972,7 @@ export const runAgentLoop = async (
             fastPathFallbackUsage = usageSummary;
           } else {
             const finalReplyText = trimmedText
-              ? stepResult.text
+              ? sanitizedFastText
               : '我刚刚没有整理出完整回复，你可以换种说法再发一次，我马上继续帮你处理。';
             if (!streamedReasoning && reasoningText) {
               emitDelta('reasoning-delta', reasoningText);
@@ -1827,6 +2039,9 @@ export const runAgentLoop = async (
 
       const maxSteps = Math.max(1, input.maxSteps ?? (input.complexMode ? 15 : 8));
       const loopTailBlocks = [perception.dynamicTailContext];
+      if (perception.fastPathGuidance) {
+        loopTailBlocks.push(`[响应指引]\n${perception.fastPathGuidance}`);
+      }
       if (normalizedMemoryTail) {
         loopTailBlocks.push(normalizedMemoryTail);
       }
@@ -1871,6 +2086,7 @@ export const runAgentLoop = async (
           recentCallSignatures: [],
           consecutiveFailureCount: 0,
           repairAttemptsByTool: new Map(),
+          fakeWriteRepairCount: 0,
           forceFinalAnswer: false,
           lastReasoning: '',
         },
@@ -2523,6 +2739,7 @@ export const resumeAgentLoop = async (
           recentCallSignatures: [...(checkpoint.recentCallSignatures ?? [])],
           consecutiveFailureCount: checkpoint.consecutiveFailureCount ?? 0,
           repairAttemptsByTool,
+          fakeWriteRepairCount: 0,
           forceFinalAnswer: false,
           lastReasoning: '',
         },

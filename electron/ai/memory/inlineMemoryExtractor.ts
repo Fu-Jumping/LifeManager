@@ -163,7 +163,16 @@ const normalizeTextForCompare = (text: string): string =>
 const hasNegationOrAvoidance = (text: string): boolean =>
   /(?:不喝|戒掉|戒了|戒|不吃|不再|避免|忌口|少喝|quit|stop|avoid|no\s+longer|don't)/iu.test(text);
 
+const JOKING_OR_SELF_DEPRECATING_CONTEXT_REGEX =
+  /(?:外号|开玩笑|玩笑|调侃|自嘲|吐槽|嘴上说说|别当真|哈哈|呵呵|改行|讽刺|天天叫我|老叫我)/u;
+const PLAYFUL_OR_SELF_DEPRECATING_TITLE_REGEX =
+  /(?:大师|咸鱼|菜鸡|废物|摆烂|躺平|摸鱼|社畜|打工仔|牛马|卷王|菜鸟|傻瓜|笨蛋|小丑)/u;
+
 const extractPreferredNameCandidate = (sentence: string): ExtractedMemoryCandidate | null => {
+  if (JOKING_OR_SELF_DEPRECATING_CONTEXT_REGEX.test(sentence)) {
+    return null;
+  }
+
   const patterns: readonly RegExp[] = [
     /(?:以后|今后|之后|平时|请|直接|你可以|麻烦)?(?:叫我|称呼我为|称呼我|喊我)[「“"'‘\s]*([A-Za-z0-9_\-\u4e00-\u9fff]{1,16})[」”"'’]?(?=$|[，,、\s])/u,
     /(?:我的昵称是|大家(?:平时|一般)?叫我|朋友叫我)[「“"'‘\s]*([A-Za-z0-9_\-\u4e00-\u9fff]{1,16})[」”"'’]?/u,
@@ -177,7 +186,7 @@ const extractPreferredNameCandidate = (sentence: string): ExtractedMemoryCandida
     if (name.length >= 2 && TRAILING_PARTICLE_REGEX.test(name)) {
       name = name.replace(TRAILING_PARTICLE_REGEX, '');
     }
-    if (!name || NON_NAME_CAPTURE_REGEX.test(name)) {
+    if (!name || NON_NAME_CAPTURE_REGEX.test(name) || PLAYFUL_OR_SELF_DEPRECATING_TITLE_REGEX.test(name)) {
       continue;
     }
     if (isBarnumOrVagueStatement(name)) {
@@ -643,7 +652,9 @@ const extractExplicitRememberCandidate = (sentence: string): ExtractedMemoryCand
   const fact = match[1].trim();
   if (
     isBarnumOrVagueStatement(fact) ||
-    /(?:明天|待会|一会).*(?:买|交|提醒)|花[了费]\s*\d+\s*元/u.test(fact)
+    /(?:明天|待会|一会).*(?:买|交|提醒)|花[了费]\s*\d+\s*元/u.test(fact) ||
+    /(?:今天|刚才|刚刚|昨晚|昨天|今晚|早上|中午|晚上|顺手|这杯|这顿|刚).*(?:喝水|饮水|喝了|吃饭|午饭|晚饭|早饭|饮食|睡觉|睡眠|睡了|待办|任务|日记|打卡|开销|花销)/u.test(sentence) ||
+    /(?:喝水|饮水|\d+\s*(?:ml|毫升|L|升)|吃饭|午饭|晚饭|早饭|睡眠|入睡|待办|任务|日记|打卡)/u.test(fact)
   ) {
     return null;
   }

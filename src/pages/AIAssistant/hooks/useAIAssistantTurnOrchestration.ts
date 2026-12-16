@@ -530,6 +530,7 @@ export function useAIAssistantTurnOrchestration({
           history: chatHistory,
           enableStreaming: streamingEnabled,
           reasoningEffort: chatRuntimeSettings.reasoningEffort,
+          replyLength: chatRuntimeSettings.replyLength ?? 'detailed',
           activeViewContext: {
             route: activePage,
             selectedDate: effectiveActiveDate,

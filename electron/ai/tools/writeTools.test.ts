@@ -1332,6 +1332,12 @@ describe('writeTools', () => {
       );
       expect(explicitSleep.kind).toBe('ok');
 
+      const missingWakeSleep = await sleepUpsert.execute(
+        { date: '2026-12-11', bedtime: '23:30', wakeTime: '07:00', quality: 2 },
+        createCtx({ userInput: '其实十一点半就躺下了，在床上刷手机刷到快两点才真的迷迷糊糊睡着，今天起得也晚。' }),
+      );
+      expect(missingWakeSleep).toMatchObject({ kind: 'blocked', code: 'invalid_args', recoverable: false });
+
       const vagueWater = await waterSet.execute(
         { date: '2026-12-11', amount: 300 },
         createCtx({ userInput: '刚咕咚咕咚灌了一大杯温水，帮我记上。' }),

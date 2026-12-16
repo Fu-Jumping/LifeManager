@@ -8,6 +8,7 @@ import type {
 import {
   getAIProviderPreset,
 } from './ai/providerPresets';
+import { normalizeAIReplyLength } from './ai/modelRuntimeSettings';
 import {
   DEFAULT_POMODORO_SETTINGS,
   normalizePomodoroSettings,
@@ -141,6 +142,7 @@ export const DEFAULT_DEVICE_SETTINGS: DeviceSettings = {
     // 真流式（runId 关联 delta 通道）落地后默认开启；关闭时回退整段行为。
     enableStreaming: true,
     allowWellnessWrites: true,
+    replyLength: 'detailed',
     lastValidatedAt: null,
     lastValidation: null,
     weeklyReflectionSchedule: {
@@ -612,6 +614,13 @@ export const mergeSettingsWithBase = (base: AppSettings, settings?: AppSettingsP
           settings?.ai?.allowWellnessWrites,
           base.ai?.allowWellnessWrites ?? DEFAULT_DEVICE_SETTINGS.ai.allowWellnessWrites,
         ),
+        replyLength: normalizeAIReplyLength(
+          settings?.ai?.replyLength,
+          normalizeAIReplyLength(
+            base.ai?.replyLength,
+            DEFAULT_DEVICE_SETTINGS.ai.replyLength ?? 'detailed',
+          ),
+        ),
         // `lastValidatedAt` is kept for compatibility, but when a full validation snapshot exists
         // it must mirror the snapshot timestamp instead of drifting independently.
         lastValidatedAt: lastValidation?.testedAt ?? normalizedLastValidatedAt,
@@ -688,6 +697,8 @@ const buildDeviceSettings = (settings: AppSettings): DeviceSettings => ({
     ...settings.ai,
   },
 });
+
+export { normalizeAIReplyLength };
 
 export const normalizeSettings = (settings?: AppSettingsPatch): NormalizedSettings => {
   const merged = mergeSettings(settings);

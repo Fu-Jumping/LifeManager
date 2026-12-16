@@ -1,3 +1,4 @@
+import type { AIReplyLength } from '../../../src/types/ai';
 import type {
   AgentActiveViewContext,
   AgentCircadianWindow,
@@ -5,11 +6,13 @@ import type {
   AgentEmotionLevel,
   AgentRouteDecision,
 } from '../../../src/types/aiAgent';
+import { normalizeAIReplyLength } from '../../../src/shared/ai/modelRuntimeSettings';
 
 export interface Tier0PerceptionOptions {
   activeViewContext?: AgentActiveViewContext;
   nowIso?: string;
   hasHistory?: boolean;
+  replyLength?: AIReplyLength;
 }
 
 export interface Tier0RoutingOptions {
@@ -38,7 +41,35 @@ export interface DynamicTailContextInput {
   circadianWindow?: AgentCircadianWindow;
   emotionLevel?: AgentEmotionLevel;
   activeViewContext?: AgentActiveViewContext;
+  replyLength?: AIReplyLength;
 }
+
+const buildReplyLengthGuidance = (replyLength: AIReplyLength): string[] => {
+  const lines: string[] = [];
+  if (replyLength === 'concise') {
+    lines.push(
+      '- 回复篇幅档位: concise（简洁直接）',
+      '- 篇幅与排版要求: 控制在 80～150 字左右（2～4 句完整自然的中文口语或精炼要点）；每句话保持主谓宾完整连贯，严禁拆成“懂了。”“确实。”“没问题。”这类单词加标点的零散碎句。',
+    );
+  } else if (replyLength === 'balanced') {
+    lines.push(
+      '- 回复篇幅档位: balanced（中等均衡）',
+      '- 篇幅与排版要求: 保持 220～380 字左右的舒展自然回答，用 2～3 个连贯的口语自然段把话接透，无需强加分块小标题（仅在列举多项时按需使用简明分点）；遇到简短道别或“我去洗洗/涂护手霜/活动下”等轻收尾时自然控制在 60～150 字即可，不硬拽长度，也不要顺口推销记账。',
+    );
+  } else {
+    lines.push(
+      '- 回复篇幅档位: detailed（详尽充实，按话题含金量弹性展开，严禁为凑字数注水写教程）',
+      '- 篇幅与排版原则:',
+      '  1. 实质性对话、情绪纠结、吐槽、提问探讨或需要查近期记录解惑的回合：充分展开到 450～750 字左右，清晰划分出 2～4 个紧扣当前具体人/事/场景现起的 Markdown 分块小标题（### ...），块内既有接地气口语正文也穿插真正有干货的分点（严禁使用「先说说我看到的」「可以试试这样缓一缓」「小结」「总结」「行动建议」「我的看法」等固定套话标题）。',
+      '  2. 简短过渡、道别或“去做一件日常小事”的轻回合（例如「我去涂点护手霜继续摸鱼会儿」「我去活动下脖子喝口水」「我去窗边站两分钟透透气」「我去拿本书，回见」「下楼觅食去啦，拜拜」「晚安」「先这样吧」）：严禁为了凑字数写成操作教程或分块科普（绝不把涂护手霜、喝水、转脖子、道别写成多标题指南），用 80～200 字以内的 1～2 段轻松自然口语温暖接住并收尾即可（不加 ### 小标题、不列分点）。',
+      '  3. 去注水、禁尾巴与防车轱辘话：每轮都要回应眼前的新话题、给出新视角，绝不重复本对话前几轮已用过的小标题或整段分析，严禁在相邻几轮里翻来覆去车轱辘复读同一套“放盆水 / 加湿器 / 上午九点到十一点图书馆 / 转脖子”的套话建议；更严禁在闲聊、安抚、推荐吃食或轻操作后的普通闲聊结尾顺嘴附带“回来告诉我吃了什么我帮你记上 / 后面又喝了告诉我我接着帮你记 / 要不要帮你追加到今天日记 / 告诉我几点睡着我帮你补准”等任何记账或写日记邀约。',
+    );
+  }
+  lines.push(
+    '- 语言去机器味硬禁令: 严禁出现「我懂」「我完全懂」「我理解你」、长破折号（——）以及「而是」「而在于」字样（即彻底禁用任何「不是/并不是/从来不是……而是……」「不在于……而在于……」对照转折句，不要先否定再转折，直接正面说出原因，例如用「主要是因为……」「说白了就是……」「多半是……」）；严禁写成孤立单词配句号的零散超短句。',
+  );
+  return lines;
+};
 
 const CIRCADIAN_WINDOW_LABELS: Record<AgentCircadianWindow, string> = {
   early_morning: '清晨 (05:00-07:59)',
@@ -103,6 +134,9 @@ const PERSONAL_DOMAIN_PATTERN =
 
 const PERSONAL_POSSESSIVE_OR_QUERY_PATTERN =
   /(?:我的|我今天|我昨天|我最近|我这周|我上周|我明天|今晚|昨晚|下周[一二三四五六日天]|本周[一二三四五六日天]|帮我查|帮我看看|查下|看下|看看我|查一下我|替我记|帮我记|记一下|记一笔|记到|记上|写进|保存|提醒我|安排一下|帮我安排|\b(?:my|mine|today'?s|yesterday'?s|this\s+week'?s|remind\s+me)\b)/iu;
+
+const PERSONAL_STATE_REFLECTION_PATTERN =
+  /(?:(?:这几天|最近几天|这阵子|近几天|连着几天|最近[老总一]).{0,18}(?:迷糊|发沉|犯困|没劲|累|状态|懒|效率|没干成|没做成|断掉|乱糟糟|抽干)|(?:这周|这一周|本周|上周).{0,18}(?:没干成|没做成|啥也没|稀里糊涂|成就感|挫败|效率|状态)|(?:当初|以前|之前|\d{1,2}\s*月).{0,14}(?:为啥|为什么|怎么|定下|选了|选这个|写过)|(?:我一般|平时我).{0,10}(?:啥时候|什么时候).{0,8}(?:学|效率|状态))/u;
 
 const CONCRETE_WRITE_INTENT_PATTERN =
   /(?:创建|新建|添加|加上|记一下|记一笔|记录|安排|新增|补充|写一篇|写一条|修改|改一下|改动|改掉|重命名|更新|编辑|调整|改期|顺延|推迟|延后|挪到|改到|提前|补录|补记|拆解|拆成|删除|删掉|删了|移除|取消|完成|打卡|标记|\b(?:create|add|new|log|record|schedule|update|edit|modify|delete|remove|complete|mark|reschedule|postpone|defer)\b)/iu;
@@ -300,6 +334,7 @@ export const routeTier0 = (
   // 4. 命中个人数据域、记忆/规律/精力预算或具体读写动作时进入 agent_loop。
   const hasPersonalDomain = PERSONAL_DOMAIN_PATTERN.test(normalized);
   const hasPersonalPossessive = PERSONAL_POSSESSIVE_OR_QUERY_PATTERN.test(normalized);
+  const hasPersonalStateReflection = PERSONAL_STATE_REFLECTION_PATTERN.test(normalized);
   const hasBoundAction = hasBoundViewTarget(options.activeViewContext)
     && DESTRUCTIVE_OR_EDIT_VERB_PATTERN.test(normalized);
   const isGeneralHowTo = GENERIC_QUESTION_HOWTO_PATTERN.test(normalized)
@@ -307,7 +342,13 @@ export const routeTier0 = (
     && !hasPersonalPossessive;
   const hasConcreteWriteIntent = !isGeneralHowTo && CONCRETE_WRITE_INTENT_PATTERN.test(normalized);
 
-  if (hasPersonalDomain || hasPersonalPossessive || hasBoundAction || hasConcreteWriteIntent) {
+  if (
+    hasPersonalDomain ||
+    hasPersonalPossessive ||
+    hasPersonalStateReflection ||
+    hasBoundAction ||
+    hasConcreteWriteIntent
+  ) {
     return { route: 'agent_loop' };
   }
 
@@ -368,6 +409,8 @@ export const buildDynamicTailContext = (params: DynamicTailContextInput): string
     }
   }
 
+  lines.push('', '[回复篇幅与表达风格]', ...buildReplyLengthGuidance(normalizeAIReplyLength(params.replyLength)));
+
   return lines.join('\n');
 };
 
@@ -391,6 +434,7 @@ export const analyzeTier0Perception = (
     circadianWindow,
     emotionLevel,
     activeViewContext: options.activeViewContext,
+    replyLength: options.replyLength,
   });
 
   return {

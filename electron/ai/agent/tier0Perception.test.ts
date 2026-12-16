@@ -192,6 +192,22 @@ describe('tier0Perception', () => {
       expect(routeTier0('那怎么写进笔记里？', { hasHistory: true }).route).toBe('agent_loop');
       expect(routeTier0('谢谢你', { hasHistory: true }).route).toBe('fast_path');
     });
+
+    it('routes multi-day state reflection and self-doubt to agent_loop while keeping ordinary single-day chitchat on fast_path', () => {
+      expect(
+        routeTier0('真不知道咋回事，这几天一坐下看书脑袋就发沉迷糊，我是不是越来越懒了啊？').route,
+      ).toBe('agent_loop');
+      expect(
+        routeTier0('突然觉得这周稀里糊涂就过去了，好像正经事一件都没干成，好挫败啊。').route,
+      ).toBe('agent_loop');
+      expect(
+        routeTier0('周末两天其实也想稍微收收心看点东西，但怕一坐下就走神发呆，你说我一般啥时候学最容易进状态啊？').route,
+      ).toBe('agent_loop');
+      expect(routeTier0('今天心情有点低落，随便聊聊').route).toBe('fast_path');
+      expect(
+        routeTier0('外面阴沉沉的一直下毛毛雨，我坐在桌前发了半小时呆，一点都不想动。').route,
+      ).toBe('fast_path');
+    });
   });
 
   describe('buildDynamicTailContext', () => {
@@ -220,6 +236,38 @@ describe('tier0Perception', () => {
       expect(tail).toContain('daily/notes.md');
       expect(tail).toContain('2026-12-07 ~ 2026-12-13');
       expect(tail).toContain('filter=pending');
+      expect(tail).toContain('[回复篇幅与表达风格]');
+      expect(tail).toContain('detailed（详尽充实');
+      expect(tail).toContain('450～750 字');
+      expect(tail).toContain('80～200 字');
+      expect(tail).toContain('长破折号');
+      expect(tail).toContain('并不是');
+      expect(tail).toContain('「而是」「而在于」');
+      expect(tail).toContain('禁尾巴');
+    });
+
+    it('adapts replyLength guidance cleanly across detailed, balanced, and concise without fragmenting concise output', () => {
+      const balanced = analyzeTier0Perception('今天下班好累啊', {
+        nowIso: '2026-12-11T20:00:00+08:00',
+        replyLength: 'balanced',
+      });
+      expect(balanced.dynamicTailContext).toContain('balanced（中等均衡）');
+      expect(balanced.dynamicTailContext).toContain('220～380 字');
+
+      const concise = analyzeTier0Perception('今天下班好累啊', {
+        nowIso: '2026-12-11T20:00:00+08:00',
+        replyLength: 'concise',
+      });
+      expect(concise.dynamicTailContext).toContain('concise（简洁直接）');
+      expect(concise.dynamicTailContext).toContain('80～150 字');
+      expect(concise.dynamicTailContext).toContain('严禁拆成');
+
+      const defaultDetailed = analyzeTier0Perception('今天下班好累啊', {
+        nowIso: '2026-12-11T20:00:00+08:00',
+      });
+      expect(defaultDetailed.dynamicTailContext).toContain('detailed（详尽充实');
+      expect(defaultDetailed.dynamicTailContext).toContain('2～4 个紧扣当前具体人/事/场景现起的 Markdown 分块小标题');
+      expect(defaultDetailed.dynamicTailContext).toContain('严禁为了凑字数写成操作教程');
     });
   });
 });

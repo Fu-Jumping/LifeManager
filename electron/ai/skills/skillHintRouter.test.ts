@@ -172,5 +172,13 @@ describe('skillHintRouter', () => {
         catalog,
       }),
     ).toEqual(['brain-dump-triage']);
+
+    expect(
+      suggestSkillsForTurn({
+        input: '最近睡前也老抱着手机刷半天，越刷越困但又舍不得放下。',
+        emotionLevel: 'neutral',
+        catalog,
+      }),
+    ).toEqual([]);
   });
 });

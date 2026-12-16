@@ -13,7 +13,10 @@ import {
   WEB_SEARCH_CONSENT_CLARIFICATION_ID,
   type RunAIChatTurnInput,
 } from '../../../services/aiChatOrchestrator';
-import { normalizeAIReasoningEffort } from '../../../shared/ai/modelRuntimeSettings';
+import {
+  normalizeAIReasoningEffort,
+  normalizeAIReplyLength,
+} from '../../../shared/ai/modelRuntimeSettings';
 import { createEmptyAIAssistantParsePayload } from '../../../shared/ai/schemas';
 import { toUserFriendlyErrorMessage } from '../../../shared/ai/userFacingCopy';
 import {
@@ -565,6 +568,9 @@ export const normalizeChatRuntimeSettings = (
   model: value?.model?.trim() || fallback.model,
   reasoningEffort: normalizeAIReasoningEffort(
     value?.reasoningEffort ?? fallback.reasoningEffort,
+  ),
+  replyLength: normalizeAIReplyLength(
+    value?.replyLength ?? fallback.replyLength,
   ),
 });
 
