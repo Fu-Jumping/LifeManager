@@ -186,4 +186,48 @@ describe('xmlReactFallback', () => {
     ].join('\n');
     expect(stripInternalToolMarkup(fencedCodeExample)).toBe(fencedCodeExample);
   });
+
+  it('parses, strips, and stream-filters Kimi tool_calls_section_begin markup across chunks (ISS-054)', () => {
+    const rawKimi = [
+      '我来查一下。',
+      '<|tool_calls_section_begin|>',
+      '<|tool_call_begin|>functions.skills.load:3<|tool_call_argument_begin|>{"name":"quick-capture-organizer"}<|tool_call_end|>',
+      '<|tool_call_begin|>functions.records__query:4<|tool_call_argument_begin|>{"domain":"tasks"}<|tool_call_end|>',
+      '<|tool_calls_section_end|>',
+      '请稍等。',
+    ].join('');
+
+    const parsed = parseXmlToolCalls(rawKimi);
+    expect(parsed.visibleText).toBe('我来查一下。请稍等。');
+    expect(parsed.toolCalls).toEqual([
+      {
+        id: 'kimi_call_1',
+        name: 'skills.load',
+        argumentsRaw: '{"name":"quick-capture-organizer"}',
+        argumentsParsed: { name: 'quick-capture-organizer' },
+      },
+      {
+        id: 'kimi_call_2',
+        name: 'records__query',
+        argumentsRaw: '{"domain":"tasks"}',
+        argumentsParsed: { domain: 'tasks' },
+      },
+    ]);
+
+    expect(stripInternalToolMarkup('前文<|tool_calls_section_begin|><|tool_call_begin|>functions.notes.read:0')).toBe('前文');
+
+    const visible: string[] = [];
+    const filter = createXmlToolTagStreamFilter((chunk) => visible.push(chunk));
+    const chunks = [
+      '开始查询。<|too',
+      'l_calls_section_begin|><|tool_call_begin|>functions.records__query:0',
+      '<|tool_call_argument_begin|>{"domain":"tasks"}<|tool_call_end|><|tool_call',
+      's_section_end|>查询完毕。',
+    ];
+    for (const c of chunks) {
+      filter.push(c);
+    }
+    filter.flush();
+    expect(visible.join('')).toBe('开始查询。查询完毕。');
+  });
 });

@@ -121,4 +121,23 @@ describe('agentModelCapabilities', () => {
     expect(isModelNativeToolUnsupported('new-api', 'Custom-Model')).toBe(false);
     expect(resolveAgentModelToolProfile('new-api', 'Custom-Model').nativeToolsMode).toBe('probe');
   });
+
+  it('recognizes GLM-5 models and enables dot-tool encoding for Kimi/Moonshot (ISS-053/054)', () => {
+    const zhipuGlm5 = resolveAgentModelToolProfile('zhipu', 'glm-5.3-flash');
+    expect(zhipuGlm5.nativeToolsMode).toBe('supported');
+    expect(zhipuGlm5.encodeDotToolNames).toBe(false);
+
+    const sfGlm5 = resolveAgentModelToolProfile('siliconflow', 'zai-org/GLM-5.3-Flash');
+    expect(sfGlm5.nativeToolsMode).toBe('supported');
+    expect(sfGlm5.forbidToolChoiceRequiredWhenThinking).toBe(true);
+    expect(sfGlm5.encodeDotToolNames).toBe(false);
+
+    const sfKimi = resolveAgentModelToolProfile('siliconflow', 'Pro/moonshotai/Kimi-K2.6');
+    expect(sfKimi.nativeToolsMode).toBe('supported');
+    expect(sfKimi.opaqueToolCallId).toBe(true);
+    expect(sfKimi.encodeDotToolNames).toBe(true);
+
+    const officialKimi = resolveAgentModelToolProfile('moonshot-kimi', 'kimi-k2-0905-preview');
+    expect(officialKimi.encodeDotToolNames).toBe(true);
+  });
 });

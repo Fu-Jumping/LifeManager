@@ -2273,7 +2273,7 @@ describe('AIAssistantPage', () => {
     await submitMainParseInput(input, sendButton as HTMLButtonElement, 'retry this parse');
 
     await waitFor(() => {
-      expect(screen.getAllByText('Provider returned invalid JSON content').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('AI 服务返回的数据格式异常，请稍后重试。').length).toBeGreaterThan(0);
     });
 
     // 首条消息后壳层从启动态切入对话态，composer 重挂载，重新查询后再发送。
@@ -2443,7 +2443,7 @@ describe('AIAssistantPage', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getAllByText('Provider returned invalid JSON content').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('AI 服务返回的数据格式异常，请稍后重试。').length).toBeGreaterThan(0);
     });
 
     // 回答后该澄清已标记 answered（dock 与流内卡均不再提供第二次回答入口）；

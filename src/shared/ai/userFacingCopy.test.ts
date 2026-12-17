@@ -42,6 +42,9 @@ describe('userFacingCopy', () => {
     expect(toUserFriendlyErrorMessage('unavailable')).toContain('尚未准备好');
     expect(toUserFriendlyErrorMessage(new Error('数据版本冲突，无法执行待审批写操作：tasks:task-1(version_mismatch)'))).toContain('刷新最新数据');
     expect(toUserFriendlyErrorMessage(new Error('TypeError: Cannot read properties of undefined'), '读取失败')).toBe('读取失败');
+    expect(toUserFriendlyErrorMessage(new Error('RPM limit exceeded'))).toContain('请求频率限制');
+    expect(toUserFriendlyErrorMessage(new Error('TPM limit exceeded'))).toContain('请求频率限制');
+    expect(toUserFriendlyErrorMessage(new Error('quota_exceeded'))).toContain('请求频率限制');
   });
 
   it('formats minimalist work-process steps without raw tool names or JSON arguments', () => {

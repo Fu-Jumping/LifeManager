@@ -655,8 +655,8 @@ export const toUserFriendlyErrorMessage = (
     return '当前配置暂无访问权限，请检查设置中的服务与密钥。';
   }
 
-  if (/rate[_ ]limit|too many requests|\b429\b/i.test(stripped)) {
-    return '请求太频繁了，请稍等片刻再试。';
+  if (/rate[_ ]limit|rpm[_ ]limit|tpm[_ ]limit|quota[_ ]exceeded|too many requests|\b429\b/i.test(stripped)) {
+    return '当前模型接口触发了请求频率限制，请稍等片刻再试，或在设置中切换其他模型。';
   }
 
   if (/\b50[0234]\b|internal server error|bad gateway|service unavailable/i.test(stripped)) {

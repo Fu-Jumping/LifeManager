@@ -728,4 +728,157 @@ describe('provider runAgentStep', () => {
       },
     ]);
   });
+
+  it('injects enable_thinking: false for SiliconFlow Qwen3/GLM-5/Kimi by default and preserves explicit reasoningEffort (ISS-053)', async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedBodies.push(JSON.parse(String(init?.body)));
+      return createJsonResponse(200, {
+        choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'OK' } }],
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+    for (const model of ['Qwen/Qwen3.8-27B', 'zai-org/GLM-5.3-Flash', 'Pro/moonshotai/Kimi-K2.6']) {
+      await provider.runAgentStep!({
+        providerPreset: 'siliconflow',
+        baseUrl: 'https://api.siliconflow.cn/v1',
+        model,
+        apiKey: 'sk-sf',
+        timeoutMs: 10_000,
+        systemPrompt: 'sys',
+        tools: SAMPLE_TOOLS,
+        messages: [{ role: 'user', content: '你好' }],
+      });
+    }
+
+    expect(capturedBodies[0].enable_thinking).toBe(false);
+    expect(capturedBodies[1].enable_thinking).toBe(false);
+    expect(capturedBodies[2].enable_thinking).toBe(false);
+
+    // Explicit reasoningEffort must keep thinking enabled (no enable_thinking: false)
+    await provider.runAgentStep!({
+      providerPreset: 'siliconflow',
+      baseUrl: 'https://api.siliconflow.cn/v1',
+      model: 'Qwen/Qwen3.8-27B',
+      apiKey: 'sk-sf',
+      timeoutMs: 10_000,
+      reasoningEffort: 'high',
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: '仔细想' }],
+    });
+    expect(capturedBodies[3].enable_thinking).toBeUndefined();
+    expect(capturedBodies[3].reasoning_effort).toBe('high');
+
+    // Zhipu GLM-5 uses thinking: { type: 'disabled' }
+    await provider.runAgentStep!({
+      providerPreset: 'zhipu',
+      baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+      model: 'glm-5.3-flash',
+      apiKey: 'sk-zp',
+      timeoutMs: 10_000,
+      systemPrompt: 'sys',
+      tools: SAMPLE_TOOLS,
+      messages: [{ role: 'user', content: '你好' }],
+    });
+    expect(capturedBodies[4].thinking).toEqual({ type: 'disabled' });
+  });
+
+  it('encodes dot tool names for Kimi on wire and decodes native + leaked Kimi calls cleanly (ISS-054)', async () => {
+    const dotTools: AgentToolDefinition[] = [
+      {
+        name: 'records.query',
+        description: 'Query local records',
+        parameters: { type: 'object', properties: { domain: { type: 'string' } } },
+      },
+      {
+        name: 'skills.load',
+        description: 'Load skill guide',
+        parameters: { type: 'object', properties: { name: { type: 'string' } } },
+      },
+    ];
+
+    const capturedRequestBodies: Array<Record<string, unknown>> = [];
+    let callIdx = 0;
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedRequestBodies.push(JSON.parse(String(init?.body)));
+      callIdx += 1;
+      if (callIdx === 1) {
+        return createJsonResponse(200, {
+          choices: [
+            {
+              finish_reason: 'tool_calls',
+              message: {
+                role: 'assistant',
+                content: '',
+                tool_calls: [
+                  {
+                    id: 'functions.records__query:0',
+                    type: 'function',
+                    function: { name: 'functions.records__query:0', arguments: '{"domain":"tasks"}' },
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      }
+
+      const sseChunks = [
+        'data: {"choices":[{"delta":{"content":"收到。<|tool_calls_section_begin|><|tool_call_begin|>functions.skills.load:3<|tool_call_argument_begin|>{\\"name\\":\\"quick-capture-organizer\\"}<|tool_call_end|><|tool_calls_section_end|>"}}]}\n\n',
+        'data: [DONE]\n\n',
+      ];
+      return new Response(sseChunks.join(''), {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    });
+
+    const provider = createOpenAICompatibleProvider({ fetchImpl: fetchMock as typeof fetch });
+    const step1 = await provider.runAgentStep!({
+      providerPreset: 'siliconflow',
+      baseUrl: 'https://api.siliconflow.cn/v1',
+      model: 'Pro/moonshotai/Kimi-K2.6',
+      apiKey: 'sk-sf',
+      timeoutMs: 10_000,
+      systemPrompt: 'sys',
+      tools: dotTools,
+      messages: [
+        { role: 'user', content: '查记录' },
+        {
+          role: 'assistant',
+          content: '',
+          toolCalls: [{ id: 'functions.skills__load:0', name: 'skills.load', argumentsRaw: '{"name":"daily"}' }],
+        },
+        { role: 'tool', toolCallId: 'functions.skills__load:0', toolName: 'skills.load', content: 'ok' },
+      ],
+    });
+
+    // Outgoing tools & assistant history use __ wire names
+    const sentTools = capturedRequestBodies[0].tools as Array<{ function: { name: string } }>;
+    expect(sentTools.map((t) => t.function.name)).toEqual(['records__query', 'skills__load']);
+    const sentMsgs = capturedRequestBodies[0].messages as Array<{ tool_calls?: Array<{ function: { name: string } }> }>;
+    expect(sentMsgs[2].tool_calls?.[0].function.name).toBe('skills__load');
+    // Decoded back to canonical dot name
+    expect(step1.toolCalls[0].name).toBe('records.query');
+
+    // Step 2: streaming leaked Kimi section stripped from textDelta and salvaged to canonical dot name
+    const streamed: string[] = [];
+    const step2 = await provider.runAgentStep!({
+      providerPreset: 'siliconflow',
+      baseUrl: 'https://api.siliconflow.cn/v1',
+      model: 'Pro/moonshotai/Kimi-K2.6',
+      apiKey: 'sk-sf',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      systemPrompt: 'sys',
+      tools: dotTools,
+      messages: [{ role: 'user', content: '拆通知' }],
+      onDelta: { onTextDelta: (c) => streamed.push(c) },
+    });
+    expect(streamed.join('')).toBe('收到。');
+    expect(step2.text).toBe('收到。');
+    expect(step2.toolCalls[0].name).toBe('skills.load');
+  });
 });

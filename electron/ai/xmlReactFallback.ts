@@ -8,7 +8,14 @@ const DSML_INVOKE_REGEX = /<[｜|]DSML[｜|]\s*invoke\s+name="([^"]+)"[^>]*>([\s
 const DSML_PARAMETER_REGEX = /<[｜|]DSML[｜|]\s*parameter\s+name="([^"]+)"(?:\s+string="(true|false)")?[^>]*>([\s\S]*?)<\/[｜|]DSML[｜|]\s*parameter>/gi;
 const DSML_OPEN_TAG_REGEX = /<[｜|]DSML[｜|]/i;
 const DSML_CLOSE_TAG_REGEX = /<\/[｜|]DSML[｜|]\s*(?:function_)?calls>/i;
-const UNCLOSED_TOOL_MARKUP_REGEX = /(?:<tool_call\b[\s\S]*$|<[｜|]DSML[｜|][\s\S]*$)/gi;
+const KIMI_CALLS_BLOCK_REGEX = /```(?:xml|json|kimi)?\s*<[｜|]tool_calls?_section_begin[｜|]>([\s\S]*?)<[｜|]tool_calls?_section_end[｜|]>\s*```|<[｜|]tool_calls?_section_begin[｜|]>([\s\S]*?)<[｜|]tool_calls?_section_end[｜|]>/gi;
+const KIMI_SINGLE_CALL_REGEX = /<[｜|]tool_call_begin[｜|]>([^<\n]+?)<[｜|]tool_call_argument_begin[｜|]>([\s\S]*?)<[｜|]tool_call_end[｜|]>/gi;
+const KIMI_SECTION_OPEN_REGEX = /<[｜|]tool_calls?_section_begin[｜|]>/i;
+const KIMI_SECTION_CLOSE_REGEX = /<[｜|]tool_calls?_section_end[｜|]>/i;
+const KIMI_CALL_OPEN_REGEX = /<[｜|]tool_call_begin[｜|]>/i;
+const KIMI_CALL_CLOSE_REGEX = /<[｜|]tool_call_end[｜|]>/i;
+const KIMI_STRAY_TAG_REGEX = /<[｜|]tool_call(?:s?_section|_argument)?_(?:begin|end)[｜|]>/gi;
+const UNCLOSED_TOOL_MARKUP_REGEX = /(?:<tool_call\b[\s\S]*$|<[｜|]DSML[｜|][\s\S]*$|<[｜|]tool_calls?_section_begin[｜|]>[\s\S]*$|<[｜|]tool_call_begin[｜|]>[\s\S]*$)/gi;
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -274,6 +281,59 @@ const parseDsmlInvokesFromContent = (
   return matchedAny;
 };
 
+const parseKimiInvokesFromContent = (
+  innerContent: string,
+  toolCalls: AgentToolCall[],
+): boolean => {
+  let matchedAny = false;
+  KIMI_SINGLE_CALL_REGEX.lastIndex = 0;
+  let callMatch: RegExpExecArray | null = KIMI_SINGLE_CALL_REGEX.exec(innerContent);
+  while (callMatch !== null) {
+    matchedAny = true;
+    const rawName = (callMatch[1] ?? '').trim();
+    const cleanedName = rawName.replace(/^functions\./i, '').replace(/:\d+$/, '').trim();
+    const rawArgs = (callMatch[2] ?? '').trim() || '{}';
+    const id = `kimi_call_${toolCalls.length + 1}`;
+
+    if (!cleanedName) {
+      toolCalls.push({
+        id,
+        name: '',
+        argumentsRaw: rawArgs,
+        parseError: 'Missing tool name in Kimi tool_call block',
+      });
+    } else {
+      try {
+        const parsedArgs = parseJsonObjectLenient(rawArgs);
+        if (!isPlainObject(parsedArgs)) {
+          toolCalls.push({
+            id,
+            name: cleanedName,
+            argumentsRaw: rawArgs,
+            parseError: 'Kimi tool_call arguments must be a JSON object',
+          });
+        } else {
+          toolCalls.push({
+            id,
+            name: cleanedName,
+            argumentsRaw: JSON.stringify(parsedArgs),
+            argumentsParsed: parsedArgs,
+          });
+        }
+      } catch (error) {
+        toolCalls.push({
+          id,
+          name: cleanedName,
+          argumentsRaw: rawArgs,
+          parseError: error instanceof Error ? error.message : 'Invalid JSON in Kimi tool_call',
+        });
+      }
+    }
+    callMatch = KIMI_SINGLE_CALL_REGEX.exec(innerContent);
+  }
+  return matchedAny;
+};
+
 const countCodeFencesBefore = (text: string, index: number): number =>
   (text.slice(0, Math.max(0, index)).match(/```/g) ?? []).length;
 
@@ -331,7 +391,10 @@ export const stripInternalToolMarkup = (text: string): string => {
   cleaned = cleaned.replace(TOOL_CALL_BLOCK_REGEX, '');
   cleaned = cleaned.replace(DSML_CALLS_BLOCK_REGEX, '');
   cleaned = cleaned.replace(DSML_INVOKE_REGEX, '');
+  cleaned = cleaned.replace(KIMI_CALLS_BLOCK_REGEX, '');
+  cleaned = cleaned.replace(KIMI_SINGLE_CALL_REGEX, '');
   cleaned = cleaned.replace(UNCLOSED_TOOL_MARKUP_REGEX, '');
+  cleaned = cleaned.replace(KIMI_STRAY_TAG_REGEX, '');
   return normalizeVisibleMarkupText(cleaned);
 };
 
@@ -377,8 +440,25 @@ export const parseXmlToolCalls = (
     parseDsmlInvokesFromContent(afterDsmlVisible, toolCalls);
   }
 
+  let afterKimiVisible = '';
+  let kimiVisibleIndex = 0;
+  KIMI_CALLS_BLOCK_REGEX.lastIndex = 0;
+  let kimiMatch: RegExpExecArray | null = KIMI_CALLS_BLOCK_REGEX.exec(afterDsmlVisible);
+  while (kimiMatch !== null) {
+    afterKimiVisible += afterDsmlVisible.slice(kimiVisibleIndex, kimiMatch.index);
+    const inner = kimiMatch[1] ?? kimiMatch[2] ?? '';
+    parseKimiInvokesFromContent(inner, toolCalls);
+    kimiVisibleIndex = kimiMatch.index + kimiMatch[0].length;
+    kimiMatch = KIMI_CALLS_BLOCK_REGEX.exec(afterDsmlVisible);
+  }
+  afterKimiVisible += afterDsmlVisible.slice(kimiVisibleIndex);
+
+  if (KIMI_SECTION_OPEN_REGEX.test(afterKimiVisible) || KIMI_CALL_OPEN_REGEX.test(afterKimiVisible)) {
+    parseKimiInvokesFromContent(afterKimiVisible, toolCalls);
+  }
+
   return {
-    visibleText: stripInternalToolMarkup(afterDsmlVisible),
+    visibleText: stripInternalToolMarkup(afterKimiVisible),
     toolCalls,
   };
 };
@@ -396,18 +476,43 @@ export const createXmlToolTagStreamFilter = (
   onVisibleDelta: (chunk: string) => void,
 ): XmlToolTagStreamFilter => {
   let buffer = '';
-  let activeMarkupKind: 'xml' | 'dsml' | null = null;
+  let activeMarkupKind: 'xml' | 'dsml' | 'kimi-section' | 'kimi-single' | null = null;
 
-  const OPEN_TAG_PREFIX_TARGETS = [TOOL_CALL_OPEN_TAG, '<｜dsml｜', '<|dsml|'];
+  const OPEN_TAG_PREFIX_TARGETS = [
+    TOOL_CALL_OPEN_TAG,
+    '<｜dsml｜',
+    '<|dsml|',
+    '<|tool_calls_section_begin|>',
+    '<｜tool_calls_section_begin｜>',
+    '<|tool_call_section_begin|>',
+    '<｜tool_call_section_begin｜>',
+    '<|tool_call_begin|>',
+    '<｜tool_call_begin｜>',
+  ];
 
-  const findPartialOpenTailStart = (candidateBuffer: string): number => {
+  const KIMI_SECTION_CLOSE_TARGETS = [
+    '<|tool_calls_section_end|>',
+    '<｜tool_calls_section_end｜>',
+    '<|tool_call_section_end|>',
+    '<｜tool_call_section_end｜>',
+  ];
+
+  const KIMI_CALL_CLOSE_TARGETS = [
+    '<|tool_call_end|>',
+    '<｜tool_call_end｜>',
+  ];
+
+  const findPartialTagTailStart = (
+    candidateBuffer: string,
+    targets: readonly string[],
+  ): number => {
     const lastLtIndex = candidateBuffer.lastIndexOf('<');
     if (lastLtIndex < 0) {
       return -1;
     }
 
     const tailLower = candidateBuffer.slice(lastLtIndex).toLowerCase();
-    for (const targetTag of OPEN_TAG_PREFIX_TARGETS) {
+    for (const targetTag of targets) {
       if (tailLower.length < targetTag.length && targetTag.startsWith(tailLower)) {
         return lastLtIndex;
       }
@@ -418,8 +523,15 @@ export const createXmlToolTagStreamFilter = (
 
   const findPartialCloseTailStart = (
     candidateBuffer: string,
-    kind: 'xml' | 'dsml',
+    kind: 'xml' | 'dsml' | 'kimi-section' | 'kimi-single',
   ): number => {
+    if (kind === 'kimi-section') {
+      return findPartialTagTailStart(candidateBuffer, KIMI_SECTION_CLOSE_TARGETS);
+    }
+    if (kind === 'kimi-single') {
+      return findPartialTagTailStart(candidateBuffer, KIMI_CALL_CLOSE_TARGETS);
+    }
+
     const lastClosePrefixIndex = candidateBuffer.lastIndexOf('</');
     if (lastClosePrefixIndex < 0) {
       return -1;
@@ -444,31 +556,35 @@ export const createXmlToolTagStreamFilter = (
     for (;;) {
       if (activeMarkupKind === null) {
         const lowerBuffer = buffer.toLowerCase();
+        const candidates: Array<{ kind: 'xml' | 'dsml' | 'kimi-section' | 'kimi-single'; index: number; length: number }> = [];
+
         const xmlOpenIndex = lowerBuffer.indexOf(TOOL_CALL_OPEN_TAG);
+        if (xmlOpenIndex >= 0) {
+          candidates.push({ kind: 'xml', index: xmlOpenIndex, length: TOOL_CALL_OPEN_TAG.length });
+        }
         const dsmlOpenMatch = DSML_OPEN_TAG_REGEX.exec(buffer);
-        const dsmlOpenIndex = dsmlOpenMatch ? dsmlOpenMatch.index : -1;
-
-        let chosenKind: 'xml' | 'dsml' | null = null;
-        let chosenIndex = -1;
-        let chosenLength = 0;
-
-        if (xmlOpenIndex >= 0 && (dsmlOpenIndex < 0 || xmlOpenIndex <= dsmlOpenIndex)) {
-          chosenKind = 'xml';
-          chosenIndex = xmlOpenIndex;
-          chosenLength = TOOL_CALL_OPEN_TAG.length;
-        } else if (dsmlOpenIndex >= 0 && dsmlOpenMatch) {
-          chosenKind = 'dsml';
-          chosenIndex = dsmlOpenIndex;
-          chosenLength = dsmlOpenMatch[0].length;
+        if (dsmlOpenMatch) {
+          candidates.push({ kind: 'dsml', index: dsmlOpenMatch.index, length: dsmlOpenMatch[0].length });
+        }
+        const kimiSectionMatch = KIMI_SECTION_OPEN_REGEX.exec(buffer);
+        if (kimiSectionMatch) {
+          candidates.push({ kind: 'kimi-section', index: kimiSectionMatch.index, length: kimiSectionMatch[0].length });
+        }
+        const kimiSingleMatch = KIMI_CALL_OPEN_REGEX.exec(buffer);
+        if (kimiSingleMatch) {
+          candidates.push({ kind: 'kimi-single', index: kimiSingleMatch.index, length: kimiSingleMatch[0].length });
         }
 
-        if (chosenKind !== null && chosenIndex >= 0) {
-          const visibleBefore = buffer.slice(0, chosenIndex);
+        candidates.sort((a, b) => a.index - b.index);
+        const earliest = candidates[0];
+
+        if (earliest) {
+          const visibleBefore = buffer.slice(0, earliest.index);
           if (visibleBefore) {
             onVisibleDelta(visibleBefore);
           }
-          buffer = buffer.slice(chosenIndex + chosenLength);
-          activeMarkupKind = chosenKind;
+          buffer = buffer.slice(earliest.index + earliest.length);
+          activeMarkupKind = earliest.kind;
           continue;
         }
 
@@ -480,7 +596,7 @@ export const createXmlToolTagStreamFilter = (
           return;
         }
 
-        const partialStart = findPartialOpenTailStart(buffer);
+        const partialStart = findPartialTagTailStart(buffer, OPEN_TAG_PREFIX_TARGETS);
         if (partialStart >= 0) {
           const safePrefix = buffer.slice(0, partialStart);
           if (safePrefix) {
@@ -501,8 +617,22 @@ export const createXmlToolTagStreamFilter = (
           activeMarkupKind = null;
           continue;
         }
-      } else {
+      } else if (activeMarkupKind === 'dsml') {
         const closeMatch = DSML_CLOSE_TAG_REGEX.exec(buffer);
+        if (closeMatch) {
+          buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
+          activeMarkupKind = null;
+          continue;
+        }
+      } else if (activeMarkupKind === 'kimi-section') {
+        const closeMatch = KIMI_SECTION_CLOSE_REGEX.exec(buffer);
+        if (closeMatch) {
+          buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
+          activeMarkupKind = null;
+          continue;
+        }
+      } else {
+        const closeMatch = KIMI_CALL_CLOSE_REGEX.exec(buffer);
         if (closeMatch) {
           buffer = buffer.slice(closeMatch.index + closeMatch[0].length);
           activeMarkupKind = null;

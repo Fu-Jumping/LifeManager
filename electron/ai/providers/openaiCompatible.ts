@@ -26,9 +26,11 @@ import type {
   AgentStepSuccess,
 } from '../agentToolTypes';
 import {
+  buildToolWireNameCodec,
   freezeToolDefinitions,
   stripForeignProviderMeta,
   type FrozenToolDefinitions,
+  type ToolWireNameCodec,
 } from '../toolSchemaFreeze';
 import {
   buildXmlReactToolInstructions,
@@ -152,7 +154,7 @@ export const createLinkedAbortSignal = (
 
 /* ---------- 流式超时拆分：首字节超时 + chunk 间隔超时（替代全程总超时） ---------- */
 
-export const STREAM_FIRST_BYTE_TIMEOUT_MS = 20_000;
+export const STREAM_FIRST_BYTE_TIMEOUT_MS = 40_000;
 export const STREAM_CHUNK_INTERVAL_TIMEOUT_MS = 45_000;
 
 export interface StreamTimeoutOptions {
@@ -508,10 +510,22 @@ const shouldDisableThinking = (
   }
 
   if (providerPreset === 'zhipu') {
-    return /glm-4\.5|reason/i.test(normalizedModel);
+    return /glm-(?:4\.[567]|5)|reason/i.test(normalizedModel);
   }
 
   return false;
+};
+
+const shouldDisableSiliconFlowEnableThinking = (
+  providerPreset: ProviderParseRequest['providerPreset'],
+  model: string,
+): boolean => {
+  if (providerPreset !== 'siliconflow') {
+    return false;
+  }
+
+  const normalizedModel = model.trim().toLowerCase();
+  return /(?:qwen3|glm[-_/. ]?(?:4\.[567]|5)|kimi|seed-oss)/i.test(normalizedModel);
 };
 
 const buildReasoningExtras = (
@@ -534,6 +548,9 @@ const buildReasoningExtras = (
               type: 'disabled',
             },
           }
+        : {}),
+      ...(!explicitReasoningEffort && shouldDisableSiliconFlowEnableThinking(request.providerPreset, request.model)
+        ? { enable_thinking: false }
         : {}),
       ...(explicitReasoningEffort ? { reasoning_effort: explicitReasoningEffort } : {}),
     },
@@ -671,6 +688,7 @@ export interface PreparedAgentStepContext {
   frozen: FrozenToolDefinitions;
   sanitizedMessages: AgentMessage[];
   profile: AgentModelToolProfile;
+  toolWireCodec: ToolWireNameCodec;
   hasTools: boolean;
   explicitReasoningEffort: AIExplicitReasoningEffort | null;
   isThinkingActive: boolean;
@@ -704,6 +722,7 @@ export const prepareAgentStepContext = (
   const frozen = freezeToolDefinitions(request.tools ?? []);
   const sanitizedMessages = stripForeignProviderMeta(request.messages, request.providerPreset);
   const profile = resolveAgentModelToolProfile(request.providerPreset, request.model);
+  const toolWireCodec = buildToolWireNameCodec(frozen.tools, profile.encodeDotToolNames);
   const hasTools = frozen.tools.length > 0;
   const explicitReasoningEffort = isExplicitAIReasoningEffort(request.reasoningEffort)
     ? request.reasoningEffort
@@ -720,6 +739,7 @@ export const prepareAgentStepContext = (
     frozen,
     sanitizedMessages,
     profile,
+    toolWireCodec,
     hasTools,
     explicitReasoningEffort,
     isThinkingActive,
@@ -755,10 +775,14 @@ const buildAgentReasoningExtras = (
   const shouldSendDisabledThinking = !ctx.explicitReasoningEffort
     && !ctx.isThinkingActive
     && shouldDisableThinking(request.providerPreset, request.model);
+  const shouldSendSiliconFlowDisable = !ctx.explicitReasoningEffort
+    && !ctx.isThinkingActive
+    && shouldDisableSiliconFlowEnableThinking(request.providerPreset, request.model);
 
   return {
     chatExtras: {
       ...(shouldSendDisabledThinking ? { thinking: { type: 'disabled' } } : {}),
+      ...(shouldSendSiliconFlowDisable ? { enable_thinking: false } : {}),
       ...(ctx.explicitReasoningEffort ? { reasoning_effort: ctx.explicitReasoningEffort } : {}),
     },
     responsesExtras: ctx.explicitReasoningEffort
@@ -882,7 +906,7 @@ export const buildResponsesAgentBody = (
           inputItems.push({
             type: 'function_call',
             call_id: toolCall.id,
-            name: toolCall.name,
+            name: ctx.toolWireCodec.toWireName(toolCall.name),
             arguments: toolCall.argumentsRaw,
           });
         }
@@ -906,11 +930,11 @@ export const buildResponsesAgentBody = (
     ...(request.temperature !== undefined && !ctx.profile.supportsReasoningEffort
       ? { temperature: request.temperature }
       : {}),
-    ...(ctx.hasTools && !useXmlFallback
-      ? {
+      ...(ctx.hasTools && !useXmlFallback
+        ? {
         tools: ctx.frozen.tools.map((tool) => ({
           type: 'function',
-          name: tool.name,
+          name: ctx.toolWireCodec.toWireName(tool.name),
           description: tool.description,
           parameters: tool.parameters,
           ...(ctx.profile.allowStrictToolSchema && tool.strict !== undefined
@@ -967,7 +991,7 @@ const buildChatAgentBody = (
             id: toolCall.id,
             type: 'function',
             function: {
-              name: toolCall.name,
+              name: ctx.toolWireCodec.toWireName(toolCall.name),
               arguments: toolCall.argumentsRaw,
             },
             ...(ctx.profile.preserveExtraContent && toolCall.extraContent
@@ -996,12 +1020,12 @@ const buildChatAgentBody = (
       ? {}
       : { temperature: request.temperature ?? 0.6 }),
     max_tokens: request.maxTokens ?? 1200,
-    ...(ctx.hasTools && !useXmlFallback
-      ? {
+      ...(ctx.hasTools && !useXmlFallback
+        ? {
         tools: ctx.frozen.tools.map((tool) => ({
           type: 'function',
           function: {
-            name: tool.name,
+            name: ctx.toolWireCodec.toWireName(tool.name),
             description: tool.description,
             parameters: tool.parameters,
             ...(ctx.profile.allowStrictToolSchema && tool.strict !== undefined
@@ -1107,9 +1131,15 @@ export const finalizeAgentStepResult = (
   ctx: PreparedAgentStepContext,
   usedXmlFallback: boolean,
 ): AgentStepSuccess => {
+  const normalizeDecodedToolCalls = (calls: AgentStepSuccess['toolCalls']) =>
+    calls.map((toolCall) => ({
+      ...toolCall,
+      name: ctx.toolWireCodec.toCanonicalName(toolCall.name),
+    }));
+
   if (usedXmlFallback) {
     const xmlParsed = parseXmlToolCalls(parsed.text);
-    const toolCalls = xmlParsed.toolCalls;
+    const toolCalls = normalizeDecodedToolCalls(xmlParsed.toolCalls);
     return {
       surface,
       message: getChatSuccessMessage(request.providerPreset, surface),
@@ -1128,14 +1158,15 @@ export const finalizeAgentStepResult = (
   }
 
   let visibleText = parsed.text;
-  let toolCalls = parsed.toolCalls;
+  let toolCalls = normalizeDecodedToolCalls(parsed.toolCalls);
   let finishReason = parsed.finishReason;
 
-  if (/(?:<tool_call|<[｜|]DSML[｜|]|<\/?think\b)/i.test(parsed.text)) {
+  if (/(?:<tool_call|<[｜|]DSML[｜|]|<[｜|]tool_calls?_section_begin[｜|]>|<[｜|]tool_call_begin[｜|]>|<\/?think\b)/i.test(parsed.text)) {
     const salvaged = parseXmlToolCalls(parsed.text);
     visibleText = salvaged.visibleText;
-    if (ctx.hasTools && toolCalls.length === 0 && salvaged.toolCalls.length > 0) {
-      toolCalls = salvaged.toolCalls;
+    const decodedSalvagedCalls = normalizeDecodedToolCalls(salvaged.toolCalls);
+    if (ctx.hasTools && toolCalls.length === 0 && decodedSalvagedCalls.length > 0) {
+      toolCalls = decodedSalvagedCalls;
       finishReason = 'tool_calls';
     } else {
       visibleText = stripInternalToolMarkup(parsed.text);

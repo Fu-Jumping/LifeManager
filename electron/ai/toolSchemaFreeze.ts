@@ -146,3 +146,62 @@ export const stripForeignProviderMeta = (
     ...(strippedToolCalls ? { toolCalls: strippedToolCalls } : {}),
   };
 });
+
+export interface ToolWireNameCodec {
+  encodeDots: boolean;
+  toWireName: (canonicalName: string) => string;
+  toCanonicalName: (rawName: string) => string;
+}
+
+/**
+ * 将带点号的内部工具名编码为双下划线协议名，避免 Kimi 等按点号拆命名空间的模型截断工具名。
+ */
+export const encodeToolWireName = (canonicalName: string): string =>
+  canonicalName.replace(/\./g, '__');
+
+const stripProviderFunctionNameDecorators = (rawName: string): string => {
+  let cleaned = rawName.trim();
+  if (/^functions\./i.test(cleaned)) {
+    cleaned = cleaned.slice('functions.'.length);
+  }
+  return cleaned.replace(/:\d+$/, '').trim();
+};
+
+/**
+ * 构建工具外部传输名与内部标准名双向编解码器。
+ */
+export const buildToolWireNameCodec = (
+  tools: readonly AgentToolDefinition[],
+  encodeDots: boolean,
+): ToolWireNameCodec => {
+  const canonicalSet = new Set<string>();
+  const wireToCanonical = new Map<string, string>();
+
+  for (const tool of tools) {
+    canonicalSet.add(tool.name);
+    if (encodeDots) {
+      const wireName = encodeToolWireName(tool.name);
+      wireToCanonical.set(wireName, tool.name);
+    }
+  }
+
+  return {
+    encodeDots,
+    toWireName: (canonicalName: string): string =>
+      (encodeDots ? encodeToolWireName(canonicalName) : canonicalName),
+    toCanonicalName: (rawName: string): string => {
+      const stripped = stripProviderFunctionNameDecorators(rawName);
+      if (!stripped) {
+        return '';
+      }
+      const mapped = wireToCanonical.get(stripped);
+      if (mapped) {
+        return mapped;
+      }
+      if (canonicalSet.has(stripped)) {
+        return stripped;
+      }
+      return stripped;
+    },
+  };
+};

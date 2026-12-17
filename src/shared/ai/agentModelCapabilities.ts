@@ -8,6 +8,7 @@ export interface AgentModelToolProfile {
   forbidToolChoiceRequiredWhenThinking: boolean;
   preserveExtraContent: boolean;
   opaqueToolCallId: boolean;
+  encodeDotToolNames: boolean;
   allowStrictToolSchema: boolean;
   supportsDashscopeEnableThinking: boolean;
   supportsReasoningEffort: boolean;
@@ -40,6 +41,7 @@ const createBaseProfile = (
   forbidToolChoiceRequiredWhenThinking: false,
   preserveExtraContent: false,
   opaqueToolCallId: false,
+  encodeDotToolNames: false,
   allowStrictToolSchema: false,
   supportsDashscopeEnableThinking: false,
   supportsReasoningEffort: false,
@@ -98,12 +100,13 @@ const resolveDefaultToolProfile = (
       return createBaseProfile({
         nativeToolsMode: isKnownSupported ? 'supported' : 'probe',
         opaqueToolCallId: true,
+        encodeDotToolNames: true,
         preserveReasoningContentInToolLoop: true,
       });
     }
 
     case 'zhipu': {
-      const isKnownSupported = /^glm-(?:4|z1)/.test(normalizedModel);
+      const isKnownSupported = /^glm-(?:4|5|z1)/.test(normalizedModel);
       return createBaseProfile({
         nativeToolsMode: isKnownSupported ? 'supported' : 'probe',
         preserveReasoningContentInToolLoop: true,
@@ -111,14 +114,15 @@ const resolveDefaultToolProfile = (
     }
 
     case 'siliconflow': {
-      const isMainlineModel = /(?:qwen|qwq|deepseek[-_/. ]?(?:v3|v4|r1|chat|reasoner)|glm[-_/. ]?(?:4|z1)|kimi)/.test(
+      const isMainlineModel = /(?:qwen|qwq|deepseek[-_/. ]?(?:v3|v4|r1|chat|reasoner)|glm[-_/. ]?(?:4|5|z1)|kimi)/.test(
         normalizedModel,
       );
       return createBaseProfile({
         nativeToolsMode: isMainlineModel ? 'supported' : 'probe',
         preserveReasoningContentInToolLoop: true,
         opaqueToolCallId: /(?:kimi|moonshot)/.test(normalizedModel),
-        forbidToolChoiceRequiredWhenThinking: /(?:deepseek|qwen|qwq)/.test(normalizedModel),
+        encodeDotToolNames: /(?:kimi|moonshot)/.test(normalizedModel),
+        forbidToolChoiceRequiredWhenThinking: /(?:deepseek|qwen|qwq|glm)/.test(normalizedModel),
       });
     }
 
@@ -130,9 +134,10 @@ const resolveDefaultToolProfile = (
         preserveReasoningContentInToolLoop: /(?:deepseek|qwen|qwq|glm|kimi|gemini)/.test(
           normalizedModel,
         ),
-        forbidToolChoiceRequiredWhenThinking: /(?:deepseek|qwen|qwq)/.test(normalizedModel),
+        forbidToolChoiceRequiredWhenThinking: /(?:deepseek|qwen|qwq|glm)/.test(normalizedModel),
         preserveExtraContent: /gemini/.test(normalizedModel),
         opaqueToolCallId: /(?:kimi|moonshot)/.test(normalizedModel),
+        encodeDotToolNames: /(?:kimi|moonshot)/.test(normalizedModel),
         allowStrictToolSchema: /(?:^|\/)(?:gpt-4o|gpt-4\.1|gpt-5|o[134](?:$|[-_]))/.test(
           normalizedModel,
         ),

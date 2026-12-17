@@ -13,7 +13,11 @@ import type {
   AgentStepRequest,
   AgentStepSuccess,
 } from '../agentToolTypes';
-import { ProviderRunCancelledError, type AIProviderRegistry } from '../providerRegistry';
+import {
+  ProviderRunCancelledError,
+  ProviderValidationHttpError,
+  type AIProviderRegistry,
+} from '../providerRegistry';
 import type { AIStreamDeltaKind } from '../streamBridge';
 import type {
   AgentRegisteredTool,
@@ -2037,6 +2041,28 @@ describe('agentLoop', () => {
       expect(neutralStep).toBe(3);
       expect(neutralRepairedRes.toolTrace.some((t) => t.toolName === 'notes.search' && t.status === 'succeeded')).toBe(true);
       expect(neutralRepairedRes.replyText).toContain('先确认无后效性');
+
+      db.close();
+    });
+
+    it('surfaces clear rate-limit error message for HTTP 429 RPM limit exceeded (ISS-055)', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+      const rateLimitRegistry = createTestRegistry(async () => {
+        throw new ProviderValidationHttpError(429, 'RPM limit exceeded', 'chat-completions');
+      });
+
+      const res = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-rate-limit-429',
+          input: '帮我查今天任务',
+        }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([LIST_TASKS_TOOL]), pendingRunRepo, registry: rateLimitRegistry },
+      );
+
+      expect(res.status).toBe('error');
+      expect(res.error?.code).toBe('rate-limit');
+      expect(res.error?.statusCode).toBe(429);
+      expect(res.error?.message).toContain('请求频率限制');
 
       db.close();
     });

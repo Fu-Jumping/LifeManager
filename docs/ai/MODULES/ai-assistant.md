@@ -1204,6 +1204,10 @@ UI 实现注意：
 - **V8 桌面第 6 批进阶互动与一年大库高负载收口（`ISS-051`–`ISS-052`，2026-12-17）**：
   - 清空上下文持久分界提示（`ISS-051`）：`ChatMessageList.tsx` 在最后一条 `contextExcluded: true` 消息后渲染持久虚线分隔条（`data-testid="ai-chat-context-divider"`）并给已排除气泡添加 `.aiwb-msg--context-excluded` 柔化透明样式（`src/pages/AIAssistant/index.css`），不改数据库字段且刷新保持可见；经 `ChatMessageList.test.tsx`（42/42）与桌面实机第 6 批 `UI-28`–`UI-32`（`5/5`）验证通过。
   - 长对话防零工具假查与多轮强制检索兜底（`ISS-052`）：`electron/ai/agent/agentLoop.ts` 新增 `hasExecutedDataReadTool`、`hasFreshLocalStoreLookupQuery`、`detectUnverifiedReadClaim` 与单轮静默重查计数 `fakeReadRepairCount`（失败返回诚实提示 `FAKE_READ_FAILSAFE_NOTICE`），防止多轮后半段未调检索工具却编造“搜过没找到”或假称“找到笔记了”；经 `agentLoop.test.ts`（20/20）、离线门禁（27/27）及一年大库压测 `LD-01`–`LD-08`（`8/8`）全量验证通过。
+- **V9 多模型兼容性横评与通道适配修复（`ISS-053`–`ISS-055`，2026-12-17）**：
+  - 思考参数、GLM-5 识别与超时阈值（`ISS-053`）：`src/shared/ai/agentModelCapabilities.ts` 扩展 `zhipu` 与 `siliconflow` 的 `GLM-5` 识别；`electron/ai/providers/openaiCompatible.ts` 新增 `shouldDisableSiliconFlowEnableThinking`（对 SiliconFlow 渠道的 `Qwen3` / `GLM-4.5~5` / `Kimi` / `Seed-OSS` 默认注入 `enable_thinking: false`，尊重显式 `reasoningEffort`）并将 `STREAM_FIRST_BYTE_TIMEOUT_MS` 从 `20s` 放宽至 `40s`；`electron/ai/agent/agentLoop.ts` 将 `OFFICIAL_CHAT_PRIMARY_STEP_TIMEOUT_MS` 与 `DEFAULT_AGENT_BUDGET_MS` 分别提升至 `60s` 与 `120s`。
+  - Kimi 点号工具名透明编解码与原始标记过滤（`ISS-054`）：`agentModelCapabilities.ts` 新增 `encodeDotToolNames`；`electron/ai/toolSchemaFreeze.ts` 新增 `encodeToolWireName` / `buildToolWireNameCodec` 在协议边界完成 `records.query` ↔ `records__query` 编解码与 `functions.xxx:N` 清洗；`electron/ai/xmlReactFallback.ts` 与 `openaiCompatible.ts` 补齐 `<|tool_calls_section_begin|>...` 块解析、正文剔除、流式跨 chunk 过滤与原生通道补捞还原。
+  - 限频（HTTP 429）提示清晰化（`ISS-055`）：`src/shared/ai/userFacingCopy.ts` 扩充 `rpm[_ ]limit` / `tpm[_ ]limit` / `quota[_ ]exceeded` 匹配，`agentLoop.ts` 的 `normalizeProviderError` 优先映射 `rate-limit` / `unauthorized` / `forbidden` 中文提示；全部修复已通过 Electron 专项（90/90）、共享模块检查（10/10）、离线门禁（27/27）、`npm run lint` 与 `npx vite build` 验证。
 
 ## 5. 高频测试入口
 

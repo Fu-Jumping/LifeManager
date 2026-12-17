@@ -60,9 +60,9 @@ import {
   toUserFriendlyErrorMessage,
 } from '../../../src/shared/ai/userFacingCopy';
 
-const DEFAULT_AGENT_BUDGET_MS = 90_000;
+const DEFAULT_AGENT_BUDGET_MS = 120_000;
 const DEFAULT_STEP_TIMEOUT_MS = 30_000;
-const OFFICIAL_CHAT_PRIMARY_STEP_TIMEOUT_MS = 45_000;
+const OFFICIAL_CHAT_PRIMARY_STEP_TIMEOUT_MS = 60_000;
 const PENDING_RUN_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_ARG_REPAIR_RETRIES = 2;
 const MAX_CONSECUTIVE_TOOL_FAILURES = 3;
@@ -258,17 +258,24 @@ const normalizeProviderError = (
 
   if (error instanceof ProviderValidationHttpError) {
     const code = mapHttpStatusToErrorCode(error.statusCode, error.message);
+    const httpMessage = code === 'rate-limit'
+      ? '当前模型接口触发了请求频率限制，请稍等片刻再试，或在设置中切换其他模型。'
+      : code === 'unauthorized'
+        ? '访问密钥无效或已过期，请在设置中核对后重试。'
+        : code === 'forbidden'
+          ? '当前配置暂无访问权限，请检查设置中的服务与密钥。'
+          : toUserFriendlyErrorMessage(
+              error,
+              error.statusCode >= 500
+                ? 'AI 服务暂时繁忙，请稍后重试。'
+                : '模型请求失败，请检查设置或稍后重试。',
+            );
     return {
       code,
       statusCode: error.statusCode,
       surface: error.surface,
       retryable: code === 'rate-limit' || code === 'server-error',
-      message: toUserFriendlyErrorMessage(
-        error,
-        error.statusCode >= 500
-          ? 'AI 服务暂时繁忙，请稍后重试。'
-          : '模型请求失败，请检查设置或稍后重试。',
-      ),
+      message: httpMessage,
     };
   }
 
