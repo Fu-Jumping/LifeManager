@@ -329,6 +329,7 @@ describe('aiAgentBridge', () => {
       });
       expect(mappedError.assistantMessage.status).toBe('failed');
       expect(mappedError.assistantMessage.errorMessage).toBe('模型响应超时，请稍后重试');
+      expect(mappedError.assistantMessage.blocks.some((block) => block.kind === 'text')).toBe(false);
       expect(mappedError.assistantMessage.blocks).toContainEqual({
         kind: 'warning',
         warnings: ['模型响应超时，请稍后重试'],

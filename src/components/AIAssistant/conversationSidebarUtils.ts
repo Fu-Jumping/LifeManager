@@ -8,6 +8,8 @@ import type { AIChatSession } from '../../types/ai';
 
 export const AI_CHAT_SIDEBAR_COLLAPSED_STORAGE_KEY = 'lifemanager:ai-chat-sidebar-collapsed';
 
+export const AI_CHAT_LAST_WORKBENCH_SESSION_STORAGE_KEY = 'lifemanager:ai-chat-last-workbench-session';
+
 export const getAIChatActiveSessionStorageKey = (scopeKey: string): string =>
   `lifemanager:ai-chat-active-session:${scopeKey}`;
 
@@ -164,4 +166,20 @@ export const writeAIChatActiveSessionId = (scopeKey: string, sessionId: string |
     return;
   }
   writeLocalStorage(storageKey, sessionId);
+};
+
+/** 独立工作台最近一次活跃会话指针：冷重启重新进入 AI 助手工作台时优先恢复。 */
+export const readLastWorkbenchAIChatSessionId = (): string | null =>
+  readLocalStorage(AI_CHAT_LAST_WORKBENCH_SESSION_STORAGE_KEY);
+
+export const writeLastWorkbenchAIChatSessionId = (sessionId: string | null): void => {
+  if (!sessionId) {
+    try {
+      window.localStorage.removeItem(AI_CHAT_LAST_WORKBENCH_SESSION_STORAGE_KEY);
+    } catch {
+      // 不可用则静默。
+    }
+    return;
+  }
+  writeLocalStorage(AI_CHAT_LAST_WORKBENCH_SESSION_STORAGE_KEY, sessionId);
 };

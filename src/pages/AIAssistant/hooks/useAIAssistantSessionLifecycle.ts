@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateA
 import {
   readAIChatActiveSessionId,
   readAIChatSidebarCollapsed,
+  readLastWorkbenchAIChatSessionId,
   writeAIChatActiveSessionId,
   writeAIChatSidebarCollapsed,
+  writeLastWorkbenchAIChatSessionId,
 } from '../../../components/AIAssistant/conversationSidebarUtils';
 import type { UseAIChatControllerResult } from '../../../components/AIAssistant/useAIChatController';
 import { aiChatRepository } from '../../../repositories/aiChatRepository';
@@ -29,6 +31,8 @@ import {
 
 export interface UseAIAssistantSessionLifecycleOptions {
   settingsLoaded?: boolean;
+  surfaceMode?: 'workbench' | 'drawer';
+  hasExplicitEntryIntent?: boolean;
   normalizedModel: string;
   defaultReplyLength?: AIReplyLength;
   effectiveActiveDate: string;
@@ -62,6 +66,8 @@ export interface UseAIAssistantSessionLifecycleOptions {
 
 export function useAIAssistantSessionLifecycle({
   settingsLoaded = false,
+  surfaceMode = 'workbench',
+  hasExplicitEntryIntent = false,
   normalizedModel,
   defaultReplyLength = 'detailed',
   effectiveActiveDate,
@@ -132,12 +138,24 @@ export function useAIAssistantSessionLifecycle({
     const hydrateChatState = async () => {
       try {
         const sessions = await aiChatRepository.readActiveSessions();
-        // 上次使用的会话指针优先（按 scope 记忆）；未命中再走「scope 内最近更新」回退。
+        // 工作台无显式带指令跳转时优先恢复最近活跃工作台会话（避免重启后被默认页 scope 盖回）；
+        // 抽屉模式保持按来源 scope 严格隔离不串台。
+        const lastWorkbenchSessionId =
+          surfaceMode === 'workbench' && !hasExplicitEntryIntent
+            ? readLastWorkbenchAIChatSessionId()
+            : null;
+        const lastWorkbenchSession = lastWorkbenchSessionId
+          ? sessions.find((session) => session.id === lastWorkbenchSessionId && !session.archivedAt)
+          : null;
         const pointerSessionId = readAIChatActiveSessionId(chatTopicKey);
         const pointerSession = pointerSessionId
           ? sessions.find((session) => session.id === pointerSessionId && !session.archivedAt)
           : null;
-        const persistedSession = pointerSession ?? selectActiveChatSession(sessions, chatTopicKeys) ?? null;
+        const persistedSession =
+          lastWorkbenchSession
+          ?? pointerSession
+          ?? selectActiveChatSession(sessions, chatTopicKeys)
+          ?? null;
         const selectedSession = persistedSession
           ?? createTransientAIChatSession({
             topicKey: chatTopicKey,
@@ -189,6 +207,9 @@ export function useAIAssistantSessionLifecycle({
           hasExplicitSessionReplyLengthRef.current = false;
         }
         setChatToolState(nextToolState);
+        if (surfaceMode === 'workbench' && persistedSession) {
+          writeLastWorkbenchAIChatSessionId(persistedSession.id);
+        }
         chatController.hydrate({
           session: selectedSession,
           messages,
@@ -290,6 +311,9 @@ export function useAIAssistantSessionLifecycle({
       setParseResult(null);
       setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
       writeAIChatActiveSessionId(chatTopicKey, session.id);
+      if (surfaceMode === 'workbench') {
+        writeLastWorkbenchAIChatSessionId(session.id);
+      }
     } catch {
       // 读取失败时保持当前会话不动，避免半切换状态。
     }
@@ -329,6 +353,9 @@ export function useAIAssistantSessionLifecycle({
     setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
     // 瞬态会话未持久化也能先记指针；首条消息落库后指针自然命中。
     writeAIChatActiveSessionId(chatTopicKey, nextSession.id);
+    if (surfaceMode === 'workbench') {
+      writeLastWorkbenchAIChatSessionId(nextSession.id);
+    }
   };
 
   // 流式#1/#2 渲染收敛：传给 ComposerBar / ChatMessageList / InspectorPanel 的回调

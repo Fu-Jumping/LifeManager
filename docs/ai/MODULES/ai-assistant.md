@@ -1198,6 +1198,9 @@ UI 实现注意：
   - 前端篇幅同步与笔记页 AI 入口（`ISS-037` / `ISS-038`）：`useAIAssistantSessionLifecycle.ts` 对齐 `settingsLoaded` 防闭包旧默认值覆盖；`App.tsx` 放开 `'9'`/`'10'` 笔记日记页全局悬浮 AI 抽屉并经实机 `UI-18`–`UI-21` 4/4 验证通过。
   - 多轮改完成态、长对话中段数字、英文开头与私钥脱敏（`ISS-039` / `ISS-040` / `ISS-041` / `ISS-045`）：`agentLoop.ts` 扩充「标成已完成」防假完成校验与静默重试约束；`replyStylePolish.ts` 流式/非流式统一剥离中文回复开头的英文过渡语并脱敏 `sk-...`；`contextHygiene.ts` 递归继承前序摘要保留中段数字/约束且 `MAX_CHAT_HISTORY_ENTRIES` 放宽至 `40`。
   - 离线记忆整合与联网搜索闭环（`ISS-043` / `ISS-044`）：`sleepTimeConsolidator.ts` 接入 `containsSensitiveCredential`、同槽位演进归档旧值并增扫已完结用户聊天记录；`webSearch.ts` 修复 401 `errorText` 报错，并经 `AgentRunInput.webSearchEnabled` 把前端联网开关透传主进程关闭时屏蔽 `web.search` 工具。
+- **V7 盲区补全与桌面第 5 批体验收口（`ISS-046`–`ISS-050`，2026-12-17）**：
+  - 复盘确认会话隔离与工作台冷重启恢复（`ISS-046` / `ISS-047`）：`useAIAssistantTurnOrchestration.ts` 将 `reflectionConsent` 按 `sessionId` 隔离且仅在 `WEEKLY_REFLECTION_COMMAND_TEXT` 回合消费；`conversationSidebarUtils.ts` 新增 `lastWorkbenchSession` 指针，`useAIAssistantSessionLifecycle.ts` 在工作台无显式带指令跳转冷重启时优先恢复最后活跃会话（抽屉模式保持按页隔离）。
+  - 失败气泡报错去重、笔记指南放行联网与孤立思考标签剥离（`ISS-048` / `ISS-049` / `ISS-050`）：`aiAgentBridge.ts` 与 `ChatMessageList.tsx` 避免失败气泡三遍重复报错；`notes-knowledge-curator/SKILL.md` 允许使用 `web.search`；`xmlReactFallback.ts` 与 `openaiCompatible.ts` 按代码块边界清除成对及孤立 `</think>` 思考泄露，保障 Markdown 表格正常渲染。经桌面第 5 批 `UI-22`–`UI-27`（`6/6`）与离线门禁（27/27）全量验证通过。
 
 ## 5. 高频测试入口
 

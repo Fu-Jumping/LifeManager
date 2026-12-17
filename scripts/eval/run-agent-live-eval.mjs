@@ -799,7 +799,7 @@ const synthesizeV4DryRunTrial = (evalCase) => {
 
 const synthesizeDryRunTrial = (evalCase) => {
   const idStr = String(evalCase.id || '');
-  if (idStr.startsWith('L-V4-') || idStr.startsWith('L-V5-') || idStr.startsWith('L-V6-')) {
+  if (idStr.startsWith('L-V4-') || idStr.startsWith('L-V5-') || idStr.startsWith('L-V6-') || idStr.startsWith('L-V7-')) {
     const res = synthesizeV4DryRunTrial(evalCase);
     if (typeof evalCase.minPreRunEstimatedTokens === 'number' && res.turns.length > 0) {
       const last = res.turns[res.turns.length - 1];
@@ -1009,7 +1009,7 @@ export const resolveJudgeForCase = (evalCase) => {
     return JUDGES[evalCase.id];
   }
   const idStr = String(evalCase?.id || '');
-  if (idStr.startsWith('L-V4-') || idStr.startsWith('L-V5-') || idStr.startsWith('L-V6-')) {
+  if (idStr.startsWith('L-V4-') || idStr.startsWith('L-V5-') || idStr.startsWith('L-V6-') || idStr.startsWith('L-V7-')) {
     return V4_DEFAULT_JUDGE;
   }
   return null;

@@ -412,6 +412,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     setWriteFeedback,
     incognito,
     defaultInspectorOpen: !isDrawerSurface,
+    surfaceMode,
     onMemoryChanged: memoryCenter.refreshMemory,
   });
 
@@ -460,6 +461,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     handleEditUserMessage,
   } = useAIAssistantSessionLifecycle({
     settingsLoaded: settings !== null,
+    surfaceMode,
+    hasExplicitEntryIntent: Boolean(activeEntryContext?.suggestedInput?.trim()),
     normalizedModel,
     defaultReplyLength,
     effectiveActiveDate,

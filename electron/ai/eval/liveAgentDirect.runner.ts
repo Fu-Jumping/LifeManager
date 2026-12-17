@@ -97,6 +97,20 @@ interface SeedOverlaySpec {
     goal?: number;
     intakes: Array<{ id: string; amount: number; time: string }>;
   }>;
+  extraJournals?: Record<string, {
+    lifeLog?: string;
+    dailySummary?: string;
+    mood?: string;
+    tomorrowPlans?: string[];
+  }>;
+  extraTasks?: Array<{
+    id: string;
+    title: string;
+    date?: string;
+    status?: 'todo' | 'completed';
+    notes?: string;
+    priority?: string;
+  }>;
   rejectedProposalFieldKey?: {
     fieldKey: string;
     proposedValue: string;
@@ -118,6 +132,8 @@ interface LiveEvalCaseSpec {
   id: string;
   title: string;
   tier: string;
+  emptyDb?: boolean;
+  anchorNowIso?: string;
   replyLength?: 'concise' | 'balanced' | 'detailed';
   incognito?: boolean;
   webSearchMock?: WebSearchMockSpec;
@@ -266,17 +282,24 @@ describe('liveAgentDirect runner', () => {
         let store: SqliteStore | null = null;
 
         try {
-          const seedRes = spawnSync(
-            process.execPath,
-            [seedScript, '--db', dbPath, '--notes', notesRoot],
-            { cwd: repoRoot, encoding: 'utf8' },
-          );
-          if (seedRes.status !== 0) {
-            throw new Error(`Seed failed (${evalCase.id}): ${seedRes.stderr || seedRes.stdout}`);
+          if (evalCase.emptyDb) {
+            mkdirSync(notesRoot, { recursive: true });
+          } else {
+            const seedRes = spawnSync(
+              process.execPath,
+              [seedScript, '--db', dbPath, '--notes', notesRoot],
+              { cwd: repoRoot, encoding: 'utf8' },
+            );
+            if (seedRes.status !== 0) {
+              throw new Error(`Seed failed (${evalCase.id}): ${seedRes.stderr || seedRes.stdout}`);
+            }
           }
 
           resetAIRunCancellationForTests();
           store = SqliteStore.open(dbPath);
+          if (evalCase.emptyDb) {
+            await store.write();
+          }
           const db = store.getDatabase();
           const memoryRepo = createAgentMemoryRepository(db);
           const ftsRepo = createFtsIndexRepository(db);
@@ -351,6 +374,54 @@ describe('liveAgentDirect runner', () => {
               store.data = draft;
               await store.write();
             }
+            if (overlay.extraJournals && typeof overlay.extraJournals === 'object') {
+              const draft = structuredClone(store.data);
+              const existingJournals = { ...(draft.journals ?? {}) };
+              for (const [dateStr, entry] of Object.entries(overlay.extraJournals)) {
+                const prev = existingJournals[dateStr] ?? { date: dateStr };
+                const resolvedLifeLog =
+                  typeof entry.lifeLog === 'string'
+                    ? entry.lifeLog
+                    : typeof entry.dailySummary === 'string'
+                      ? entry.dailySummary
+                      : prev.lifeLog;
+                existingJournals[dateStr] = {
+                  ...prev,
+                  date: dateStr,
+                  ...(typeof resolvedLifeLog === 'string' ? { lifeLog: resolvedLifeLog } : {}),
+                  ...(typeof entry.dailySummary === 'string' ? { dailySummary: entry.dailySummary } : {}),
+                  ...(typeof entry.mood === 'string' ? { mood: entry.mood } : {}),
+                  ...(Array.isArray(entry.tomorrowPlans) ? { tomorrowPlans: entry.tomorrowPlans } : {}),
+                  updatedAt: `${dateStr}T22:00:00+08:00`,
+                };
+              }
+              draft.journals = existingJournals;
+              store.data = draft;
+              await store.write();
+              ftsRepo.syncRecordsFromSnapshot(store.data);
+            }
+            if (Array.isArray(overlay.extraTasks) && overlay.extraTasks.length > 0) {
+              const draft = structuredClone(store.data);
+              const existingTasks = [...(draft.tasks ?? [])];
+              for (const t of overlay.extraTasks) {
+                const day = t.date ?? job.anchorNowIso.slice(0, 10);
+                existingTasks.push({
+                  id: t.id,
+                  title: t.title,
+                  date: day,
+                  status: t.status ?? 'todo',
+                  priority: (t.priority as 'important-urgent' | 'important-not-urgent' | 'not-important-urgent' | 'not-important-not-urgent' | undefined) ?? 'important-not-urgent',
+                  notes: t.notes ?? '',
+                  createdAt: `${day}T09:00:00+08:00`,
+                  updatedAt: `${day}T09:00:00+08:00`,
+                  deletedAt: null,
+                } as DBData['tasks'][number]);
+              }
+              draft.tasks = existingTasks;
+              store.data = draft;
+              await store.write();
+              ftsRepo.syncRecordsFromSnapshot(store.data);
+            }
             if (overlay.rejectedProposalFieldKey) {
               const rp = overlay.rejectedProposalFieldKey;
               const existingField = memoryRepo.getProfileField(rp.fieldKey);
@@ -371,7 +442,7 @@ describe('liveAgentDirect runner', () => {
             }
           }
 
-          let currentNowIso = job.anchorNowIso;
+          let currentNowIso = evalCase.anchorNowIso || job.anchorNowIso;
           const loadedSkillsByRun = new Map<string, string[]>();
 
           const mutateDB = async <T>(
@@ -519,7 +590,7 @@ describe('liveAgentDirect runner', () => {
 
           for (let stepIdx = 0; stepIdx < evalCase.turns.length; stepIdx += 1) {
             const turn = evalCase.turns[stepIdx];
-            currentNowIso = turn.nowIso || job.anchorNowIso;
+            currentNowIso = turn.nowIso || evalCase.anchorNowIso || job.anchorNowIso;
             const runId = `${sessionId}-s${stepIdx}`;
             const preRunEstimatedTokens = estimateConversationTokens([
               ...history.map((entry) => ({ role: entry.role, content: entry.content })),
@@ -650,6 +721,7 @@ describe('liveAgentDirect runner', () => {
               habitRecords: store.data.habitRecords ?? [],
               focusLogs: store.data.focusLogs ?? [],
               progressRecords: store.data.progressRecords ?? [],
+              weeklyReviews: store.data.weeklyReviews ?? [],
               countdowns: store.data.countdowns ?? [],
               courses: store.data.courses ?? [],
               semesters: store.data.semesters ?? [],

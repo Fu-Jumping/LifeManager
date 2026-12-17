@@ -371,6 +371,10 @@ export const mapAgentRunResultToChatTurn = (
     };
   }
 
+  const rawErrorText = result.error?.message?.trim();
+  const errorText = rawErrorText
+    ? toUserFriendlyErrorMessage(rawErrorText, 'AI 助手暂时没能完成回复，请稍后重试。')
+    : '';
   const blocks: AIChatBlock[] = [];
   if (typeof result.reasoning === 'string' && result.reasoning.trim().length > 0) {
     blocks.push({ kind: 'thinking', text: result.reasoning.trim() });
@@ -378,14 +382,12 @@ export const mapAgentRunResultToChatTurn = (
   if (toolCalls.length > 0) {
     blocks.push({ kind: 'tool-call', toolCalls });
   }
-  blocks.push({ kind: 'text', text: replyText });
+  if (replyText.trim().length > 0 && !(result.status === 'error' && errorText && replyText.trim() === errorText.trim())) {
+    blocks.push({ kind: 'text', text: replyText });
+  }
   if (clarification) {
     blocks.push({ kind: 'clarification', questions: [clarification.question] });
   }
-  const rawErrorText = result.error?.message?.trim();
-  const errorText = rawErrorText
-    ? toUserFriendlyErrorMessage(rawErrorText, 'AI 助手暂时没能完成回复，请稍后重试。')
-    : '';
   if ((result.status === 'error' || result.status === 'cancelled') && errorText) {
     blocks.push({ kind: 'warning', warnings: [errorText] });
   }

@@ -8,8 +8,11 @@ import {
   groupConversationsByRecency,
   readAIChatActiveSessionId,
   readAIChatSidebarCollapsed,
+  readLastWorkbenchAIChatSessionId,
+  AI_CHAT_LAST_WORKBENCH_SESSION_STORAGE_KEY,
   writeAIChatActiveSessionId,
   writeAIChatSidebarCollapsed,
+  writeLastWorkbenchAIChatSessionId,
 } from './conversationSidebarUtils';
 
 const NOW_ISO = '2026-10-12T10:30:00.000Z';
@@ -99,5 +102,16 @@ describe('conversationSidebarUtils', () => {
 
     writeAIChatActiveSessionId(scopeKey, null);
     expect(readAIChatActiveSessionId(scopeKey)).toBeNull();
+  });
+
+  it('stores and clears the last active workbench session pointer independently of entry scopes', () => {
+    expect(readLastWorkbenchAIChatSessionId()).toBeNull();
+
+    writeLastWorkbenchAIChatSessionId('session-new-wb');
+    expect(readLastWorkbenchAIChatSessionId()).toBe('session-new-wb');
+    expect(window.localStorage.getItem(AI_CHAT_LAST_WORKBENCH_SESSION_STORAGE_KEY)).toBe('session-new-wb');
+
+    writeLastWorkbenchAIChatSessionId(null);
+    expect(readLastWorkbenchAIChatSessionId()).toBeNull();
   });
 });

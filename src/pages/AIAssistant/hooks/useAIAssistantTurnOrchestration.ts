@@ -10,7 +10,10 @@ import {
   applyAgentStreamWorkbenchEvent,
   createInitialWorkbenchState,
 } from '../../../components/AIAssistant/workbenchSync';
-import { deriveConversationTitle } from '../../../components/AIAssistant/conversationSidebarUtils';
+import {
+  deriveConversationTitle,
+  writeLastWorkbenchAIChatSessionId,
+} from '../../../components/AIAssistant/conversationSidebarUtils';
 import { listActiveReflectionLetters, saveReflectionLetter } from '../../../commands/reflectionLetters';
 import { aiChatRepository } from '../../../repositories/aiChatRepository';
 import { executeAIActionProposal, undoAIActionExecution } from '../../../services/aiActionExecutor';
@@ -171,6 +174,7 @@ export interface UseAIAssistantTurnOrchestrationOptions {
   setWriteFeedback: Dispatch<SetStateAction<{ type: 'success' | 'error'; text: string } | null>>;
   incognito?: boolean;
   defaultInspectorOpen?: boolean;
+  surfaceMode?: 'workbench' | 'drawer';
   onMemoryChanged?: () => void;
 }
 
@@ -199,6 +203,7 @@ export function useAIAssistantTurnOrchestration({
   setWriteFeedback,
   incognito = false,
   defaultInspectorOpen,
+  surfaceMode = 'workbench',
   onMemoryChanged,
 }: UseAIAssistantTurnOrchestrationOptions) {
   const [pendingAgentRuns, setPendingAgentRuns] = useState<AgentPendingRunSummary[]>([]);
@@ -220,6 +225,7 @@ export function useAIAssistantTurnOrchestration({
   // 周复盘对话化：信件数据源（消息块渲染 + 确认链路回写后刷新）与一次性外发确认状态。
   const [reflectionLetters, setReflectionLetters] = useState<ReflectionLetter[]>([]);
   const [reflectionConsent, setReflectionConsent] = useState<{
+    sessionId: string;
     confirmed: boolean;
     includeJournalExcerpts: boolean;
   } | null>(null);
@@ -303,6 +309,9 @@ export function useAIAssistantTurnOrchestration({
       setActiveChatSession(nextSession);
     }
     await aiChatRepository.saveSession(nextSession);
+    if (surfaceMode === 'workbench') {
+      writeLastWorkbenchAIChatSessionId(nextSession.id);
+    }
     return nextSession;
   }, [
     activeChatSession,
@@ -312,6 +321,7 @@ export function useAIAssistantTurnOrchestration({
     chatTopicKey,
     effectiveActiveDate,
     setActiveChatSession,
+    surfaceMode,
   ]);
 
   const persistChatTurnResult = async (
@@ -504,10 +514,14 @@ export function useAIAssistantTurnOrchestration({
 
     // 流式#7：快照获取与上下文构建并行——先发起 getDB，再在等待期间构建会话历史。
     const isIncognitoTurn = incognitoRef.current;
+    const isWeeklyReflectionTurn = text.trim() === WEEKLY_REFLECTION_COMMAND_TEXT;
+    const activeReflectionConsent =
+      reflectionConsent && reflectionConsent.sessionId === activeChatId
+        ? reflectionConsent
+        : null;
     const useAgentRuntime =
       isAgentRuntimeAvailable()
-      && !reflectionConsent
-      && text.trim() !== WEEKLY_REFLECTION_COMMAND_TEXT;
+      && !isWeeklyReflectionTurn;
 
     if (useAgentRuntime) {
       const chatHistory = isIncognitoTurn ? [] : buildChatHistoryEntries(chatController.messages);
@@ -671,10 +685,10 @@ export function useAIAssistantTurnOrchestration({
         : {}),
       ...(webSearchConsent ? { webSearchConsent } : {}),
       turnContext,
-      ...(reflectionConsent
+      ...(isWeeklyReflectionTurn && activeReflectionConsent
         ? {
           reflectionOptions: {
-            includeJournalExcerpts: reflectionConsent.includeJournalExcerpts,
+            includeJournalExcerpts: activeReflectionConsent.includeJournalExcerpts,
           },
         }
         : {}),
@@ -1069,13 +1083,14 @@ export function useAIAssistantTurnOrchestration({
     });
   }, [chatController.removePendingCandidates]);
 
-  // 发起一次复盘对话：已确认过外发范围则直接发送，否则打开一次性确认弹层。
+  // 发起一次复盘对话：同会话内已确认过外发范围则直接发送，否则打开一次性确认弹层。
   const startWeeklyReflectionConversation = useCallback(async () => {
     if (reflectionBusy) {
       return;
     }
 
-    if (reflectionConsent?.confirmed) {
+    const activeChatId = chatController.activeSession?.id ?? chatSession.id;
+    if (reflectionConsent?.confirmed && reflectionConsent.sessionId === activeChatId) {
       chatController.sendMessage(WEEKLY_REFLECTION_COMMAND_TEXT);
       return;
     }
@@ -1093,10 +1108,22 @@ export function useAIAssistantTurnOrchestration({
     } finally {
       setReflectionBusy(false);
     }
-  }, [chatController, effectiveActiveDate, reflectionBusy, reflectionConsent?.confirmed]);
+  }, [
+    chatController,
+    chatSession.id,
+    effectiveActiveDate,
+    reflectionBusy,
+    reflectionConsent?.confirmed,
+    reflectionConsent?.sessionId,
+  ]);
 
   const handleReflectionConsentConfirm = (includeJournalExcerpts: boolean) => {
-    setReflectionConsent({ confirmed: true, includeJournalExcerpts });
+    const activeChatId = chatController.activeSession?.id ?? chatSession.id;
+    setReflectionConsent({
+      sessionId: activeChatId,
+      confirmed: true,
+      includeJournalExcerpts,
+    });
     setReflectionConsentOpen(false);
     chatController.sendMessage(WEEKLY_REFLECTION_COMMAND_TEXT);
   };

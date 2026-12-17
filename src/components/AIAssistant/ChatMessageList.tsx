@@ -794,6 +794,42 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
     () => buildProcessSteps(message, shared),
     [message, shared],
   );
+  const friendlyErrorText = useMemo(
+    () => (
+      message.errorMessage
+        ? toUserFriendlyErrorMessage(message.errorMessage, '回复生成未能完成，请重试。').trim()
+        : ''
+    ),
+    [message.errorMessage],
+  );
+  const visibleBlocks = useMemo(() => {
+    if (!friendlyErrorText || message.role !== 'assistant') {
+      return message.blocks;
+    }
+    const nextBlocks: AIChatBlock[] = [];
+    for (const block of message.blocks) {
+      if (block.kind === 'text') {
+        const trimmed = block.text.trim();
+        const normalizedText = toUserFriendlyErrorMessage(trimmed, '').trim();
+        if (trimmed === friendlyErrorText || (normalizedText && normalizedText === friendlyErrorText)) {
+          continue;
+        }
+        nextBlocks.push(block);
+      } else if (block.kind === 'warning') {
+        const remainingWarnings = block.warnings.filter((warning) => {
+          const trimmed = warning.trim();
+          const normalizedWarning = toUserFriendlyErrorMessage(trimmed, '').trim();
+          return trimmed !== friendlyErrorText && normalizedWarning !== friendlyErrorText;
+        });
+        if (remainingWarnings.length > 0) {
+          nextBlocks.push({ ...block, warnings: remainingWarnings });
+        }
+      } else {
+        nextBlocks.push(block);
+      }
+    }
+    return nextBlocks;
+  }, [friendlyErrorText, message.blocks, message.role]);
   const savableText = resolveAssistantSavableText(message);
   const canSaveToNote = Boolean(
     shared.onSaveToNote
@@ -859,7 +895,7 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
             autoExpand={isLatest}
           />
         ) : null}
-        {message.blocks.map((block, blockIndex) => (
+        {visibleBlocks.map((block, blockIndex) => (
           <div key={`${message.id}-${block.kind}-${blockIndex}`}>
             {renderBlock(block, message, shared)}
           </div>
@@ -927,9 +963,9 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
             ) : null}
           </span>
         </span>
-        {message.errorMessage ? (
+        {friendlyErrorText ? (
           <p className="aiwb-msg__error" role="alert">
-            {toUserFriendlyErrorMessage(message.errorMessage, '回复生成未能完成，请重试。')}
+            {friendlyErrorText}
           </p>
         ) : null}
         {pendingRuns && pendingRuns.length > 0 ? (

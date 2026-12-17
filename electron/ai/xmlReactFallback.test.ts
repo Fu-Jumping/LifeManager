@@ -165,4 +165,25 @@ describe('xmlReactFallback', () => {
     expect(joined).not.toContain('DSML');
     expect(joined).not.toContain('records.query');
   });
+
+  it('strips paired <think> and unclosed </think> leaks outside code fences while preserving tables (ISS-050)', () => {
+    expect(stripInternalToolMarkup('<think>先思考一下用户需求</think>\n你好，这是正文。')).toBe('你好，这是正文。');
+
+    const orphanWithTable = [
+      '极简回答即可。用户要求"极简"，所以不要长篇。</think>| 项目 | 值 |',
+      '| --- | --- |',
+      '| 起床 | 07:00 |',
+    ].join('\n');
+    expect(stripInternalToolMarkup(orphanWithTable)).toBe(
+      ['| 项目 | 值 |', '| --- | --- |', '| 起床 | 07:00 |'].join('\n'),
+    );
+
+    const fencedCodeExample = [
+      '示例代码如下：',
+      '```xml',
+      '</think>',
+      '```',
+    ].join('\n');
+    expect(stripInternalToolMarkup(fencedCodeExample)).toBe(fencedCodeExample);
+  });
 });

@@ -1572,4 +1572,42 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
     fireEvent.click(screen.getByRole('button', { name: '刷新最新数据' }));
     expect(onRefreshAgentConflict).toHaveBeenCalledWith('run-awaiting-1');
   });
+
+  it('deduplicates repeated error text across blocks and error footer on failed turns (ISS-048)', () => {
+    const rateLimitText = '请求太频繁了，请稍等片刻再试。';
+    const userMessage: AIChatMessage = {
+      id: 'msg-u-429',
+      sessionId: 'session-1',
+      role: 'user',
+      createdAt: '2026-12-17T09:33:00.000Z',
+      text: '帮我查一下今天还有什么任务',
+      blocks: [{ kind: 'text', text: '帮我查一下今天还有什么任务' }],
+      status: 'complete',
+    };
+    const failed429Message: AIChatMessage = {
+      id: 'msg-a-429',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-17T09:33:01.000Z',
+      status: 'failed',
+      text: rateLimitText,
+      blocks: [
+        { kind: 'text', text: rateLimitText },
+        { kind: 'warning', warnings: [rateLimitText] },
+      ],
+      errorMessage: rateLimitText,
+    };
+
+    render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[userMessage, failed429Message]}
+        onInspect={vi.fn()}
+        onRetry={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByText(rateLimitText)).toHaveLength(1);
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
+  });
 });

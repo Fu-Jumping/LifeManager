@@ -1131,7 +1131,7 @@ export const finalizeAgentStepResult = (
   let toolCalls = parsed.toolCalls;
   let finishReason = parsed.finishReason;
 
-  if (/(?:<tool_call|<[｜|]DSML[｜|])/i.test(parsed.text)) {
+  if (/(?:<tool_call|<[｜|]DSML[｜|]|<\/?think\b)/i.test(parsed.text)) {
     const salvaged = parseXmlToolCalls(parsed.text);
     visibleText = salvaged.visibleText;
     if (ctx.hasTools && toolCalls.length === 0 && salvaged.toolCalls.length > 0) {

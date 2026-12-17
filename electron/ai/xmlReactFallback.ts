@@ -274,15 +274,61 @@ const parseDsmlInvokesFromContent = (
   return matchedAny;
 };
 
+const countCodeFencesBefore = (text: string, index: number): number =>
+  (text.slice(0, Math.max(0, index)).match(/```/g) ?? []).length;
+
 /**
- * 剥离模型正文中残留的内部工具指令标记（<tool_call> 与 DeepSeek DSML 调用块），防止原样展示给用户。
+ * 剥离模型正文中意外泄漏的思考过程标记（成对 `<think>...</think>` 及无开标签的孤立 `</think>`）。
+ * 仅在围栏代码块（```）外生效，避免误删代码示例中的标签。
+ */
+const stripLeakedThinkingMarkup = (text: string): string => {
+  if (!text) {
+    return '';
+  }
+
+  // 1) 剥离代码块外成对出现的 `<think>...</think>`
+  const pairedThinkRegex = /<think\b[^>]*>[\s\S]*?<\/think>[ \t]*/gi;
+  let cleaned = '';
+  let lastIndex = 0;
+  let pairedMatch: RegExpExecArray | null = pairedThinkRegex.exec(text);
+  while (pairedMatch !== null) {
+    if (countCodeFencesBefore(text, pairedMatch.index) % 2 === 0) {
+      cleaned += text.slice(lastIndex, pairedMatch.index);
+      lastIndex = pairedMatch.index + pairedMatch[0].length;
+    }
+    pairedMatch = pairedThinkRegex.exec(text);
+  }
+  cleaned += text.slice(lastIndex);
+
+  // 2) 若仍残留代码块外无开标签的孤立 `</think>`（模型跳过开标签直接在正文里思考并输出闭合标签），
+  //    裁掉最后一个代码块外 `</think>` 及之前全部思考独白与同行前缀空格，保留后面的 Markdown 表格/正文。
+  const orphanCloseRegex = /<\/think>/gi;
+  let lastOutsideCloseEnd = -1;
+  let closeMatch: RegExpExecArray | null = orphanCloseRegex.exec(cleaned);
+  while (closeMatch !== null) {
+    if (countCodeFencesBefore(cleaned, closeMatch.index) % 2 === 0) {
+      lastOutsideCloseEnd = closeMatch.index + closeMatch[0].length;
+    }
+    closeMatch = orphanCloseRegex.exec(cleaned);
+  }
+
+  if (lastOutsideCloseEnd >= 0) {
+    return cleaned.slice(lastOutsideCloseEnd).replace(/^[ \t]+/, '');
+  }
+
+  return cleaned;
+};
+
+/**
+ * 剥离模型正文中残留的内部工具指令标记（<tool_call>、DeepSeek DSML 调用块及泄漏的思考标签），防止原样展示给用户。
  */
 export const stripInternalToolMarkup = (text: string): string => {
   if (!text) {
     return '';
   }
 
-  let cleaned = text.replace(TOOL_CALL_BLOCK_REGEX, '');
+  let cleaned = stripLeakedThinkingMarkup(text);
+  cleaned = cleaned.replace(TOOL_CALL_BLOCK_REGEX, '');
   cleaned = cleaned.replace(DSML_CALLS_BLOCK_REGEX, '');
   cleaned = cleaned.replace(DSML_INVOKE_REGEX, '');
   cleaned = cleaned.replace(UNCLOSED_TOOL_MARKUP_REGEX, '');

@@ -1265,4 +1265,31 @@ describe('openai-compatible provider true streaming deltas & split timeouts', ()
     controller.abort();
     await expect(pending).rejects.toBeInstanceOf(ProviderRunCancelledError);
   });
+
+  it('strips leaked orphan </think> reasoning prefix from runAgentStep text without DSML tags (ISS-050)', async () => {
+    const fetchMock = vi.fn(async () => createEventStreamResponse([
+      'data: {"choices":[{"delta":{"content":"内部思考过程。"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"</think>| 项目 | 值 |\\n| --- | --- |\\n| 起床 | 07:00 |"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ]));
+
+    const provider = createOpenAICompatibleProvider({
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await provider.runAgentStep({
+      providerPreset: 'siliconflow',
+      baseUrl: 'https://api.siliconflow.cn/v1',
+      model: 'deepseek-ai/DeepSeek-V4.1-Flash',
+      apiKey: 'sk-test',
+      timeoutMs: 10_000,
+      enableStreaming: true,
+      messages: [{ role: 'user', content: '给我一个两行表格' }],
+      tools: [],
+    });
+
+    expect(result.text).toBe('| 项目 | 值 |\n| --- | --- |\n| 起床 | 07:00 |');
+    expect(result.text).not.toContain('</think>');
+    expect(result.text).not.toContain('内部思考过程');
+  });
 });

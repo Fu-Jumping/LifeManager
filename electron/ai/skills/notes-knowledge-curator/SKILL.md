@@ -22,6 +22,7 @@ allowed-tools:
   - countdown.upsert
   - memory.search
   - profile.get
+  - web.search
   - skills.load
   - skills.read_reference
 description: "搜读 Notes 笔记、梳提纲并调写入发确认卡。[不触发] 仅查 DailySummary 日记。"

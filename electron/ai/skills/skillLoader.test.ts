@@ -504,5 +504,16 @@ describe('skillLoader', () => {
       expect(allowedC.has('tasks.batch_reschedule')).toBe(false);
       expect(allowedC.has('planning.get_energy_budget')).toBe(false);
     });
+
+    it('allows web.search in notes-knowledge-curator while keeping memory.save_fact disabled (ISS-049)', () => {
+      const catalog = loadSkillCatalog();
+      const notesCurator = catalog.byName.get('notes-knowledge-curator')!;
+      const state = createRunSkillState('neutral');
+      activateSkillInRun(state, notesCurator);
+      const allowed = getEffectiveAllowedTools(state)!;
+      expect(allowed.has('notes.read')).toBe(true);
+      expect(allowed.has('web.search')).toBe(true);
+      expect(allowed.has('memory.save_fact')).toBe(false);
+    });
   });
 });

@@ -23,6 +23,8 @@ const {
   readAllWeeklyReviewsMock,
   readAllMemoryCardsMock,
   cancelRunMock,
+  parseInputMock,
+  runReflectionMock,
 } = vi.hoisted(() => ({
   readSettingsSnapshotMock: vi.fn(),
   readStatusMock: vi.fn(),
@@ -32,6 +34,8 @@ const {
   readAllWeeklyReviewsMock: vi.fn(),
   readAllMemoryCardsMock: vi.fn(),
   cancelRunMock: vi.fn(async () => true),
+  parseInputMock: vi.fn(),
+  runReflectionMock: vi.fn(),
 }));
 
 vi.mock('../../services/settingsSnapshot', () => ({
@@ -53,9 +57,10 @@ vi.mock('../../services/aiModelDiscovery', () => ({
 
 vi.mock('../../services/aiClient', () => ({
   aiClientService: {
-    parseInput: vi.fn(),
+    parseInput: parseInputMock,
     runCoach: vi.fn(),
     runFreeformChat: vi.fn(),
+    runReflection: runReflectionMock,
     cancelRun: cancelRunMock,
   },
 }));
@@ -969,5 +974,301 @@ describe('AIAssistantPage — Phase E Agent Runtime Integration', () => {
     });
     expect(screen.getByTestId('ai-chat-inspector')).toHaveAttribute('data-open', 'false');
     expect(screen.getByRole('button', { name: '发送' })).toBeInTheDocument();
+  });
+
+  it('keeps new conversations on agent runtime instead of leaking reflection consent across sessions (ISS-046)', async () => {
+    const dbSnapshot: ChatCollectionsSnapshot & Record<string, unknown> = {
+      tasks: [],
+      taskOccurrences: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      dietFavorites: [],
+      waterRecords: [],
+      reflectionLetters: [],
+      aiChatSessions: [],
+      aiChatMessages: [],
+      aiActionProposals: [],
+      aiActionExecutions: [],
+      aiMemoryCards: [],
+      settings: { general: {}, interface: {}, ai: {} },
+    };
+
+    runReflectionMock.mockResolvedValue({
+      ok: true,
+      error: null,
+      providerPreset: 'deepseek',
+      providerKind: 'openai-compatible',
+      normalizedBaseUrl: 'https://api.deepseek.com',
+      normalizedModel: 'deepseek-chat',
+      surface: 'responses',
+      readiness: 'green',
+      generatedAt: '2026-12-17T08:30:00.000Z',
+      latencyMs: 50,
+      message: 'ok',
+      warnings: [],
+      letter: {
+        observations: [
+          {
+            dimension: 'task',
+            text: '本周完成情况平稳。',
+            dataStatus: 'sufficient',
+            evidence: ['任务记录：2/2'],
+          },
+        ],
+        suggestedAction: { title: '明天继续保持节奏' },
+        lastWeekReviewComment: '',
+        encouragement: '稳步推进即可。',
+      },
+    });
+
+    const aiAgentRunMock = vi.fn(async (input: AgentRunInput): Promise<AgentRunResult> => ({
+      ok: true,
+      status: 'completed',
+      runId: input.runId ?? 'run-after-reflection',
+      sessionId: input.sessionId,
+      assistantMessageId: input.assistantMessageId,
+      route: 'agent_loop',
+      emotionLevel: 'neutral',
+      circadianWindow: 'morning',
+      replyText: '已通过新版智能体创建待办。',
+      pendingActions: [],
+      toolTrace: [],
+      usageSummary: { promptTokens: 5, completionTokens: 5, cachedInputTokens: 0, steps: 1, durationMs: 2 },
+      error: null,
+    }));
+
+    (window as unknown as { electronAPI: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => dbSnapshot),
+      dbUpdate: vi.fn(async () => dbSnapshot),
+      dbChatRead: vi.fn(async (request: ChatCollectionReadRequest) =>
+        readFromChatCollections(dbSnapshot, request)),
+      dbChatMutate: vi.fn(async (mutation: ChatCollectionMutation) => {
+        const applied = applyChatCollectionMutation(dbSnapshot, mutation);
+        Object.assign(dbSnapshot, applied.snapshot);
+        return {
+          ok: true,
+          changedKeys: applied.changedKeys,
+          snapshot: dbSnapshot,
+        };
+      }),
+      aiAgentRun: aiAgentRunMock,
+      aiAgentListPending: vi.fn(async () => []),
+      aiStreamSubscribe: vi.fn(() => () => undefined),
+      aiMemoryGetSnapshot: vi.fn(async () => memorySnapshotState),
+    };
+
+    renderAgentPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: '发起本周复盘' }));
+    expect(await screen.findByTestId('reflection-consent-modal')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('reflection-consent-confirm'));
+
+    await waitFor(() => {
+      expect(runReflectionMock).toHaveBeenCalledTimes(1);
+    });
+    expect(parseInputMock).not.toHaveBeenCalled();
+
+    // 在同一个会话内发送普通消息也应继续走新版智能体，不应回退旧版 parseInput
+    const textbox = await screen.findByRole('textbox', { name: 'AI 输入' });
+    await act(async () => {
+      fireEvent.change(textbox, { target: { value: '帮我总结一下刚刚的重点' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+    await waitFor(() => {
+      expect(aiAgentRunMock).toHaveBeenCalledTimes(1);
+    });
+
+    // 点「+ 新对话」后发普通消息仍走新版智能体；且新会话再点「本周复盘」应重新弹确认框
+    fireEvent.click(screen.getByTestId('ai-chat-sidebar-new'));
+    const nextTextbox = await screen.findByRole('textbox', { name: 'AI 输入' });
+    await act(async () => {
+      fireEvent.change(nextTextbox, { target: { value: '帮我建一条明天上午十一点的待办「第五批重启验证」' } });
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    });
+    await waitFor(() => {
+      expect(aiAgentRunMock).toHaveBeenCalledTimes(2);
+    });
+    expect(parseInputMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '本周复盘' }));
+    expect(await screen.findByTestId('reflection-consent-modal')).toBeInTheDocument();
+  });
+
+  it('restores the last active workbench session across entry scopes after restart without affecting drawers (ISS-047)', async () => {
+    const olderScopeSession = {
+      id: 'session-older-daily',
+      title: '更早的每日总结会话',
+      source: 'daily-summary' as const,
+      topicKey: 'source:daily-summary|activeDate:2026-12-17',
+      activeDate: '2026-12-17',
+      runtimeSettings: {
+        mode: 'standard' as const,
+        model: 'deepseek-chat',
+        temperature: 0.7,
+        topP: 1,
+        streaming: true,
+        reasoningEffort: 'default' as const,
+        replyLength: 'detailed' as const,
+        autoCollapseThinking: true,
+      },
+      toolState: {
+        localRecords: true,
+        webSearch: false,
+        knowledgeBase: false,
+        mcp: false,
+      },
+      createdAt: '2026-12-17T01:00:00.000Z',
+      updatedAt: '2026-12-17T01:05:00.000Z',
+      archivedAt: null,
+    };
+
+    const latestWorkbenchSession = {
+      id: 'session-new-wb-restart',
+      title: '重启后应恢复的简洁联网会话',
+      source: 'ai-assistant' as const,
+      topicKey: 'source:ai-assistant',
+      activeDate: '2026-12-17',
+      runtimeSettings: {
+        mode: 'standard' as const,
+        model: 'deepseek-chat',
+        temperature: 0.7,
+        topP: 1,
+        streaming: true,
+        reasoningEffort: 'default' as const,
+        replyLength: 'concise' as const,
+        autoCollapseThinking: true,
+      },
+      toolState: {
+        localRecords: true,
+        webSearch: true,
+        knowledgeBase: false,
+        mcp: false,
+      },
+      createdAt: '2026-12-17T01:10:00.000Z',
+      updatedAt: '2026-12-17T01:15:00.000Z',
+      archivedAt: null,
+    };
+
+    const dbSnapshot: ChatCollectionsSnapshot & Record<string, unknown> = {
+      tasks: [],
+      taskOccurrences: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      dietFavorites: [],
+      waterRecords: [],
+      reflectionLetters: [],
+      aiChatSessions: [olderScopeSession, latestWorkbenchSession],
+      aiChatMessages: [
+        {
+          id: 'msg-older-1',
+          sessionId: 'session-older-daily',
+          role: 'assistant',
+          createdAt: '2026-12-17T01:05:00.000Z',
+          text: '我是较早的每日总结旧会话内容',
+          blocks: [{ kind: 'text', text: '我是较早的每日总结旧会话内容' }],
+          status: 'complete',
+        },
+        {
+          id: 'msg-new-1',
+          sessionId: 'session-new-wb-restart',
+          role: 'assistant',
+          createdAt: '2026-12-17T01:15:00.000Z',
+          text: '我是关闭前最后聊过的新工作台会话',
+          blocks: [{ kind: 'text', text: '我是关闭前最后聊过的新工作台会话' }],
+          status: 'complete',
+        },
+      ],
+      aiActionProposals: [],
+      aiActionExecutions: [],
+      aiMemoryCards: [],
+      settings: { general: {}, interface: {}, ai: {} },
+    };
+
+    localStorage.setItem('lifemanager:ai-chat-last-workbench-session', 'session-new-wb-restart');
+
+    (window as unknown as { electronAPI: unknown }).electronAPI = {
+      dbRead: vi.fn(async () => dbSnapshot),
+      dbUpdate: vi.fn(async () => dbSnapshot),
+      dbChatRead: vi.fn(async (request: ChatCollectionReadRequest) =>
+        readFromChatCollections(dbSnapshot, request)),
+      dbChatMutate: vi.fn(async (mutation: ChatCollectionMutation) => {
+        const applied = applyChatCollectionMutation(dbSnapshot, mutation);
+        Object.assign(dbSnapshot, applied.snapshot);
+        return {
+          ok: true,
+          changedKeys: applied.changedKeys,
+          snapshot: dbSnapshot,
+        };
+      }),
+      aiAgentRun: vi.fn(),
+      aiAgentListPending: vi.fn(async () => []),
+      aiStreamSubscribe: vi.fn(() => () => undefined),
+      aiMemoryGetSnapshot: vi.fn(async () => memorySnapshotState),
+    };
+
+    const workbenchRender = render(
+      <AntdApp>
+        <AIAssistantPage
+          surfaceMode="workbench"
+          entryContext={{
+            source: 'daily-summary',
+            currentPage: 'daily-summary',
+            activeDate: '2026-12-17',
+            requestId: 'req-restart-wb',
+          }}
+        />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByText('我是关闭前最后聊过的新工作台会话')).toBeInTheDocument();
+    expect(screen.queryByText('我是较早的每日总结旧会话内容')).toBeNull();
+    expect(screen.getByTestId('ai-chat-reply-length-trigger')).toHaveTextContent('简洁');
+    expect(screen.getByRole('button', { name: '联网增强' })).toHaveAttribute('aria-pressed', 'true');
+
+    workbenchRender.unmount();
+
+    // 抽屉模式仍严格隔离到当前页 scope，不受工作台最近指针干扰
+    render(
+      <AntdApp>
+        <AIAssistantPage
+          surfaceMode="drawer"
+          entryContext={{
+            source: 'daily-summary',
+            currentPage: 'daily-summary',
+            activeDate: '2026-12-17',
+            requestId: 'req-restart-drawer',
+          }}
+        />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByText('我是较早的每日总结旧会话内容')).toBeInTheDocument();
+    expect(screen.queryByText('我是关闭前最后聊过的新工作台会话')).toBeNull();
   });
 });
