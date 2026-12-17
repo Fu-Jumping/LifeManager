@@ -98,6 +98,8 @@ export interface AgentRunInput {
   input: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   enableStreaming?: boolean;
+  /** 前端联网开关显式状态（false 时后端过滤 web.search 工具并明确提示未开启联网）。 */
+  webSearchEnabled?: boolean;
   reasoningEffort?: AIModelReasoningEffort;
   replyLength?: AIReplyLength;
   activeViewContext?: AgentActiveViewContext;
@@ -136,6 +138,8 @@ export interface AgentResumeInput {
   baseUrl?: string;
   model?: string;
   enableStreaming?: boolean;
+  /** 前端联网开关显式状态（false 时后端过滤 web.search 工具并明确提示未开启联网）。 */
+  webSearchEnabled?: boolean;
   reasoningEffort?: AIModelReasoningEffort;
   nowIso?: string;
 }

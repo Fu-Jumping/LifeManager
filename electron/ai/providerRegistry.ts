@@ -39,6 +39,8 @@ export interface ProviderParseRequest extends ProviderValidationRequest {
   userPrompt: string;
   schemaName: string;
   schema: Record<string, unknown>;
+  /** 可选输出上限覆盖：长周报/复杂结构化结果可调大，防止 JSON 截断。 */
+  maxTokens?: number;
 }
 
 export interface ProviderParseSuccess {

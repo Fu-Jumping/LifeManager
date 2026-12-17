@@ -7,6 +7,7 @@ import type {
 } from '../../storage/agentMemoryRepository';
 import { tokenizeForSearch } from '../../storage/zhSegmenter';
 import {
+  containsSensitiveCredential,
   hasConcreteBehavioralAnchor,
   isBarnumOrVagueStatement,
   sanitizeUserUtteranceForMemory,
@@ -33,7 +34,7 @@ interface ObservationCandidate {
   content: string;
   tags: string[];
   importance: number;
-  sourceType: 'journal' | 'weeklyReview';
+  sourceType: 'journal' | 'weeklyReview' | 'chat';
   sourceId: string;
   sourceDate: string;
   sourceExcerpt: string;
@@ -198,7 +199,7 @@ const inferDomainFromText = (text: string): string => {
 
 const extractStructuredObservationsFromClause = (
   clause: string,
-  sourceType: 'journal' | 'weeklyReview',
+  sourceType: 'journal' | 'weeklyReview' | 'chat',
   sourceId: string,
   sourceDate: string,
 ): ObservationCandidate[] => {
@@ -297,7 +298,7 @@ const extractStructuredObservationsFromClause = (
 
   // 4. 持续学习/备考/项目焦点
   const focusMatch = clause.match(
-    /(?:准备|备考|冲刺|复习|刷|主攻|推进|开发|撰写|整理)([^\n，。,！？!?]{2,24}?(?:考研|考公|四级|六级|雅思|托福|GRE|GMAT|高数|线代|毕业论文|毕设|开题报告|论文|算法题|项目))/iu,
+    /(?:准备|备考|冲刺|复习|刷|主攻|推进|开发|撰写|整理|学)\s*([^\n，。,！？!?]{0,16}?(?:考研|考公|四级|六级|雅思|托福|GRE|GMAT|高数|线代|毕业论文|毕设|开题报告|论文|算法题|项目))/iu,
   );
   if (focusMatch?.[1]) {
     const rawTarget = focusMatch[1]
@@ -324,12 +325,34 @@ const extractStructuredObservationsFromClause = (
     });
   }
 
+  // 5. 长期饮食禁忌或运动习惯（适配聊天记录与日记口语）
+  const dietTabooMatch = clause.match(
+    /(?:平时|一直|向来|从)?(?:绝不|绝对不|从来不|不吃|忌口|过敏)[^\n，。,！？!?]{0,6}?([^\n，。,！？!?]{2,18})/u,
+  );
+  if (dietTabooMatch?.[1] && !/(?:咖啡|美式|拿铁|绿茶|乌龙茶|奶茶)/u.test(clause)) {
+    const food = dietTabooMatch[1].replace(/(?:的|之类的|等)$/u, '').trim();
+    if (food.length >= 2) {
+      observations.push({
+        clusterKey: `diet_taboo:${food}`,
+        domain: 'diet',
+        title: `饮食忌口：避开${food}`,
+        content: `日常记录明确提到忌口/不吃：${food}`,
+        tags: ['饮食', '忌口', food],
+        importance: 8,
+        sourceType,
+        sourceId,
+        sourceDate,
+        sourceExcerpt: clause.slice(0, 120),
+      });
+    }
+  }
+
   return observations;
 };
 
 const extractObservationsFromText = (
   rawText: string,
-  sourceType: 'journal' | 'weeklyReview',
+  sourceType: 'journal' | 'weeklyReview' | 'chat',
   sourceId: string,
   sourceDate: string,
 ): ObservationCandidate[] => {
@@ -347,7 +370,7 @@ const extractObservationsFromText = (
   const seenKeysForSource = new Set<string>();
 
   for (const clause of clauses) {
-    if (isBarnumOrVagueStatement(clause)) {
+    if (isBarnumOrVagueStatement(clause) || containsSensitiveCredential(clause).matched) {
       continue;
     }
 
@@ -374,7 +397,7 @@ const extractObservationsFromText = (
     }
 
     const normalizedGeneric = clause
-      .replace(/^(?:今天|昨晚|今晚|昨天|继续|又|还是|依然|按计划|顺利|终于|感觉)\s*/gu, '')
+      .replace(/^(?:(?:我)?(?:每)?周[一二三四五六日天][早午晚]?|今天|昨晚|今晚|昨天|继续|又|还是|依然|按计划|顺利|终于|感觉)\s*/gu, '')
       .trim();
     if (!normalizedGeneric || isBarnumOrVagueStatement(normalizedGeneric)) {
       continue;
@@ -495,11 +518,12 @@ const addObservationToClusters = (
   }
 };
 
-const isDuplicateSemanticMemory = (
+const analyzeSlotDuplicateOrSupersede = (
   existingItems: readonly MemoryItemWithProvenance[],
   cluster: CandidateCluster,
-): boolean => {
+): { duplicate: boolean; supersedeIds: string[] } => {
   const clusterTokens = extractSubstantiveTokens(`${cluster.title} ${cluster.content}`);
+  const supersedeIds: string[] = [];
 
   for (const existing of existingItems) {
     if (existing.status !== 'active' || existing.invalidAt !== null) {
@@ -507,14 +531,19 @@ const isDuplicateSemanticMemory = (
     }
     if (cluster.slotTag && existing.tags.includes(cluster.slotTag)) {
       if (
-        cluster.profileField &&
-        existing.content.includes(cluster.profileField.valueText)
+        cluster.profileField
+        && existing.content.includes(cluster.profileField.valueText)
       ) {
-        return true;
+        return { duplicate: true, supersedeIds: [] };
       }
+      // 同一演化槽位（如 sleep_target 从 23:00 演变为 00:30）：归档旧 log_derived 记忆并允许写入新值
+      if (existing.authority === 'log_derived') {
+        supersedeIds.push(existing.id);
+      }
+      continue;
     }
-    if (existing.domain === cluster.domain && existing.title === cluster.title) {
-      return true;
+    if (!cluster.slotTag && existing.domain === cluster.domain && existing.title === cluster.title) {
+      return { duplicate: true, supersedeIds: [] };
     }
     if (existing.domain === cluster.domain) {
       const existingTokens = new Set(
@@ -522,12 +551,12 @@ const isDuplicateSemanticMemory = (
       );
       const { jaccard, shared } = computeTokenJaccard(existingTokens, clusterTokens);
       if (shared >= 2 && jaccard >= 0.7) {
-        return true;
+        return { duplicate: true, supersedeIds: [] };
       }
     }
   }
 
-  return false;
+  return { duplicate: false, supersedeIds };
 };
 
 /**
@@ -608,6 +637,29 @@ export const consolidateOfflineMemories = (
     }
   }
 
+  // 补充扫描已结束的常规用户聊天消息（排除已删除与疑似凭证语句），避免仅在聊天提及的跨日习惯遗漏
+  const chatEntries = [...(input.dbData.aiChatMessages ?? [])].sort((a, b) =>
+    (a.createdAt || '').localeCompare(b.createdAt || ''),
+  );
+  for (const msg of chatEntries) {
+    if (!msg || msg.deletedAt || msg.role !== 'user' || msg.status !== 'complete') {
+      continue;
+    }
+    const msgDate = normalizeIsoDate(msg.createdAt);
+    if (!msgDate || msgDate < cutoffDateStr || msgDate > nowDateStr) {
+      continue;
+    }
+    const observations = extractObservationsFromText(
+      msg.content ?? '',
+      'chat',
+      `chat:${msg.id}`,
+      msgDate,
+    );
+    for (const obs of observations) {
+      addObservationToClusters(clusters, clusterByKey, obs);
+    }
+  }
+
   const extractedFacts = clusters.length;
   const existingSemantic = input.memoryRepo.searchMemories({
     includeArchived: false,
@@ -622,7 +674,12 @@ export const consolidateOfflineMemories = (
     if (cluster.dates.size < MIN_EVIDENCE_DATES) {
       continue;
     }
-    if (isBarnumOrVagueStatement(cluster.content) || isBarnumOrVagueStatement(cluster.title)) {
+    if (
+      isBarnumOrVagueStatement(cluster.content)
+      || isBarnumOrVagueStatement(cluster.title)
+      || containsSensitiveCredential(cluster.content).matched
+      || containsSensitiveCredential(cluster.title).matched
+    ) {
       continue;
     }
 
@@ -632,7 +689,21 @@ export const consolidateOfflineMemories = (
     const confidence = Math.min(0.95, 0.65 + sortedDates.length * 0.06);
     const provenances = [...cluster.provenances.values()];
 
-    if (!isDuplicateSemanticMemory(existingSemantic, cluster)) {
+    const dupCheck = analyzeSlotDuplicateOrSupersede(existingSemantic, cluster);
+    if (!dupCheck.duplicate) {
+      for (const oldId of dupCheck.supersedeIds) {
+        input.memoryRepo.updateMemoryItem(oldId, {
+          status: 'archived',
+          invalidAt: nowIso,
+          actor: 'ai',
+          reason: 'Superseded by newer routine observation',
+          nowIso,
+        });
+        const removeIdx = existingSemantic.findIndex((item) => item.id === oldId);
+        if (removeIdx >= 0) {
+          existingSemantic.splice(removeIdx, 1);
+        }
+      }
       const created = input.memoryRepo.addMemoryItem({
         memoryType: 'semantic',
         domain: cluster.domain,
@@ -662,11 +733,14 @@ export const consolidateOfflineMemories = (
       promotedSemantic += 1;
     }
 
-    if (cluster.profileField) {
+    if (cluster.profileField && !containsSensitiveCredential(cluster.profileField.valueText).matched) {
       const { fieldKey, valueText } = cluster.profileField;
       if (!isBarnumOrVagueStatement(valueText)) {
         const existingField = input.memoryRepo.getProfileField(fieldKey);
-        if (existingField?.privacyLevel === 'excluded_from_ai') {
+        if (
+          existingField?.privacyLevel === 'excluded_from_ai'
+          || existingField?.privacyLevel === 'local_only'
+        ) {
           skippedExcluded += 1;
         } else if (!existingField || existingField.valueText !== valueText) {
           const propResult = input.memoryRepo.proposeProfileRevision({

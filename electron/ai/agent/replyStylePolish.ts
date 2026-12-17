@@ -9,9 +9,16 @@ const NOT_BUT_PATTERN = /(从来|根本|绝|决|也)?(?:并不是|不是)([^，�
 const EM_DASH_PATTERN = /(?<!—)[ \t]*——[ \t]*(?!—)/gu;
 const EM_DASH_BEFORE_PUNCT_PATTERN = /^[，,。！？!?;；：:（(「“]$/u;
 const EM_DASH_AFTER_PUNCT_PATTERN = /^[，,。！？!?;；：:）)」”\n]$/u;
+const SECRET_TOKEN_PATTERN = /\bsk-[A-Za-z0-9_-]{12,}\b/gu;
+const SECRET_TOKEN_PLACEHOLDER = '「已隐藏密钥片段」';
+const CONTAINS_CJK_PATTERN = /[\u3400-\u9fff]/u;
+const LEADING_ENGLISH_META_LINE_PATTERN =
+  /^(?:I\s+(?:have\s+all|now\s+have|can't|cannot)\b[^\n]{0,200}|Let\s+me\s+(?:write|check|summarize|organize|look|help)\b[^\n]{0,200}|Sure,\s*(?:I\s+|here\s+)[^\n]{0,200}|Here\s+(?:is|are)\s+(?:the|your)\b[^\n]{0,200})$/iu;
+const LEADING_ENGLISH_PREFIX_STARTS = ['i', 'let', 'sure', 'here'];
+const LEADING_ENGLISH_CJK_LOOKAHEAD = 200;
 
 const POTENTIAL_TRIGGER_TAIL_PATTERN =
-  /(?:[ \t]*—+[ \t]*|[ \t]+|(?:从来|根本|绝|决|也|并)(?:并不?|不在?)?|并不?|不在?|[从根])$/u;
+  /(?:[ \t]*—+[ \t]*|[ \t]+|(?:从来|根本|绝|决|也|并)(?:并不?|不在?)?|并不?|不在?|[从根]|sk-[A-Za-z0-9_-]*|sk|s)$/u;
 
 const countChar = (text: string, target: string): number => {
   let total = 0;
@@ -205,14 +212,23 @@ const polishProseSegment = (segment: string, contextTail = ''): string => {
     }
   }
 
-  return polishEmDashes(current, contextTail);
+  return polishEmDashes(current, contextTail).replace(SECRET_TOKEN_PATTERN, SECRET_TOKEN_PLACEHOLDER);
 };
 
 /**
- * 将单行非围栏文本按行内代码（`` `...` ``）拆分，仅改写代码外的普通正文部分。
+ * 将单行非围栏文本按行内代码（`` `...` ``）拆分，仅改写代码外的普通正文部分，
+ * 并统一脱敏任何形如 `sk-...` 的明文 API 密钥（含行内反引号包裹形态）。
  */
 const polishInlineLine = (line: string): string => {
-  if (!line || (!line.includes('而是') && !line.includes('而在于') && !line.includes('——'))) {
+  if (
+    !line
+    || (
+      !line.includes('而是')
+      && !line.includes('而在于')
+      && !line.includes('——')
+      && !line.includes('sk-')
+    )
+  ) {
     return line;
   }
   if (/^[ \t]*[|>]/u.test(line)) {
@@ -231,7 +247,8 @@ const polishInlineLine = (line: string): string => {
       result += polishProseSegment(plainChunk, contextTail);
       contextTail = `${contextTail}${plainChunk}`;
     }
-    result += match[0];
+    const maskedCode = match[0].replace(SECRET_TOKEN_PATTERN, SECRET_TOKEN_PLACEHOLDER);
+    result += maskedCode;
     contextTail = `${contextTail}${match[0]}`;
     cursor = match.index + match[0].length;
   }
@@ -246,34 +263,26 @@ const polishInlineLine = (line: string): string => {
 /**
  * 收尾表达润色主函数：
  * 自动保护围栏代码块、行内代码、Markdown 表格行与 `>` 引用行，
- * 仅对普通正文段落将「不是……而是……」「不在于……而在于……」与偶发长破折号 `——` 改写为自然正面口语。
+ * 仅对普通正文段落将「不是……而是……」「不在于……而在于……」与偶发长破折号 `——` 改写为自然正面口语，
+ * 同时剥离中文回复开头偶发的整句英文元过渡语，并脱敏正文误回显的 `sk-...` 密钥。
  */
 export const polishAssistantReplyStyle = (text: string): string => {
   if (typeof text !== 'string' || !text) {
     return typeof text === 'string' ? text : '';
   }
-  if (!text.includes('而是') && !text.includes('而在于') && !text.includes('——')) {
+  const mayNeedPreambleCheck = /^[ \t]*[ilshILSH]/u.test(text);
+  if (
+    !mayNeedPreambleCheck
+    && !text.includes('而是')
+    && !text.includes('而在于')
+    && !text.includes('——')
+    && !text.includes('sk-')
+  ) {
     return text;
   }
 
-  const lines = text.split('\n');
-  const outLines: string[] = [];
-  let inFencedBlock = false;
-
-  for (const line of lines) {
-    if (/^[ \t]*```/.test(line)) {
-      inFencedBlock = !inFencedBlock;
-      outLines.push(line);
-      continue;
-    }
-    if (inFencedBlock) {
-      outLines.push(line);
-      continue;
-    }
-    outLines.push(polishInlineLine(line));
-  }
-
-  return outLines.join('\n');
+  const polisher = createAssistantReplyStreamPolisher();
+  return `${polisher.push(text)}${polisher.flush()}`;
 };
 
 export interface AssistantReplyStreamPolisher {
@@ -370,6 +379,20 @@ const findSafeEmitEndOnNormalLine = (pending: string): number => {
   return Math.max(0, safeEnd);
 };
 
+const canStillFormLeadingEnglishOpener = (linePrefix: string): boolean => {
+  const trimmed = linePrefix.replace(/^[ \t]+/, '');
+  if (!trimmed) {
+    return true;
+  }
+  if (CONTAINS_CJK_PATTERN.test(trimmed) || trimmed.length > 220) {
+    return false;
+  }
+  const lower = trimmed.toLowerCase();
+  return LEADING_ENGLISH_PREFIX_STARTS.some(
+    (prefix) => lower.startsWith(prefix) || prefix.startsWith(lower),
+  );
+};
+
 /**
  * 流式与非流式严格一致的风格润色器：
  * 确保逐字符、任意分块 `push + flush` 的结果与一次性调用 `polishAssistantReplyStyle` 完全相同。
@@ -380,6 +403,13 @@ export const createAssistantReplyStreamPolisher = (): AssistantReplyStreamPolish
   let emittedRawLen = 0;
   let emittedPolishedTail = '';
   let lineKind: 'unknown' | 'fence' | 'protected_line' | 'normal' = 'unknown';
+
+  // 首行英文元过渡语探测状态（按单字符推进，保障分块完全无关性）
+  let preambleStage: 'check_first_line' | 'collect_after_header' | 'done' = 'check_first_line';
+  let firstLineBuf = '';
+  let headerLineWithNl = '';
+  let afterHeaderBuf = '';
+  let afterHeaderNonBlankCount = 0;
 
   const detectLineKind = (linePrefix: string): 'unknown' | 'fence' | 'protected_line' | 'normal' => {
     const trimmed = linePrefix.replace(/^[ \t]+/, '');
@@ -451,34 +481,126 @@ export const createAssistantReplyStreamPolisher = (): AssistantReplyStreamPolish
     return delta;
   };
 
+  const pushToLinePolisher = (chunk: string): string => {
+    if (!chunk) {
+      return '';
+    }
+    let out = '';
+    let rest = chunk;
+
+    while (rest.length > 0) {
+      const nlIdx = rest.indexOf('\n');
+      if (nlIdx >= 0) {
+        currentLine += rest.slice(0, nlIdx);
+        out += processCompleteLine(false);
+        rest = rest.slice(nlIdx + 1);
+        continue;
+      }
+      currentLine += rest;
+      out += tryEmitIncremental();
+      rest = '';
+    }
+
+    return out;
+  };
+
+  const feedPreamble = (chunk: string): string => {
+    if (preambleStage === 'done') {
+      return pushToLinePolisher(chunk);
+    }
+    let out = '';
+    for (let i = 0; i < chunk.length; i += 1) {
+      if (preambleStage === 'done') {
+        out += pushToLinePolisher(chunk.slice(i));
+        break;
+      }
+      const ch = chunk[i]!;
+      if (preambleStage === 'check_first_line') {
+        if (ch === '\n') {
+          const trimmedLine = firstLineBuf.trim();
+          if (
+            trimmedLine
+            && !CONTAINS_CJK_PATTERN.test(trimmedLine)
+            && LEADING_ENGLISH_META_LINE_PATTERN.test(trimmedLine)
+          ) {
+            headerLineWithNl = `${firstLineBuf}\n`;
+            firstLineBuf = '';
+            afterHeaderBuf = '';
+            afterHeaderNonBlankCount = 0;
+            preambleStage = 'collect_after_header';
+          } else {
+            const release = `${firstLineBuf}\n`;
+            firstLineBuf = '';
+            preambleStage = 'done';
+            out += pushToLinePolisher(release);
+          }
+          continue;
+        }
+        firstLineBuf += ch;
+        if (!canStillFormLeadingEnglishOpener(firstLineBuf)) {
+          const release = firstLineBuf;
+          firstLineBuf = '';
+          preambleStage = 'done';
+          out += pushToLinePolisher(release);
+        }
+        continue;
+      }
+
+      // collect_after_header
+      afterHeaderBuf += ch;
+      if (CONTAINS_CJK_PATTERN.test(ch)) {
+        // 确认是中文正文前的英文元过渡语，剥离英文首行及其后纯空行
+        const strippedBodyStart = afterHeaderBuf.replace(/^(?:[ \t]*\r?\n)+/u, '');
+        headerLineWithNl = '';
+        afterHeaderBuf = '';
+        afterHeaderNonBlankCount = 0;
+        preambleStage = 'done';
+        out += pushToLinePolisher(strippedBodyStart);
+        continue;
+      }
+      if (ch !== '\n' && ch !== '\r' && ch !== ' ' && ch !== '\t') {
+        afterHeaderNonBlankCount += 1;
+      }
+      if (afterHeaderNonBlankCount >= LEADING_ENGLISH_CJK_LOOKAHEAD) {
+        const release = `${headerLineWithNl}${afterHeaderBuf}`;
+        headerLineWithNl = '';
+        afterHeaderBuf = '';
+        afterHeaderNonBlankCount = 0;
+        preambleStage = 'done';
+        out += pushToLinePolisher(release);
+      }
+    }
+    return out;
+  };
+
   return {
     push(chunk: string): string {
       if (!chunk) {
         return '';
       }
-      let out = '';
-      let rest = chunk;
-
-      while (rest.length > 0) {
-        const nlIdx = rest.indexOf('\n');
-        if (nlIdx >= 0) {
-          currentLine += rest.slice(0, nlIdx);
-          out += processCompleteLine(false);
-          rest = rest.slice(nlIdx + 1);
-          continue;
-        }
-        currentLine += rest;
-        out += tryEmitIncremental();
-        rest = '';
-      }
-
-      return out;
+      return feedPreamble(chunk);
     },
     flush(): string {
-      if (!currentLine && emittedRawLen === 0) {
-        return '';
+      let out = '';
+      if (preambleStage === 'check_first_line') {
+        if (firstLineBuf) {
+          out += pushToLinePolisher(firstLineBuf);
+          firstLineBuf = '';
+        }
+        preambleStage = 'done';
+      } else if (preambleStage === 'collect_after_header') {
+        const release = `${headerLineWithNl}${afterHeaderBuf}`;
+        headerLineWithNl = '';
+        afterHeaderBuf = '';
+        afterHeaderNonBlankCount = 0;
+        preambleStage = 'done';
+        out += pushToLinePolisher(release);
       }
-      return processCompleteLine(true);
+
+      if (!currentLine && emittedRawLen === 0) {
+        return out;
+      }
+      return `${out}${processCompleteLine(true)}`;
     },
   };
 };

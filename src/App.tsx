@@ -1183,8 +1183,6 @@ const AppInner: React.FC = () => {
   const isPageScrollPage = !isFocusFullscreen && renderedKey === '1';
   const aiSurfaceSourceUi = getAIAssistantEntrySourceUi(aiAssistantEntry?.source ?? 'ai-assistant');
   const showGlobalAIFloat = !isFocusFullscreen
-    && currentKey !== '9'
-    && currentKey !== '10'
     && currentKey !== '11'
     && !PAGE_KEYS_WITH_CONTEXTUAL_AI_ENTRY.has(currentKey);
   const sidebarMenuFallback = (

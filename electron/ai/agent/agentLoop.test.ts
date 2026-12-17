@@ -1577,9 +1577,12 @@ describe('agentLoop', () => {
       const { db, pendingRunRepo } = createInMemoryPendingRepo();
 
       expect(detectUnverifiedWriteClaim('好，300ml 已经记上了，今天这杯算是稳稳落袋。')).toBe(true);
+      expect(detectUnverifiedWriteClaim('已经帮你把「高数错题整理」标成已完成。')).toBe(true);
+      expect(detectUnverifiedWriteClaim('还没标成已完成，请再确认一次。')).toBe(false);
       expect(detectUnverifiedWriteClaim('还没有帮你记上，请告诉我具体毫升数。')).toBe(false);
       expect(detectUnverifiedWriteClaim('要不要顺手帮你记下来？')).toBe(false);
       expect(hasExplicitWriteRequest('对了，这杯正好是 300ml，你顺手帮我记一下今天喝水吧。')).toBe(true);
+      expect(hasExplicitWriteRequest('帮我直接把刚才那条标成已完成吧。')).toBe(true);
 
       const waterTool: AgentRegisteredTool = {
         definition: {

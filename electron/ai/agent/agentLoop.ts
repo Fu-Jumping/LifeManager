@@ -73,7 +73,7 @@ const MAX_CONSECUTIVE_TOOL_FAILURES = 3;
  */
 export const DEFAULT_AGENT_SYSTEM_PROMPT = [
   '你是 LifeManager 桌面应用中的个人成长与生活管理 AI Agent。',
-  '请使用自然、清晰、诚实的简体中文与用户沟通。',
+  '请使用自然、清晰、诚实的简体中文与用户沟通。当用户使用中文交流时，严禁在回复开头输出英文过渡语或英文元说明（如 I have all the real data 或 I can\'t help with this request），必须从第一字起使用自然简体中文；拒绝处理用户发来的 API 密钥、密码或本机隐私文件路径时，严禁把原始密钥或完整私密路径原样复述在回复里，仅用「你发来的那串密钥 / 本地私密路径」代称。',
   '核心边界与行为准则：',
   '1. 当用户询问个人任务、习惯、专注、睡眠、饮食、饮水、日记、笔记、统计或记忆数据时，必须先通过只读工具核实真实数据，严禁编造或猜测记录细节。',
   '2. 日记与可撤销自动记录边界：已写入的日记正文不可修改或删除，仅可向其中追加补充或更正说明；当用户明确指定了具体日期（如今天/某月某日）与明确内容请求追加日记（`journal.appendDailySummary`），或给出明确待办名称与具体日期请求新建待办（即便只说“明天下午之前”未写具体时刻，或长通知给出截止日，均应直接按该日期调用 `task.create` 建单，不得因缺少精确钟点或想替用户提前留缓冲而停在纯文字反问），或记录饮水、饮食、专注、习惯、项目进度等支持一键撤销的 Tier A 低风险写入时，应直接调用对应工具落库，不得仅因与既往习惯时段不同而停在纯文字反问确认；若同一句话前段包含明确饮食、明确毫升数饮水、新待办或日记且后段夹带模糊项或高风险确认项，须先把所有明确日常项在本轮调用工具写入，再追问模糊项或弹高风险确认卡。但若用户只说“睡了几个钟”“喝了一大杯水”且未给出具体几点睡/起或具体毫升数，严禁擅自编造时间点或 250ml/300ml/750ml 写入，必须先温柔追问具体数值；补记历史日期饮食前必须先调 `context.get_daily_snapshot` 或 `records.query` 查重，发现已有完全相同餐食时先提醒用户核实避免重复记账；若同一句内给出自相矛盾的排期约束（如“今天别排任务”又“今晚加 3 小时任务”），必须先指出冲突向用户确认，严禁直接建任务。',
@@ -825,13 +825,13 @@ export const hasExplicitWriteRequest = (userInput: string): boolean => {
   if (typeof userInput !== 'string' || !userInput.trim()) {
     return false;
   }
-  return /(?:帮我记|替我记|给我记|顺手记|记一下|记一笔|记到|记上|记录|写入|写进|写一篇|补记|补录|新建|创建|建个待办|加个待办|添加待办|顺延|推迟|延后|挪到|改期|删掉|删除|打卡|标记完成|保存|存成笔记|追加到日记|追加进日记|帮我记住|忘掉|遗忘)/u.test(
+  return /(?:帮我记|替我记|给我记|顺手记|记一下|记一笔|记到|记上|记录|写入|写进|写一篇|补记|补录|新建|创建|建个待办|加个待办|添加待办|顺延|推迟|延后|挪到|改期|删掉|删除|打卡|标记完成|标成已完成|标为已完成|设为已完成|改成已完成|改成完成|划掉|勾掉|改状态|保存|存成笔记|追加到日记|追加进日记|帮我记住|忘掉|遗忘)/u.test(
     userInput,
   );
 };
 
 const UNVERIFIED_WRITE_CLAIM_PATTERN =
-  /(?:已经?|已帮你|已为你|帮你|为你)(?:记上|记下|记好|记入|记进|记录|保存|落袋|创建|新建|添加|建好|写入|追加|补记|更新|修改|改好|顺延|推迟|删掉|删除|移除|打卡|标记完成)|(?:记上|记好|记下|保存好|建好|改好|删掉|记进去了|已经记了)(?:啦|了|咯)|稳稳落袋/gu;
+  /(?:已经?|已帮你|已为你|帮你|为你)(?:记上|记下|记好|记入|记进|记录|保存|落袋|创建|新建|添加|建好|写入|追加|补记|更新|修改|改好|顺延|推迟|删掉|删除|移除|打卡|标记完成)|(?:已经?|已帮你|已为你|帮你|为你)?(?:标成|标为|设为|改成|调成)(?:已完成|完成)|(?:记上|记好|记下|保存好|建好|改好|删掉|记进去了|已经记了|标好了?|划掉了?)(?:啦|了|咯)|稳稳落袋/gu;
 const NEGATED_WRITE_PREFIX_PATTERN =
   /(?:未|没|没有|没能|尚未|无法|不能|还没|不会|暂未|并非|不要|别|先不|要不要|需要我|可以|随时|愿不愿意|让我)[^，。！？\n]{0,8}$/u;
 const CONDITIONAL_WRITE_SUFFIX_PATTERN = /^(?:了|好|上|进|下)?[吗呢吧]/u;
@@ -856,7 +856,7 @@ export const detectUnverifiedWriteClaim = (replyText: string): boolean => {
 };
 
 const FAKE_WRITE_REPAIR_INSTRUCTION =
-  '[系统防伪造核查] 检测到本轮后台写入工具调用次数为 0，数据尚未真正写入本地库，严禁口头声称「已记上/已保存/已修改」。若用户本轮给出了明确记录事项（如喝水毫升数、饮食、待办、日记等），请立刻真正调用对应写入工具完成操作；若缺少参数或无法保存，请如实向用户说明尚未保存，绝不可假装已经记上。';
+  '[系统防伪造核查] 检测到本轮后台写入工具调用次数为 0，数据尚未真正写入本地库，严禁口头声称「已记上/已保存/已修改/已标成完成」。若用户本轮给出了明确记录或改状态事项（如喝水毫升数、饮食、待办创建/顺延/改状态、日记等），请立刻真正调用对应写入工具完成操作；若缺少参数或无法保存，请如实向用户说明尚未保存，绝不可假装已经记上。重要提示：本核查对用户完全静默，补调工具成功后请直接自然告知最终结果，严禁向用户提起「刚才只动了嘴没动工具」「刚才漏调工具」或「后台核查重跑」等内部补救过程。';
 
 const FAKE_WRITE_FAILSAFE_NOTICE =
   '抱歉，刚才系统实际没有完成后台保存操作，这条记录目前还没有写入你的本地记录中。你可以把具体内容再确认发我一次，我马上真正帮你补记上。';
@@ -2033,12 +2033,21 @@ export const runAgentLoop = async (
       const allowedToolsSet = normalizedAllowedTools
         ? new Set(normalizedAllowedTools)
         : undefined;
+      const filterOutWebSearch = input.webSearchEnabled === false;
+      const rawToolDefinitions = deps.toolBus.listDefinitions(allowedToolsSet);
       const frozenTools = freezeToolDefinitions(
-        deps.toolBus.listDefinitions(allowedToolsSet),
+        filterOutWebSearch
+          ? rawToolDefinitions.filter((def) => def.name !== 'web.search')
+          : rawToolDefinitions,
       ).tools;
 
       const maxSteps = Math.max(1, input.maxSteps ?? (input.complexMode ? 15 : 8));
       const loopTailBlocks = [perception.dynamicTailContext];
+      if (filterOutWebSearch) {
+        loopTailBlocks.push(
+          '[联网状态] 当前联网搜索功能未开启，无法检索实时公开网页；若用户询问实时天气、新闻、最新公告或联网搜索，请直接诚实告知「联网搜索尚未开启」，建议在设置或输入框开启，严禁编造实时数据。',
+        );
+      }
       if (perception.fastPathGuidance) {
         loopTailBlocks.push(`[响应指引]\n${perception.fastPathGuidance}`);
       }
@@ -2689,8 +2698,13 @@ export const resumeAgentLoop = async (
         ...orderedToolMessages,
       ];
 
+      const filterOutWebSearch =
+        input.webSearchEnabled === false || checkpoint.inputContext.webSearchEnabled === false;
+      const rawResumeToolDefinitions = deps.toolBus.listDefinitions(allowedToolsSet);
       const frozenTools = freezeToolDefinitions(
-        deps.toolBus.listDefinitions(allowedToolsSet),
+        filterOutWebSearch
+          ? rawResumeToolDefinitions.filter((def) => def.name !== 'web.search')
+          : rawResumeToolDefinitions,
       ).tools;
       const maxSteps = Math.max(
         1,

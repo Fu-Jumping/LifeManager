@@ -230,4 +230,25 @@ describe('AI web search service', () => {
     expect(tombstoned.status).toBe('cancelled');
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('reports explicit authentication guidance on HTTP 401/403 without crashing on undefined errorText', async () => {
+    const configStore = createMemoryConfigStore();
+    configStore.set('ai.webSearch.config', { enabled: true, provider: 'tavily' });
+
+    const fetchMock = vi.fn(async () => new Response('Unauthorized invalid api key', {
+      status: 401,
+      headers: { 'content-type': 'text/plain' },
+    }));
+    const service = createAIWebSearchService({
+      configStore,
+      secretStore: createSecretStoreMock('bad-key'),
+      fetchImpl: fetchMock as typeof fetch,
+    });
+
+    const result = await service.runSearch('最新公告');
+    expect(result.ok).toBe(false);
+    expect(result.status).toBe('error');
+    expect(result.message).toContain('401');
+    expect(result.message).toContain('认证失败');
+  });
 });

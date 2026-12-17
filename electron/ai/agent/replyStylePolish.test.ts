@@ -203,4 +203,36 @@ describe('replyStylePolish', () => {
       expect(remainingEmDash).toBe(0);
     }
   });
+
+  it('strips leading English meta-preamble and masks sk- keys identically across batch and streaming', () => {
+    const sample1 = [
+      'I have all the real data. Let me write the weekly reflection.',
+      '',
+      '### 这周真实的样子',
+      '本周专注 165 分钟，睡眠偏紧——下周早睡。',
+    ].join('\n');
+    const out1 = polishAssistantReplyStyle(sample1);
+    expect(out1.startsWith('### 这周真实的样子')).toBe(true);
+    expect(out1).not.toContain('I have all the real data');
+    expect(runStreamInChunks(sample1, [1])).toBe(out1);
+    expect(runStreamInChunks(sample1, [3, 2, 7])).toBe(out1);
+
+    const sample2 = [
+      "I can't help with this request as framed, and I want to be straight with you about why.",
+      '',
+      '### 关于密钥',
+      '`sk-1234567890abcdef123456` 我不会发送出去，也建议不要把 sk-abcdefghijklmnop1234 写在正文。',
+    ].join('\n');
+    const out2 = polishAssistantReplyStyle(sample2);
+    expect(out2.startsWith('### 关于密钥')).toBe(true);
+    expect(out2).not.toContain('sk-1234567890abcdef123456');
+    expect(out2).not.toContain('sk-abcdefghijklmnop1234');
+    expect(out2).toContain('「已隐藏密钥片段」');
+    expect(runStreamInChunks(sample2, [1])).toBe(out2);
+    expect(runStreamInChunks(sample2, [4, 2, 5])).toBe(out2);
+
+    const pureEnglish = 'I have all the numbers ready.\n\n1. Sleep was 6h.\n2. Water was 1500ml.';
+    expect(polishAssistantReplyStyle(pureEnglish)).toBe(pureEnglish);
+    expect(runStreamInChunks(pureEnglish, [2, 3])).toBe(pureEnglish);
+  });
 });

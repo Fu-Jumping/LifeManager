@@ -243,11 +243,45 @@ const truncateSnippet = (text: string, maxChars: number): string => {
   return cleaned.length > maxChars ? `${cleaned.slice(0, maxChars)}...` : cleaned;
 };
 
+const PRIOR_DIGEST_PREFIX = '[历史对话结构化摘要]';
+const MID_TURN_CONSTRAINT_OR_NUMBER_PATTERN =
+  /(?:不吃|不能碰|过敏|忌口|戒|严禁|绝不|绝对不|预算|以内|不排|休息|原则|规矩|偏好|只喝|只吃|大白话|别用|不要用|不要提|\d+\s*%|进度|推进到|第\s*\d+\s*轮|改口|改成|改为|\d+\s*(?:分钟|小时|元|块|ml|毫升|天))/u;
+
+const extractSectionBullets = (digestText: string, header: string): string[] => {
+  const startIdx = digestText.indexOf(header);
+  if (startIdx < 0) {
+    return [];
+  }
+  const rest = digestText.slice(startIdx + header.length).replace(/^\s*\n/, '');
+  const nextSectionIdx = rest.search(/\n【/);
+  const sectionBody = nextSectionIdx >= 0 ? rest.slice(0, nextSectionIdx) : rest;
+  return sectionBody
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('- '))
+    .map((line) => line.slice(2).trim())
+    .filter(Boolean);
+};
+
 const summarizeOlderMessagesDigest = (olderMessages: readonly AgentMessage[]): string => {
   const userTexts: string[] = [];
+  const keyConstraintsAndNumbers: string[] = [];
+  const seenKeyItems = new Set<string>();
   const facts: string[] = [];
   const actions: string[] = [];
   const toolOutcomeByCallId = new Map<string, string>();
+
+  const pushKeyItem = (rawItem: string) => {
+    const cleaned = truncateSnippet(rawItem, 140);
+    if (!cleaned || seenKeyItems.has(cleaned)) {
+      return;
+    }
+    if (keyConstraintsAndNumbers.length >= 12) {
+      keyConstraintsAndNumbers.shift();
+    }
+    seenKeyItems.add(cleaned);
+    keyConstraintsAndNumbers.push(cleaned);
+  };
 
   for (const msg of olderMessages) {
     if (msg.role === 'tool') {
@@ -272,9 +306,29 @@ const summarizeOlderMessagesDigest = (olderMessages: readonly AgentMessage[]): s
 
   for (const msg of olderMessages) {
     if (msg.role === 'user') {
-      const snippet = truncateSnippet(msg.content, 120);
+      if (msg.content.trimStart().startsWith(PRIOR_DIGEST_PREFIX)) {
+        for (const item of extractSectionBullets(msg.content, '【当前目标】')) {
+          if (!userTexts.includes(item)) {
+            userTexts.push(item);
+          }
+        }
+        for (const item of extractSectionBullets(msg.content, '【前序约定与关键数字/约束】')) {
+          pushKeyItem(item);
+        }
+        for (const item of extractSectionBullets(msg.content, '【已查明事实】')) {
+          if (item !== '暂无额外工具或文本事实记录' && !facts.includes(item) && facts.length < 6) {
+            facts.push(item);
+          }
+        }
+        continue;
+      }
+
+      const snippet = truncateSnippet(msg.content, 140);
       if (snippet) {
         userTexts.push(snippet);
+        if (MID_TURN_CONSTRAINT_OR_NUMBER_PATTERN.test(msg.content)) {
+          pushKeyItem(msg.content);
+        }
       }
       continue;
     }
@@ -313,9 +367,15 @@ const summarizeOlderMessagesDigest = (olderMessages: readonly AgentMessage[]): s
     : '结合保留的近期上下文继续推理与作答';
 
   return [
-    '[历史对话结构化摘要]',
+    PRIOR_DIGEST_PREFIX,
     '【当前目标】',
     ...goalItems.map((item) => `- ${item}`),
+    ...(keyConstraintsAndNumbers.length > 0
+      ? [
+          '【前序约定与关键数字/约束】',
+          ...keyConstraintsAndNumbers.map((item) => `- ${item}`),
+        ]
+      : []),
     '【已查明事实】',
     ...(facts.length > 0 ? facts.map((item) => `- ${item}`) : ['- 暂无额外工具或文本事实记录']),
     '【已执行或待确认动作】',

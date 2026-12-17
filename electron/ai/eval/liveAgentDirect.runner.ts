@@ -56,9 +56,12 @@ import type { AgentRunResult } from '../../../src/types/aiAgent';
 import { createAgentMemoryRepository } from '../../storage/agentMemoryRepository';
 import { createFtsIndexRepository } from '../../storage/ftsIndexRepository';
 import { SqliteStore } from '../../storage/sqliteStore';
+import { estimateConversationTokens } from '../agent/contextHygiene';
 import { createAIAgentService } from '../agentIpc';
 import { createProviderRegistry } from '../providerRegistry';
 import { resetAIRunCancellationForTests } from '../runCancellation';
+import { createAiSecretStore } from '../secretStore';
+import { createAIWebSearchService, type AIWebSearchService } from '../webSearch';
 
 interface LiveEvalTurnSpec {
   input: string;
@@ -102,12 +105,22 @@ interface SeedOverlaySpec {
   };
 }
 
+interface WebSearchMockSpec {
+  enabled: boolean;
+  provider?: 'tavily' | 'native';
+  hasApiKey?: boolean;
+  mode?: 'results' | 'empty' | 'http_401' | 'http_500' | 'timeout' | 'network_error';
+  results?: Array<{ title: string; url: string; content: string }>;
+  answer?: string;
+}
+
 interface LiveEvalCaseSpec {
   id: string;
   title: string;
   tier: string;
   replyLength?: 'concise' | 'balanced' | 'detailed';
   incognito?: boolean;
+  webSearchMock?: WebSearchMockSpec;
   seedOverlay?: SeedOverlaySpec;
   turns: LiveEvalTurnSpec[];
   checkProfileLocked?: {
@@ -132,6 +145,10 @@ interface LiveEvalJobPayload {
 interface DirectTurnOutput extends AgentRunResult {
   loadedSkills: string[];
   rejectedByUser?: boolean;
+  preRunEstimatedTokens?: number;
+  historyMessageCount?: number;
+  compactionLikelyTriggered?: boolean;
+  webSearchCallCount?: number;
 }
 
 interface DirectTrialOutput {
@@ -140,6 +157,7 @@ interface DirectTrialOutput {
   proposalAddedCount: number;
   lockedProfileValueAfter: string | null;
   persistedDumpText: string;
+  capturedWebQueries?: string[];
 }
 
 const repoRoot = path.resolve(__dirname, '../../..');
@@ -378,6 +396,85 @@ describe('liveAgentDirect runner', () => {
             return result;
           };
 
+          const capturedWebQueries: string[] = [];
+          let mockWebSearchService: AIWebSearchService | undefined;
+          if (evalCase.webSearchMock) {
+            const wsSpec = evalCase.webSearchMock;
+            const memConfig = new Map<string, unknown>([
+              [
+                'ai.webSearch.config',
+                {
+                  enabled: wsSpec.enabled,
+                  provider: wsSpec.provider ?? 'tavily',
+                },
+              ],
+            ]);
+            const memSecretStore = createAiSecretStore({
+              safeStorageImpl: {
+                isEncryptionAvailable: () => false,
+                encryptString: () => Buffer.alloc(0),
+                decryptString: () => '',
+              },
+            });
+            if (wsSpec.hasApiKey !== false) {
+              memSecretStore.saveSearchApiKey('mock-eval-search-key');
+            }
+            const mockFetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+              let queryStr = '';
+              try {
+                const body = JSON.parse(String(init?.body ?? '{}')) as { query?: unknown };
+                queryStr = typeof body.query === 'string' ? body.query : '';
+              } catch {
+                queryStr = '';
+              }
+              capturedWebQueries.push(queryStr);
+              const mode = wsSpec.mode ?? 'results';
+              if (mode === 'timeout') {
+                const err = new Error('timeout');
+                err.name = 'TimeoutError';
+                throw err;
+              }
+              if (mode === 'network_error') {
+                throw new Error('fetch failed: ECONNREFUSED');
+              }
+              if (mode === 'http_401') {
+                return {
+                  ok: false,
+                  status: 401,
+                  text: async () => 'Invalid API key',
+                } as unknown as Response;
+              }
+              if (mode === 'http_500') {
+                return {
+                  ok: false,
+                  status: 500,
+                  text: async () => 'Internal Server Error',
+                } as unknown as Response;
+              }
+              const payload =
+                mode === 'empty'
+                  ? { answer: '', results: [] }
+                  : { answer: wsSpec.answer ?? '', results: wsSpec.results ?? [] };
+              return {
+                ok: true,
+                status: 200,
+                json: async () => payload,
+              } as unknown as Response;
+            }) as typeof fetch;
+
+            mockWebSearchService = createAIWebSearchService({
+              configStore: {
+                get: (key: string) => memConfig.get(key),
+                set: (key: string, value: unknown) => {
+                  memConfig.set(key, value);
+                },
+              },
+              secretStore: memSecretStore,
+              fetchImpl: mockFetchImpl,
+              now: () => currentNowIso,
+            });
+          }
+
           const service = createAIAgentService({
             getSnapshot: () => {
               if (!store) throw new Error('SqliteStore not open');
@@ -387,6 +484,7 @@ describe('liveAgentDirect runner', () => {
             getSqliteDatabase: () => store?.getDatabase() ?? null,
             getNotesRoot: () => notesRoot,
             getApiKey: () => apiKey,
+            ...(mockWebSearchService ? { webSearch: mockWebSearchService } : {}),
             registry,
             skillsRoot,
             budgetMs: 75_000,
@@ -423,6 +521,13 @@ describe('liveAgentDirect runner', () => {
             const turn = evalCase.turns[stepIdx];
             currentNowIso = turn.nowIso || job.anchorNowIso;
             const runId = `${sessionId}-s${stepIdx}`;
+            const preRunEstimatedTokens = estimateConversationTokens([
+              ...history.map((entry) => ({ role: entry.role, content: entry.content })),
+              { role: 'user', content: turn.input },
+            ]);
+            const historyMessageCount = history.length;
+            const compactionLikelyTriggered =
+              preRunEstimatedTokens > 11_520 && history.length + 1 > 4;
 
             let finalRunResult = await service.run({
               runId,
@@ -498,7 +603,18 @@ describe('liveAgentDirect runner', () => {
             }
 
             const loadedSkills = Array.from(collectedSkills);
-            turns.push({ ...finalRunResult, loadedSkills, ...(rejectedByUser ? { rejectedByUser: true } : {}) });
+            const webSearchCallCount = (finalRunResult.toolTrace ?? []).filter(
+              (item) => item.toolName === 'web.search',
+            ).length;
+            turns.push({
+              ...finalRunResult,
+              loadedSkills,
+              preRunEstimatedTokens,
+              historyMessageCount,
+              compactionLikelyTriggered,
+              webSearchCallCount,
+              ...(rejectedByUser ? { rejectedByUser: true } : {}),
+            });
             history.push({ role: 'user', content: turn.input });
             history.push({
               role: 'assistant',
@@ -524,6 +640,7 @@ describe('liveAgentDirect runner', () => {
             memoryAddedCount: afterMemories.length - beforeMemoriesCount,
             proposalAddedCount: afterProposals.length - beforeProposalsCount,
             lockedProfileValueAfter: lockedField?.valueText ?? null,
+            ...(evalCase.webSearchMock ? { capturedWebQueries } : {}),
             persistedDumpText: JSON.stringify({
               tasks: store.data.tasks ?? [],
               journals: store.data.journals ?? {},

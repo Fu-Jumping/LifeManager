@@ -210,6 +210,16 @@ export const createAIWebSearchService = (
       }
 
       if (!response.ok) {
+        const errorText = await response.text().catch(() => '');
+        if (response.status === 401 || response.status === 403) {
+          return {
+            ok: false,
+            status: 'error',
+            message: `联网搜索密钥认证失败（HTTP ${response.status}），请在设置中检查联网搜索 API Key 是否有效。`,
+            answer: '',
+            citations: [],
+          };
+        }
         return {
           ok: false,
           status: 'error',

@@ -227,5 +227,47 @@ describe('contextHygiene', () => {
       expect(result.compacted).toBe(false);
       expect(result.messages).toHaveLength(3);
     });
+
+    it('preserves mid-conversation numbers and constraints across nested compactions', () => {
+      const longBody = '闲聊内容'.repeat(80);
+      const firstRound: AgentMessage[] = [
+        { role: 'user', content: '开头约定：本周六全天彻底休息，任何咖啡因饮品都不喝。' },
+        { role: 'assistant', content: `好的，记住了。${longBody}` },
+        { role: 'user', content: '顺便说一下，我的毕业论文目前推进到 55% 了，下一轮请记住这个数字。' },
+        { role: 'assistant', content: `明白，论文进度 55%。${longBody}` },
+        { role: 'user', content: '帮我讲讲 TCP 拥塞控制基本思想。' },
+        { role: 'assistant', content: `慢启动与拥塞避免。${longBody}` },
+        { role: 'user', content: '后面这两天也记得提醒我少喝奶茶。' },
+        { role: 'assistant', content: `没问题。${longBody}` },
+        { role: 'user', content: '最后问一个时间安排问题。' },
+        { role: 'assistant', content: '请讲。' },
+      ];
+
+      const compacted1 = compactConversationHistory(firstRound, {
+        maxTokens: 300,
+        triggerRatio: 0.5,
+        keepTailTurns: 2,
+      });
+      expect(compacted1.compacted).toBe(true);
+      expect(compacted1.messages[0].content).toContain('【前序约定与关键数字/约束】');
+      expect(compacted1.messages[0].content).toContain('55%');
+      expect(compacted1.messages[0].content).toContain('周六全天彻底休息');
+
+      const secondRound: AgentMessage[] = [
+        ...compacted1.messages,
+        { role: 'user', content: `再聊一轮新的复习话题：${longBody}` },
+        { role: 'assistant', content: `继续梳理。${longBody}` },
+        { role: 'user', content: '请问我前面提到的论文推进到百分之多少？' },
+        { role: 'assistant', content: '待回答' },
+      ];
+      const compacted2 = compactConversationHistory(secondRound, {
+        maxTokens: 300,
+        triggerRatio: 0.5,
+        keepTailTurns: 2,
+      });
+      expect(compacted2.compacted).toBe(true);
+      expect(compacted2.messages[0].content).toContain('55%');
+      expect(compacted2.messages[0].content).toContain('周六全天彻底休息');
+    });
   });
 });

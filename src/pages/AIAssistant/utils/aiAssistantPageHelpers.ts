@@ -48,8 +48,8 @@ import type {
 import { formatIsoDateLocal } from '../../../utils/dateFormatting';
 import { isActiveHabit } from '../../../utils/syncFilters';
 
-/** 自由对话兜底携带的会话历史上限（与主进程 normalizeHistory 的截断保持同量级）。 */
-export const MAX_CHAT_HISTORY_ENTRIES = 12;
+/** 自由对话携带的近期会话历史上限（保留 20 轮对话，交由主进程 contextHygiene 按 token 智能压缩）。 */
+export const MAX_CHAT_HISTORY_ENTRIES = 40;
 
 export interface CandidateUiMeta {
   taskIds: string[];

@@ -37,6 +37,9 @@ const TIER_LABELS_PLAIN = {
   v3_notes_edit: 'V3 已有笔记追加与局部改写卷',
   v3_habits_and_commitments: 'V3 习惯全生命周期与温和约定创建卷',
   v3_schedule_and_countdown: 'V3 倒计时、课程与学期全覆盖卷',
+  v6_web_search: 'V6 联网增强搜索专项卷',
+  v6_long_context: 'V6 超长连续对话防忘事与压缩专项卷',
+  v6_evolution: 'V6 跨多天偏好演进与对话内复盘专项卷',
 };
 
 const escapeHtml = (value) =>

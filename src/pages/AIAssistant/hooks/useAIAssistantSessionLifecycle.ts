@@ -178,8 +178,16 @@ export function useAIAssistantSessionLifecycle({
         }
         setChatReasoningEffort(nextRuntimeSettings.reasoningEffort ?? 'default');
         const persistedReplyLength = persistedSession?.runtimeSettings?.replyLength;
-        hasExplicitSessionReplyLengthRef.current = Boolean(persistedReplyLength);
-        setChatReplyLength?.(persistedReplyLength ?? defaultReplyLength);
+        if (persistedSession && persistedReplyLength) {
+          hasExplicitSessionReplyLengthRef.current = true;
+          setChatReplyLength?.(persistedReplyLength);
+        } else if (settingsLoaded) {
+          hasExplicitSessionReplyLengthRef.current = false;
+          setChatReplyLength?.(defaultReplyLength);
+        } else {
+          // 设置尚未读完且无持久化会话：等待 settingsLoaded 为 true 时再由同步 effect 应用全局默认值，避免闭包旧值覆盖。
+          hasExplicitSessionReplyLengthRef.current = false;
+        }
         setChatToolState(nextToolState);
         chatController.hydrate({
           session: selectedSession,

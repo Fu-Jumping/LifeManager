@@ -637,4 +637,54 @@ describe('AI weekly reflection letter failure reasoning and stream gating', () =
       },
     });
   });
+
+  it('passes maxTokens 2400 and polishes em-dashes and cliches out of reflection fields', async () => {
+    let capturedBody: Record<string, unknown> | null = null;
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      return createJsonResponse(200, {
+        id: 'resp_polish',
+        output_text: JSON.stringify({
+          observations: [
+            {
+              dimension: 'sleep',
+              text: '记录覆盖还不够全——暂时只当线索看，不是你不够努力，而是记录还没跟上。',
+              dataStatus: 'limited',
+              evidence: [],
+            },
+          ],
+          suggestedAction: {
+            title: '明晚试着提前半小时放下手机——先睡个稳觉',
+            note: '不要强求满分，先做到一晚就好',
+          },
+          lastWeekReviewComment: '上周那个小动作完成了一半——比空着强不少。',
+          encouragement: '愿意一直留着记录——这份坚持就已经挺实在。',
+        }),
+      });
+    });
+
+    const result = await generateReflectionLetterWithAI(
+      {
+        providerPreset: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4.1-mini',
+        currentDate: '2026-03-15',
+        timezone: 'Asia/Shanghai',
+        weekPack: createWeekPack(),
+      },
+      {
+        apiKey: 'sk-openai',
+        registry: createProviderRegistry({ fetchImpl: fetchMock as typeof fetch }),
+      },
+    );
+
+    expect(capturedBody?.max_output_tokens).toBe(2400);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.letter.observations[0]?.text).not.toContain('——');
+    expect(result.letter.observations[0]?.text).not.toMatch(/不是[^，。]+而是/);
+    expect(result.letter.suggestedAction.title).not.toContain('——');
+    expect(result.letter.lastWeekReviewComment).not.toContain('——');
+    expect(result.letter.encouragement).not.toContain('——');
+  });
 });

@@ -32,6 +32,7 @@ import {
 } from './runCancellation';
 import type { ProviderParseRequestWithStream } from './providers/structuredOutput';
 import { sendAIStreamDelta } from './streamBridge';
+import { polishAssistantReplyStyle } from './agent/replyStylePolish';
 
 const { ipcMain } = electron;
 
@@ -172,6 +173,23 @@ const verifyAndDemoteLetterObservations = (
     };
   });
   return warnings;
+};
+
+const polishReflectionLetter = (
+  letter: ReturnType<typeof normalizeAIReflectionLetterResult>,
+): void => {
+  letter.observations = letter.observations.map((observation) => ({
+    ...observation,
+    text: polishAssistantReplyStyle(observation.text),
+  }));
+  letter.suggestedAction = {
+    title: polishAssistantReplyStyle(letter.suggestedAction.title),
+    ...(typeof letter.suggestedAction.note === 'string'
+      ? { note: polishAssistantReplyStyle(letter.suggestedAction.note) }
+      : {}),
+  };
+  letter.lastWeekReviewComment = polishAssistantReplyStyle(letter.lastWeekReviewComment);
+  letter.encouragement = polishAssistantReplyStyle(letter.encouragement);
 };
 
 const normalizeProviderRawResult = (rawResult: unknown): Record<string, unknown> => {
@@ -354,6 +372,7 @@ export const generateReflectionLetterWithAI = async (
         ),
         schemaName: AI_REFLECTION_SCHEMA_NAME,
         schema: AI_REFLECTION_JSON_SCHEMA as unknown as Record<string, unknown>,
+        maxTokens: 2400,
         onDelta: buildOnDeltaFromRunId(deps.runId),
       };
       providerResult = await registry.get(preset.kind).parseInput(reflectionRequest);
@@ -372,6 +391,7 @@ export const generateReflectionLetterWithAI = async (
         normalizedLetter,
         input.weekPack,
       );
+      polishReflectionLetter(normalizedLetter);
 
       if (normalizedLetter.observations.length === 0
         || !normalizedLetter.suggestedAction.title) {

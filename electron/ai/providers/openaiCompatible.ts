@@ -562,7 +562,7 @@ const buildParseBody = (
           content: [{ type: 'input_text', text: request.userPrompt }],
         },
       ],
-      max_output_tokens: 900,
+      max_output_tokens: request.maxTokens ?? 900,
       ...(request.enableStreaming ? { stream: true } : {}),
       ...responsesExtras,
       text: {
@@ -588,7 +588,7 @@ const buildParseBody = (
     },
     ...chatExtras,
     temperature: 0.2,
-    max_tokens: 900,
+    max_tokens: request.maxTokens ?? 900,
   };
 };
 

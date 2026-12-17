@@ -118,6 +118,7 @@ interface SqliteReposBundle {
   memoryRepo: AgentMemoryRepository | null;
   pendingRunRepo: AgentPendingRunRepository | null;
   toolBus: AgentToolBus;
+  webSearchService: AIWebSearchService | null;
 }
 
 const parsePendingActionsFromStateJson = (stateJson: string): AgentPendingActionDraft[] => {
@@ -305,6 +306,7 @@ export const createAIAgentService = (
       memoryRepo,
       pendingRunRepo,
       toolBus,
+      webSearchService,
     };
     return cachedBundle;
   };
@@ -408,9 +410,14 @@ export const createAIAgentService = (
     }
 
     try {
+      const effectiveWebSearchEnabled =
+        input.webSearchEnabled === false
+          ? false
+          : Boolean(bundle.webSearchService?.readConfig().enabled);
       const result = await runAgentLoop(
         {
           ...input,
+          webSearchEnabled: effectiveWebSearchEnabled,
           runId,
           nowIso: resolvedNowIso,
         },
@@ -488,7 +495,16 @@ export const createAIAgentService = (
     }
 
     try {
-      return await resumeAgentLoop(input, {
+      const effectiveWebSearchEnabled =
+        input.webSearchEnabled === false
+          ? false
+          : Boolean(bundle.webSearchService?.readConfig().enabled);
+      return await resumeAgentLoop(
+        {
+          ...input,
+          webSearchEnabled: effectiveWebSearchEnabled,
+        },
+        {
         apiKey: getApiKey(),
         registry: deps.registry,
         toolBus: bundle.toolBus,

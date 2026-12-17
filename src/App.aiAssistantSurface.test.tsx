@@ -260,12 +260,16 @@ describe('App AI assistant surface', () => {
     expect(screen.queryByTestId('global-ai-float-button')).not.toBeInTheDocument();
   });
 
-  it('hides the global AI float button on the notes and journal pages', async () => {
+  it('shows the global AI float button on the notes page and opens the drawer', async () => {
     render(<App />);
 
     fireEvent.click(await screen.findByTestId('sidebar-nav-9'));
 
-    expect(screen.queryByTestId('global-ai-float-button')).not.toBeInTheDocument();
+    const floatButton = await screen.findByTestId('global-ai-float-button');
+    fireEvent.click(floatButton);
+
+    expect(await screen.findByText('AIAssistantPage')).toBeInTheDocument();
+    expect(screen.getByTestId('ai-surface-mode')).toHaveTextContent('drawer');
   });
 
   it('shows the global AI float button on health record and opens the drawer with health-record context', async () => {

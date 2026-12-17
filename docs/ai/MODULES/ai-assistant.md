@@ -1193,6 +1193,11 @@ UI 实现注意：
   - `electron/ai/tools/readTools.ts`（`memory.search` / `profile.get`）与 `electron/ai/tools/memoryTools.ts`（`memory.list_commitments` / `memory.forget` / `profile.propose_update`）补齐 `local_only` 隐私隔离（`ISS-018`）；`src/pages/AIAssistant/index.tsx`（`handleSaveToNote`）、`skillHintRouter.ts` 与 `notes-knowledge-curator/SKILL.md` 对齐「存入笔记」按钮与 Tier B `notes.create_note` / `notes.append_to_note` 确认卡流程（`ISS-019`）。
   - V3 补充评测与能力修复（`ISS-020`–`ISS-021`）：`readTools.ts` 对 `waterRecords` 精简返回补充明细 `intakes` 且 `writeTools.ts` 的 `water.softDeleteIntake` 兼容按日记录 ID 对单明细日的安全定位（`ISS-020`）；`memory-and-profile-steward/SKILL.md` 与 `periodic-reflection/SKILL.md` 开放 `memory.save_commitment` 白名单（保持 `memory.save_fact` 严格禁用，兼顾 `RL18` 与对话立温和约定能力，`ISS-021`）。
   - **侧边抽屉默认收起右栏与浮层适配（`ISS-022`）**：`useAIChatController.ts` 新增 `defaultInspectorOpen` 参数并经 `useAIAssistantTurnOrchestration.ts` 与 `src/pages/AIAssistant/index.tsx` 对 `surfaceMode === 'drawer'` 传入 `defaultInspectorOpen: !isDrawerSurface`，同时在 `src/pages/AIAssistant/index.css` 为 `.aiwb-workspace[data-surface-mode="drawer"]` 展开右栏设定右侧覆盖层，由 `src/pages/AIAssistant/AIAssistant.agentRuntime.test.tsx` 与实机 `UI-09`–`UI-12` 共同验证。
+- **V6 盲区补齐与跨界面协同修复（`ISS-036`–`ISS-045`）**：
+  - 结构化反思信与睡眠规律（`ISS-036` / `ISS-042`）：`ProviderParseRequest` 支持自定义 `maxTokens`（`reflection.ts` 设为 `2400` 消除完整周数据包 `invalid-json` 截断）、接入 `polishAssistantReplyStyle` 去除 `——`，`wellnessTrends.ts` 增加跨午夜入睡归一化。
+  - 前端篇幅同步与笔记页 AI 入口（`ISS-037` / `ISS-038`）：`useAIAssistantSessionLifecycle.ts` 对齐 `settingsLoaded` 防闭包旧默认值覆盖；`App.tsx` 放开 `'9'`/`'10'` 笔记日记页全局悬浮 AI 抽屉并经实机 `UI-18`–`UI-21` 4/4 验证通过。
+  - 多轮改完成态、长对话中段数字、英文开头与私钥脱敏（`ISS-039` / `ISS-040` / `ISS-041` / `ISS-045`）：`agentLoop.ts` 扩充「标成已完成」防假完成校验与静默重试约束；`replyStylePolish.ts` 流式/非流式统一剥离中文回复开头的英文过渡语并脱敏 `sk-...`；`contextHygiene.ts` 递归继承前序摘要保留中段数字/约束且 `MAX_CHAT_HISTORY_ENTRIES` 放宽至 `40`。
+  - 离线记忆整合与联网搜索闭环（`ISS-043` / `ISS-044`）：`sleepTimeConsolidator.ts` 接入 `containsSensitiveCredential`、同槽位演进归档旧值并增扫已完结用户聊天记录；`webSearch.ts` 修复 401 `errorText` 报错，并经 `AgentRunInput.webSearchEnabled` 把前端联网开关透传主进程关闭时屏蔽 `web.search` 工具。
 
 ## 5. 高频测试入口
 

@@ -312,6 +312,10 @@ export const calculateSleepTrendMetrics = (
   };
 };
 
+// 跨午夜入睡时间归一化（如 01:00 计为次日 25:00），防止 23:30 与 01:00 计算波动时出现 ±500 分钟以上的伪影
+const normalizeBedtimeMinutesForRegularity = (minutes: number): number =>
+  (minutes < 12 * 60 ? minutes + 24 * 60 : minutes);
+
 export const calculateSleepTrendMetricsFromRecords = (
   records: SleepRecord[],
 ): SleepTrendAggregateMetrics => {
@@ -324,7 +328,8 @@ export const calculateSleepTrendMetricsFromRecords = (
     .filter((value) => Number.isFinite(value) && value > 0);
   const bedValues = relevantRecords
     .map((record) => parseTimeToMinutes(record.bedTime))
-    .filter((value): value is number => value !== null);
+    .filter((value): value is number => value !== null)
+    .map(normalizeBedtimeMinutesForRegularity);
   const wakeValues = relevantRecords
     .map((record) => parseTimeToMinutes(record.wakeTime))
     .filter((value): value is number => value !== null);

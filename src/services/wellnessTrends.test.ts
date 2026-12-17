@@ -150,4 +150,22 @@ describe('包3 G9：日期兜底统一为本地时区 ISO', () => {
     expect(window.startDate).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
     expect(window.endDate).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
   });
+
+  it('normalizes cross-midnight bedtimes so 23:30 and 01:00 do not explode regularity delta', () => {
+    const summary = summarizeSleepTrend(
+      [
+        sleep('s1', '2026-12-07', '23:30', 3),
+        sleep('s2', '2026-12-08', '01:00', 2),
+        sleep('s3', '2026-12-09', '01:00', 2),
+        sleep('s4', '2026-12-10', '01:00', 2),
+        sleep('s5', '2026-12-11', '01:00', 2),
+      ],
+      '2026-12-11',
+    );
+
+    expect(summary.bedTimeRegularityDeltaMinutes).not.toBeNull();
+    expect(summary.bedTimeRegularityDeltaMinutes!).toBeLessThan(60);
+    expect(summary.lateBedtimeCount).toBe(4);
+    expect(summary.summary).not.toContain('±503 分钟');
+  });
 });

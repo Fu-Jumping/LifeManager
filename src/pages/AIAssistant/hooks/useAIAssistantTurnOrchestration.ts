@@ -529,6 +529,7 @@ export function useAIAssistantTurnOrchestration({
           input: agentInputText,
           history: chatHistory,
           enableStreaming: streamingEnabled,
+          webSearchEnabled: chatToolState.webSearch,
           reasoningEffort: chatRuntimeSettings.reasoningEffort,
           replyLength: chatRuntimeSettings.replyLength ?? 'detailed',
           activeViewContext: {

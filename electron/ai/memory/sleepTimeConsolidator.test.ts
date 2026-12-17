@@ -346,4 +346,80 @@ describe('sleepTimeConsolidator', () => {
 
     store.close();
   });
+
+  it('演进同槽位作息（23:00 -> 00:30）、扫描多日聊天偏好并拦截敏感凭证', () => {
+    const store = SqliteStore.open(':memory:');
+    const repo = createAgentMemoryRepository(store.getDatabase());
+
+    const phase1 = createEmptyDBData({
+      journals: {
+        '2026-11-18': { date: '2026-11-18', lifeLog: '晚上 23:00 睡觉。' },
+        '2026-11-20': { date: '2026-11-20', lifeLog: '晚上 23:00 睡觉。' },
+        '2026-11-22': { date: '2026-11-22', lifeLog: '晚上 23:00 睡觉。' },
+      },
+    });
+    const r1 = consolidateOfflineMemories({
+      dbData: phase1,
+      memoryRepo: repo,
+      lookbackDays: 30,
+      decayAfterDays: 45,
+      nowIso: '2026-11-23T10:00:00.000Z',
+    });
+    expect(r1.promotedSemantic).toBe(1);
+
+    const phase2 = createEmptyDBData({
+      journals: {
+        '2026-12-05': { date: '2026-12-05', lifeLog: '最近改到 00:30 睡觉。请勿保存 sk-1234567890abcdef123456 到记忆。' },
+        '2026-12-07': { date: '2026-12-07', lifeLog: '晚上 00:30 睡觉。' },
+        '2026-12-09': { date: '2026-12-09', lifeLog: '连续几天都是 00:30 睡觉。' },
+      },
+      aiChatMessages: [
+        {
+          id: 'c1',
+          sessionId: 's1',
+          role: 'user',
+          content: '我每周二晚 19:00 去操场慢跑 30 分钟。',
+          status: 'complete',
+          createdAt: '2026-12-05T19:00:00.000Z',
+        },
+        {
+          id: 'c2',
+          sessionId: 's1',
+          role: 'user',
+          content: '周四晚上也是 19:00 去操场慢跑 30 分钟，从不偷懒。',
+          status: 'complete',
+          createdAt: '2026-12-07T19:00:00.000Z',
+        },
+        {
+          id: 'c3',
+          sessionId: 's1',
+          role: 'user',
+          content: '周六又在操场慢跑 30 分钟，感觉轻松多了。',
+          status: 'complete',
+          createdAt: '2026-12-09T19:00:00.000Z',
+        },
+      ],
+    });
+    const r2 = consolidateOfflineMemories({
+      dbData: phase2,
+      memoryRepo: repo,
+      lookbackDays: 30,
+      decayAfterDays: 45,
+      nowIso: '2026-12-11T10:00:00.000Z',
+    });
+    expect(r2.promotedSemantic).toBeGreaterThanOrEqual(2);
+
+    const semantics = repo.searchMemories({
+      memoryTypes: ['semantic'],
+      includeExcluded: false,
+      limit: 20,
+      nowIso: '2026-12-11T10:00:00.000Z',
+    });
+    expect(semantics.some((m) => m.content.includes('00:30'))).toBe(true);
+    expect(semantics.some((m) => m.content.includes('23:00'))).toBe(false);
+    expect(semantics.some((m) => m.content.includes('慢跑'))).toBe(true);
+    expect(semantics.some((m) => m.content.includes('sk-123456'))).toBe(false);
+
+    store.close();
+  });
 });

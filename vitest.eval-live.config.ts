@@ -5,7 +5,10 @@ export default defineConfig({
   test: {
     environment: 'node',
     globals: true,
-    include: ['electron/ai/eval/liveAgentDirect.runner.ts'],
+    include: [
+      'electron/ai/eval/liveAgentDirect.runner.ts',
+      'electron/ai/eval/v6MemoryReflection.runner.ts',
+    ],
     testTimeout: 1_800_000,
     hookTimeout: 120_000,
   },
