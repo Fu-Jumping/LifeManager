@@ -1201,6 +1201,9 @@ UI 实现注意：
 - **V7 盲区补全与桌面第 5 批体验收口（`ISS-046`–`ISS-050`，2026-12-17）**：
   - 复盘确认会话隔离与工作台冷重启恢复（`ISS-046` / `ISS-047`）：`useAIAssistantTurnOrchestration.ts` 将 `reflectionConsent` 按 `sessionId` 隔离且仅在 `WEEKLY_REFLECTION_COMMAND_TEXT` 回合消费；`conversationSidebarUtils.ts` 新增 `lastWorkbenchSession` 指针，`useAIAssistantSessionLifecycle.ts` 在工作台无显式带指令跳转冷重启时优先恢复最后活跃会话（抽屉模式保持按页隔离）。
   - 失败气泡报错去重、笔记指南放行联网与孤立思考标签剥离（`ISS-048` / `ISS-049` / `ISS-050`）：`aiAgentBridge.ts` 与 `ChatMessageList.tsx` 避免失败气泡三遍重复报错；`notes-knowledge-curator/SKILL.md` 允许使用 `web.search`；`xmlReactFallback.ts` 与 `openaiCompatible.ts` 按代码块边界清除成对及孤立 `</think>` 思考泄露，保障 Markdown 表格正常渲染。经桌面第 5 批 `UI-22`–`UI-27`（`6/6`）与离线门禁（27/27）全量验证通过。
+- **V8 桌面第 6 批进阶互动与一年大库高负载收口（`ISS-051`–`ISS-052`，2026-12-17）**：
+  - 清空上下文持久分界提示（`ISS-051`）：`ChatMessageList.tsx` 在最后一条 `contextExcluded: true` 消息后渲染持久虚线分隔条（`data-testid="ai-chat-context-divider"`）并给已排除气泡添加 `.aiwb-msg--context-excluded` 柔化透明样式（`src/pages/AIAssistant/index.css`），不改数据库字段且刷新保持可见；经 `ChatMessageList.test.tsx`（42/42）与桌面实机第 6 批 `UI-28`–`UI-32`（`5/5`）验证通过。
+  - 长对话防零工具假查与多轮强制检索兜底（`ISS-052`）：`electron/ai/agent/agentLoop.ts` 新增 `hasExecutedDataReadTool`、`hasFreshLocalStoreLookupQuery`、`detectUnverifiedReadClaim` 与单轮静默重查计数 `fakeReadRepairCount`（失败返回诚实提示 `FAKE_READ_FAILSAFE_NOTICE`），防止多轮后半段未调检索工具却编造“搜过没找到”或假称“找到笔记了”；经 `agentLoop.test.ts`（20/20）、离线门禁（27/27）及一年大库压测 `LD-01`–`LD-08`（`8/8`）全量验证通过。
 
 ## 5. 高频测试入口
 

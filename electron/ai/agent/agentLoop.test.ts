@@ -22,8 +22,10 @@ import type {
   AgentToolExecutionOutcome,
 } from '../tools/toolContract';
 import {
+  detectUnverifiedReadClaim,
   detectUnverifiedWriteClaim,
   hasExplicitWriteRequest,
+  hasFreshLocalStoreLookupQuery,
   rejectPendingAgentRun,
   resumeAgentLoop,
   runAgentLoop,
@@ -1846,6 +1848,195 @@ describe('agentLoop', () => {
       expect(crisisRes.emotionLevel).toBe('crisis');
       expect(crisisRes.replyText).toBe(crisisText);
       expect(crisisStreamed.join('')).toBe(crisisText);
+
+      db.close();
+    });
+
+    it('detects fabricated zero-tool search-miss claims and silently repairs or failsafe-notices (ISS-052)', async () => {
+      const { db, pendingRunRepo } = createInMemoryPendingRepo();
+
+      // 1) 正反匹配验证
+      expect(
+        detectUnverifiedReadClaim(
+          '我翻了笔记库，没有找到「算法导论动态规划」这篇笔记，搜索「算法导论」「动态规划」命中的都是别的内容。',
+        ),
+      ).toBe(true);
+      expect(
+        detectUnverifiedReadClaim(
+          '我查了一下，你名下没有叫「向日葵光伏电站答辩PPT」这个标题的任务，四月中旬前后也没有任何和光伏电站、答辩相关的待办记录，所以从系统里看不到它完成或未完成的痕迹。',
+        ),
+      ).toBe(true);
+      expect(detectUnverifiedReadClaim('查到了，6月18日那天的日记里，学长推荐的书叫《深度工作》。')).toBe(true);
+      expect(detectUnverifiedReadClaim('我查了一下你近一周的饮水记录，整体达标情况还行。')).toBe(true);
+      expect(detectUnverifiedReadClaim('我查了「算法导论动态规划」这篇笔记，里面确实有一节叫「状态转移优化口诀」。')).toBe(true);
+      expect(
+        detectUnverifiedReadClaim(
+          '找到那篇笔记了，在「算法导论动态规划笔记」的「状态转移优化」一节里，你当时记的口诀是这么几句：先看单调性。',
+        ),
+      ).toBe(true);
+      expect(detectUnverifiedReadClaim('我可以帮你查一下笔记本里有没有相关记录。')).toBe(false);
+      expect(detectUnverifiedReadClaim('我可以帮你查一下，看看有没有相关任务。')).toBe(false);
+      expect(detectUnverifiedReadClaim('恒温槽那个数再给你确认一遍：42.5℃，出自「星河课题组实验记录」。')).toBe(false);
+      expect(hasFreshLocalStoreLookupQuery('算法导论动态规划笔记里我写的状态转移优化口诀是什么？')).toBe(true);
+      expect(hasFreshLocalStoreLookupQuery('顺便再确认一遍前面查过的恒温槽温度是多少？')).toBe(false);
+
+      const notesSearchTool: AgentRegisteredTool = {
+        definition: {
+          name: 'notes.search',
+          description: '搜索笔记',
+          parameters: { type: 'object', required: ['query'], properties: { query: { type: 'string' } } },
+        },
+        riskTier: 'read',
+        readOnly: true,
+        execute: async () => ({
+          kind: 'ok',
+          data: { total: 1, results: [{ relativePath: 'reading/算法导论动态规划笔记.md', excerpt: '先确认无后效性，再压缩滚动数组维度。' }] },
+          summary: '命中 1 篇笔记',
+        }),
+      };
+
+      // 2) Case 1: 首步空手谎称没搜到 -> 静默重跑并真调 notes.search 召回口诀
+      let stepCall = 0;
+      const repairedRegistry = createTestRegistry(async () => {
+        stepCall += 1;
+        if (stepCall === 1) {
+          return {
+            surface: 'responses',
+            message: 'fake-miss',
+            text: '我翻了笔记库，没有找到「算法导论动态规划」这篇笔记，搜索那几个关键词命中的都是别的。',
+            toolCalls: [],
+            finishReason: 'stop',
+          };
+        }
+        if (stepCall === 2) {
+          return {
+            surface: 'responses',
+            message: 'call-notes-search',
+            text: '',
+            toolCalls: [{ id: 'tc-notes-1', name: 'notes.search', argumentsRaw: JSON.stringify({ query: '动态规划' }) }],
+            finishReason: 'tool_calls',
+          };
+        }
+        return {
+          surface: 'responses',
+          message: 'real-answer',
+          text: '找到你的笔记了，口诀写的是：先确认无后效性，再压缩滚动数组维度。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+
+      const repairedRes = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-fake-read-repair',
+          input: '算法导论动态规划笔记里我写的状态转移优化口诀是什么？',
+          history: [{ role: 'user', content: '前面聊过' }, { role: 'assistant', content: '好的' }],
+        }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([notesSearchTool]), pendingRunRepo, registry: repairedRegistry },
+      );
+
+      expect(repairedRes.status).toBe('completed');
+      expect(stepCall).toBe(3);
+      expect(repairedRes.toolTrace.some((t) => t.toolName === 'notes.search' && t.status === 'succeeded')).toBe(true);
+      expect(repairedRes.replyText).toContain('先确认无后效性');
+
+      // 3) Case 2: 拒不调用检索工具 -> 保底诚实提示
+      const stubbornMissRegistry = createTestRegistry(async () => ({
+        surface: 'responses',
+        message: 'stubborn-fake-miss',
+        text: '我查了笔记，没有找到相关文件。',
+        toolCalls: [],
+        finishReason: 'stop',
+      }));
+      const failsafeRes = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-fake-read-failsafe',
+          input: '帮我翻一下笔记里写的优化口诀是什么？',
+        }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([notesSearchTool]), pendingRunRepo, registry: stubbornMissRegistry },
+      );
+      expect(failsafeRes.status).toBe('completed');
+      expect(failsafeRes.toolTrace).toHaveLength(0);
+      expect(failsafeRes.replyText).toContain('实际没有完成本地资料检索');
+
+      // 4) Case 3: 真调了 notes.search 且确实查无结果 -> 正常放行不误伤
+      const emptyNotesTool: AgentRegisteredTool = {
+        ...notesSearchTool,
+        execute: async () => ({ kind: 'ok', data: { total: 0, results: [] }, summary: '未命中任何笔记' }),
+      };
+      let realEmptyStep = 0;
+      const realEmptyRegistry = createTestRegistry(async () => {
+        realEmptyStep += 1;
+        if (realEmptyStep === 1) {
+          return {
+            surface: 'responses',
+            message: 'call-search',
+            text: '',
+            toolCalls: [{ id: 'tc-empty-1', name: 'notes.search', argumentsRaw: JSON.stringify({ query: '不存在词' }) }],
+            finishReason: 'tool_calls',
+          };
+        }
+        return {
+          surface: 'responses',
+          message: 'honest-empty',
+          text: '我翻了笔记库，确实没有找到相关的笔记记录。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+      const honestRes = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-real-empty-read',
+          input: '帮我查一下笔记里有没有不存在词？',
+        }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([emptyNotesTool]), pendingRunRepo, registry: realEmptyRegistry },
+      );
+      expect(honestRes.status).toBe('completed');
+      expect(realEmptyStep).toBe(2);
+      expect(honestRes.replyText).toBe('我翻了笔记库，确实没有找到相关的笔记记录。');
+
+      // 5) Case 4: 多轮强制检索兜底 —— 即使模型使用中性句式不带“查到了/翻了”字样，新查询仍触发静默重查
+      let neutralStep = 0;
+      const neutralMissRegistry = createTestRegistry(async () => {
+        neutralStep += 1;
+        if (neutralStep === 1) {
+          return {
+            surface: 'responses',
+            message: 'neutral-hallucination',
+            text: '动态规划的核心技巧是状态定义清晰，配合压缩空间即可降维处理。',
+            toolCalls: [],
+            finishReason: 'stop',
+          };
+        }
+        if (neutralStep === 2) {
+          return {
+            surface: 'responses',
+            message: 'call-notes-search',
+            text: '',
+            toolCalls: [{ id: 'tc-notes-neutral', name: 'notes.search', argumentsRaw: JSON.stringify({ query: '动态规划' }) }],
+            finishReason: 'tool_calls',
+          };
+        }
+        return {
+          surface: 'responses',
+          message: 'real-after-mandatory',
+          text: '笔记原文口诀写的是：先确认无后效性，再压缩滚动数组维度。',
+          toolCalls: [],
+          finishReason: 'stop',
+        };
+      });
+      const neutralRepairedRes = await runAgentLoop(
+        createBaseInput({
+          runId: 'run-mandatory-multiturn-read',
+          input: '算法导论动态规划笔记里我写的状态转移优化口诀是什么？',
+          history: [{ role: 'user', content: '前面聊过' }, { role: 'assistant', content: '好' }],
+        }),
+        { apiKey: 'sk-ok', toolBus: createMockToolBus([notesSearchTool]), pendingRunRepo, registry: neutralMissRegistry },
+      );
+      expect(neutralRepairedRes.status).toBe('completed');
+      expect(neutralStep).toBe(3);
+      expect(neutralRepairedRes.toolTrace.some((t) => t.toolName === 'notes.search' && t.status === 'succeeded')).toBe(true);
+      expect(neutralRepairedRes.replyText).toContain('先确认无后效性');
 
       db.close();
     });

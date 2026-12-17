@@ -576,6 +576,42 @@
   margin: 0 auto;
 }
 
+.aiwb-msg--context-excluded {
+  opacity: 0.68;
+  transition: opacity 160ms ease;
+}
+
+.aiwb-msg--context-excluded:hover {
+  opacity: 0.96;
+}
+
+.aiwb-context-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: -8px 0;
+}
+
+.aiwb-context-divider::before,
+.aiwb-context-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  border-top: 1px dashed var(--awb-border);
+}
+
+.aiwb-context-divider__label {
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--awb-text-muted);
+  padding: 2px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--awb-border);
+  background: var(--awb-surface);
+}
+
 /* ---------- 规格 AREA-05：用户消息（右对齐胶囊气泡） ---------- */
 
 .aiwb-msg--user {

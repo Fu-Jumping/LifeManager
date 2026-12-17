@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import {
   FileTextIcon,
@@ -839,9 +839,10 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
   );
   return (message.role === 'user' ? (
     <article
-      className="aiwb-msg--user"
+      className={`aiwb-msg--user${message.contextExcluded ? ' aiwb-msg--context-excluded' : ''}`}
       aria-label="我 消息"
       data-message-id={message.id}
+      data-context-excluded={message.contextExcluded ? 'true' : undefined}
     >
       <div className="aiwb-msg__row">
         <div className="aiwb-msg__bubble">
@@ -881,9 +882,10 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
     </article>
   ) : (
     <article
-      className="aiwb-msg--assistant"
+      className={`aiwb-msg--assistant${message.contextExcluded ? ' aiwb-msg--context-excluded' : ''}`}
       aria-label="AI 助手 消息"
       data-message-id={message.id}
+      data-context-excluded={message.contextExcluded ? 'true' : undefined}
     >
       <span className="aiwb-avatar aiwb-avatar--assistant" aria-hidden="true">
         <LeafIcon size={18} strokeWidth={2.1} />
@@ -1086,30 +1088,52 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     return null;
   }, [props.messages]);
 
+  const lastContextExcludedIndex = useMemo(() => {
+    for (let index = props.messages.length - 1; index >= 0; index -= 1) {
+      if (props.messages[index]?.contextExcluded === true) {
+        return index;
+      }
+    }
+    return -1;
+  }, [props.messages]);
+
   return (
     <div className="aiwb-thread">
       {props.messages.map((message, index) => (
-        <ChatMessageItem
-          key={message.id}
-          message={message}
-          isLatest={message.role === 'assistant' && message.id === latestAssistantId}
-          retryText={
-            message.role === 'assistant' && message.status === 'failed'
-              ? findPrecedingUserText(props.messages, index)
-              : ''
-          }
-          pendingRuns={
-            message.role === 'assistant'
-              ? pendingRunsByMessageId.get(message.id)
-              : undefined
-          }
-          conflictByRunId={
-            message.role === 'assistant'
-              ? conflictsByMessageId.get(message.id)
-              : undefined
-          }
-          shared={shared}
-        />
+        <Fragment key={message.id}>
+          <ChatMessageItem
+            message={message}
+            isLatest={message.role === 'assistant' && message.id === latestAssistantId}
+            retryText={
+              message.role === 'assistant' && message.status === 'failed'
+                ? findPrecedingUserText(props.messages, index)
+                : ''
+            }
+            pendingRuns={
+              message.role === 'assistant'
+                ? pendingRunsByMessageId.get(message.id)
+                : undefined
+            }
+            conflictByRunId={
+              message.role === 'assistant'
+                ? conflictsByMessageId.get(message.id)
+                : undefined
+            }
+            shared={shared}
+          />
+          {index === lastContextExcludedIndex ? (
+            <div
+              className="aiwb-context-divider"
+              role="separator"
+              aria-label="已清空上下文"
+              data-testid="ai-chat-context-divider"
+            >
+              <span className="aiwb-context-divider__label">
+                已清空上下文 · 以上对话不再带入后续回复
+              </span>
+            </div>
+          ) : null}
+        </Fragment>
       ))}
     </div>
   );

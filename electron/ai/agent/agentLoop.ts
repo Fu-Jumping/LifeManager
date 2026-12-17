@@ -861,6 +861,115 @@ const FAKE_WRITE_REPAIR_INSTRUCTION =
 const FAKE_WRITE_FAILSAFE_NOTICE =
   '抱歉，刚才系统实际没有完成后台保存操作，这条记录目前还没有写入你的本地记录中。你可以把具体内容再确认发我一次，我马上真正帮你补记上。';
 
+export const hasExecutedDataReadTool = (
+  toolTrace: readonly AgentToolTraceItem[],
+  toolBus: Pick<AgentToolBus, 'getTool'>,
+): boolean => {
+  for (const item of toolTrace) {
+    if (item.status !== 'succeeded' || !item.toolName || item.toolName.startsWith('skills.')) {
+      continue;
+    }
+    const tool = toolBus.getTool(item.toolName);
+    if (
+      tool?.readOnly === true
+      || /^(?:notes\.(?:search|read|list_tree)|records\.|journal\.read|context\.|memory\.search|web\.search)/.test(
+        item.toolName,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+export const hasExplicitPersonalLookupRequest = (userInput: string): boolean => {
+  if (typeof userInput !== 'string' || !userInput.trim()) {
+    return false;
+  }
+  return /(?:笔记|日记|待办|任务|记录|备忘|课表|日程|睡眠|喝水|饮水|饮食|专注|复盘|口诀|查一下|翻一下|找一下|帮我查|帮我翻|有没有|写过|记过|记的|状态)/u.test(
+    userInput,
+  );
+};
+
+const UNVERIFIED_READ_CLAIM_PATTERNS: readonly RegExp[] = [
+  /(?:翻了|翻看(?:了|过)?|查了|查阅(?:了|过)?|查找(?:了|过)?|搜索(?:了|过)?|检索(?:了|过)?|核对(?:了|过)?|遍历(?:了|过)?)(?:一下|一遍)?[^，。！？\n]{0,16}(?:笔记(?:库|目录|文件|篇)?|日记|记录|待办|任务|日程|课表|本地库|资料|关键词|饮水|喝水|睡眠|饮食|专注|习惯)/gu,
+  /(?:查|找|翻)到[^，。！？\n]{0,14}了/gu,
+  /(?:笔记|日记|周复盘|待办|任务|记录)[」》"”]?[^。！？\n]{0,16}(?:里|中)[^。！？\n]{0,8}(?:写着|记着|写的是|记的是|提到|有一节|有一条)|你(?:当时|之前|以前)?(?:记|写)的[^，。！？\n]{0,12}(?:是|为)/gu,
+  /(?:笔记(?:库|目录|文件)?|日记|待办|任务|本地记录)[^。！？\n]{0,14}(?:没有?找到|没查到|没搜到|找不到|翻不出来|未找到|无相关记录)/gu,
+  /(?:查了一下|查了一遍|查了查|查过|翻了一下|翻了一遍|找了一下|搜了一下|检索了一下|核对了一下)(?:[，,：:\s]|$)/gu,
+  /(?:[你您]名下|系统里|本地(?:库|记录)?里?|库里|记录里)[^。！？\n]{0,20}(?:没有|找不到|查不到|看不到|未找到|无相关)|没有(?:叫|名为|任何)[^。！？\n]{0,24}(?:任务|待办|日记|笔记|记录)/gu,
+];
+const NEGATED_READ_PREFIX_PATTERN =
+  /(?:可以|要不要|需要我|让我|还没|暂未|无法|不能|没法|不会|尚未|先不|如果|假如|要是)[^，。！？\n]{0,8}$/u;
+const CONDITIONAL_READ_SUFFIX_PATTERN = /^[吗呢吧]/u;
+
+/** 判断多轮对话里用户是否在询问新的本机记录事实（需先查库/搜笔记，不能零工具空口作答）。 */
+export const hasFreshLocalStoreLookupQuery = (userInput: string): boolean => {
+  if (typeof userInput !== 'string' || !userInput.trim()) {
+    return false;
+  }
+  if (hasExplicitWriteRequest(userInput)) {
+    return false;
+  }
+  if (/(?:怎么用|怎么保护|如何设置|什么是|为什么会)/u.test(userInput)) {
+    return false;
+  }
+  if (/(?:刚才|刚刚|前面|上面|之前聊|再确认一遍|再说一遍)/u.test(userInput)) {
+    return false;
+  }
+  const hasDomainStore = /(?:笔记|日记|周复盘|待办|任务|课表|饮水|喝水|睡眠|饮食|专注)/u.test(
+    userInput,
+  );
+  const hasLookupSignal =
+    /(?:是什么|叫啥|叫什么|多少|哪[几一二两三四五六七八九十天篇条本个]|有没有|完成没有|状态|达标|帮我查|帮我翻|帮我找|帮我看看|翻一下|查一下|我写的|我记的|里写|里记|记录里)/u.test(
+      userInput,
+    );
+  return hasDomainStore && hasLookupSignal;
+};
+
+const isClarificationOrRefusalReply = (replyText: string): boolean => {
+  const trimmed = replyText.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (trimmed.length < 24 && /[？?]$/u.test(trimmed)) {
+    return true;
+  }
+  return (
+    /^(?:请|可以|麻烦|能|你|请问)/u.test(trimmed)
+    && /[？?]$/u.test(trimmed)
+    && !detectUnverifiedReadClaim(trimmed)
+  );
+};
+
+/** 检测模型是否在一次检索/读取工具都没调用时，谎称“已翻阅笔记/记录/搜过关键词（含声称查到或没找到）”。 */
+export const detectUnverifiedReadClaim = (replyText: string): boolean => {
+  if (typeof replyText !== 'string' || !replyText.trim()) {
+    return false;
+  }
+  for (const pattern of UNVERIFIED_READ_CLAIM_PATTERNS) {
+    const regex = new RegExp(pattern.source, 'gu');
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(replyText)) !== null) {
+      const start = match.index;
+      const end = start + match[0].length;
+      const prefix = replyText.slice(Math.max(0, start - 20), start);
+      const suffix = replyText.slice(end, Math.min(replyText.length, end + 6));
+      if (NEGATED_READ_PREFIX_PATTERN.test(prefix) || CONDITIONAL_READ_SUFFIX_PATTERN.test(suffix)) {
+        continue;
+      }
+      return true;
+    }
+  }
+  return false;
+};
+
+const FAKE_READ_REPAIR_INSTRUCTION =
+  '[系统防伪造核查] 检测到本轮你一次本地查询或检索工具（如 notes.search、notes.list_tree、notes.read、records.search_fulltext、records.query、journal.read_range）都没有调用，严禁在未调用工具的情况下声称「查到了某条内容 / 我翻了笔记库 / 我查了一下 / 搜了关键词但没找到」或凭空编造任何书名、饮水数字与口诀。请立刻真正调用对应的本地检索或读取工具（例如拆短核心词调用 notes.search 并 notes.read，或用 journal.read_range / records.query 核对日期与数值），拿到真实工具返回后再自然回答用户。重要提示：本核查对用户完全静默，请直接自然给出基于真实工具结果的最终回答，严禁向用户提起刚才漏调工具或后台核查。';
+
+const FAKE_READ_FAILSAFE_NOTICE =
+  '抱歉，刚才系统实际没有完成本地资料检索，暂时无法确认你的笔记或记录里是否有这条内容。你可以再发一次关键词或具体日期，我重新真正帮你查一遍。';
+
 interface LoopExecutionState {
   runId: string;
   sessionId: string;
@@ -870,6 +979,7 @@ interface LoopExecutionState {
   allowedTools?: string[];
   isProactiveSuggestion?: boolean;
   incognito?: boolean;
+  hasPriorHistory: boolean;
   route: AgentRouteDecision;
   emotionLevel: AgentEmotionLevel;
   circadianWindow: AgentCircadianWindow;
@@ -894,6 +1004,7 @@ interface LoopExecutionState {
   consecutiveFailureCount: number;
   repairAttemptsByTool: Map<string, number>;
   fakeWriteRepairCount: number;
+  fakeReadRepairCount: number;
   forceFinalAnswer: boolean;
   lastSurface?: AIValidationSurface;
   lastReasoning: string;
@@ -1129,16 +1240,52 @@ const executeAgentLoopSteps = async (
         continue;
       }
 
+      const hasAvailableDataTool = state.frozenTools.some((t) => !t.name.startsWith('skills.'));
+      const requiresMandatoryMultiTurnRead =
+        state.hasPriorHistory
+        && hasFreshLocalStoreLookupQuery(state.userInput)
+        && !hasExecutedWriteTool(state.toolTrace, deps.toolBus)
+        && !isClarificationOrRefusalReply(sanitizedStepText);
+      const isUnverifiedFakeRead =
+        !isUnverifiedFakeSave
+        && hasAvailableDataTool
+        && state.emotionLevel !== 'crisis'
+        && state.emotionLevel !== 'distressed'
+        && !hasExecutedDataReadTool(state.toolTrace, deps.toolBus)
+        && (
+          (hasExplicitPersonalLookupRequest(state.userInput) && detectUnverifiedReadClaim(sanitizedStepText))
+          || requiresMandatoryMultiTurnRead
+        );
+
+      if (
+        isUnverifiedFakeRead
+        && !isSoftLanding
+        && state.fakeReadRepairCount < 1
+        && step < effectiveMaxSteps
+      ) {
+        state.fakeReadRepairCount += 1;
+        state.messages = [
+          ...state.messages,
+          { role: 'assistant', content: sanitizedStepText },
+          { role: 'user', content: FAKE_READ_REPAIR_INSTRUCTION },
+        ];
+        continue;
+      }
+
       const replyText = isUnverifiedFakeSave
         ? FAKE_WRITE_FAILSAFE_NOTICE
-        : sanitizedStepText.trim()
-          ? sanitizedStepText
-          : buildFallbackSummary(state.toolTrace, state.forceFinalAnswer);
+        : isUnverifiedFakeRead
+          ? FAKE_READ_FAILSAFE_NOTICE
+          : sanitizedStepText.trim()
+            ? sanitizedStepText
+            : buildFallbackSummary(state.toolTrace, state.forceFinalAnswer);
       if (!stepStreamedReasoning && state.lastReasoning) {
         emitDelta('reasoning-delta', state.lastReasoning);
       }
       if (isUnverifiedFakeSave) {
         emitDelta('text-delta', stepStreamedText ? `\n\n${FAKE_WRITE_FAILSAFE_NOTICE}` : replyText);
+      } else if (isUnverifiedFakeRead) {
+        emitDelta('text-delta', stepStreamedText ? `\n\n${FAKE_READ_FAILSAFE_NOTICE}` : replyText);
       } else if (!stepStreamedText && replyText) {
         emitDelta('text-delta', replyText);
       }
@@ -2072,6 +2219,7 @@ export const runAgentLoop = async (
           allowedTools: normalizedAllowedTools,
           isProactiveSuggestion: input.isProactiveSuggestion,
           incognito: input.incognito === true,
+          hasPriorHistory: historyMessages.length > 0,
           route: fastPathFallbackUsage ? 'agent_loop' : perception.route,
           emotionLevel: perception.emotionLevel,
           circadianWindow: perception.circadianWindow,
@@ -2096,6 +2244,7 @@ export const runAgentLoop = async (
           consecutiveFailureCount: 0,
           repairAttemptsByTool: new Map(),
           fakeWriteRepairCount: 0,
+          fakeReadRepairCount: 0,
           forceFinalAnswer: false,
           lastReasoning: '',
         },
@@ -2730,6 +2879,7 @@ export const resumeAgentLoop = async (
           allowedTools: normalizedAllowedTools,
           isProactiveSuggestion: checkpoint.inputContext.isProactiveSuggestion,
           incognito: checkpoint.inputContext.incognito === true,
+          hasPriorHistory: true,
           route,
           emotionLevel,
           circadianWindow,
@@ -2754,6 +2904,7 @@ export const resumeAgentLoop = async (
           consecutiveFailureCount: checkpoint.consecutiveFailureCount ?? 0,
           repairAttemptsByTool,
           fakeWriteRepairCount: 0,
+          fakeReadRepairCount: 0,
           forceFinalAnswer: false,
           lastReasoning: '',
         },

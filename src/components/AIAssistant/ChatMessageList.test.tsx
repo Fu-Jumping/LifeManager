@@ -1610,4 +1610,79 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
     expect(screen.getAllByText(rateLimitText)).toHaveLength(1);
     expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
   });
+
+  it('renders context-cleared separator after the last contextExcluded message (ISS-051)', () => {
+    const baseUser: AIChatMessage = {
+      id: 'msg-ctx-u1',
+      sessionId: 'session-1',
+      role: 'user',
+      createdAt: '2026-12-17T10:00:00.000Z',
+      text: '第一轮老对话',
+      blocks: [{ kind: 'text', text: '第一轮老对话' }],
+      status: 'complete',
+    };
+    const baseAssistant: AIChatMessage = {
+      id: 'msg-ctx-a1',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-17T10:00:02.000Z',
+      text: '第一轮老回复',
+      blocks: [{ kind: 'text', text: '第一轮老回复' }],
+      status: 'complete',
+    };
+
+    const { rerender, container } = render(
+      <ChatMessageList
+        {...baseProps}
+        messages={[baseUser, baseAssistant]}
+        onInspect={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId('ai-chat-context-divider')).toBeNull();
+
+    // 1) 点击清空上下文后，所有历史标为 contextExcluded，底部立即出现明确分割线
+    rerender(
+      <ChatMessageList
+        {...baseProps}
+        messages={[
+          { ...baseUser, contextExcluded: true },
+          { ...baseAssistant, contextExcluded: true },
+        ]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('ai-chat-context-divider')).toHaveTextContent('已清空上下文 · 以上对话不再带入后续回复');
+    expect(container.querySelectorAll('.aiwb-msg--context-excluded')).toHaveLength(2);
+
+    // 2) 清空后继续发起新追问，分割线停留在新旧消息交界处（仅 1 条）
+    const freshUser: AIChatMessage = {
+      id: 'msg-ctx-u2',
+      sessionId: 'session-1',
+      role: 'user',
+      createdAt: '2026-12-17T10:01:00.000Z',
+      text: '新上下文提问',
+      blocks: [{ kind: 'text', text: '新上下文提问' }],
+      status: 'complete',
+    };
+    rerender(
+      <ChatMessageList
+        {...baseProps}
+        messages={[
+          { ...baseUser, contextExcluded: true },
+          { ...baseAssistant, contextExcluded: true },
+          freshUser,
+        ]}
+        onInspect={vi.fn()}
+      />,
+    );
+
+    const dividers = screen.getAllByTestId('ai-chat-context-divider');
+    expect(dividers).toHaveLength(1);
+    const children = Array.from(container.querySelector('.aiwb-thread')?.children ?? []);
+    expect(children[1]).toHaveAttribute('data-message-id', 'msg-ctx-a1');
+    expect(children[2]).toHaveAttribute('data-testid', 'ai-chat-context-divider');
+    expect(children[3]).toHaveAttribute('data-message-id', 'msg-ctx-u2');
+    expect(children[3]).not.toHaveClass('aiwb-msg--context-excluded');
+  });
 });

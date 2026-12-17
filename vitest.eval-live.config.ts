@@ -8,6 +8,7 @@ export default defineConfig({
     include: [
       'electron/ai/eval/liveAgentDirect.runner.ts',
       'electron/ai/eval/v6MemoryReflection.runner.ts',
+      'electron/ai/eval/v8LargeDbStress.runner.ts',
     ],
     testTimeout: 1_800_000,
     hookTimeout: 120_000,
