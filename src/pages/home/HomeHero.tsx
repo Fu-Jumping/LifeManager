@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Calendar, Popover } from 'antd';
 import dayjs from 'dayjs';
 
@@ -46,6 +46,11 @@ const HomeHero: React.FC<HomeHeroProps> = ({
   onOpenWeek,
 }) => {
   const [datePickerOpen, setDatePickerOpen] = useState(false);
+  const [calendarValue, setCalendarValue] = useState(() => dayjs(viewMode === 'past' ? pastDate : currentDate));
+
+  useEffect(() => {
+    setCalendarValue(dayjs(viewMode === 'past' ? pastDate : currentDate));
+  }, [currentDate, pastDate, viewMode, datePickerOpen]);
   const greeting = normalizeGreetingTitle(greetingTitle) || '你好';
   let greetingLine = greeting;
   if (username) {
@@ -108,10 +113,17 @@ const HomeHero: React.FC<HomeHeroProps> = ({
                 </div>
                 <Calendar
                   fullscreen={false}
-                  value={dayjs(viewMode === 'past' ? pastDate : currentDate)}
-                  onSelect={(date) => {
-                    onSelectPast(date.format('YYYY-MM-DD'));
-                    setDatePickerOpen(false);
+                  value={calendarValue}
+                  onPanelChange={(date) => {
+                    setCalendarValue(date);
+                  }}
+                  onSelect={(date, info) => {
+                    if (info?.source === 'date' || !info?.source) {
+                      onSelectPast(date.format('YYYY-MM-DD'));
+                      setDatePickerOpen(false);
+                      return;
+                    }
+                    setCalendarValue(date);
                   }}
                 />
               </div>

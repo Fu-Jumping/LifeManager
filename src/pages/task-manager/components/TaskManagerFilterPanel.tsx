@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Select } from 'antd';
 import { DSSegmented } from '../../../components/design-system';
 import { PROJECT_KIND_META, PROJECT_STATUS_META } from '../../../services/projectRules';
@@ -54,9 +54,17 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
 }) => {
   const scrollbar = useTransientScrollbar();
   const projectDisabled = !hasProjectTasks;
-  const showCompletedApplies = activeView === 'table' || activeView === 'gantt' || (
-    activeView === 'kanban' && kanbanGroupBy === 'scene'
-  );
+  const showCompletedApplies =
+    activeView === 'table' ||
+    activeView === 'gantt' ||
+    activeView === 'quadrant' ||
+    (activeView === 'kanban' && kanbanGroupBy === 'scene');
+
+  useEffect(() => {
+    if (!showCompleted && regularStatusFilter === 'completed') {
+      onRegularStatusFilterChange(null);
+    }
+  }, [onRegularStatusFilterChange, regularStatusFilter, showCompleted]);
 
   return (
     <div className="task-manager-filter-panel">
@@ -78,7 +86,13 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
               { value: 'true', label: '显示全部' },
             ]}
             value={String(showCompleted)}
-            onChange={(value) => onShowCompletedChange(value === 'true')}
+            onChange={(value) => {
+              const nextShowCompleted = value === 'true';
+              onShowCompletedChange(nextShowCompleted);
+              if (!nextShowCompleted && regularStatusFilter === 'completed') {
+                onRegularStatusFilterChange(null);
+              }
+            }}
             aria-label="完成任务显示"
             disabled={!showCompletedApplies}
             data-testid="task-manager-filter-show-completed-switch"
@@ -131,7 +145,7 @@ const TaskManagerFilterPanel: React.FC<TaskManagerFilterPanelProps> = ({
           <Select
             allowClear
             placeholder="全部"
-            value={regularStatusFilter}
+            value={!showCompleted && regularStatusFilter === 'completed' ? null : regularStatusFilter}
             onChange={(value) => onRegularStatusFilterChange(value ?? null)}
             options={Object.entries(TASK_STATUSES)
               .filter(([key]) => (showCompleted ? true : ['todo', 'blocked', 'in_review'].includes(key)))

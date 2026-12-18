@@ -5,7 +5,7 @@ import type { AppSettings, Countdown, DBData } from '../types';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { countdownRepository } from '../repositories/countdownRepository';
 import { deleteCountdown, saveCountdown, type CountdownSaveInput } from '../commands/countdowns';
-import CountdownFormModal, { COUNTDOWN_CATEGORIES } from '../components/countdown/CountdownFormModal';
+import CountdownFormModal from '../components/countdown/CountdownFormModal';
 import CountdownTimerScene from './CountdownTimer/CountdownTimerScene';
 import { PROJECT_COMPANION_CREATE_EVENT, useProjectCompanionToast } from './ProjectCompanion/pcToastContext';
 
@@ -31,7 +31,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [editingCountdown, setEditingCountdown] = useState<Countdown | null>(null);
   const [selectedCategory, setSelectedCategory] = useState('All');
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
 
   const fetchCountdowns = async () => {
     const [items, db] = await Promise.all([countdownRepository.readAll(), getDB()]);
@@ -56,7 +56,8 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
 
   useEffect(() => {
     if (!active) return undefined;
-    const timer = window.setInterval(() => setTick((tick) => tick + 1), 1000);
+    setTick((prev) => prev + 1);
+    const timer = window.setInterval(() => setTick((prev) => prev + 1), 1000);
     return () => window.clearInterval(timer);
   }, [active]);
 
@@ -73,11 +74,22 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
     return () => window.removeEventListener(PROJECT_COMPANION_CREATE_EVENT, handler as EventListener);
   }, []);
 
-  const filteredCountdowns = useMemo(() => countdowns.filter((item) => {
-    if (selectedCategory === 'All') return true;
-    if (selectedCategory === 'Other') return !COUNTDOWN_CATEGORIES.some((category) => category.value === item.category);
-    return item.category === selectedCategory;
-  }), [countdowns, selectedCategory]);
+  // CTD-02：当前选中的分类在数据中被删空或变更移除后，自动回退为全部日子。
+  useEffect(() => {
+    if (
+      selectedCategory !== 'All'
+      && !countdowns.some((item) => item.category === selectedCategory)
+    ) {
+      setSelectedCategory('All');
+    }
+  }, [countdowns, selectedCategory]);
+
+  // CTD-01：包括 Other 在内的所有分类均按精确字段匹配筛选。
+  const filteredCountdowns = useMemo(() => (
+    selectedCategory === 'All'
+      ? countdowns
+      : countdowns.filter((item) => item.category === selectedCategory)
+  ), [countdowns, selectedCategory]);
 
   const handleDelete = async (id: string) => {
     try {
@@ -115,6 +127,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
         onAdd={() => { setEditingCountdown(null); setIsModalVisible(true); }}
         onEdit={(item) => { setEditingCountdown(item); setIsModalVisible(true); }}
         onDelete={handleDelete}
+        tick={tick}
         railNode={railNode}
         railVisible={railVisible}
       />

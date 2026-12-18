@@ -1772,23 +1772,66 @@ body.notes-mdxeditor-dark-mode .notes-toolbar-tooltip {
   opacity: 0.9;
 }
 
+.notes-editor-surface-inner[hidden] {
+  display: none !important;
+}
+
 @media print {
   .notes-sidebar,
+  .notes-left-rail,
+  .notes-right-rail,
+  .notes-rail-backdrop,
   .notes-topbar,
   .notes-statusbar,
-  .mdxeditor-toolbar {
+  .mdxeditor-toolbar,
+  .notes-import-bar,
+  .notes-sidebar-resize,
+  .notes-stage-head .sidebar-toggle,
+  .notes-stage-head .notes-head-icon-btn,
+  .notes-stage-head .notes-doc-action-btn,
+  .notes-stage-head__right,
+  .lm-app-chrome,
+  .lm-app-sidebar,
+  .lm-shell-titlebar,
+  .lm-app-header {
     display: none !important;
   }
 
+  html,
+  body,
+  #root,
+  .lm-app-shell,
+  .lm-content-surface,
+  .lm-app-content,
+  .lm-page-viewport,
+  .lm-page-transition-layer,
   .notes-root,
   .notes-shell,
+  #page-notes,
+  .wb-workbench,
+  .notes-workbench,
+  .notes-center-stage,
   .notes-editor,
+  .notes-editor-pane,
   .notes-editor-surface,
-  .notes-mdxeditor {
+  .notes-editor-surface-inner,
+  .notes-mdxeditor,
+  .notes-reader-surface,
+  .notes-export-root {
     height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
     overflow: visible !important;
     border: none !important;
     background: white !important;
+  }
+
+  #page-notes .notes-workbench {
+    display: block !important;
+  }
+
+  .notes-editor-surface-inner[hidden] {
+    display: none !important;
   }
 
   .notes-mdxeditor .mdxeditor-content-editable {

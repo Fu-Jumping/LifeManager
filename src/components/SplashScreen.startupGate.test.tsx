@@ -103,4 +103,34 @@ describe('SplashScreen startup readiness gate', () => {
 
     expect(onFinish).toHaveBeenCalledTimes(1);
   });
+
+  it('does not reset timers when App re-renders with a new onFinish callback and calls the latest callback once', async () => {
+    const firstOnFinish = vi.fn();
+    const latestOnFinish = vi.fn();
+    const { rerender } = render(<SplashScreen onFinish={firstOnFinish} />);
+
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+      await Promise.resolve();
+    });
+
+    rerender(<SplashScreen onFinish={latestOnFinish} />);
+
+    await act(async () => {
+      vi.advanceTimersByTime(2500);
+      await Promise.resolve();
+    });
+    expect(firstOnFinish).not.toHaveBeenCalled();
+    expect(latestOnFinish).not.toHaveBeenCalled();
+
+    rerender(<SplashScreen onFinish={latestOnFinish} />);
+
+    await act(async () => {
+      vi.advanceTimersByTime(1200);
+      await Promise.resolve();
+    });
+
+    expect(firstOnFinish).not.toHaveBeenCalled();
+    expect(latestOnFinish).toHaveBeenCalledTimes(1);
+  });
 });

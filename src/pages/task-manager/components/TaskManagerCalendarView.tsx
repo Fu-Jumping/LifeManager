@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar, Select } from 'antd';
 import { DSSegmented } from '../../../components/design-system';
+import { PaperPopover } from '../../../components/paper';
 import dayjs from 'dayjs';
 import type { Dayjs } from 'dayjs';
 import type { AppSettings, Task } from '../../../types';
+import { getProjectKind } from '../../../services/projectRules';
 import { TASK_STATUSES } from '../../../utils/constants';
 import { formatTime } from '../../../utils/dateFormatting';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
@@ -13,44 +15,43 @@ import TaskManagerEmptyState from './TaskManagerEmptyState';
 type TaskManagerCalendarViewProps = {
   tasks: Task[];
   settings?: AppSettings | null;
+  panelDate?: string;
+  panelMode?: 'month' | 'year';
+  onPanelChange?: (nextDate: string, nextMode: 'month' | 'year') => void;
   onView: (task: Task) => void;
   onAddTask?: () => void;
 };
 
-type PopupState = {
-  date: string;
-  tasks: Task[];
-};
-
-const taskOccursOnDate = (task: Task, value: Dayjs): boolean => {
-  const dateStr = value.format('YYYY-MM-DD');
-  if (task.dateMode === 'single' || !task.dateMode) {
-    return task.startDate === dateStr || task.planDate === dateStr;
+const addTaskToDateMap = (map: Map<string, Task[]>, date: string, task: Task) => {
+  if (!date) return;
+  const list = map.get(date) ?? [];
+  if (!list.some((item) => item.id === task.id)) {
+    list.push(task);
+    map.set(date, list);
   }
-  if (task.dateMode === 'range') {
-    return Boolean(
-      task.startDate
-      && task.endDate
-      && (
-        value.isSame(task.startDate, 'day')
-        || value.isSame(task.endDate, 'day')
-        || (value.isAfter(task.startDate, 'day') && value.isBefore(task.endDate, 'day'))
-      ),
-    );
-  }
-  return task.occurrenceMeta?.occurrenceDate === dateStr || task.planDate === dateStr;
 };
 
 const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
   tasks,
   settings,
+  panelDate,
+  panelMode,
+  onPanelChange,
   onView,
   onAddTask,
 }) => {
   const calendarScrollbar = useTransientScrollbar();
-  const [popup, setPopup] = useState<PopupState | null>(null);
+  const [popupDate, setPopupDate] = useState<string | null>(null);
+  const [internalPanelDate, setInternalPanelDate] = useState<string>(() => dayjs().format('YYYY-MM-DD'));
+  const [internalPanelMode, setInternalPanelMode] = useState<'month' | 'year'>('month');
   const [visibleLimit, setVisibleLimit] = useState(() => (window.innerHeight < 900 ? 2 : 3));
   const selectClassNames = { popup: { root: 'paper-floating task-manager-paper-select-popup' } };
+
+  const currentPanelDate = useMemo(() => {
+    const parsed = dayjs(panelDate ?? internalPanelDate);
+    return parsed.isValid() ? parsed : dayjs();
+  }, [internalPanelDate, panelDate]);
+  const currentPanelMode = panelMode ?? internalPanelMode;
 
   useEffect(() => {
     const updateLimit = () => setVisibleLimit(window.innerHeight < 900 ? 2 : 3);
@@ -60,23 +61,89 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
 
   const tasksByDate = useMemo(() => {
     const map = new Map<string, Task[]>();
+    const windowStart = currentPanelDate.startOf('month').subtract(1, 'month').startOf('month');
+    const windowEnd = currentPanelDate.endOf('month').add(1, 'month').endOf('month');
+
     tasks.forEach((task) => {
-      const dates = [task.startDate, task.planDate, task.occurrenceMeta?.occurrenceDate]
-        .filter((value): value is string => Boolean(value));
-      dates.forEach((date) => {
-        const list = map.get(date) ?? [];
-        if (!list.some((item) => item.id === task.id)) {
-          list.push(task);
+      if (task.occurrenceMeta) {
+        const targetDate =
+          task.occurrenceMeta.effectiveDate ||
+          task.occurrenceMeta.occurrenceDate ||
+          task.planDate ||
+          task.startDate;
+        if (targetDate) {
+          addTaskToDateMap(map, targetDate, task);
         }
-        map.set(date, list);
-      });
+        return;
+      }
+
+      const isRangeTask =
+        task.dateMode === 'range' ||
+        (task.dateMode === 'progress' && getProjectKind(task) === 'stage');
+
+      if (isRangeTask) {
+        const startRaw = task.startDate || task.planDate || task.endDate;
+        const endRaw = task.endDate || task.startDate || task.planDate;
+        if (!startRaw || !endRaw) return;
+
+        const parsedStart = dayjs(startRaw).startOf('day');
+        const parsedEnd = dayjs(endRaw).startOf('day');
+        if (!parsedStart.isValid() || !parsedEnd.isValid()) return;
+
+        const rangeStart = parsedEnd.isBefore(parsedStart, 'day') ? parsedEnd : parsedStart;
+        const rangeEnd = parsedEnd.isBefore(parsedStart, 'day') ? parsedStart : parsedEnd;
+        if (rangeEnd.isBefore(windowStart, 'day') || rangeStart.isAfter(windowEnd, 'day')) {
+          return;
+        }
+
+        let cursor = rangeStart.isBefore(windowStart, 'day') ? windowStart.clone() : rangeStart.clone();
+        const clampedEnd = rangeEnd.isAfter(windowEnd, 'day') ? windowEnd : rangeEnd;
+        while (cursor.isBefore(clampedEnd, 'day') || cursor.isSame(clampedEnd, 'day')) {
+          addTaskToDateMap(map, cursor.format('YYYY-MM-DD'), task);
+          cursor = cursor.add(1, 'day');
+        }
+        return;
+      }
+
+      const singleDate = task.planDate || task.startDate || task.endDate;
+      if (singleDate) {
+        addTaskToDateMap(map, singleDate, task);
+      }
     });
+
     return map;
-  }, [tasks]);
+  }, [currentPanelDate, tasks]);
+
+  useEffect(() => {
+    if (!popupDate) return;
+    const count = tasksByDate.get(popupDate)?.length ?? 0;
+    if (count <= visibleLimit) {
+      setPopupDate(null);
+    }
+  }, [popupDate, tasksByDate, visibleLimit]);
+
+  useEffect(() => {
+    if (!popupDate) return undefined;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPopupDate(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [popupDate]);
+
+  const syncPanelState = (nextDate: Dayjs, nextMode: 'month' | 'year') => {
+    const formattedDate = nextDate.format('YYYY-MM-DD');
+    setPopupDate(null);
+    setInternalPanelDate(formattedDate);
+    setInternalPanelMode(nextMode);
+    onPanelChange?.(formattedDate, nextMode);
+  };
 
   const renderDateCell = (value: Dayjs) => {
     const date = value.format('YYYY-MM-DD');
-    const dayTasks = (tasksByDate.get(date) ?? tasks.filter((task) => taskOccursOnDate(task, value)))
+    const dayTasks = [...(tasksByDate.get(date) ?? [])]
       .sort((a, b) => (a.startTime ?? '').localeCompare(b.startTime ?? '') || a.title.localeCompare(b.title));
     const visibleTasks = dayTasks.slice(0, visibleLimit);
     const hiddenCount = Math.max(dayTasks.length - visibleTasks.length, 0);
@@ -108,26 +175,36 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
           })}
         </ul>
         {hiddenCount > 0 ? (
-          <button
-            type="button"
-            className="task-manager-calendar__more"
-            onClick={(event) => {
-              event.stopPropagation();
-              setPopup({ date, tasks: dayTasks });
-            }}
+          <PaperPopover
+            open={popupDate === date}
+            onOpenChange={(nextOpen) => setPopupDate(nextOpen ? date : null)}
+            trigger="click"
+            placement="bottomLeft"
+            overlayClassName="task-manager-paper-popover task-manager-date-popup-popover"
+            destroyOnHidden
+            fresh
+            content={popupDate === date ? (
+              <TaskManagerDateTaskPopup
+                dateLabel={value.format('M月D日')}
+                tasks={dayTasks}
+                onClose={() => setPopupDate(null)}
+                onTaskClick={(task) => {
+                  setPopupDate(null);
+                  onView(task);
+                }}
+              />
+            ) : <span aria-hidden="true" />}
           >
-            更多 {hiddenCount}
-          </button>
-        ) : null}
-        {popup?.date === date ? (
-          <TaskManagerDateTaskPopup
-            dateLabel={value.format('M月D日')}
-            tasks={popup.tasks}
-            onTaskClick={(task) => {
-              setPopup(null);
-              onView(task);
-            }}
-          />
+            <button
+              type="button"
+              className="task-manager-calendar__more"
+              onClick={(event) => {
+                event.stopPropagation();
+              }}
+            >
+              更多 {hiddenCount}
+            </button>
+          </PaperPopover>
         ) : null}
       </div>
     );
@@ -142,6 +219,9 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
       >
         <Calendar
           fullscreen
+          value={currentPanelDate}
+          mode={currentPanelMode}
+          onPanelChange={(nextDate, nextMode) => syncPanelState(nextDate, nextMode)}
           cellRender={(current, info) => (info.type === 'date' ? renderDateCell(current) : info.originNode)}
           headerRender={({ value, type, onChange, onTypeChange }) => {
             const localeData = value.localeData();
@@ -157,14 +237,22 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
                     value={year}
                     popupMatchSelectWidth={false}
                     classNames={selectClassNames}
-                    onChange={(nextYear) => onChange(value.clone().year(nextYear))}
+                    onChange={(nextYear) => {
+                      const nextValue = value.clone().year(nextYear);
+                      onChange(nextValue);
+                      syncPanelState(nextValue, type);
+                    }}
                     options={yearOptions.map((item) => ({ value: item, label: `${item}` }))}
                   />
                   <Select
                     value={month}
                     popupMatchSelectWidth={false}
                     classNames={selectClassNames}
-                    onChange={(nextMonth) => onChange(value.clone().month(nextMonth))}
+                    onChange={(nextMonth) => {
+                      const nextValue = value.clone().month(nextMonth);
+                      onChange(nextValue);
+                      syncPanelState(nextValue, type);
+                    }}
                   >
                     {months.map((label, index) => (
                       <Select.Option key={index} value={index} className="month-item">
@@ -179,7 +267,11 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
                     { value: 'year', label: '年' },
                   ]}
                   value={type}
-                  onChange={(value) => onTypeChange(value as 'month' | 'year')}
+                  onChange={(nextMode) => {
+                    const resolvedMode = nextMode as 'month' | 'year';
+                    onTypeChange(resolvedMode);
+                    syncPanelState(value, resolvedMode);
+                  }}
                   aria-label="日历视图切换"
                   className="task-manager-calendar__view-switch"
                   data-testid="task-manager-calendar-view-switch"

@@ -308,4 +308,210 @@ describe('useFocusTimerController', () => {
     expect(bridgeShowFloating).toHaveBeenCalledTimes(1);
     expect(bridgeToggleFloating).toHaveBeenCalledTimes(1);
   });
+
+  it('triggers onSessionCompleted on phase-changed and stopped events', () => {
+    const onSessionCompleted = vi.fn();
+    const playSfx = vi.fn();
+    bridgeSnapshot = createSnapshot({
+      status: 'running',
+      hasStarted: true,
+      isActive: true,
+      lastEvent: 'started',
+      startedAtMs: 1_700_000_000_000,
+    });
+
+    const { rerender } = renderController(taskSelection, { onSessionCompleted, playSfx });
+    expect(onSessionCompleted).not.toHaveBeenCalled();
+
+    bridgeSnapshot = createSnapshot({
+      status: 'running',
+      hasStarted: true,
+      isActive: true,
+      mode: 'pomodoro',
+      lastEvent: 'phase-changed',
+      startedAtMs: 1_700_001_500_000,
+      cycle: {
+        phase: 'shortBreak',
+        roundInSet: 1,
+        setIndex: 1,
+        roundsPerSet: 4,
+        totalSets: 1,
+        completedFocusRounds: 1,
+        plannedFocusRounds: 4,
+      },
+    });
+    rerender();
+    expect(onSessionCompleted).toHaveBeenCalledTimes(1);
+
+    bridgeSnapshot = createSnapshot({
+      status: 'idle',
+      hasStarted: false,
+      isActive: false,
+      lastEvent: 'stopped',
+    });
+    rerender();
+    expect(onSessionCompleted).toHaveBeenCalledTimes(2);
+  });
+
+  it('unlocks mode, customMinutes, and selection in completed status and exits back to idle', () => {
+    bridgeSnapshot = createSnapshot({
+      status: 'completed',
+      mode: 'pomodoro',
+      customMinutes: 25,
+      selection: taskSelection,
+      hasStarted: false,
+      isActive: false,
+      timeSeconds: 0,
+      initialTimeSeconds: 1500,
+      elapsedMs: 1_500_000,
+      displayTime: '25:00',
+      statusLabel: '已完成',
+      modeStatusLabel: '番茄钟 · 已完成',
+      progressPercent: 100,
+      completedAtMs: 1_700_001_500_000,
+      lastEvent: 'completed',
+    });
+
+    const { result, rerender } = renderController(taskSelection);
+    expect(result.current.state.status).toBe('completed');
+
+    act(() => {
+      result.current.setMode('custom');
+    });
+    expect(result.current.state.status).toBe('idle');
+    expect(result.current.state.mode).toBe('custom');
+
+    // New completed snapshot restores completion view until another interaction occurs
+    bridgeSnapshot = createSnapshot({
+      ...bridgeSnapshot,
+      completedAtMs: 1_700_003_000_000,
+    });
+    rerender();
+    expect(result.current.state.status).toBe('completed');
+
+    act(() => {
+      result.current.setCustomMinutes(40);
+    });
+    expect(result.current.state.status).toBe('idle');
+    expect(result.current.state.customMinutes).toBe(40);
+
+    bridgeSnapshot = createSnapshot({
+      ...bridgeSnapshot,
+      completedAtMs: 1_700_004_500_000,
+    });
+    rerender();
+    expect(result.current.state.status).toBe('completed');
+
+    act(() => {
+      result.current.setSelection(customSelection);
+    });
+    expect(result.current.state.status).toBe('idle');
+    expect(result.current.state.selection).toEqual(customSelection);
+  });
+
+  it('uses latest stop snapshot / elapsedMs instead of stale confirm-open closure in requestStop', async () => {
+    let pendingOnOk: (() => Promise<void>) | null = null;
+    const confirmStop = vi.fn(({ onOk }: { onOk: () => Promise<void> }) => {
+      pendingOnOk = onOk;
+    });
+    const onInfo = vi.fn();
+
+    bridgeSnapshot = createSnapshot({
+      status: 'running',
+      hasStarted: true,
+      isActive: true,
+      selection: taskSelection,
+      elapsedMs: 30_000,
+    });
+
+    const { result, rerender } = renderController(taskSelection, { confirmStop, onInfo });
+
+    act(() => {
+      result.current.requestStop();
+    });
+    expect(pendingOnOk).toBeTruthy();
+
+    // Time keeps advancing past 60s before user confirms
+    bridgeSnapshot = createSnapshot({
+      status: 'running',
+      hasStarted: true,
+      isActive: true,
+      selection: taskSelection,
+      elapsedMs: 75_000,
+    });
+    rerender();
+    bridgeStop.mockResolvedValueOnce(createSnapshot({
+      status: 'idle',
+      lastEvent: 'stopped',
+      elapsedMs: 0,
+    }));
+
+    await act(async () => {
+      await pendingOnOk?.();
+    });
+
+    expect(onInfo).not.toHaveBeenCalledWith('时间太短，不保存记录');
+
+    // If bridge.stop returns elapsedMs < 60s and latest snapshot was also < 60s, warn user
+    bridgeSnapshot = createSnapshot({
+      status: 'running',
+      hasStarted: true,
+      isActive: true,
+      selection: taskSelection,
+      elapsedMs: 20_000,
+    });
+    rerender();
+    bridgeStop.mockResolvedValueOnce(createSnapshot({
+      status: 'idle',
+      lastEvent: 'stopped',
+      elapsedMs: 25_000,
+    }));
+
+    act(() => {
+      result.current.requestStop();
+    });
+    await act(async () => {
+      await pendingOnOk?.();
+    });
+
+    expect(onInfo).toHaveBeenCalledWith('时间太短，不保存记录');
+  });
+
+  it('syncs idle preview to main process when idle parameters change and before opening floating window', async () => {
+    const focusSessionSetIdlePreview = vi.fn(async () => focusSessionFallbackSnapshot);
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      focusSessionSetIdlePreview,
+    };
+
+    const { result } = renderController(taskSelection);
+
+    expect(focusSessionSetIdlePreview).toHaveBeenCalledWith(expect.objectContaining({
+      mode: 'stopwatch',
+      selection: taskSelection,
+      initialTimeSeconds: 0,
+    }));
+
+    focusSessionSetIdlePreview.mockClear();
+
+    act(() => {
+      result.current.setMode('custom');
+      result.current.setCustomMinutes(35);
+    });
+
+    expect(focusSessionSetIdlePreview).toHaveBeenCalledWith(expect.objectContaining({
+      mode: 'custom',
+      customMinutes: 35,
+      initialTimeSeconds: 35 * 60,
+      remainingSeconds: 35 * 60,
+      selection: taskSelection,
+    }));
+
+    focusSessionSetIdlePreview.mockClear();
+    await act(async () => {
+      await result.current.toggleFloating();
+    });
+
+    expect(focusSessionSetIdlePreview).toHaveBeenCalledTimes(1);
+    expect(bridgeToggleFloating).toHaveBeenCalledTimes(1);
+  });
 });

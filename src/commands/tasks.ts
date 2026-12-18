@@ -5,6 +5,7 @@ import {
   buildTaskOccurrenceRecordId,
   resolveRecurringOccurrenceTask,
 } from '../services/recurringTasks';
+import { enqueueCollectionOp } from '../utils/commandQueue';
 
 export interface SetTaskCompletedResult {
   changed: boolean;
@@ -92,21 +93,60 @@ export const createTaskCommands = (
     return resolveRecurringOccurrenceTask(snapshot, baseTaskId, occurrenceDate);
   };
 
+  const readAppCollection = async <K extends 'progressRecords' | 'taskOccurrences'>(
+    key: K,
+  ): Promise<NonNullable<DBData[K]>> => {
+    if (typeof appRepo.readCollection === 'function') {
+      return ((await appRepo.readCollection(key)) ?? []) as NonNullable<DBData[K]>;
+    }
+    if (typeof appRepo.readSnapshot === 'function') {
+      const snapshot = await appRepo.readSnapshot();
+      return (snapshot[key] ?? []) as NonNullable<DBData[K]>;
+    }
+    return [] as NonNullable<DBData[K]>;
+  };
+
+  const cleanupOrphanedTaskDependents = async (remainingTaskIds: Set<string>): Promise<void> => {
+    if (typeof appRepo.writeCollection !== 'function') {
+      return;
+    }
+
+    await enqueueCollectionOp('progressRecords', async () => {
+      const progressRecords = await readAppCollection('progressRecords');
+      const nextProgressRecords = progressRecords.filter((record) =>
+        remainingTaskIds.has(record.taskId),
+      );
+      if (nextProgressRecords.length !== progressRecords.length) {
+        await appRepo.writeCollection('progressRecords', nextProgressRecords);
+      }
+    });
+
+    await enqueueCollectionOp('taskOccurrences', async () => {
+      const taskOccurrences = await readAppCollection('taskOccurrences');
+      const nextTaskOccurrences = taskOccurrences.filter((record) =>
+        remainingTaskIds.has(record.taskId),
+      );
+      if (nextTaskOccurrences.length !== taskOccurrences.length) {
+        await appRepo.writeCollection('taskOccurrences', nextTaskOccurrences);
+      }
+    });
+  };
+
   const upsertTaskOccurrenceRecord = async (
     record: TaskOccurrenceRecord,
+    options?: { replace?: boolean },
   ): Promise<TaskOccurrenceRecord[]> => {
-    const existingRecords =
-      typeof appRepo.readCollection === 'function'
-        ? ((await appRepo.readCollection('taskOccurrences')) ?? [])
-        : ((await appRepo.readSnapshot()).taskOccurrences ?? []);
+    const existingRecords = await readAppCollection('taskOccurrences');
     const existingIndex = existingRecords.findIndex((item) => item.id === record.id);
     const nextRecords = [...existingRecords];
 
     if (existingIndex >= 0) {
-      nextRecords[existingIndex] = {
-        ...nextRecords[existingIndex],
-        ...record,
-      };
+      nextRecords[existingIndex] = options?.replace
+        ? record
+        : {
+            ...nextRecords[existingIndex],
+            ...record,
+          };
     } else {
       nextRecords.push(record);
     }
@@ -135,7 +175,7 @@ export const createTaskCommands = (
     (task) => task.id === taskId && task.dateMode === 'recurring' && task.recurringRule && !task.deletedAt,
   );
 
-  const updateRecurringOccurrence = async (
+  const updateRecurringOccurrence = (
     occurrenceTaskId: string,
     updater: (
       baseTask: Task,
@@ -143,7 +183,8 @@ export const createTaskCommands = (
       existingRecord?: TaskOccurrenceRecord,
     ) => TaskOccurrenceRecord,
     nowIso: string,
-  ): Promise<UpdateTaskResult> => {
+    options?: { replace?: boolean },
+  ): Promise<UpdateTaskResult> => enqueueCollectionOp('taskOccurrences', async () => {
     const snapshot = await appRepo.readSnapshot();
     const currentOccurrenceTask = resolveOccurrenceFromSnapshot(snapshot, occurrenceTaskId);
     if (!currentOccurrenceTask?.occurrenceMeta) {
@@ -167,7 +208,7 @@ export const createTaskCommands = (
       (item) => item.id === currentOccurrenceTask.id,
     );
     const nextRecord = updater(baseTask, currentOccurrenceTask, existingRecord);
-    const nextRecords = await upsertTaskOccurrenceRecord(nextRecord);
+    const nextRecords = await upsertTaskOccurrenceRecord(nextRecord, options);
     const nextResolvedTask = resolveRecurringOccurrenceTask(
       {
         tasks: snapshot.tasks,
@@ -186,7 +227,7 @@ export const createTaskCommands = (
       task: nextResolvedTask,
       tasks: snapshot.tasks,
     };
-  };
+  });
 
   const normalizeTaskForSave = (
     task: Task,
@@ -229,107 +270,47 @@ export const createTaskCommands = (
       };
     }
 
-    const tasks = await taskRepo.readAll();
-    let changed = false;
-    let updatedTask: Task | undefined;
+    return enqueueCollectionOp('tasks', async () => {
+      const tasks = await taskRepo.readAll();
+      let changed = false;
+      let updatedTask: Task | undefined;
 
-    const nextTasks = tasks.map((task) => {
-      if (task.id !== taskId || task.deletedAt) {
-        return task;
-      }
+      const nextTasks = tasks.map((task) => {
+        if (task.id !== taskId || task.deletedAt) {
+          return task;
+        }
 
-      const nextStatus = completed ? 'completed' : 'todo';
-      const needsUpdate = task.status !== nextStatus;
-      if (!needsUpdate) {
-        updatedTask = task;
-        return task;
-      }
+        const nextStatus = completed ? 'completed' : 'todo';
+        const needsUpdate = task.status !== nextStatus;
+        if (!needsUpdate) {
+          updatedTask = task;
+          return task;
+        }
 
-      changed = true;
-      updatedTask = {
-        ...task,
-        status: nextStatus,
-        updatedAt: nowIso,
-      };
-      return updatedTask;
-    });
-
-    if (changed) {
-      await taskRepo.writeAll(nextTasks);
-    }
-
-    return {
-      changed,
-      task: updatedTask,
-    };
-  };
-
-  const saveTask = async (
-    task: Task,
-    nowIso = new Date().toISOString(),
-  ): Promise<SaveTaskResult> => {
-    if (isResolvedRecurringOccurrenceTask(task)) {
-      const snapshot = await appRepo.readSnapshot();
-      const baseTask = findBaseRecurringTask(snapshot.tasks, task.occurrenceMeta!.taskId);
-      if (!baseTask) {
-        return {
-          task,
-          tasks: snapshot.tasks,
-          created: false,
+        changed = true;
+        updatedTask = {
+          ...task,
+          status: nextStatus,
+          updatedAt: nowIso,
         };
-      }
+        return updatedTask;
+      });
 
-      const existingRecord = (snapshot.taskOccurrences ?? []).find(
-        (item) => item.id === task.id,
-      );
-      const effectiveDate =
-        task.planDate !== task.occurrenceMeta?.occurrenceDate ? task.planDate : undefined;
-      const nextRecord: TaskOccurrenceRecord = {
-        ...buildOccurrenceRecordBase(task, nowIso, existingRecord),
-        ...(effectiveDate ? { effectiveDate } : {}),
-        ...(task.title !== baseTask.title ? { titleOverride: task.title } : {}),
-        ...((task.description ?? '') !== (baseTask.description ?? '')
-          ? { descriptionOverride: task.description?.length ? task.description : null }
-          : {}),
-        ...((task.startTime ?? '') !== (baseTask.startTime ?? '')
-          ? { startTimeOverride: task.startTime ?? null }
-          : {}),
-        ...((task.endTime ?? '') !== (baseTask.endTime ?? '')
-          ? { endTimeOverride: task.endTime ?? null }
-          : {}),
-        ...((task.scene ?? null) !== (baseTask.scene ?? null)
-          ? { sceneOverride: task.scene ?? null }
-          : {}),
-        ...((task.quadrant ?? null) !== (baseTask.quadrant ?? null)
-          ? { quadrantOverride: task.quadrant ?? null }
-          : {}),
-        ...((task.estimatedTime ?? null) !== (baseTask.estimatedTime ?? null)
-          ? { estimatedTimeOverride: task.estimatedTime ?? null }
-          : {}),
-        ...((task.color ?? null) !== (baseTask.color ?? null)
-          ? { colorOverride: task.color ?? null }
-          : {}),
-        ...((task.status ?? baseTask.status) !== baseTask.status
-          ? { statusOverride: task.status }
-          : {}),
-      };
-      const nextRecords = await upsertTaskOccurrenceRecord(nextRecord);
-      const resolvedTask = resolveRecurringOccurrenceTask(
-        {
-          tasks: snapshot.tasks,
-          taskOccurrences: nextRecords,
-        },
-        task.occurrenceMeta!.taskId,
-        task.occurrenceMeta!.occurrenceDate,
-      ) ?? task;
+      if (changed) {
+        await taskRepo.writeAll(nextTasks);
+      }
 
       return {
-        task: resolvedTask,
-        tasks: snapshot.tasks,
-        created: false,
+        changed,
+        task: updatedTask,
       };
-    }
+    });
+  };
 
+  const saveTaskUnlocked = async (
+    task: Task,
+    nowIso: string,
+  ): Promise<SaveTaskResult> => {
     const tasks = await taskRepo.readAll();
     const existingTask = tasks.find((item) => item.id === task.id);
     const normalizedTask = normalizeTaskForSave(task, nowIso, existingTask);
@@ -347,10 +328,81 @@ export const createTaskCommands = (
     };
   };
 
-  const saveTasks = async (
+  const saveTask = async (
+    task: Task,
+    nowIso = new Date().toISOString(),
+  ): Promise<SaveTaskResult> => {
+    if (isResolvedRecurringOccurrenceTask(task)) {
+      return enqueueCollectionOp('taskOccurrences', async () => {
+        const snapshot = await appRepo.readSnapshot();
+        const baseTask = findBaseRecurringTask(snapshot.tasks, task.occurrenceMeta!.taskId);
+        if (!baseTask) {
+          return {
+            task,
+            tasks: snapshot.tasks,
+            created: false,
+          };
+        }
+
+        const existingRecord = (snapshot.taskOccurrences ?? []).find(
+          (item) => item.id === task.id,
+        );
+        const effectiveDate =
+          task.planDate !== task.occurrenceMeta?.occurrenceDate ? task.planDate : undefined;
+        const nextRecord: TaskOccurrenceRecord = {
+          ...buildOccurrenceRecordBase(task, nowIso, existingRecord),
+          ...(effectiveDate ? { effectiveDate } : {}),
+          ...(task.title !== baseTask.title ? { titleOverride: task.title } : {}),
+          ...((task.description ?? '') !== (baseTask.description ?? '')
+            ? { descriptionOverride: task.description?.length ? task.description : null }
+            : {}),
+          ...((task.startTime ?? '') !== (baseTask.startTime ?? '')
+            ? { startTimeOverride: task.startTime ?? null }
+            : {}),
+          ...((task.endTime ?? '') !== (baseTask.endTime ?? '')
+            ? { endTimeOverride: task.endTime ?? null }
+            : {}),
+          ...((task.scene ?? null) !== (baseTask.scene ?? null)
+            ? { sceneOverride: task.scene ?? null }
+            : {}),
+          ...((task.quadrant ?? null) !== (baseTask.quadrant ?? null)
+            ? { quadrantOverride: task.quadrant ?? null }
+            : {}),
+          ...((task.estimatedTime ?? null) !== (baseTask.estimatedTime ?? null)
+            ? { estimatedTimeOverride: task.estimatedTime ?? null }
+            : {}),
+          ...((task.color ?? null) !== (baseTask.color ?? null)
+            ? { colorOverride: task.color ?? null }
+            : {}),
+          ...((task.status ?? baseTask.status) !== baseTask.status
+            ? { statusOverride: task.status }
+            : {}),
+        };
+        const nextRecords = await upsertTaskOccurrenceRecord(nextRecord, { replace: true });
+        const resolvedTask = resolveRecurringOccurrenceTask(
+          {
+            tasks: snapshot.tasks,
+            taskOccurrences: nextRecords,
+          },
+          task.occurrenceMeta!.taskId,
+          task.occurrenceMeta!.occurrenceDate,
+        ) ?? task;
+
+        return {
+          task: resolvedTask,
+          tasks: snapshot.tasks,
+          created: false,
+        };
+      });
+    }
+
+    return enqueueCollectionOp('tasks', () => saveTaskUnlocked(task, nowIso));
+  };
+
+  const saveTasks = (
     tasksToSave: Task[],
     nowIso = new Date().toISOString(),
-  ): Promise<SaveTasksResult> => {
+  ): Promise<SaveTasksResult> => enqueueCollectionOp('tasks', async () => {
     const existingTasks = await taskRepo.readAll();
     const nextTasks = [...existingTasks];
     const savedTasks: Task[] = [];
@@ -375,13 +427,13 @@ export const createTaskCommands = (
       tasks: nextTasks,
       savedTasks,
     };
-  };
+  });
 
-  const updateTaskFields = async (
+  const updateTaskFields = (
     taskId: string,
     patch: UpdateTaskFieldsPatch,
     nowIso = new Date().toISOString(),
-  ): Promise<UpdateTaskResult> => {
+  ): Promise<UpdateTaskResult> => enqueueCollectionOp('tasks', async () => {
     const existingTask = await taskRepo.findById(taskId);
 
     if (!existingTask || existingTask.deletedAt) {
@@ -432,16 +484,16 @@ export const createTaskCommands = (
       };
     }
 
-    const result = await saveTask(nextTask, nowIso);
+    const result = await saveTaskUnlocked(nextTask, nowIso);
 
     return {
       changed: true,
       task: result.task,
       tasks: result.tasks,
     };
-  };
+  });
 
-  const softDeleteTask = async (
+  const softDeleteTask = (
     taskId: string,
     nowIso = new Date().toISOString(),
   ): Promise<SoftDeleteTaskResult> => {
@@ -456,39 +508,41 @@ export const createTaskCommands = (
       );
     }
 
-    const tasks = await taskRepo.readAll();
-    let changed = false;
-    let updatedTask: Task | undefined;
+    return enqueueCollectionOp('tasks', async () => {
+      const tasks = await taskRepo.readAll();
+      let changed = false;
+      let updatedTask: Task | undefined;
 
-    const nextTasks = tasks.map((task) => {
-      if (task.id !== taskId) {
-        return task;
+      const nextTasks = tasks.map((task) => {
+        if (task.id !== taskId) {
+          return task;
+        }
+
+        updatedTask = task.deletedAt
+          ? task
+          : {
+              ...task,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+
+        changed = !task.deletedAt;
+        return updatedTask;
+      });
+
+      if (changed) {
+        await taskRepo.writeAll(nextTasks);
       }
 
-      updatedTask = task.deletedAt
-        ? task
-        : {
-            ...task,
-            updatedAt: nowIso,
-            deletedAt: nowIso,
-          };
-
-      changed = !task.deletedAt;
-      return updatedTask;
+      return {
+        changed,
+        task: updatedTask,
+        tasks: changed ? nextTasks : tasks,
+      };
     });
-
-    if (changed) {
-      await taskRepo.writeAll(nextTasks);
-    }
-
-    return {
-      changed,
-      task: updatedTask,
-      tasks: changed ? nextTasks : tasks,
-    };
   };
 
-  const setTaskPlanDate = async (
+  const setTaskPlanDate = (
     taskId: string,
     planDate?: string,
     nowIso = new Date().toISOString(),
@@ -496,53 +550,72 @@ export const createTaskCommands = (
     if (taskId.includes(':')) {
       return updateRecurringOccurrence(
         taskId,
-        (_baseTask, occurrenceTask, existingRecord) => ({
-          ...buildOccurrenceRecordBase(occurrenceTask, nowIso, existingRecord),
-          ...(planDate ? { effectiveDate: planDate } : {}),
-        }),
+        (_baseTask, occurrenceTask, existingRecord) => {
+          const { effectiveDate: _removed, ...restExisting } = existingRecord ?? {};
+          const nextEffectiveDate =
+            planDate && planDate !== occurrenceTask.occurrenceMeta?.occurrenceDate
+              ? planDate
+              : undefined;
+          return {
+            ...restExisting,
+            ...buildOccurrenceRecordBase(occurrenceTask, nowIso, existingRecord),
+            ...(nextEffectiveDate ? { effectiveDate: nextEffectiveDate } : {}),
+          };
+        },
         nowIso,
+        { replace: true },
       );
     }
 
-    const tasks = await taskRepo.readAll();
-    let changed = false;
-    let updatedTask: Task | undefined;
+    return enqueueCollectionOp('tasks', async () => {
+      const tasks = await taskRepo.readAll();
+      let changed = false;
+      let updatedTask: Task | undefined;
 
-    const nextTasks = tasks.map((task) => {
-      if (task.id !== taskId || task.deletedAt) {
-        return task;
+      const nextTasks = tasks.map((task) => {
+        if (task.id !== taskId || task.deletedAt) {
+          return task;
+        }
+
+        const isSingleDayTask = task.dateMode === undefined || task.dateMode === 'single';
+        const shouldClearStartDate =
+          planDate === undefined &&
+          isSingleDayTask &&
+          task.startDate !== undefined &&
+          task.startDate === task.planDate;
+
+        const needsUpdate = task.planDate !== planDate || shouldClearStartDate;
+        if (!needsUpdate) {
+          updatedTask = task;
+          return task;
+        }
+
+        changed = true;
+        updatedTask = {
+          ...task,
+          planDate,
+          ...(shouldClearStartDate ? { startDate: undefined } : {}),
+          updatedAt: nowIso,
+        };
+        return updatedTask;
+      });
+
+      if (changed) {
+        await taskRepo.writeAll(nextTasks);
       }
 
-      const needsUpdate = task.planDate !== planDate;
-      if (!needsUpdate) {
-        updatedTask = task;
-        return task;
-      }
-
-      changed = true;
-      updatedTask = {
-        ...task,
-        planDate,
-        updatedAt: nowIso,
+      return {
+        changed,
+        task: updatedTask,
+        tasks: changed ? nextTasks : tasks,
       };
-      return updatedTask;
     });
-
-    if (changed) {
-      await taskRepo.writeAll(nextTasks);
-    }
-
-    return {
-      changed,
-      task: updatedTask,
-      tasks: changed ? nextTasks : tasks,
-    };
   };
 
-  const restoreDeletedTask = async (
+  const restoreDeletedTask = (
     taskId: string,
     nowIso = new Date().toISOString(),
-  ): Promise<UpdateTaskResult> => {
+  ): Promise<UpdateTaskResult> => enqueueCollectionOp('tasks', async () => {
     const tasks = await taskRepo.readAll();
     let changed = false;
     let updatedTask: Task | undefined;
@@ -575,17 +648,18 @@ export const createTaskCommands = (
       task: updatedTask,
       tasks: changed ? nextTasks : tasks,
     };
-  };
+  });
 
-  const permanentlyDeleteTask = async (
+  const permanentlyDeleteTask = (
     taskId: string,
-  ): Promise<DeleteTasksResult> => {
+  ): Promise<DeleteTasksResult> => enqueueCollectionOp('tasks', async () => {
     const tasks = await taskRepo.readAll();
     const nextTasks = tasks.filter((task) => task.id !== taskId);
     const changed = nextTasks.length !== tasks.length;
 
     if (changed) {
       await taskRepo.writeAll(nextTasks);
+      await cleanupOrphanedTaskDependents(new Set(nextTasks.map((task) => task.id)));
     }
 
     return {
@@ -593,9 +667,9 @@ export const createTaskCommands = (
       tasks: changed ? nextTasks : tasks,
       removedCount: changed ? tasks.length - nextTasks.length : 0,
     };
-  };
+  });
 
-  const clearDeletedTasks = async (): Promise<DeleteTasksResult> => {
+  const clearDeletedTasks = (): Promise<DeleteTasksResult> => enqueueCollectionOp('tasks', async () => {
     const tasks = await taskRepo.readAll();
     const nextTasks = tasks.filter((task) => !task.deletedAt);
     const removedCount = tasks.length - nextTasks.length;
@@ -603,6 +677,7 @@ export const createTaskCommands = (
 
     if (changed) {
       await taskRepo.writeAll(nextTasks);
+      await cleanupOrphanedTaskDependents(new Set(nextTasks.map((task) => task.id)));
     }
 
     return {
@@ -610,7 +685,7 @@ export const createTaskCommands = (
       tasks: changed ? nextTasks : tasks,
       removedCount,
     };
-  };
+  });
 
   return {
     setTaskCompleted,

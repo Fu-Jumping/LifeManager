@@ -1661,6 +1661,17 @@ select.chip:focus {
   cursor: pointer;
 }
 
+.sleep-track.is-readonly .sleep-track__rail {
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+.sleep-track__readonly-note {
+  margin-block-start: 8px;
+  font-size: 11.5px;
+  color: var(--h-text-2);
+}
+
 .sleep-track__goal {
   position: absolute;
   inset-block: 2px;
@@ -2166,7 +2177,7 @@ select.chip:focus {
 
 .chart-tip em {
   font-style: normal;
-  color: var(--lm-paper-text-secondary);
+  color: color-mix(in srgb, var(--lm-toast-text) 72%, transparent);
 }
 
 /* 空状态（原型 15393-15431） */

@@ -1,17 +1,29 @@
 import { App } from 'antd';
 import dayjs from 'dayjs';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DietFavorite, DietRecord } from '../../../types';
+import { DB_UPDATED_EVENT } from '../../../services/db';
 import DietHealthSection from './DietHealthSection';
 import { HealthToastProvider } from './HealthToast';
 
-const { getDBMock } = vi.hoisted(() => ({
+const { getDBMock, saveDietFavoriteMock } = vi.hoisted(() => ({
   getDBMock: vi.fn(async () => ({
     dietRecords: [],
     waterRecords: [],
-    settings: { diet: { dailyWaterGoal: 2000 } },
+    dietFavorites: [],
+    settings: { diet: { dailyWaterGoal: 2000 }, schedule: { dayStartHour: 0 } },
   })),
+  saveDietFavoriteMock: vi.fn(async (favorite: DietFavorite) => ({
+    record: favorite,
+    records: [favorite],
+    created: true,
+  })),
+}));
+
+vi.mock('../../../commands/wellness', () => ({
+  saveDietFavorite: saveDietFavoriteMock,
 }));
 
 vi.mock('../../../services/db', () => ({
@@ -33,12 +45,41 @@ vi.mock('../../DietRecord/components/WaterTracker', () => ({
 vi.mock('../../DietRecord/components/DietQuickEntryCard', () => ({
   default: ({
     date,
+    editingRecord,
+    activeFavorite,
     prefilledSlot,
+    onApplyFavorite,
   }: {
     date: string;
+    editingRecord?: DietRecord | null;
+    activeFavorite?: DietFavorite | null;
     prefilledSlot?: { mealType: string; time: string; nonce: number } | null;
+    onApplyFavorite?: (favorite: DietFavorite) => void;
   }) => (
-    <div data-testid="diet-quick-entry-card" data-date={date} data-prefilled={prefilledSlot?.mealType ?? ''}>
+    <div
+      data-testid="diet-quick-entry-card"
+      data-date={date}
+      data-editing-id={editingRecord?.id ?? ''}
+      data-active-fav-id={activeFavorite?.id ?? ''}
+      data-active-fav-name={activeFavorite?.name ?? ''}
+      data-prefilled={prefilledSlot?.mealType ?? ''}
+    >
+      <button
+        type="button"
+        data-testid="mock-top-apply-fav"
+        onClick={() => onApplyFavorite?.({
+          id: 'fav-top',
+          name: '顶栏常吃',
+          icons: [],
+          tags: [],
+          createdAt: '2026-05-01T00:00:00.000Z',
+          updatedAt: '2026-05-01T00:00:00.000Z',
+          deletedAt: null,
+          lastUsedAt: null,
+        })}
+      >
+        top-fav
+      </button>
       composer
     </div>
   ),
@@ -49,7 +90,65 @@ vi.mock('../../DietRecord/components/DietFavoritesPanel', () => ({
 }));
 
 vi.mock('../../DietRecord/components/DietTimeline', () => ({
-  default: ({ date }: { date: string }) => <div data-testid="diet-timeline">{date}</div>,
+  default: ({
+    date,
+    onEditRecord,
+    onFavoriteRecord,
+    onFillSlot,
+  }: {
+    date: string;
+    onEditRecord?: (record: DietRecord) => void;
+    onFavoriteRecord?: (record: DietRecord) => void;
+    onFillSlot?: (mealType: 'breakfast' | 'lunch' | 'dinner' | 'snack', time: string) => void;
+  }) => (
+    <div data-testid="diet-timeline">
+      <span>{date}</span>
+      <button
+        type="button"
+        data-testid={`mock-edit-${date}`}
+        onClick={() => onEditRecord?.({
+          id: 'd1',
+          date,
+          time: '08:00',
+          type: 'breakfast',
+          name: '燕麦粥',
+          icons: [],
+          tags: [],
+          createdAt: '2026-05-10T00:00:00.000Z',
+          updatedAt: '2026-05-10T00:00:00.000Z',
+          deletedAt: null,
+        })}
+      >
+        edit
+      </button>
+      <button
+        type="button"
+        data-testid={`mock-fav-${date}`}
+        onClick={() => onFavoriteRecord?.({
+          id: 'd1',
+          date,
+          time: '08:00',
+          type: 'breakfast',
+          name: '燕麦粥',
+          icons: [],
+          tags: [],
+          feeling: 'perfect',
+          createdAt: '2026-05-10T00:00:00.000Z',
+          updatedAt: '2026-05-10T00:00:00.000Z',
+          deletedAt: null,
+        })}
+      >
+        fav
+      </button>
+      <button
+        type="button"
+        data-testid={`mock-fill-${date}`}
+        onClick={() => onFillSlot?.('dinner', '18:30')}
+      >
+        fill
+      </button>
+    </div>
+  ),
 }));
 
 const selectedDate = dayjs('2026-05-10');
@@ -69,6 +168,10 @@ describe('DietHealthSection layout（原型饮食主舞台）', () => {
       ],
       settings: { diet: { dailyWaterGoal: 2000 } },
     });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('renders the two-column diet workspace with the KPI strip from real data', async () => {
@@ -165,5 +268,207 @@ describe('DietHealthSection layout（原型饮食主舞台）', () => {
 
     fireEvent.click(bridgeButton);
     expect(onNavigateToStatistics).toHaveBeenCalledTimes(1);
+  });
+
+  it('DIET-03: clears editingRecord and prefilledSlot when selectedDate changes', async () => {
+    const { rerender } = render(
+      <App>
+        <HealthToastProvider>
+          <DietHealthSection selectedDate={selectedDate} />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    await screen.findByTestId('health-diet-workspace');
+    fireEvent.click(screen.getByTestId('mock-edit-2026-05-10'));
+    expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-editing-id', 'd1');
+
+    fireEvent.click(screen.getByTestId('mock-fill-2026-05-10'));
+    expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-prefilled', 'dinner');
+
+    fireEvent.click(screen.getByTestId('mock-edit-2026-05-10'));
+    expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-editing-id', 'd1');
+
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <DietHealthSection selectedDate={dayjs('2026-05-11')} />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-editing-id', '');
+      expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-prefilled', '');
+    });
+  });
+
+  it('DIET-04: exits editing mode automatically when the edited record is deleted or missing', async () => {
+    render(
+      <App>
+        <HealthToastProvider>
+          <DietHealthSection selectedDate={selectedDate} />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    await screen.findByTestId('health-diet-workspace');
+    fireEvent.click(screen.getByTestId('mock-edit-2026-05-10'));
+    expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-editing-id', 'd1');
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'dietRecords',
+          value: [
+            { id: 'd1', date: '2026-05-10', type: 'breakfast', deletedAt: '2026-05-10T09:00:00.000Z' },
+          ],
+        },
+      }));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-editing-id', '');
+    });
+  });
+
+  it('DIET-05 & DIET-06: uses positive water goal fallback and refreshes when settings update', async () => {
+    getDBMock.mockResolvedValue({
+      dietRecords: [],
+      waterRecords: [{ id: 'w0', date: '2026-05-10', amount: 0, goal: 0, deletedAt: null }],
+      dietFavorites: [],
+      settings: { diet: { dailyWaterGoal: 0 }, schedule: { dayStartHour: 0 } },
+    });
+
+    render(
+      <App>
+        <HealthToastProvider>
+          <DietHealthSection selectedDate={selectedDate} />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    const kpiStrip = await screen.findByTestId('health-kpi-strip');
+    await waitFor(() => {
+      expect(kpiStrip.textContent).toContain('/ 2000 mL');
+    });
+    expect(kpiStrip.textContent).not.toContain('/ 0 mL');
+    expect(kpiStrip.textContent).toContain('还差 2000 mL');
+
+    getDBMock.mockResolvedValue({
+      dietRecords: [],
+      waterRecords: [],
+      dietFavorites: [],
+      settings: { diet: { dailyWaterGoal: 2800 }, schedule: { dayStartHour: 0 } },
+    });
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'settings' } }));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('health-kpi-strip').textContent).toContain('/ 2800 mL');
+    });
+  });
+
+  it('DIET-07: uses uuid for timeline favorites so renaming does not overwrite, and syncs activeFavorite', async () => {
+    render(
+      <App>
+        <HealthToastProvider>
+          <DietHealthSection selectedDate={selectedDate} />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    await screen.findByTestId('health-diet-workspace');
+
+    fireEvent.click(screen.getByTestId('mock-fav-2026-05-10'));
+    await waitFor(() => {
+      expect(saveDietFavoriteMock).toHaveBeenCalledTimes(1);
+    });
+    const firstFav = saveDietFavoriteMock.mock.calls[0][0] as DietFavorite;
+    expect(firstFav.id).not.toBe('favorite:d1');
+    expect(firstFav.id).toMatch(/^[0-9a-f-]{36}$/i);
+
+    // 改名后同步 activeFavorite
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'dietFavorites',
+          value: [{ ...firstFav, name: '燕麦粥（改名）' }],
+        },
+      }));
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-active-fav-name', '燕麦粥（改名）');
+    });
+
+    // 再次收藏同一条时间线记录：应分配新 uuid，不覆盖已改名常吃
+    fireEvent.click(screen.getByTestId('mock-fav-2026-05-10'));
+    await waitFor(() => {
+      expect(saveDietFavoriteMock).toHaveBeenCalledTimes(2);
+    });
+    const secondFav = saveDietFavoriteMock.mock.calls[1][0] as DietFavorite;
+    expect(secondFav.id).not.toBe(firstFav.id);
+
+    // 删除后清理 activeFavorite；并验证顶部常吃点选同样会设置 activeFavorite 并退出编辑态
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'dietFavorites',
+          value: [{ ...secondFav, deletedAt: '2026-05-10T10:00:00.000Z' }],
+        },
+      }));
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-active-fav-id', '');
+    });
+
+    fireEvent.click(screen.getByTestId('mock-edit-2026-05-10'));
+    expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-editing-id', 'd1');
+    fireEvent.click(screen.getByTestId('mock-top-apply-fav'));
+    expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-editing-id', '');
+    expect(screen.getByTestId('diet-quick-entry-card')).toHaveAttribute('data-active-fav-id', 'fav-top');
+  });
+
+  it('DIET-11: uses logical today with dayStartHour for 今日 vs 当日 labels', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 4, 10, 2, 30, 0)); // 2026-05-10 02:30, dayStartHour=4 -> logical today is 2026-05-09
+
+    getDBMock.mockResolvedValue({
+      dietRecords: [],
+      waterRecords: [{ id: 'w-logic', date: '2026-05-09', amount: 2200, goal: 2000, deletedAt: null }],
+      dietFavorites: [],
+      settings: { diet: { dailyWaterGoal: 2000 }, schedule: { dayStartHour: 4 } },
+    });
+
+    const { rerender } = render(
+      <App>
+        <HealthToastProvider>
+          <DietHealthSection selectedDate={dayjs('2026-05-09')} />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('health-kpi-strip').textContent).toContain('今日餐次');
+    });
+    expect(screen.getByTestId('health-kpi-strip').textContent).toContain('今日饮水');
+    expect(screen.getByTestId('health-kpi-strip').textContent).toContain('已达成今日目标');
+    expect(screen.getByTestId('health-diet-timeline').textContent).toContain('今日饮食时间线');
+
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <DietHealthSection selectedDate={dayjs('2026-05-08')} />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('health-kpi-strip').textContent).toContain('当日餐次');
+    });
+    expect(screen.getByTestId('health-kpi-strip').textContent).toContain('当日饮水');
+    expect(screen.getByTestId('health-diet-timeline').textContent).toContain('当日饮食时间线');
   });
 });

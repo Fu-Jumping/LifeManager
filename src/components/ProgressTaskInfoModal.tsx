@@ -13,16 +13,17 @@ import {
 import dayjs from 'dayjs';
 import type { MenuProps } from 'antd';
 import type { ProjectStatus, Task } from '../types';
-import { applyTaskProgress } from '../commands/taskProgress';
-import { saveTask, softDeleteTask } from '../commands/tasks';
+import { applyTaskProgress, setProjectTaskStatus } from '../commands/taskProgress';
+import { softDeleteTask } from '../commands/tasks';
 import {
-  applyManualProjectStatus,
   PROJECT_KIND_META,
   PROJECT_STATUS_META,
   getProjectKind,
   getProjectStatus,
 } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
+import { maxDaysInclusive } from '../utils/dayCountProgress';
+import { formatLogicalDate } from '../utils/logicalDate';
 import MarkdownEditor from './MarkdownEditor';
 import { PaperModal } from './paper/Paper';
 import type { PaperModalAction } from './paper';
@@ -64,6 +65,8 @@ const TEXT = {
   confirm: '\u786e\u5b9a',
   cancel: '\u53d6\u6d88',
   projectDescription: '\u9879\u76ee\u8bf4\u660e',
+  progressFullBlock: '进度已满，如需重新开启请先调低进度或调大目标',
+  dayLimitReached: '今日天数已记录',
 };
 
 const PROJECT_STATUS_BUTTON_META: Record<ProjectStatus, { accent: string; border: string; background: string }> = {
@@ -95,6 +98,7 @@ type Props = {
   onClose: () => void;
   onEdit: (task: Task) => void;
   todayDate?: string;
+  dayStartHour?: number;
   onChanged?: () => void;
   readonly?: boolean;
   stackLevel?: 1 | 2;
@@ -106,6 +110,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
   onClose,
   onEdit,
   todayDate,
+  dayStartHour,
   onChanged,
   readonly = false,
   stackLevel = 1,
@@ -116,9 +121,10 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
   const [isStatusMenuOpen, setIsStatusMenuOpen] = useState(false);
   const [isSupplementOpen, setIsSupplementOpen] = useState(false);
   const [supplementMode, setSupplementMode] = useState<'absolute' | 'delta'>('absolute');
-  const [supplementValue, setSupplementValue] = useState(0);
+  const [supplementValue, setSupplementValue] = useState<number | null>(0);
+  const [countDraft, setCountDraft] = useState<number | null>(0);
 
-  const effectiveToday = todayDate || dayjs().format('YYYY-MM-DD');
+  const effectiveToday = todayDate || formatLogicalDate(undefined, dayStartHour);
 
   useEffect(() => {
     setCurrentTask(task);
@@ -135,7 +141,18 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
   const currentBase = progressMetrics?.currentBase ?? 0;
   const currentDisplay = progressMetrics?.currentDisplay ?? 0;
   const percent = progressMetrics?.percent ?? 0;
+  const hasReachedTarget = Boolean(
+    progressMetrics && progressMetrics.totalBase > 0 && progressMetrics.currentBase >= progressMetrics.totalBase,
+  );
+  const startDate = currentTask?.startDate || currentTask?.planDate || currentTask?.createdAt?.slice(0, 10);
+  const isDayProgress = progressMetrics?.isDayProgress ?? config?.unit === '天';
+  const maxDays = isDayProgress ? maxDaysInclusive(startDate, effectiveToday) : Infinity;
+  const reachedDayLimit = isDayProgress && currentBase >= maxDays;
   const statusButtonMeta = PROJECT_STATUS_BUTTON_META[projectStatus];
+
+  useEffect(() => {
+    setCountDraft(currentBase);
+  }, [currentBase, currentTask?.id, open]);
 
   const statusMenuItems: MenuProps['items'] = (Object.keys(PROJECT_STATUS_META) as ProjectStatus[]).map((status) => ({
     key: status,
@@ -167,24 +184,6 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
     return currentTask.startDate || '-';
   }, [currentTask, projectKind]);
 
-  const persistTask = async (
-    nextTask: Task,
-    options?: {
-      skipSync?: boolean;
-      successMessage?: string;
-    },
-  ) => {
-    const persistedTask = { ...nextTask, updatedAt: new Date().toISOString() };
-    await saveTask(persistedTask);
-    setCurrentTask(persistedTask);
-
-    if (options?.successMessage) {
-      message.success(options.successMessage);
-    }
-
-    onChanged?.();
-  };
-
   const handleDelete = async () => {
     if (!currentTask) return;
     try {
@@ -206,10 +205,26 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
       return;
     }
 
+    if (nextStatus !== 'completed' && hasReachedTarget) {
+      message.warning(TEXT.progressFullBlock);
+      return;
+    }
+
     try {
       setIsActing(true);
-      const nextTask = applyManualProjectStatus(currentTask, nextStatus, effectiveToday);
-      await persistTask(nextTask, { skipSync: true });
+      const result = await setProjectTaskStatus({
+        taskId: currentTask.id,
+        date: effectiveToday,
+        status: nextStatus,
+      });
+      if (!result.changed || !result.task) {
+        if (nextStatus !== 'completed' && hasReachedTarget) {
+          message.warning(TEXT.progressFullBlock);
+        }
+        return;
+      }
+      setCurrentTask(result.task);
+      onChanged?.();
     } finally {
       setIsActing(false);
     }
@@ -232,7 +247,7 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
         taskId: currentTask.id,
         date: effectiveToday,
         mode: supplementMode,
-        value: supplementValue,
+        value: supplementValue ?? 0,
         source: 'detail',
         absoluteNote: TEXT.editAbsolute,
         deltaNote: TEXT.editDelta,
@@ -259,17 +274,23 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
     if (!currentTask?.progressConfig) return;
     if (readonly) return;
 
+    const normalizedNext = Math.max(0, Math.round(nextCount));
+
     try {
       setIsActing(true);
       const result = await applyTaskProgress({
         taskId: currentTask.id,
         date: effectiveToday,
         mode: 'absolute',
-        value: Math.max(0, nextCount),
+        value: normalizedNext,
         source: 'detail',
         absoluteNote: TEXT.editAbsolute,
       });
       if (!result.changed || !result.task) {
+        if (isDayProgress && reachedDayLimit && normalizedNext > currentBase) {
+          message.info(TEXT.dayLimitReached);
+        }
+        setCountDraft(currentBase);
         return;
       }
 
@@ -281,6 +302,19 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
     } finally {
       setIsActing(false);
     }
+  };
+
+  const commitCountDraft = async () => {
+    if (countDraft === null) {
+      setCountDraft(currentBase);
+      return;
+    }
+    const nextCount = Math.max(0, Math.round(countDraft));
+    if (nextCount === currentBase) {
+      setCountDraft(currentBase);
+      return;
+    }
+    await handleCountQuickChange(nextCount);
   };
 
   if (!currentTask || !config) return null;
@@ -437,8 +471,14 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                       disabled={currentBase <= 0 || isActing}
                     />
                     <InputNumber
-                      value={currentBase}
-                      onChange={(value) => void handleCountQuickChange(value || 0)}
+                      min={0}
+                      max={isDayProgress && Number.isFinite(maxDays) ? maxDays : undefined}
+                      precision={0}
+                      value={countDraft}
+                      onChange={(value) => setCountDraft(typeof value === 'number' && Number.isFinite(value) ? value : null)}
+                      onBlur={() => void commitCountDraft()}
+                      onPressEnter={() => void commitCountDraft()}
+                      onStep={(value) => void handleCountQuickChange(value)}
                       style={{ width: 80 }}
                       disabled={isActing}
                     />
@@ -448,8 +488,9 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                       iconOnly
                       icon="plus"
                       aria-label="增加项目进度"
+                      title={reachedDayLimit ? TEXT.dayLimitReached : undefined}
                       onClick={() => void handleCountQuickChange(currentBase + 1)}
-                      disabled={isActing}
+                      disabled={isActing || reachedDayLimit}
                     />
                   </Space>
                 )}
@@ -502,7 +543,12 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                 <div className="progress-task-supplement-paper__label">
                   {supplementMode === 'absolute' ? TEXT.newTotal : TEXT.increment}
                 </div>
-                <InputNumber value={supplementValue} onChange={(value) => setSupplementValue(value || 0)} style={{ flex: 1 }} />
+                <InputNumber
+                  min={supplementMode === 'absolute' ? 0 : undefined}
+                  value={supplementValue}
+                  onChange={(value) => setSupplementValue(typeof value === 'number' && Number.isFinite(value) ? value : null)}
+                  style={{ flex: 1 }}
+                />
                 <div className="progress-task-supplement-paper__unit">{unit}</div>
               </div>
             </div>

@@ -4,19 +4,32 @@ import { useFocusTimerMedia } from './useFocusTimerMedia';
 
 const createFakeAudio = () => {
   const assignedSrc: string[] = [];
+  const listeners: Record<string, Set<() => void>> = {};
   const fakeAudio = {
     currentTime: 0,
     loop: false,
     paused: true,
     volume: 1,
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
+    addEventListener: vi.fn((type: string, listener: () => void) => {
+      if (!listeners[type]) listeners[type] = new Set();
+      listeners[type].add(listener);
+    }),
+    removeEventListener: vi.fn((type: string, listener: () => void) => {
+      listeners[type]?.delete(listener);
+    }),
+    dispatchEnded: () => {
+      listeners.ended?.forEach((listener) => listener());
+    },
     pause: vi.fn(() => {
       fakeAudio.paused = true;
     }),
     play: vi.fn(async () => {
       fakeAudio.paused = false;
     }),
+    removeAttribute: vi.fn((name: string) => {
+      if (name === 'src') assignedSrc.push('');
+    }),
+    load: vi.fn(),
     get src() {
       const latest = assignedSrc.at(-1);
       return latest ? `${latest}?browser-normalized=1` : '';
@@ -84,5 +97,83 @@ describe('useFocusTimerMedia', () => {
 
     expect(fakeAudio.assignedSrc).toHaveLength(1);
     expect(fakeAudio.play).toHaveBeenCalledTimes(1);
+  });
+
+  it('replays the single track on ended in sequence/random modes and avoids same track in multi-track random mode', async () => {
+    const { result } = renderHook(() => useFocusTimerMedia({
+      initialVolume: 50,
+      onError: vi.fn(),
+      onImportFeedback: vi.fn(),
+    }));
+
+    await waitFor(() => {
+      expect(result.current.noises).toHaveLength(1);
+    });
+
+    const fakeAudio = createFakeAudio();
+    act(() => {
+      result.current.audioRef.current = fakeAudio as unknown as HTMLAudioElement;
+      result.current.setAudioMode('sequence');
+      result.current.playNoise('noise-rain');
+    });
+
+    await waitFor(() => {
+      expect(fakeAudio.play).toHaveBeenCalledTimes(1);
+    });
+
+    fakeAudio.currentTime = 42;
+    act(() => {
+      fakeAudio.dispatchEnded();
+    });
+
+    expect(fakeAudio.currentTime).toBe(0);
+    expect(fakeAudio.play).toHaveBeenCalledTimes(2);
+
+    act(() => {
+      result.current.setAudioMode('random');
+    });
+
+    fakeAudio.currentTime = 15;
+    act(() => {
+      fakeAudio.dispatchEnded();
+    });
+
+    expect(fakeAudio.currentTime).toBe(0);
+    expect(fakeAudio.play).toHaveBeenCalledTimes(3);
+  });
+
+  it('releases audio resources on unmount and cleanly stops active noise when removed', async () => {
+    const { result, unmount } = renderHook(() => useFocusTimerMedia({
+      initialVolume: 50,
+      onError: vi.fn(),
+      onImportFeedback: vi.fn(),
+    }));
+
+    await waitFor(() => {
+      expect(result.current.noises).toHaveLength(1);
+    });
+
+    const fakeAudio = createFakeAudio();
+    act(() => {
+      result.current.audioRef.current = fakeAudio as unknown as HTMLAudioElement;
+      result.current.playNoise('noise-rain');
+    });
+
+    await waitFor(() => {
+      expect(result.current.isPlayingNoise).toBe(true);
+    });
+
+    act(() => {
+      result.current.removeNoise('noise-rain');
+    });
+
+    expect(result.current.currentNoise).toBeNull();
+    expect(result.current.isPlayingNoise).toBe(false);
+    expect(fakeAudio.pause).toHaveBeenCalled();
+
+    unmount();
+    expect(fakeAudio.pause).toHaveBeenCalled();
+    expect(fakeAudio.removeAttribute).toHaveBeenCalledWith('src');
+    expect(fakeAudio.load).toHaveBeenCalled();
   });
 });

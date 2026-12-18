@@ -1,9 +1,10 @@
 import { App } from 'antd';
 import dayjs from 'dayjs';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DailyWater, WaterIntake } from '../../../types';
+import { DB_UPDATED_EVENT } from '../../../services/db';
 import WaterTracker from '../components/WaterTracker';
 import { HealthToastProvider } from '../../HealthRecord/components/HealthToast';
 
@@ -96,6 +97,10 @@ describe('WaterTracker（原型水面板）', () => {
       const record = waterRecord(dateFor(0), { goal });
       return { record, records: [record] };
     });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('renders the prototype side surface with goal controls, big figure, bar, cups, and quick actions', async () => {
@@ -373,8 +378,210 @@ describe('WaterTracker（原型水面板）', () => {
       expect(panel).toHaveAttribute('data-water-hydrated', 'true');
     });
     expect(screen.getByTestId('water-intake-scroll')).toHaveAttribute('data-record-count', '0');
-    expect(screen.getByText('今天还没有记录饮水，先喝第一口吧。')).toBeInTheDocument();
+    expect(screen.getByText('当天还没有记录饮水，先喝第一口吧。')).toBeInTheDocument();
     // 空账时撤回不可用
     expect(screen.getByTestId('water-undo')).toBeDisabled();
+  });
+
+  it('DIET-05: caps rendered cup icons while keeping numeric progress and positive goal fallback', async () => {
+    const date = dateFor(10);
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 12000 } },
+      waterRecords: [waterRecord(date, { amount: 2400, goal: 12000, intakes: [intake({ amount: 2400 })] })],
+    });
+
+    const { rerender } = renderTracker(date);
+    const panel = await waitForHydrated(date);
+
+    // 12000 mL = 60 杯，网格最多渲染 30 个水杯图标，数字进度保留 12 / 60 杯
+    expect(panel.querySelectorAll('.water-cup')).toHaveLength(30);
+    expect(panel.textContent).toContain('12 / 60 杯');
+    expect(panel.textContent).toContain('/ 12000 mL');
+
+    // 异常非正目标（0 或负数）自动回落正数目标 2000
+    const badGoalDate = dateFor(11);
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: -500 } },
+      waterRecords: [],
+    });
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <WaterTracker date={badGoalDate} />
+        </HealthToastProvider>
+      </App>,
+    );
+    const badPanel = await waitForHydrated(badGoalDate);
+    expect(badPanel.textContent).toContain('/ 2000 mL');
+  });
+
+  it('DIET-06: reloads settings on DB_UPDATED_EVENT and clears module cache on full refresh', async () => {
+    const date = dateFor(12);
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 }, schedule: { dayStartHour: 0 } },
+      waterRecords: [],
+    });
+
+    renderTracker(date);
+    const panel = await waitForHydrated(date);
+    expect(panel.textContent).toContain('/ 2000 mL');
+
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2600 }, schedule: { dayStartHour: 0 } },
+      waterRecords: [],
+    });
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'settings' } }));
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('water-tracker').textContent).toContain('/ 2600 mL');
+    });
+
+    // 全量刷新（无 detail.key）应清空缓存并刷新最新数据
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 3000 }, schedule: { dayStartHour: 0 } },
+      waterRecords: [waterRecord(date, { amount: 600, goal: 3000 })],
+    });
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT));
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('water-tracker').textContent).toContain('/ 3000 mL');
+      expect(screen.getByTestId('water-tracker').textContent).toContain('600');
+    });
+  });
+
+  it('DIET-10: drops stale date responses and serializes rapid addWater/undo clicks via mutex lock', async () => {
+    const dateA = dateFor(13);
+    const dateB = dateFor(14);
+    let resolveA: (value: unknown) => void = () => {};
+    let resolveB: (value: unknown) => void = () => {};
+    getDBMock
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveA = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveB = resolve; }));
+
+    const { rerender } = renderTracker(dateA);
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <WaterTracker date={dateB} />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    resolveB({
+      settings: { diet: { dailyWaterGoal: 2000 } },
+      waterRecords: [waterRecord(dateB, { amount: 800, intakes: [intake({ intakeId: 'b1', amount: 800 })] })],
+    });
+    await waitForHydrated(dateB);
+    expect(screen.getByTestId('water-tracker').textContent).toContain('800');
+
+    // 较旧的 dateA 延迟返回，不能覆盖 dateB
+    resolveA({
+      settings: { diet: { dailyWaterGoal: 2000 } },
+      waterRecords: [waterRecord(dateA, { amount: 400, intakes: [intake({ intakeId: 'a1', amount: 400 })] })],
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('water-tracker').textContent).toContain('800');
+    expect(screen.getByTestId('water-tracker').textContent).not.toContain('400');
+
+    // 互斥锁防连击漏加：连续点击两次 +200 mL 再点撤回，必须按序执行
+    const dateC = dateFor(15);
+    let totalAmount = 0;
+    const savedIntakes: WaterIntake[] = [];
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 } },
+      waterRecords: [],
+    });
+    let resolveFirstAdd: () => void = () => {};
+    let callIdx = 0;
+    addWaterIntakeMock.mockImplementation(async ({ amount }: { amount: number }) => {
+      callIdx += 1;
+      const currentIdx = callIdx;
+      if (currentIdx === 1) {
+        await new Promise<void>((resolve) => { resolveFirstAdd = resolve; });
+      }
+      totalAmount += amount;
+      const newIntake = intake({ intakeId: `seq-${currentIdx}`, amount, createdAt: `2026-05-01T00:00:0${currentIdx}.000Z` });
+      savedIntakes.push(newIntake);
+      const record = waterRecord(dateC, { amount: totalAmount, intakes: [...savedIntakes] });
+      return { record, records: [record] };
+    });
+    softDeleteWaterIntakeMock.mockImplementation(async ({ intakeId }: { intakeId: string }) => {
+      const idx = savedIntakes.findIndex((item) => item.intakeId === intakeId);
+      if (idx >= 0) {
+        totalAmount -= savedIntakes[idx].amount;
+        savedIntakes.splice(idx, 1);
+      }
+      const record = waterRecord(dateC, { amount: totalAmount, intakes: [...savedIntakes] });
+      return { changed: idx >= 0, record };
+    });
+
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <WaterTracker date={dateC} />
+        </HealthToastProvider>
+      </App>,
+    );
+    await waitForHydrated(dateC);
+
+    fireEvent.click(screen.getByTestId('water-quick-200'));
+    fireEvent.click(screen.getByTestId('water-quick-200'));
+
+    // 第一次未完成前，第二次不会并发进入 addWaterIntake
+    await waitFor(() => {
+      expect(addWaterIntakeMock).toHaveBeenCalledTimes(1);
+    });
+    resolveFirstAdd();
+
+    await waitFor(() => {
+      expect(addWaterIntakeMock).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('water-tracker').textContent).toContain('400');
+    });
+
+    // 再连击一次 +200 后立刻点击撤回（基于互斥锁最新态）
+    fireEvent.click(screen.getByTestId('water-quick-200'));
+    fireEvent.click(screen.getByTestId('water-undo'));
+
+    await waitFor(() => {
+      expect(softDeleteWaterIntakeMock).toHaveBeenCalledWith({ date: dateC, intakeId: 'seq-3' });
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('water-tracker').textContent).toContain('400');
+    });
+  });
+
+  it('DIET-11: renders 今日/今天 vs 当日/当天 copy with logical dayStartHour', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 4, 10, 2, 0, 0)); // 2026-05-10 02:00, dayStartHour=4 -> logical today is 2026-05-09
+
+    getDBMock.mockResolvedValue({
+      settings: { diet: { dailyWaterGoal: 2000 }, schedule: { dayStartHour: 4 } },
+      waterRecords: [],
+    });
+
+    const { rerender } = renderTracker('2026-05-09');
+    const todayPanel = await waitForHydrated('2026-05-09');
+    expect(todayPanel.textContent).toContain('今日饮水');
+    expect(screen.getByText('今日饮水记录')).toBeInTheDocument();
+    expect(screen.getByText('今天还没有记录饮水，先喝第一口吧。')).toBeInTheDocument();
+
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <WaterTracker date="2026-05-08" />
+        </HealthToastProvider>
+      </App>,
+    );
+    const historyPanel = await waitForHydrated('2026-05-08');
+    expect(historyPanel.textContent).toContain('当日饮水');
+    expect(screen.getByText('当日饮水记录')).toBeInTheDocument();
+    expect(screen.getByText('当天还没有记录饮水，先喝第一口吧。')).toBeInTheDocument();
   });
 });

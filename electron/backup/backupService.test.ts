@@ -750,4 +750,123 @@ describe('backupService', () => {
       sourceStore.close();
     }
   });
+
+  it('rejects notes path traversal in inspectBackupFile and restoreBackupFile before touching DB or existing notes', async () => {
+    const rootDir = makeTempDir();
+    const userDataDir = path.join(rootDir, 'userData');
+    const notesRoot = path.join(rootDir, 'Notes');
+    fs.mkdirSync(userDataDir, { recursive: true });
+    fs.mkdirSync(notesRoot, { recursive: true });
+    const existingNotePath = path.join(notesRoot, 'existing.md');
+    fs.writeFileSync(existingNotePath, '# keep me safe', 'utf-8');
+
+    const dbPath = path.join(userDataDir, 'lifemanager.db');
+    const store = SqliteStore.open(dbPath);
+    store.data = createBaseDBData();
+    await store.write();
+    store.close();
+
+    // First verify legitimate '..todo.md' inside notesRoot is accepted and not misclassified as traversal.
+    const validDoubleDotZip = path.join(rootDir, 'double-dot-note.zip');
+    fs.writeFileSync(path.join(notesRoot, '..todo.md'), '# valid note', 'utf-8');
+    const realService = createBackupService({
+      getUserDataDir: () => userDataDir,
+      getNotesRoot: () => notesRoot,
+      getAppVersion: () => '2.3.0',
+      getSqliteDatabase: () => null,
+      getLegacySnapshot: () => createBaseDBData(),
+      normalizeSnapshot: normalizeTestSnapshot,
+      swapMainSqliteFile: async () => {},
+      replaceAllLegacySnapshot: async () => {},
+      reconcileJournalMirror: async () => {},
+      syncFtsAfterRestore: async () => {},
+      readSafeStorePrefs: () => ({}),
+      writeSafeStorePrefs: () => {},
+    });
+    await realService.exportBackupPackage({ targetPath: validDoubleDotZip });
+    const doubleDotInspect = await realService.inspectBackupFile(validDoubleDotZip);
+    expect(doubleDotInspect.valid).toBe(true);
+
+    // Now test traversal entries returned by zip reader before any destructive swap/delete happens.
+    const dummyZipPath = path.join(rootDir, 'malicious.zip');
+    fs.writeFileSync(dummyZipPath, Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+
+    const swapMock = vi.fn(async () => {});
+    const replaceMock = vi.fn(async () => {});
+    const fakeSnapshot = createBaseDBData();
+    const manifest = {
+      formatVersion: BACKUP_FORMAT_VERSION,
+      appVersion: '2.3.0',
+      exportedAt: new Date().toISOString(),
+      storageBackend: 'json',
+      schemaVersion: SCHEMA_VERSION,
+      secretsExcluded: true,
+      summary: {
+        tasks: 1,
+        habits: 1,
+        journals: 1,
+        focusLogs: 1,
+        weeklyReviews: 1,
+        aiChatSessions: 1,
+        userProfileFields: 0,
+        memoryItems: 0,
+        notesFiles: 1,
+      },
+      entries: {
+        'db-snapshot.json': {
+          bytes: Buffer.byteLength(JSON.stringify(fakeSnapshot)),
+          sha256: crypto.createHash('sha256').update(JSON.stringify(fakeSnapshot)).digest('hex'),
+        },
+        'notes/../escaped.md': {
+          bytes: 4,
+          sha256: crypto.createHash('sha256').update('evil').digest('hex'),
+        },
+      },
+    };
+
+    vi.resetModules();
+    vi.doMock('./zipArchive', async () => {
+      const actual = await vi.importActual<typeof import('./zipArchive')>('./zipArchive');
+      return {
+        ...actual,
+        readZipBuffer: () =>
+          new Map<string, Buffer>([
+            ['manifest.json', Buffer.from(JSON.stringify(manifest), 'utf-8')],
+            ['db-snapshot.json', Buffer.from(JSON.stringify(fakeSnapshot), 'utf-8')],
+            ['notes/../escaped.md', Buffer.from('evil', 'utf-8')],
+          ]),
+      };
+    });
+
+    try {
+      const { createBackupService: createMockedBackupService } = await import('./backupService');
+      const guardedService = createMockedBackupService({
+        getUserDataDir: () => userDataDir,
+        getNotesRoot: () => notesRoot,
+        getAppVersion: () => '2.3.0',
+        getSqliteDatabase: () => null,
+        getLegacySnapshot: () => fakeSnapshot,
+        normalizeSnapshot: normalizeTestSnapshot,
+        swapMainSqliteFile: swapMock,
+        replaceAllLegacySnapshot: replaceMock,
+        reconcileJournalMirror: async () => {},
+        syncFtsAfterRestore: async () => {},
+        readSafeStorePrefs: () => ({}),
+        writeSafeStorePrefs: () => {},
+      });
+
+      const inspectResult = await guardedService.inspectBackupFile(dummyZipPath);
+      expect(inspectResult.valid).toBe(false);
+      expect(inspectResult.error).toContain('非法笔记路径');
+
+      await expect(guardedService.restoreBackupFile(dummyZipPath)).rejects.toThrow(/非法笔记路径/);
+      expect(swapMock).not.toHaveBeenCalled();
+      expect(replaceMock).not.toHaveBeenCalled();
+      expect(fs.readFileSync(existingNotePath, 'utf-8')).toBe('# keep me safe');
+      expect(fs.existsSync(path.join(rootDir, 'escaped.md'))).toBe(false);
+    } finally {
+      vi.doUnmock('./zipArchive');
+      vi.resetModules();
+    }
+  });
 });

@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { App, Popconfirm } from 'antd';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { App, Popconfirm, message as staticMessage } from 'antd';
 import dayjs from 'dayjs';
 import { applyTaskProgress, setProjectTaskStatus } from '../../../commands/taskProgress';
 import { DSTodoCheck, FigmaIcon } from '../../../components/design-system';
+import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import {
   PROJECT_KIND_META,
   PROJECT_STATUS_META,
@@ -11,6 +12,10 @@ import {
   isProjectTask,
 } from '../../../services/projectRules';
 import { resolveTaskProgressMetrics } from '../../../services/taskProgressMetrics';
+import {
+  PROJECT_PROGRESS_FULL_BLOCK_MESSAGE,
+  hasProjectReachedTarget,
+} from '../hooks/useTaskManagerActions';
 import type {
   ProjectStatus,
   Task,
@@ -66,25 +71,56 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   onTaskRefresh,
 }) => {
   const { message } = App.useApp();
+  const bodyScrollbar = useTransientScrollbar();
   const [titleDraft, setTitleDraft] = useState('');
   const [descDraft, setDescDraft] = useState('');
   const [estDraft, setEstDraft] = useState('');
   const [acting, setActing] = useState(false);
+  const titleDraftRef = useRef(titleDraft);
+  const descDraftRef = useRef(descDraft);
+  const estDraftRef = useRef(estDraft);
+  const latestTaskRef = useRef<Task | null>(task);
+  const prevTaskIdRef = useRef<string | null>(task?.id ?? null);
+  const updateQueueRef = useRef<Promise<void> | null>(null);
+
+  titleDraftRef.current = titleDraft;
+  descDraftRef.current = descDraft;
+  estDraftRef.current = estDraft;
+
+  const notifyMessage = (type: 'success' | 'error' | 'warning', text: string) => {
+    const targetFn = message?.[type];
+    if (typeof targetFn === 'function') {
+      targetFn(text);
+    } else {
+      staticMessage[type](text);
+    }
+  };
 
   useEffect(() => {
+    const nextId = task?.id ?? null;
+    const taskChanged = nextId !== prevTaskIdRef.current;
+    prevTaskIdRef.current = nextId;
+
     if (!task) {
+      latestTaskRef.current = null;
+      updateQueueRef.current = null;
       setTitleDraft('');
       setDescDraft('');
       setEstDraft('');
       return;
     }
-    setTitleDraft(task.title);
-    setDescDraft(task.description ?? '');
-    setEstDraft(String(task.estimatedTime ?? 60));
+
+    if (taskChanged || !updateQueueRef.current) {
+      latestTaskRef.current = task;
+      setTitleDraft(task.title);
+      setDescDraft(task.description ?? '');
+      setEstDraft(String(task.estimatedTime ?? 60));
+    }
   }, [task]);
 
   const projectTask = Boolean(task && isProjectTask(task));
   const isRecurringTemplate = Boolean(task && task.dateMode === 'recurring' && !task.occurrenceMeta);
+  const isRecurringOccurrence = Boolean(task && task.occurrenceMeta?.source === 'resolved-recurring-occurrence');
   const projectStatus = useMemo(
     () => (task && projectTask ? getProjectStatus(task, logicalDate) : null),
     [logicalDate, projectTask, task],
@@ -106,65 +142,139 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   const estMinutes = Math.max(5, Math.round(task.estimatedTime ?? 60));
   const focusPercent = Math.min(100, Math.round((spentMinutes / estMinutes) * 100));
 
-  const runTaskUpdate = async (nextTask: Task) => {
-    await onTaskUpdate(nextTask);
-    if (task.occurrenceMeta) {
-      await onTaskRefresh();
+  const mergePendingDrafts = (baseTask: Task): Task => {
+    if (baseTask.dateMode === 'recurring' && !baseTask.occurrenceMeta) {
+      return baseTask;
     }
+    const merged: Task = { ...baseTask };
+    const trimmedTitle = titleDraftRef.current.trim();
+    if (trimmedTitle && trimmedTitle !== baseTask.title) {
+      merged.title = trimmedTitle;
+    }
+    const nextDesc = descDraftRef.current;
+    if (nextDesc !== (baseTask.description ?? '')) {
+      merged.description = nextDesc || undefined;
+    }
+    const parsedEst = Number(estDraftRef.current);
+    if (Number.isFinite(parsedEst) && parsedEst >= 5) {
+      const clampedEst = Math.min(600, Math.round(parsedEst));
+      if (clampedEst !== baseTask.estimatedTime) {
+        merged.estimatedTime = clampedEst;
+      }
+    }
+    return merged;
+  };
+
+  const runTaskUpdate = (nextTaskOrUpdater: Task | ((baseTask: Task) => Task)): Promise<void> | void => {
+    const currentBase = mergePendingDrafts(latestTaskRef.current ?? task);
+    const resolvedNextTask = typeof nextTaskOrUpdater === 'function'
+      ? nextTaskOrUpdater(currentBase)
+      : nextTaskOrUpdater;
+    latestTaskRef.current = resolvedNextTask;
+
+    const execute = (): Promise<void> | void => {
+      const maybeUpdate = onTaskUpdate(resolvedNextTask);
+      const isThenable = Boolean(maybeUpdate && typeof (maybeUpdate as Promise<void>).then === 'function');
+      if (!isThenable && !resolvedNextTask.occurrenceMeta) {
+        return undefined;
+      }
+      return Promise.resolve(maybeUpdate).then(async () => {
+        if (resolvedNextTask.occurrenceMeta) {
+          await onTaskRefresh();
+        }
+      });
+    };
+
+    if (!updateQueueRef.current) {
+      const firstRun = execute();
+      if (!firstRun) {
+        return undefined;
+      }
+      const tracked = firstRun.finally(() => {
+        if (updateQueueRef.current === tracked) {
+          updateQueueRef.current = null;
+        }
+      });
+      updateQueueRef.current = tracked;
+      return tracked;
+    }
+
+    const chained = updateQueueRef.current
+      .catch(() => undefined)
+      .then(() => execute())
+      .finally(() => {
+        if (updateQueueRef.current === chained) {
+          updateQueueRef.current = null;
+        }
+      });
+    updateQueueRef.current = chained;
+    return chained;
   };
 
   const commitTitle = () => {
+    const baseline = latestTaskRef.current ?? task;
     if (isRecurringTemplate || acting) {
-      setTitleDraft(task.title);
+      setTitleDraft(baseline.title);
       return;
     }
-    const trimmed = titleDraft.trim();
+    const trimmed = titleDraftRef.current.trim();
     if (!trimmed) {
-      setTitleDraft(task.title);
+      setTitleDraft(baseline.title);
       return;
     }
-    if (trimmed !== task.title) {
-      void runTaskUpdate({ ...task, title: trimmed });
+    if (trimmed !== baseline.title) {
+      void runTaskUpdate((base) => ({ ...base, title: trimmed }));
     }
   };
 
   const commitDescription = () => {
+    const baseline = latestTaskRef.current ?? task;
     if (isRecurringTemplate || acting) {
-      setDescDraft(task.description ?? '');
+      setDescDraft(baseline.description ?? '');
       return;
     }
-    const nextDesc = descDraft;
-    if (nextDesc !== (task.description ?? '')) {
-      void runTaskUpdate({ ...task, description: nextDesc || undefined });
+    const nextDesc = descDraftRef.current;
+    if (nextDesc !== (baseline.description ?? '')) {
+      void runTaskUpdate((base) => ({ ...base, description: nextDesc || undefined }));
     }
   };
 
   const commitEstimatedTime = () => {
+    const baseline = latestTaskRef.current ?? task;
+    const baselineEst = Math.max(5, Math.round(baseline.estimatedTime ?? 60));
     if (isRecurringTemplate || acting) {
-      setEstDraft(String(estMinutes));
+      setEstDraft(String(baselineEst));
       return;
     }
-    const parsed = Number(estDraft);
+    const parsed = Number(estDraftRef.current);
     if (!Number.isFinite(parsed) || parsed < 5) {
-      setEstDraft(String(estMinutes));
+      setEstDraft(String(baselineEst));
       return;
     }
     const clamped = Math.min(600, Math.round(parsed));
     setEstDraft(String(clamped));
-    if (clamped !== task.estimatedTime) {
-      void runTaskUpdate({ ...task, estimatedTime: clamped });
+    if (clamped !== baseline.estimatedTime) {
+      void runTaskUpdate((base) => ({ ...base, estimatedTime: clamped }));
     }
   };
 
   const handleToggleComplete = () => {
     if (isRecurringTemplate || acting) return;
+    if (projectTask && isCompleted && hasProjectReachedTarget(task, logicalDate)) {
+      notifyMessage('warning', PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
+      return;
+    }
     const nextStatus: TaskStatus = isCompleted ? 'todo' : 'completed';
-    void runTaskUpdate({ ...task, status: nextStatus });
+    void runTaskUpdate((base) => ({ ...base, status: nextStatus }));
   };
 
   const handleStatusChange = async (value: string) => {
     if (isRecurringTemplate || acting) return;
     if (projectTask) {
+      if (value !== 'completed' && hasProjectReachedTarget(task, logicalDate)) {
+        notifyMessage('warning', PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
+        return;
+      }
       try {
         setActing(true);
         const result = await setProjectTaskStatus({
@@ -176,63 +286,63 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
           await onTaskRefresh();
         }
       } catch {
-        message?.error?.('更新项目状态失败');
+        notifyMessage('error', '更新项目状态失败');
       } finally {
         setActing(false);
       }
       return;
     }
 
-    void runTaskUpdate({ ...task, status: value as TaskStatus });
+    void runTaskUpdate((base) => ({ ...base, status: value as TaskStatus }));
   };
 
   const handleQuadrantChange = (value: string) => {
     if (isRecurringTemplate || acting) return;
-    void runTaskUpdate({
-      ...task,
+    void runTaskUpdate((base) => ({
+      ...base,
       quadrant: (value || undefined) as TaskQuadrant | undefined,
-    });
+    }));
   };
 
   const handleSceneChange = (value: string) => {
     if (isRecurringTemplate || acting) return;
-    void runTaskUpdate({
-      ...task,
+    void runTaskUpdate((base) => ({
+      ...base,
       scene: (value || undefined) as TaskScene | undefined,
-    });
+    }));
   };
 
   const handlePlanDateChange = (nextDate: string) => {
     if (isRecurringTemplate || acting) return;
     if (!nextDate) {
-      void runTaskUpdate({
-        ...task,
+      void runTaskUpdate((base) => ({
+        ...base,
         planDate: undefined,
         startDate: undefined,
         endDate: undefined,
-      });
+      }));
       return;
     }
-    void runTaskUpdate({
-      ...task,
+    void runTaskUpdate((base) => ({
+      ...base,
       dateMode: 'single',
       startDate: nextDate,
       planDate: nextDate,
       endDate: undefined,
-    });
+    }));
   };
 
   const handlePostponeToTomorrow = async () => {
     if (isRecurringTemplate || acting || isCompleted) return;
     const tomorrow = dayjs(logicalDate).add(1, 'day').format('YYYY-MM-DD');
-    await runTaskUpdate({
-      ...task,
+    await runTaskUpdate((base) => ({
+      ...base,
       dateMode: 'single',
       startDate: tomorrow,
       planDate: tomorrow,
       endDate: undefined,
-    });
-    message?.success?.('已推迟到明天');
+    }));
+    notifyMessage('success', '已推迟到明天');
   };
 
   const handleProjectProgressDelta = async (delta: number) => {
@@ -311,7 +421,11 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
         </div>
       </header>
 
-      <div className="task-manager-inspector__body">
+      <div
+        data-testid="task-manager-inspector-scroll"
+        className={`task-manager-inspector__body ${bodyScrollbar.scrollbarClassName}`}
+        onScroll={bodyScrollbar.handleScroll}
+      >
         <div className="task-manager-inspector__head-row">
           <DSTodoCheck
             size="md"
@@ -554,12 +668,12 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
 
         <footer className="task-manager-inspector__footer">
           <Popconfirm
-            title="确定移入回收站吗？"
-            description="任务可在 7 天内从回收站恢复。"
+            title={isRecurringOccurrence ? '确定跳过此次重复日程吗？' : '确定移入回收站吗？'}
+            description={isRecurringOccurrence ? '仅跳过该日期的这一次日程，不影响重复规则和其他日期。' : '任务可在 7 天内从回收站恢复。'}
             onConfirm={() => {
               void Promise.resolve(onDelete(task)).then(() => onClose());
             }}
-            okText="移入回收站"
+            okText={isRecurringOccurrence ? '跳过此次' : '移入回收站'}
             cancelText="取消"
             okButtonProps={{ danger: true }}
             classNames={{ root: 'task-manager-paper-popconfirm' }}
@@ -570,7 +684,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
               data-testid="task-manager-inspector-delete"
             >
               <FigmaIcon name="trash" size={14} />
-              <span>移入回收站</span>
+              <span>{isRecurringOccurrence ? '跳过此次重复日程' : '移入回收站'}</span>
             </button>
           </Popconfirm>
         </footer>

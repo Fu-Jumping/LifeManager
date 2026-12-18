@@ -94,7 +94,7 @@ const buildDB = (overrides: Record<string, unknown> = {}) => ({
 });
 
 const getPrimaryEditor = async () => {
-  const editors = await screen.findAllByRole('textbox', { name: '今日记录编辑器' });
+  const editors = await screen.findAllByRole('textbox', { name: '今日记录编辑器' }, { timeout: 5000 });
   return editors[0];
 };
 

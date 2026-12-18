@@ -267,4 +267,68 @@ describe('CourseDetailModal command wiring', () => {
     expect(emptyNote?.getAttribute('style')).toContain('color: var(--lm-paper-text-tertiary)');
     expect(emptyNote?.getAttribute('style')).toContain('border: 1px solid var(--lm-paper-line)');
   });
+
+  it('CAL-09: excludes soft-deleted tasks from course detail associated tasks', async () => {
+    render(
+      <CourseDetailModal
+        visible
+        onCancel={() => undefined}
+        course={{
+          id: 'course-1',
+          name: 'Linear Algebra',
+          color: '#1677ff',
+          schedule: [],
+          semesterId: 'semester-1',
+          createdAt: '2026-03-01T00:00:00.000Z',
+          updatedAt: '2026-03-01T00:00:00.000Z',
+        }}
+        schedule={{
+          id: 'schedule-1',
+          dayOfWeek: 1,
+          startTime: '09:00',
+          endTime: '10:00',
+          weekType: 'all',
+          startWeek: 1,
+          endWeek: 20,
+        }}
+        date="2026-03-16"
+        exceptions={[]}
+        tasks={[
+          {
+            id: 'deleted-course-task',
+            title: 'Deleted preview task',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            startDate: '2026-03-16',
+            planDate: '2026-03-16',
+            startTime: '09:15',
+            endTime: '09:45',
+            createdAt: '2026-03-15T00:00:00.000Z',
+            updatedAt: '2026-03-15T00:00:00.000Z',
+            deletedAt: '2026-03-16T08:00:00.000Z',
+          },
+          {
+            id: 'active-course-task',
+            title: 'Active preview task',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            startDate: '2026-03-16',
+            planDate: '2026-03-16',
+            startTime: '09:15',
+            endTime: '09:45',
+            createdAt: '2026-03-15T00:00:00.000Z',
+            updatedAt: '2026-03-15T00:00:00.000Z',
+          },
+        ]}
+        onEditCourse={() => undefined}
+        onAddTask={() => undefined}
+        onRefresh={() => undefined}
+      />,
+    );
+
+    expect(await screen.findByText('Active preview task')).toBeInTheDocument();
+    expect(screen.queryByText('Deleted preview task')).not.toBeInTheDocument();
+  });
 });

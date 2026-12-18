@@ -45,6 +45,64 @@ const isEditableTarget = (target: EventTarget | null): boolean => {
   );
 };
 
+const FOCUS_BLOCKING_LAYER_SELECTOR = [
+  'dialog[open]',
+  '.ant-modal-wrap',
+  '.ant-modal',
+  '[role="dialog"]',
+  '.ant-popover',
+  '.focus-pop[data-open="true"]',
+  '.focus-timer-panel',
+].join(', ');
+
+const isElementHidden = (element: Element): boolean => {
+  if (element.hasAttribute('hidden') || element.getAttribute('aria-hidden') === 'true') {
+    return true;
+  }
+  if (element.classList.contains('ant-popover-hidden')) {
+    return true;
+  }
+  if (element instanceof HTMLElement) {
+    if (element.style.display === 'none' || element.style.visibility === 'hidden') {
+      return true;
+    }
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    const computed = window.getComputedStyle(element);
+    if (computed.display === 'none' || computed.visibility === 'hidden') {
+      return true;
+    }
+  }
+  return false;
+};
+
+export const hasVisibleFocusOverlay = (): boolean => {
+  if (typeof document === 'undefined') return false;
+  const candidates = document.querySelectorAll(FOCUS_BLOCKING_LAYER_SELECTOR);
+  for (const element of candidates) {
+    if (element.classList.contains('focus-pop') && element.getAttribute('data-open') !== 'true') {
+      continue;
+    }
+    if (element.closest('.focus-pop:not([data-open="true"])')) {
+      continue;
+    }
+    if (element.classList.contains('focus-timer-panel') && element.getAttribute('data-state') === 'closing') {
+      continue;
+    }
+    if (element.closest('[hidden], [aria-hidden="true"], .ant-popover-hidden')) {
+      continue;
+    }
+    const hiddenModalWrap = element.closest('.ant-modal-wrap');
+    if (hiddenModalWrap && isElementHidden(hiddenModalWrap)) {
+      continue;
+    }
+    if (!isElementHidden(element)) {
+      return true;
+    }
+  }
+  return false;
+};
+
 /**
  * Zen 收栏 / 边缘唤醒 / 页面级快捷键（原型 30178-30217、31065-31182、31540-31569）。
  * 快捷键范围按决策 F-9：Space 开始暂停、M 静音、F 沉浸、Esc 层级退出、↑↓ 仅自定义倒计时 ±5 分钟。
@@ -160,6 +218,7 @@ export const useFocusZenAndShortcuts = (
       if (isEditableTarget(target)) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (target instanceof HTMLElement && target.closest('dialog[open]')) return;
+      if (hasVisibleFocusOverlay()) return;
 
       if (event.key === 'Escape') {
         if (isPopoverOpen) return;

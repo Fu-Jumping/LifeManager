@@ -4,6 +4,7 @@ import {
   countdownRepository,
   type CountdownRepository,
 } from '../repositories/countdownRepository';
+import { enqueueCollectionOp } from '../utils/commandQueue';
 
 export type CountdownSaveInput = Omit<Countdown, 'id' | 'createdAt'> & {
   id?: string;
@@ -36,45 +37,44 @@ export const createCountdownCommands = (
 ): CountdownCommands => {
   const repository = deps.countdownRepo ?? countdownRepository;
 
+  const saveCountdown: CountdownCommands['saveCountdown'] = (
+    input,
+    nowIso = new Date().toISOString(),
+  ) => enqueueCollectionOp('countdowns', async () => {
+    const countdowns = await repository.readAll();
+    const existingCountdown = input.id
+      ? countdowns.find((countdown) => countdown.id === input.id)
+      : undefined;
+    const normalizedInput: CountdownSaveInput = {
+      ...input,
+      // 决策 P-2：一句话备忘为本地可选字段，空串统一归一为缺省，避免落库残留空值。
+      motto: input.motto?.trim() || undefined,
+    };
+    const normalizedCountdown: Countdown = {
+      ...(existingCountdown ?? {}),
+      ...normalizedInput,
+      id: existingCountdown?.id ?? normalizedInput.id ?? uuidv4(),
+      createdAt: existingCountdown?.createdAt ?? normalizedInput.createdAt ?? nowIso,
+    };
+    const nextCountdowns = existingCountdown
+      ? countdowns.map((countdown) => (
+        countdown.id === normalizedCountdown.id ? normalizedCountdown : countdown
+      ))
+      : [...countdowns, normalizedCountdown];
+
+    await repository.writeAll(nextCountdowns);
+
+    return {
+      countdown: normalizedCountdown,
+      countdowns: nextCountdowns,
+      created: !existingCountdown,
+    };
+  });
+
   return {
-    saveCountdown: async (input, nowIso = new Date().toISOString()) => {
-      const countdowns = await repository.readAll();
-      const existingCountdown = input.id
-        ? countdowns.find((countdown) => countdown.id === input.id)
-        : undefined;
-      const normalizedInput: CountdownSaveInput = {
-        ...input,
-        // 决策 P-2：一句话备忘为本地可选字段，空串统一归一为缺省，避免落库残留空值。
-        motto: input.motto?.trim() || undefined,
-      };
-      const normalizedCountdown: Countdown = {
-        ...(existingCountdown ?? {}),
-        ...normalizedInput,
-        id: existingCountdown?.id ?? normalizedInput.id ?? uuidv4(),
-        createdAt: existingCountdown?.createdAt ?? normalizedInput.createdAt ?? nowIso,
-      };
-      const nextCountdowns = existingCountdown
-        ? countdowns.map((countdown) => (
-          countdown.id === normalizedCountdown.id ? normalizedCountdown : countdown
-        ))
-        : [...countdowns, normalizedCountdown];
-
-      await repository.writeAll(nextCountdowns);
-
-      return {
-        countdown: normalizedCountdown,
-        countdowns: nextCountdowns,
-        created: !existingCountdown,
-      };
-    },
-    createCountdown: async (input, nowIso) => {
-      const result = await createCountdownCommands({ countdownRepo: repository }).saveCountdown(
-        input,
-        nowIso,
-      );
-      return result;
-    },
-    deleteCountdown: async (countdownId) => {
+    saveCountdown,
+    createCountdown: (input, nowIso) => saveCountdown(input, nowIso),
+    deleteCountdown: (countdownId) => enqueueCollectionOp('countdowns', async () => {
       const countdowns = await repository.readAll();
       const countdown = countdowns.find((item) => item.id === countdownId);
       if (!countdown) {
@@ -89,7 +89,7 @@ export const createCountdownCommands = (
         countdown,
         countdowns: nextCountdowns,
       };
-    },
+    }),
   };
 };
 

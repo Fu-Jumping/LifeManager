@@ -72,8 +72,18 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
   const rangeSummaryExportComponentRef = useRef<RangeSummaryExportComponentType | null>(null);
   const [activeExportRequest, setActiveExportRequest] = useState<ExportRenderRequest | null>(null);
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const messageRef = useRef(message);
+  const onInitialCategoryConsumedRef = useRef(onInitialCategoryConsumed);
   const startOfWeek = (data?.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
   const dayStartHour = data?.settings?.schedule?.dayStartHour ?? 0;
+
+  useEffect(() => {
+    messageRef.current = message;
+  }, [message]);
+
+  useEffect(() => {
+    onInitialCategoryConsumedRef.current = onInitialCategoryConsumed;
+  }, [onInitialCategoryConsumed]);
 
   const loadData = useCallback(async () => {
     const dbData = await getDB();
@@ -96,17 +106,13 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
         });
       } catch (error) {
         console.error('Failed to load statistics db', error);
-        message.error('读取统计数据失败');
+        messageRef.current.error('读取统计数据失败');
       } finally {
         if (!cancelled) {
           setLoading(false);
         }
       }
     })();
-
-    if (initialCategoryKey) {
-      onInitialCategoryConsumed?.();
-    }
 
     const handleDbUpdate = () => {
       void loadData();
@@ -117,7 +123,13 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
       cancelled = true;
       window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
     };
-  }, [initialCategoryKey, loadData, message, onInitialCategoryConsumed]);
+  }, [loadData]);
+
+  useEffect(() => {
+    if (!loading && data && initialCategoryKey) {
+      onInitialCategoryConsumedRef.current?.();
+    }
+  }, [loading, data, initialCategoryKey]);
 
   useEffect(() => {
     setDateRange((currentRange) => resolveStatisticsRangeForType({
@@ -295,6 +307,7 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
       />
       <StatExportModal
         open={exportModalOpen}
+        rangeType={rangeType}
         exporting={activeExportRequest !== null}
         onConfirm={handleExport}
         onClose={() => setExportModalOpen(false)}

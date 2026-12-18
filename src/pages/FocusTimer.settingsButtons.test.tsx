@@ -1,6 +1,6 @@
 import React from 'react';
 import { App as AntdApp } from 'antd';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -281,5 +281,93 @@ describe('FocusTimer settings buttons', () => {
         width: 260,
       });
     });
+  });
+
+  it('positions settings panel upward from bottom dock buttons with viewport clamping in normal and fullscreen modes', async () => {
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('focus-timer-root')) {
+        return { left: 0, top: 0, width: 1200, height: 800, right: 1200, bottom: 800, x: 0, y: 0, toJSON: () => ({}) };
+      }
+      if (this.getAttribute('data-focus-settings-trigger') === 'true') {
+        return { left: 1050, top: 730, width: 90, height: 36, right: 1140, bottom: 766, x: 1050, y: 730, toJSON: () => ({}) };
+      }
+      return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) };
+    });
+
+    render(
+      <AntdApp>
+        <FocusTimer />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTitle('背景图设置'));
+    const panel = await screen.findByTestId('focus-settings-popover');
+
+    // rootHeight(800) - (anchorTop(730) - rootTop(0)) + 10 = 80
+    expect(panel.style.bottom).toBe('80px');
+    expect(panel.style.top).toBe('');
+    // Clamped inside rootWidth(1200) - width(380) - margin(12) = 808
+    expect(panel.style.left).toBe('808px');
+    expect(Number.parseInt(panel.style.maxHeight, 10)).toBeGreaterThanOrEqual(160);
+
+    fireEvent.click(screen.getByTitle('进入全屏专注'));
+    expect(await screen.findByTestId('focus-fullscreen-scene')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTitle('显示设置'));
+    const fullscreenPanel = await screen.findByTestId('focus-settings-popover');
+    expect(fullscreenPanel.style.bottom).toBe('80px');
+    expect(fullscreenPanel.style.left).toBe('808px');
+
+    rectSpy.mockRestore();
+  });
+
+  it('closes local timer popover on Esc in fullscreen without exiting fullscreen, and prevents narrow-rail collapse on Esc when popover is open', async () => {
+    const originalWidth = window.innerWidth;
+    window.innerWidth = 800;
+
+    try {
+    const { container } = render(
+      <AntdApp>
+        <FocusTimer />
+      </AntdApp>,
+    );
+
+    // Narrow viewport: open canvas timer popover, Esc closes popover without collapsing left rail
+    const shell = await screen.findByTestId('focus-paper-scene');
+    fireEvent.click(screen.getByTestId('focus-dock-timer'));
+    expect(screen.getByTestId('focus-timer-pop')).toHaveAttribute('data-open', 'true');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.getByTestId('focus-timer-pop')).not.toHaveAttribute('data-open', 'true');
+    });
+    expect(shell).not.toHaveClass('is-rail-hidden');
+
+    // Fullscreen: open timer popover, first Esc closes popover, second Esc exits fullscreen
+    fireEvent.click(screen.getByTitle('进入全屏专注'));
+    expect(await screen.findByTestId('focus-fullscreen-scene')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('focus-dock-timer'));
+    expect(screen.getByTestId('focus-timer-pop')).toHaveAttribute('data-open', 'true');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.getByTestId('focus-timer-pop')).not.toHaveAttribute('data-open', 'true');
+    });
+    expect(screen.getByTestId('focus-fullscreen-scene')).toBeInTheDocument();
+
+    vi.useFakeTimers();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    const root = container.querySelector('.focus-timer-root') as HTMLElement;
+    expect(root).toHaveAttribute('data-fullscreen-transition', 'exiting');
+    await act(async () => {
+      vi.advanceTimersByTime(360);
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('focus-paper-scene')).toBeInTheDocument();
+    vi.useRealTimers();
+    } finally {
+      window.innerWidth = originalWidth;
+    }
   });
 });

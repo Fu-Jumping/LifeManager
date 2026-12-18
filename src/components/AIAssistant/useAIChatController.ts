@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type {
   AIAssistantDefaultToolState,
   AIActionExecution,
@@ -197,6 +197,7 @@ export const useAIChatController = (
 
   const runGenerationRef = useRef(0);
   const activeRunRef = useRef<ActiveChatRunState | null>(null);
+  const chatBusyRef = useRef(false);
 
   // 挂载态（流式#5）：flush 定时器回调与轮次收口在卸载后不再触发 setState。
   const mountedRef = useRef(true);
@@ -211,7 +212,7 @@ export const useAIChatController = (
   // 流式#1 渲染收敛：命令回调经 latest-ref 读取 options，方法引用跨渲染稳定，
   // 页面侧以这些方法为依赖的 useCallback 不会被 options 字面量逐渲染重建击穿。
   const optionsRef = useRef(options);
-  useEffect(() => {
+  useLayoutEffect(() => {
     optionsRef.current = options;
   });
 
@@ -289,6 +290,7 @@ export const useAIChatController = (
       blocks: [{ kind: 'text', text }],
     };
 
+    chatBusyRef.current = true;
     setChatBusy(true);
     setMessages((current) => [...current, optimisticMessage]);
     if (typeof overrideText !== 'string') {
@@ -473,6 +475,20 @@ export const useAIChatController = (
       }
       runState.settled = true;
       if (result) {
+        const normalizedAssistantMessage: AIChatMessage = (
+          result.cancelled
+          && result.assistantMessage.blocks.length === 0
+          && !(result.assistantMessage.text ?? '').trim()
+        )
+          ? {
+              ...result.assistantMessage,
+              text: '本次生成已取消。',
+              blocks: [
+                { kind: 'text', text: '本次生成已取消。' },
+                { kind: 'warning', warnings: ['回复生成已取消'] },
+              ],
+            }
+          : result.assistantMessage;
         // 单次 setMessages 完成收口：同一回调里过滤乐观用户消息与流式占位消息，
         // 再 push 编排器正式结果。占位与正式 assistant 消息共用同一 id，React 在
         // 同一轮渲染里按 key 调和 → 组件实例保留、只更新 props，不重挂载，
@@ -481,7 +497,7 @@ export const useAIChatController = (
           const settled = current.filter((message) => (
             message.id !== optimisticId && message.id !== assistantMessageId
           ));
-          return [...settled, result.userMessage, result.assistantMessage];
+          return [...settled, result.userMessage, normalizedAssistantMessage];
         });
         if (!result.cancelled) {
           if (result.proposals) {
@@ -526,6 +542,7 @@ export const useAIChatController = (
       clearFlushTimer();
       if (activeRunRef.current === runState) {
         activeRunRef.current = null;
+        chatBusyRef.current = false;
         setChatBusy(false);
       }
     }
@@ -552,6 +569,7 @@ export const useAIChatController = (
       return [...remaining, settled.userMessage, settled.assistantMessage];
     });
     setStreamVersion((current) => current + 1);
+    chatBusyRef.current = false;
     setChatBusy(false);
 
     void Promise.resolve(
@@ -572,6 +590,9 @@ export const useAIChatController = (
   }, []);
 
   const clearContext = useCallback(async () => {
+    if (chatBusyRef.current || activeRunRef.current) {
+      return;
+    }
     await optionsRef.current.onClearContext?.();
     setMessages((current) => current.map((message) => ({
       ...message,

@@ -27,6 +27,15 @@ import {
   resolveStartupAppearance,
   resolveThemeAccentByTime,
 } from '../shared/startupTheme';
+import { formatLogicalDate } from '../utils/logicalDate';
+
+type InternalTempColorModeOverride = TempColorModeOverride & {
+  cycleKey?: string;
+};
+
+const getScheduleCycleKey = (now: Date): string => (
+  `${formatLogicalDate(now, 7)}:${getScheduleHalfDaySlot(now)}`
+);
 
 const PAPER_FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif";
 const SYSTEM_DARK_MEDIA_QUERY = '(prefers-color-scheme: dark)';
@@ -358,7 +367,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [userTheme, setUserTheme] = useState<AppSettings['general']['theme']>(
     initialSnapshot?.userTheme ?? initialThemeAccent,
   );
-  const [tempColorOverride, setTempColorOverride] = useState<TempColorModeOverride | null>(null);
+  const [tempColorOverride, setTempColorOverride] = useState<InternalTempColorModeOverride | null>(null);
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => readSystemPrefersDark());
   const [clockTick, setClockTick] = useState<number>(0);
 
@@ -457,18 +466,37 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       return undefined;
     }
 
-    const timer = window.setInterval(() => {
+    const syncClockAndScheduleOverride = () => {
       setClockTick((tick) => tick + 1);
       if (tempColorOverride?.pref === 'schedule') {
-        const currentSlot = getScheduleHalfDaySlot(new Date());
-        if (tempColorOverride.slot !== currentSlot) {
+        const now = new Date();
+        const currentSlot = getScheduleHalfDaySlot(now);
+        const currentCycleKey = getScheduleCycleKey(now);
+        if (
+          tempColorOverride.slot !== currentSlot
+          || (tempColorOverride.cycleKey !== undefined && tempColorOverride.cycleKey !== currentCycleKey)
+        ) {
           triggerThemeTransition();
           setTempColorOverride(null);
         }
       }
-    }, CLOCK_POLL_INTERVAL_MS);
+    };
 
-    return () => window.clearInterval(timer);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncClockAndScheduleOverride();
+      }
+    };
+
+    const timer = window.setInterval(syncClockAndScheduleOverride, CLOCK_POLL_INTERVAL_MS);
+    window.addEventListener('focus', syncClockAndScheduleOverride);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', syncClockAndScheduleOverride);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, [colorModePref, themeTimeAuto, tempColorOverride, triggerThemeTransition]);
 
   const nowForRender = useMemo(() => {
@@ -482,7 +510,11 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
     if (tempColorOverride.pref === 'schedule') {
       const currentSlot = getScheduleHalfDaySlot(nowForRender);
-      if (tempColorOverride.slot !== currentSlot) {
+      const currentCycleKey = getScheduleCycleKey(nowForRender);
+      if (
+        tempColorOverride.slot !== currentSlot
+        || (tempColorOverride.cycleKey !== undefined && tempColorOverride.cycleKey !== currentCycleKey)
+      ) {
         return null;
       }
     }
@@ -557,8 +589,9 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
 
       const slot = getScheduleHalfDaySlot(now);
+      const cycleKey = getScheduleCycleKey(now);
       const nextBoundary = slot === 'day' ? '今晚 19:00' : '明早 07:00';
-      setTempColorOverride({ pref: 'schedule', mode: nextMode, slot });
+      setTempColorOverride({ pref: 'schedule', mode: nextMode, slot, cycleKey });
       return {
         mode: nextMode,
         message: `已临时切为「${nextLabel}」，将在${nextBoundary}恢复昼夜自动`,

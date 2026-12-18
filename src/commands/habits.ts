@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import type { Habit, HabitRecord } from '../types';
 import { habitRepository, type HabitRepository } from '../repositories/habitRepository';
+import { enqueueCollectionOp } from '../utils/commandQueue';
 import { findActiveHabitRecord } from '../utils/syncFilters';
 
 export interface UpsertHabitRecordInput {
@@ -41,6 +42,9 @@ export interface SoftDeleteHabitRecordResult {
   records: HabitRecord[];
 }
 
+const normalizeHabitGoal = (goal: unknown): number =>
+  typeof goal === 'number' && Number.isFinite(goal) && goal > 0 ? goal : 1;
+
 export const createHabitCommands = (
   deps: { habitRepository?: HabitRepository } = {},
 ): HabitCommands => {
@@ -53,6 +57,7 @@ export const createHabitCommands = (
   ): Habit => ({
     ...(existingHabit ?? {}),
     ...habit,
+    goal: normalizeHabitGoal(habit.goal),
     archived: habit.archived ?? existingHabit?.archived ?? false,
     createdAt: habit.createdAt ?? existingHabit?.createdAt ?? nowIso,
     updatedAt: nowIso,
@@ -60,138 +65,144 @@ export const createHabitCommands = (
   });
 
   return {
-    upsertHabitRecord: async (input, nowIso = new Date().toISOString()) => {
-      const [habits, records] = await Promise.all([
-        repository.readHabits(),
-        repository.readHabitRecords(),
-      ]);
-      const habit = habits.find((item) => item.id === input.habitId);
+    upsertHabitRecord: (input, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('habitRecords', async () => {
+        const [habits, records] = await Promise.all([
+          repository.readHabits(),
+          repository.readHabitRecords(),
+        ]);
+        const habit = habits.find((item) => item.id === input.habitId);
 
-      const existing = input.id
-        ? records.find((record) => record.id === input.id)
-        : findActiveHabitRecord(records, input.habitId, input.date)
-          ?? [...records]
-            .reverse()
-            .find(
-              (record) => record.habitId === input.habitId && record.date === input.date,
-            );
+        const existing = input.id
+          ? records.find((record) => record.id === input.id)
+          : findActiveHabitRecord(records, input.habitId, input.date)
+            ?? [...records]
+              .reverse()
+              .find(
+                (record) => record.habitId === input.habitId && record.date === input.date,
+              );
 
-      const completed = habit ? input.value >= habit.goal : existing?.completed ?? false;
-      const record: HabitRecord = existing
-        ? {
-            ...existing,
-            habitId: input.habitId,
-            date: input.date,
-            value: input.value,
-            completed,
-            note: input.note,
-            createdAt: existing.createdAt ?? nowIso,
-            updatedAt: nowIso,
-            deletedAt: null,
-          }
-        : {
-            id: input.id ?? uuidv4(),
-            habitId: input.habitId,
-            date: input.date,
-            value: input.value,
-            completed,
-            note: input.note,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-            deletedAt: null,
-          };
+        const completed = habit
+          ? input.value >= normalizeHabitGoal(habit.goal)
+          : existing?.completed ?? false;
+        const record: HabitRecord = existing
+          ? {
+              ...existing,
+              habitId: input.habitId,
+              date: input.date,
+              value: input.value,
+              completed,
+              note: input.note,
+              createdAt: existing.createdAt ?? nowIso,
+              updatedAt: nowIso,
+              deletedAt: null,
+            }
+          : {
+              id: input.id ?? uuidv4(),
+              habitId: input.habitId,
+              date: input.date,
+              value: input.value,
+              completed,
+              note: input.note,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+              deletedAt: null,
+            };
 
-      const nextRecords = existing
-        ? records.map((item) => (item.id === existing.id ? record : item))
-        : [...records, record];
+        const nextRecords = existing
+          ? records.map((item) => (item.id === existing.id ? record : item))
+          : [...records, record];
 
-      await repository.writeHabitRecords(nextRecords);
-
-      return {
-        record,
-        records: nextRecords,
-      };
-    },
-    softDeleteHabitRecord: async (recordId, nowIso = new Date().toISOString()) => {
-      const records = await repository.readHabitRecords();
-      let changed = false;
-      let deletedRecord: HabitRecord | undefined;
-
-      const nextRecords = records.map((record) => {
-        if (record.id !== recordId || record.deletedAt) {
-          return record;
-        }
-
-        changed = true;
-        deletedRecord = {
-          ...record,
-          updatedAt: nowIso,
-          deletedAt: nowIso,
-        };
-        return deletedRecord;
-      });
-
-      if (changed) {
         await repository.writeHabitRecords(nextRecords);
-      }
 
-      return {
-        changed,
-        record: deletedRecord,
-        records: changed ? nextRecords : records,
-      };
-    },
-    saveHabit: async (habit, nowIso = new Date().toISOString()) => {
-      const habits = await repository.readHabits();
-      const existingHabit = habits.find((item) => item.id === habit.id);
-      const normalizedHabit = normalizeHabitForSave(habit, nowIso, existingHabit);
-      const created = !existingHabit;
-      const nextHabits = existingHabit
-        ? habits.map((item) => (item.id === normalizedHabit.id ? normalizedHabit : item))
-        : [...habits, normalizedHabit];
+        return {
+          record,
+          records: nextRecords,
+        };
+      }),
+    softDeleteHabitRecord: (recordId, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('habitRecords', async () => {
+        const records = await repository.readHabitRecords();
+        let changed = false;
+        let deletedRecord: HabitRecord | undefined;
 
-      await repository.writeHabits(nextHabits);
+        const nextRecords = records.map((record) => {
+          if (record.id !== recordId || record.deletedAt) {
+            return record;
+          }
 
-      return {
-        habit: normalizedHabit,
-        habits: nextHabits,
-        created,
-      };
-    },
-    archiveHabit: async (habitId, nowIso = new Date().toISOString()) => {
-      const habits = await repository.readHabits();
-      let changed = false;
-      let archivedHabit: Habit | undefined;
+          changed = true;
+          deletedRecord = {
+            ...record,
+            updatedAt: nowIso,
+            deletedAt: nowIso,
+          };
+          return deletedRecord;
+        });
 
-      const nextHabits = habits.map((habit) => {
-        if (habit.id !== habitId) {
-          return habit;
+        if (changed) {
+          await repository.writeHabitRecords(nextRecords);
         }
 
-        archivedHabit =
-          habit.archived && habit.deletedAt
-            ? habit
-            : {
-                ...habit,
-                archived: true,
-                updatedAt: nowIso,
-                deletedAt: nowIso,
-              };
+        return {
+          changed,
+          record: deletedRecord,
+          records: changed ? nextRecords : records,
+        };
+      }),
+    saveHabit: (habit, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('habits', async () => {
+        const habits = await repository.readHabits();
+        const existingHabit = habits.find((item) => item.id === habit.id);
+        const normalizedHabit = normalizeHabitForSave(habit, nowIso, existingHabit);
+        const created = !existingHabit;
+        const nextHabits = existingHabit
+          ? habits.map((item) => (item.id === normalizedHabit.id ? normalizedHabit : item))
+          : [...habits, normalizedHabit];
 
-        changed = !(habit.archived && habit.deletedAt);
-        return archivedHabit;
-      });
-
-      if (changed) {
         await repository.writeHabits(nextHabits);
-      }
 
-      return {
-        changed,
-        habit: archivedHabit,
-        habits: changed ? nextHabits : habits,
-      };
-    },
+        return {
+          habit: normalizedHabit,
+          habits: nextHabits,
+          created,
+        };
+      }),
+    archiveHabit: (habitId, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('habits', async () => {
+        const habits = await repository.readHabits();
+        let changed = false;
+        let archivedHabit: Habit | undefined;
+
+        const nextHabits = habits.map((habit) => {
+          if (habit.id !== habitId) {
+            return habit;
+          }
+
+          archivedHabit =
+            habit.archived && habit.deletedAt
+              ? habit
+              : {
+                  ...habit,
+                  archived: true,
+                  updatedAt: nowIso,
+                  deletedAt: nowIso,
+                };
+
+          changed = !(habit.archived && habit.deletedAt);
+          return archivedHabit;
+        });
+
+        if (changed) {
+          await repository.writeHabits(nextHabits);
+        }
+
+        return {
+          changed,
+          habit: archivedHabit,
+          habits: changed ? nextHabits : habits,
+        };
+      }),
   };
 };
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -67,5 +67,45 @@ describe('FocusTimerBackgroundPanel', () => {
     expect(focusTimerPaperSceneCss).toMatch(
       /\.focus-background-panel__thumb\.is-selected\s*\{[\s\S]*box-shadow:\s*0 0 0 2px var\(--lm-paper-accent-soft\)/,
     );
+  });
+
+  it('highlights custom rotate chip and reveals custom interval input immediately on click', () => {
+    const TestHost: React.FC = () => {
+      const [bgMode, setBgMode] = React.useState<'static' | 'random_timer'>('static');
+      const [interval, setIntervalValue] = React.useState(1);
+
+      return (
+        <FocusTimerBackgroundPanel
+          backgrounds={[{ id: 'bg-1', name: 'bg.png', path: 'file:///D:/Focus/bg.png', isCustom: true }]}
+          currentBg="bg-1"
+          bgMode={bgMode}
+          bgTimerInterval={interval}
+          onBgModeChange={setBgMode}
+          onBgTimerIntervalChange={setIntervalValue}
+          onImportFiles={() => void 0}
+          onImportFolder={() => void 0}
+          onClearBackground={() => void 0}
+          onSelectBackground={() => void 0}
+          onRemoveBackground={() => void 0}
+          makeThumbUrl={(src) => src}
+        />
+      );
+    };
+
+    const { container } = render(<TestHost />);
+
+    const customBtn = screen.getByRole('button', { name: '自定义' });
+    const oneMinuteBtn = screen.getByRole('button', { name: '1分钟' });
+    const customBox = container.querySelector('#focus-bg-rotate-custom') as HTMLElement;
+
+    expect(customBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(customBox).toHaveAttribute('hidden');
+
+    fireEvent.click(customBtn);
+
+    expect(customBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(customBtn).toHaveClass('is-active');
+    expect(oneMinuteBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(customBox).not.toHaveAttribute('hidden');
   });
 });

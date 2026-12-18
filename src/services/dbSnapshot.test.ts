@@ -71,4 +71,25 @@ describe('dbSnapshot single-flight', () => {
     await expect(prewarmRawDbSnapshot()).resolves.toBeUndefined();
     expect(dbRead).toHaveBeenCalledTimes(1);
   });
+
+  it('does not clear a newer inflight snapshot promise when a previously invalidated promise rejects', async () => {
+    let rejectFirst!: (err: Error) => void;
+    const firstPromise = new Promise<Record<string, unknown>>((_, reject) => {
+      rejectFirst = reject;
+    });
+    const dbRead = vi.fn<() => Promise<Record<string, unknown>>>()
+      .mockReturnValueOnce(firstPromise)
+      .mockResolvedValueOnce({ tasks: [{ id: 'fresh' }] });
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = { dbRead };
+
+    const staleRead = readRawDbSnapshot();
+    resetRawDbSnapshotForTests();
+    const freshRead = readRawDbSnapshot();
+
+    rejectFirst(new Error('stale failure'));
+    await expect(staleRead).rejects.toThrow('stale failure');
+    await expect(freshRead).resolves.toEqual({ tasks: [{ id: 'fresh' }] });
+    await expect(readRawDbSnapshot()).resolves.toEqual({ tasks: [{ id: 'fresh' }] });
+    expect(dbRead).toHaveBeenCalledTimes(2);
+  });
 });

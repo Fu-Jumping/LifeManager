@@ -622,6 +622,7 @@ describe('main window bootstrap', () => {
 
     expect(ipcMainMock.handle.mock.calls.map(([channel]) => channel)).toEqual(expect.arrayContaining([
       'focus-session:get-snapshot',
+      'focus-session:set-idle-preview',
       'focus-session:start',
       'focus-session:pause',
       'focus-session:resume',
@@ -835,6 +836,40 @@ describe('main window bootstrap', () => {
     expect(win?.webContents.send).toHaveBeenCalledWith('focus-session:snapshot', expect.objectContaining({
       status: 'running',
       displayTime: '00:00',
+    }));
+  });
+
+  it('syncs focus idle preview through focus-session:set-idle-preview without starting a session', async () => {
+    await import('./main');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const win = browserWindowInstances[0];
+    const setIdlePreviewHandler = ipcMainMock.handle.mock.calls.find(
+      ([channel]) => channel === 'focus-session:set-idle-preview',
+    )?.[1] as
+      | ((event: unknown, preview: unknown) => { status?: string; mode?: string; displayTime?: string })
+      | undefined;
+
+    expect(setIdlePreviewHandler).toBeTruthy();
+
+    const snapshot = setIdlePreviewHandler?.({}, {
+      mode: 'pomodoro',
+      customMinutes: 25,
+      initialTimeSeconds: 1500,
+      selection: { type: 'custom', label: '阅读' },
+    });
+
+    expect(snapshot).toEqual(expect.objectContaining({
+      status: 'idle',
+      mode: 'pomodoro',
+      displayTime: '25:00',
+      selection: { type: 'custom', label: '阅读' },
+    }));
+    expect(win?.webContents.send).toHaveBeenCalledWith('focus-session:snapshot', expect.objectContaining({
+      status: 'idle',
+      mode: 'pomodoro',
+      displayTime: '25:00',
     }));
   });
 

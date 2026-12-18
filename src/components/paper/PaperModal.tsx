@@ -196,6 +196,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   const closeMotionFrameRef = useRef<number | null>(null);
   const measureFrameRef = useRef<number | null>(null);
   const heightTransitionReadyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevOpenRef = useRef(open);
   const [isPresented, setIsPresented] = useState(open);
   const [isClosing, setIsClosing] = useState(false);
   const [isCloseActive, setIsCloseActive] = useState(false);
@@ -309,8 +310,12 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   }, [clearCloseMotionFrame, clearCloseMotionStyle, clearCloseTimer, isClosing, onBeforeClose, onClose, prefersReducedMotion]);
 
   useEffect(() => {
+    const prevOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+    const reopened = !prevOpen && open;
+
     if (open) {
-      if (isClosing && closeTimerRef.current) return;
+      if (!reopened && isClosing && closeTimerRef.current) return;
 
       clearCloseTimer();
       clearCloseMotionStyle();
@@ -323,6 +328,8 @@ export const PaperModal: React.FC<PaperModalProps> = ({
     if (!isPresented || isClosing) return;
 
     if (prefersReducedMotion()) {
+      clearCloseTimer();
+      clearCloseMotionStyle();
       setIsClosing(false);
       setIsCloseActive(false);
       setIsPresented(false);
@@ -344,7 +351,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
       setIsClosing(false);
       setIsCloseActive(false);
     }, PAPER_MODAL_CLOSE_MOTION_MS);
-  }, [clearCloseMotionStyle, clearCloseTimer, isClosing, isPresented, open, prefersReducedMotion]);
+  }, [clearCloseMotionFrame, clearCloseMotionStyle, clearCloseTimer, isClosing, isPresented, open, prefersReducedMotion]);
 
   useEffect(() => {
     if (!isCloseActive || prefersReducedMotion() || typeof window === 'undefined') return undefined;

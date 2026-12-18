@@ -132,4 +132,46 @@ describe('Paper components', () => {
     fireEvent.click(closeBtn);
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
+
+  it('cancels pending close timer when reopened within 560ms so the reopened modal stays open', async () => {
+    const { act } = await import('@testing-library/react');
+    vi.useFakeTimers();
+    const onClose = vi.fn();
+
+    try {
+      const { rerender } = render(
+        <PaperModal open title="快开快关弹窗" onClose={onClose}>
+          弹窗内容
+        </PaperModal>,
+      );
+
+      expect(screen.getByRole('dialog', { name: '快开快关弹窗' })).toBeInTheDocument();
+
+      rerender(
+        <PaperModal open={false} title="快开快关弹窗" onClose={onClose}>
+          弹窗内容
+        </PaperModal>,
+      );
+
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+
+      rerender(
+        <PaperModal open title="快开快关弹窗" onClose={onClose}>
+          弹窗内容
+        </PaperModal>,
+      );
+
+      act(() => {
+        vi.advanceTimersByTime(600);
+      });
+
+      expect(screen.getByRole('dialog', { name: '快开快关弹窗' })).toBeInTheDocument();
+      expect(document.querySelector('.paper-modal--closing')).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

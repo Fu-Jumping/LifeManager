@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom';
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import MarkdownReadRenderer from '../MarkdownReadRenderer';
 import {
@@ -124,5 +124,29 @@ describe('MarkdownReadRenderer', () => {
     expect(markdownCodeBlockLanguages.ts).toBe('TypeScript');
     expect(markdownCodeBlockLanguages.md).toBe('Markdown');
     expect(markdownCodeBlockLanguages.bash).toBe('Bash');
+  });
+
+  it('disables lazy loading and waits for valid images to load or error before calling onRendered in export mode', async () => {
+    const onRendered = vi.fn();
+    render(
+      <MarkdownReadRenderer
+        markdown="unsafe-resource-fixture"
+        variant="export"
+        onRendered={onRendered}
+      />,
+    );
+
+    const images = screen.getAllByRole('img');
+    // Unsafe image has src removed; safe image has eager loading and is still pending
+    expect(images[0]).not.toHaveAttribute('src');
+    expect(images[1]).toHaveAttribute('src', 'https://example.com/image.png');
+    expect(images[1]).toHaveAttribute('loading', 'eager');
+    expect(onRendered).not.toHaveBeenCalled();
+
+    // Firing error/load on the valid image settles and triggers onRendered
+    fireEvent.error(images[1]);
+    await waitFor(() => {
+      expect(onRendered).toHaveBeenCalledTimes(1);
+    });
   });
 });

@@ -16,6 +16,8 @@ import MarkdownEditor from '../../../components/MarkdownEditor';
 import { PaperModal } from '../../../components/paper/Paper';
 import { DSButton, DSCheckbox, DSGhostButton, DSTag, DSTextarea, FigmaIcon } from '../../../components/design-system';
 import { formatDuration, formatWeekday } from '../../../utils/timeUtils';
+import { resolveLogicalDate } from '../../../utils/logicalDate';
+import { getWeekRange } from '../utils';
 import { useTheme } from '../../../context/ThemeContext';
 import appIconUrl from '../../../assets/logo.ico';
 import { buildExportHtml2CanvasOptions, captureElementToPngDataUrl, ExportTooLargeError } from '../../../utils/exportCapture';
@@ -35,6 +37,8 @@ interface WeeklyReviewModalProps {
     onCancel: () => void;
     startDate: dayjs.Dayjs; // Start of the week (Monday)
     endDate: dayjs.Dayjs;   // End of the week (Sunday)
+    dayStartHour?: number;
+    startOfWeek?: 0 | 1;
     onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
 }
 
@@ -126,6 +130,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     onCancel,
     startDate,
     endDate,
+    dayStartHour,
+    startOfWeek,
 }) => {
     const { currentTheme } = useTheme();
     const { message, modal } = App.useApp();
@@ -145,7 +151,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     
     // View State
     const [currentViewStart, setCurrentViewStart] = useState(startDate);
-    
+    const propStartStr = startDate.format('YYYY-MM-DD');
+    const prevVisibleRef = useRef(false);
+    const prevPropStartStrRef = useRef(propStartStr);
+
     // Task Management
     const [isTaskModalVisible, setIsTaskModalVisible] = useState(false);
     const [editingTask, setEditingTask] = useState<Task | null>(null);
@@ -153,7 +162,16 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
 
     const startStr = currentViewStart.format('YYYY-MM-DD');
     const endStr = currentViewStart.add(6, 'day').format('YYYY-MM-DD');
-    const isReadOnly = currentViewStart.isBefore(startDate, 'day'); // Read-only if viewing past week relative to "Current Week"
+    const resolvedDayStartHour = dayStartHour ?? data?.settings?.schedule?.dayStartHour;
+    const resolvedStartOfWeek = (startOfWeek ?? data?.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
+    const logicalToday = resolveLogicalDate(undefined, resolvedDayStartHour);
+    const realCurrentWeekRange = getWeekRange(logicalToday, resolvedStartOfWeek);
+    const realCurrentWeekStart = realCurrentWeekRange.start;
+    const realCurrentWeekEnd = realCurrentWeekRange.end;
+    const isReadOnly = currentViewStart.isBefore(startDate, 'day');
+    const isCurrentWeek = currentViewStart.isSame(realCurrentWeekStart, 'day');
+    const isEndOfWeek = logicalToday.isSame(realCurrentWeekEnd, 'day');
+    const isAtOrAfterCurrentWeek = !currentViewStart.isBefore(realCurrentWeekStart, 'day');
     const weeklyProjects = useMemo(
         () => (data ? getWeeklyProjectCollections(data.tasks || [], startStr, endStr) : []),
         [data, endStr, startStr],
@@ -164,11 +182,14 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     );
 
     useEffect(() => {
-        if (visible) {
-            // Reset view to current week when opening
+        const becameVisible = visible && !prevVisibleRef.current;
+        const propStartChanged = propStartStr !== prevPropStartStrRef.current;
+        if (visible && (becameVisible || propStartChanged)) {
             setCurrentViewStart(startDate);
         }
-    }, [visible, startDate]);
+        prevVisibleRef.current = visible;
+        prevPropStartStrRef.current = propStartStr;
+    }, [visible, propStartStr, startDate]);
 
     useEffect(() => {
         if (visible) {
@@ -431,10 +452,36 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         }
     };
 
+    const isDirty =
+        content !== initialContentRef.current
+        || nextWeekPlanNotes !== initialNextWeekPlanNotesRef.current;
+
+    const navigateWeek = (nextViewStart: dayjs.Dayjs) => {
+        if (!isDirty || isReadOnly) {
+            setCurrentViewStart(nextViewStart);
+            return;
+        }
+        const confirmModal = modal.confirm({
+            title: '未保存的内容',
+            content: '您有未保存的复盘或下周计划补充内容，是否保存后再切换周次？',
+            okText: '保存并切换',
+            cancelText: '直接切换',
+            rootClassName: 'calendar-paper-confirm-root',
+            className: 'calendar-paper-confirm',
+            onOk: async () => {
+                const saved = await handleSave();
+                if (saved) {
+                    setCurrentViewStart(nextViewStart);
+                }
+            },
+            onCancel: () => {
+                confirmModal.destroy();
+                setCurrentViewStart(nextViewStart);
+            },
+        });
+    };
+
     const handleBeforeClose = () => {
-        const isDirty =
-            content !== initialContentRef.current
-            || nextWeekPlanNotes !== initialNextWeekPlanNotesRef.current;
         if (isDirty && !isReadOnly) {
             const confirmModal = modal.confirm({
                 title: '未保存的内容',
@@ -461,9 +508,9 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         return true;
     };
 
-    // Last Week Data for Export (only relevant if in current week and not end of week)
+    // Last Week Data for Export (only relevant when viewing system current week before end of week)
     const lastWeekExportData = useMemo(() => {
-        if (!data || isReadOnly) return null;
+        if (!data || !isCurrentWeek) return null;
         
         const lastWeekStart = currentViewStart.subtract(1, 'week');
         const lastWeekEnd = lastWeekStart.add(6, 'day');
@@ -553,7 +600,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             nextWeekPlan: nextWeekPlanStr,
             progressTasks: getWeeklyProjectCollections(data.tasks || [], lastWeekStartStr, lastWeekEndStr)
         };
-    }, [data, currentViewStart, isReadOnly]);
+    }, [data, currentViewStart, isCurrentWeek]);
 
     const ensureExportTargetReady = React.useCallback(async (mode: 'current' | 'last-week') => {
         if (!weeklySummaryExportComponentRef.current) {
@@ -569,19 +616,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     }, []);
 
     const handleExport = async () => {
-        // Decide what to export
-        const isEndOfWeek = dayjs().isSame(endStr, 'day'); // Today matches view end date
-        
-        // Logic:
-        // 1. If ReadOnly (Past Week): Export Current View.
-        // 2. If Current Week:
-        //    a. If End of Week: Export Current View.
-        //    b. If Not End of Week: Export Last Week (using hidden component).
-        
         let filenameDate = `${startStr}_${endStr}`;
         let targetMode: 'current' | 'last-week' = 'current';
-        
-        if (!isReadOnly && !isEndOfWeek) {
+
+        if (isCurrentWeek && !isEndOfWeek) {
             // "Export Last Week" mode
             if (!lastWeekExportData) {
                 message.warning('无法导出上周数据');
@@ -650,19 +688,11 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         return d.unit === 'h' ? `${d.value}h` : `${d.value}min`;
     };
     const formattedFocusTime = formatDurationText(stats.focusTime);
-    const isCurrentWeek = currentViewStart.isSame(startDate, 'day');
-    const isEndOfWeek = dayjs().isSame(endDate, 'day'); // True only if TODAY is Sunday (relative to current week prop)
-    // Actually, export button text logic:
-    // If viewing Past Week: "导出图片"
-    // If viewing Current Week:
-    //   If Today is End of Week: "导出图片"
-    //   Else: "导出上周总结"
-    
     const exportButtonText = useMemo(() => {
-        if (isReadOnly) return '导出图片';
-        if (isEndOfWeek) return '导出图片';
+        if (!isCurrentWeek) return '导出图片';
+        if (isEndOfWeek) return '导出本周';
         return '导出上周总结';
-    }, [isReadOnly, isEndOfWeek]);
+    }, [isCurrentWeek, isEndOfWeek]);
     const weekTitle = isCurrentWeek ? '本周总结' : '该周总结';
 
     const WeeklySummaryExportComponent = weeklySummaryExportComponentRef.current;
@@ -690,7 +720,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                         iconOnly
                         icon="chevron-left"
                         aria-label="查看上一周"
-                        onClick={() => setCurrentViewStart(prev => prev.subtract(1, 'week'))}
+                        onClick={() => navigateWeek(currentViewStart.subtract(1, 'week'))}
                     />
                     <span style={{ fontSize: 16, fontWeight: 600 }}>
                         {startStr} ~ {endStr}
@@ -701,8 +731,8 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                         iconOnly
                         icon="chevron-right"
                         aria-label="查看下一周"
-                        onClick={() => setCurrentViewStart(prev => prev.add(1, 'week'))}
-                        disabled={isCurrentWeek}
+                        onClick={() => navigateWeek(currentViewStart.add(1, 'week'))}
+                        disabled={isAtOrAfterCurrentWeek}
                     />
                 </div>
             )}

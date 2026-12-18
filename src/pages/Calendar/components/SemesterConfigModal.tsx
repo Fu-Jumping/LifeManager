@@ -65,6 +65,9 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
       message.success('学期配置已保存');
       onSuccess();
     } catch (error) {
+      if ((error as { errorFields?: unknown[] } | null)?.errorFields) {
+        return;
+      }
       console.error(error);
       message.error('保存失败');
     } finally {
@@ -76,7 +79,7 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
 
   return (
     <>
-      <Form form={form} component={false} />
+      {!visible ? <Form form={form} component={false} /> : null}
       <PaperModal
         className="calendar-paper-modal"
         title="学期配置"

@@ -1,6 +1,27 @@
 export type NotesOutlineItem = {
   level: 1 | 2 | 3 | 4;
   text: string;
+  occurrenceIndex?: number;
+};
+
+const getContentStartLineIndex = (lines: string[]): number => {
+  if (lines[0]?.trim() !== '---') {
+    return 0;
+  }
+
+  for (let index = 1; index < lines.length; index += 1) {
+    if (lines[index].trim() === '---') {
+      return index + 1;
+    }
+  }
+
+  return 0;
+};
+
+const getDomHeadingLevel = (node: HTMLElement): 1 | 2 | 3 | 4 | null => {
+  const match = node.tagName.match(/^H([1-6])$/i);
+  if (!match) return null;
+  return Math.min(Number(match[1]), 4) as 1 | 2 | 3 | 4;
 };
 
 const normalizeHeadingText = (value: string): string => value
@@ -15,16 +36,9 @@ export const parseNotesOutline = (markdown: string): NotesOutlineItem[] => {
 
   const lines = markdown.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
   const outline: NotesOutlineItem[] = [];
+  const seenCounts = new Map<string, number>();
   let fenceMarker: '```' | '~~~' | null = null;
-  let index = 0;
-
-  if (lines[0]?.trim() === '---') {
-    index = 1;
-    while (index < lines.length && lines[index].trim() !== '---') {
-      index += 1;
-    }
-    index += 1;
-  }
+  let index = getContentStartLineIndex(lines);
 
   for (; index < lines.length; index += 1) {
     const line = lines[index];
@@ -48,7 +62,10 @@ export const parseNotesOutline = (markdown: string): NotesOutlineItem[] => {
     const level = Math.min(headingMatch[1].length, 4) as 1 | 2 | 3 | 4;
     const text = normalizeHeadingText(headingMatch[2]);
     if (text) {
-      outline.push({ level, text });
+      const key = `${level}:${text}`;
+      const occurrenceIndex = seenCounts.get(key) ?? 0;
+      seenCounts.set(key, occurrenceIndex + 1);
+      outline.push({ level, text, occurrenceIndex });
     }
   }
 
@@ -64,11 +81,16 @@ export const findOutlineHeadingNode = (
   heading: NotesOutlineItem,
 ): HTMLElement | null => {
   if (!root) return null;
-  const headingNodes = Array.from(root.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6'));
-  return headingNodes.find((node) => {
+  const headingNodes = Array.from(root.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6'))
+    .filter((node) => !node.closest('[hidden]'));
+  const matches = headingNodes.filter((node) => {
+    const nodeLevel = getDomHeadingLevel(node);
+    if (nodeLevel !== heading.level) return false;
     const text = node.textContent?.replace(/\s+/g, ' ').trim() ?? '';
     return text === heading.text || text.startsWith(heading.text);
-  }) ?? null;
+  });
+  const targetOccurrence = heading.occurrenceIndex ?? 0;
+  return matches[targetOccurrence] ?? matches[0] ?? null;
 };
 
 const findSourceHeadingMatch = (
@@ -90,14 +112,9 @@ const findSourceHeadingMatch = (
     else if (normalized[cursor] === '\n' || normalized[cursor] === '\r') cursor += 1;
   }
 
-  let index = 0;
-  if (rawLines[0]?.trim() === '---') {
-    index = 1;
-    while (index < rawLines.length && rawLines[index].trim() !== '---') {
-      index += 1;
-    }
-    index += 1;
-  }
+  let index = getContentStartLineIndex(rawLines);
+  const targetOccurrence = heading.occurrenceIndex ?? 0;
+  let matchedCount = 0;
 
   let fenceMarker: '```' | '~~~' | null = null;
   for (; index < rawLines.length; index += 1) {
@@ -116,16 +133,74 @@ const findSourceHeadingMatch = (
     const level = Math.min(headingMatch[1].length, 4) as 1 | 2 | 3 | 4;
     const text = normalizeHeadingText(headingMatch[2]);
     if (level === heading.level && text === heading.text) {
-      return {
-        lineIndex: index,
-        totalLines: rawLines.length,
-        lineStartOffset: offsets[index].start,
-        lineEndOffset: offsets[index].end,
-      };
+      if (matchedCount === targetOccurrence) {
+        return {
+          lineIndex: index,
+          totalLines: rawLines.length,
+          lineStartOffset: offsets[index].start,
+          lineEndOffset: offsets[index].end,
+        };
+      }
+      matchedCount += 1;
     }
   }
 
   return null;
+};
+
+const measureTextareaLineTop = (
+  textarea: HTMLTextAreaElement,
+  prefixText: string,
+): number | null => {
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    return null;
+  }
+
+  const computed = window.getComputedStyle(textarea);
+  const mirrorWidth = textarea.clientWidth || Number.parseFloat(computed.width || '');
+  if (!Number.isFinite(mirrorWidth) || mirrorWidth <= 0) {
+    return null;
+  }
+
+  const mirror = document.createElement('div');
+  mirror.style.position = 'absolute';
+  mirror.style.top = '-9999px';
+  mirror.style.left = '-9999px';
+  mirror.style.visibility = 'hidden';
+  mirror.style.pointerEvents = 'none';
+  mirror.style.whiteSpace = 'pre-wrap';
+  mirror.style.wordWrap = 'break-word';
+  mirror.style.overflowWrap = 'break-word';
+  mirror.style.boxSizing = computed.boxSizing || 'border-box';
+  mirror.style.width = `${mirrorWidth}px`;
+  mirror.style.paddingTop = computed.paddingTop;
+  mirror.style.paddingRight = computed.paddingRight;
+  mirror.style.paddingBottom = computed.paddingBottom;
+  mirror.style.paddingLeft = computed.paddingLeft;
+  mirror.style.borderTopWidth = computed.borderTopWidth;
+  mirror.style.borderRightWidth = computed.borderRightWidth;
+  mirror.style.borderBottomWidth = computed.borderBottomWidth;
+  mirror.style.borderLeftWidth = computed.borderLeftWidth;
+  mirror.style.fontFamily = computed.fontFamily;
+  mirror.style.fontSize = computed.fontSize;
+  mirror.style.fontWeight = computed.fontWeight;
+  mirror.style.fontStyle = computed.fontStyle;
+  mirror.style.lineHeight = computed.lineHeight;
+  mirror.style.letterSpacing = computed.letterSpacing;
+  mirror.style.tabSize = computed.tabSize;
+
+  mirror.appendChild(document.createTextNode(prefixText));
+  const marker = document.createElement('span');
+  marker.textContent = '\u200b';
+  mirror.appendChild(marker);
+
+  document.body.appendChild(mirror);
+  try {
+    const markerTop = marker.offsetTop;
+    return markerTop > 0 ? markerTop : null;
+  } finally {
+    mirror.remove();
+  }
 };
 
 export const scrollToOutlineHeading = (
@@ -145,7 +220,13 @@ export const scrollToOutlineHeading = (
     const computed = typeof window !== 'undefined' ? window.getComputedStyle(sourceTextarea) : null;
     const lineHeight = Number.parseFloat(computed?.lineHeight || '') || 24;
     const paddingTop = Number.parseFloat(computed?.paddingTop || '') || 24;
-    const desiredTop = Math.max(0, paddingTop + (match.lineIndex * lineHeight) - 16);
+    const mirrorTop = measureTextareaLineTop(
+      sourceTextarea,
+      sourceTextarea.value.slice(0, match.lineStartOffset),
+    );
+    const desiredTop = mirrorTop !== null
+      ? Math.max(0, mirrorTop - 16)
+      : Math.max(0, paddingTop + (match.lineIndex * lineHeight) - 16);
     const maxScroll = Math.max(0, sourceTextarea.scrollHeight - sourceTextarea.clientHeight);
     sourceTextarea.scrollTop = maxScroll > 0
       ? Math.min(maxScroll, desiredTop)

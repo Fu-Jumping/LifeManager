@@ -35,6 +35,14 @@ vi.mock('./components/WeekView', () => ({
         data-testid="calendar-move-occurrence"
         onClick={() => props.onTaskMove(buildTaskOccurrenceRecordId('recurring-task', '2026-03-15'), '2026-03-17', '15:00', '16:00')}
       />
+      <button
+        data-testid="calendar-drop-overnight"
+        onClick={() => props.onTaskDrop('overnight-task', '2026-03-16', '10:00')}
+      />
+      <button
+        data-testid="calendar-drop-overnight-late"
+        onClick={() => props.onTaskDrop('overnight-task', '2026-03-16', '23:00')}
+      />
     </div>
   ),
 }));
@@ -69,6 +77,19 @@ describe('CalendarPage task command wiring', () => {
             updatedAt: '2026-03-15T00:00:00.000Z',
           },
           {
+            id: 'overnight-task',
+            title: 'Overnight task',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            planDate: '2026-03-15',
+            startDate: '2026-03-15',
+            startTime: '22:00',
+            endTime: '02:00',
+            createdAt: '2026-03-15T00:00:00.000Z',
+            updatedAt: '2026-03-15T00:00:00.000Z',
+          },
+          {
             id: 'recurring-task',
             title: 'Recurring task',
             status: 'todo',
@@ -82,6 +103,39 @@ describe('CalendarPage task command wiring', () => {
             },
             startTime: '06:00',
             endTime: '07:00',
+            createdAt: '2026-03-15T00:00:00.000Z',
+            updatedAt: '2026-03-15T00:00:00.000Z',
+          },
+          {
+            id: 'recurring-unslotted',
+            title: 'Recurring master backlog',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'recurring',
+            startDate: '2026-03-15',
+            recurringRule: { frequency: 'daily', interval: 1 },
+            createdAt: '2026-03-15T00:00:00.000Z',
+            updatedAt: '2026-03-15T00:00:00.000Z',
+          },
+          {
+            id: 'progress-unslotted',
+            title: 'Progress master backlog',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'progress',
+            createdAt: '2026-03-15T00:00:00.000Z',
+            updatedAt: '2026-03-15T00:00:00.000Z',
+          },
+          {
+            id: 'backlog-task',
+            title: '普通待排任务',
+            status: 'todo',
+            isDailyPlan: false,
+            timeSpent: 0,
+            dateMode: 'single',
+            estimatedTime: 60,
             createdAt: '2026-03-15T00:00:00.000Z',
             updatedAt: '2026-03-15T00:00:00.000Z',
           },
@@ -295,5 +349,76 @@ describe('CalendarPage task command wiring', () => {
         }),
       }),
     );
+  });
+
+  it('CAL-04: preserves overnight task duration when dropping onto a new time', async () => {
+    render(
+      <AntdApp>
+        <CalendarPage />
+      </AntdApp>,
+    );
+
+    fireEvent.click(await screen.findByTestId('calendar-drop-overnight'));
+    fireEvent.click(await screen.findByTestId('calendar-drop-overnight-late'));
+
+    await waitFor(() => {
+      expect(saveTaskMock).toHaveBeenCalledTimes(2);
+    });
+
+    expect(saveTaskMock).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        id: 'overnight-task',
+        startTime: '10:00',
+        endTime: '14:00',
+      }),
+    );
+    expect(saveTaskMock).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        id: 'overnight-task',
+        startTime: '23:00',
+        endTime: '03:00',
+      }),
+    );
+  });
+
+  it('CAL-07 & CAL-08: excludes recurring/progress from backlog and warns without overwriting when day is full', async () => {
+    const baseDb = await (window as any).electronAPI.dbRead();
+    (window as any).electronAPI.dbRead.mockResolvedValueOnce({
+      ...baseDb,
+      tasks: [
+        ...baseDb.tasks,
+        {
+          id: 'full-day-blocker',
+          title: '全天占满日程',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          dateMode: 'single',
+          startDate: '2026-03-16',
+          planDate: '2026-03-16',
+          startTime: '08:00',
+          endTime: '22:00',
+          createdAt: '2026-03-15T00:00:00.000Z',
+          updatedAt: '2026-03-15T00:00:00.000Z',
+        },
+      ],
+    });
+
+    render(
+      <AntdApp>
+        <CalendarPage restoreState={{ viewedDate: '2026-03-16' }} />
+      </AntdApp>,
+    );
+
+    expect(await screen.findByText('普通待排任务')).toBeInTheDocument();
+    expect(screen.queryByText('Recurring master backlog')).not.toBeInTheDocument();
+    expect(screen.queryByText('Progress master backlog')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '快捷排入空档' }));
+
+    expect(await screen.findByText('今天已经排满，请手动换一天或调整时间')).toBeInTheDocument();
+    expect(saveTaskMock).not.toHaveBeenCalled();
   });
 });

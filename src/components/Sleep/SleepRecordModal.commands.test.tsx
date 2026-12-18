@@ -189,4 +189,101 @@ describe('SleepRecordModal command wiring', () => {
 
     expect(onSuccess).toHaveBeenCalledTimes(1);
   }, 60000);
+
+  it('SLP-04: rejects saving when bedTime equals wakeTime (0 minute sleep)', async () => {
+    getDBMock.mockResolvedValueOnce({
+      sleepRecords: [
+        {
+          id: 'sleep-zero',
+          date: '2026-03-01',
+          bedTime: '23:00',
+          wakeTime: '23:00',
+          duration: 0,
+          quality: 3,
+          tags: [],
+          createdAt: '2026-03-01T00:00:00.000Z',
+          updatedAt: '2026-03-01T00:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    });
+
+    render(
+      <SleepRecordModal
+        visible
+        onCancel={vi.fn()}
+        onSuccess={vi.fn()}
+        currentDate="2026-03-01"
+      />,
+    );
+
+    await screen.findByText('0h 0m');
+    const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
+    await waitForSystemValues();
+    await clickWithAct(saveButton);
+
+    expect(await screen.findByText('入睡时间与起床时间不能相同')).toBeInTheDocument();
+    expect(saveSleepRecordMock).not.toHaveBeenCalled();
+  });
+
+  it('SLP-07: passes explicit undefined keys when clearing wakeEnergy, sleepLatencyMinutes, and nightAwakenings', async () => {
+    const onSuccess = vi.fn();
+    getDBMock.mockResolvedValueOnce({
+      sleepRecords: [
+        {
+          id: 'sleep-clear',
+          date: '2026-03-01',
+          bedTime: '23:00',
+          wakeTime: '07:00',
+          duration: 480,
+          quality: 4,
+          wakeEnergy: 4,
+          sleepLatencyMinutes: 15,
+          nightAwakenings: 2,
+          tags: [],
+          createdAt: '2026-03-01T00:00:00.000Z',
+          updatedAt: '2026-03-01T07:00:00.000Z',
+          deletedAt: null,
+        },
+      ],
+    });
+
+    render(
+      <SleepRecordModal
+        visible
+        onCancel={vi.fn()}
+        onSuccess={onSuccess}
+        currentDate="2026-03-01"
+      />,
+    );
+
+    await screen.findByText('8h 0m');
+    await waitForSystemValues();
+
+    const modalRoot = screen.getByTestId('sleep-record-paper-modal');
+    const numberInputs = modalRoot.querySelectorAll<HTMLInputElement>('.ant-input-number-input');
+    expect(numberInputs).toHaveLength(2);
+    fireEvent.change(numberInputs[0], { target: { value: '' } });
+    fireEvent.change(numberInputs[1], { target: { value: '' } });
+
+    const clearButton = modalRoot.querySelector<HTMLElement>('.ant-select-clear');
+    expect(clearButton).not.toBeNull();
+    fireEvent.mouseDown(clearButton as HTMLElement);
+    fireEvent.click(clearButton as HTMLElement);
+
+    const saveButton = screen.getByRole('button', { name: /保\s*存|OK/i });
+    await clickWithAct(saveButton);
+
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenCalledTimes(1);
+    });
+    const savedPayload = saveSleepRecordMock.mock.calls[0][0] as Record<string, unknown>;
+    expect(Object.prototype.hasOwnProperty.call(savedPayload, 'sleepLatencyMinutes')).toBe(true);
+    expect(Object.prototype.hasOwnProperty.call(savedPayload, 'nightAwakenings')).toBe(true);
+    expect(Object.prototype.hasOwnProperty.call(savedPayload, 'wakeEnergy')).toBe(true);
+    expect(savedPayload.sleepLatencyMinutes).toBeUndefined();
+    expect(savedPayload.nightAwakenings).toBeUndefined();
+    expect(savedPayload.wakeEnergy).toBeUndefined();
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+  });
 });

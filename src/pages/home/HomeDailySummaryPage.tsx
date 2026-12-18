@@ -85,7 +85,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
     onSetHabitValue(habit, view?.completed ? 0 : habit.goal, recordId);
   };
 
-  const handleJournalSave = async () => {
+  const handleJournalClose = async () => {
     setJournalSaving(true);
     try {
       await onFlushJournalSave();
@@ -169,8 +169,7 @@ const HomeDailySummaryPage: React.FC<HomeDailySummaryPageProps> = ({
         chars={model.journal.chars}
         saving={journalSaving}
         onChange={onJournalChange}
-        onClose={() => setJournalModalOpen(false)}
-        onSave={() => { void handleJournalSave(); }}
+        onClose={() => { void handleJournalClose(); }}
       />
     </>
   );

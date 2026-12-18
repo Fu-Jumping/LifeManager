@@ -86,16 +86,31 @@ export const useFocusRecords = (): UseFocusRecordsResult => {
   }, [refreshFocusRecords]);
 
   React.useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
-      if (detail?.key === 'focusLogs' && Array.isArray(detail.value)) {
-        setFocusLogs(detail.value as FocusLog[]);
+    const applyFocusLogsUpdate = (key?: keyof DBData | 'all', value?: unknown) => {
+      if (key === 'focusLogs' && Array.isArray(value)) {
+        setFocusLogs(value as FocusLog[]);
+        return;
+      }
+      if (!key || key === 'all' || key === 'focusLogs') {
+        void refreshFocusRecords();
       }
     };
 
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { key?: keyof DBData | 'all'; value?: unknown } | undefined;
+      applyFocusLogsUpdate(detail?.key, detail?.value);
+    };
+
     window.addEventListener(DB_UPDATED_EVENT, handler);
-    return () => window.removeEventListener(DB_UPDATED_EVENT, handler);
-  }, []);
+    const unsubscribeIpc = window.electronAPI?.dbSubscribeUpdated?.((payload) => {
+      applyFocusLogsUpdate(payload?.key, payload?.value);
+    });
+
+    return () => {
+      window.removeEventListener(DB_UPDATED_EVENT, handler);
+      unsubscribeIpc?.();
+    };
+  }, [refreshFocusRecords]);
 
   const recentRecords = React.useMemo(() => buildRecentRecords(focusLogs), [focusLogs]);
   const completedFocusCount = React.useMemo(

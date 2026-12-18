@@ -1,10 +1,10 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { Dropdown, message } from 'antd';
+import { App, Dropdown, message } from 'antd';
 import type { MenuProps } from 'antd';
 import { DSButton, FigmaIcon } from '../../components/design-system';
 import type { FileNode, NoteSearchResult } from '../../global';
 import CustomLoading from '../../components/CustomLoading';
-import { PaperModal, paperFloatingPanelClassNames } from '../../components/paper';
+import { PaperModal, paperFloatingPanelClassNames, paperModalCompatClassNames } from '../../components/paper';
 import PrototypeFileTree from '../Notes/components/FileSidebar/PrototypeFileTree';
 import NotesOutlineRail from '../Notes/components/Outline/NotesOutlineRail';
 import { scrollToOutlineHeading, type NotesOutlineItem } from '../Notes/utils/outline';
@@ -12,6 +12,7 @@ import { getBasename, getDirname, getPathSeparator, isDescendantPath, isSamePath
 import { useJournalLibrary } from './hooks/useJournalLibrary';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
+import { formatLogicalDate } from '../../utils/logicalDate';
 import { getJournalMoodColor, JOURNAL_MOODS, type JournalMood } from './journalMoods';
 import {
   WORKSPACE_SIDEBAR_KEYBOARD_STEP,
@@ -38,10 +39,11 @@ const JOURNAL_DELETE_RESTRICTION_NOTICE =
   '当前阶段日记库仍不开放正式删除入口，清空正文只会保留为空白日记。';
 const MdxEditorWrapper = React.lazy(() => import('../Notes/components/Editor/MdxEditorWrapper'));
 
-const getTodayJournalFileName = (): string => {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}.md`;
-};
+const countLeafNodes = (nodes: FileNode[]): number => (
+  nodes.reduce((total, node) => (
+    node.isLeaf ? total + 1 : total + countLeafNodes(node.children ?? [])
+  ), 0)
+);
 
 const treeContainsFileName = (nodes: FileNode[], fileName: string): boolean => {
   for (const node of nodes) {
@@ -119,8 +121,10 @@ interface JournalLibraryWorkspaceProps {
 }
 
 const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNavigate }) => {
+  const { modal } = App.useApp();
   const {
     rootPath,
+    todayDate: hookTodayDate,
     fileTree,
     activeFile,
     fileContent,
@@ -147,6 +151,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   const [searchState, setSearchState] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [isMissingTodayModalOpen, setIsMissingTodayModalOpen] = useState(false);
   const [isCreatingTodayJournal, setIsCreatingTodayJournal] = useState(false);
+  const [isTodayActionPending, setIsTodayActionPending] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => readSharedSidebarCollapsed());
   const [isOutlineOpen, setIsOutlineOpen] = useState(() => readSharedOutlineOpen());
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -160,6 +165,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   const skipNextCollapsedPersistRef = useRef(false);
   const emptyBodyNoticeShownForRef = useRef<string | null>(null);
   const sidebarWidthRef = useRef(sidebarWidth);
+  const todayActionLockRef = useRef(false);
   const treeScrollbar = useTransientScrollbar();
 
   useEffect(() => {
@@ -233,13 +239,18 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   const trimmedSearchQuery = searchQuery.trim();
   const isSearchMode = trimmedSearchQuery.length > 0;
   const activeRelativePath = useMemo(() => getRelativePath(activeFile, rootPath), [activeFile, rootPath]);
+  const resolvedTodayDate = hookTodayDate || formatLogicalDate(new Date(), 0);
   const hasTodayJournal = useMemo(
-    () => treeContainsFileName(fileTree, getTodayJournalFileName()),
-    [fileTree],
+    () => treeContainsFileName(fileTree, `${resolvedTodayDate}.md`),
+    [fileTree, resolvedTodayDate],
   );
   const activeJournalDate = activeRelativePath ? getBasename(activeRelativePath).replace(/\.md$/i, '') : '';
   const activeMeta = activeJournalDate ? metaByDate[activeJournalDate] : undefined;
   const activeMood = activeMeta?.mood;
+  const activeStarredRef = useRef(Boolean(activeMeta?.starred));
+  useEffect(() => {
+    activeStarredRef.current = Boolean(activeMeta?.starred);
+  }, [activeJournalDate, activeMeta?.starred]);
   const moodByPath = useMemo(() => {
     const map: Record<string, string> = {};
     const walk = (nodes: FileNode[]) => {
@@ -281,6 +292,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       ? filterTreeByPaths(moodFiltered, new Set(searchResults.map((result) => result.path)))
       : moodFiltered;
   }, [activeMoodFilter, fileTree, isSearchMode, metaByDate, searchResults]);
+  const visibleMatchCount = useMemo(() => countLeafNodes(displayFileTree), [displayFileTree]);
 
   useEffect(() => {
     if (!trimmedSearchQuery) {
@@ -407,16 +419,28 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   };
 
   const handleOpenToday = async () => {
-    setSearchQuery('');
-    const result = await openToday();
-    if (result.status === 'missing_today') {
-      const template = localStorage.getItem('dailyJournalTemplate') || '';
-      const created = await createTodayJournal(template);
-      if (created) {
-        message.success('已创建今日日记');
-      } else {
-        setIsMissingTodayModalOpen(true);
+    if (todayActionLockRef.current || isCreatingTodayJournal) {
+      return;
+    }
+
+    todayActionLockRef.current = true;
+    setIsTodayActionPending(true);
+    try {
+      setSearchQuery('');
+      setActiveMoodFilter('all');
+      const result = await openToday();
+      if (result.status === 'missing_today') {
+        const template = localStorage.getItem('dailyJournalTemplate') || '';
+        const created = await createTodayJournal(template);
+        if (created) {
+          message.success('已创建今日日记');
+        } else {
+          setIsMissingTodayModalOpen(true);
+        }
       }
+    } finally {
+      todayActionLockRef.current = false;
+      setIsTodayActionPending(false);
     }
   };
 
@@ -428,20 +452,83 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
 
   const handleToggleStar = async () => {
     if (!activeJournalDate) return;
-    const nextStarred = !activeMeta?.starred;
+    const nextStarred = !activeStarredRef.current;
+    activeStarredRef.current = nextStarred;
     const updated = await updateJournalMeta(activeJournalDate, { starred: nextStarred });
     if (updated) message.success(nextStarred ? '已收藏日记' : '已取消收藏');
   };
 
   const handleApplyTemplate = () => {
     if (!activeFile) return;
+    const targetFile = activeFile;
     const template = localStorage.getItem('dailyJournalTemplate') || '';
     if (!template.trim()) {
       message.info('还没有日记模板，可先把当前内容保存为模板');
       return;
     }
-    updateDraft(activeFile, template);
-    message.success('已套用日记模板');
+    if (fileContent.trim().length === 0) {
+      updateDraft(targetFile, template);
+      message.success('已套用日记模板');
+      return;
+    }
+    if (fileContent === template) {
+      message.info('当前内容已与模板一致');
+      return;
+    }
+
+    const confirmModal = modal.confirm({
+      title: '套用日记模板',
+      icon: <FigmaIcon name="file-text" size={18} />,
+      content: '当前日记已有正文内容，请选择套用方式：',
+      rootClassName: paperModalCompatClassNames.root,
+      className: paperModalCompatClassNames.confirm,
+      maskClosable: true,
+      closable: true,
+      footer: () => (
+        <div className="paper-compact-actions">
+          <DSButton
+            htmlType="button"
+            mode="secondary"
+            icon={<FigmaIcon name="close" size={14} />}
+            onClick={() => {
+              confirmModal.destroy();
+            }}
+          >
+            取消
+          </DSButton>
+          <DSButton
+            htmlType="button"
+            mode="secondary"
+            icon={<FigmaIcon name="plus" size={14} />}
+            onClick={() => {
+              confirmModal.destroy();
+              const separator = fileContent.endsWith('\n\n')
+                ? ''
+                : fileContent.endsWith('\n')
+                  ? '\n'
+                  : '\n\n';
+              updateDraft(targetFile, `${fileContent}${separator}${template}`);
+              message.success('已将日记模板追加到末尾');
+            }}
+          >
+            追加到末尾
+          </DSButton>
+          <DSButton
+            htmlType="button"
+            mode="primary"
+            intent="warning"
+            icon={<FigmaIcon name="file-text" size={14} />}
+            onClick={() => {
+              confirmModal.destroy();
+              updateDraft(targetFile, template);
+              message.success('已用模板覆盖当前内容');
+            }}
+          >
+            覆盖当前内容
+          </DSButton>
+        </div>
+      ),
+    });
   };
 
   const handleSaveTemplate = () => {
@@ -451,6 +538,11 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   };
 
   const handleCreateTodayJournal = async () => {
+    if (todayActionLockRef.current || isCreatingTodayJournal) {
+      return;
+    }
+
+    todayActionLockRef.current = true;
     setIsCreatingTodayJournal(true);
 
     try {
@@ -460,6 +552,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         setIsMissingTodayModalOpen(false);
       }
     } finally {
+      todayActionLockRef.current = false;
       setIsCreatingTodayJournal(false);
     }
   };
@@ -511,6 +604,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       return;
     }
     if (key === 'outline') {
+      if (!activeFile) return;
       setIsOutlineOpen((open) => !open);
       return;
     }
@@ -560,7 +654,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       data-paper-scene="journals"
       style={{ height: '100%', overflow: 'hidden' }}
     >
-      <div className="wb-workbench notes-workbench" data-testid="journal-library-workbench" data-outline-open={isOutlineOpen ? 'true' : 'false'}>
+      <div className="wb-workbench notes-workbench" data-testid="journal-library-workbench" data-outline-open={activeFile && isOutlineOpen ? 'true' : 'false'}>
         <button
           type="button"
           className="notes-rail-backdrop"
@@ -595,6 +689,8 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                 mode="primary"
                 className="notes-journal-today-btn"
                 id="notes-new-btn"
+                loading={isTodayActionPending || isCreatingTodayJournal}
+                disabled={isTodayActionPending || isCreatingTodayJournal}
                 icon={<FigmaIcon name="plus" size={13} className="i" />}
                 onClick={() => void handleOpenToday()}
               >
@@ -667,7 +763,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
           <div className={`notes-tree-scroll scroll-hint-y ${treeScrollbar.scrollbarClassName}`} id="notes-tree-scroll" onScroll={treeScrollbar.handleScroll}>
             {isSearchMode ? (
               <div className="notes-search-summary">
-                {`搜索结果 ${searchState === 'loading' ? '…' : searchResults.length} 条`}
+                {`搜索结果 ${searchState === 'loading' ? '…' : visibleMatchCount} 条`}
               </div>
             ) : null}
             {isLoading && fileTree.length === 0 ? (
@@ -825,7 +921,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                         { key: 'print', label: '打印', disabled: !activeFile },
                         { type: 'divider' as const },
                         { key: 'toggle-width', label: '切换栏宽', disabled: !activeFile },
-                        { key: 'outline', label: isOutlineOpen ? '隐藏目录大纲' : '显示目录大纲' },
+                        { key: 'outline', label: isOutlineOpen ? '隐藏目录大纲' : '显示目录大纲', disabled: !activeFile },
                         { type: 'divider' as const },
                         { key: 'font-sans', label: `默认字体${fontFamily === 'sans' ? ' ✓' : ''}` },
                         { key: 'font-serif', label: `衬线字体${fontFamily === 'serif' ? ' ✓' : ''}` },
@@ -919,12 +1015,28 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                       : '先在每日总结里写下今日记录，日记库会自动生成文档。'}
                 </p>
                 <div className="notes-empty-stage__actions">
+                  {isSearchMode ? (
+                    <DSButton
+                      htmlType="button"
+                      mode="secondary"
+                      icon={<FigmaIcon name="close" size={14} />}
+                      onClick={() => setSearchQuery('')}
+                    >
+                      清空搜索
+                    </DSButton>
+                  ) : null}
                   {activeMoodFilter !== 'all' ? (
                     <DSButton htmlType="button" mode="secondary" onClick={() => setActiveMoodFilter('all')}>
                       恢复全部
                     </DSButton>
                   ) : null}
-                  <DSButton htmlType="button" mode="primary" onClick={() => void handleOpenToday()}>
+                  <DSButton
+                    htmlType="button"
+                    mode="primary"
+                    loading={isTodayActionPending || isCreatingTodayJournal}
+                    disabled={isTodayActionPending || isCreatingTodayJournal}
+                    onClick={() => void handleOpenToday()}
+                  >
                     回到今天
                   </DSButton>
                   <DSButton htmlType="button" mode="secondary" onClick={() => void loadTree()}>
@@ -936,8 +1048,10 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
           )}
         </div>
 
-        {isOutlineOpen ? (
+        {activeFile && isOutlineOpen ? (
           <NotesOutlineRail
+            key={activeFile}
+            documentKey={activeFile}
             markdown={fileContent}
             onSelectHeading={handleOutlineSelect}
             onClose={() => setIsOutlineOpen(false)}
@@ -965,6 +1079,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
               htmlType="button"
               mode="primary"
               loading={isCreatingTodayJournal}
+              disabled={isTodayActionPending || isCreatingTodayJournal}
               onClick={() => void handleCreateTodayJournal()}
             >
               直接创建

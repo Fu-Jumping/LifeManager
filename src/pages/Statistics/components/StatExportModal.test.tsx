@@ -17,6 +17,19 @@ describe('StatExportModal', () => {
     expect(screen.getByRole('button', { name: '关闭' })).toBeInTheDocument();
   });
 
+  it.each([
+    ['today', '今日简洁数据长图（PNG）'],
+    ['week', '本周简洁数据长图（PNG）'],
+    ['month', '本月简洁数据长图（PNG）'],
+    ['year', '本年简洁数据长图（PNG）'],
+    ['custom', '区间简洁数据长图（PNG）'],
+  ] as const)('renders dynamic PNG copy for rangeType=%s', (rangeType, expectedLabel) => {
+    render(<StatExportModal open rangeType={rangeType} onConfirm={vi.fn()} onClose={vi.fn()} />);
+
+    expect(screen.getByTestId('stat-export-format')).toHaveTextContent(expectedLabel);
+    expect(screen.queryByText('Markdown')).not.toBeInTheDocument();
+  });
+
   it('confirms through the existing export pipeline and closes', () => {
     const onConfirm = vi.fn();
     const onClose = vi.fn();

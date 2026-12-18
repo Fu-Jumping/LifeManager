@@ -1,4 +1,5 @@
 import React from 'react';
+import type { FocusSessionStatus } from '../../shared/focusSessionTypes';
 import type { FocusTimerMode } from './types';
 import { getFocusTimerProgress } from './focusTimerProgress';
 
@@ -7,6 +8,7 @@ export interface FocusTimerProgressRingProps {
   hasStarted: boolean;
   initialTimeSeconds: number;
   timeSeconds: number;
+  status?: FocusSessionStatus;
 }
 
 const formatProgress = (progress: number): string => Number(progress.toFixed(3)).toString();
@@ -21,12 +23,14 @@ export const FocusTimerProgressRing: React.FC<FocusTimerProgressRingProps> = ({
   hasStarted,
   initialTimeSeconds,
   timeSeconds,
+  status,
 }) => {
   const progress = getFocusTimerProgress({
     mode,
     hasStarted,
     initialTimeSeconds,
     timeSeconds,
+    status,
   });
   const percent = Math.round(progress * 100);
 

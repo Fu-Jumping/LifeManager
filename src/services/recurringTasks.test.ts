@@ -4,6 +4,7 @@ import {
   buildTaskOccurrenceRecordId,
   matchesRecurringTaskOnDate,
   migrateLegacyRecurringTaskInstances,
+  resolveRecurringOccurrenceTask,
   resolveTasksForDateRange,
 } from './recurringTasks';
 
@@ -319,5 +320,32 @@ describe('recurringTasks', () => {
         updatedAt: '2026-05-13T09:00:00.000Z',
       },
     ]);
+  });
+
+  it('returns undefined from resolveRecurringOccurrenceTask when occurrence is skipped', () => {
+    const recurringTask = createTask({
+      id: 'series-skip',
+      title: 'Skip me',
+      dateMode: 'recurring',
+      startDate: '2026-05-01',
+      recurringRule: { frequency: 'daily', interval: 1 },
+    });
+
+    const snapshot: Pick<DBData, 'tasks' | 'taskOccurrences'> = {
+      tasks: [recurringTask],
+      taskOccurrences: [
+        {
+          id: buildTaskOccurrenceRecordId('series-skip', '2026-05-12'),
+          taskId: 'series-skip',
+          occurrenceDate: '2026-05-12',
+          statusOverride: 'skipped',
+          createdAt: '2026-05-12T08:00:00.000Z',
+          updatedAt: '2026-05-12T09:00:00.000Z',
+        },
+      ],
+    };
+
+    expect(resolveRecurringOccurrenceTask(snapshot, 'series-skip', '2026-05-12')).toBeUndefined();
+    expect(resolveRecurringOccurrenceTask(snapshot, 'series-skip', '2026-05-13')?.id).toBe('series-skip:2026-05-13');
   });
 });

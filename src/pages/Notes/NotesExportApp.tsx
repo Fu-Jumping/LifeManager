@@ -56,13 +56,50 @@ const NotesExportApp: React.FC = () => {
   }, [markdown, status]);
 
   useEffect(() => {
-    const shouldNotifyReady = status === 'error' || (status === 'ready' && isRendererReady);
-    if (!shouldNotifyReady) return;
+    const docEl = document.documentElement;
+    const bodyEl = document.body;
+    const rootEl = document.getElementById('root');
+
+    const prevDocHeight = docEl.style.height;
+    const prevDocOverflow = docEl.style.overflow;
+    const prevBodyHeight = bodyEl.style.height;
+    const prevBodyOverflow = bodyEl.style.overflow;
+    const prevRootHeight = rootEl?.style.height ?? '';
+    const prevRootOverflow = rootEl?.style.overflow ?? '';
+
+    docEl.style.height = 'auto';
+    docEl.style.overflow = 'visible';
+    bodyEl.style.height = 'auto';
+    bodyEl.style.overflow = 'visible';
+    if (rootEl) {
+      rootEl.style.height = 'auto';
+      rootEl.style.overflow = 'visible';
+    }
+
+    return () => {
+      docEl.style.height = prevDocHeight;
+      docEl.style.overflow = prevDocOverflow;
+      bodyEl.style.height = prevBodyHeight;
+      bodyEl.style.overflow = prevBodyOverflow;
+      if (rootEl) {
+        rootEl.style.height = prevRootHeight;
+        rootEl.style.overflow = prevRootOverflow;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (status === 'loading') return;
+    if (status === 'ready' && !isRendererReady) return;
 
     let frameA = 0;
     let frameB = 0;
     frameA = window.requestAnimationFrame(() => {
       frameB = window.requestAnimationFrame(() => {
+        if (status === 'error') {
+          window.notesExportInternal?.notifyError?.(error);
+          return;
+        }
         window.notesExportInternal?.notifyReady();
       });
     });
@@ -77,8 +114,11 @@ const NotesExportApp: React.FC = () => {
 
   return (
     <div
+      className="notes-export-root"
       style={{
         minHeight: '100vh',
+        height: 'auto',
+        overflow: 'visible',
         background: '#ffffff',
         color: '#111827',
         padding: '48px 56px',

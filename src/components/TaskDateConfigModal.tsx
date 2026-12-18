@@ -237,8 +237,12 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
   const [form] = Form.useForm<FormValues>();
 
   const handleSave = async () => {
-    const nextValues = await form.validateFields();
-    onChange(fromFormValues(nextValues));
+    try {
+      const nextValues = await form.validateFields();
+      onChange(fromFormValues(nextValues));
+    } catch {
+      // AntD form displays field validation errors inline
+    }
   };
 
   useEffect(() => {
@@ -290,6 +294,7 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
       <Form
         form={form}
         layout="vertical"
+        initialValues={toFormValues(value)}
         className="task-date-config-paper"
         onValuesChange={(changedValues, allValues) => {
           if (changedValues.projectStatus !== undefined || changedValues.projectStatusLocked !== undefined) {
@@ -354,7 +359,23 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
                   <Form.Item name="rangeStart" label="开始" rules={[{ required: true, message: '请选择开始日期' }]}>
                     <DatePicker style={{ width: '100%' }} />
                   </Form.Item>
-                  <Form.Item name="rangeEnd" label="结束" rules={[{ required: true, message: '请选择结束日期' }]}>
+                  <Form.Item
+                    name="rangeEnd"
+                    label="结束"
+                    dependencies={['rangeStart']}
+                    rules={[
+                      { required: true, message: '请选择结束日期' },
+                      ({ getFieldValue }) => ({
+                        validator(_, endValue: dayjs.Dayjs | undefined) {
+                          const startValue = getFieldValue('rangeStart') as dayjs.Dayjs | undefined;
+                          if (!startValue || !endValue || !endValue.isBefore(startValue, 'day')) {
+                            return Promise.resolve();
+                          }
+                          return Promise.reject(new Error('结束日期不能早于开始日期'));
+                        },
+                      }),
+                    ]}
+                  >
                     <DatePicker
                       style={{ width: '100%' }}
                       disabledDate={(current) => {
@@ -405,8 +426,29 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
                       />
                     </Form.Item>
                   )}
-                  <Form.Item name="recurringUntil" label="截止日期">
-                    <DatePicker style={{ width: '100%' }} />
+                  <Form.Item
+                    name="recurringUntil"
+                    label="截止日期"
+                    dependencies={['recurringStart']}
+                    rules={[
+                      ({ getFieldValue }) => ({
+                        validator(_, untilValue: dayjs.Dayjs | undefined) {
+                          const startValue = getFieldValue('recurringStart') as dayjs.Dayjs | undefined;
+                          if (!startValue || !untilValue || !untilValue.isBefore(startValue, 'day')) {
+                            return Promise.resolve();
+                          }
+                          return Promise.reject(new Error('截止日期不能早于开始日期'));
+                        },
+                      }),
+                    ]}
+                  >
+                    <DatePicker
+                      style={{ width: '100%' }}
+                      disabledDate={(current) => {
+                        const start = getFieldValue('recurringStart') as dayjs.Dayjs | undefined;
+                        return !!start && current.isBefore(start, 'day');
+                      }}
+                    />
                   </Form.Item>
                 </div>
               );
@@ -499,7 +541,23 @@ const TaskDateConfigModal: React.FC<Props> = ({ open, value, onCancel, onChange 
                     <DatePicker style={{ width: '100%' }} />
                   </Form.Item>
                   {projectKind === 'stage' && (
-                    <Form.Item name="progressEnd" label="结束" rules={[{ required: true, message: '阶段型项目必须设置结束日期' }]}>
+                    <Form.Item
+                      name="progressEnd"
+                      label="结束"
+                      dependencies={['progressStart']}
+                      rules={[
+                        { required: true, message: '阶段型项目必须设置结束日期' },
+                        ({ getFieldValue }) => ({
+                          validator(_, endValue: dayjs.Dayjs | undefined) {
+                            const startValue = getFieldValue('progressStart') as dayjs.Dayjs | undefined;
+                            if (!startValue || !endValue || !endValue.isBefore(startValue, 'day')) {
+                              return Promise.resolve();
+                            }
+                            return Promise.reject(new Error('结束日期不能早于开始日期'));
+                          },
+                        }),
+                      ]}
+                    >
                       <DatePicker
                         style={{ width: '100%' }}
                         disabledDate={(current) => {

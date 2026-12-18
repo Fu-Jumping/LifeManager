@@ -1,5 +1,6 @@
 import { v4 as uuidv4 } from 'uuid';
 import type { ProgressRecord, Task } from '../types';
+import type { AppRepository } from '../repositories/appRepository';
 import { progressRepository, type ProgressRepository } from '../repositories/progressRepository';
 import { taskRepository, type TaskRepository } from '../repositories/taskRepository';
 import {
@@ -9,6 +10,7 @@ import {
   syncProjectTask,
 } from '../services/projectRules';
 import { clampDaysCount } from '../utils/dayCountProgress';
+import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
 import { toMinutes } from '../utils/progressTime';
 
 const DAY_UNIT = '\u5929';
@@ -17,7 +19,7 @@ type ProgressUpdateMode = 'absolute' | 'delta';
 
 export interface ApplyTaskProgressInput {
   taskId: string;
-  date: string;
+  date?: string;
   mode: ProgressUpdateMode;
   value: number;
   source: NonNullable<ProgressRecord['source']>;
@@ -36,7 +38,7 @@ export interface ApplyTaskProgressResult {
 
 export interface SetProjectTaskStatusInput {
   taskId: string;
-  date: string;
+  date?: string;
   status: 'not_started' | 'in_progress' | 'paused' | 'completed';
 }
 
@@ -92,7 +94,7 @@ const getTaskProgressSnapshot = (
     ? isDayProgress
       ? config.currentCount || 0
       : Math.round(task.timeSpent || 0)
-    : config.currentCount || 0;
+    : Math.round(config.currentCount || 0);
   const currentBase = isDayProgress
     ? clampDaysCount(Math.max(0, rawCurrentBase), task.startDate, date)
     : Math.max(0, rawCurrentBase);
@@ -122,7 +124,7 @@ const normalizeInputValue = (
     return toMinutes(value, config.unit);
   }
 
-  return value;
+  return Math.round(value);
 };
 
 const buildNextTaskForProgress = (
@@ -164,13 +166,30 @@ export const createTaskProgressCommands = (
   deps: {
     taskRepo?: TaskRepository;
     progressRepo?: ProgressRepository;
+    appRepo?: Pick<AppRepository, 'readSnapshot'>;
   } = {},
 ): TaskProgressCommands => {
   const taskRepo = deps.taskRepo ?? taskRepository;
   const progressRepo = deps.progressRepo ?? progressRepository;
+  const appRepo = deps.appRepo;
+
+  const resolveEffectiveDate = async (explicitDate: string | undefined, nowIso: string): Promise<string> => {
+    if (explicitDate) return explicitDate;
+    let dayStartHour = 0;
+    if (appRepo && typeof appRepo.readSnapshot === 'function') {
+      const snapshot = await appRepo.readSnapshot().catch(() => undefined);
+      dayStartHour = normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
+    } else {
+      const { appRepository } = await import('../repositories/appRepository');
+      const snapshot = await appRepository.readSnapshot().catch(() => undefined);
+      dayStartHour = normalizeDayStartHour(snapshot?.settings?.schedule?.dayStartHour);
+    }
+    return formatLogicalDate(nowIso, dayStartHour);
+  };
 
   return {
     applyTaskProgress: async (input, nowIso = new Date().toISOString()) => {
+      const effectiveDate = await resolveEffectiveDate(input.date, nowIso);
       const [tasks, progressRecords] = await Promise.all([
         taskRepo.readAll(),
         progressRepo.readAll(),
@@ -187,7 +206,7 @@ export const createTaskProgressCommands = (
         };
       }
 
-      const snapshot = getTaskProgressSnapshot(task, input.date);
+      const snapshot = getTaskProgressSnapshot(task, effectiveDate);
       if (!snapshot) {
         return {
           changed: false,
@@ -204,10 +223,11 @@ export const createTaskProgressCommands = (
           ? nextValueBase
           : snapshot.currentBase + nextValueBase;
       const nextBase = snapshot.isDayProgress
-        ? clampDaysCount(Math.max(0, rawNextBase), task.startDate, input.date)
+        ? clampDaysCount(Math.max(0, rawNextBase), task.startDate, effectiveDate)
         : Math.max(0, rawNextBase);
       const delta = nextBase - snapshot.currentBase;
-      const needsNormalization = snapshot.rawCurrentBase !== snapshot.currentBase;
+      const needsNormalization = snapshot.rawCurrentBase !== snapshot.currentBase
+        || (!snapshot.isTime && typeof task.progressConfig.currentCount === 'number' && !Number.isInteger(task.progressConfig.currentCount));
 
       if (delta === 0 && !needsNormalization) {
         return {
@@ -223,7 +243,7 @@ export const createTaskProgressCommands = (
         task,
         delta === 0 ? snapshot.currentBase : nextBase,
         snapshot.totalBase,
-        input.date,
+        effectiveDate,
         nowIso,
       );
       const nextTasks = tasks.map((item) => (item.id === nextTask.id ? nextTask : item));
@@ -242,7 +262,7 @@ export const createTaskProgressCommands = (
       const record: ProgressRecord = {
         id: uuidv4(),
         taskId: task.id,
-        date: input.date,
+        date: effectiveDate,
         unitType: snapshot.unitType,
         delta,
         note: input.mode === 'absolute' ? input.absoluteNote : input.deltaNote,
@@ -262,6 +282,7 @@ export const createTaskProgressCommands = (
       };
     },
     setProjectTaskStatus: async (input, nowIso = new Date().toISOString()) => {
+      const effectiveDate = await resolveEffectiveDate(input.date, nowIso);
       const tasks = await taskRepo.readAll();
       const task = tasks.find((item) => item.id === input.taskId && !item.deletedAt);
 
@@ -273,18 +294,21 @@ export const createTaskProgressCommands = (
         };
       }
 
-      const manuallyUpdatedTask = applyManualProjectStatus(task, input.status, input.date);
+      const manuallyUpdatedTask = applyManualProjectStatus(task, input.status, effectiveDate);
 
-      if (input.status === 'in_progress') {
-        const effectiveResumedStatus = getProjectStatus(
+      if (input.status !== 'completed') {
+        const effectiveStatus = getProjectStatus(
           {
             ...manuallyUpdatedTask,
             updatedAt: task.updatedAt,
           },
-          input.date,
+          effectiveDate,
         );
 
-        if (effectiveResumedStatus !== 'in_progress') {
+        if (
+          (input.status === 'in_progress' && effectiveStatus !== 'in_progress') ||
+          effectiveStatus === 'completed'
+        ) {
           return {
             changed: false,
             task,

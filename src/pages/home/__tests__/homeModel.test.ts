@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import dayjs from 'dayjs';
 
 import { buildHomeV1FixtureDb } from '../../../test/homeV1Fixture';
-import { buildHomeDuration, buildHomeSummaryModel } from '../homeModel';
+import { buildHomeDuration, buildHomeSummaryModel, buildTaskDateLabel, isHabitDueOnDate } from '../homeModel';
 
 const today = () => dayjs().format('YYYY-MM-DD');
 
@@ -31,7 +31,7 @@ describe('homeModel', () => {
       '感官科学课演讲',
     ]);
     expect(model.tasks[0].dateLabel).toBe('昨天');
-    expect(model.tasks[0].dateTone).toBe('error');
+    expect(model.tasks[0].dateTone).toBe('muted');
     expect(model.tasks[1].dateLabel).toBe('今天');
     expect(model.tasks[2].recurring).toBe(true);
     expect(model.tasks[4].recurring).toBe(true);
@@ -114,5 +114,75 @@ describe('homeModel', () => {
     const model = buildHomeSummaryModel(buildHomeV1FixtureDb(), '2026-03-18');
     expect(model.dateLabel).toBe('2026 年 3 月 18 日');
     expect(model.weekdayLabel).toBe('星期三');
+  });
+
+  it('evaluates custom habit intervals by calendar day start and ignores dates before creation', () => {
+    const habit = {
+      id: 'habit-custom',
+      title: '隔日复盘',
+      type: 'boolean' as const,
+      goal: 1,
+      unit: '次',
+      frequency: { type: 'custom' as const, interval: 2 },
+      archived: false,
+      createdAt: '2026-03-10 22:30:00',
+    };
+
+    expect(isHabitDueOnDate(habit, '2026-03-08')).toBe(false);
+    expect(isHabitDueOnDate(habit, '2026-03-10')).toBe(true);
+    expect(isHabitDueOnDate(habit, '2026-03-11')).toBe(false);
+    expect(isHabitDueOnDate(habit, '2026-03-12')).toBe(true);
+  });
+
+  it('does not mark range or endDate tasks as overdue while currentDate <= endDate', () => {
+    const data = buildHomeV1FixtureDb();
+    data.tasks = [
+      {
+        id: 'range-active',
+        title: '进行中区间任务',
+        status: 'todo',
+        isDailyPlan: false,
+        dateMode: 'range',
+        startDate: '2026-03-15',
+        endDate: '2026-03-20',
+        timeSpent: 0,
+        createdAt: '2026-03-15T00:00:00.000Z',
+        updatedAt: '2026-03-15T00:00:00.000Z',
+      },
+    ];
+
+    const activeModel = buildHomeSummaryModel(data, '2026-03-18');
+    const activeView = activeModel.tasks.find((task) => task.id === 'range-active');
+    expect(activeView).toBeDefined();
+    expect(activeView?.dateTone).toBe('muted');
+
+    // 当天刚好等于 endDate 也不逾期
+    const endDayModel = buildHomeSummaryModel(data, '2026-03-20');
+    expect(endDayModel.tasks.find((task) => task.id === 'range-active')?.dateTone).toBe('muted');
+
+    // 直接验证 buildTaskDateLabel 对区间任务的逾期锚点：<= endDate 为 muted，> endDate 才标 error
+    const rangeTask = data.tasks[0];
+    expect(buildTaskDateLabel(rangeTask, '2026-03-20').tone).toBe('muted');
+    expect(buildTaskDateLabel(rangeTask, '2026-03-21').tone).toBe('error');
+  });
+
+  it('shows nowPct on focus timeline when viewing logical today during pre-dawn dayStartHour window', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 2, 18, 2, 30, 0));
+    try {
+      const data = buildHomeV1FixtureDb();
+      data.settings = {
+        ...data.settings!,
+        schedule: {
+          ...data.settings!.schedule,
+          dayStartHour: 4,
+        },
+      };
+
+      const model = buildHomeSummaryModel(data, '2026-03-17');
+      expect(model.focus.nowPct).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

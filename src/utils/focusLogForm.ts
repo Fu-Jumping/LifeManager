@@ -1,6 +1,7 @@
 import dayjs from 'dayjs';
 import type { FocusLog } from '../types';
 import { splitFocusSpanAcrossMidnight } from './focusLogSplit';
+import { isActiveFocusLog } from './syncFilters';
 import { checkTimeConflict } from './timeUtils';
 
 export type FocusLogFormInput = {
@@ -14,6 +15,7 @@ export type FocusLogFormInput = {
   habitId?: string;
   sessionId?: string;
   isConcurrent?: boolean;
+  allowCrossMidnight?: boolean;
 };
 
 function parseTime(date: string, time: string) {
@@ -40,7 +42,13 @@ export function buildFocusLogDraftFromForm(input: FocusLogFormInput): Omit<Focus
   if (startTime && endTime) {
     startAt = parseTime(date, startTime);
     endAt = parseTime(date, endTime);
+    if (endAt.isSame(startAt)) {
+      throw new Error('开始时间与结束时间不能相同');
+    }
     if (endAt.isBefore(startAt)) {
+      if (!input.allowCrossMidnight) {
+        throw new Error('结束时间不能早于开始时间；如跨零点请勾选“跨午夜”');
+      }
       endAt = endAt.add(1, 'day');
     }
   } else if (startTime) {
@@ -87,6 +95,7 @@ export function findFocusLogConflicts(
   const excludeIds = new Set(opts?.excludeIds || []);
   const excludeSessionIds = new Set(opts?.excludeSessionIds || []);
   const expandedExistingLogs = existingLogs
+    .filter(isActiveFocusLog)
     .filter((log) => !excludeIds.has(log.id))
     .filter((log) => !log.sessionId || !excludeSessionIds.has(log.sessionId))
     .flatMap((log) => expandFocusLog(log));

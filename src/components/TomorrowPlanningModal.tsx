@@ -6,6 +6,8 @@ import dayjs from 'dayjs';
 import type { Task } from '../types';
 import { TASK_SCENES, TASK_QUADRANTS, TASK_STATUSES } from '../utils/constants';
 import { getDB } from '../services/db';
+import { isProjectTask } from '../services/projectRules';
+import { resolveLogicalDate } from '../utils/logicalDate';
 import { saveTask, setTaskPlanDate } from '../commands/tasks';
 import TaskDatePicker from './TaskDatePicker';
 
@@ -32,21 +34,34 @@ interface TomorrowPlanningModalProps {
   visible: boolean;
   onCancel: () => void;
   onSuccess: () => void;
+  targetDate?: string;
 }
 
-const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, onCancel, onSuccess }) => {
+const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
+  visible,
+  onCancel,
+  onSuccess,
+  targetDate,
+}) => {
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [dayStartHour, setDayStartHour] = useState(0);
   const [showTaskPool, setShowTaskPool] = useState(false);
   const [isAddTaskModalVisible, setIsAddTaskModalVisible] = useState(false);
   const [addTaskForm] = Form.useForm();
   const { currentTheme } = useTheme();
   
-  const tomorrow = useMemo(() => dayjs().add(1, 'day').format('YYYY-MM-DD'), []);
+  const tomorrow = useMemo(() => {
+    if (targetDate && dayjs(targetDate).isValid()) {
+      return dayjs(targetDate).format('YYYY-MM-DD');
+    }
+    return resolveLogicalDate(undefined, dayStartHour).add(1, 'day').format('YYYY-MM-DD');
+  }, [dayStartHour, targetDate]);
 
   const fetchTasks = async () => {
     const dbData = await getDB();
-    if (dbData && dbData.tasks) {
-      setTasks(dbData.tasks);
+    if (dbData) {
+      setTasks(dbData.tasks ?? []);
+      setDayStartHour(dbData.settings?.schedule?.dayStartHour ?? 0);
     }
   };
 
@@ -56,12 +71,24 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({ visible, 
     }
   }, [visible]);
 
+  useEffect(() => {
+    addTaskForm.setFieldValue('dateConfig', { dateMode: 'single', startDate: tomorrow });
+  }, [addTaskForm, tomorrow, isAddTaskModalVisible]);
+
   const { poolTasks, tomorrowTasks } = useMemo(() => {
     const pool: Task[] = [];
     const tomorrowList: Task[] = [];
     
     tasks.forEach(task => {
-      if (task.status === 'completed') return;
+      if (
+        task.deletedAt
+        || task.archived
+        || isProjectTask(task)
+        || task.dateMode === 'recurring'
+        || task.status === 'completed'
+      ) {
+        return;
+      }
       
       if (task.planDate === tomorrow) {
         tomorrowList.push(task);

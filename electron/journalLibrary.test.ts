@@ -40,9 +40,13 @@ const journalsState = {
       starred?: boolean;
       updatedAt?: string;
     }>,
+    settings: undefined as { schedule?: { dayStartHour?: number } } | undefined,
   },
   write: vi.fn(async () => {}),
 };
+
+const enqueueMainDBWriteMock = vi.fn(<T>(task: () => Promise<T>) => task());
+const broadcastDBUpdatedMock = vi.fn();
 
 vi.mock('node:fs/promises', () => ({
   default: fsMock,
@@ -68,6 +72,8 @@ vi.mock('electron', () => {
 
 vi.mock('./db', () => ({
   getMainDB: () => journalsState,
+  enqueueMainDBWrite: enqueueMainDBWriteMock,
+  broadcastDBUpdated: broadcastDBUpdatedMock,
 }));
 
 describe('journal library backend', () => {
@@ -88,9 +94,13 @@ describe('journal library backend', () => {
     shellMock.showItemInFolder.mockReset();
     journalsState.write.mockClear();
     journalsState.data.journals = {};
+    journalsState.data.settings = undefined;
+    enqueueMainDBWriteMock.mockClear();
+    broadcastDBUpdatedMock.mockClear();
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.resetModules();
   });
 
@@ -241,14 +251,17 @@ describe('journal library backend', () => {
     );
     const result = await handler!({}, filePath, '');
 
-    expect(result).toEqual({ success: true });
+    expect(result).toEqual({ success: true, updatedAt: expect.any(String) });
     expect(journalsState.data.journals['2026-03-18']).toEqual(
       expect.objectContaining({
         date: '2026-03-18',
         lifeLog: '',
         showInLibrary: true,
+        updatedAt: result.updatedAt,
       }),
     );
+    expect(enqueueMainDBWriteMock).toHaveBeenCalledTimes(1);
+    expect(broadcastDBUpdatedMock).toHaveBeenCalledWith(null, 'journals', journalsState.data.journals);
     expect(fsMock.writeFile).toHaveBeenCalledWith(filePath, '', 'utf-8');
     expect(fsMock.unlink).not.toHaveBeenCalled();
   });
@@ -300,6 +313,9 @@ describe('journal library backend', () => {
     const result = await handler!({}, { date: '2026-03-18', mood: '开心', starred: true });
 
     expect(result.success).toBe(true);
+    expect(result.updatedAt).toBe(result.journal.updatedAt);
+    expect(enqueueMainDBWriteMock).toHaveBeenCalledTimes(1);
+    expect(broadcastDBUpdatedMock).toHaveBeenCalledWith(null, 'journals', journalsState.data.journals);
     expect(journalsState.data.journals['2026-03-18']).toEqual(
       expect.objectContaining({
         lifeLog: 'today body',
@@ -312,6 +328,70 @@ describe('journal library backend', () => {
     const getMeta = handlers.get('journal-library:get-meta');
     const metaResult = await getMeta!();
     expect(metaResult.meta['2026-03-18']).toMatchObject({ mood: '开心', starred: true });
+  });
+
+  it('returns existing journal without overwriting body when upsert-entry has createIfMissing=true', async () => {
+    const mod = await import('./journalLibrary');
+    mod.setupJournalLibraryHandlers();
+
+    journalsState.data.journals = {
+      '2026-03-18': {
+        date: '2026-03-18',
+        lifeLog: '已有真实日记正文',
+        showInLibrary: true,
+        mood: '充实',
+        updatedAt: '2026-03-18T10:00:00.000Z',
+      },
+    };
+
+    const handler = handlers.get('journal-library:upsert-entry')!;
+    const result = await handler({}, {
+      date: '2026-03-18',
+      lifeLog: '# 默认模板不应覆写',
+      showInLibrary: true,
+      createIfMissing: true,
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.journal).toEqual(
+      expect.objectContaining({
+        date: '2026-03-18',
+        lifeLog: '已有真实日记正文',
+        mood: '充实',
+        updatedAt: '2026-03-18T10:00:00.000Z',
+      }),
+    );
+    expect(journalsState.data.journals['2026-03-18']?.lifeLog).toBe('已有真实日记正文');
+    expect(journalsState.write).not.toHaveBeenCalled();
+    expect(broadcastDBUpdatedMock).not.toHaveBeenCalled();
+  });
+
+  it('falls back to yesterday as logical today when current hour is before dayStartHour', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-06-05T02:30:00'));
+
+    const mod = await import('./journalLibrary');
+    mod.setupJournalLibraryHandlers();
+
+    journalsState.data.settings = { schedule: { dayStartHour: 4 } };
+
+    const readDir = handlers.get('journal-library:read-dir')!;
+    const dirResult = await readDir({});
+    expect(dirResult.todayDate).toBe('2026-06-04');
+
+    const upsert = handlers.get('journal-library:upsert-entry')!;
+    const upsertResult = await upsert({}, {
+      date: '',
+      lifeLog: '凌晨复盘',
+      showInLibrary: true,
+    });
+    expect(upsertResult.success).toBe(true);
+    expect(upsertResult.journal.date).toBe('2026-06-04');
+    expect(broadcastDBUpdatedMock).toHaveBeenCalledWith(null, 'journals', journalsState.data.journals);
+
+    vi.setSystemTime(new Date('2026-06-05T04:15:00'));
+    const afterStart = await readDir({});
+    expect(afterStart.todayDate).toBe('2026-06-05');
   });
 
   describe('reconcileJournalLibraryMirror', () => {

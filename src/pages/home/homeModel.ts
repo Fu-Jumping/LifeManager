@@ -5,7 +5,8 @@ import { QUALITY_OPTIONS } from '../../components/Sleep/constants';
 import { MEAL_LABELS } from '../../constants/diet';
 import { homeV1Assets } from '../../assets/home-v1/homeV1AssetManifest';
 import { resolveTasksForDate } from '../../services/recurringTasks';
-import { findActiveHabitRecord, isActiveFocusLog, isActiveHabit, isActiveSyncEntity } from '../../utils/syncFilters';
+import { isActiveHabit, isActiveSyncEntity, findActiveHabitRecord, isActiveFocusLog } from '../../utils/syncFilters';
+import { isLogicalToday } from '../../utils/logicalDate';
 import { isRegularTaskVisibleOnDate } from '../../utils/taskDateVisibility';
 import type {
   DBData,
@@ -179,7 +180,7 @@ const resolveTaskDateKey = (task: Task): string | undefined => (
   ?? task.startDate
 );
 
-const buildTaskDateLabel = (
+export const buildTaskDateLabel = (
   task: Task,
   currentDate: string,
 ): { label: string; tone: 'error' | 'muted' } => {
@@ -188,24 +189,30 @@ const buildTaskDateLabel = (
     return { label: '今天', tone: 'muted' };
   }
 
-  const today = dayjs(currentDate);
-  const target = dayjs(dateKey);
+  const today = dayjs(currentDate).startOf('day');
+  const target = dayjs(dateKey).startOf('day');
   if (!target.isValid()) {
     return { label: '今天', tone: 'muted' };
   }
+
+  const end = (task.dateMode === 'range' || Boolean(task.endDate)) && task.endDate
+    ? dayjs(task.endDate).startOf('day')
+    : null;
+  const overdueAnchor = end && end.isValid() ? end : target;
+  const isOverdue = task.status !== 'completed' && overdueAnchor.isBefore(today, 'day');
 
   if (target.isSame(today, 'day')) {
     return { label: '今天', tone: 'muted' };
   }
 
   if (target.isSame(today.subtract(1, 'day'), 'day')) {
-    return { label: '昨天', tone: task.status === 'completed' ? 'muted' : 'error' };
+    return { label: '昨天', tone: isOverdue ? 'error' : 'muted' };
   }
 
   if (target.isBefore(today, 'day')) {
     return {
       label: `${target.month() + 1}/${target.date()}`,
-      tone: task.status === 'completed' ? 'muted' : 'error',
+      tone: isOverdue ? 'error' : 'muted',
     };
   }
 
@@ -218,18 +225,20 @@ const isRecurringTask = (task: Task): boolean => (
   || Boolean(task.occurrenceMeta)
 );
 
-const isHabitDueOnDate = (habit: Habit, date: string): boolean => {
+export const isHabitDueOnDate = (habit: Habit, date: string): boolean => {
   if (!isActiveHabit(habit)) return false;
   const { type, days, interval } = habit.frequency;
-  const targetDate = dayjs(date);
+  const targetDate = dayjs(date).startOf('day');
+  if (!targetDate.isValid()) return false;
 
   if (type === 'daily') return true;
   if (type === 'weekly') return days?.includes(targetDate.day()) ?? false;
   if (type === 'monthly') return days?.includes(targetDate.date()) ?? false;
-  if (type === 'custom' && interval) {
-    const created = dayjs(habit.createdAt);
+  if (type === 'custom' && interval && interval > 0) {
+    const created = dayjs(habit.createdAt).startOf('day');
+    if (!created.isValid()) return false;
     const diff = targetDate.diff(created, 'day');
-    return diff % interval === 0;
+    return diff >= 0 && diff % interval === 0;
   }
   return false;
 };
@@ -484,7 +493,8 @@ const buildHomeFocus = (data: DBData, currentDate: string): HomeFocusView => {
   );
   const yesterdayTotal = yesterdayLogs.reduce((sum, log) => sum + log.duration, 0);
 
-  const isToday = currentDate === dayjs().format('YYYY-MM-DD');
+  const dayStartHour = data.settings?.schedule?.dayStartHour ?? 0;
+  const isToday = isLogicalToday(currentDate, dayStartHour);
   const now = dayjs();
   const nowPct = isToday
     ? Math.min(100, Math.max(0, ((now.hour() * 60 + now.minute()) / (24 * 60)) * 100))

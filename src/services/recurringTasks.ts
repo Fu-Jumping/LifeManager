@@ -261,6 +261,10 @@ export const resolveRecurringOccurrenceTask = (
     (item) => item.id === buildTaskOccurrenceRecordId(taskId, occurrenceDate) && !item.deletedAt,
   );
 
+  if (occurrence?.statusOverride === 'skipped') {
+    return undefined;
+  }
+
   if (!occurrence && !matchesRecurringTaskOnDate(task, occurrenceDate)) {
     return undefined;
   }

@@ -63,8 +63,8 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
   const [activeFormats, setActiveFormats] = useState<string[]>([]);
   
-  // Ref to track if we should ignore value updates (avoid loop)
-  const isInternalChange = useRef(false);
+  // Ref to track the latest internally emitted markdown to avoid self-update loops
+  const lastEmittedMarkdownRef = useRef<string | null>(null);
   const blocksRef = useRef<Block[]>([]);
   const pendingFocusIdRef = useRef<string | null>(null);
   const pendingCaretRef = useRef<'start' | 'end'>('end');
@@ -76,13 +76,16 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
   const isCrossBlockSelectingRef = useRef(false);
   const lastCrossBlockRangeRef = useRef<Range | null>(null);
   const selectionRafIdRef = useRef<number | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
 
   // Initialize blocks from value
   useEffect(() => {
-    if (isInternalChange.current) {
-      isInternalChange.current = false;
+    if (lastEmittedMarkdownRef.current !== null && value === lastEmittedMarkdownRef.current) {
+      lastEmittedMarkdownRef.current = null;
       return;
     }
+    lastEmittedMarkdownRef.current = null;
+
     const parsed = parseMarkdown(value);
     // Workaround: If we have blocks, and value matches serialize(blocks), don't update.
     const currentSerialized = serializeMarkdown(blocksRef.current);
@@ -91,6 +94,16 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     blocksRef.current = parsed;
     setBlocks(parsed);
   }, [value]);
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      if (selectionRafIdRef.current !== null) {
+        cancelAnimationFrame(selectionRafIdRef.current);
+        selectionRafIdRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     blocksRef.current = blocks;
@@ -180,8 +193,8 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
   }, [focusedBlockId, blocks]);
 
   const emitChange = useCallback((newBlocks: Block[]) => {
-    isInternalChange.current = true;
     const markdown = serializeMarkdown(newBlocks);
+    lastEmittedMarkdownRef.current = markdown;
     onChange(markdown);
   }, [onChange]);
 
@@ -642,7 +655,7 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     if (target.closest('input,button,select,textarea')) return;
 
     const editableHost = target.closest('[data-block-id]') as HTMLElement | null;
-    const isInsideEditable = Boolean(editableHost && (editableHost as any).isContentEditable);
+    const isInsideEditable = Boolean(editableHost && isEditableElement(editableHost));
 
     if (!isInsideEditable) {
       const blockItem = target.closest('.block-item') as HTMLElement | null;
@@ -667,6 +680,8 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
     if (!anchorRange) return;
     const anchorBlockId = getBlockIdFromNode(anchorRange.startContainer);
     if (!anchorBlockId) return;
+
+    dragCleanupRef.current?.();
 
     isDragSelectingRef.current = true;
     dragAnchorRangeRef.current = anchorRange;
@@ -778,6 +793,23 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
       ev.stopPropagation();
     };
 
+    const cleanupDrag = () => {
+      isDragSelectingRef.current = false;
+      dragAnchorRangeRef.current = null;
+      dragAnchorBlockIdRef.current = null;
+      isCrossBlockSelectingRef.current = false;
+      lastCrossBlockRangeRef.current = null;
+      if (selectionRafIdRef.current !== null) {
+        cancelAnimationFrame(selectionRafIdRef.current);
+        selectionRafIdRef.current = null;
+      }
+      window.removeEventListener('mousemove', onMove, true);
+      window.removeEventListener('mouseup', onUp, true);
+      if (dragCleanupRef.current === cleanupDrag) {
+        dragCleanupRef.current = null;
+      }
+    };
+
     const onUp = (ev?: MouseEvent) => {
       if (isCrossBlockSelectingRef.current && lastCrossBlockRangeRef.current) {
         const sel = window.getSelection();
@@ -794,19 +826,10 @@ const BlockEditor: React.FC<BlockEditorProps> = ({
           ev.stopPropagation();
         }
       }
-      isDragSelectingRef.current = false;
-      dragAnchorRangeRef.current = null;
-      dragAnchorBlockIdRef.current = null;
-      isCrossBlockSelectingRef.current = false;
-      lastCrossBlockRangeRef.current = null;
-      if (selectionRafIdRef.current !== null) {
-        cancelAnimationFrame(selectionRafIdRef.current);
-        selectionRafIdRef.current = null;
-      }
-      window.removeEventListener('mousemove', onMove, true);
-      window.removeEventListener('mouseup', onUp, true);
+      cleanupDrag();
     };
 
+    dragCleanupRef.current = cleanupDrag;
     window.addEventListener('mousemove', onMove, true);
     window.addEventListener('mouseup', onUp, true);
   };

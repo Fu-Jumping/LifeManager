@@ -288,4 +288,27 @@ describe('ProgressTaskItem', () => {
     expect(container.querySelector('.progress-task-item__count-actions')).toBeInTheDocument();
     expect(screen.queryByText('Compact Project')).not.toBeInTheDocument();
   });
+
+  it('天数坚持项目当日已达上限后禁用增加进度按钮并展示提示', () => {
+    const today = dayjs().format('YYYY-MM-DD');
+    const dayTask: any = {
+      id: 'pc-day-limit',
+      title: 'Day Habit Project',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: today,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      progressConfig: { type: 'count', total: 21, unit: '天', currentCount: 1 },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
+    };
+
+    render(<ProgressTaskItem task={dayTask} onUpdate={vi.fn()} onStartFocus={vi.fn()} />);
+
+    const plusBtn = screen.getByRole('button', { name: '增加Day Habit Project进度' });
+    expect(plusBtn).toBeDisabled();
+    expect(plusBtn).toHaveAttribute('title', '今日天数已记录');
+  });
 });

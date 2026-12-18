@@ -37,6 +37,7 @@ export interface FocusTimerPaperSceneProps {
   onOpenAudioPanel: (anchor: HTMLElement) => void;
   onOpenBackgroundPanel: (anchor: HTMLElement) => void;
   onOpenDisplayPanel: (anchor: HTMLElement) => void;
+  isSettingsPanelOpen?: boolean;
 }
 
 /**
@@ -66,9 +67,13 @@ export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
   onOpenAudioPanel,
   onOpenBackgroundPanel,
   onOpenDisplayPanel,
+  isSettingsPanelOpen = false,
 }) => {
   const { toast, showToast } = useFocusToast();
   const shellEl = React.useRef<HTMLDivElement | null>(null);
+  const [canvasPopoverOpen, setCanvasPopoverOpen] = React.useState(false);
+  const [railPopoverOpen, setRailPopoverOpen] = React.useState(false);
+  const isPopoverOpen = isSettingsPanelOpen || canvasPopoverOpen || railPopoverOpen;
   const zen = useFocusZenAndShortcuts({
     shellEl,
     hasStarted: controller.state.hasStarted,
@@ -76,6 +81,7 @@ export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
     mode: controller.state.mode,
     customMinutes: controller.state.customMinutes,
     immersive: false,
+    isPopoverOpen,
     onToggleImmersive: onFullscreen,
     onToggleRun: () => {
       if (!controller.state.hasStarted) {
@@ -141,6 +147,7 @@ export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
         onToast={showToast}
         currentDate={currentDate}
         onRailClick={zen.handleRailClick}
+        onPopoverOpenChange={setRailPopoverOpen}
       />
       <FocusCanvas
         state={controller.state}
@@ -169,6 +176,7 @@ export const FocusTimerPaperScene: React.FC<FocusTimerPaperSceneProps> = ({
         onOpenDisplayPanel={onOpenDisplayPanel}
         toastMessage={toast}
         onToast={showToast}
+        onPopoverOpenChange={setCanvasPopoverOpen}
       />
     </div>
   );

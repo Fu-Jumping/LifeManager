@@ -54,6 +54,7 @@ export interface FocusCanvasProps {
   onOpenDisplayPanel: (anchor: HTMLElement) => void;
   toastMessage: string | null;
   onToast: (message: string) => void;
+  onPopoverOpenChange?: (open: boolean) => void;
 }
 
 export const FocusCanvas: React.FC<FocusCanvasProps> = ({
@@ -81,6 +82,7 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
   onOpenDisplayPanel,
   toastMessage,
   onToast,
+  onPopoverOpenChange,
 }) => {
   const showToast = onToast;
   const toast = toastMessage;
@@ -90,6 +92,11 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
   const taskPopover = useFocusPopover(taskPopEl);
   const timerPopover = useFocusPopover(timerPopEl);
   const growthPopover = useFocusPopover(growthPopEl);
+
+  const anyPopoverOpen = taskPopover.open || timerPopover.open || growthPopover.open;
+  React.useEffect(() => {
+    onPopoverOpenChange?.(anyPopoverOpen);
+  }, [anyPopoverOpen, onPopoverOpenChange]);
   const [timerRingAnchored, setTimerRingAnchored] = React.useState(false);
   const modeTablistRef = React.useRef<HTMLDivElement | null>(null);
   const modeIndex = state.mode === 'stopwatch' ? 0 : state.mode === 'pomodoro' ? 1 : 2;
@@ -296,6 +303,7 @@ export const FocusCanvas: React.FC<FocusCanvasProps> = ({
               hasStarted={state.hasStarted}
               initialTimeSeconds={state.initialTimeSeconds}
               timeSeconds={state.timeSeconds}
+              status={state.status}
             />
             <div className="focus-ring-center" aria-hidden="true">
               <div

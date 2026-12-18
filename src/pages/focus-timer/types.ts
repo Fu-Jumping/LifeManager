@@ -126,7 +126,7 @@ export interface FocusTargetsActions {
 }
 
 export interface UseFocusTargetsOptions {
-  currentDate: string;
+  currentDate?: string;
   selection: FocusSelection;
   onSelectionChange: (selection: FocusSelection) => void;
   onRequestStartSelection: (selection: Exclude<FocusSelection, null>) => void;

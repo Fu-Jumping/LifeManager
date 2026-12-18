@@ -126,6 +126,7 @@
 }
 
 .task-manager-left-rail {
+  position: relative;
   width: 198px;
   min-width: 198px;
   min-height: 0;
@@ -136,7 +137,7 @@
   flex-direction: column;
   gap: 18px;
   overflow-y: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
   box-sizing: border-box;
 }
 
@@ -428,6 +429,7 @@
 }
 
 .task-manager-inspector__body {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   padding: 6px 18px 18px;
@@ -435,7 +437,7 @@
   flex-direction: column;
   gap: 12px;
   overflow-y: auto;
-  scrollbar-width: thin;
+  scrollbar-width: none;
 }
 
 .task-manager-inspector__head-row {
@@ -1214,6 +1216,8 @@
   );
 }
 
+.task-manager-left-rail,
+.task-manager-inspector__body,
 .task-manager-table-view__scroll,
 .task-manager-kanban,
 .task-manager-kanban__column-scroll,
@@ -2056,12 +2060,9 @@
 }
 
 .task-manager-date-popup {
-  position: absolute;
-  top: 24px;
-  left: 26px;
-  z-index: 20;
+  position: relative;
   width: min(260px, 80vw);
-  max-height: min(280px, 42vh);
+  max-height: min(300px, 46vh);
   border: 1px solid var(--lm-paper-line);
   border-radius: 12px;
   padding: 8px;
@@ -2069,8 +2070,35 @@
   box-shadow: var(--lm-paper-shadow-float);
 }
 
+.task-manager-date-popup-popover .ant-popover-inner {
+  padding: 0;
+}
+
+.task-manager-date-popup-popover .task-manager-date-popup {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.task-manager-date-popup__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 6px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--lm-paper-line);
+}
+
+.task-manager-date-popup__title {
+  color: var(--lm-paper-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
 .task-manager-date-popup__scroll {
-  max-height: min(248px, 38vh);
+  max-height: min(240px, 38vh);
   overflow-y: auto;
 }
 

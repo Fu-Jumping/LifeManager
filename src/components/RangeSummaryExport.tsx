@@ -23,7 +23,7 @@ import {
 import { getProjectDateSummary, getProjectStatus } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { formatDuration } from '../utils/timeUtils';
-import type { ThemeMode } from '../context/ThemeContext';
+import { useTheme, type ThemeMode } from '../context/ThemeContext';
 import type { Task } from '../types';
 import { QUALITY_OPTIONS } from './Sleep/constants';
 
@@ -84,14 +84,19 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
   theme = 'emerald',
   username = '用户',
 }) => {
+  const { isDarkMode } = useTheme();
+  const isDark = isDarkMode || (typeof document !== 'undefined' && document.documentElement.getAttribute('data-color-mode') === 'dark');
   const chartColors = CHART_COLORS;
   const axisStyle = {
     fontSize: '10px',
     fill: 'var(--lm-paper-text-secondary)',
     fontFamily: 'sans-serif',
   };
-  // 静态印刷网格线保留固定浅灰，避免深色模式下导出长图被主题色压暗。
-  const gridColor = '#E5E7EB';
+  // 浅色导出保留清晰浅灰网格线，深色模式下使用自适应纸面分隔色。
+  const gridColor = isDark ? 'var(--lm-paper-line)' : '#E5E7EB';
+  const startYear = dayjs(startDate).format('YYYY');
+  const endYear = dayjs(endDate).format('YYYY');
+  const yearSubtitle = startYear === endYear ? startYear : `${startYear} - ${endYear}`;
 
   const containerStyle: React.CSSProperties = {
     width: '900px',
@@ -183,7 +188,7 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
             {startDate} ~ {endDate}
           </Title>
           <Text style={{ color: 'var(--lm-paper-text-secondary)' }}>
-            {dayjs(startDate).format('YYYY')}
+            {yearSubtitle}
           </Text>
         </div>
       </div>
@@ -379,6 +384,44 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
         </div>
       </div>
 
+      {/* Sleep Influence Section */}
+      {sleepStats && sleepStats.influence && (sleepStats.influence.positive.length > 0 || sleepStats.influence.negative.length > 0) && (
+        <div style={{ marginBottom: '20px' }}>
+          <div style={sectionHeaderStyle}>
+            <FigmaIcon name="bar-chart" size={16} style={{ color: 'var(--lm-paper-accent)' }} />
+            睡眠影响因素
+          </div>
+          <div style={{ display: 'flex', gap: '20px' }}>
+            <div style={{ flex: 1, backgroundColor: 'var(--lm-paper-bg)', padding: '16px', borderRadius: '8px' }}>
+              <div style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)', marginBottom: '8px' }}>积极因素 (提升质量)</div>
+              {sleepStats.influence.positive.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {sleepStats.influence.positive.slice(0, 3).map((item, index) => (
+                    <div key={index} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: '13px' }}>{item.name}</span>
+                      <span style={{ fontSize: '12px', color: '#10B981', fontWeight: 600 }}>+{item.impact.toFixed(1)}%</span>
+                    </div>
+                  ))}
+                </div>
+              ) : <Text type="secondary" style={{ fontSize: '12px' }}>暂无显著积极因素</Text>}
+            </div>
+            <div style={{ flex: 1, backgroundColor: 'var(--lm-paper-bg)', padding: '16px', borderRadius: '8px' }}>
+              <div style={{ fontSize: '12px', color: 'var(--lm-paper-text-secondary)', marginBottom: '8px' }}>消极因素 (降低质量)</div>
+              {sleepStats.influence.negative.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {sleepStats.influence.negative.slice(0, 3).map((item, index) => (
+                    <div key={index} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: '13px' }}>{item.name}</span>
+                      <span style={{ fontSize: '12px', color: '#EF4444', fontWeight: 600 }}>{item.impact.toFixed(1)}%</span>
+                    </div>
+                  ))}
+                </div>
+              ) : <Text type="secondary" style={{ fontSize: '12px' }}>暂无显著消极因素</Text>}
+            </div>
+          </div>
+        </div>
+      )}
+
       {dietStats && (
         <div style={{ marginBottom: '20px' }}>
           <div style={sectionHeaderStyle}>
@@ -441,9 +484,8 @@ const RangeSummaryExport: React.FC<RangeSummaryExportProps> = ({
                     padding: '16px',
                     backgroundColor: 'var(--lm-paper-bg)',
                     borderRadius: '8px',
-                    borderLeft: `4px solid ${task.color || 'var(--lm-paper-accent)'}`,
                     border: '1px solid var(--lm-paper-line)',
-                    borderLeftWidth: '4px',
+                    borderLeft: `4px solid ${task.color || 'var(--lm-paper-accent)'}`,
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>

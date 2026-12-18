@@ -11,6 +11,13 @@ export const PROJECT_SWATCH_COLORS = [
   { color: '#d92e22', name: '朱红' },
 ];
 
+export const PROJECT_TIME_UNITS = ['分钟', '小时'] as const;
+export type ProjectTimeUnit = (typeof PROJECT_TIME_UNITS)[number];
+
+export const normalizeTimeUnit = (unit?: string): ProjectTimeUnit => (
+  unit === '小时' ? '小时' : '分钟'
+);
+
 export interface ProjectQuickConfig {
   type: 'time' | 'count';
   unit: string;
@@ -26,7 +33,7 @@ export const kindToConfig = (
   currentCount?: number,
 ): ProjectQuickConfig => {
   if (kind === '时长累计') {
-    return { type: 'time', unit: unit || '分钟', total, currentCount };
+    return { type: 'time', unit: normalizeTimeUnit(unit), total };
   }
   if (kind === '天数坚持') {
     return { type: 'count', unit: '天', total, currentCount };
@@ -39,8 +46,8 @@ export const kindFromTask = (task: {
 }): ProjectAdvanceKind => {
   const config = task.progressConfig;
   if (!config) return '计数推进';
-  if (config.type === 'time') return '时长累计';
   if (config.unit === '天') return '天数坚持';
+  if (config.type === 'time') return '时长累计';
   return '计数推进';
 };
 

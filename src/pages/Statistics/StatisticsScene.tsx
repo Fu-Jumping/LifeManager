@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { DatePicker } from 'antd';
+import { App, DatePicker } from 'antd';
 import dayjs from 'dayjs';
 
 import type { DBData } from '../../types';
@@ -7,6 +7,7 @@ import type { StatisticsRangeType } from './exportLogic';
 import { PaperPage, paperFloatingPanelClassNames } from '../../components/paper';
 import { DSButton, DSGhostButton, DSSegmented, FigmaIcon } from '../../components/design-system';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
+import { resolveLogicalDate } from '../../utils/logicalDate';
 import { buildStatisticsViewModel } from './statisticsMetrics';
 import type { StatisticsViewModel, DistributionPoint, HeatmapCell, StatHeatWindow, StatBucket } from './statisticsMetrics';
 import {
@@ -15,7 +16,12 @@ import {
   type StatisticsCategoryKey,
 } from './statisticsPageModel';
 import type { StatisticsDateRange } from './statisticsRange';
-import { formatStatisticsRangeLabel } from './statisticsRange';
+import {
+  formatStatisticsRangeLabel,
+  isCustomRangeDateDisabled,
+  MAX_CUSTOM_RANGE_DAYS,
+  resolveRangeDaysCount,
+} from './statisticsRange';
 import './stat-prototype.css';
 
 import statsGlyph from '../../assets/decarding/stats.png';
@@ -79,7 +85,7 @@ const PIE_MAX_LEGEND_ROWS = 5;
 const STAT_NARROW_SHELL_WIDTH = 1100;
 
 // 原型统一读数气泡：mouseenter / focus 显示，mouseleave / blur 隐藏，切维度或区间时先隐藏。
-type StatTipState = { title: string; body: string; left: number; top: number } | null;
+type StatTipState = { title: string; body: string; left: number; top: number; placement: 'top' | 'bottom' } | null;
 
 type StatTipHandlers = {
   onTip: (element: HTMLElement, title: string, body: string) => void;
@@ -264,18 +270,20 @@ const PieChartSection: React.FC<{
   const [activeIndex, setActiveIndex] = useState(0);
   const legendScrollbar = useTransientScrollbar();
   const rows = useMemo(() => {
-    const total = data.reduce((sum, item) => sum + item.value, 0);
+    const positiveData = data.filter((item) => item.value > 0);
+    const total = positiveData.reduce((sum, item) => sum + item.value, 0);
     if (total <= 0) return [];
     // 图例最多 5 行：前 4 项单列，其余合并为「其他」。
     // 合并后环上每一段的弧长与标注百分比一致（原先末项弧长含全部尾巴、标注却只写自己），
     // 图例也不会再多出一行被卡片底边裁掉。
-    const head = data.length > PIE_MAX_LEGEND_ROWS ? data.slice(0, PIE_MAX_LEGEND_ROWS - 1) : data;
-    const tail = data.length > PIE_MAX_LEGEND_ROWS ? data.slice(PIE_MAX_LEGEND_ROWS - 1) : [];
+    const head = positiveData.length > PIE_MAX_LEGEND_ROWS ? positiveData.slice(0, PIE_MAX_LEGEND_ROWS - 1) : positiveData;
+    const tail = positiveData.length > PIE_MAX_LEGEND_ROWS ? positiveData.slice(PIE_MAX_LEGEND_ROWS - 1) : [];
     const merged: DistributionPoint[] = head.map((item) => ({ name: item.name, value: item.value }));
     if (tail.length === 1) merged.push({ name: tail[0].name, value: tail[0].value });
     else if (tail.length > 1) merged.push({ name: '其他', value: tail.reduce((sum, item) => sum + item.value, 0) });
     return merged.map((item) => ({
       name: item.name,
+      exactPct: (item.value / total) * 100,
       pct: Math.max(1, Math.round((item.value / total) * 100)),
     }));
   }, [data]);
@@ -286,9 +294,9 @@ const PieChartSection: React.FC<{
 
   const active = rows[Math.min(activeIndex, rows.length - 1)] ?? rows[0];
   const slices = rows.map((row, index) => {
-    const start = rows.slice(0, index).reduce((sum, item) => sum + item.pct, 0);
-    const end = index === rows.length - 1 ? 100 : Math.min(100, start + row.pct);
-    return `${PIE_TONES[index % PIE_TONES.length]} ${start}% ${end}%`;
+    const start = rows.slice(0, index).reduce((sum, item) => sum + item.exactPct, 0);
+    const end = index === rows.length - 1 ? 100 : Math.min(100, start + row.exactPct);
+    return `${PIE_TONES[index % PIE_TONES.length]} ${start.toFixed(4)}% ${end.toFixed(4)}%`;
   }).join(', ');
 
   return (
@@ -308,12 +316,15 @@ const PieChartSection: React.FC<{
         <dl
           className={`stat-pie-legend ${legendScrollbar.scrollbarClassName}`}
           data-testid="statistics-legend-scroll"
-          onScroll={legendScrollbar.handleScroll}
+          onScroll={(event) => {
+            legendScrollbar.handleScroll(event);
+            tip.offTip();
+          }}
         >
           {rows.map((row, index) => (
             <div
               className="stat-pie-legend-row"
-              key={`${title}-${row.name}`}
+              key={`${title}-${row.name}-${index}`}
               tabIndex={0}
               onMouseEnter={(event) => {
                 setActiveIndex(index);
@@ -627,7 +638,8 @@ const HeatmapLongSection: React.FC<{
   note: string;
   window: StatHeatWindow;
   onWindowChange: (value: StatHeatWindow) => void;
-}> = ({ title, cells, note, window: heatWindow, onWindowChange }) => {
+  onScrollHideTip?: () => void;
+}> = ({ title, cells, note, window: heatWindow, onWindowChange, onScrollHideTip }) => {
   const scrollbar = useTransientScrollbar();
 
   return (
@@ -650,7 +662,10 @@ const HeatmapLongSection: React.FC<{
       <div
         className={`statistics-heatmap-scroll ${scrollbar.scrollbarClassName}`}
         data-testid="statistics-heatmap-scroll"
-        onScroll={scrollbar.handleScroll}
+        onScroll={(event) => {
+          scrollbar.handleScroll(event);
+          onScrollHideTip?.();
+        }}
       >
         <div className="stat-heatmap-grid--long" data-testid="stat-heatmap-grid--long">
           {cells.map((cell) => (
@@ -760,6 +775,7 @@ const buildDimensionCharts = (
             note={HEAT_WINDOW_OPTIONS.find((option) => option.value === heatWindow)?.label ?? ''}
             window={heatWindow}
             onWindowChange={onHeatWindowChange}
+            onScrollHideTip={tip.offTip}
           />
         ),
         <MiniListSection
@@ -905,6 +921,7 @@ const buildDimensionCharts = (
           note={HEAT_WINDOW_OPTIONS.find((option) => option.value === heatWindow)?.label ?? ''}
           window={heatWindow}
           onWindowChange={onHeatWindowChange}
+          onScrollHideTip={tip.offTip}
         />
       );
       const pieChart = <PieChartSection key="all-pie" title="时间与精力去向占比" data={model.focusDistribution} totalNote={`总计 ${model.focusTotalMinutes} 分钟`} tip={tip} />;
@@ -934,7 +951,11 @@ const buildDimensionCharts = (
   }
 };
 
-const buildKpiCells = (categoryKey: StatisticsCategoryKey, model: StatisticsViewModel): KpiCellSpec[] => {
+const buildKpiCells = (
+  categoryKey: StatisticsCategoryKey,
+  model: StatisticsViewModel,
+  heatWindow: StatHeatWindow,
+): KpiCellSpec[] => {
   const { short, prev } = RANGE_SHORT_NAMES[model.rangeType];
   const focusDelta = model.focusTotalMinutes - model.focusPrevMinutes;
   const overduePct = model.taskSummary.total > 0
@@ -962,10 +983,11 @@ const buildKpiCells = (categoryKey: StatisticsCategoryKey, model: StatisticsView
       ];
     case 'progress': {
       const activeHeatDays = model.heatmapCells.filter((cell) => cell.level > 0).length;
+      const heatWindowLabel = HEAT_WINDOW_OPTIONS.find((option) => option.value === heatWindow)?.label ?? '近 60 天';
       return [
         { label: '进行中项目', value: <>{model.progressActiveCount}<KpiUnit>项</KpiUnit></>, note: `总体进度 ${model.projPercentAverage}%` },
         { label: `${short}推进次数`, value: <>{model.progressPushCount}<KpiUnit>次</KpiUnit></>, note: `推进 ${model.progressMinutes} 分钟` },
-        { label: '连续推进天数', value: <>{activeHeatDays}<KpiUnit>天</KpiUnit></>, note: '近 60 天活跃' },
+        { label: '连续推进天数', value: <>{model.heatRecentStreakDays}<KpiUnit>天</KpiUnit></>, note: `${heatWindowLabel}活跃 ${activeHeatDays} 天` },
         { label: '已完成项目', value: <>{model.progressCompletedCount}<KpiUnit>项</KpiUnit></>, note: `共 ${model.progressTotalCount} 个项目` },
       ];
     }
@@ -1044,6 +1066,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
   exportLoading = false,
   initialCategoryKey,
 }) => {
+  const { message } = App.useApp();
   const [activeCategoryKey, setActiveCategoryKey] = useState<StatisticsCategoryKey>(initialCategoryKey ?? 'all');
   const [leftOpen, setLeftOpen] = useState(true);
   const [isNarrow, setIsNarrow] = useState(false);
@@ -1053,22 +1076,41 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
   const shellRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const tablistRef = useRef<HTMLDivElement>(null);
+  const customRangeBtnRef = useRef<HTMLButtonElement>(null);
+  const suppressNextToggleClickRef = useRef(false);
+
+  useEffect(() => {
+    if (initialCategoryKey) {
+      setActiveCategoryKey(initialCategoryKey);
+    }
+  }, [initialCategoryKey]);
 
   const activeCategory = getStatisticsCategory(activeCategoryKey);
   const rangeMeta = RANGE_SHORT_NAMES[rangeType];
   const rangeLabel = useMemo(() => formatStatisticsRangeLabel(rangeType, dateRange), [dateRange, rangeType]);
   const model = useMemo(
-    () => buildStatisticsViewModel({ data, dateRange, rangeLabel, rangeType, heatWindow }),
+    () => buildStatisticsViewModel({
+      data,
+      dateRange,
+      rangeLabel,
+      rangeType,
+      heatWindow,
+      today: resolveLogicalDate(undefined, data.settings?.schedule?.dayStartHour),
+    }),
     [data, dateRange, heatWindow, rangeLabel, rangeType],
   );
 
-  // 统一读数气泡（原型 showStatTooltip：水平钳制 110 ~ vw-110，顶部钳制 ≥52px）
+  // 统一读数气泡（水平钳制大于半宽、视口顶部空间不足时向下翻转弹出）
   const tipHandlers = useMemo<StatTipHandlers>(() => ({
     onTip: (element, title, body) => {
       const rect = element.getBoundingClientRect();
-      const left = Math.max(110, Math.min(window.innerWidth - 110, rect.left + rect.width / 2));
-      const top = Math.max(52, rect.top);
-      setTip({ title, body, left, top });
+      const horizontalMargin = Math.min(132, Math.floor(window.innerWidth / 2));
+      const left = Math.max(horizontalMargin, Math.min(window.innerWidth - horizontalMargin, rect.left + rect.width / 2));
+      const flipToBottom = rect.top < 80;
+      const top = flipToBottom
+        ? Math.min(window.innerHeight - 24, rect.bottom)
+        : rect.top;
+      setTip({ title, body, left, top, placement: flipToBottom ? 'bottom' : 'top' });
     },
     offTip: () => setTip(null),
   }), []);
@@ -1079,10 +1121,18 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
     if (!list) return;
     const thumb = list.querySelector<HTMLElement>(':scope > .seg-thumb');
     const active = list.querySelector<HTMLElement>('.tm-tab[aria-pressed="true"]');
-    if (!thumb || !active || !active.offsetWidth) return;
+    if (!thumb) return;
+    if (!active || rangeType === 'custom') {
+      thumb.hidden = true;
+      thumb.style.opacity = '0';
+      return;
+    }
+    thumb.hidden = false;
+    thumb.style.opacity = '';
+    if (!active.offsetWidth) return;
     thumb.style.inlineSize = `${active.offsetWidth}px`;
     thumb.style.transform = `translateX(${active.offsetLeft - 4}px)`;
-  }, []);
+  }, [rangeType]);
 
   useLayoutEffect(() => {
     syncThumb();
@@ -1133,10 +1183,23 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // 切维度 / 区间：隐藏气泡；切维度滚动归顶（原型 resetScroll）
+  // 切维度 / 区间 / 热力窗口 / 数据更新：隐藏气泡；切维度滚动归顶（原型 resetScroll）
   useEffect(() => {
     setTip(null);
-  }, [activeCategoryKey, rangeType, dateRange]);
+  }, [activeCategoryKey, rangeType, dateRange, heatWindow, data]);
+
+  // 当弹窗展开时，记录点中自定义日历按钮自身的 mousedown，避免 win capture 先关闭后 click 又立即重开。
+  useEffect(() => {
+    if (!rangePickerOpen) return;
+    const handleWindowMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (target && customRangeBtnRef.current?.contains(target)) {
+        suppressNextToggleClickRef.current = true;
+      }
+    };
+    window.addEventListener('mousedown', handleWindowMouseDown, true);
+    return () => window.removeEventListener('mousedown', handleWindowMouseDown, true);
+  }, [rangePickerOpen]);
 
   useEffect(() => {
     if (stageRef.current) stageRef.current.scrollTop = 0;
@@ -1149,7 +1212,15 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
 
   const handleCustomRange = (value: [dayjs.Dayjs | null, dayjs.Dayjs | null] | null) => {
     if (value?.[0] && value?.[1]) {
-      onDateRangeChange([value[0].startOf('day'), value[1].endOf('day')]);
+      const start = value[0].isAfter(value[1], 'day') ? value[1] : value[0];
+      const end = value[0].isAfter(value[1], 'day') ? value[0] : value[1];
+      const normalizedRange: StatisticsDateRange = [start.startOf('day'), end.endOf('day')];
+      if (resolveRangeDaysCount(normalizedRange) > MAX_CUSTOM_RANGE_DAYS) {
+        message?.warning?.(`自定义区间单次最多选择 ${MAX_CUSTOM_RANGE_DAYS} 天`);
+        setRangePickerOpen(false);
+        return;
+      }
+      onDateRangeChange(normalizedRange);
       onRangeTypeChange('custom');
     }
     setRangePickerOpen(false);
@@ -1235,7 +1306,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
             />
 
             <div className="tm-tablist" role="group" aria-label="统计时间范围" ref={tablistRef} data-testid="stat-range-tabs">
-              <span className="seg-thumb" aria-hidden />
+              <span className="seg-thumb" aria-hidden hidden={rangeType === 'custom'} />
               {RANGE_TABS.map((tab) => (
                 <button
                   type="button"
@@ -1256,20 +1327,29 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
 
           <div className="wb-topbar__right">
             <DSGhostButton
+              ref={customRangeBtnRef}
               size="sm"
               iconOnly
               icon="calendar"
               active={rangeType === 'custom'}
+              aria-expanded={rangePickerOpen}
               data-testid="stat-custom-range-button"
               aria-label="选择自定义区间"
               title="选择自定义区间"
-              onClick={() => setRangePickerOpen(true)}
+              onClick={() => {
+                if (suppressNextToggleClickRef.current) {
+                  suppressNextToggleClickRef.current = false;
+                  return;
+                }
+                setRangePickerOpen((open) => !open);
+              }}
             />
             <div className="stat-range-picker-host">
               <RangePicker
                 open={rangePickerOpen}
-                defaultValue={dateRange}
+                value={dateRange}
                 format="YYYY-MM-DD"
+                disabledDate={(current, info) => isCustomRangeDateDisabled(current, info?.from)}
                 onChange={(value) => handleCustomRange(value as [dayjs.Dayjs | null, dayjs.Dayjs | null] | null)}
                 onOpenChange={(open) => {
                   if (!open) setRangePickerOpen(false);
@@ -1343,6 +1423,7 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
             id="stat-center-stage"
             ref={stageRef}
             data-testid="stat-center-stage"
+            onScroll={() => setTip(null)}
           >
             <div className="stat-stage-head">
               <div className="stat-stage-head__title">
@@ -1352,15 +1433,16 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
               <span className="stat-stage-head__meta">{rangeMeta.short}数据 · {rangeLabel}</span>
             </div>
 
-            <KpiStrip cells={buildKpiCells(activeCategoryKey, model)} />
+            <KpiStrip cells={buildKpiCells(activeCategoryKey, model, heatWindow)} />
 
             <div className="stat-chart-grid" data-testid="stat-chart-grid">{charts}</div>
           </div>
         </div>
 
         <div
-          className={`stat-tooltip${tip ? ' is-visible' : ''}`}
+          className={`stat-tooltip${tip ? ' is-visible' : ''}${tip?.placement === 'bottom' ? ' is-bottom' : ''}`}
           data-testid="stat-tooltip"
+          data-placement={tip?.placement ?? 'top'}
           role="tooltip"
           aria-hidden={!tip}
           style={tip ? { left: tip.left, top: tip.top } : undefined}

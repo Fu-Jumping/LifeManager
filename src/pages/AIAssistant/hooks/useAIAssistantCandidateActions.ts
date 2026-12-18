@@ -70,6 +70,7 @@ export interface UseAIAssistantCandidateActionsOptions {
   isDrawerSurface: boolean;
   interactionBusy: boolean;
   pendingActionKey: string | null;
+  pendingActionRef?: MutableRefObject<string | null>;
   parseInFlightRef: MutableRefObject<boolean>;
   confirmedTaskFingerprintsRef: MutableRefObject<Set<string>>;
   parseResult: AIAssistantParseResult | null;
@@ -129,6 +130,7 @@ export function useAIAssistantCandidateActions({
   isDrawerSurface,
   interactionBusy,
   pendingActionKey,
+  pendingActionRef,
   parseInFlightRef,
   confirmedTaskFingerprintsRef,
   parseResult,
@@ -273,6 +275,12 @@ export function useAIAssistantCandidateActions({
           });
         }
         applyAvailableTasks(await taskRepository.readAll());
+        const keptTaskIndices = new Set<number>();
+        payloadTasks.forEach((candidate, taskIndex) => {
+          if (!confirmedTaskFingerprintsRef.current.has(createTaskCandidateFingerprint(candidate))) {
+            keptTaskIndices.add(taskIndex);
+          }
+        });
         updateParsedPayload((current) => ({
           ...current,
           tasks: current.tasks.filter(
@@ -282,9 +290,7 @@ export function useAIAssistantCandidateActions({
           ),
         }), (current) => ({
           ...current,
-          taskIds: current.taskIds.filter(
-            (taskId) => !confirmedTaskFingerprintsRef.current.has(taskId),
-          ),
+          taskIds: current.taskIds.filter((_, taskIndex) => keptTaskIndices.has(taskIndex)),
         }));
         // 同步消息流内的 candidate-set 块 payload（移除已确认候选，含持久化补丁——
         // H5：恢复路径不再复活已确认候选）。
@@ -323,19 +329,25 @@ export function useAIAssistantCandidateActions({
     if (!parseResult || payload.tasks.length === 0) {
       return;
     }
-    const ignoredFingerprints = new Set(
-      payload.tasks.map((candidate) => createTaskCandidateFingerprint(candidate)),
-    );
+    const toFingerprint = (candidate: AIAssistantParsePayload['tasks'][number]) =>
+      createTaskCandidateFingerprint(applyTaskCandidateDefaults(candidate, settings));
+    const ignoredFingerprints = new Set(payload.tasks.map(toFingerprint));
+    const keptTaskIndices = new Set<number>();
+    parseResult.parsed.tasks.forEach((candidate, taskIndex) => {
+      if (!ignoredFingerprints.has(toFingerprint(candidate))) {
+        keptTaskIndices.add(taskIndex);
+      }
+    });
     updateParsedPayload((current) => ({
       ...current,
       tasks: current.tasks.filter(
-        (candidate) => !ignoredFingerprints.has(createTaskCandidateFingerprint(candidate)),
+        (candidate) => !ignoredFingerprints.has(toFingerprint(candidate)),
       ),
     }), (current) => ({
       ...current,
-      taskIds: current.taskIds.filter((taskId) => !ignoredFingerprints.has(taskId)),
+      taskIds: current.taskIds.filter((_, taskIndex) => keptTaskIndices.has(taskIndex)),
     }));
-  }, [parseResult, updateParsedPayload]);
+  }, [parseResult, settings, updateParsedPayload]);
 
   const handleUndoLatestAutoAction = async () => {
     if (!latestUndoableAction) {
@@ -393,7 +405,11 @@ export function useAIAssistantCandidateActions({
   };
 
   const runParse = async (submittedInput: string) => {
-    if (parseInFlightRef.current || pendingActionKey !== null) {
+    if (
+      parseInFlightRef.current
+      || Boolean(pendingActionRef?.current)
+      || pendingActionKey !== null
+    ) {
       return;
     }
 
@@ -768,9 +784,9 @@ export function useAIAssistantCandidateActions({
     if (!beginConfirmAction('weekly-review')) {
       return;
     }
-    const targetIsLastWeek = normalizedDraft.weekTarget === 'previous';
-    const targetWeekRange = shiftWeekRange(effectiveWeekRange, targetIsLastWeek ? -1 : 0);
     try {
+      const targetIsLastWeek = normalizedDraft.weekTarget === 'previous';
+      const targetWeekRange = shiftWeekRange(effectiveWeekRange, targetIsLastWeek ? -1 : 0);
       await confirmWeeklyReviewDraft({
         startDate: targetWeekRange.start,
         endDate: targetWeekRange.end,

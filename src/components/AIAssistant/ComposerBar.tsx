@@ -255,6 +255,7 @@ export const ComposerBar = memo(function ComposerBar ({
             type="button"
             className="aiwb-chip-clear"
             aria-label="清空上下文"
+            disabled={busy}
             onClick={onClearContext}
           >
             <BroomIcon size={14} strokeWidth={2.1} />

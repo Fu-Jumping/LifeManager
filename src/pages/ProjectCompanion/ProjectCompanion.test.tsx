@@ -162,4 +162,96 @@ describe('ProjectCompanion', () => {
     expect(screen.queryByText('普通任务')).not.toBeInTheDocument();
     expect(screen.queryByText('未知项目')).not.toBeInTheDocument();
   });
+
+  it('PRJ-01: syncs rail backdrop and auto-collapse with .pc-shell container width < 980 via ResizeObserver', async () => {
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+    const observers: Array<{ callback: ResizeObserverCallback }> = [];
+    globalThis.ResizeObserver = class {
+      private callback: ResizeObserverCallback;
+      constructor(callback: ResizeObserverCallback) {
+        this.callback = callback;
+        observers.push({ callback });
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+
+    const originalInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true, writable: true });
+
+    try {
+      render(
+        <AntdApp>
+          <ProjectCompanion />
+        </AntdApp>,
+      );
+
+      await screen.findByTestId('project-companion-pc-shell');
+      const backdrop = screen.getByTestId('project-companion-rail-backdrop');
+      const toggle = screen.getByTestId('project-companion-left-toggle');
+
+      // 宽容器：左栏展开、遮罩隐藏
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(backdrop).toHaveAttribute('hidden');
+
+      // 容器缩小到 < 980（即使 window.innerWidth 仍是 1440）：左栏收起、遮罩保持隐藏
+      act(() => {
+        observers.forEach(({ callback }) => {
+          callback(
+            [{ contentRect: { width: 960 } } as ResizeObserverEntry],
+            {} as ResizeObserver,
+          );
+        });
+      });
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(backdrop).toHaveAttribute('hidden');
+
+      // 窄容器下手动展开左栏：浮层抽屉打开，遮罩立即同步显示；点击遮罩关闭
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(backdrop).not.toHaveAttribute('hidden');
+
+      fireEvent.click(backdrop);
+      expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      expect(backdrop).toHaveAttribute('hidden');
+
+      // 容器恢复 >= 980：左栏自动展开、遮罩隐藏
+      act(() => {
+        observers.forEach(({ callback }) => {
+          callback(
+            [{ contentRect: { width: 1024 } } as ResizeObserverEntry],
+            {} as ResizeObserver,
+          );
+        });
+      });
+      expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      expect(backdrop).toHaveAttribute('hidden');
+    } finally {
+      globalThis.ResizeObserver = OriginalResizeObserver;
+      Object.defineProperty(window, 'innerWidth', { value: originalInnerWidth, configurable: true, writable: true });
+    }
+  });
+
+  it('PRJ-01: falls back cleanly when ResizeObserver is unavailable', async () => {
+    const OriginalResizeObserver = globalThis.ResizeObserver;
+    const originalInnerWidth = window.innerWidth;
+    (globalThis as unknown as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver = undefined;
+    Object.defineProperty(window, 'innerWidth', { value: 900, configurable: true, writable: true });
+
+    try {
+      render(
+        <AntdApp>
+          <ProjectCompanion />
+        </AntdApp>,
+      );
+
+      await screen.findByTestId('project-companion-pc-shell');
+      expect(screen.getByTestId('project-companion-left-toggle')).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.getByTestId('project-companion-rail-backdrop')).toHaveAttribute('hidden');
+    } finally {
+      globalThis.ResizeObserver = OriginalResizeObserver;
+      Object.defineProperty(window, 'innerWidth', { value: originalInnerWidth, configurable: true, writable: true });
+    }
+  });
 });

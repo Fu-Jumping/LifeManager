@@ -13,7 +13,6 @@ type HomeJournalModalProps = {
   saving: boolean;
   onChange: (value: string) => void;
   onClose: () => void;
-  onSave: () => void;
 };
 
 const HomeJournalModal: React.FC<HomeJournalModalProps> = ({
@@ -24,7 +23,6 @@ const HomeJournalModal: React.FC<HomeJournalModalProps> = ({
   saving,
   onChange,
   onClose,
-  onSave,
 }) => (
   <PaperModal
     title="今日记录"
@@ -39,11 +37,16 @@ const HomeJournalModal: React.FC<HomeJournalModalProps> = ({
     dataTestId="home-journal-modal"
     footer={[
       <span key="meta" className="lm-home-journal__modal-meta">{chars} 字</span>,
-      <DSButton key="cancel" mode="outlined" data-testid="home-journal-cancel" onClick={onClose}>
-        取消
-      </DSButton>,
-      <DSButton key="save" data-testid="home-journal-save" loading={saving} onClick={onSave}>
-        保存
+      <DSButton
+        key="close"
+        intent="solid"
+        mode="outlined"
+        icon="close"
+        loading={saving}
+        data-testid="home-journal-close"
+        onClick={onClose}
+      >
+        关闭
       </DSButton>,
     ]}
   >

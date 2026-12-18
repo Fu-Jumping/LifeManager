@@ -2,6 +2,7 @@ import React from 'react';
 import type { TaskScene } from '../../../types';
 import { TASK_SCENES } from '../../../utils/constants';
 import { DSSwitch, FigmaIcon } from '../../../components/design-system';
+import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import type { TaskManagerScopeCounts, TaskManagerTimeScopeFilter } from '../../taskManagerFilters';
 import { TASK_MANAGER_TIME_SCOPE_META, type TaskManagerVisibleViewKey } from '../taskManagerViewMeta';
 
@@ -39,16 +40,25 @@ const TaskManagerLeftRail: React.FC<TaskManagerLeftRailProps> = ({
   onShowCompletedChange,
   scopeCounts,
 }) => {
-  const showCompletedApplies = activeView === 'table' || activeView === 'gantt' || (
-    activeView === 'kanban' && kanbanGroupBy === 'scene'
-  );
+  const railScrollbar = useTransientScrollbar();
+  const showCompletedApplies =
+    activeView === 'table' ||
+    activeView === 'gantt' ||
+    activeView === 'quadrant' ||
+    (activeView === 'kanban' && kanbanGroupBy === 'scene');
+  const showCompletedTitle = showCompletedApplies
+    ? '控制是否显示已完成任务'
+    : activeView === 'calendar'
+      ? '日历视图固定显示全部任务'
+      : '按状态分组看板固定包含已完成列';
 
   return (
     <aside
-      className="task-manager-left-rail"
+      className={`task-manager-left-rail ${railScrollbar.scrollbarClassName}`}
       data-testid="task-manager-left-rail"
       aria-label="任务范围筛选"
       hidden={!open}
+      onScroll={railScrollbar.handleScroll}
     >
       <div className="task-manager-left-rail__group">
         <div className="task-manager-left-rail__heading">时间聚焦</div>
@@ -121,7 +131,7 @@ const TaskManagerLeftRail: React.FC<TaskManagerLeftRailProps> = ({
 
       <div
         className="task-manager-left-rail__switch-row"
-        title={showCompletedApplies ? '控制是否显示已完成任务' : '当前视图固定包含已完成分组'}
+        title={showCompletedTitle}
       >
         <span id="task-manager-rail-completed-label" className="task-manager-left-rail__switch-label">
           显示已完成

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Dropdown, message } from 'antd';
 import type { MenuProps } from 'antd';
 import { FigmaIcon } from '../../../../components/design-system';
@@ -9,8 +9,12 @@ import { getJournalMoodColor } from '../../../JournalLibrary/journalMoods';
 import {
   canMovePath,
   getBasename,
+  getDirname,
+  isDescendantPath,
   isSamePath,
   joinPath,
+  rewritePathPrefix,
+  validateNoteSegmentName,
 } from '../../utils/path';
 
 type PrototypeFileTreeProps = {
@@ -18,15 +22,20 @@ type PrototypeFileTreeProps = {
   rootPath?: string;
   activeFile: string | null;
   onSelect: (path: string) => void;
-  onRenameCommit?: (path: string, nextName: string) => void;
+  onRenameCommit?: (path: string, nextName: string) => void | boolean | Promise<void | boolean>;
   onDelete: (path: string) => void;
-  onMove: (source: string, target: string) => void;
+  onMove: (source: string, target: string) => void | boolean | Promise<void | boolean>;
   onCreateInFolder?: (folderPath: string, type: 'file' | 'directory') => void;
   onInvalidMove?: (reason: string) => void;
+  expandedKeys?: React.Key[];
+  onFolderCollapseChange?: (folderPath: string, collapsed: boolean) => void;
+  onDragSourceChange?: (sourcePath: string | null) => void;
   readOnly?: boolean;
   starredPaths?: Set<string>;
   moodByPath?: Record<string, string>;
 };
+
+const INTERNAL_DRAG_MIME = 'application/x-lifemanager-note-path';
 
 const collectPaths = (nodes: FileNode[]): string[] => nodes.flatMap((node) => (
   node.children?.length ? [node.key, ...collectPaths(node.children)] : [node.key]
@@ -35,6 +44,71 @@ const collectPaths = (nodes: FileNode[]): string[] => nodes.flatMap((node) => (
 const collectDirectoryPaths = (nodes: FileNode[]): string[] => nodes.flatMap((node) => (
   node.isLeaf ? [] : [node.key, ...collectDirectoryPaths(node.children ?? [])]
 ));
+
+const findAncestorDirectoryPaths = (
+  nodes: FileNode[],
+  targetPath: string,
+  trail: string[] = [],
+): string[] => {
+  for (const node of nodes) {
+    if (isSamePath(node.key, targetPath)) {
+      return trail;
+    }
+    if (!node.isLeaf && node.children?.length) {
+      const matched = findAncestorDirectoryPaths(node.children, targetPath, [...trail, node.key]);
+      if (matched.length > 0) {
+        return matched;
+      }
+    }
+  }
+  return [];
+};
+
+const findNodeInTree = (nodes: FileNode[], targetPath: string): FileNode | null => {
+  for (const node of nodes) {
+    if (isSamePath(node.key, targetPath)) return node;
+    if (node.children?.length) {
+      const matched = findNodeInTree(node.children, targetPath);
+      if (matched) return matched;
+    }
+  }
+  return null;
+};
+
+const rewriteCollapsedPrefix = (
+  previous: Set<string>,
+  oldPrefix: string,
+  newPrefix: string,
+): Set<string> => {
+  let changed = false;
+  const next = new Set<string>();
+  previous.forEach((entry) => {
+    if (isSamePath(entry, oldPrefix) || isDescendantPath(entry, oldPrefix)) {
+      next.add(rewritePathPrefix(entry, oldPrefix, newPrefix));
+      changed = true;
+    } else {
+      next.add(entry);
+    }
+  });
+  return changed ? next : previous;
+};
+
+const removePathsFromCollapsed = (
+  previous: Set<string>,
+  pathsToExpand: string[],
+): Set<string> => {
+  if (pathsToExpand.length === 0 || previous.size === 0) return previous;
+  let changed = false;
+  const next = new Set<string>();
+  previous.forEach((entry) => {
+    if (pathsToExpand.some((expandPath) => isSamePath(entry, expandPath))) {
+      changed = true;
+    } else {
+      next.add(entry);
+    }
+  });
+  return changed ? next : previous;
+};
 
 const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
   treeData,
@@ -46,6 +120,9 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
   onMove,
   onCreateInFolder,
   onInvalidMove,
+  expandedKeys,
+  onFolderCollapseChange,
+  onDragSourceChange,
   readOnly = false,
   starredPaths,
   moodByPath,
@@ -55,9 +132,45 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const dragSourceRef = useRef<string | null>(null);
+  const prevRootPathRef = useRef<string | undefined>(rootPath);
+  const lastAutoExpandedActiveRef = useRef<string | null>(null);
+  const prevExpandedKeysRef = useRef<Set<string>>(new Set());
 
   const allPaths = useMemo(() => collectPaths(treeData), [treeData]);
   const directoryPaths = useMemo(() => collectDirectoryPaths(treeData), [treeData]);
+
+  useEffect(() => {
+    if (prevRootPathRef.current !== rootPath) {
+      prevRootPathRef.current = rootPath;
+      lastAutoExpandedActiveRef.current = null;
+      prevExpandedKeysRef.current = new Set();
+      setCollapsed(new Set());
+    }
+  }, [rootPath]);
+
+  useEffect(() => {
+    if (!activeFile) {
+      lastAutoExpandedActiveRef.current = null;
+      return;
+    }
+    if (lastAutoExpandedActiveRef.current && isSamePath(lastAutoExpandedActiveRef.current, activeFile)) {
+      return;
+    }
+    const ancestors = findAncestorDirectoryPaths(treeData, activeFile);
+    if (ancestors.length > 0) {
+      lastAutoExpandedActiveRef.current = activeFile;
+      setCollapsed((previous) => removePathsFromCollapsed(previous, ancestors));
+    }
+  }, [activeFile, treeData]);
+
+  useEffect(() => {
+    const nextKeys = (expandedKeys ?? []).map((key) => String(key));
+    const newlyAdded = nextKeys.filter((key) => !prevExpandedKeysRef.current.has(key));
+    prevExpandedKeysRef.current = new Set(nextKeys);
+    if (newlyAdded.length > 0) {
+      setCollapsed((previous) => removePathsFromCollapsed(previous, newlyAdded));
+    }
+  }, [expandedKeys]);
 
   const startRename = (path: string) => {
     setRenameDraft(getBasename(path).replace(/\.md$/i, ''));
@@ -67,7 +180,26 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
   const commitRename = (path: string) => {
     const nextName = renameDraft.trim();
     setRenamingPath(null);
-    if (nextName) onRenameCommit?.(path, nextName);
+    if (!nextName) return;
+    const validationError = validateNoteSegmentName(renameDraft);
+    if (validationError) {
+      message.warning(validationError);
+      return;
+    }
+    const node = findNodeInTree(treeData, path);
+    const isDirectory = Boolean(node && !node.isLeaf);
+    const nextPath = joinPath(getDirname(path), nextName);
+    const commitResult = onRenameCommit?.(path, nextName);
+    if (!isDirectory) return;
+    if (commitResult && typeof (commitResult as Promise<unknown>).then === 'function') {
+      void (commitResult as Promise<boolean | void>).then((resolved) => {
+        if (resolved !== false) {
+          setCollapsed((previous) => rewriteCollapsedPrefix(previous, path, nextPath));
+        }
+      });
+    } else if (commitResult !== false) {
+      setCollapsed((previous) => rewriteCollapsedPrefix(previous, path, nextPath));
+    }
   };
 
   const rejectMove = (reason: string) => {
@@ -141,14 +273,36 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
     }
     const nextPath = joinPath(targetFolder, getBasename(source));
     if (isSamePath(source, nextPath)) return;
-    onMove(source, nextPath);
+    const node = findNodeInTree(treeData, source);
+    const isDirectory = Boolean(node && !node.isLeaf);
+    const moveResult = onMove(source, nextPath);
+    if (!isDirectory) return;
+    if (moveResult && typeof (moveResult as Promise<unknown>).then === 'function') {
+      void (moveResult as Promise<boolean | void>).then((resolved) => {
+        if (resolved !== false) {
+          setCollapsed((previous) => rewriteCollapsedPrefix(previous, source, nextPath));
+        }
+      });
+    } else if (moveResult !== false) {
+      setCollapsed((previous) => rewriteCollapsedPrefix(previous, source, nextPath));
+    }
+  };
+
+  const clearDragState = () => {
+    setDropTarget(null);
+    dragSourceRef.current = null;
+    onDragSourceChange?.(null);
   };
 
   const handleDrop = (targetFolder: string, event: React.DragEvent) => {
+    const source = dragSourceRef.current || event.dataTransfer?.getData(INTERNAL_DRAG_MIME) || null;
+    if (!source && event.dataTransfer?.files?.length) {
+      setDropTarget(null);
+      return;
+    }
     event.preventDefault();
-    setDropTarget(null);
-    const source = dragSourceRef.current;
-    dragSourceRef.current = null;
+    event.stopPropagation();
+    clearDragState();
     if (!source) return;
     performMove(source, targetFolder);
   };
@@ -159,12 +313,17 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
   };
 
   const toggleFolder = (path: string) => {
+    const willCollapse = !collapsed.has(path);
     setCollapsed((previous) => {
       const next = new Set(previous);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
+      if (next.has(path)) {
+        next.delete(path);
+      } else {
+        next.add(path);
+      }
       return next;
     });
+    onFolderCollapseChange?.(path, willCollapse);
   };
 
   const renderNode = (node: FileNode): React.ReactNode => {
@@ -187,12 +346,23 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
               onDragStart={(event) => {
                 if (readOnly) return;
                 dragSourceRef.current = node.key;
+                onDragSourceChange?.(node.key);
                 event.dataTransfer.effectAllowed = 'move';
                 event.dataTransfer.setData('text/plain', node.key);
+                event.dataTransfer.setData(INTERNAL_DRAG_MIME, node.key);
+              }}
+              onDragEnd={() => {
+                clearDragState();
               }}
               onDragOver={(event) => {
                 if (readOnly) return;
+                const hasInternalDrag = Boolean(
+                  dragSourceRef.current || event.dataTransfer?.types?.includes(INTERNAL_DRAG_MIME),
+                );
+                if (!hasInternalDrag) return;
                 event.preventDefault();
+                event.stopPropagation();
+                event.dataTransfer.dropEffect = 'move';
                 setDropTarget(node.key);
               }}
               onDragLeave={(event) => {
@@ -295,8 +465,13 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
           onDragStart={(event) => {
             if (readOnly) return;
             dragSourceRef.current = node.key;
+            onDragSourceChange?.(node.key);
             event.dataTransfer.effectAllowed = 'move';
             event.dataTransfer.setData('text/plain', node.key);
+            event.dataTransfer.setData(INTERNAL_DRAG_MIME, node.key);
+          }}
+          onDragEnd={() => {
+            clearDragState();
           }}
           onContextMenu={(event) => event.stopPropagation()}
         >
@@ -373,7 +548,31 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
   };
 
   return (
-    <div className="notes-tree-root" role="tree" aria-label="笔记文件夹目录" data-known-paths={allPaths.length}>
+    <div
+      className={`notes-tree-root${rootPath && dropTarget === rootPath ? ' is-root-drop-target' : ''}`}
+      role="tree"
+      aria-label="笔记文件夹目录"
+      data-known-paths={allPaths.length}
+      onDragOver={(event) => {
+        if (readOnly || !rootPath) return;
+        const hasInternalDrag = Boolean(
+          dragSourceRef.current || event.dataTransfer?.types?.includes(INTERNAL_DRAG_MIME),
+        );
+        if (!hasInternalDrag) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = 'move';
+        setDropTarget(rootPath);
+      }}
+      onDragLeave={(event) => {
+        if (!rootPath || event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        setDropTarget((current) => (current === rootPath ? null : current));
+      }}
+      onDrop={(event) => {
+        if (readOnly || !rootPath) return;
+        handleDrop(rootPath, event);
+      }}
+    >
       {treeData.map(renderNode)}
     </div>
   );

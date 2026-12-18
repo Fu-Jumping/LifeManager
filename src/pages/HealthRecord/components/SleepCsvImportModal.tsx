@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, App, Select, Space, Table } from 'antd';
-import { saveSleepRecord } from '../../../commands/wellness';
+import { saveSleepRecordsBatch } from '../../../commands/wellness';
 import { PaperModal } from '../../../components/paper';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
@@ -61,6 +61,13 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
   const mappingScrollbar = useTransientScrollbar();
   const previewScrollbar = useTransientScrollbar();
   const selectClassNames = { popup: { root: 'paper-floating' } };
+  const previewRows = useMemo(
+    () => pendingDrafts.map((item, index) => ({
+      ...item,
+      __rowKey: `${item.date}:${item.bedTime}:${item.wakeTime}:${index}`,
+    })),
+    [pendingDrafts],
+  );
 
   const fetchRecords = useCallback(async () => {
     try {
@@ -162,7 +169,7 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
         return;
       }
 
-      await Promise.all(toSave.map((record) => saveSleepRecord(record, nowIso)));
+      await saveSleepRecordsBatch(toSave, nowIso);
       const conflictNote = result.conflicts.length > 0 ? `（冲突合并 ${result.conflicts.length} 条）` : '';
       message.success(`导入完成：新增 ${result.created}，更新 ${result.updated}${conflictNote}`);
       clearImportSession();
@@ -325,11 +332,15 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
                 className={`sleep-csv-preview ${previewScrollbar.scrollbarClassName}`}
                 onScroll={previewScrollbar.handleScroll}
               >
-                <Table<SleepImportRowDraft>
+                <Table<SleepImportRowDraft & { __rowKey: string }>
                   size="small"
-                  rowKey={(item) => `${item.date}:${item.bedTime}:${item.wakeTime}:${item.memo ?? ''}`}
-                  pagination={false}
-                  dataSource={pendingDrafts}
+                  rowKey="__rowKey"
+                  pagination={{
+                    pageSize: 50,
+                    showSizeChanger: false,
+                    hideOnSinglePage: true,
+                  }}
+                  dataSource={previewRows}
                   columns={[
                     { title: '日期', dataIndex: 'date', width: 110 },
                     { title: '入睡', dataIndex: 'bedTime', width: 82 },

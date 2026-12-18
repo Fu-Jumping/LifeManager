@@ -31,8 +31,13 @@ import { useHealthCsvImport } from './HealthCsvContext';
 
 interface SleepHealthSectionProps {
   selectedDate: Dayjs;
+  todayText?: string;
   onSelectDate?: (date: Dayjs) => void;
 }
+
+type SleepPatchInput =
+  | (Partial<SleepRecord> & { duration?: number })
+  | ((base: SleepRecord) => Partial<SleepRecord> & { duration?: number });
 
 const CHART_Y_LINES: Array<[number, string]> = [
   [0, '21:00'],
@@ -46,12 +51,14 @@ const formatDuration = (minutes: number): string => fmtDur(minutes);
 
 const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   selectedDate,
+  todayText,
   onSelectDate,
 }) => {
   const { message } = App.useApp();
   const { showToast } = useHealthToast();
   const { openCsvImport } = useHealthCsvImport();
   const selectedDateText = selectedDate.format('YYYY-MM-DD');
+  const resolvedTodayText = todayText ?? dayjs().format('YYYY-MM-DD');
   const [records, setRecords] = useState<SleepRecord[]>([]);
   const [editorVisible, setEditorVisible] = useState(false);
   const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
@@ -60,6 +67,9 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   const [memoDraft, setMemoDraft] = useState<string | null>(null);
   const saveTimerRef = useRef<number>(0);
   const memoTimerRef = useRef<number>(0);
+  const pendingRecordRef = useRef<SleepRecord | null>(null);
+  const inFlightCountRef = useRef(0);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const fetchSleepRecords = useCallback(async () => {
     try {
@@ -81,7 +91,13 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
       }
 
       if (Array.isArray(detail.value)) {
-        setRecords((detail.value as SleepRecord[]).filter(isActiveSyncEntity));
+        const incoming = (detail.value as SleepRecord[]).filter(isActiveSyncEntity);
+        const pending = pendingRecordRef.current;
+        if (inFlightCountRef.current > 0 && pending) {
+          setRecords(incoming.map((item) => (item.id === pending.id ? pending : item)));
+          return;
+        }
+        setRecords(incoming);
         return;
       }
 
@@ -103,9 +119,23 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
 
   useEffect(() => {
     setMemoDraft(null);
-  }, [selectedDateText, selectedRecord?.id]);
+  }, [selectedDateText, selectedRecord?.id, selectedRecord?.memo]);
 
-  const kpis = useMemo(() => computeSleepKpis(records, dayjs().format('YYYY-MM-DD')), [records]);
+  useEffect(() => {
+    if (!selectedRecord) {
+      pendingRecordRef.current = null;
+      return;
+    }
+    if (
+      inFlightCountRef.current === 0 ||
+      pendingRecordRef.current?.id !== selectedRecord.id ||
+      pendingRecordRef.current?.date !== selectedRecord.date
+    ) {
+      pendingRecordRef.current = selectedRecord;
+    }
+  }, [selectedRecord]);
+
+  const kpis = useMemo(() => computeSleepKpis(records, resolvedTodayText), [records, resolvedTodayText]);
   const regular = kpis.reg;
 
   // 近七天睡眠趋势洞察（既有功能回归：计划 §5.5 保留清单第 19 条；窗口口径走 wellnessTrends 既有实现）
@@ -120,36 +150,54 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   );
   const previousNet = previousRecord ? resolveSleepWindow(previousRecord).net : null;
 
-  /** 统一保存通道：合并补丁 → saveSleepRecord → 400ms 后置「已自动保存」（原型 queueSleepSave 节奏）。 */
-  const commitSleepPatch = useCallback(async (patch: Partial<SleepRecord> & { duration?: number }) => {
-    if (!selectedRecord) return;
+  /** 统一保存通道：合并补丁 → 串行队列 saveSleepRecord → 400ms 后置「已自动保存」（原型 queueSleepSave 节奏）。 */
+  const commitSleepPatch = useCallback((patchOrUpdater: SleepPatchInput) => {
+    const currentBase =
+      pendingRecordRef.current &&
+      selectedRecord &&
+      pendingRecordRef.current.id === selectedRecord.id &&
+      pendingRecordRef.current.date === selectedRecord.date
+        ? pendingRecordRef.current
+        : selectedRecord;
+    if (!currentBase) return;
     const nowIso = new Date().toISOString();
+    const patch = typeof patchOrUpdater === 'function'
+      ? patchOrUpdater(currentBase)
+      : patchOrUpdater;
     const nextRecord: SleepRecord = {
-      ...selectedRecord,
+      ...currentBase,
       ...patch,
-      source: selectedRecord.source ?? 'manual',
+      source: currentBase.source ?? 'manual',
       sourceUpdatedAt: nowIso,
       updatedAt: nowIso,
     };
+    pendingRecordRef.current = nextRecord;
+    setRecords((prev) => prev.map((item) => (item.id === nextRecord.id ? nextRecord : item)));
+    inFlightCountRef.current += 1;
     setSaveState('saving');
-    try {
-      await saveSleepRecord(nextRecord, nowIso);
-    } catch (error) {
-      console.error('Failed to save sleep record', error);
-      message.error('保存失败');
-    } finally {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = window.setTimeout(() => setSaveState('saved'), 400);
-    }
+    saveQueueRef.current = saveQueueRef.current.then(async () => {
+      try {
+        await saveSleepRecord(nextRecord, nowIso);
+      } catch (error) {
+        console.error('Failed to save sleep record', error);
+        message.error('保存失败');
+      } finally {
+        inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
+        if (inFlightCountRef.current === 0) {
+          window.clearTimeout(saveTimerRef.current);
+          saveTimerRef.current = window.setTimeout(() => setSaveState('saved'), 400);
+        }
+      }
+    });
   }, [message, selectedRecord]);
 
   const handleQuickAdjustCommit = useCallback((patch: SleepQuickAdjustPatch) => {
-    void commitSleepPatch(patch);
+    commitSleepPatch(patch);
   }, [commitSleepPatch]);
 
   /** 备注：600ms 防抖自动保存（原型 input 直写 + 队列保存的等价表达）。 */
   const commitMemo = useCallback((value: string) => {
-    void commitSleepPatch({ memo: value.trim() || undefined });
+    commitSleepPatch({ memo: value.trim() || undefined });
   }, [commitSleepPatch]);
 
   const handleMemoChange = (value: string) => {
@@ -198,14 +246,14 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   }, [kpis, message, selectedDateText, showToast]);
 
   const chartDays = useMemo(() => {
-    const today = dayjs();
+    const today = dayjs(resolvedTodayText);
     const days: Array<{ date: string; record: SleepRecord | null }> = [];
     for (let index = chartRange - 1; index >= 0; index -= 1) {
       const date = today.subtract(index, 'day').format('YYYY-MM-DD');
       days.push({ date, record: records.find((item) => item.date === date) ?? null });
     }
     return days;
-  }, [chartRange, records]);
+  }, [chartRange, records, resolvedTodayText]);
 
   // 节律图 tooltip 定位用列中心百分比 + CSS translate(-50%,-118%)，随容器缩放保持对齐。
   const record = selectedRecord;
@@ -309,7 +357,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                     aria-pressed={record.quality === option.value}
                     data-testid={`sleep-quality-seg-${option.value}`}
                     onClick={() => {
-                      if (record.quality !== option.value) void commitSleepPatch({ quality: option.value });
+                      if (record.quality !== option.value) commitSleepPatch({ quality: option.value });
                     }}
                   >
                     <b>{option.value}</b>
@@ -321,24 +369,35 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
 
             <div className="seg-field">
               <span className="seg-field__label">晨间精力</span>
-              <div className="seg" data-seg="energy" style={{ '--i': Math.max(0, (record.wakeEnergy ?? 3) - 1) } as React.CSSProperties} role="group" aria-label="晨间精力">
-                <span className="seg__thumb" aria-hidden="true" />
-                {WAKE_ENERGY_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    className={`seg__item${(record.wakeEnergy ?? 3) === option.value ? ' is-on' : ''}`}
-                    aria-pressed={(record.wakeEnergy ?? 3) === option.value}
-                    data-testid={`sleep-energy-seg-${option.value}`}
-                    onClick={() => {
-                      if ((record.wakeEnergy ?? 3) !== option.value) void commitSleepPatch({ wakeEnergy: option.value });
-                    }}
+              {(() => {
+                const hasWakeEnergy = typeof record.wakeEnergy === 'number';
+                return (
+                  <div
+                    className="seg"
+                    data-seg="energy"
+                    style={{ '--i': hasWakeEnergy ? Math.max(0, (record.wakeEnergy as number) - 1) : 0 } as React.CSSProperties}
+                    role="group"
+                    aria-label="晨间精力"
                   >
-                    <b>{option.value}</b>
-                    <span>{option.label}</span>
-                  </button>
-                ))}
-              </div>
+                    {hasWakeEnergy ? <span className="seg__thumb" aria-hidden="true" /> : null}
+                    {WAKE_ENERGY_OPTIONS.map((option) => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        className={`seg__item${record.wakeEnergy === option.value ? ' is-on' : ''}`}
+                        aria-pressed={record.wakeEnergy === option.value}
+                        data-testid={`sleep-energy-seg-${option.value}`}
+                        onClick={() => {
+                          if (record.wakeEnergy !== option.value) commitSleepPatch({ wakeEnergy: option.value });
+                        }}
+                      >
+                        <b>{option.value}</b>
+                        <span>{option.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="factor-block">
@@ -357,10 +416,15 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                       aria-pressed={on}
                       data-testid={`sleep-factor-${tag.value}`}
                       onClick={() => {
-                        const tags = on
-                          ? (record.tags ?? []).filter((value) => value !== tag.value)
-                          : [...(record.tags ?? []), tag.value];
-                        void commitSleepPatch({ tags });
+                        commitSleepPatch((base) => {
+                          const currentTags = base.tags ?? [];
+                          const isSelected = currentTags.includes(tag.value);
+                          return {
+                            tags: isSelected
+                              ? currentTags.filter((value) => value !== tag.value)
+                              : [...currentTags, tag.value],
+                          };
+                        });
                       }}
                     >
                       {tag.label}
@@ -379,16 +443,28 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                 placeholder="例如：睡前读了 20 分钟书，睡得比较沉"
                 onChange={(event) => handleMemoChange(event.target.value)}
                 onBlur={() => {
-                  if (memoDraft != null) {
-                    window.clearTimeout(memoTimerRef.current);
+                  if (memoDraft === null) return;
+                  window.clearTimeout(memoTimerRef.current);
+                  const nextMemo = memoDraft.trim() || undefined;
+                  const prevMemo = record.memo?.trim() || undefined;
+                  if (nextMemo !== prevMemo) {
                     commitMemo(memoDraft);
+                  } else {
+                    setMemoDraft(null);
                   }
                 }}
                 onKeyDown={(event) => {
                   if (event.nativeEvent.isComposing) return;
                   if (event.key === 'Enter') {
+                    if (memoDraft === null) return;
                     window.clearTimeout(memoTimerRef.current);
-                    commitMemo(memoDraft ?? '');
+                    const nextMemo = memoDraft.trim() || undefined;
+                    const prevMemo = record.memo?.trim() || undefined;
+                    if (nextMemo !== prevMemo) {
+                      commitMemo(memoDraft);
+                    } else {
+                      setMemoDraft(null);
+                    }
                   }
                 }}
               />
@@ -481,10 +557,12 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
             <div className="chart-cols">
               {chartDays.map((day) => {
                 const win = day.record ? resolveSleepWindow(day.record) : null;
-                const top = win ? sleepChartPct(win.bed) : 0;
-                const bottom = win ? sleepChartPct(win.wake) : 0;
+                const normalizedBed = win ? (win.bed < 720 ? win.bed + 1440 : win.bed) : 0;
+                const normalizedWake = win ? normalizedBed + win.inBed : 0;
+                const top = win ? sleepChartPct(normalizedBed) : 0;
+                const bottom = win ? sleepChartPct(normalizedWake) : 0;
                 const dayLabel = day.date.slice(5).replace('-', '/');
-                const weekday = day.date === dayjs().format('YYYY-MM-DD') ? '今天' : weekdayLabel(day.date);
+                const weekday = day.date === resolvedTodayText ? '今天' : weekdayLabel(day.date);
                 return (
                   <div
                     key={day.date}
@@ -521,7 +599,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
               const tipWin = resolveSleepWindow(tipRecord);
               const colIndex = chartDays.findIndex((day) => day.date === chartTip.date);
               const colCount = chartDays.length || 1;
-              const tipTop = sleepChartPct(tipWin.bed);
+              const tipTop = sleepChartPct(tipWin.bed < 720 ? tipWin.bed + 1440 : tipWin.bed);
               return (
                 <div
                   className="chart-tip"

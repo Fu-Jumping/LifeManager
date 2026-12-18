@@ -209,4 +209,80 @@ describe('CalendarLeftRail', () => {
     expect(container.querySelector('.cal-rail-foot')).toHaveTextContent('0/1 完成');
     expect(container.querySelector('.cal-rail-foot')).toHaveTextContent('1 待排');
   });
+
+  it('CAL-02 & CAL-08: counts weekly courses without active semester, respects semester totalWeeks, and excludes recurring/progress from backlog', () => {
+    const shortCourse = {
+      id: 'course-short',
+      name: '短周数课程',
+      color: '#5B8DEF',
+      schedule: [{ dayOfWeek: 1, startTime: '08:00', endTime: '10:00', weekType: 'all', startWeek: 1, endWeek: 1 }],
+    } as unknown as Course;
+    const deletedSemester = {
+      id: 'sem-deleted',
+      name: '已删学期',
+      startDate: '2026-05-04',
+      totalWeeks: 1,
+      isCurrent: true,
+      createdAt: '',
+      updatedAt: '',
+      deletedAt: '2026-05-01T00:00:00.000Z',
+    };
+    const recurringUnslotted = {
+      ...unslottedTask,
+      id: 'rec-unslotted',
+      title: '循环母版',
+      dateMode: 'recurring',
+    } as Task;
+    const progressUnslotted = {
+      ...unslottedTask,
+      id: 'prog-unslotted',
+      title: '进度母版',
+      dateMode: 'progress',
+    } as Task;
+
+    const { container, rerender } = renderRail({
+      weekNum: 0,
+      courses: [shortCourse],
+      currentSemester: deletedSemester,
+      backlogTasks: [unslottedTask, recurringUnslotted, progressUnslotted],
+    });
+
+    // 无有效学期 -> 课程每周生效且仅保留普通待排任务
+    expect(container.querySelector('.cal-layer__count')).toHaveTextContent('1');
+    expect(container.querySelector('.cal-rail-foot')).toHaveTextContent('1 节课');
+    expect(container.querySelector('.cal-rail-foot')).toHaveTextContent('1 待排');
+    expect(screen.queryByText('循环母版')).not.toBeInTheDocument();
+    expect(screen.queryByText('进度母版')).not.toBeInTheDocument();
+
+    // 已配置学期 totalWeeks=2 且当前第 3 周，即使课程 endWeek=10 也不应计入或标点
+    rerender(
+      <CalendarLeftRail
+        open
+        month={dayjs('2026-05-01')}
+        startOfWeek={1}
+        weekNum={3}
+        weekDays={Array.from({ length: 7 }, (_, index) => dayjs('2026-05-18').add(index, 'day'))}
+        courses={[{
+          id: 'course-over',
+          name: '超学期课程',
+          color: '#5B8DEF',
+          schedule: [{ dayOfWeek: 1, startTime: '08:00', endTime: '10:00', weekType: 'all', startWeek: 1, endWeek: 10 }],
+        } as unknown as Course]}
+        weekTasks={[]}
+        backlogTasks={[]}
+        allTasks={[]}
+        currentSemester={{ ...deletedSemester, id: 'sem-active', totalWeeks: 2, deletedAt: null }}
+        layers={{ courses: true, study: true, work: true, life: true }}
+        onMonthChange={vi.fn()}
+        onSelectDate={vi.fn()}
+        onToggleLayer={vi.fn()}
+        onResetLayers={vi.fn()}
+        onBacklogClick={vi.fn()}
+        onQuickSchedule={vi.fn()}
+        onCreateBacklogTask={vi.fn()}
+      />,
+    );
+    expect(container.querySelector('.cal-layer__count')).toHaveTextContent('0');
+    expect(screen.getByTestId('calendar-mini-day-2026-05-18')).not.toHaveClass('is-has-item');
+  });
 });

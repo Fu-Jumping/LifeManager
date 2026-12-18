@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { notesEditorTranslation } from '../components/Editor/notesEditorTranslation';
 import { NotesUndoRedo } from '../components/Editor/NotesUndoRedo';
+import { NotesHistoryStateProvider } from '../components/Editor/NotesUndoRedoContext';
 
 const testState = vi.hoisted(() => ({
   activeEditorSignal: Symbol('activeEditor'),
@@ -29,6 +30,8 @@ vi.mock('@mdxeditor/editor', () => ({
 }));
 
 vi.mock('@mdxeditor/gurx', () => ({
+  useCellValue: (signal: unknown) =>
+    (signal === testState.iconComponentForSignal ? testState.iconComponentFor : testState.activeEditor),
   useCellValues: (...cells: unknown[]) =>
     cells.map((cell) => (cell === testState.iconComponentForSignal ? testState.iconComponentFor : testState.activeEditor)),
 }));
@@ -107,5 +110,35 @@ describe('NotesUndoRedo', () => {
     expect(testState.activeEditor?.dispatchCommand).toHaveBeenCalledWith(testState.REDO_COMMAND, undefined);
     expect(undoButton).toHaveAttribute('aria-disabled', 'false');
     expect(redoButton).toHaveAttribute('aria-disabled', 'false');
+  });
+
+  it('preserves canUndo and canRedo across ConditionalContents remounts inside NotesHistoryStateProvider', () => {
+    const { rerender } = render(
+      <NotesHistoryStateProvider>
+        <div key="paragraph">
+          <NotesUndoRedo />
+        </div>
+      </NotesHistoryStateProvider>,
+    );
+
+    act(() => {
+      testState.handlers.get(testState.CAN_UNDO_COMMAND)?.(true);
+      testState.handlers.get(testState.CAN_REDO_COMMAND)?.(true);
+    });
+
+    expect(screen.getByRole('button', { name: /撤回/ })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: /重做/ })).not.toBeDisabled();
+
+    // Simulate ConditionalContents unmounting paragraph toolbar and mounting codeblock toolbar
+    rerender(
+      <NotesHistoryStateProvider>
+        <div key="codeblock">
+          <NotesUndoRedo />
+        </div>
+      </NotesHistoryStateProvider>,
+    );
+
+    expect(screen.getByRole('button', { name: /撤回/ })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: /重做/ })).not.toBeDisabled();
   });
 });

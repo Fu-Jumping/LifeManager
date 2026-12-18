@@ -1,7 +1,8 @@
 import { App } from 'antd';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DB_UPDATED_EVENT } from '../../../services/db';
 import type { DailyWater, DietRecord, SleepRecord } from '../../../types';
 import HealthRecentRail from './HealthRecentRail';
 import { HealthToastProvider } from './HealthToast';
@@ -74,6 +75,10 @@ const renderRail = (
 describe('HealthRecentRail（左栏最近记录）', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('renders the diet week rows with meal icons, water state, and the two foot stats', async () => {
@@ -200,5 +205,50 @@ describe('HealthRecentRail（左栏最近记录）', () => {
     renderRail('sleep');
 
     expect(await screen.findByTestId('health-rail-empty')).toHaveTextContent('暂无睡眠记录');
+  });
+
+  it('refreshes water goal and logical today highlight when DB_UPDATED_EVENT fires for settings', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // 本地凌晨 02:00；dayStartHour 从 0 改为 4 后，逻辑今天从 2026-05-10 变为 2026-05-09
+    vi.setSystemTime(new Date('2026-05-10T02:00:00'));
+
+    getDBMock.mockResolvedValue({
+      dietRecords: [],
+      sleepRecords: [],
+      waterRecords: [
+        waterRecord({ id: 'w-today', date: '2026-05-10', amount: 1400 }),
+        waterRecord({ id: 'w-prev', date: '2026-05-09', amount: 1400 }),
+      ],
+      settings: {
+        diet: { dailyWaterGoal: 2000 },
+        schedule: { dayStartHour: 0 },
+      },
+    });
+
+    renderRail('diet');
+
+    const rowsBefore = await screen.findAllByTestId('health-side-row');
+    expect(rowsBefore[0]).toHaveAttribute('data-date', '2026-05-10');
+    expect(rowsBefore[0].textContent).toContain('今天');
+    expect(rowsBefore[0].textContent).not.toContain('✓ 1400 mL');
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'settings',
+          value: {
+            diet: { dailyWaterGoal: 1200 },
+            schedule: { dayStartHour: 4 },
+          },
+        },
+      }));
+    });
+
+    await waitFor(() => {
+      const rowsAfter = screen.getAllByTestId('health-side-row');
+      expect(rowsAfter[0]).toHaveAttribute('data-date', '2026-05-09');
+      expect(rowsAfter[0].textContent).toContain('今天');
+      expect(rowsAfter[0].textContent).toContain('✓ 1400 mL');
+    });
   });
 });

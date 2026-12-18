@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { DatePicker } from 'antd';
 import { createPortal } from 'react-dom';
-import dayjs, { type Dayjs } from 'dayjs';
+import { type Dayjs } from 'dayjs';
 import { DSButton, DSSegmented, FigmaIcon, type DSSegmentedOption } from '../../components/design-system';
 import type { Habit, HabitRecord } from '../../types';
+import { resolveLogicalDate } from '../../utils/logicalDate';
+import { isActiveHabit } from '../../utils/syncFilters';
 import PaperEmptyState from '../ProjectCompanion/components/PaperEmptyState';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import {
@@ -22,6 +24,8 @@ interface HabitTrackerSceneProps {
   habits: Habit[];
   records: HabitRecord[];
   selectedDate: Dayjs;
+  dayStartHour?: number;
+  pendingCheckInKeys?: ReadonlySet<string>;
   activeTab: HabitSceneTab;
   onTabChange: (tab: HabitSceneTab) => void;
   onDateChange: (date: Dayjs) => void;
@@ -61,6 +65,8 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   habits,
   records,
   selectedDate,
+  dayStartHour = 0,
+  pendingCheckInKeys,
   activeTab,
   onTabChange,
   onDateChange,
@@ -81,10 +87,11 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   const listScrollbar = useTransientScrollbar();
   const manageScrollbar = useTransientScrollbar();
   const [habitFilter, setHabitFilter] = useState<'all' | 'todo' | 'done'>('all');
-  const realToday = dayjs();
+  const logicalToday = resolveLogicalDate(undefined, dayStartHour);
+  const isSelectedFuture = selectedDate.startOf('day').isAfter(logicalToday, 'day');
 
   // 本周（周一至周日，以选中日所在周为准）。
-  const weekStart = useMemo(() => selectedDate.subtract((selectedDate.day() + 6) % 7, 'day'), [selectedDate]);
+  const weekStart = useMemo(() => selectedDate.startOf('day').subtract((selectedDate.day() + 6) % 7, 'day'), [selectedDate]);
   const weekDays = useMemo(() => Array.from({ length: 7 }, (_, index) => weekStart.add(index, 'day')), [weekStart]);
 
   const tabOptions: Array<DSSegmentedOption<HabitSceneTab>> = [
@@ -102,15 +109,30 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
     },
   ];
 
+  const activeHabits = useMemo(() => habits.filter(isActiveHabit), [habits]);
+  const activeHabitIds = useMemo(
+    () => new Set(activeHabits.map((habit) => habit.id)),
+    [activeHabits],
+  );
   const dueHabits = useMemo(
-    () => habits.filter((habit) => isHabitDue(habit, selectedDate)),
-    [habits, isHabitDue, selectedDate],
+    () => activeHabits.filter((habit) => isHabitDue(habit, selectedDate)),
+    [activeHabits, isHabitDue, selectedDate],
   );
   const completedCount = dueHabits.filter((habit) => getRecord(habit.id, selectedDate)?.completed).length;
-  const completedRecords = records.filter((record) => record.completed && !record.deletedAt);
+  const completedRecordKeys = useMemo(() => {
+    const seen = new Set<string>();
+    for (const record of records) {
+      if (!record.completed || record.deletedAt || !activeHabitIds.has(record.habitId)) {
+        continue;
+      }
+      seen.add(`${record.habitId}::${record.date}`);
+    }
+    return seen;
+  }, [records, activeHabitIds]);
   const monthStart = selectedDate.startOf('month');
   const calendarDays = Array.from({ length: monthStart.daysInMonth() }, (_, index) => monthStart.add(index, 'day'));
   const firstWeekday = monthStart.day() === 0 ? 6 : monthStart.day() - 1;
+  const canGoNextMonth = monthStart.isBefore(logicalToday.startOf('month'), 'month');
 
   const visibleHabits = useMemo(() => {
     if (habitFilter === 'todo') return dueHabits.filter((habit) => !getRecord(habit.id, selectedDate)?.completed);
@@ -119,11 +141,11 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
   }, [dueHabits, habitFilter, selectedDate, getRecord]);
 
   const stats = useMemo(() => {
-    const streaks = habits.map((habit) => calculateStreak(habit.id));
+    const streaks = activeHabits.map((habit) => calculateStreak(habit.id));
     const maxStreak = streaks.reduce((max, value) => Math.max(max, value), 0);
     let doneCells = 0;
     let totalCells = 0;
-    habits.forEach((habit) => {
+    activeHabits.forEach((habit) => {
       weekDays.forEach((date) => {
         if (!isHabitDue(habit, date)) return;
         totalCells += 1;
@@ -136,7 +158,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
       totalCells,
       weekRate: totalCells ? Math.round((doneCells / totalCells) * 100) : 0,
     };
-  }, [habits, weekDays, isHabitDue, getRecord, calculateStreak]);
+  }, [activeHabits, weekDays, isHabitDue, getRecord, calculateStreak]);
 
   const renderHabitRow = (habit: Habit) => {
     const record = getRecord(habit.id, selectedDate);
@@ -145,8 +167,12 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
     const color = habit.color || 'var(--lm-paper-accent)';
     const weekDoneCount = weekDays.filter((date) => isHabitDue(habit, date) && getRecord(habit.id, date)?.completed).length;
     const weekDueCount = weekDays.filter((date) => isHabitDue(habit, date)).length;
-    // 近 7 天打卡点（LOCATIONS 4.0.3 合同）：以选中日收尾的滚动 7 天，读取真实 HabitRecord。
-    const recentDays = Array.from({ length: 7 }, (_, index) => selectedDate.subtract(6 - index, 'day'));
+    const selectedDateStr = selectedDate.format('YYYY-MM-DD');
+    const isMainPending = Boolean(pendingCheckInKeys?.has(`${habit.id}::${selectedDateStr}`));
+    const isMainDisabled = isSelectedFuture || isMainPending;
+    // 近 7 天打卡点（LOCATIONS 4.0.3 合同）：以选中日（且不越过逻辑今天）收尾的滚动 7 天，读取真实 HabitRecord。
+    const recentEndDate = isSelectedFuture ? logicalToday : selectedDate.startOf('day');
+    const recentDays = Array.from({ length: 7 }, (_, index) => recentEndDate.subtract(6 - index, 'day'));
 
     return (
       <article
@@ -170,24 +196,28 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
         </div>
         <div className="pc-habit-days" role="group" aria-label={`${habit.title} 最近七天打卡`}>
           {recentDays.map((date) => {
+            const dateStr = date.format('YYYY-MM-DD');
             const dayRecord = getRecord(habit.id, date);
             const dayCompleted = Boolean(dayRecord?.completed);
             const partial = Boolean(dayRecord && !dayRecord.completed && dayRecord.value > 0);
-            const isToday = date.isSame(realToday, 'day');
-            const isFuture = date.isAfter(realToday, 'day');
+            const isToday = date.isSame(logicalToday, 'day');
+            const isFuture = date.isAfter(logicalToday, 'day');
+            const dotPending = Boolean(pendingCheckInKeys?.has(`${habit.id}::${dateStr}`));
+            const dotDisabled = isFuture || dotPending;
             // 当日数值只进入无障碍名（原型格子下方无小字，原型行 33729-33749）。
             const valueLabel = dayRecord ? formatRecordValue(dayRecord.value) : '—';
             return (
-              <div className="pc-habit-daycol" key={date.format('YYYY-MM-DD')}>
+              <div className="pc-habit-daycol" key={dateStr}>
                 <span className={`pc-habit-daycol__dow${isToday ? ' is-today' : ''}`}>{weekdayShortLabels[date.day()]}</span>
                 <button
                   type="button"
                   className={`pc-habit-dot${dayCompleted ? ' is-done' : ''}${partial ? ' is-partial' : ''}${isToday ? ' is-today' : ''}`}
+                  disabled={dotPending}
                   aria-pressed={dayCompleted}
-                  aria-disabled={isFuture || undefined}
+                  aria-disabled={dotDisabled || undefined}
                   aria-label={`${date.format('M月D日')} ${dayCompleted ? '已完成' : partial ? '部分完成' : '未打卡'}${dayRecord ? `，记录 ${valueLabel}${habit.unit}` : ''}${isFuture ? '（未到打卡日期）' : ''}`}
                   onClick={() => {
-                    if (isFuture) return;
+                    if (dotDisabled) return;
                     void onCheckIn(habit, undefined, date);
                   }}
                 >
@@ -201,11 +231,17 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
           <button
             type="button"
             className={`pc-habit-check-btn${completed ? ' is-done' : ''}`}
-            aria-label={completed ? `取消${habit.title}打卡` : `完成${habit.title}打卡`}
-            onClick={() => void onCheckIn(habit)}
+            disabled={isMainDisabled}
+            aria-disabled={isMainDisabled || undefined}
+            title={isSelectedFuture ? '未到打卡日期' : undefined}
+            aria-label={`${completed ? `取消${habit.title}打卡` : `完成${habit.title}打卡`}${isSelectedFuture ? '（未到打卡日期）' : ''}`}
+            onClick={() => {
+              if (isMainDisabled) return;
+              void onCheckIn(habit);
+            }}
           >
             <FigmaIcon name="check" size={13} aria-hidden />
-            <span>{completed ? '已完成' : '今日打卡'}</span>
+            <span>{isMainPending ? '保存中...' : completed ? '已完成' : '今日打卡'}</span>
           </button>
           {habit.type === 'time' ? (
             <button
@@ -253,10 +289,10 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
 
   const renderRail = () => {
     if (!railNode || !railVisible) return null;
-    const totalHabits = habits.length;
+    const totalHabits = activeHabits.length;
     const doneToday = dueHabits.filter((habit) => getRecord(habit.id, selectedDate)?.completed).length;
     const todoToday = dueHabits.length - doneToday;
-    const ranked = habits
+    const ranked = activeHabits
       .map((habit) => ({ habit, streak: calculateStreak(habit.id) }))
       .sort((a, b) => b.streak - a.streak);
     return createPortal(
@@ -292,7 +328,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
         <span className="pc-subhead__title"><FigmaIcon name="list-unordered" size={14} aria-hidden />习惯清单</span>
         <span className="pc-subhead__meta">{visibleHabits.length} 项</span>
       </div>
-      {habits.length === 0 ? (
+      {activeHabits.length === 0 ? (
         <PaperEmptyState
           icon="cardHabits"
           density="compact"
@@ -323,7 +359,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
         </div>
       )}
 
-      {habits.length > 0 ? (
+      {activeHabits.length > 0 ? (
         <>
           <div className="pc-subhead">
             <span className="pc-subhead__title"><FigmaIcon name="calendar" size={14} aria-hidden />打卡日历</span>
@@ -341,7 +377,13 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
                 type="button"
                 className="pc-icon-btn"
                 aria-label="下个月"
-                onClick={() => onDateChange(selectedDate.add(1, 'month'))}
+                disabled={!canGoNextMonth}
+                aria-disabled={!canGoNextMonth || undefined}
+                onClick={() => {
+                  if (!canGoNextMonth) return;
+                  const nextMonth = selectedDate.add(1, 'month');
+                  onDateChange(nextMonth.isAfter(logicalToday, 'day') ? logicalToday : nextMonth);
+                }}
               >
                 <FigmaIcon name="chevron-right" size={13} aria-hidden />
               </button>
@@ -352,15 +394,24 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
             {Array.from({ length: firstWeekday }, (_, index) => <span key={`blank-${index}`} />)}
             {calendarDays.map((date) => {
               const active = date.isSame(selectedDate, 'day');
-              const dayRecord = habits.map((habit) => getRecord(habit.id, date)).find(Boolean);
-              const hasRecord = Boolean(dayRecord?.completed);
-              const partial = Boolean(dayRecord && !dayRecord.completed && dayRecord.value > 0);
+              const isFutureDay = date.isAfter(logicalToday, 'day');
+              const dayRecords = activeHabits
+                .map((habit) => getRecord(habit.id, date))
+                .filter((record): record is HabitRecord => Boolean(record && !record.deletedAt));
+              const hasRecord = dayRecords.some((record) => record.completed);
+              const partial = !hasRecord && dayRecords.some((record) => !record.completed && record.value > 0);
               return (
                 <button
                   type="button"
                   className={`pc-habit-cal-day${active ? ' is-active' : ''}${hasRecord ? ' has-record' : ''}${partial ? ' is-partial' : ''}`}
                   key={date.format('YYYY-MM-DD')}
-                  onClick={() => onDateChange(date)}
+                  disabled={isFutureDay}
+                  aria-disabled={isFutureDay || undefined}
+                  aria-label={`${date.format('M月D日')}${isFutureDay ? '（未到打卡日期）' : ''}`}
+                  onClick={() => {
+                    if (isFutureDay) return;
+                    onDateChange(date);
+                  }}
                 >
                   {date.date()}
                 </button>
@@ -373,9 +424,9 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
             <span className="pc-subhead__title"><FigmaIcon name="chart-pie" size={14} aria-hidden />本周概览</span>
           </div>
           <div className="pc-kpi-strip" style={{ '--kpi-cols': '3' } as React.CSSProperties} aria-label="本周概览">
-            <div className="pc-kpi-cell"><span>完成习惯</span><strong>{completedCount} / {dueHabits.length}</strong></div>
-            <div className="pc-kpi-cell"><span>打卡率</span><strong>{dueHabits.length ? Math.round((completedCount / dueHabits.length) * 100) : 0}<em>%</em></strong></div>
-            <div className="pc-kpi-cell"><span>总打卡次数</span><strong>{completedRecords.length}<em>次</em></strong></div>
+            <div className="pc-kpi-cell"><span>本周完成</span><strong>{stats.doneCells} / {stats.totalCells}</strong></div>
+            <div className="pc-kpi-cell"><span>本周打卡率</span><strong>{stats.weekRate}<em>%</em></strong></div>
+            <div className="pc-kpi-cell"><span>总打卡次数</span><strong>{completedRecordKeys.size}<em>次</em></strong></div>
           </div>
         </>
       ) : null}
@@ -393,11 +444,11 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
     >
       <div className="pc-subhead">
         <span className="pc-subhead__title"><FigmaIcon name="list-unordered" size={14} aria-hidden />习惯管理</span>
-        <span className="pc-subhead__meta">{habits.length} 项</span>
+        <span className="pc-subhead__meta">{activeHabits.length} 项</span>
       </div>
-      {habits.length ? (
+      {activeHabits.length ? (
         <div className="pc-manage-list">
-          {habits.map((habit) => (
+          {activeHabits.map((habit) => (
             <div className="pc-manage-row" key={habit.id}>
               <div className="pc-manage-row__info">
                 <strong>{habit.title}</strong>
@@ -483,7 +534,7 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
               size="sm"
               mode="outlined"
               icon={<FigmaIcon name="calendar" size={13} aria-hidden />}
-              onClick={() => onDateChange(realToday)}
+              onClick={() => onDateChange(resolveLogicalDate(undefined, dayStartHour))}
             >
               今天
             </DSButton>
@@ -493,8 +544,10 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
               className="habit-tracker-scene__date-picker"
               format="YYYY年M月D日"
               value={selectedDate}
+              disabledDate={(current) => current.isAfter(logicalToday, 'day')}
               onChange={(date) => {
-                if (date) onDateChange(date);
+                if (!date || date.isAfter(logicalToday, 'day')) return;
+                onDateChange(date);
               }}
             />
           </div>

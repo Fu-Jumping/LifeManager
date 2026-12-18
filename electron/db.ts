@@ -45,7 +45,7 @@ const cloneDBValue = <T>(value: T): T => {
 
 const cloneDBData = (data: DBData): DBData => cloneDBValue(data);
 
-const broadcastDBUpdated = <K extends keyof DBData>(
+export const broadcastDBUpdated = <K extends keyof DBData>(
   sender: ElectronWebContents | null,
   key: K,
   value: DBData[K],
@@ -286,6 +286,9 @@ export const normalizeImportedDBSnapshot = (snapshot: Partial<DBData>): DBData =
 
 let db: Pick<Low<DBData>, 'data' | 'write'>;
 let enqueueDBWrite = createSerialWriteQueue();
+
+export const enqueueMainDBWrite = <T>(task: () => Promise<T>): Promise<T> =>
+  enqueueDBWrite(task);
 
 export const getMainDB = (): Pick<Low<DBData>, 'data' | 'write'> => {
   if (!db) {

@@ -417,4 +417,142 @@ describe('wellness commands', () => {
       expect.objectContaining({ id: 'favorite-2' }),
     ]);
   });
+
+  it('saves a batch of sleep records in a single read-merge-write cycle', async () => {
+    const existing = createSleepRecord({ id: 'sleep-1', date: '2026-03-01', quality: 2 });
+    let store = [existing];
+    const readSleepRecords = vi.fn(async () => store);
+    const writeSleepRecords = vi.fn(async (records: SleepRecord[]) => {
+      store = records;
+      return records;
+    });
+    const commands = createWellnessCommands({
+      wellnessRepo: {
+        readSleepRecords,
+        writeSleepRecords,
+        readDietRecords: async () => [],
+        writeDietRecords: async (records) => records,
+        readDietFavorites: async () => [],
+        writeDietFavorites: async (records) => records,
+        readWaterRecords: async () => [],
+        writeWaterRecords: async (records) => records,
+      },
+    });
+
+    const result = await commands.saveSleepRecordsBatch(
+      [
+        createSleepRecord({ id: 'sleep-1', date: '2026-03-01', quality: 5 }),
+        createSleepRecord({ id: 'sleep-2', date: '2026-03-02', quality: 4 }),
+      ],
+      '2026-03-03T08:00:00.000Z',
+    );
+
+    expect(readSleepRecords).toHaveBeenCalledTimes(1);
+    expect(writeSleepRecords).toHaveBeenCalledTimes(1);
+    expect(result.savedRecords).toHaveLength(2);
+    expect(result.records).toHaveLength(2);
+    expect(result.records[0].quality).toBe(5);
+    expect(result.records[1].id).toBe('sleep-2');
+  });
+
+  it('clears optional sleep metrics when explicitly passed as undefined while preserving omitted ones', async () => {
+    const existing = createSleepRecord({
+      id: 'sleep-1',
+      sleepLatencyMinutes: 20,
+      nightAwakenings: 2,
+      wakeEnergy: 4,
+    });
+    let store = [existing];
+    const commands = createWellnessCommands({
+      wellnessRepo: {
+        readSleepRecords: async () => store,
+        writeSleepRecords: async (records) => {
+          store = records;
+          return records;
+        },
+        readDietRecords: async () => [],
+        writeDietRecords: async (records) => records,
+        readDietFavorites: async () => [],
+        writeDietFavorites: async (records) => records,
+        readWaterRecords: async () => [],
+        writeWaterRecords: async (records) => records,
+      },
+    });
+
+    const cleared = await commands.saveSleepRecord(
+      {
+        ...existing,
+        sleepLatencyMinutes: undefined,
+        nightAwakenings: undefined,
+        wakeEnergy: undefined,
+      },
+      '2026-03-02T08:00:00.000Z',
+    );
+
+    expect(cleared.record.sleepLatencyMinutes).toBeUndefined();
+    expect(cleared.record.nightAwakenings).toBeUndefined();
+    expect(cleared.record.wakeEnergy).toBeUndefined();
+
+    const withMetrics = await commands.saveSleepRecord(
+      {
+        ...cleared.record,
+        sleepLatencyMinutes: 15,
+        wakeEnergy: 5,
+      },
+      '2026-03-02T09:00:00.000Z',
+    );
+
+    const partialPatch = {
+      id: withMetrics.record.id,
+      date: withMetrics.record.date,
+      bedTime: withMetrics.record.bedTime,
+      wakeTime: withMetrics.record.wakeTime,
+      duration: withMetrics.record.duration,
+      quality: 4 as const,
+      tags: withMetrics.record.tags,
+      createdAt: withMetrics.record.createdAt,
+      updatedAt: withMetrics.record.updatedAt,
+    };
+    const patched = await commands.saveSleepRecord(partialPatch, '2026-03-02T10:00:00.000Z');
+    expect(patched.record.sleepLatencyMinutes).toBe(15);
+    expect(patched.record.wakeEnergy).toBe(5);
+  });
+
+  it('keeps separate diet records with the same date and time when their ids differ', async () => {
+    const existing = createDietRecord({
+      id: 'diet-1',
+      date: '2026-03-01',
+      time: '12:00',
+      name: 'Meal A',
+    });
+    let store = [existing];
+    const commands = createWellnessCommands({
+      wellnessRepo: {
+        readSleepRecords: async () => [],
+        writeSleepRecords: async (records) => records,
+        readDietRecords: async () => store,
+        writeDietRecords: async (records) => {
+          store = records;
+          return records;
+        },
+        readDietFavorites: async () => [],
+        writeDietFavorites: async (records) => records,
+        readWaterRecords: async () => [],
+        writeWaterRecords: async (records) => records,
+      },
+    });
+
+    const result = await commands.saveDietRecord(
+      createDietRecord({
+        id: 'diet-2',
+        date: '2026-03-01',
+        time: '12:00',
+        name: 'Meal B',
+      }),
+      '2026-03-01T12:05:00.000Z',
+    );
+
+    expect(result.created).toBe(true);
+    expect(result.records.map((item) => item.id)).toEqual(['diet-1', 'diet-2']);
+  });
 });

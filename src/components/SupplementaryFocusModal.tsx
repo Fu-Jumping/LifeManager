@@ -28,18 +28,40 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
   const [tagDirty, setTagDirty] = useState(false);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      manualForm.resetFields();
+      setManualContent('');
+      setLastDurationType('auto');
+      setTagDirty(false);
+      return;
+    }
 
+    manualForm.resetFields();
+    manualForm.setFieldsValue({
+      date: dayjs(),
+      duration: 30,
+      tag: '自主学习',
+      isConcurrent: false,
+      allowCrossMidnight: false,
+    });
+    setManualContent('');
+    setLastDurationType('auto');
+    setTagDirty(false);
+
+    let cancelled = false;
     const fetchOptions = async () => {
       const dbData = await getDB();
+      if (cancelled) return;
       setExistingLogs(dbData.focusLogs || []);
       setTasks((dbData.tasks || []).filter((task) => !task.deletedAt));
       setHabits((dbData.habits || []).filter(isActiveHabit));
     };
 
     void fetchOptions();
-    setTagDirty(false);
-  }, [visible]);
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, manualForm]);
 
   const onValuesChange = (changedValues: any, allValues: any) => {
     const { startTime, endTime, duration } = allValues;
@@ -64,10 +86,14 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
       return;
     }
 
-    if ('startTime' in changedValues || 'endTime' in changedValues) {
+    if ('startTime' in changedValues || 'endTime' in changedValues || 'allowCrossMidnight' in changedValues) {
       if (startTime && endTime) {
-        let diff = endTime.diff(startTime, 'minute');
-        if (diff < 0) diff += 24 * 60;
+        const startMinutes = startTime.hour() * 60 + startTime.minute();
+        const endMinutes = endTime.hour() * 60 + endTime.minute();
+        let diff = endMinutes - startMinutes;
+        if (diff < 0 && allValues.allowCrossMidnight) {
+          diff += 24 * 60;
+        }
 
         if (diff > 0) {
           manualForm.setFieldsValue({ duration: diff });
@@ -102,6 +128,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
         taskId: values.taskId || undefined,
         habitId: values.habitId || undefined,
         isConcurrent: values.isConcurrent,
+        allowCrossMidnight: Boolean(values.allowCrossMidnight),
       });
 
       if (isFocusLogDraftInFuture(draft, dayjs())) {
@@ -125,10 +152,12 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
       onSuccess();
       manualForm.resetFields();
       setManualContent('');
+      setLastDurationType('auto');
       setTagDirty(false);
     } catch (error: any) {
       if (error?.errorFields) {
-        message.error('请填写完整信息');
+        const firstFieldError = error.errorFields?.[0]?.errors?.[0];
+        message.error(firstFieldError || '请填写完整信息');
       } else {
         console.error('Operation failed:', error);
         message.error('保存失败，请重试');
@@ -167,7 +196,7 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
           form={manualForm}
           layout="vertical"
           className="paper-form-stack supplementary-focus-paper-form"
-          initialValues={{ date: dayjs(), duration: 30, tag: '自主学习' }}
+          initialValues={{ date: dayjs(), duration: 30, tag: '自主学习', isConcurrent: false, allowCrossMidnight: false }}
           onValuesChange={onValuesChange}
         >
           <section className="paper-section-card">
@@ -205,12 +234,24 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
             <Form.Item
               name="endTime"
               label="结束时间"
+              dependencies={['startTime', 'allowCrossMidnight']}
               rules={[
                 {
                   validator: async (_, value) => {
                     const startTime = manualForm.getFieldValue('startTime');
+                    const allowCrossMidnight = Boolean(manualForm.getFieldValue('allowCrossMidnight'));
                     if (!value && !startTime) {
                       return Promise.reject(new Error('开始时间和结束时间至少填写一个'));
+                    }
+                    if (startTime && value) {
+                      const startStr = startTime.format('HH:mm');
+                      const endStr = value.format('HH:mm');
+                      if (startStr === endStr) {
+                        return Promise.reject(new Error('开始时间与结束时间不能相同'));
+                      }
+                      if (endStr < startStr && !allowCrossMidnight) {
+                        return Promise.reject(new Error('结束时间不能早于开始时间；如跨零点请勾选“跨午夜”'));
+                      }
                     }
                     return Promise.resolve();
                   },
@@ -220,6 +261,9 @@ const SupplementaryFocusModal: React.FC<SupplementaryFocusModalProps> = ({ visib
               <TimePicker format="HH:mm" allowClear placeholder="选择时间" style={{ width: '100%' }} classNames={datePickerClassNames} />
             </Form.Item>
           </div>
+          <Form.Item name="allowCrossMidnight" valuePropName="checked" style={{ marginTop: 8, marginBottom: 0 }}>
+            <DSCheckbox>跨午夜（次日结束）</DSCheckbox>
+          </Form.Item>
           </section>
 
           {/* 时长与快捷时长占整行（原型行 24702-24712：耗时输入框在上、四个快捷值在下），

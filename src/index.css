@@ -570,12 +570,12 @@ body.focus-floating-window-body #root {
 }
 
 .transient-scrollbars.is-scrolling {
-  --lm-scrollbar-thumb: rgba(15, 23, 42, 0.34);
+  --lm-scrollbar-thumb: var(--lm-paper-line-strong);
   scrollbar-color: var(--lm-scrollbar-thumb) transparent;
 }
 
 .transient-scrollbars.is-scrolling::-webkit-scrollbar-thumb:hover {
-  --lm-scrollbar-thumb: rgba(15, 23, 42, 0.46);
+  --lm-scrollbar-thumb: var(--lm-paper-ink-strong, var(--lm-paper-line-strong));
 }
 
 /* Botanical Card Style Override */
@@ -867,4 +867,37 @@ svg:focus-visible {
 
 .ant-btn-icon-only:not(.ant-btn-primary):not(.ant-btn-dangerous):active {
   transform: translateY(1px) scale(0.98);
+}
+
+/* NOTE-09: 打印与导出视图解除 100vh / overflow: hidden 截断 */
+@media print {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+}
+
+html:has(
+    [data-testid="notes-export-root"],
+    [data-testid="notes-export-read-renderer"],
+    .notes-export-markdown-renderer,
+    [data-testid="daily-summary-export-preview"]
+  ),
+body:has(
+    [data-testid="notes-export-root"],
+    [data-testid="notes-export-read-renderer"],
+    .notes-export-markdown-renderer,
+    [data-testid="daily-summary-export-preview"]
+  ),
+body:has(
+    [data-testid="notes-export-root"],
+    [data-testid="notes-export-read-renderer"],
+    .notes-export-markdown-renderer,
+    [data-testid="daily-summary-export-preview"]
+  ) #root {
+  height: auto !important;
+  overflow: visible !important;
 }

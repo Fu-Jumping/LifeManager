@@ -204,4 +204,39 @@ describe('settings commands', () => {
     }));
     expect(result.userSettings).not.toHaveProperty('ai');
   });
+
+  it('serializes concurrent settings updates so neither patch overwrites the other', async () => {
+    let persisted = mergeSettings({
+      general: {
+        username: 'Sky',
+        theme: 'emerald',
+        exportPath: 'C:\\Old',
+      },
+      schedule: {
+        dayStartHour: 0,
+      },
+    });
+
+    const settingsRepo = {
+      read: vi.fn(async () => {
+        const snapshot = persisted;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return snapshot;
+      }),
+      write: vi.fn(async (next) => {
+        persisted = next;
+        return next;
+      }),
+    };
+
+    const commands = createSettingsCommands({ settingsRepo });
+
+    await Promise.all([
+      commands.updateUserSettings({ schedule: { dayStartHour: 3 } }),
+      commands.updateDeviceSettings({ general: { exportPath: 'D:\\New' } }),
+    ]);
+
+    expect(persisted.schedule.dayStartHour).toBe(3);
+    expect(persisted.general.exportPath).toBe('D:\\New');
+  });
 });

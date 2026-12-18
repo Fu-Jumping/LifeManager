@@ -197,4 +197,21 @@ describe('waterModel', () => {
       ]),
     );
   });
+
+  it('falls back invalid or out-of-range water goals to defaultGoal', async () => {
+    const mod = await import('./waterModel');
+
+    expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: 0 }, 2000).goal).toBe(2000);
+    expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: -500 }, 2000).goal).toBe(2000);
+    expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: 50 }, 1800).goal).toBe(1800);
+    expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: 25000 }, 2000).goal).toBe(2000);
+    expect(mod.normalizeDailyWaterRecord({ date: '2026-03-01', goal: Number.NaN }, 2000).goal).toBe(2000);
+
+    const updated = mod.setWaterGoalOnRecords(
+      [],
+      { date: '2026-03-01', goal: 0 },
+      { defaultGoal: 2200, nowIso: '2026-03-01T08:00:00.000Z' },
+    );
+    expect(updated.record.goal).toBe(2200);
+  });
 });

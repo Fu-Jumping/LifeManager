@@ -112,6 +112,15 @@ const normalizeDate = (value?: string): string | null => {
     return null;
   }
 
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  if (
+    probe.getUTCFullYear() !== year
+    || probe.getUTCMonth() !== month - 1
+    || probe.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
   return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 };
 
@@ -230,6 +239,9 @@ const parseDraftRows = (
   if (!date || !bedTime || !wakeTime) {
     return [];
   }
+  if (bedTime === wakeTime || resolveDurationMinutes(bedTime, wakeTime) <= 0) {
+    return [];
+  }
 
   const quality = parseOptionalScaleValue(mapping.quality ? row[mapping.quality] : undefined) as SleepQuality | undefined;
 
@@ -287,7 +299,33 @@ export const mergeSleepImportBatch = (
   let updated = 0;
   let skipped = 0;
 
+  const dedupedDraftsByDate = new Map<string, SleepImportRowDraft>();
   drafts.forEach((draft) => {
+    if (draft.bedTime === draft.wakeTime || resolveDurationMinutes(draft.bedTime, draft.wakeTime) <= 0) {
+      skipped += 1;
+      return;
+    }
+
+    const previous = dedupedDraftsByDate.get(draft.date);
+    if (!previous) {
+      dedupedDraftsByDate.set(draft.date, draft);
+      return;
+    }
+
+    skipped += 1;
+    dedupedDraftsByDate.set(draft.date, {
+      ...previous,
+      ...draft,
+      quality: draft.quality ?? previous.quality,
+      memo: draft.memo ?? previous.memo,
+      sleepLatencyMinutes: draft.sleepLatencyMinutes ?? previous.sleepLatencyMinutes,
+      nightAwakenings: draft.nightAwakenings ?? previous.nightAwakenings,
+      wakeEnergy: draft.wakeEnergy ?? previous.wakeEnergy,
+      source: draft.source ?? previous.source,
+    });
+  });
+
+  dedupedDraftsByDate.forEach((draft) => {
     const existing = existingRecords.find((record) => (
       !record.deletedAt && record.date === draft.date
     ));
@@ -356,7 +394,7 @@ export const mergeSleepImportBatch = (
     updated += 1;
   });
 
-  if (drafts.length === 0) {
+  if (drafts.length === 0 && skipped === 0) {
     skipped += 1;
   }
 

@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Form, InputNumber, Select } from 'antd';
 import type { Habit } from '../types';
 import PcColorSwatchField from './PcDialogControls';
@@ -9,7 +9,7 @@ import { DSButton, DSInput, DSSegmented } from './design-system';
 interface HabitFormProps {
     visible: boolean;
     onCancel: () => void;
-    onSave: (habit: Omit<Habit, 'id' | 'createdAt' | 'archived'> & { id?: string }) => void;
+    onSave: (habit: Omit<Habit, 'id' | 'createdAt' | 'archived'> & { id?: string }) => void | Promise<void>;
     initialValues?: Habit | null;
 }
 
@@ -39,52 +39,76 @@ const TimeOfDaySegmented: React.FC<{
 
 const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initialValues }) => {
     const [form] = Form.useForm();
+    const [submitting, setSubmitting] = useState(false);
+    const submittingRef = useRef(false);
     const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
 
     useEffect(() => {
         if (visible) {
+            submittingRef.current = false;
+            setSubmitting(false);
+            form.resetFields();
             if (initialValues) {
                 form.setFieldsValue({
                     ...initialValues,
-                    frequencyType: initialValues.frequency.type,
-                    frequencyDays: initialValues.frequency.days,
-                    frequencyInterval: initialValues.frequency.interval,
+                    timeOfDay: initialValues.timeOfDay ?? 'any',
+                    color: initialValues.color ?? '#10b981',
+                    frequencyType: initialValues.frequency?.type ?? 'daily',
+                    frequencyDays: initialValues.frequency?.days,
+                    frequencyInterval: initialValues.frequency?.interval,
                 });
             } else {
-                form.resetFields();
                 form.setFieldsValue({
                     type: 'boolean',
                     goal: 1,
                     unit: '次',
                     frequencyType: 'daily',
+                    frequencyDays: undefined,
+                    frequencyInterval: undefined,
                     timeOfDay: 'any',
                     color: '#10b981'
                 });
             }
+        } else {
+            submittingRef.current = false;
+            setSubmitting(false);
         }
     }, [visible, initialValues, form]);
 
     const handleOk = async () => {
+        if (submittingRef.current) return;
+        let values: Record<string, any>;
         try {
-            const values = await form.validateFields();
+            values = await form.validateFields();
+        } catch {
+            return;
+        }
+
+        submittingRef.current = true;
+        setSubmitting(true);
+        try {
+            const frequencyType = values.frequencyType as Habit['frequency']['type'];
             const habitData = {
-                title: values.title,
+                title: typeof values.title === 'string' ? values.title.trim() : values.title,
                 type: values.type,
-                goal: values.goal,
-                unit: values.unit,
+                goal: values.type === 'boolean' ? 1 : values.goal,
+                unit: typeof values.unit === 'string' ? values.unit.trim() : (values.unit ?? ''),
                 frequency: {
-                    type: values.frequencyType,
-                    days: values.frequencyDays,
-                    interval: values.frequencyInterval
+                    type: frequencyType,
+                    days: frequencyType === 'weekly' || frequencyType === 'monthly' ? values.frequencyDays : undefined,
+                    interval: frequencyType === 'custom' ? values.frequencyInterval : undefined,
                 },
                 timeOfDay: values.timeOfDay,
-                color: typeof values.color === 'string' ? values.color : values.color.toHexString(),
+                color: typeof values.color === 'string' ? values.color : values.color?.toHexString?.() ?? '#10b981',
                 icon: values.icon,
                 id: initialValues?.id
             };
-            onSave(habitData);
+            await onSave(habitData);
         } catch {
-            void 0;
+            // 保留弹窗与已填表单内容，由外层提示保存失败
+        } finally {
+            submittingRef.current = false;
+            setSubmitting(false);
         }
     };
 
@@ -110,15 +134,15 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
             fixedFooter
             footer={
                 <div className="paper-compact-actions">
-                    <DSButton intent="solid" mode="secondary" onClick={onCancel}>取消</DSButton>
-                    <DSButton intent="themed" mode="primary" onClick={() => void handleOk()}>保存</DSButton>
+                    <DSButton intent="solid" mode="secondary" disabled={submitting} onClick={onCancel}>取消</DSButton>
+                    <DSButton intent="themed" mode="primary" loading={submitting} disabled={submitting} onClick={() => void handleOk()}>保存</DSButton>
                 </div>
             }
         >
             <Form form={form} layout="vertical" className="paper-form-stack">
                 <div className="pc-dlg-grid">
                     <div>
-                        <Form.Item name="title" label="习惯名称" rules={[{ required: true, message: '请输入名称' }]}>
+                        <Form.Item name="title" label="习惯名称" rules={[{ required: true, whitespace: true, message: '请输入名称' }]}>
                             <DSInput placeholder="例如：早起、阅读、喝水" />
                         </Form.Item>
                     </div>
@@ -138,7 +162,10 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                                 } else if (value === 'count') {
                                     form.setFieldValue('unit', '次');
                                 } else {
-                                    form.setFieldValue('unit', '');
+                                    form.setFields([
+                                        { name: 'unit', value: '', errors: [] },
+                                        { name: 'goal', value: 1, errors: [] },
+                                    ]);
                                 }
                             }}>
                                 <Option value="boolean">打钩 (是/否)</Option>
@@ -148,19 +175,36 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                         </Form.Item>
                     </div>
                     <div>
-                         <Form.Item shouldUpdate={(prev, curr) => prev.type !== curr.type}>
-                            {() => (
-                                <Form.Item name="goal" label="目标数值">
-                                    <InputNumber min={1} style={{ width: '100%' }} disabled={form.getFieldValue('type') === 'boolean'} />
-                                </Form.Item>
-                            )}
+                         <Form.Item noStyle shouldUpdate={(prev, curr) => prev.type !== curr.type}>
+                            {({ getFieldValue }) => {
+                                const isNumericGoal = getFieldValue('type') === 'count' || getFieldValue('type') === 'time';
+                                return (
+                                    <Form.Item
+                                        name="goal"
+                                        label="目标数值"
+                                        validateFirst
+                                        rules={isNumericGoal ? [
+                                            { required: true, message: '请输入目标数值' },
+                                            {
+                                                validator: async (_, val) => {
+                                                    if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) {
+                                                        throw new Error('目标数值必须大于 0');
+                                                    }
+                                                },
+                                            },
+                                        ] : undefined}
+                                    >
+                                        <InputNumber min={0} style={{ width: '100%' }} disabled={!isNumericGoal} />
+                                    </Form.Item>
+                                );
+                            }}
                         </Form.Item>
                     </div>
                     <div>
-                         <Form.Item shouldUpdate={(prev, curr) => prev.type !== curr.type}>
-                            {() => (
+                         <Form.Item noStyle shouldUpdate={(prev, curr) => prev.type !== curr.type}>
+                            {({ getFieldValue }) => (
                                 <Form.Item name="unit" label="单位">
-                                    <DSInput disabled={form.getFieldValue('type') === 'boolean'} />
+                                    <DSInput disabled={getFieldValue('type') === 'boolean'} />
                                 </Form.Item>
                             )}
                         </Form.Item>
@@ -172,7 +216,15 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                         <div className="pc-dlg-grid">
                             <div>
                             <Form.Item name="frequencyType">
-                                <Select classNames={selectClassNames}>
+                                <Select
+                                    classNames={selectClassNames}
+                                    onChange={() => {
+                                        form.setFields([
+                                            { name: 'frequencyDays', value: undefined, errors: [] },
+                                            { name: 'frequencyInterval', value: undefined, errors: [] },
+                                        ]);
+                                    }}
+                                >
                                     <Option value="daily">每日</Option>
                                     <Option value="weekly">每周</Option>
                                     <Option value="monthly">每月</Option>
@@ -189,7 +241,11 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                                     const type = getFieldValue('frequencyType');
                                     if (type === 'weekly') {
                                         return (
-                                            <Form.Item name="frequencyDays">
+                                            <Form.Item
+                                                key="weekly-days"
+                                                name="frequencyDays"
+                                                rules={[{ required: true, type: 'array', min: 1, message: '请至少选择一天' }]}
+                                            >
                                                 <Select mode="multiple" placeholder="选择周几" classNames={selectClassNames}>
                                                     <Option value={1}>周一</Option>
                                                     <Option value={2}>周二</Option>
@@ -204,7 +260,11 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                                     }
                                     if (type === 'monthly') {
                                         return (
-                                            <Form.Item name="frequencyDays">
+                                            <Form.Item
+                                                key="monthly-days"
+                                                name="frequencyDays"
+                                                rules={[{ required: true, type: 'array', min: 1, message: '请至少选择一个日期' }]}
+                                            >
                                                 <Select mode="multiple" placeholder="选择日期" classNames={selectClassNames}>
                                                     {Array.from({ length: 31 }, (_, i) => (
                                                         <Option key={i + 1} value={i + 1}>{i + 1}日</Option>
@@ -215,8 +275,23 @@ const HabitForm: React.FC<HabitFormProps> = ({ visible, onCancel, onSave, initia
                                     }
                                     if (type === 'custom') {
                                         return (
-                                            <Form.Item name="frequencyInterval" label="每隔几天">
-                                                <InputNumber min={1} addonAfter="天" />
+                                            <Form.Item
+                                                key="custom-interval"
+                                                name="frequencyInterval"
+                                                label="每隔几天"
+                                                validateFirst
+                                                rules={[
+                                                    { required: true, message: '请输入间隔天数' },
+                                                    {
+                                                        validator: async (_, val) => {
+                                                            if (typeof val !== 'number' || !Number.isFinite(val) || val < 1) {
+                                                                throw new Error('间隔天数必须大于等于 1');
+                                                            }
+                                                        },
+                                                    },
+                                                ]}
+                                            >
+                                                <InputNumber min={0} precision={0} addonAfter="天" />
                                             </Form.Item>
                                         );
                                     }

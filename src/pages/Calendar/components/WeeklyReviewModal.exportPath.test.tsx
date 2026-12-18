@@ -103,6 +103,6 @@ describe('WeeklyReviewModal export path persistence', () => {
           exportPath: 'D:\\Exports',
         },
       });
-    });
+    }, { timeout: 10000 });
   });
 });

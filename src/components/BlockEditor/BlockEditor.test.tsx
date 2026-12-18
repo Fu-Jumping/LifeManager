@@ -381,4 +381,93 @@ describe('BlockEditor Interaction', () => {
     document.execCommand = originalExecCommand;
   });
 
+  it('strips markdown shortcut prefixes from DOM and updates block type on input', async () => {
+    const onChange = vi.fn();
+    const { container } = render(<BlockEditor value="" onChange={onChange} />);
+
+    const editable = container.querySelector('[data-block-id]') as HTMLElement;
+    expect(editable).toBeTruthy();
+
+    act(() => {
+      editable.focus();
+      editable.textContent = '# 标题正文';
+      fireEvent.input(editable);
+    });
+
+    await waitFor(() => {
+      expect(onChange).toHaveBeenCalledWith('# 标题正文');
+      const h1Editable = container.querySelector('.block-h1') as HTMLElement;
+      expect(h1Editable).toBeTruthy();
+      expect(h1Editable.textContent).toBe('标题正文');
+    });
+  });
+
+  it('does not ignore subsequent external value updates when an internal emit leaves value unchanged', async () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<BlockEditor value="初始段落" onChange={onChange} />);
+
+    const editable = screen.getByText('初始段落');
+    fireEvent.click(editable);
+
+    // Emit a change whose serialized value happens to match the already-controlled prop ("初始段落")
+    act(() => {
+      editable.textContent = '初始段落';
+      fireEvent.input(editable);
+    });
+
+    // Trigger toggle twice or emit same value via toolbar H1 -> P without parent updating prop in between
+    const h1Btn = screen.getByRole('button', { name: 'H1' });
+    fireEvent.click(h1Btn); // emits "# 初始段落" while prop `value` is still "初始段落"
+
+    // Now an external update arrives with completely new markdown
+    rerender(<BlockEditor value="外部最新内容" onChange={onChange} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('外部最新内容')).toBeInTheDocument();
+    });
+  });
+
+  it('cancels animation frame and window capture listeners when unmounted during cross-block drag selection', () => {
+    const addListenerSpy = vi.spyOn(window, 'addEventListener');
+    const removeListenerSpy = vi.spyOn(window, 'removeEventListener');
+    const cancelRafSpy = vi.spyOn(window, 'cancelAnimationFrame');
+    const origCaretRangeFromPoint = (document as any).caretRangeFromPoint;
+    const origElementFromPoint = (document as any).elementFromPoint;
+
+    const { container, unmount } = render(<BlockEditor value={'Block A\nBlock B'} onChange={vi.fn()} />);
+    const editables = Array.from(container.querySelectorAll('[data-block-id]')) as HTMLElement[];
+    const firstText = editables[0].firstChild as Text;
+    const secondText = editables[1].firstChild as Text;
+
+    (document as any).caretRangeFromPoint = vi.fn((x: number) => {
+      const range = document.createRange();
+      if (x < 50) {
+        range.setStart(firstText, 1);
+      } else {
+        range.setStart(secondText, 1);
+      }
+      range.collapse(true);
+      return range;
+    });
+    (document as any).elementFromPoint = vi.fn((x: number) => (x < 50 ? editables[0] : editables[1]));
+
+    fireEvent.mouseDown(editables[0], { button: 0, clientX: 10, clientY: 10 });
+    fireEvent(window, new MouseEvent('mousemove', { clientX: 100, clientY: 40, buttons: 1 }));
+
+    expect(addListenerSpy).toHaveBeenCalledWith('mousemove', expect.any(Function), true);
+    expect(addListenerSpy).toHaveBeenCalledWith('mouseup', expect.any(Function), true);
+
+    unmount();
+
+    expect(cancelRafSpy).toHaveBeenCalled();
+    expect(removeListenerSpy).toHaveBeenCalledWith('mousemove', expect.any(Function), true);
+    expect(removeListenerSpy).toHaveBeenCalledWith('mouseup', expect.any(Function), true);
+
+    (document as any).caretRangeFromPoint = origCaretRangeFromPoint;
+    (document as any).elementFromPoint = origElementFromPoint;
+    addListenerSpy.mockRestore();
+    removeListenerSpy.mockRestore();
+    cancelRafSpy.mockRestore();
+  });
+
 });

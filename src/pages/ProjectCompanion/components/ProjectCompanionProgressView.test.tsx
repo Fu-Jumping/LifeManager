@@ -1,12 +1,15 @@
 import '@testing-library/jest-dom';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
-import { describe, expect, it, vi } from 'vitest';
+import { useRef, useState } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProgressRecord, Task } from '../../../types';
+import { applyTaskProgress, setProjectTaskStatus } from '../../../commands/taskProgress';
 import ProjectCompanionProgressView from './ProjectCompanionProgressView';
 
 vi.mock('../../../commands/taskProgress', () => ({
   applyTaskProgress: vi.fn(async () => ({ changed: true })),
+  setProjectTaskStatus: vi.fn(async () => ({ changed: true })),
 }));
 
 vi.mock('../../../commands/tasks', () => ({
@@ -59,6 +62,10 @@ const renderView = (tasks: Task[], progressRecords: ProgressRecord[] = [], stepO
 };
 
 describe('ProjectCompanionProgressView', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
   it('renders the flat KPI strip, project rows and the selected detail panel', () => {
     const speaking = task('speaking', '英语口语提升路线', 4);
     const health = task('health', '健康生活计划', 7);
@@ -128,5 +135,215 @@ describe('ProjectCompanionProgressView', () => {
     expect(screen.getByText('已完成 4 / 10 次')).toBeInTheDocument();
     expect(screen.getByText('-1 次')).toBeInTheDocument();
     expect(screen.queryByText('暂无推进记录')).not.toBeInTheDocument();
+  });
+
+  it('PRJ-02: resets filter to all and selects the project when clicking a completed item in the feed', async () => {
+    const active = task('active', '英语阅读计划', 2);
+    const done: Task = {
+      ...task('done', '已完成项目', 10),
+      status: 'completed',
+      projectMeta: { kind: 'stage', status: 'completed', completedAt: '2026-08-18', completionSource: 'auto' },
+    };
+    const RailWrapper = () => {
+      const [railNode, setRailNode] = useState<HTMLElement | null>(null);
+      const ref = useRef<HTMLElement | null>(null);
+      return (
+        <AntdApp>
+          <aside ref={(el) => { ref.current = el; setRailNode(el); }} data-testid="test-rail" />
+          <ProjectCompanionProgressView
+            tasks={[active, done]}
+            progressRecords={[record('rec-done', done.id, '2026-08-18', 2)]}
+            onTaskRefresh={vi.fn()}
+            onView={vi.fn()}
+            onCreateProject={vi.fn()}
+            onEditProject={vi.fn()}
+            railNode={railNode}
+            railVisible
+          />
+        </AntdApp>
+      );
+    };
+
+    render(<RailWrapper />);
+
+    // 先切换到「进行中」筛选，此时列表只剩 active
+    const filterGroup = screen.getByRole('group', { name: '项目状态筛选' });
+    fireEvent.click(within(filterGroup).getByRole('button', { name: /进行中/ }));
+    expect(screen.getAllByTestId('project-companion-progress-row')).toHaveLength(1);
+    expect(screen.getByTestId('project-companion-progress-detail')).toHaveTextContent('英语阅读计划');
+
+    // 点击左栏流水中已完成项目的记录：自动重置筛选为「全部项目」并选中已完成项目
+    const feedRow = screen.getByTestId('project-companion-progress-feed').querySelector('.pc-feed-row') as HTMLElement;
+    fireEvent.click(feedRow);
+
+    await waitFor(() => {
+      expect(within(filterGroup).getByRole('button', { name: /全部项目/ })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getAllByTestId('project-companion-progress-row')).toHaveLength(2);
+      expect(screen.getByTestId('project-companion-progress-detail')).toHaveTextContent('已完成项目');
+    });
+  });
+
+  it('PRJ-04 & PRJ-05: overwrites stale stepValues from lastSavedStep, allows empty step draft, and keeps historical minute units safe', () => {
+    const p1 = task('speaking', '英语口语', 4);
+    const minuteRecord: ProgressRecord = {
+      id: 'rec-min',
+      taskId: p1.id,
+      date: '2026-08-18',
+      unitType: 'minute',
+      delta: 30,
+      source: 'focus',
+      createdAt: '2026-08-18T10:00:00.000Z',
+    };
+
+    const { rerender } = render(
+      <AntdApp>
+        <ProjectCompanionProgressView
+          tasks={[p1]}
+          progressRecords={[minuteRecord]}
+          onTaskRefresh={vi.fn()}
+          onView={vi.fn()}
+          onCreateProject={vi.fn()}
+          onEditProject={vi.fn()}
+          lastSavedStep={null}
+        />
+      </AntdApp>,
+    );
+
+    // 历史 minute 流水不会错读为当前项目的「次」
+    expect(screen.getByText('+30 分钟')).toBeInTheDocument();
+
+    // 步长框允许清空并在 blur 时夹取
+    const listStepInput = screen.getByLabelText('本次推进数量 英语口语') as HTMLInputElement;
+    fireEvent.change(listStepInput, { target: { value: '' } });
+    expect(listStepInput.value).toBe('');
+    fireEvent.change(listStepInput, { target: { value: '4' } });
+    fireEvent.blur(listStepInput);
+    expect(listStepInput.value).toBe('4');
+
+    // 快编保存后 lastSavedStep 覆写旧 stepValues
+    rerender(
+      <AntdApp>
+        <ProjectCompanionProgressView
+          tasks={[p1]}
+          progressRecords={[minuteRecord]}
+          onTaskRefresh={vi.fn()}
+          onView={vi.fn()}
+          onCreateProject={vi.fn()}
+          onEditProject={vi.fn()}
+          lastSavedStep={{ taskId: p1.id, step: 7, seq: 1 }}
+        />
+      </AntdApp>,
+    );
+    expect(listStepInput.value).toBe('7');
+  });
+
+  it('PRJ-07: filters archived tasks, shows paused/not_started badges & rail counts, and clears paused on advance', async () => {
+    const pausedTask: Task = {
+      ...task('paused-1', '搁置项目', 2),
+      projectMeta: { kind: 'stage', status: 'paused', manualStatus: 'paused' },
+    };
+    const notStartedTask: Task = {
+      ...task('future-1', '未开始项目', 0),
+      startDate: '2099-01-01',
+      endDate: '2099-12-31',
+      projectMeta: { kind: 'stage', status: 'not_started' },
+    };
+    const archivedTask: Task = {
+      ...task('arch-1', '已归档项目', 3),
+      archived: true,
+    };
+
+    const RailWrapper = () => {
+      const [railNode, setRailNode] = useState<HTMLElement | null>(null);
+      return (
+        <AntdApp>
+          <aside ref={setRailNode} />
+          <ProjectCompanionProgressView
+            tasks={[pausedTask, notStartedTask, archivedTask]}
+            progressRecords={[]}
+            onTaskRefresh={vi.fn()}
+            onView={vi.fn()}
+            onCreateProject={vi.fn()}
+            onEditProject={vi.fn()}
+            railNode={railNode}
+            railVisible
+          />
+        </AntdApp>
+      );
+    };
+
+    render(<RailWrapper />);
+
+    expect(screen.queryByText('已归档项目')).not.toBeInTheDocument();
+    expect(screen.getAllByText('搁置').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('未开始').length).toBeGreaterThanOrEqual(2);
+
+    // 点击搁置项目的「推进」按钮：先清除 manualStatus: 'paused' 再推进
+    const advanceButtons = screen.getAllByRole('button', { name: '推进' });
+    fireEvent.click(advanceButtons[0]);
+
+    await waitFor(() => {
+      expect(setProjectTaskStatus).toHaveBeenCalledWith(expect.objectContaining({
+        taskId: 'paused-1',
+        status: 'in_progress',
+      }));
+      expect(applyTaskProgress).toHaveBeenCalledWith(expect.objectContaining({
+        taskId: 'paused-1',
+        mode: 'delta',
+      }));
+    });
+  });
+
+  it('PRJ-08: disables detail stepper/note for completed projects and blocks day-limit projects', () => {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const completedTask: Task = {
+      ...task('done-1', '已完成详情禁用测试', 10),
+      status: 'completed',
+      projectMeta: { kind: 'stage', status: 'completed', completedAt: todayStr, completionSource: 'auto' },
+    };
+
+    const { rerender } = render(
+      <AntdApp>
+        <ProjectCompanionProgressView
+          tasks={[completedTask]}
+          progressRecords={[]}
+          onTaskRefresh={vi.fn()}
+          onView={vi.fn()}
+          onCreateProject={vi.fn()}
+          onEditProject={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    const detail = screen.getByTestId('project-companion-progress-detail');
+    expect(detail.querySelector('.pc-stepper__input')).toBeDisabled();
+    expect(detail.querySelector('input[type="text"]')).toBeDisabled();
+    expect(screen.getByRole('button', { name: '记一次推进' })).toBeDisabled();
+
+    // 天数坚持项目当日已记录达上限后禁用推进按钮
+    const dayTask: Task = {
+      ...task('day-1', '早起打卡项目', 1),
+      startDate: '2099-01-01', // 保障无论运行日是哪天都触发当天已达上限
+      endDate: undefined,
+      progressConfig: { type: 'count', total: 21, currentCount: 1, unit: '天' },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
+    };
+    rerender(
+      <AntdApp>
+        <ProjectCompanionProgressView
+          tasks={[dayTask]}
+          progressRecords={[]}
+          onTaskRefresh={vi.fn()}
+          onView={vi.fn()}
+          onCreateProject={vi.fn()}
+          onEditProject={vi.fn()}
+        />
+      </AntdApp>,
+    );
+
+    const advBtn = screen.getByRole('button', { name: '推进' });
+    expect(advBtn).toBeDisabled();
+    expect(advBtn).toHaveAttribute('title', '今日天数已记录');
+    expect(screen.getByRole('button', { name: '记一次推进' })).toBeDisabled();
   });
 });

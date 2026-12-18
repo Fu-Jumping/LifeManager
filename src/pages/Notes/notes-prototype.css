@@ -1167,7 +1167,8 @@
   box-shadow: inset 0 0 0 1px var(--n-accent-line);
 }
 
-#page-notes .notes-tree-scroll.is-root-drop-target {
+#page-notes .notes-tree-scroll.is-root-drop-target,
+#page-notes .notes-tree-root.is-root-drop-target {
   border-radius: 7px;
   box-shadow: inset 0 0 0 1px var(--n-accent-line);
   background: color-mix(in srgb, var(--n-accent-soft) 50%, transparent);
@@ -1373,6 +1374,10 @@ dialog.paper-dialog.notes-del-folder-dialog {
 }
 
 #page-notes .notes-center-stage:not(:has(.mdxeditor-toolbar)):not(:has([class*='toolbarRoot'])) .notes-stage-head {
+  border-block-end: 1px solid var(--n-line);
+}
+
+#page-notes .notes-center-stage:has(.notes-editor-surface-inner[hidden]) .notes-stage-head {
   border-block-end: 1px solid var(--n-line);
 }
 

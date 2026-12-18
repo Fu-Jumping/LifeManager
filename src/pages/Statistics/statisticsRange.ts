@@ -1,8 +1,23 @@
 import dayjs from 'dayjs';
 import type { StatisticsRangeType } from '../Statistics/exportLogic';
 import { resolveWeekBounds } from '../Statistics/exportLogic';
+import { resolveLogicalDate } from '../../utils/logicalDate';
 
 export type StatisticsDateRange = [dayjs.Dayjs, dayjs.Dayjs];
+
+export const MAX_CUSTOM_RANGE_DAYS = 365;
+
+export const resolveRangeDaysCount = (dateRange: StatisticsDateRange): number =>
+  Math.max(1, dateRange[1].startOf('day').diff(dateRange[0].startOf('day'), 'day') + 1);
+
+export const isCustomRangeDateDisabled = (
+  current: dayjs.Dayjs,
+  from?: dayjs.Dayjs | null,
+  maxDays = MAX_CUSTOM_RANGE_DAYS,
+): boolean => {
+  if (!from) return false;
+  return Math.abs(current.startOf('day').diff(from.startOf('day'), 'day')) >= maxDays;
+};
 
 export const toDateRangeTuple = (range: { start: dayjs.Dayjs; end: dayjs.Dayjs }): StatisticsDateRange => [
   range.start,
@@ -24,8 +39,7 @@ export const resolveStatisticsRangeForType = ({
   currentRange: StatisticsDateRange;
 }): StatisticsDateRange => {
   if (rangeType === 'today') {
-    const now = dayjs();
-    const logicalDate = now.hour() < dayStartHour ? now.subtract(1, 'day') : now;
+    const logicalDate = resolveLogicalDate(undefined, dayStartHour);
     return [logicalDate.startOf('day'), logicalDate.endOf('day')];
   }
 
@@ -45,12 +59,14 @@ export const resolveStatisticsRangeForType = ({
 };
 
 export const enumerateDatesInRange = (dateRange: StatisticsDateRange): string[] => {
-  const [start, end] = dateRange;
+  const [rawStart, rawEnd] = dateRange;
+  const start = rawStart.isAfter(rawEnd, 'day') ? rawEnd : rawStart;
+  const end = rawStart.isAfter(rawEnd, 'day') ? rawStart : rawEnd;
   const dates: string[] = [];
   let current = start.startOf('day');
   let guard = 0;
 
-  while ((current.isBefore(end, 'day') || current.isSame(end, 'day')) && guard < 366) {
+  while ((current.isBefore(end, 'day') || current.isSame(end, 'day')) && guard < 400) {
     dates.push(current.format('YYYY-MM-DD'));
     current = current.add(1, 'day');
     guard += 1;

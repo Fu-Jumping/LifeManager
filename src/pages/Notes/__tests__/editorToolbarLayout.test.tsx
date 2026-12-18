@@ -291,6 +291,6 @@ describe('Notes toolbar layout', () => {
     fireEvent.click(screen.getByText('实时预览'));
 
     expect(screen.getByTestId('markdown-read-renderer')).toBeInTheDocument();
-    expect(screen.queryByTestId('mdx-toolbar')).not.toBeInTheDocument();
+    expect(screen.getByTestId('mdx-toolbar')).not.toBeVisible();
   });
 });

@@ -6,10 +6,17 @@ import ProjectQuickEditModal from './ProjectQuickEditModal';
 
 const saveTask = vi.fn(async () => undefined);
 const softDeleteTask = vi.fn(async () => ({ changed: true }));
+const findTaskById = vi.fn(async (): Promise<Task | undefined> => undefined);
 
 vi.mock('../../../commands/tasks', () => ({
   saveTask: (...args: unknown[]) => saveTask(...(args as [])),
   softDeleteTask: (...args: unknown[]) => softDeleteTask(...(args as [])),
+}));
+
+vi.mock('../../../repositories/taskRepository', () => ({
+  taskRepository: {
+    findById: (...args: unknown[]) => findTaskById(...(args as [])),
+  },
 }));
 
 const projectTask: Task = {
@@ -43,6 +50,7 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
   beforeEach(() => {
     saveTask.mockClear();
     softDeleteTask.mockClear();
+    findTaskById.mockReset().mockResolvedValue(undefined);
   });
 
   it('renders the prototype compact fields and saves a new project task through saveTask', async () => {
@@ -73,12 +81,12 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     expect(saved.dateMode).toBe('progress');
     expect(saved.title).toBe('高数错题二刷');
     expect(saved.progressConfig).toMatchObject({ type: 'count', total: 10, unit: '套', currentCount: 0 });
-    expect(saved.projectMeta).toMatchObject({ kind: 'stage' });
+    expect(saved.projectMeta).toMatchObject({ kind: 'continuous' });
     expect(saved.color).toBe('#1688be');
-    expect(onSaved).toHaveBeenCalledWith(1);
+    expect(onSaved).toHaveBeenCalledWith(1, saved.id);
   });
 
-  it('switches advance-kind defaults like the prototype (时长累计 → 分钟/600/步长30)', async () => {
+  it('switches advance-kind defaults like the prototype (时长累计 → 分钟/600/步长30) and restricts time units', async () => {
     renderModal(null);
 
     // antd 6 下拉 option 以键盘选中（fireEvent click/mousedown 不触发 rc 单选 onChange）。
@@ -89,10 +97,11 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     fireEvent.keyDown(kindInput, { key: 'Enter', keyCode: 13 });
 
     await waitFor(() => {
-      expect((screen.getByLabelText('单位') as HTMLInputElement).value).toBe('分钟');
       expect((screen.getByLabelText('目标总量') as HTMLInputElement).value).toBe('600');
       expect((screen.getByLabelText('单步步长') as HTMLInputElement).value).toBe('30');
     });
+    // 时长累计模式下单位改为 Select（仅限分钟/小时），不存在可自由输入文本单位的 input
+    expect(screen.getByRole('combobox', { name: '单位' })).toBeInTheDocument();
   });
 
   it('edits by merging project fields only and keeps other task data intact', async () => {
@@ -118,7 +127,7 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     expect(saved.createdAt).toBe('2026-12-01T00:00:00.000Z');
     expect(saved.progressConfig).toMatchObject({ type: 'count', total: 11, unit: '套', currentCount: 6 });
     expect(saved.endDate).toBe('2026-12-31');
-    expect(onSaved).toHaveBeenCalledWith(1);
+    expect(onSaved).toHaveBeenCalledWith(1, 'proj-1');
   });
 
   it('deletes from the edit state through softDeleteTask', async () => {
@@ -127,6 +136,87 @@ describe('ProjectQuickEditModal（原型 #new-project-dialog）', () => {
     fireEvent.click(screen.getByRole('button', { name: '删除' }));
 
     await waitFor(() => expect(softDeleteTask).toHaveBeenCalledWith('proj-1'));
-    await waitFor(() => expect(onDeleted).toHaveBeenCalled());
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledWith('proj-1'));
+  });
+
+  it('PRJ-04: resets stale fields on create open and preserves edit title/delete during close animation', async () => {
+    const onSaved = vi.fn();
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <ProjectQuickEditModal open task={projectTask} onClose={onClose} onSaved={onSaved} />,
+    );
+
+    expect(screen.getByText('编辑项目')).toBeInTheDocument();
+    expect((screen.getByLabelText('名称') as HTMLInputElement).value).toBe('英语六级真题冲刺');
+
+    // 关闭动画期间（open=false 且父组件把 task 清空为 null）保留上次编辑标题与删除按钮不闪变
+    rerender(<ProjectQuickEditModal open={false} task={null} onClose={onClose} onSaved={onSaved} />);
+    expect(screen.getByText('编辑项目')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '删除' })).toBeInTheDocument();
+
+    // 重新以新建态打开时清空标题和状态
+    rerender(<ProjectQuickEditModal open task={null} onClose={onClose} onSaved={onSaved} />);
+    await waitFor(() => {
+      expect(screen.getByText('新建项目')).toBeInTheDocument();
+      expect((screen.getByLabelText('名称') as HTMLInputElement).value).toBe('');
+      expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument();
+    });
+  });
+
+  it('PRJ-04: merges latest db task timeSpent, updates projectMeta.kind on endDate clear, and cleans progress fields on kind switch', async () => {
+    findTaskById.mockResolvedValueOnce({
+      ...projectTask,
+      timeSpent: 45,
+      endDate: undefined,
+    });
+    const noEndTask: Task = { ...projectTask, endDate: undefined };
+    const { onSaved } = renderModal(noEndTask);
+
+    // 切换为时长累计，清理 count 的 currentCount，但保留最新后台累加的 timeSpent: 45
+    const kindInput = screen.getByLabelText('推进方式');
+    fireEvent.focus(kindInput);
+    fireEvent.keyDown(kindInput, { key: 'ArrowDown', keyCode: 40 });
+    fireEvent.keyDown(kindInput, { key: 'ArrowDown', keyCode: 40 });
+    fireEvent.keyDown(kindInput, { key: 'Enter', keyCode: 13 });
+
+    await waitFor(() => {
+      expect((screen.getByLabelText('目标总量') as HTMLInputElement).value).toBe('600');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(saveTask).toHaveBeenCalledTimes(1));
+    const saved = saveTask.mock.calls[0][0] as Task;
+    expect(saved.timeSpent).toBe(45);
+    expect(saved.projectMeta?.kind).toBe('continuous');
+    expect(saved.progressConfig?.type).toBe('time');
+    expect(saved.progressConfig?.unit).toBe('分钟');
+    expect(saved.progressConfig?.currentCount).toBeUndefined();
+    expect(onSaved).toHaveBeenCalledWith(30, 'proj-1');
+  });
+
+  it('PRJ-05: allows temporary empty string in numeric steppers and clamps on blur / submit', async () => {
+    const { onSaved } = renderModal(null);
+
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '草稿测试' } });
+    const totalInput = screen.getByLabelText('目标总量') as HTMLInputElement;
+    const stepInput = screen.getByLabelText('单步步长') as HTMLInputElement;
+
+    fireEvent.change(totalInput, { target: { value: '' } });
+    expect(totalInput.value).toBe('');
+    fireEvent.change(totalInput, { target: { value: '25' } });
+    fireEvent.blur(totalInput);
+    expect(totalInput.value).toBe('25');
+
+    fireEvent.change(stepInput, { target: { value: '' } });
+    expect(stepInput.value).toBe('');
+    fireEvent.change(stepInput, { target: { value: '80' } });
+    // 提交时 step 会被夹取到 total=25
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(saveTask).toHaveBeenCalledTimes(1));
+    const saved = saveTask.mock.calls[0][0] as Task;
+    expect(saved.progressConfig?.total).toBe(25);
+    expect(onSaved).toHaveBeenCalledWith(25, saved.id);
   });
 });

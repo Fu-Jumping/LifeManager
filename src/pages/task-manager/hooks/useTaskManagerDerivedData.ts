@@ -14,12 +14,14 @@ type UseTaskManagerDerivedDataOptions = {
   tasks: Task[];
   taskOccurrences: NonNullable<DBData['taskOccurrences']>;
   viewState: TaskManagerViewState;
+  dayStartHour?: number;
 };
 
 export function useTaskManagerDerivedData({
   tasks,
   taskOccurrences,
   viewState,
+  dayStartHour,
 }: UseTaskManagerDerivedDataOptions) {
   const filteredTasks = useMemo(() => (
     filterTaskManagerTasks(tasks, {
@@ -27,6 +29,7 @@ export function useTaskManagerDerivedData({
       kanbanGroupBy: viewState.kanbanGroupBy,
       showCompleted: viewState.showCompleted,
       currentDate: viewState.logicalDate,
+      dayStartHour,
       timeScopeFilter: viewState.timeScopeFilter,
       objectTypeFilter: viewState.objectTypeFilter,
       projectKindFilter: viewState.projectKindFilter,
@@ -37,6 +40,7 @@ export function useTaskManagerDerivedData({
     })
   ), [
     tasks,
+    dayStartHour,
     viewState.activeTab,
     viewState.kanbanGroupBy,
     viewState.showCompleted,
@@ -56,6 +60,7 @@ export function useTaskManagerDerivedData({
       kanbanGroupBy: viewState.kanbanGroupBy,
       showCompleted: viewState.showCompleted,
       currentDate: viewState.logicalDate,
+      dayStartHour,
       objectTypeFilter: viewState.objectTypeFilter,
       projectKindFilter: viewState.projectKindFilter,
       projectStatusFilter: viewState.projectStatusFilter,
@@ -64,6 +69,7 @@ export function useTaskManagerDerivedData({
     })
   ), [
     tasks,
+    dayStartHour,
     viewState.activeTab,
     viewState.kanbanGroupBy,
     viewState.showCompleted,
@@ -118,13 +124,23 @@ export function useTaskManagerDerivedData({
       if (task.dateMode === 'recurring') {
         return false;
       }
-      if (task.dateMode === 'single') return Boolean(task.startDate);
-      if (task.dateMode === 'range') return Boolean(task.startDate && task.endDate);
-      return false;
+      return Boolean(task.startDate || task.planDate || task.endDate);
     });
 
-    const rangeStart = dayjs().startOf('month').subtract(1, 'month').startOf('month').format('YYYY-MM-DD');
-    const rangeEnd = dayjs().endOf('month').add(1, 'month').endOf('month').format('YYYY-MM-DD');
+    const anchorPanelDate = dayjs(viewState.calendarPanelDate || viewState.logicalDate);
+    const resolvedPanelDate = anchorPanelDate.isValid() ? anchorPanelDate : dayjs();
+    const panelMode = viewState.calendarPanelMode ?? 'month';
+    const rangeStart = (
+      panelMode === 'year'
+        ? resolvedPanelDate.startOf('year')
+        : resolvedPanelDate.startOf('month').subtract(1, 'month').startOf('month')
+    ).format('YYYY-MM-DD');
+    const rangeEnd = (
+      panelMode === 'year'
+        ? resolvedPanelDate.endOf('year')
+        : resolvedPanelDate.endOf('month').add(1, 'month').endOf('month')
+    ).format('YYYY-MM-DD');
+
     const recurringOccurrences = resolveTasksForDateRange(
       {
         tasks: filteredTasks,
@@ -137,7 +153,7 @@ export function useTaskManagerDerivedData({
     );
 
     return [...singleAndRangeTasks, ...recurringOccurrences];
-  }, [filteredTasks, taskOccurrences]);
+  }, [filteredTasks, taskOccurrences, viewState.calendarPanelDate, viewState.calendarPanelMode, viewState.logicalDate]);
 
   return {
     filteredTasks,

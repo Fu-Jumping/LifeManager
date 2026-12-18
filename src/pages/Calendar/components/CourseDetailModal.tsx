@@ -69,6 +69,9 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
     }
 
     return tasks.filter((task) => {
+      if (task.deletedAt) {
+        return false;
+      }
       const taskDate = task.startDate || task.planDate;
       if (taskDate !== date || !task.startTime) {
         return false;

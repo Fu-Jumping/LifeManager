@@ -2,7 +2,7 @@ import { App as AntdApp } from 'antd';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import dayjs from 'dayjs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WeeklyReviewModal from './WeeklyReviewModal';
 
 const { runExportWithDefaultPathMock } = vi.hoisted(() => ({
@@ -109,6 +109,40 @@ describe('WeeklyReviewModal default export flow', () => {
           persistExportPath: expect.any(Function),
         }),
       );
-    });
+    }, { timeout: 10000 });
+  });
+
+  it('CAL-10: exports the viewed historical week instead of prior week when opened on a past week', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date('2026-03-18T10:00:00.000Z'));
+
+    try {
+      render(
+        <AntdApp>
+          <WeeklyReviewModal
+            visible
+            onCancel={() => undefined}
+            startDate={dayjs('2026-03-02')}
+            endDate={dayjs('2026-03-08')}
+          />
+        </AntdApp>,
+      );
+
+      fireEvent.click(await screen.findByTestId('weekly-review-export-button'));
+
+      await waitFor(() => {
+        expect(runExportWithDefaultPathMock).toHaveBeenCalledWith(
+          expect.objectContaining({
+            fileName: 'LifeManager_WeeklyReview_2026-03-02_2026-03-08.png',
+          }),
+        );
+      }, { timeout: 10000 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 });

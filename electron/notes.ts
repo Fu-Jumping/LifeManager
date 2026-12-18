@@ -50,6 +50,7 @@ type NotesErrorCode =
   | 'TARGET_ALREADY_EXISTS'
   | 'INVALID_MOVE_TARGET'
   | 'EXPORT_VIEW_TIMEOUT'
+  | 'EXPORT_VIEW_FAILED'
   | 'EXPORT_WINDOW_UNAVAILABLE'
   | 'INVALID_EXPORT_TARGET'
   | 'NOTES_UNKNOWN_ERROR';
@@ -85,22 +86,90 @@ export const isMarkdownFileName = (name: string): boolean => {
   return name.toLowerCase().endsWith('.md');
 };
 
+const isRelativePathOutside = (relativePath: string): boolean =>
+  relativePath === '..' || relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath);
+
 const isPathWithinRoot = (targetPath: string, rootPath: string): boolean => {
   const resolvedRoot = path.resolve(rootPath);
   const resolvedTarget = path.resolve(targetPath);
   const relativePath = path.relative(resolvedRoot, resolvedTarget);
-  return relativePath === '' || (!relativePath.startsWith('..') && !path.isAbsolute(relativePath));
+  return relativePath === '' || !isRelativePathOutside(relativePath);
 };
 
 const isSameResolvedPath = (leftPath: string, rightPath: string): boolean => {
   return path.resolve(leftPath) === path.resolve(rightPath);
 };
 
+const isCaseOnlyRename = (sourcePath: string, targetPath: string): boolean => {
+  if (process.platform !== 'win32' && process.platform !== 'darwin') {
+    return false;
+  }
+  const resolvedSource = path.resolve(sourcePath);
+  const resolvedTarget = path.resolve(targetPath);
+  return resolvedSource !== resolvedTarget && resolvedSource.toLowerCase() === resolvedTarget.toLowerCase();
+};
+
 const isNestedPath = (candidatePath: string, parentPath: string): boolean => {
   const resolvedCandidate = path.resolve(candidatePath);
   const resolvedParent = path.resolve(parentPath);
   const relativePath = path.relative(resolvedParent, resolvedCandidate);
-  return relativePath !== '' && !relativePath.startsWith('..') && !path.isAbsolute(relativePath);
+  return relativePath !== '' && !isRelativePathOutside(relativePath);
+};
+
+const WINDOWS_ILLEGAL_NAME_RE = /[<>:"|?*]/;
+const hasControlCharacter = (value: string): boolean => {
+  for (let i = 0; i < value.length; i += 1) {
+    if (value.charCodeAt(i) <= 0x1f) {
+      return true;
+    }
+  }
+  return false;
+};
+
+export const validateNoteSegmentName = (segment: string): string => {
+  if (typeof segment !== 'string') {
+    throw createNotesError('INVALID_PATH', '无效的文件或文件夹名称');
+  }
+  const trimmed = segment.trim();
+  if (
+    !trimmed ||
+    segment.includes('/') ||
+    segment.includes('\\') ||
+    trimmed === '.' ||
+    trimmed === '..' ||
+    trimmed.startsWith('.') ||
+    WINDOWS_ILLEGAL_NAME_RE.test(segment) ||
+    hasControlCharacter(segment)
+  ) {
+    throw createNotesError('INVALID_PATH', '名称不能包含非法字符或以点号开头');
+  }
+  return segment;
+};
+
+const resolveAndValidateTargetPath = (rawTargetPath: string, rootPath: string): string => {
+  if (typeof rawTargetPath !== 'string' || !rawTargetPath.trim()) {
+    throw createNotesError('INVALID_PATH', '名称不能为空');
+  }
+  if (rawTargetPath.endsWith('/') || rawTargetPath.endsWith('\\')) {
+    throw createNotesError('INVALID_PATH', '名称不能以路径分隔符结尾');
+  }
+  const lastRawSegment = rawTargetPath.split(/[\\/]/).pop() ?? '';
+  if (!lastRawSegment.trim()) {
+    throw createNotesError('INVALID_PATH', '名称不能为空');
+  }
+
+  const resolvedRoot = path.resolve(rootPath);
+  const safeTargetPath = resolvePathInRoot(rawTargetPath, resolvedRoot);
+  const relativePath = path.relative(resolvedRoot, safeTargetPath);
+  if (!relativePath) {
+    throw createNotesError('INVALID_PATH', '名称不能为空');
+  }
+
+  for (const segment of relativePath.split(path.sep)) {
+    validateNoteSegmentName(segment);
+  }
+
+  return safeTargetPath;
 };
 
 export const resolvePathInRoot = (inputPath: string, rootPath: string): string => {
@@ -480,7 +549,7 @@ export const assertValidMoveTarget = async (sourcePath: string, targetPath: stri
     throw createNotesError('INVALID_MOVE_TARGET', 'Cannot move a directory into itself or its descendant');
   }
 
-  if (await pathExists(targetPath)) {
+  if (!isCaseOnlyRename(sourcePath, targetPath) && (await pathExists(targetPath))) {
     throw createNotesError('TARGET_ALREADY_EXISTS', 'Move target already exists');
   }
 };
@@ -522,22 +591,88 @@ const createNotesExportWindow = (sourceWindow?: ElectronBrowserWindow | null) =>
   });
 };
 
-export const waitForExportViewReady = (exportWindow: ElectronBrowserWindow, timeoutMs = 5000) => {
-  return new Promise<void>((resolve, reject) => {
-    const listener = (event: { sender: ElectronWebContents }) => {
-      if (event.sender !== exportWindow.webContents) return;
+const extractExportErrorMessage = (payload: unknown): string => {
+  if (typeof payload === 'string' && payload.trim()) {
+    return payload.trim();
+  }
+  if (payload && typeof payload === 'object') {
+    const candidate = payload as { error?: unknown; message?: unknown };
+    if (typeof candidate.error === 'string' && candidate.error.trim()) {
+      return candidate.error.trim();
+    }
+    if (typeof candidate.message === 'string' && candidate.message.trim()) {
+      return candidate.message.trim();
+    }
+  }
+  return '导出页面加载或渲染失败';
+};
+
+const createExportViewReadyWaiter = (exportWindow: ElectronBrowserWindow, timeoutMs = 5000) => {
+  let settled = false;
+  let timeout: ReturnType<typeof setTimeout> | null = null;
+  let readyListener: ((event: { sender: ElectronWebContents }, payload?: unknown) => void) | null = null;
+  let errorListener: ((event: { sender: ElectronWebContents }, payload?: unknown) => void) | null = null;
+
+  const cleanup = () => {
+    if (timeout !== null) {
       clearTimeout(timeout);
-      ipcMain.removeListener('notes:export-view-ready', listener);
+      timeout = null;
+    }
+    if (readyListener) {
+      ipcMain.removeListener('notes:export-view-ready', readyListener);
+      readyListener = null;
+    }
+    if (errorListener) {
+      ipcMain.removeListener('notes:export-view-error', errorListener);
+      errorListener = null;
+    }
+  };
+
+  const promise = new Promise<void>((resolve, reject) => {
+    readyListener = (event: { sender: ElectronWebContents }, payload?: unknown) => {
+      if (event.sender !== exportWindow.webContents || settled) return;
+      settled = true;
+      cleanup();
+      if (
+        payload &&
+        typeof payload === 'object' &&
+        ((payload as { success?: unknown }).success === false ||
+          typeof (payload as { error?: unknown }).error === 'string')
+      ) {
+        reject(createNotesError('EXPORT_VIEW_FAILED', extractExportErrorMessage(payload)));
+        return;
+      }
       resolve();
     };
 
-    const timeout = setTimeout(() => {
-      ipcMain.removeListener('notes:export-view-ready', listener);
+    errorListener = (event: { sender: ElectronWebContents }, payload?: unknown) => {
+      if (event.sender !== exportWindow.webContents || settled) return;
+      settled = true;
+      cleanup();
+      reject(createNotesError('EXPORT_VIEW_FAILED', extractExportErrorMessage(payload)));
+    };
+
+    timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       reject(createNotesError('EXPORT_VIEW_TIMEOUT', 'Notes export view did not become ready in time'));
     }, timeoutMs);
 
-    ipcMain.on('notes:export-view-ready', listener);
+    ipcMain.on('notes:export-view-ready', readyListener);
+    ipcMain.on('notes:export-view-error', errorListener);
   });
+
+  const cancel = () => {
+    settled = true;
+    cleanup();
+  };
+
+  return { promise, cancel };
+};
+
+export const waitForExportViewReady = (exportWindow: ElectronBrowserWindow, timeoutMs = 5000) => {
+  return createExportViewReadyWaiter(exportWindow, timeoutMs).promise;
 };
 
 export const exportNoteToPdf = async ({
@@ -550,7 +685,8 @@ export const exportNoteToPdf = async ({
   outputPath: string;
 }) => {
   const exportWindow = createNotesExportWindow(sourceWindow);
-  const readyPromise = waitForExportViewReady(exportWindow);
+  const { promise: readyPromise, cancel: cancelReadyWait } = createExportViewReadyWaiter(exportWindow);
+  readyPromise.catch(() => undefined);
 
   try {
     await loadNotesExportWindow(exportWindow, noteFilePath);
@@ -568,6 +704,7 @@ export const exportNoteToPdf = async ({
       filePath: outputPath,
     };
   } finally {
+    cancelReadyWait();
     exportWindow.close();
   }
 };
@@ -633,9 +770,12 @@ export const setupNotesHandlers = () => {
   registerHandle('notes:create', async (_event, targetPath: string, type: 'file' | 'directory') => {
     try {
       const root = await ensureRootExists();
-      const safeTargetPath = resolvePathInRoot(targetPath, root);
+      const safeTargetPath = resolveAndValidateTargetPath(targetPath, root);
 
       if (type === 'directory') {
+        if (await pathExists(safeTargetPath)) {
+          throw createNotesError('TARGET_ALREADY_EXISTS', '目标文件夹已存在');
+        }
         await fs.mkdir(safeTargetPath, { recursive: true });
       } else {
         if (await pathExists(safeTargetPath)) {
@@ -654,7 +794,7 @@ export const setupNotesHandlers = () => {
     try {
       const root = await ensureRootExists();
       const safeOldPath = resolvePathInRoot(oldPath, root);
-      const safeNewPath = resolvePathInRoot(newPath, root);
+      const safeNewPath = resolveAndValidateTargetPath(newPath, root);
       await assertValidMoveTarget(safeOldPath, safeNewPath);
       await fs.rename(safeOldPath, safeNewPath);
       await migrateNotesMetaOnPathChange(root, safeOldPath, safeNewPath);
@@ -693,7 +833,7 @@ export const setupNotesHandlers = () => {
     try {
       const root = await ensureRootExists();
       const safeSourcePath = resolvePathInRoot(sourcePath, root);
-      const safeTargetPath = resolvePathInRoot(targetPath, root);
+      const safeTargetPath = resolveAndValidateTargetPath(targetPath, root);
       await assertValidMoveTarget(safeSourcePath, safeTargetPath);
       await fs.rename(safeSourcePath, safeTargetPath);
       await migrateNotesMetaOnPathChange(root, safeSourcePath, safeTargetPath);

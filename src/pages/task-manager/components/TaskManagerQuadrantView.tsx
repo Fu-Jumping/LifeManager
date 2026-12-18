@@ -135,7 +135,6 @@ const TaskManagerQuadrantView: React.FC<TaskManagerQuadrantViewProps> = (props) 
     };
 
     props.tasks.forEach((task) => {
-      if (task.status === 'completed') return;
       const quadrant = task.quadrant || 'q2';
       map[quadrant].push(task);
     });

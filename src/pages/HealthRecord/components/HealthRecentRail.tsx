@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import dayjs from 'dayjs';
 import type { DailyWater, DietRecord, SleepRecord } from '../../../types';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
+import { formatLogicalDate } from '../../../utils/logicalDate';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import HealthRecordRangeSwitch from './HealthRecordRangeSwitch';
 import {
@@ -40,6 +41,7 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
   const [sleepRecords, setSleepRecords] = useState<SleepRecord[]>([]);
   const [waterRecords, setWaterRecords] = useState<DailyWater[]>([]);
   const [waterGoal, setWaterGoal] = useState(2000);
+  const [dayStartHour, setDayStartHour] = useState<number | undefined>(undefined);
   const [showAllSleep, setShowAllSleep] = useState(false);
 
   const fetchData = useCallback(async () => {
@@ -49,6 +51,11 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
       setSleepRecords((db.sleepRecords ?? []).filter(isActiveSyncEntity));
       setWaterRecords((db.waterRecords ?? []).filter(isActiveSyncEntity));
       setWaterGoal(db.settings?.diet?.dailyWaterGoal || 2000);
+      setDayStartHour(
+        typeof db.settings?.schedule?.dayStartHour === 'number'
+          ? db.settings.schedule.dayStartHour
+          : undefined,
+      );
     } catch (error) {
       console.error('Failed to fetch health rail data:', error);
     }
@@ -57,7 +64,24 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
   useEffect(() => {
     void fetchData();
     const handler = (event: Event) => {
-      const detail = (event as CustomEvent).detail as { key?: string } | undefined;
+      const detail = (event as CustomEvent).detail as { key?: string; value?: unknown } | undefined;
+      if (detail?.key === 'settings') {
+        if (detail.value && typeof detail.value === 'object') {
+          const nextSettings = detail.value as {
+            diet?: { dailyWaterGoal?: number };
+            schedule?: { dayStartHour?: number };
+          };
+          if (typeof nextSettings.diet?.dailyWaterGoal === 'number') {
+            setWaterGoal(nextSettings.diet.dailyWaterGoal || 2000);
+          }
+          if (typeof nextSettings.schedule?.dayStartHour === 'number') {
+            setDayStartHour(nextSettings.schedule.dayStartHour);
+          }
+          return;
+        }
+        void fetchData();
+        return;
+      }
       if (detail?.key === 'dietRecords' || detail?.key === 'sleepRecords' || detail?.key === 'waterRecords') {
         void fetchData();
       }
@@ -66,9 +90,14 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler);
   }, [fetchData]);
 
+  const effectiveTodayText = useMemo(
+    () => (dayStartHour !== undefined ? formatLogicalDate(undefined, dayStartHour) : todayText),
+    [dayStartHour, todayText],
+  );
+
   const dietWeek = useMemo(
-    () => computeDietWeekStats(dietRecords, waterRecords, waterGoal, todayText),
-    [dietRecords, waterRecords, waterGoal, todayText],
+    () => computeDietWeekStats(dietRecords, waterRecords, waterGoal, effectiveTodayText),
+    [dietRecords, waterRecords, waterGoal, effectiveTodayText],
   );
 
   const sortedSleep = useMemo(
@@ -77,8 +106,8 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
   );
 
   const sleepWindowStart = useMemo(
-    () => dayjs(todayText).subtract(13, 'day').format('YYYY-MM-DD'),
-    [todayText],
+    () => dayjs(effectiveTodayText).subtract(13, 'day').format('YYYY-MM-DD'),
+    [effectiveTodayText],
   );
 
   const visibleSleep = useMemo(
@@ -87,8 +116,8 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
   );
 
   const sleepKpis = useMemo(
-    () => computeSleepKpis(sleepRecords, todayText),
-    [sleepRecords, todayText],
+    () => computeSleepKpis(sleepRecords, effectiveTodayText),
+    [sleepRecords, effectiveTodayText],
   );
 
   if (activeSection === 'sleep') {
@@ -111,7 +140,7 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
         <div className="health-rail__list" data-testid={listTestId}>
           {visibleSleep.length ? visibleSleep.map((record) => {
             const win = resolveSleepWindow(record);
-            const weekday = record.date === todayText ? '今天' : weekdayLabel(record.date);
+            const weekday = record.date === effectiveTodayText ? '今天' : weekdayLabel(record.date);
             return (
               <button
                 key={record.id}
@@ -168,7 +197,7 @@ const HealthRecentRail: React.FC<HealthRecentRailProps> = ({
       </div>
       <div className="health-rail__list" data-testid={listTestId}>
         {dietWeek.days.map((day) => {
-          const weekday = day.date === todayText ? '今天' : weekdayLabel(day.date);
+          const weekday = day.date === effectiveTodayText ? '今天' : weekdayLabel(day.date);
           return (
             <button
               key={day.date}

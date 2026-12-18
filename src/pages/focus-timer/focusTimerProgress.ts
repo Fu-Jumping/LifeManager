@@ -1,3 +1,4 @@
+import type { FocusSessionStatus } from '../../shared/focusSessionTypes';
 import type { FocusTimerMode } from './types';
 
 export interface FocusTimerProgressInput {
@@ -5,6 +6,7 @@ export interface FocusTimerProgressInput {
   hasStarted: boolean;
   initialTimeSeconds: number;
   timeSeconds: number;
+  status?: FocusSessionStatus;
 }
 
 const clampProgress = (value: number): number => Math.max(0, Math.min(1, value));
@@ -14,7 +16,11 @@ export const getFocusTimerProgress = ({
   hasStarted,
   initialTimeSeconds,
   timeSeconds,
+  status,
 }: FocusTimerProgressInput): number => {
+  if (status === 'completed') {
+    return 1;
+  }
   // 正计时：无固定总时长，静止/运行中按小时循环推进（原型 30386-30390：
   // pct = elapsed % 3600 / 3600，静止时 elapsed=0 即只显示细轨道线）。
   if (mode === 'stopwatch') {

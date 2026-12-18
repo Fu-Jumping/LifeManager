@@ -32,11 +32,11 @@ describe('notes outline parser', () => {
     ].join('\n');
 
     expect(parseNotesOutline(markdown)).toEqual([
-      { level: 1, text: '总览' },
-      { level: 2, text: '第二章 重点' },
-      { level: 3, text: '细节 链接' },
-      { level: 4, text: '第四级' },
-      { level: 4, text: '第五级不纳入' },
+      { level: 1, text: '总览', occurrenceIndex: 0 },
+      { level: 2, text: '第二章 重点', occurrenceIndex: 0 },
+      { level: 3, text: '细节 链接', occurrenceIndex: 0 },
+      { level: 4, text: '第四级', occurrenceIndex: 0 },
+      { level: 4, text: '第五级不纳入', occurrenceIndex: 0 },
     ]);
   });
 
@@ -66,7 +66,7 @@ describe('NotesOutlineRail', () => {
     expect(screen.getByText('细节')).toBeInTheDocument();
 
     fireEvent.click(screen.getByText('第二章'));
-    expect(onSelectHeading).toHaveBeenCalledWith({ level: 2, text: '第二章' });
+    expect(onSelectHeading).toHaveBeenCalledWith({ level: 2, text: '第二章', occurrenceIndex: 0 });
     expect(markdown).toBe('# 总览\n\n正文\n\n## 第二章\n\n### 细节');
   });
 
@@ -107,5 +107,110 @@ describe('NotesOutlineRail', () => {
     const start = textarea.value.indexOf('## 第二章 源码定位');
     expect(setSelectionRange).toHaveBeenCalledWith(start, start + '## 第二章 源码定位'.length);
     root.remove();
+  });
+
+  it('does not swallow headings when leading --- has no closing frontmatter delimiter', () => {
+    const markdown = ['---', '# 第一节', '正文', '## 第二节'].join('\n');
+    expect(parseNotesOutline(markdown)).toEqual([
+      { level: 1, text: '第一节', occurrenceIndex: 0 },
+      { level: 2, text: '第二节', occurrenceIndex: 0 },
+    ]);
+
+    const root = document.createElement('div');
+    const textarea = document.createElement('textarea');
+    textarea.className = 'notes-editor-source';
+    textarea.value = markdown;
+    const setSelectionRange = vi.spyOn(textarea, 'setSelectionRange');
+    root.appendChild(textarea);
+    document.body.appendChild(root);
+
+    expect(scrollToOutlineHeading(root, { level: 2, text: '第二节', occurrenceIndex: 0 })).toBe(true);
+    const start = markdown.indexOf('## 第二节');
+    expect(setSelectionRange).toHaveBeenCalledWith(start, start + '## 第二节'.length);
+    root.remove();
+  });
+
+  it('locates duplicate headings accurately by level and occurrenceIndex in DOM and source mode while skipping hidden surfaces', () => {
+    const markdown = [
+      '# 小结',
+      '## 小结',
+      '第一段',
+      '## 小结',
+      '第二段',
+    ].join('\n');
+
+    expect(parseNotesOutline(markdown)).toEqual([
+      { level: 1, text: '小结', occurrenceIndex: 0 },
+      { level: 2, text: '小结', occurrenceIndex: 0 },
+      { level: 2, text: '小结', occurrenceIndex: 1 },
+    ]);
+
+    // DOM mode: hidden surface headings are skipped, second h2 is targeted
+    const root = document.createElement('div');
+    const hiddenSurface = document.createElement('div');
+    hiddenSurface.setAttribute('hidden', '');
+    const hiddenH2 = document.createElement('h2');
+    hiddenH2.textContent = '小结';
+    hiddenH2.scrollIntoView = vi.fn();
+    hiddenSurface.appendChild(hiddenH2);
+
+    const visibleSurface = document.createElement('div');
+    const h1 = document.createElement('h1');
+    h1.textContent = '小结';
+    h1.scrollIntoView = vi.fn();
+    const h2First = document.createElement('h2');
+    h2First.textContent = '小结';
+    h2First.scrollIntoView = vi.fn();
+    const h2Second = document.createElement('h2');
+    h2Second.textContent = '小结';
+    h2Second.scrollIntoView = vi.fn();
+    visibleSurface.append(h1, h2First, h2Second);
+    root.append(hiddenSurface, visibleSurface);
+    document.body.appendChild(root);
+
+    expect(scrollToOutlineHeading(root, { level: 2, text: '小结', occurrenceIndex: 1 })).toBe(true);
+    expect(hiddenH2.scrollIntoView).not.toHaveBeenCalled();
+    expect(h1.scrollIntoView).not.toHaveBeenCalled();
+    expect(h2First.scrollIntoView).not.toHaveBeenCalled();
+    expect(h2Second.scrollIntoView).toHaveBeenCalledTimes(1);
+    root.remove();
+
+    // Source mode: selects second ## 小结 rather than # 小结 or first ## 小结
+    const sourceRoot = document.createElement('div');
+    const textarea = document.createElement('textarea');
+    textarea.className = 'notes-editor-source';
+    textarea.value = markdown;
+    const setSelectionRange = vi.spyOn(textarea, 'setSelectionRange');
+    sourceRoot.appendChild(textarea);
+    document.body.appendChild(sourceRoot);
+
+    expect(scrollToOutlineHeading(sourceRoot, { level: 2, text: '小结', occurrenceIndex: 1 })).toBe(true);
+    const secondStart = markdown.lastIndexOf('## 小结');
+    expect(setSelectionRange).toHaveBeenCalledWith(secondStart, secondStart + '## 小结'.length);
+    sourceRoot.remove();
+  });
+
+  it('resets activeIndex when documentKey changes', () => {
+    const { rerender } = render(
+      <NotesOutlineRail
+        markdown={'# 第一节\n\n## 第二节'}
+        documentKey="doc-a"
+        onSelectHeading={vi.fn()}
+      />,
+    );
+
+    const secondLink = screen.getByText('第二节');
+    fireEvent.click(secondLink);
+    expect(secondLink).toHaveClass('is-active');
+
+    rerender(
+      <NotesOutlineRail
+        markdown={'# 第一节\n\n## 第二节'}
+        documentKey="doc-b"
+        onSelectHeading={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('第二节')).not.toHaveClass('is-active');
   });
 });

@@ -20,8 +20,29 @@ const normalizeTime = (value: string | undefined): string => {
   return trimmed.length >= 5 ? trimmed.slice(0, 5) : '00:00';
 };
 
+const MIN_WATER_GOAL = 100;
+const MAX_WATER_GOAL = 20000;
+const FALLBACK_WATER_GOAL = 2000;
+
 const normalizeNumber = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+
+const normalizeWaterGoal = (value: unknown, fallback = FALLBACK_WATER_GOAL): number => {
+  const safeFallback =
+    typeof fallback === 'number'
+    && Number.isFinite(fallback)
+    && fallback >= MIN_WATER_GOAL
+    && fallback <= MAX_WATER_GOAL
+      ? fallback
+      : FALLBACK_WATER_GOAL;
+
+  return typeof value === 'number'
+    && Number.isFinite(value)
+    && value >= MIN_WATER_GOAL
+    && value <= MAX_WATER_GOAL
+    ? value
+    : safeFallback;
+};
 
 const toDayStartIso = (date: string | undefined): string =>
   isNonEmptyString(date) && DATE_PATTERN.test(date.trim())
@@ -194,7 +215,7 @@ export const normalizeDailyWaterRecord = (
       }),
     ),
   );
-  const goal = normalizeNumber(record.goal, defaultGoal);
+  const goal = normalizeWaterGoal(record.goal, defaultGoal);
   const goalUpdatedAt =
     record.goalUpdatedAt ?? record.updatedAt ?? record.createdAt ?? createdAt;
   const deletedAt = record.deletedAt ?? null;
@@ -357,13 +378,14 @@ export const setWaterGoalOnRecords = (
 ): { records: DailyWater[]; record: DailyWater } => {
   const nowIso = options?.nowIso ?? new Date().toISOString();
   const defaultGoal = options?.defaultGoal ?? 2000;
+  const safeGoal = normalizeWaterGoal(input.goal, defaultGoal);
   const existing = records.find((record) => record.date === input.date);
   const base = existing
     ? normalizeDailyWaterRecord(existing, defaultGoal)
     : normalizeDailyWaterRecord(
         {
           date: input.date,
-          goal: input.goal,
+          goal: safeGoal,
           goalUpdatedAt: nowIso,
           createdAt: nowIso,
           updatedAt: nowIso,
@@ -374,7 +396,7 @@ export const setWaterGoalOnRecords = (
   const record = normalizeDailyWaterRecord(
     {
       ...base,
-      goal: normalizeNumber(input.goal, base.goal),
+      goal: safeGoal,
       goalUpdatedAt: nowIso,
       updatedAt: nowIso,
       deletedAt: null,

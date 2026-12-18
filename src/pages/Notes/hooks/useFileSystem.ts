@@ -5,6 +5,7 @@ import { getFigmaNotesPreviewDefaultFile, getNotesAPI, isFigmaNotesPreview } fro
 import {
   isDescendantPath,
   isSamePath,
+  normalizePathKey,
   rewritePathPrefix,
 } from '../utils/path';
 import {
@@ -61,8 +62,9 @@ export const useFileSystem = () => {
   const persistedContentRef = useRef('');
   const navRef = useRef<NotesNavigationState>(EMPTY_NAVIGATION);
   const openRequestIdRef = useRef(0);
+  const openingTargetPathRef = useRef<string | null>(null);
   const saveTimerRef = useRef<number | null>(null);
-  const pendingSaveRef = useRef<PendingSave | null>(null);
+  const pendingSaveRef = useRef<Map<string, PendingSave>>(new Map());
   const currentWritePromiseRef = useRef<Promise<boolean> | null>(null);
   const currentWritePathRef = useRef<string | null>(null);
 
@@ -143,7 +145,7 @@ export const useFileSystem = () => {
 
   const scheduleSave = useCallback(
     (path: string, content: string) => {
-      pendingSaveRef.current = { path, content };
+      pendingSaveRef.current.set(normalizePathKey(path), { path, content });
       clearSaveTimer();
       saveTimerRef.current = window.setTimeout(() => {
         void flushPendingSave('debounce');
@@ -163,9 +165,13 @@ export const useFileSystem = () => {
         }
       }
 
-      while (pendingSaveRef.current) {
-        const nextSave = pendingSaveRef.current;
-        pendingSaveRef.current = null;
+      while (pendingSaveRef.current.size > 0) {
+        const nextEntry = pendingSaveRef.current.entries().next().value as [string, PendingSave] | undefined;
+        if (!nextEntry) {
+          break;
+        }
+        const [pathKey, nextSave] = nextEntry;
+        pendingSaveRef.current.delete(pathKey);
         setSaveState('saving');
 
         currentWritePathRef.current = nextSave.path;
@@ -173,7 +179,9 @@ export const useFileSystem = () => {
           .writeFile(nextSave.path, nextSave.content)
           .then((res) => {
             if (!res.success) {
-              pendingSaveRef.current = nextSave;
+              if (!pendingSaveRef.current.has(pathKey)) {
+                pendingSaveRef.current.set(pathKey, nextSave);
+              }
               setSaveState('error');
               message.error(toAppUserFriendlyError(res.error, '保存文件失败'));
               return false;
@@ -181,15 +189,18 @@ export const useFileSystem = () => {
 
             if (activeFileRef.current && isSamePath(activeFileRef.current, nextSave.path)) {
               syncPersistedContent(nextSave.content);
-              setSaveState(draftContentRef.current === nextSave.content ? 'idle' : 'dirty');
-            } else if (!pendingSaveRef.current) {
+              const hasNewerPending = pendingSaveRef.current.has(pathKey);
+              setSaveState(hasNewerPending || draftContentRef.current !== nextSave.content ? 'dirty' : 'idle');
+            } else if (pendingSaveRef.current.size === 0) {
               setSaveState('idle');
             }
 
             return true;
           })
           .catch((error: unknown) => {
-            pendingSaveRef.current = nextSave;
+            if (!pendingSaveRef.current.has(pathKey)) {
+              pendingSaveRef.current.set(pathKey, nextSave);
+            }
             setSaveState('error');
             message.error(toAppUserFriendlyError(error, '保存文件失败'));
             return false;
@@ -206,7 +217,7 @@ export const useFileSystem = () => {
         }
       }
 
-      if (draftContentRef.current === persistedContentRef.current) {
+      if (draftContentRef.current === persistedContentRef.current && pendingSaveRef.current.size === 0) {
         setSaveState('idle');
       }
 
@@ -217,8 +228,12 @@ export const useFileSystem = () => {
 
   const cancelPendingSaveForPrefix = useCallback(
     (pathPrefix: string) => {
-      if (pendingSaveRef.current && isWithinPrefix(pendingSaveRef.current.path, pathPrefix)) {
-        pendingSaveRef.current = null;
+      for (const [key, entry] of Array.from(pendingSaveRef.current.entries())) {
+        if (isWithinPrefix(entry.path, pathPrefix)) {
+          pendingSaveRef.current.delete(key);
+        }
+      }
+      if (pendingSaveRef.current.size === 0) {
         clearSaveTimer();
       }
     },
@@ -240,11 +255,19 @@ export const useFileSystem = () => {
         writeLastActiveFile('notes', rewritePathPrefix(remembered, oldPrefix, newPrefix));
       }
 
-      if (pendingSaveRef.current && isWithinPrefix(pendingSaveRef.current.path, oldPrefix)) {
-        pendingSaveRef.current = {
-          ...pendingSaveRef.current,
-          path: rewritePathPrefix(pendingSaveRef.current.path, oldPrefix, newPrefix),
-        };
+      for (const [key, entry] of Array.from(pendingSaveRef.current.entries())) {
+        if (isWithinPrefix(entry.path, oldPrefix)) {
+          const nextPath = rewritePathPrefix(entry.path, oldPrefix, newPrefix);
+          pendingSaveRef.current.delete(key);
+          pendingSaveRef.current.set(normalizePathKey(nextPath), {
+            ...entry,
+            path: nextPath,
+          });
+        }
+      }
+
+      if (openingTargetPathRef.current && isWithinPrefix(openingTargetPathRef.current, oldPrefix)) {
+        openingTargetPathRef.current = rewritePathPrefix(openingTargetPathRef.current, oldPrefix, newPrefix);
       }
 
       if (currentWritePathRef.current && isWithinPrefix(currentWritePathRef.current, oldPrefix)) {
@@ -297,27 +320,42 @@ export const useFileSystem = () => {
 
   const openFile = useCallback(
     async (path: string, pushHistory = true) => {
+      const pathKey = normalizePathKey(path);
       const switchingFiles = !activeFileRef.current || !isSamePath(activeFileRef.current, path);
-      if (switchingFiles) {
+      if (!switchingFiles) {
+        const hasQueuedSave =
+          pendingSaveRef.current.has(pathKey) ||
+          (currentWritePathRef.current !== null && isSamePath(currentWritePathRef.current, path));
+        const isDirty = hasQueuedSave || draftContentRef.current !== persistedContentRef.current;
+        if (isDirty) {
+          return;
+        }
+      } else {
+        openingTargetPathRef.current = path;
         const flushed = await flushPendingSave('open-file');
         if (!flushed) {
+          if (openingTargetPathRef.current && isSamePath(openingTargetPathRef.current, path)) {
+            openingTargetPathRef.current = null;
+          }
           return;
         }
       }
 
       const requestId = openRequestIdRef.current + 1;
       openRequestIdRef.current = requestId;
+      openingTargetPathRef.current = path;
 
       const res = await api.readFile(path);
       if (requestId !== openRequestIdRef.current) {
         return;
       }
+      openingTargetPathRef.current = null;
 
       if (res.success && typeof res.content === 'string') {
         syncActiveFile(path);
         syncDraftContent(res.content);
         syncPersistedContent(res.content);
-        setSaveState('idle');
+        setSaveState(pendingSaveRef.current.has(pathKey) ? 'dirty' : 'idle');
         if (!isFigmaNotesPreview()) {
           writeLastActiveFile('notes', path);
         }
@@ -343,14 +381,20 @@ export const useFileSystem = () => {
 
   const saveFile = useCallback(
     (path: string, content: string) => {
+      if (openingTargetPathRef.current && !isSamePath(openingTargetPathRef.current, path)) {
+        return;
+      }
+
       if (activeFileRef.current && isSamePath(activeFileRef.current, path)) {
         syncDraftContent(content);
       }
 
       if (activeFileRef.current && isSamePath(activeFileRef.current, path) && content === persistedContentRef.current) {
-        pendingSaveRef.current = null;
-        clearSaveTimer();
-        setSaveState('idle');
+        pendingSaveRef.current.delete(normalizePathKey(path));
+        if (pendingSaveRef.current.size === 0) {
+          clearSaveTimer();
+          setSaveState(currentWritePromiseRef.current ? 'saving' : 'idle');
+        }
         return;
       }
 
@@ -362,6 +406,9 @@ export const useFileSystem = () => {
 
   const updateDraft = useCallback(
     (path: string, content: string) => {
+      if (openingTargetPathRef.current && !isSamePath(openingTargetPathRef.current, path)) {
+        return;
+      }
       if (!activeFileRef.current || !isSamePath(activeFileRef.current, path)) {
         return;
       }
@@ -369,9 +416,11 @@ export const useFileSystem = () => {
       syncDraftContent(content);
 
       if (content === persistedContentRef.current) {
-        pendingSaveRef.current = null;
-        clearSaveTimer();
-        setSaveState('idle');
+        pendingSaveRef.current.delete(normalizePathKey(path));
+        if (pendingSaveRef.current.size === 0) {
+          clearSaveTimer();
+          setSaveState(currentWritePromiseRef.current ? 'saving' : 'idle');
+        }
         return;
       }
 
@@ -477,7 +526,8 @@ export const useFileSystem = () => {
         return false;
       }
 
-      pendingSaveRef.current = null;
+      pendingSaveRef.current.clear();
+      openingTargetPathRef.current = null;
       clearSaveTimer();
       setRootPath(res.rootPath || nextRoot);
       syncActiveFile(null);

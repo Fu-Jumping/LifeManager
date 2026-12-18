@@ -1,22 +1,37 @@
 import '@testing-library/jest-dom';
 import type React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App as AntdApp } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import dayjs from 'dayjs';
 
 import DailySummary from './DailySummary';
+import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { buildHomeV1FixtureDb } from '../test/homeV1Fixture';
 
 const upsertEntryMock = vi.fn();
 const updateDbMock = vi.fn();
+const getDbMock = vi.fn();
+const setTaskCompletedMock = vi.fn(async () => ({ changed: true }));
+const capturedTomorrowModalProps: Array<Record<string, unknown>> = [];
 const RealDate = Date;
 let currentDb = buildHomeV1FixtureDb();
 
 vi.mock('../services/db', () => ({
   DB_UPDATED_EVENT: 'lifemanager:db-updated',
-  getDB: vi.fn(async () => currentDb),
+  getDB: (...args: unknown[]) => getDbMock(...args),
   updateDB: (...args: unknown[]) => updateDbMock(...args),
+}));
+
+vi.mock('../commands/tasks', () => ({
+  setTaskCompleted: (...args: unknown[]) => setTaskCompletedMock(...args),
+}));
+
+vi.mock('../components/TomorrowPlanningModal', () => ({
+  default: (props: Record<string, unknown>) => {
+    capturedTomorrowModalProps.push(props);
+    return props.visible ? <div data-testid="tomorrow-planning-modal-mock" data-target-date={String(props.targetDate ?? '')} /> : null;
+  },
 }));
 
 vi.mock('../services/journalLibrary', () => ({
@@ -92,6 +107,7 @@ const openDatePicker = async () => {
 describe('DailySummary home v1 layout', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    capturedTomorrowModalProps.length = 0;
     localStorage.clear();
     localStorage.setItem('sidebarCollapsed', 'false');
 
@@ -110,6 +126,7 @@ describe('DailySummary home v1 layout', () => {
     }
     globalThis.Date = MockDate as unknown as DateConstructor;
     currentDb = buildHomeV1FixtureDb();
+    getDbMock.mockImplementation(async () => currentDb);
 
     upsertEntryMock.mockImplementation(async ({ date, lifeLog }: { date: string; lifeLog: string }) => {
       currentDb.journals[date] = {
@@ -184,7 +201,7 @@ describe('DailySummary home v1 layout', () => {
     expect(screen.getByTestId('home-journal-preview')).toBeInTheDocument();
 
     fireEvent.change(modalEditor, { target: { value: '宽弹窗里保存的最终内容' } });
-    fireEvent.click(screen.getByTestId('home-journal-save'));
+    fireEvent.click(screen.getByTestId('home-journal-close'));
 
     await waitFor(() => {
       expect(upsertEntryMock).toHaveBeenCalledWith({
@@ -214,5 +231,202 @@ describe('DailySummary home v1 layout', () => {
     renderHome();
     await screen.findByTestId('home-summary-page');
     expect(await getEditor()).toHaveValue('重新进入仍然存在');
+  });
+
+  it('flushes pending debounced journal edits synchronously when switching dates', async () => {
+    renderHome();
+    await screen.findByTestId('home-summary-page');
+
+    const editor = await getEditor();
+    fireEvent.change(editor, { target: { value: '切日前的未落盘草稿' } });
+    expect(upsertEntryMock).not.toHaveBeenCalled();
+
+    // 防抖尚未到 400ms 即切换日期，应立即冲洗保存今天草稿
+    await openDatePicker();
+    fireEvent.click(screen.getByTestId('home-summary-view-yesterday'));
+
+    await waitFor(() => {
+      expect(upsertEntryMock).toHaveBeenCalledWith({
+        date: today(),
+        lifeLog: '切日前的未落盘草稿',
+      });
+    });
+
+    const yesterdayEditor = await getEditor();
+    fireEvent.change(yesterdayEditor, { target: { value: '昨日的新草稿' } });
+
+    await openDatePicker();
+    fireEvent.click(screen.getByTestId('home-summary-view-today'));
+
+    await waitFor(() => {
+      expect(upsertEntryMock).toHaveBeenCalledWith({
+        date: yesterday(),
+        lifeLog: '昨日的新草稿',
+      });
+    });
+    expect(await getEditor()).toHaveValue('切日前的未落盘草稿');
+  });
+
+  it('discards stale fetch responses and protects pending drafts against stale DB snapshots', async () => {
+    let resolveStaleFocusFetch: ((value: typeof currentDb) => void) | null = null;
+    const staleDbSnapshot = {
+      ...buildHomeV1FixtureDb(),
+      journals: {
+        ...buildHomeV1FixtureDb().journals,
+        [today()]: {
+          date: today(),
+          lifeLog: '过期快照里的旧日记',
+          updatedAt: `${today()}T08:00:00+08:00`,
+        },
+      },
+    };
+
+    getDbMock
+      .mockResolvedValueOnce(currentDb)
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveStaleFocusFetch = resolve;
+      }))
+      .mockResolvedValue(currentDb);
+
+    renderHome();
+    await screen.findByTestId('home-summary-page');
+
+    const editor = await getEditor();
+    fireEvent.change(editor, { target: { value: '本地正在输入的最新草稿' } });
+
+    // 触发一次较早的窗口聚焦拉取（稍后才返回过期快照）
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    // 外部派发一个旧版 journals 事件时，不得覆盖本地待保存草稿
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(DB_UPDATED_EVENT, {
+          detail: {
+            key: 'journals',
+            value: staleDbSnapshot.journals,
+          },
+        }),
+      );
+    });
+    expect(await getEditor()).toHaveValue('本地正在输入的最新草稿');
+
+    // 再发起一次更新的快照拉取（如任务勾选），然后让早先的过期 fetch 晚返回
+    const firstTaskCheck = screen.getByTestId(`home-task-check-${currentDb.tasks[0].id}`);
+    fireEvent.click(firstTaskCheck);
+
+    await waitFor(() => {
+      expect(setTaskCompletedMock).toHaveBeenCalled();
+    });
+
+    await act(async () => {
+      resolveStaleFocusFetch?.(staleDbSnapshot);
+    });
+
+    expect(await getEditor()).toHaveValue('本地正在输入的最新草稿');
+  });
+
+  it('refreshes habits card when DB_UPDATED_EVENT fires for habits or habitRecords', async () => {
+    renderHome();
+    await screen.findByTestId('home-summary-page');
+
+    expect(screen.getByTestId('home-habits-card')).toHaveTextContent('早起');
+    expect(screen.getByTestId('home-habits-card')).not.toHaveTextContent('冥想 10 分钟');
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(DB_UPDATED_EVENT, {
+          detail: {
+            key: 'habits',
+            value: [
+              ...currentDb.habits,
+              {
+                id: 'habit-new',
+                title: '冥想 10 分钟',
+                type: 'boolean',
+                goal: 1,
+                unit: '次',
+                frequency: { type: 'daily' },
+                archived: false,
+                createdAt: `${today()}T07:00:00.000Z`,
+              },
+            ],
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('home-habits-card')).toHaveTextContent('冥想 10 分钟');
+    });
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent(DB_UPDATED_EVENT, {
+          detail: {
+            key: 'habitRecords',
+            value: [
+              ...currentDb.habitRecords,
+              {
+                id: 'hr-new',
+                habitId: 'habit-new',
+                date: today(),
+                value: 1,
+                completed: true,
+                createdAt: `${today()}T12:00:00.000Z`,
+                updatedAt: `${today()}T12:00:00.000Z`,
+              },
+            ],
+          },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('home-habits-card')).toHaveTextContent('1/1 次');
+    });
+  });
+
+  it('passes logical tomorrow targetDate to TomorrowPlanningModal during pre-dawn dayStartHour window', async () => {
+    const preDawn = new RealDate(2026, 2, 18, 2, 0, 0);
+    class PreDawnDate extends RealDate {
+      constructor(...args: ConstructorParameters<typeof Date>) {
+        if (args.length === 0) return preDawn;
+        return new RealDate(...args);
+      }
+      static now() {
+        return preDawn.getTime();
+      }
+    }
+    globalThis.Date = PreDawnDate as unknown as DateConstructor;
+
+    const base = buildHomeV1FixtureDb();
+    currentDb = {
+      ...base,
+      settings: {
+        ...base.settings!,
+        schedule: {
+          ...base.settings!.schedule,
+          dayStartHour: 4,
+        },
+        dailySummary: {
+          ...base.settings!.dailySummary!,
+          sections: {
+            ...base.settings!.dailySummary!.sections,
+            tomorrowTasks: true,
+          },
+        },
+      },
+    };
+
+    renderHome();
+    await screen.findByTestId('home-summary-page');
+    // 2026-03-18 02:00 且 dayStartHour=4 -> 逻辑今天是 2026-03-17
+    expect(screen.getByTestId('home-summary-date-button')).toHaveTextContent('2026 年 3 月 17 日');
+
+    fireEvent.click(screen.getByTestId('home-goals-tomorrow-plan'));
+    const modal = await screen.findByTestId('tomorrow-planning-modal-mock');
+    expect(modal).toHaveAttribute('data-target-date', '2026-03-18');
   });
 });

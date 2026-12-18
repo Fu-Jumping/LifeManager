@@ -445,7 +445,37 @@ const isPathWithinRoot = (targetPath: string, rootPath: string): boolean => {
   const resolvedRoot = path.resolve(rootPath);
   const resolvedTarget = path.resolve(targetPath);
   const rel = path.relative(resolvedRoot, resolvedTarget);
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+};
+
+const validateBackupNoteEntryPath = (entryName: string, notesRoot: string): string => {
+  const relRaw = entryName.slice('notes/'.length);
+  const normalizedPosix = relRaw.replace(/\\/g, '/');
+  if (
+    !normalizedPosix ||
+    normalizedPosix.startsWith('/') ||
+    normalizedPosix.endsWith('/') ||
+    /^[A-Za-z]:/.test(normalizedPosix)
+  ) {
+    throw new Error(`非法笔记路径，已拒绝写入：${entryName}`);
+  }
+  for (let i = 0; i < normalizedPosix.length; i += 1) {
+    const code = normalizedPosix.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      throw new Error(`非法笔记路径，已拒绝写入：${entryName}`);
+    }
+  }
+  const segments = normalizedPosix.split('/');
+  for (const seg of segments) {
+    if (!seg || seg === '.' || seg === '..') {
+      throw new Error(`非法笔记路径，已拒绝写入：${entryName}`);
+    }
+  }
+  const destPath = path.resolve(notesRoot, ...segments);
+  if (!isPathWithinRoot(destPath, notesRoot)) {
+    throw new Error(`非法笔记路径，已拒绝写入：${entryName}`);
+  }
+  return destPath;
 };
 
 const formatTimestampForFilename = (date: Date): string => {
@@ -1015,6 +1045,24 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
       }
 
       const currentNotesRoot = path.resolve(await deps.getNotesRoot());
+      for (const entryName of entries.keys()) {
+        if (!entryName.startsWith('notes/')) continue;
+        try {
+          validateBackupNoteEntryPath(entryName, currentNotesRoot);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return {
+            valid: false,
+            kind: 'zip',
+            filePath: resolvedPath,
+            error: message,
+            includesNotes: false,
+            includesPrefs: false,
+            secretsExcluded: true,
+            warnings: [],
+          };
+        }
+      }
       if (
         typeof manifest.sourceNotesRootHint === 'string' &&
         manifest.sourceNotesRootHint.trim().length > 0 &&
@@ -1075,6 +1123,13 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
         await deps.replaceAllLegacySnapshot(normalized);
       } else {
         const entries = readZipBuffer(rawBuffer);
+        const noteEntries = [...entries.entries()].filter(([name]) =>
+          name.startsWith('notes/'),
+        );
+        const notesRoot = path.resolve(await deps.getNotesRoot());
+        for (const [entryName] of noteEntries) {
+          validateBackupNoteEntryPath(entryName, notesRoot);
+        }
 
         if (entries.has('lifemanager.db')) {
           const tempDbPath = path.join(tempDir, 'restore.db');
@@ -1106,20 +1161,13 @@ export const createBackupService = (deps: BackupServiceDeps): BackupService => {
           await deps.replaceAllLegacySnapshot(normalized);
         }
 
-        const noteEntries = [...entries.entries()].filter(([name]) =>
-          name.startsWith('notes/'),
-        );
         if (noteEntries.length > 0) {
-          const notesRoot = path.resolve(await deps.getNotesRoot());
           await fs.mkdir(notesRoot, { recursive: true });
           await deleteExistingNotesFiles(notesRoot);
 
           for (const [entryName, data] of noteEntries) {
             const relPosix = entryName.slice('notes/'.length);
-            const destPath = path.join(notesRoot, ...relPosix.split('/'));
-            if (!isPathWithinRoot(destPath, notesRoot)) {
-              throw new Error(`非法笔记路径，已拒绝写入：${entryName}`);
-            }
+            const destPath = validateBackupNoteEntryPath(entryName, notesRoot);
 
             await fs.mkdir(path.dirname(destPath), { recursive: true });
             if (relPosix === NOTES_META_POSIX_PATH) {

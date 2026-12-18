@@ -27,6 +27,7 @@ describe('focusLogForm', () => {
       endTime: '00:10',
       duration: 20,
       tag: 'Night Study',
+      allowCrossMidnight: true,
     });
 
     const conflicts = findFocusLogConflicts(draft, [
@@ -69,6 +70,7 @@ describe('focusLogForm', () => {
       duration: 20,
       tag: 'Night Study',
       sessionId: 'session-1',
+      allowCrossMidnight: true,
     });
 
     const conflicts = findFocusLogConflicts(
@@ -95,6 +97,50 @@ describe('focusLogForm', () => {
       ],
       { excludeIds: ['focus-1'], excludeSessionIds: ['session-1'] },
     );
+
+    expect(conflicts).toEqual([]);
+  });
+
+  it('rejects equal startTime and endTime', () => {
+    expect(() => buildFocusLogDraftFromForm({
+      date: '2026-03-19',
+      startTime: '10:00',
+      endTime: '10:00',
+      duration: 0,
+      tag: 'Zero',
+    })).toThrow('开始时间与结束时间不能相同');
+  });
+
+  it('rejects endTime earlier than startTime unless allowCrossMidnight is true', () => {
+    expect(() => buildFocusLogDraftFromForm({
+      date: '2026-03-19',
+      startTime: '23:50',
+      endTime: '00:10',
+      duration: 20,
+      tag: 'Night Study',
+    })).toThrow('结束时间不能早于开始时间；如跨零点请勾选“跨午夜”');
+  });
+
+  it('ignores soft-deleted focus logs when checking conflicts', () => {
+    const draft = buildFocusLogDraftFromForm({
+      date: '2026-03-19',
+      startTime: '10:00',
+      endTime: '10:30',
+      duration: 30,
+      tag: 'Morning Focus',
+    });
+
+    const conflicts = findFocusLogConflicts(draft, [
+      {
+        id: 'deleted-log',
+        date: '2026-03-19',
+        startTime: '10:10',
+        endTime: '10:20',
+        duration: 10,
+        tag: 'Deleted',
+        deletedAt: '2026-03-19T11:00:00.000Z',
+      },
+    ]);
 
     expect(conflicts).toEqual([]);
   });

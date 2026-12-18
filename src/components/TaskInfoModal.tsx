@@ -171,7 +171,8 @@ const TaskInfoModal: React.FC<Props> = ({
     try {
       setIsActing(true);
       await softDeleteTask(currentTask.id);
-      message?.success?.(TEXT.taskMovedToTrash);
+      const isOccurrence = currentTask.occurrenceMeta?.source === 'resolved-recurring-occurrence';
+      message?.success?.(isOccurrence ? '已跳过此次重复日程' : TEXT.taskMovedToTrash);
       onClose();
       onChanged?.();
     } catch {
@@ -232,19 +233,22 @@ const TaskInfoModal: React.FC<Props> = ({
         onClick: () => undefined,
         danger: true,
         loading: isActing,
-        wrapButton: (button) => (
-          <Popconfirm
-            key="delete-confirm"
-            title={TEXT.deleteConfirmTitle}
-            description={TEXT.deleteConfirmDescription}
-            onConfirm={handleDelete}
-            okText={TEXT.delete}
-            cancelText={TEXT.cancel}
-            okButtonProps={{ danger: true, loading: isActing }}
-          >
-            {button}
-          </Popconfirm>
-        ),
+        wrapButton: (button) => {
+          const isOccurrence = currentTask.occurrenceMeta?.source === 'resolved-recurring-occurrence';
+          return (
+            <Popconfirm
+              key="delete-confirm"
+              title={isOccurrence ? '确定跳过此次重复日程吗？' : TEXT.deleteConfirmTitle}
+              description={isOccurrence ? '仅跳过该日期的这一次日程，不影响重复规则和其他日期。' : TEXT.deleteConfirmDescription}
+              onConfirm={handleDelete}
+              okText={isOccurrence ? '跳过此次' : TEXT.delete}
+              cancelText={TEXT.cancel}
+              okButtonProps={{ danger: true, loading: isActing }}
+            >
+              {button}
+            </Popconfirm>
+          );
+        },
       },
     ];
   }, [canPostponeToTomorrow, currentTask, handleDelete, handlePostponeToTomorrow, isActing, onEdit, readonly]);

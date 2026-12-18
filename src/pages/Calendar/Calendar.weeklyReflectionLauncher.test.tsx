@@ -291,4 +291,33 @@ describe('CalendarPage weekly reflection launcher', () => {
       });
     });
   });
+
+  it('CAL-06: uses logical date with dayStartHour instead of UTC slice in WeeklyReflectionLauncherModal', async () => {
+    class EarlyMorningDate extends RealDate {
+      constructor(...args: ConstructorParameters<typeof Date>) {
+        if (args.length === 0) {
+          return new RealDate(2026, 2, 16, 2, 30, 0); // 本地 2026-03-16 02:30 -> dayStartHour=4 时逻辑今天为 2026-03-15
+        }
+        return new RealDate(...args);
+      }
+
+      static now() {
+        return new RealDate(2026, 2, 16, 2, 30, 0).getTime();
+      }
+    }
+
+    globalThis.Date = EarlyMorningDate as unknown as DateConstructor;
+
+    render(
+      <AntdApp>
+        <CalendarPage />
+      </AntdApp>,
+    );
+
+    await openWeeklyReflection();
+
+    const launcher = await screen.findByTestId('weekly-reflection-launcher-modal', {}, { timeout: 15000 });
+    // 逻辑今天是 2026-03-15（周日）-> 最近 7 天滚动窗口为 2026-03-09 至 2026-03-15
+    expect(launcher.textContent).toContain('2026-03-09 至 2026-03-15');
+  });
 });

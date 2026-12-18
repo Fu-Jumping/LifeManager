@@ -185,4 +185,114 @@ describe('ProgressTaskInfoModal', () => {
     });
     expect(screen.getByTestId('progress-task-paper-modal')).toBeInTheDocument();
   });
+
+  it('PRJ-05: 计数型输入框仅在失焦/回车或步进按钮确认时写库，清空失焦不误清零', async () => {
+    const task = (window as any).__test_db__.tasks[0];
+    const onChanged = vi.fn();
+
+    render(
+      <App>
+        <ProgressTaskInfoModal
+          open
+          task={task}
+          todayDate={dayjs().format('YYYY-MM-DD')}
+          onClose={vi.fn()}
+          onEdit={vi.fn()}
+          onChanged={onChanged}
+        />
+      </App>,
+    );
+
+    const input = screen.getByRole('spinbutton') as HTMLInputElement;
+    expect(input.value).toBe('2');
+
+    // 输入过程不立即写库
+    fireEvent.change(input, { target: { value: '6' } });
+    expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalled();
+
+    // 回车确认写库
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter', keyCode: 13 });
+    await waitFor(() => {
+      expect((window as any).electronAPI.dbUpdate).toHaveBeenCalled();
+    });
+    expect((window as any).__test_db__.tasks[0].progressConfig.currentCount).toBe(6);
+
+    // 清空后失焦：恢复为当前值 6，不误清零写库
+    const prevCalls = (window as any).electronAPI.dbUpdate.mock.calls.length;
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.blur(input);
+    await waitFor(() => {
+      expect(input.value).toBe('6');
+    });
+    expect((window as any).electronAPI.dbUpdate.mock.calls.length).toBe(prevCalls);
+  });
+
+  it('PRJ-06: 已达 100% 目标项目切回未完成状态时拦截并提示，不写出矛盾状态', async () => {
+    const today = dayjs().format('YYYY-MM-DD');
+    const completedTask = {
+      ...(window as any).__test_db__.tasks[0],
+      id: 'project-full',
+      status: 'completed',
+      progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 10 },
+      projectMeta: {
+        kind: 'stage',
+        status: 'completed',
+        completedAt: today,
+        completionSource: 'auto',
+      },
+    };
+    (window as any).__test_db__.tasks = [completedTask];
+    const onChanged = vi.fn();
+
+    render(
+      <App>
+        <ProgressTaskInfoModal
+          open
+          task={completedTask}
+          todayDate={today}
+          onClose={vi.fn()}
+          onEdit={vi.fn()}
+          onChanged={onChanged}
+        />
+      </App>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '切换项目状态' }));
+    fireEvent.click(await screen.findByText('进行中'));
+
+    await waitFor(() => {
+      expect(screen.getByText('进度已满，如需重新开启请先调低进度或调大目标')).toBeInTheDocument();
+    });
+    expect((window as any).electronAPI.dbUpdate).not.toHaveBeenCalled();
+    expect((window as any).__test_db__.tasks[0].projectMeta.status).toBe('completed');
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it('PRJ-08: 天数坚持项目当日达上限后禁用增加进度按钮', () => {
+    const today = dayjs().format('YYYY-MM-DD');
+    const dayTask = {
+      ...(window as any).__test_db__.tasks[0],
+      id: 'project-day-full',
+      startDate: today,
+      progressConfig: { type: 'count', total: 21, unit: '天', currentCount: 1 },
+      projectMeta: { kind: 'continuous', status: 'in_progress' },
+    };
+
+    render(
+      <App>
+        <ProgressTaskInfoModal
+          open
+          task={dayTask}
+          todayDate={today}
+          onClose={vi.fn()}
+          onEdit={vi.fn()}
+          onChanged={vi.fn()}
+        />
+      </App>,
+    );
+
+    const plusBtn = screen.getByRole('button', { name: '增加项目进度' });
+    expect(plusBtn).toBeDisabled();
+    expect(plusBtn).toHaveAttribute('title', '今日天数已记录');
+  });
 });

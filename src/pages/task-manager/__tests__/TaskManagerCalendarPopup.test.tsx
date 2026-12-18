@@ -1,8 +1,9 @@
 import React from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { describe, expect, it, vi } from 'vitest';
 import dayjs from 'dayjs';
+import TaskManagerCalendarView from '../components/TaskManagerCalendarView';
 import TaskManagerDateTaskPopup from '../components/TaskManagerDateTaskPopup';
 import type { Task } from '../../../types';
 
@@ -55,5 +56,133 @@ describe('TaskManagerDateTaskPopup', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /准备周会材料/ }));
     expect(onTaskClick).toHaveBeenCalledWith(tasks[0]);
+  });
+
+  it('supports close button and Escape key to close the popup (TM-04)', () => {
+    const onClose = vi.fn();
+
+    render(
+      <TaskManagerDateTaskPopup
+        dateLabel="6月20日"
+        tasks={tasks}
+        onTaskClick={vi.fn()}
+        onClose={onClose}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭任务列表' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders range tasks across days, keeps rescheduled occurrences single-indexed, and derives live popup tasks via PaperPopover (TM-03 & TM-04)', async () => {
+    const baseMonth = '2026-06-15';
+    const calendarTasks: Task[] = [
+      {
+        id: 'range-1',
+        title: '跨天冲刺',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'range',
+        startDate: '2026-06-10',
+        endDate: '2026-06-12',
+        createdAt: '2026-06-01T08:00:00.000Z',
+        updatedAt: '2026-06-01T08:00:00.000Z',
+      },
+      {
+        id: 'rec-1:2026-06-10',
+        title: '改期晨会',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'single',
+        planDate: '2026-06-12',
+        startDate: '2026-06-12',
+        occurrenceMeta: {
+          taskId: 'rec-1',
+          occurrenceDate: '2026-06-10',
+          effectiveDate: '2026-06-12',
+          source: 'resolved-recurring-occurrence',
+        },
+        createdAt: '2026-06-01T08:00:00.000Z',
+        updatedAt: '2026-06-01T08:00:00.000Z',
+      },
+      ...Array.from({ length: 5 }, (_, idx) => ({
+        id: `dense-${idx + 1}`,
+        title: `日程-${idx + 1}`,
+        status: 'todo' as const,
+        isDailyPlan: false,
+        timeSpent: 0,
+        dateMode: 'single' as const,
+        planDate: '2026-06-15',
+        createdAt: '2026-06-01T08:00:00.000Z',
+        updatedAt: '2026-06-01T08:00:00.000Z',
+      })),
+    ];
+
+    const { rerender, container } = render(
+      <div>
+        <div data-testid="outside-area">outside</div>
+        <TaskManagerCalendarView
+          tasks={calendarTasks}
+          panelDate={baseMonth}
+          panelMode="month"
+          onView={vi.fn()}
+        />
+      </div>,
+    );
+
+    const june10Cell = container.querySelector('[title="2026-06-10"]') as HTMLElement;
+    const june11Cell = container.querySelector('[title="2026-06-11"]') as HTMLElement;
+    const june12Cell = container.querySelector('[title="2026-06-12"]') as HTMLElement;
+
+    expect(within(june10Cell).getByText('跨天冲刺')).toBeInTheDocument();
+    expect(within(june11Cell).getByText('跨天冲刺')).toBeInTheDocument();
+    expect(within(june12Cell).getByText('跨天冲刺')).toBeInTheDocument();
+
+    expect(within(june10Cell).queryByText('改期晨会')).not.toBeInTheDocument();
+    expect(within(june12Cell).getByText('改期晨会')).toBeInTheDocument();
+
+    const moreButton = screen.getByRole('button', { name: /更多/ });
+    fireEvent.click(moreButton);
+
+    const dialog = await screen.findByRole('dialog', { name: '6月15日任务' });
+    expect(dialog.closest('.ant-picker-calendar-date-content')).toBeNull();
+    expect(within(dialog).getByText('日程-5')).toBeInTheDocument();
+
+    // 更新任务标题后，打开的小框内容应实时更新
+    rerender(
+      <div>
+        <div data-testid="outside-area">outside</div>
+        <TaskManagerCalendarView
+          tasks={calendarTasks.map((t) => (t.id === 'dense-5' ? { ...t, title: '日程-5-已改名' } : t))}
+          panelDate={baseMonth}
+          panelMode="month"
+          onView={vi.fn()}
+        />
+      </div>,
+    );
+
+    await waitFor(() => {
+      expect(within(screen.getByRole('dialog', { name: '6月15日任务' })).getByText('日程-5-已改名')).toBeInTheDocument();
+    });
+
+    // Escape 关闭
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '6月15日任务' })).not.toBeInTheDocument();
+    });
+
+    // 点击框外区域关闭
+    fireEvent.click(screen.getByRole('button', { name: /更多/ }));
+    expect(await screen.findByRole('dialog', { name: '6月15日任务' })).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByTestId('outside-area'));
+    fireEvent.click(screen.getByTestId('outside-area'));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: '6月15日任务' })).not.toBeInTheDocument();
+    });
   });
 });

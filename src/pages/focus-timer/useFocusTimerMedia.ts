@@ -227,6 +227,18 @@ export const useFocusTimerMedia = ({
   }, [audioMode, bgMode, bgTimerInterval, currentBg, currentNoise, mediaSettingsLoaded]);
 
   React.useEffect(() => {
+    const audio = audioRef.current;
+    return () => {
+      const target = audioRef.current ?? audio ?? loadedAudioSourceRef.current.element;
+      if (!target) return;
+      target.pause();
+      target.removeAttribute?.('src');
+      target.load?.();
+      loadedAudioSourceRef.current = { element: null, src: null };
+    };
+  }, []);
+
+  React.useEffect(() => {
     if (audioRef.current) {
       audioRef.current.volume = Math.max(0, Math.min(1, volume / 100));
     }
@@ -265,15 +277,31 @@ export const useFocusTimerMedia = ({
       if (!currentNoise) return;
       if (audioMode === 'single') {
         audio.currentTime = 0;
-        void audio.play();
+        void Promise.resolve(audio.play()).catch(() => void 0);
         return;
       }
       if (noises.length === 0) return;
       const currentIndex = noises.findIndex((noise) => noise.id === currentNoise);
-      const nextIndex = audioMode === 'random'
-        ? Math.floor(Math.random() * noises.length)
-        : (currentIndex + 1) % noises.length;
-      setCurrentNoise(noises[nextIndex]?.id || null);
+      let nextIndex: number;
+      if (audioMode === 'random') {
+        if (noises.length > 1 && currentIndex >= 0) {
+          do {
+            nextIndex = Math.floor(Math.random() * noises.length);
+          } while (nextIndex === currentIndex);
+        } else {
+          nextIndex = 0;
+        }
+      } else {
+        nextIndex = currentIndex >= 0 ? (currentIndex + 1) % noises.length : 0;
+      }
+      const nextId = noises[nextIndex]?.id || null;
+      if (!nextId) return;
+      if (nextId === currentNoise) {
+        audio.currentTime = 0;
+        void Promise.resolve(audio.play()).catch(() => void 0);
+        return;
+      }
+      setCurrentNoise(nextId);
     };
     audio.addEventListener('ended', handleAudioEnded);
     return () => audio.removeEventListener('ended', handleAudioEnded);
@@ -461,12 +489,11 @@ export const useFocusTimerMedia = ({
       localStorage.setItem('customNoises', JSON.stringify(next.filter((noise) => noise.isCustom)));
       return next;
     });
-    setCurrentNoise((prev) => {
-      if (prev !== id) return prev;
+    if (currentNoise === id) {
       pauseNoise();
-      return null;
-    });
-  }, [pauseNoise]);
+      setCurrentNoise(null);
+    }
+  }, [currentNoise, pauseNoise]);
 
   const commitVolume = React.useCallback((nextVolume: number) => {
     setVolume(nextVolume);

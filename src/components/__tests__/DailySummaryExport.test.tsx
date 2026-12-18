@@ -331,7 +331,7 @@ describe('DailySummaryExport', () => {
     expect(screen.queryByText('时段分布')).not.toBeInTheDocument();
     expect(screen.queryByText('专注记录')).not.toBeInTheDocument();
     expect(screen.queryByText('今日记录')).not.toBeInTheDocument();
-    expect(screen.queryByText('明日计划')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-section-id="tomorrow"]')).not.toBeInTheDocument();
     expect(screen.getByText('每日总结')).toBeInTheDocument();
   });
 
@@ -351,7 +351,7 @@ describe('DailySummaryExport', () => {
     expect(getDirectSectionIds(focusCharts)).toEqual(['timeline', 'focus-distribution']);
   });
 
-  it('removes the duplicated focus legend chips and keeps timed focus records in two columns', () => {
+  it('renders static focus distribution legend with color dot, label, duration and percentage while keeping records in two columns without legend', () => {
     const { container } = render(
       <DailySummaryExport
         {...mockProps}
@@ -368,16 +368,87 @@ describe('DailySummaryExport', () => {
 
     expect(distributionCard).toBeTruthy();
     expect(recordsCard).toBeTruthy();
-    expect(within(distributionCard as HTMLElement).queryByTestId('daily-summary-export-focus-legend')).not.toBeInTheDocument();
-    expect(within(distributionCard as HTMLElement).queryByText(/深度工作 60min/)).not.toBeInTheDocument();
+
+    const legend = within(distributionCard as HTMLElement).getByTestId('daily-summary-export-focus-legend');
+    expect(legend).toHaveClass('daily-summary-export-legend');
+    expect(legend).toHaveTextContent(/深度工作\s*1h\s*·\s*67%/);
+    expect(legend).toHaveTextContent(/阅读\s*30min\s*·\s*33%/);
+    expect(legend.querySelectorAll('i')).toHaveLength(2);
+
     expect(within(recordsCard as HTMLElement).queryByTestId('daily-summary-export-focus-legend')).not.toBeInTheDocument();
-    expect(within(recordsCard as HTMLElement).queryByText(/深度工作 60min/)).not.toBeInTheDocument();
     expect(recordsList).toHaveAttribute('data-focus-records-layout', 'two-column');
     expect(recordsList).toHaveClass('daily-summary-export-focus-record-list');
     expect(within(recordsCard as HTMLElement).getByText('09:00-10:00')).toBeInTheDocument();
     expect(within(recordsCard as HTMLElement).getByText('11:00-11:30')).toBeInTheDocument();
     expect(within(recordsCard as HTMLElement).getByText('1h')).toBeInTheDocument();
     expect(within(recordsCard as HTMLElement).getByText('30min')).toBeInTheDocument();
+  });
+
+  it('uses "明日计划" as the third top stat card label and shows both incomplete and completed tasks in 待办清单', () => {
+    const { container } = render(
+      <DailySummaryExport
+        {...mockProps}
+        tasks={[
+          {
+            ...completedTask('task-open', '未完成任务'),
+            status: 'todo',
+          },
+          completedTask('task-done', '已完成任务'),
+        ]}
+      />,
+    );
+
+    const statsBar = container.querySelector('.daily-summary-export__stats') as HTMLElement;
+    const statLabels = Array.from(statsBar.querySelectorAll('.daily-summary-export-stat span')).map((el) => el.textContent);
+    expect(statLabels).toEqual(['专注时长', '任务完成', '明日计划', '记录字数']);
+
+    const tasksCard = container.querySelector('[data-section-id="tasks"]') as HTMLElement;
+    const openRow = within(tasksCard).getByText('未完成任务').closest('[data-task-completed]');
+    const doneRow = within(tasksCard).getByText('已完成任务').closest('[data-task-completed]');
+    expect(openRow).toHaveAttribute('data-task-completed', 'false');
+    expect(openRow?.querySelector('.daily-summary-export-task-box')).toBeTruthy();
+    expect(within(tasksCard).getByText('未完成任务')).toHaveAttribute('data-completed', 'false');
+    expect(doneRow).toHaveAttribute('data-task-completed', 'true');
+    expect(within(tasksCard).getByText('已完成任务')).toHaveAttribute('data-completed', 'true');
+  });
+
+  it('resolves local markdown image paths through resolveLocalMediaDisplayUrl and evaluates custom habit intervals by calendar day', () => {
+    const { container } = render(
+      <DailySummaryExport
+        {...mockProps}
+        date="2023-10-25"
+        journal={'![本地图](C:\\Users\\test\\photo.png)'}
+        habits={[
+          {
+            id: 'habit-custom-due',
+            title: '隔日习惯-到期',
+            type: 'boolean',
+            goal: 1,
+            unit: '次',
+            frequency: { type: 'custom', interval: 2 },
+            archived: false,
+            createdAt: '2023-10-23 23:00:00',
+          },
+          {
+            id: 'habit-custom-skip',
+            title: '隔日习惯-未到期',
+            type: 'boolean',
+            goal: 1,
+            unit: '次',
+            frequency: { type: 'custom', interval: 2 },
+            archived: false,
+            createdAt: '2023-10-24 23:00:00',
+          },
+        ]}
+      />,
+    );
+
+    const img = container.querySelector('.daily-summary-export-markdown__image img') as HTMLImageElement;
+    expect(img).toBeTruthy();
+    expect(img.getAttribute('src')).toBe('lifemanager-file://C/Users/test/photo.png');
+
+    expect(screen.getByText('隔日习惯-到期')).toBeInTheDocument();
+    expect(screen.queryByText('隔日习惯-未到期')).not.toBeInTheDocument();
   });
 
   it('uses fixed main columns: tasks, habits, project progress and tomorrow on the left, journal on the right before balancing', () => {

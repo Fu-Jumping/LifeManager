@@ -395,4 +395,107 @@ describe('NotesPage UI', () => {
 
     expect(await screen.findByTestId('journal-workspace')).toBeInTheDocument();
   });
+
+  it('clears starredPaths and noteTags on rootPath switch and rebuilds only from the new workspace meta', async () => {
+    hookState.rootPath = 'C:\\vault-a';
+    hookState.activeFile = 'C:\\vault-a\\a.md';
+    hookState.fileTree = [{ key: 'C:\\vault-a\\a.md', title: 'a.md', isLeaf: true, type: 'file' }];
+    readMetaMock.mockResolvedValueOnce({
+      success: true,
+      meta: {
+        version: 1 as const,
+        docs: {
+          'a.md': { tags: ['旧标签'], starred: true },
+        },
+      },
+    });
+
+    const { rerender } = render(<NotesPage />);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '取消收藏' })).toBeInTheDocument();
+    });
+
+    // Switch to vault-b whose meta has empty docs
+    hookState.rootPath = 'D:\\vault-b';
+    hookState.activeFile = 'D:\\vault-b\\b.md';
+    hookState.fileTree = [{ key: 'D:\\vault-b\\b.md', title: 'b.md', isLeaf: true, type: 'file' }];
+    readMetaMock.mockResolvedValueOnce({
+      success: true,
+      meta: { version: 1 as const, docs: {} },
+    });
+
+    rerender(<NotesPage />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '收藏此文档' })).toBeInTheDocument();
+    });
+
+    // Adding a tag in vault-b must never serialize paths from vault-a
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    fireEvent.click(await screen.findByText('显示标签'));
+    const tagInput = await screen.findByRole('textbox', { name: '添加标签' });
+    fireEvent.change(tagInput, { target: { value: '新标签' } });
+    fireEvent.keyDown(tagInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(writeMetaMock).toHaveBeenCalledWith({
+        version: 1,
+        docs: { 'b.md': { tags: ['新标签'] } },
+      });
+    });
+  });
+
+  it('rejects whitespace-only and illegal segment names in create modal', async () => {
+    hookState.createFile.mockClear();
+    render(<NotesPage />);
+
+    const iconBar = document.querySelector('.notes-icon-bar') as HTMLElement;
+    fireEvent.click(within(iconBar).getByRole('button', { name: '新建笔记' }));
+
+    const nameInput = await screen.findByLabelText('名称');
+    fireEvent.change(nameInput, { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: /创\s*建/ }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(hookState.createFile).not.toHaveBeenCalled();
+
+    fireEvent.change(nameInput, { target: { value: 'dir/bad' } });
+    fireEvent.click(screen.getByRole('button', { name: /创\s*建/ }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(hookState.createFile).not.toHaveBeenCalled();
+
+    fireEvent.change(nameInput, { target: { value: '.dotfile' } });
+    fireEvent.click(screen.getByRole('button', { name: /创\s*建/ }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(hookState.createFile).not.toHaveBeenCalled();
+  });
+
+  it('stops sidebar resize on released buttons, window blur, and unmount', () => {
+    const { unmount } = render(<NotesPage />);
+    const separator = screen.getByRole('separator', { name: '调整侧栏宽度' });
+
+    fireEvent.mouseDown(separator, { clientX: 248 });
+    fireEvent(window, new MouseEvent('mousemove', { clientX: 300, buttons: 1 }));
+    expect(separator).toHaveAttribute('aria-valuenow', '300');
+
+    // Moving with mouse button released (buttons: 0) stops resizing
+    fireEvent(window, new MouseEvent('mousemove', { clientX: 360, buttons: 0 }));
+    expect(separator).toHaveAttribute('aria-valuenow', '300');
+
+    // Subsequent mousemove after blur must not resize
+    fireEvent.mouseDown(separator, { clientX: 300 });
+    fireEvent(window, new Event('blur'));
+    fireEvent(window, new MouseEvent('mousemove', { clientX: 380, buttons: 1 }));
+    expect(separator).toHaveAttribute('aria-valuenow', '300');
+
+    // Unmount while dragging cleans up listeners without errors
+    fireEvent.mouseDown(separator, { clientX: 300 });
+    unmount();
+    fireEvent(window, new MouseEvent('mousemove', { clientX: 400, buttons: 1 }));
+  });
 });

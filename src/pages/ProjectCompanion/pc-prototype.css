@@ -700,6 +700,19 @@
   font-weight: 600;
 }
 
+.pc-shell .pc-proj-row__badge.is-paused {
+  border-color: var(--lm-ds-warning-border);
+  background: var(--lm-ds-warning-bg);
+  color: var(--lm-ds-warning-on-bg);
+  font-weight: 600;
+}
+
+.pc-shell .pc-proj-row__badge.is-not-started {
+  border-color: var(--p-line);
+  background: var(--p-fill);
+  color: var(--p-text-3);
+}
+
 .pc-shell .pc-proj-row__meta {
   font-size: 12px;
   color: var(--p-text-3);

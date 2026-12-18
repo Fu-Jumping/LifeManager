@@ -37,6 +37,8 @@ import type {
 } from './types/ai';
 import type { StartupSnapshot, StartupThemeSnapshot } from './types';
 import type {
+  FocusSessionMode,
+  FocusSessionSelection,
   FocusSessionSnapshot,
   FocusSessionStartInput,
   FocusSessionStopOptions,
@@ -126,12 +128,21 @@ export interface NotesAPI {
   writeMeta: (meta: NotesLibraryMeta) => Promise<{ success: boolean; error?: string; code?: string }>;
 }
 
+export interface FocusSessionIdlePreview {
+  mode?: FocusSessionMode;
+  customMinutes?: number;
+  initialTimeSeconds?: number;
+  remainingSeconds?: number;
+  selection?: FocusSessionSelection;
+}
+
 export interface JournalUpsertPayload {
   date: string;
   lifeLog: string;
   showInLibrary?: boolean;
   mood?: string;
   starred?: boolean;
+  createIfMissing?: boolean;
 }
 
 export interface JournalMetaEntry {
@@ -141,9 +152,9 @@ export interface JournalMetaEntry {
 }
 
 export interface JournalLibraryAPI {
-  readDir: () => Promise<{ success: boolean; rootPath?: string; data?: FileNode[]; error?: string; code?: string }>;
+  readDir: () => Promise<{ success: boolean; rootPath?: string; data?: FileNode[]; todayDate?: string; error?: string; code?: string }>;
   readFile: (path: string) => Promise<{ success: boolean; content?: string; error?: string; code?: string }>;
-  writeFile: (path: string, content: string) => Promise<{ success: boolean; error?: string; code?: string }>;
+  writeFile: (path: string, content: string) => Promise<{ success: boolean; updatedAt?: string; error?: string; code?: string }>;
   search: (query: string, options?: { limit?: number }) => Promise<{ success: boolean; results?: NoteSearchResult[]; error?: string; code?: string }>;
   getRoot: () => Promise<string>;
   openRoot: () => Promise<{ success: boolean; error?: string; code?: string }>;
@@ -158,7 +169,7 @@ export interface JournalLibraryAPI {
     code?: string;
   }>;
   getMeta: () => Promise<{ success: boolean; meta?: Record<string, JournalMetaEntry>; error?: string; code?: string }>;
-  updateMeta: (payload: { date: string; mood?: string; starred?: boolean }) => Promise<{ success: boolean; journal?: DailyJournal; error?: string; code?: string }>;
+  updateMeta: (payload: { date: string; mood?: string; starred?: boolean }) => Promise<{ success: boolean; journal?: DailyJournal; updatedAt?: string; error?: string; code?: string }>;
 }
 
 declare global {
@@ -244,6 +255,7 @@ declare global {
       setWindowFullscreen?: (enabled: boolean) => Promise<boolean>;
       close: () => void;
       focusSessionGetSnapshot?: () => Promise<FocusSessionSnapshot | null>;
+      focusSessionSetIdlePreview?: (preview: FocusSessionIdlePreview) => Promise<FocusSessionSnapshot | null>;
       focusSessionSubscribe?: (callback: (snapshot: FocusSessionSnapshot) => void) => (() => void);
       focusSessionOnCompleted?: (callback: (snapshot: FocusSessionSnapshot) => void) => (() => void);
       focusSessionStart?: (input: FocusSessionStartInput) => Promise<FocusSessionSnapshot>;
@@ -294,6 +306,7 @@ declare global {
     journalLibraryAPI?: JournalLibraryAPI;
     notesExportInternal?: {
       notifyReady: () => void;
+      notifyError?: (message?: string) => void;
     };
     __lmRawDbSnapshotPromise?: Promise<DBData>;
     __LM_STARTUP_TRACE__?: boolean;

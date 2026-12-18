@@ -196,4 +196,56 @@ describe('Statistics Figma scene sections', () => {
       vi.useRealTimers();
     }
   });
+
+  it('STAT-01: consumes initialCategoryKey only after loading completes and avoids re-reading db', async () => {
+    const db: DBData = {
+      ...buildTestDb(),
+      tasks: [],
+      progressRecords: [],
+    };
+    let resolveRead!: (value: DBData) => void;
+    const dbReadMock = vi.fn(
+      () => new Promise<DBData>((resolve) => {
+        resolveRead = resolve;
+      }),
+    );
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbRead: dbReadMock,
+    };
+
+    const { default: Statistics } = await import('./index');
+    const onConsumed = vi.fn();
+
+    const { rerender } = render(
+      <App>
+        <Statistics initialCategoryKey="diet" onInitialCategoryConsumed={onConsumed} />
+      </App>,
+    );
+
+    // 骨架屏期间不得提前清掉 initialCategoryKey
+    expect(screen.getByTestId('statistics-loading-shell')).toBeInTheDocument();
+    expect(onConsumed).not.toHaveBeenCalled();
+
+    await waitFor(() => {
+      expect(dbReadMock).toHaveBeenCalledTimes(1);
+    });
+    expect(onConsumed).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveRead(db);
+    });
+
+    const scene = await screen.findByTestId('statistics-figma-scene');
+    expect(scene).toHaveAttribute('data-category', 'diet');
+    expect(onConsumed).toHaveBeenCalledTimes(1);
+
+    // 父组件消费后把 initialCategoryKey 置空并更换回调引用，不应再次触发读库或重置当前分类
+    rerender(
+      <App>
+        <Statistics initialCategoryKey={null} onInitialCategoryConsumed={() => {}} />
+      </App>,
+    );
+    expect(screen.getByTestId('statistics-figma-scene')).toHaveAttribute('data-category', 'diet');
+    expect(dbReadMock).toHaveBeenCalledTimes(1);
+  });
 });

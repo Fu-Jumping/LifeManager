@@ -196,6 +196,9 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
 
       onSuccess();
     } catch (error) {
+      if ((error as { errorFields?: unknown[] } | null)?.errorFields) {
+        return;
+      }
       console.error(error);
       message.error('保存失败');
     } finally {
@@ -226,7 +229,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
 
   return (
     <>
-      <Form form={form} component={false} />
+      {!visible ? <Form form={form} component={false} /> : null}
       <PaperModal
         className="calendar-paper-modal"
         title={course ? '编辑课程' : '新建课程'}
@@ -366,6 +369,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                           {...restField}
                           name={[name, 'startWeek']}
                           initialValue={DEFAULT_COURSE_START_WEEK}
+                          rules={[{ required: true, message: '请输入开始周' }]}
                           style={{ marginBottom: 0 }}
                         >
                           <InputNumber
@@ -381,6 +385,23 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                           {...restField}
                           name={[name, 'endWeek']}
                           initialValue={currentSemesterTotalWeeks}
+                          dependencies={[['schedule', name, 'startWeek']]}
+                          rules={[
+                            { required: true, message: '请输入结束周' },
+                            ({ getFieldValue }) => ({
+                              validator(_, value) {
+                                const startWeek = getFieldValue(['schedule', name, 'startWeek']);
+                                if (
+                                  typeof startWeek === 'number'
+                                  && typeof value === 'number'
+                                  && value < startWeek
+                                ) {
+                                  return Promise.reject(new Error('结束周不能小于开始周'));
+                                }
+                                return Promise.resolve();
+                              },
+                            }),
+                          ]}
                           style={{ marginBottom: 0 }}
                         >
                           <InputNumber

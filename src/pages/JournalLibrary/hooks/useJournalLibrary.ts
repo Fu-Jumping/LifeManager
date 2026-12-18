@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { message } from 'antd';
 import type { FileNode, JournalMetaEntry, NoteSearchResult } from '../../../global';
+import type { DailyJournal } from '../../../types';
+import { DB_UPDATED_EVENT } from '../../../services/dbEvents';
+import { invalidateRawDbSnapshot } from '../../../services/dbSnapshot';
 import { getJournalLibraryAPI } from '../../../services/journalLibrary';
+import { readSettingsSnapshot } from '../../../services/settingsSnapshot';
 import type { NotesSaveState } from '../../Notes/types';
 import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
+import { formatLogicalDate } from '../../../utils/logicalDate';
 import { getBasename, isSamePath } from '../../Notes/utils/path';
 import {
   findMatchingLeafPath,
@@ -43,29 +48,26 @@ const listFilePaths = (nodes: FileNode[]): string[] => {
   });
 };
 
-const getTodayFileName = (date = new Date()): string => {
-  const year = String(date.getFullYear());
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}.md`;
-};
+const JOURNAL_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-const getTodayDate = (date = new Date()): string => {
-  return getTodayFileName(date).replace(/\.md$/i, '');
-};
+const toJournalFileName = (dateStr: string): string => `${dateStr}.md`;
 
-const getDefaultJournalPath = (tree: FileNode[]): string | null => {
+const getJournalDateFromPath = (filePath: string): string => (
+  getBasename(filePath).replace(/\.md$/i, '')
+);
+
+const getDefaultJournalPath = (tree: FileNode[], todayDate: string): string | null => {
   const filePaths = listFilePaths(tree);
   if (filePaths.length === 0) {
     return null;
   }
 
-  const todayFileName = getTodayFileName();
+  const todayFileName = toJournalFileName(todayDate);
   return filePaths.find((path) => getBasename(path) === todayFileName) ?? filePaths[0];
 };
 
-const getTodayJournalPath = (tree: FileNode[]): string | null => {
-  const todayFileName = getTodayFileName();
+const getTodayJournalPath = (tree: FileNode[], todayDate: string): string | null => {
+  const todayFileName = toJournalFileName(todayDate);
   return listFilePaths(tree).find((path) => getBasename(path) === todayFileName) ?? null;
 };
 
@@ -85,16 +87,77 @@ export const useJournalLibrary = () => {
   const [saveState, setSaveState] = useState<NotesSaveState>('idle');
   const [nav, setNav] = useState<NotesNavigationState>(EMPTY_NAVIGATION);
   const [metaByDate, setMetaByDate] = useState<Record<string, JournalMetaEntry>>({});
+  const [dayStartHour, setDayStartHour] = useState(0);
+  const [serverTodayDate, setServerTodayDate] = useState<string | null>(null);
 
   const activeFileRef = useRef<string | null>(null);
   const draftContentRef = useRef('');
   const persistedContentRef = useRef('');
   const navRef = useRef<NotesNavigationState>(EMPTY_NAVIGATION);
   const openRequestIdRef = useRef(0);
+  const externalRefreshSeqRef = useRef(0);
   const saveTimerRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<PendingSave | null>(null);
   const currentWritePromiseRef = useRef<Promise<boolean> | null>(null);
   const openFileRef = useRef<(path: string, pushHistory?: boolean) => Promise<boolean>>(async () => false);
+  const dayStartHourRef = useRef(0);
+  const dayStartHourLoadedRef = useRef(false);
+  const settingsFetchPromiseRef = useRef<Promise<number> | null>(null);
+  const serverTodayDateRef = useRef<string | null>(null);
+  const createTodayLockRef = useRef<Promise<boolean> | null>(null);
+  const openTodayLockRef = useRef<Promise<OpenTodayResult> | null>(null);
+
+  const metaByDateRef = useRef<Record<string, JournalMetaEntry>>({});
+  const lastConfirmedMetaByDateRef = useRef<Record<string, JournalMetaEntry>>({});
+  const metaRevisionByDateRef = useRef<Map<string, number>>(new Map());
+  const metaFieldRevisionRef = useRef<Map<string, number>>(new Map());
+  const inFlightMetaCountRef = useRef<Map<string, number>>(new Map());
+  const metaQueueByDateRef = useRef<Map<string, Promise<boolean>>>(new Map());
+  const metaFetchSeqRef = useRef(0);
+
+  const syncMetaByDate = useCallback(
+    (
+      updater:
+        | Record<string, JournalMetaEntry>
+        | ((prev: Record<string, JournalMetaEntry>) => Record<string, JournalMetaEntry>),
+    ) => {
+      const next = typeof updater === 'function' ? updater(metaByDateRef.current) : updater;
+      metaByDateRef.current = next;
+      setMetaByDate(next);
+    },
+    [],
+  );
+
+  const ensureDayStartHour = useCallback(async (): Promise<number> => {
+    if (dayStartHourLoadedRef.current) {
+      return dayStartHourRef.current;
+    }
+    if (settingsFetchPromiseRef.current) {
+      return settingsFetchPromiseRef.current;
+    }
+    const promise = readSettingsSnapshot()
+      .then((settings) => {
+        const nextHour = settings?.schedule?.dayStartHour ?? 0;
+        dayStartHourRef.current = nextHour;
+        dayStartHourLoadedRef.current = true;
+        setDayStartHour(nextHour);
+        return nextHour;
+      })
+      .catch(() => dayStartHourRef.current)
+      .finally(() => {
+        settingsFetchPromiseRef.current = null;
+      });
+    settingsFetchPromiseRef.current = promise;
+    return promise;
+  }, []);
+
+  const resolveCurrentTodayDate = useCallback(async (): Promise<string> => {
+    if (serverTodayDateRef.current) {
+      return serverTodayDateRef.current;
+    }
+    const resolvedHour = await ensureDayStartHour();
+    return serverTodayDateRef.current ?? formatLogicalDate(new Date(), resolvedHour);
+  }, [ensureDayStartHour]);
 
   const syncActiveFile = useCallback((nextActiveFile: string | null) => {
     activeFileRef.current = nextActiveFile;
@@ -143,11 +206,99 @@ export const useJournalLibrary = () => {
       return null;
     }
 
+    if (typeof result.todayDate === 'string' && JOURNAL_DATE_RE.test(result.todayDate)) {
+      serverTodayDateRef.current = result.todayDate;
+      setServerTodayDate(result.todayDate);
+    } else {
+      serverTodayDateRef.current = null;
+      setServerTodayDate(null);
+    }
+
     const nextTree = result.data || [];
     setFileTree(nextTree);
     setRootPath(result.rootPath || '');
     return nextTree;
   }, [api]);
+
+  const refreshMeta = useCallback(async () => {
+    if (!api.getMeta) {
+      return;
+    }
+
+    const fetchSeq = ++metaFetchSeqRef.current;
+    const startedRevisions = new Map(metaRevisionByDateRef.current);
+
+    try {
+      const result = await api.getMeta();
+      if (!result?.success || !result.meta) {
+        return;
+      }
+      if (fetchSeq !== metaFetchSeqRef.current) {
+        return;
+      }
+
+      const incomingMeta = result.meta;
+      syncMetaByDate((previous) => {
+        const next: Record<string, JournalMetaEntry> = { ...incomingMeta };
+        for (const [date, rev] of metaRevisionByDateRef.current.entries()) {
+          const startedRev = startedRevisions.get(date) ?? 0;
+          const inFlight = (inFlightMetaCountRef.current.get(date) ?? 0) > 0;
+          if ((rev !== startedRev || inFlight) && previous[date]) {
+            next[date] = previous[date];
+          }
+        }
+        return next;
+      });
+
+      const nextConfirmed: Record<string, JournalMetaEntry> = { ...incomingMeta };
+      for (const [date, rev] of metaRevisionByDateRef.current.entries()) {
+        const startedRev = startedRevisions.get(date) ?? 0;
+        const inFlight = (inFlightMetaCountRef.current.get(date) ?? 0) > 0;
+        if ((rev !== startedRev || inFlight) && lastConfirmedMetaByDateRef.current[date]) {
+          nextConfirmed[date] = lastConfirmedMetaByDateRef.current[date];
+        }
+      }
+      lastConfirmedMetaByDateRef.current = nextConfirmed;
+    } catch {
+      // Ignore transient meta load failures
+    }
+  }, [api, syncMetaByDate]);
+
+  const applyIncomingJournalsMeta = useCallback(
+    (incomingJournals: Record<string, DailyJournal>) => {
+      const nextMetaFromEvent: Record<string, JournalMetaEntry> = {};
+      for (const [dateKey, entry] of Object.entries(incomingJournals)) {
+        if (!entry || typeof entry !== 'object') {
+          continue;
+        }
+        const normalizedDate = typeof entry.date === 'string' && entry.date.trim() ? entry.date.trim() : dateKey;
+        nextMetaFromEvent[normalizedDate] = {
+          mood: entry.mood,
+          starred: entry.starred,
+          updatedAt: entry.updatedAt,
+        };
+      }
+
+      syncMetaByDate((previous) => {
+        const next: Record<string, JournalMetaEntry> = { ...nextMetaFromEvent };
+        for (const [date, inFlightCount] of inFlightMetaCountRef.current.entries()) {
+          if (inFlightCount > 0 && previous[date]) {
+            next[date] = previous[date];
+          }
+        }
+        return next;
+      });
+
+      const nextConfirmed: Record<string, JournalMetaEntry> = { ...nextMetaFromEvent };
+      for (const [date, inFlightCount] of inFlightMetaCountRef.current.entries()) {
+        if (inFlightCount > 0 && lastConfirmedMetaByDateRef.current[date]) {
+          nextConfirmed[date] = lastConfirmedMetaByDateRef.current[date];
+        }
+      }
+      lastConfirmedMetaByDateRef.current = nextConfirmed;
+    },
+    [syncMetaByDate],
+  );
 
   const flushPendingSave = useCallback(
     async (_reason: string = 'manual') => {
@@ -182,6 +333,29 @@ export const useJournalLibrary = () => {
               setSaveState('idle');
             }
 
+            invalidateRawDbSnapshot();
+            if (result.updatedAt) {
+              const savedDate = getJournalDateFromPath(nextSave.path);
+              metaRevisionByDateRef.current.set(
+                savedDate,
+                (metaRevisionByDateRef.current.get(savedDate) ?? 0) + 1,
+              );
+              lastConfirmedMetaByDateRef.current = {
+                ...lastConfirmedMetaByDateRef.current,
+                [savedDate]: {
+                  ...lastConfirmedMetaByDateRef.current[savedDate],
+                  updatedAt: result.updatedAt,
+                },
+              };
+              syncMetaByDate((previous) => ({
+                ...previous,
+                [savedDate]: {
+                  ...previous[savedDate],
+                  updatedAt: result.updatedAt,
+                },
+              }));
+            }
+
             return true;
           })
           .catch((error: unknown) => {
@@ -208,7 +382,8 @@ export const useJournalLibrary = () => {
         const currentPath = activeFileRef.current;
         if (currentPath && !hasPathInTree(nextTree, currentPath)) {
           clearActiveSelection();
-          const fallbackPath = getDefaultJournalPath(nextTree);
+          const fallbackToday = serverTodayDateRef.current ?? formatLogicalDate(new Date(), dayStartHourRef.current);
+          const fallbackPath = getDefaultJournalPath(nextTree, fallbackToday);
           if (fallbackPath) {
             await openFileRef.current(fallbackPath);
           } else {
@@ -223,7 +398,7 @@ export const useJournalLibrary = () => {
 
       return true;
     },
-    [api, clearActiveSelection, clearSaveTimer, syncPersistedContent, syncTreeState],
+    [api, clearActiveSelection, clearSaveTimer, syncMetaByDate, syncPersistedContent, syncTreeState],
   );
 
   const openFile = useCallback(
@@ -279,7 +454,11 @@ export const useJournalLibrary = () => {
     setIsLoading(true);
 
     try {
-      const nextTree = await syncTreeState();
+      const [nextTree] = await Promise.all([
+        syncTreeState(),
+        refreshMeta(),
+        ensureDayStartHour(),
+      ]);
       if (!nextTree) {
         return false;
       }
@@ -299,7 +478,8 @@ export const useJournalLibrary = () => {
       }
 
       clearActiveSelection();
-      const fallbackPath = getDefaultJournalPath(nextTree);
+      const fallbackToday = serverTodayDateRef.current ?? formatLogicalDate(new Date(), dayStartHourRef.current);
+      const fallbackPath = getDefaultJournalPath(nextTree, fallbackToday);
       if (fallbackPath) {
         await openFileRef.current(fallbackPath);
       }
@@ -308,7 +488,7 @@ export const useJournalLibrary = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [clearActiveSelection, syncTreeState]);
+  }, [clearActiveSelection, ensureDayStartHour, refreshMeta, syncTreeState]);
 
   const scheduleSave = useCallback(
     (path: string, content: string) => {
@@ -354,48 +534,100 @@ export const useJournalLibrary = () => {
     [api],
   );
 
-  const openToday = useCallback(async () => {
-    const latestTree = await syncTreeState();
-    if (!latestTree) {
-      return { status: 'error' } as OpenTodayResult;
+  const openToday = useCallback(async (): Promise<OpenTodayResult> => {
+    if (openTodayLockRef.current) {
+      return openTodayLockRef.current;
     }
 
-    const target = getTodayJournalPath(latestTree);
-    if (!target) {
-      return { status: 'missing_today' } as OpenTodayResult;
-    }
+    const task = (async (): Promise<OpenTodayResult> => {
+      const [latestTree] = await Promise.all([syncTreeState(), ensureDayStartHour()]);
+      if (!latestTree) {
+        return { status: 'error' };
+      }
 
-    const opened = await openFileRef.current(target);
-    return opened ? ({ status: 'opened' } as OpenTodayResult) : ({ status: 'error' } as OpenTodayResult);
-  }, [syncTreeState]);
+      const currentTodayDate = serverTodayDateRef.current ?? formatLogicalDate(new Date(), dayStartHourRef.current);
+      const target = getTodayJournalPath(latestTree, currentTodayDate);
+      if (!target) {
+        return { status: 'missing_today' };
+      }
+
+      const opened = await openFileRef.current(target);
+      return opened ? { status: 'opened' } : { status: 'error' };
+    })().finally(() => {
+      openTodayLockRef.current = null;
+    });
+
+    openTodayLockRef.current = task;
+    return task;
+  }, [ensureDayStartHour, syncTreeState]);
 
   const createTodayJournal = useCallback(
-    async (seedContent: string) => {
-      const result = await api.upsertEntry({
-        date: getTodayDate(),
-        lifeLog: seedContent,
-        showInLibrary: true,
+    async (seedContent: string): Promise<boolean> => {
+      if (createTodayLockRef.current) {
+        return createTodayLockRef.current;
+      }
+
+      const task = (async (): Promise<boolean> => {
+        const targetTodayDate = await resolveCurrentTodayDate();
+        const result = await api.upsertEntry({
+          date: targetTodayDate,
+          lifeLog: seedContent,
+          showInLibrary: true,
+          createIfMissing: true,
+        });
+
+        if (!result.success) {
+          message.error(toAppUserFriendlyError(result.error, '创建今日日记失败'));
+          return false;
+        }
+
+        invalidateRawDbSnapshot();
+        if (result.journal?.date) {
+          const entryDate = result.journal.date;
+          metaRevisionByDateRef.current.set(
+            entryDate,
+            (metaRevisionByDateRef.current.get(entryDate) ?? 0) + 1,
+          );
+          const nextEntryMeta: JournalMetaEntry = {
+            ...lastConfirmedMetaByDateRef.current[entryDate],
+            ...(result.journal.mood !== undefined ? { mood: result.journal.mood } : {}),
+            ...(result.journal.starred !== undefined ? { starred: result.journal.starred } : {}),
+            ...(result.journal.updatedAt !== undefined ? { updatedAt: result.journal.updatedAt } : {}),
+          };
+          lastConfirmedMetaByDateRef.current = {
+            ...lastConfirmedMetaByDateRef.current,
+            [entryDate]: nextEntryMeta,
+          };
+          syncMetaByDate((previous) => ({
+            ...previous,
+            [entryDate]: {
+              ...previous[entryDate],
+              ...nextEntryMeta,
+            },
+          }));
+        }
+
+        const latestTree = await syncTreeState();
+        if (!latestTree) {
+          return false;
+        }
+
+        const resolvedTodayDate = serverTodayDateRef.current ?? targetTodayDate;
+        const targetPath = result.filePath || getTodayJournalPath(latestTree, resolvedTodayDate);
+        if (!targetPath) {
+          message.error('未找到今日日记文件');
+          return false;
+        }
+
+        return openFileRef.current(targetPath);
+      })().finally(() => {
+        createTodayLockRef.current = null;
       });
 
-      if (!result.success) {
-        message.error(toAppUserFriendlyError(result.error, '创建今日日记失败'));
-        return false;
-      }
-
-      const latestTree = await syncTreeState();
-      if (!latestTree) {
-        return false;
-      }
-
-      const targetPath = result.filePath || getTodayJournalPath(latestTree);
-      if (!targetPath) {
-        message.error('未找到今日日记文件');
-        return false;
-      }
-
-      return openFileRef.current(targetPath);
+      createTodayLockRef.current = task;
+      return task;
     },
-    [api, syncTreeState],
+    [api, resolveCurrentTodayDate, syncMetaByDate, syncTreeState],
   );
 
   const canBack = nav.index > 0;
@@ -438,33 +670,256 @@ export const useJournalLibrary = () => {
   }, [loadTree]);
 
   useEffect(() => {
-    if (!api.getMeta) return;
-    let cancelled = false;
-    void api.getMeta().then((result) => {
-      if (cancelled || !result.success || !result.meta) return;
-      setMetaByDate(result.meta);
-    }).catch(() => undefined);
-    return () => {
-      cancelled = true;
+    const handleDbUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ key?: string; value?: unknown } | undefined>).detail;
+      const key = detail?.key;
+
+      if (key === 'settings') {
+        const nextHour = (detail?.value as { schedule?: { dayStartHour?: number } } | undefined)?.schedule?.dayStartHour;
+        if (typeof nextHour === 'number') {
+          dayStartHourRef.current = nextHour;
+          dayStartHourLoadedRef.current = true;
+          setDayStartHour(nextHour);
+          serverTodayDateRef.current = null;
+          setServerTodayDate(null);
+        } else {
+          dayStartHourLoadedRef.current = false;
+          void ensureDayStartHour();
+        }
+        return;
+      }
+
+      if (key && key !== 'journals' && key !== 'all') {
+        return;
+      }
+
+      if (!key || key === 'all') {
+        dayStartHourLoadedRef.current = false;
+        void ensureDayStartHour();
+      }
+
+      const incomingJournals =
+        key === 'journals' && detail?.value && typeof detail.value === 'object' && !Array.isArray(detail.value)
+          ? (detail.value as Record<string, DailyJournal>)
+          : null;
+
+      void (async () => {
+        const refreshSeq = ++externalRefreshSeqRef.current;
+
+        if (incomingJournals) {
+          applyIncomingJournalsMeta(incomingJournals);
+        } else {
+          void refreshMeta();
+        }
+
+        const nextTree = await syncTreeState();
+        if (!nextTree || refreshSeq !== externalRefreshSeqRef.current) {
+          return;
+        }
+
+        const currentPath = activeFileRef.current;
+        if (!currentPath) {
+          return;
+        }
+
+        const isClean =
+          draftContentRef.current === persistedContentRef.current &&
+          !pendingSaveRef.current &&
+          !currentWritePromiseRef.current;
+
+        if (!isClean) {
+          return;
+        }
+
+        if (!hasPathInTree(nextTree, currentPath)) {
+          clearActiveSelection();
+          const fallbackToday = serverTodayDateRef.current ?? formatLogicalDate(new Date(), dayStartHourRef.current);
+          const fallbackPath = getDefaultJournalPath(nextTree, fallbackToday);
+          if (fallbackPath) {
+            await openFileRef.current(fallbackPath);
+          } else {
+            writeLastActiveFile('journals', null);
+          }
+          return;
+        }
+
+        const currentDate = getJournalDateFromPath(currentPath);
+        const incomingEntry = incomingJournals?.[currentDate];
+        if (incomingEntry && typeof incomingEntry.lifeLog === 'string') {
+          if (
+            activeFileRef.current &&
+            isSamePath(activeFileRef.current, currentPath) &&
+            draftContentRef.current === persistedContentRef.current &&
+            !pendingSaveRef.current &&
+            !currentWritePromiseRef.current
+          ) {
+            if (incomingEntry.lifeLog !== persistedContentRef.current) {
+              syncDraftContent(incomingEntry.lifeLog);
+              syncPersistedContent(incomingEntry.lifeLog);
+            }
+            setSaveState('idle');
+          }
+          return;
+        }
+
+        const openSeqBefore = openRequestIdRef.current;
+        const fileResult = await api.readFile(currentPath);
+        if (
+          openRequestIdRef.current !== openSeqBefore ||
+          refreshSeq !== externalRefreshSeqRef.current ||
+          !activeFileRef.current ||
+          !isSamePath(activeFileRef.current, currentPath)
+        ) {
+          return;
+        }
+
+        const stillClean =
+          draftContentRef.current === persistedContentRef.current &&
+          !pendingSaveRef.current &&
+          !currentWritePromiseRef.current;
+        if (!stillClean || !fileResult?.success || typeof fileResult.content !== 'string') {
+          return;
+        }
+
+        if (fileResult.content !== persistedContentRef.current) {
+          syncDraftContent(fileResult.content);
+          syncPersistedContent(fileResult.content);
+        }
+        setSaveState('idle');
+      })();
     };
-  }, [api, fileTree.length]);
+
+    window.addEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+    return () => {
+      window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+    };
+  }, [
+    api,
+    applyIncomingJournalsMeta,
+    clearActiveSelection,
+    ensureDayStartHour,
+    refreshMeta,
+    syncDraftContent,
+    syncPersistedContent,
+    syncTreeState,
+  ]);
 
   const updateJournalMeta = useCallback(
     async (date: string, patch: { mood?: string; starred?: boolean }) => {
-      if (!api.updateMeta) return false;
-      const result = await api.updateMeta({ date, ...patch });
-      if (!result.success) return false;
-      setMetaByDate((previous) => ({
+      if (!api.updateMeta) {
+        return false;
+      }
+
+      const nextRev = (metaRevisionByDateRef.current.get(date) ?? 0) + 1;
+      metaRevisionByDateRef.current.set(date, nextRev);
+      inFlightMetaCountRef.current.set(date, (inFlightMetaCountRef.current.get(date) ?? 0) + 1);
+
+      let moodRev: number | null = null;
+      if ('mood' in patch) {
+        moodRev = (metaFieldRevisionRef.current.get(`${date}:mood`) ?? 0) + 1;
+        metaFieldRevisionRef.current.set(`${date}:mood`, moodRev);
+      }
+      let starredRev: number | null = null;
+      if ('starred' in patch) {
+        starredRev = (metaFieldRevisionRef.current.get(`${date}:starred`) ?? 0) + 1;
+        metaFieldRevisionRef.current.set(`${date}:starred`, starredRev);
+      }
+
+      const previousFallback = lastConfirmedMetaByDateRef.current[date] ?? metaByDateRef.current[date];
+
+      syncMetaByDate((previous) => ({
         ...previous,
         [date]: {
           ...previous[date],
           ...patch,
-          updatedAt: result.journal?.updatedAt ?? previous[date]?.updatedAt,
         },
       }));
-      return true;
+
+      const previousQueue = metaQueueByDateRef.current.get(date) ?? Promise.resolve(true);
+
+      const runTask = async (): Promise<boolean> => {
+        try {
+          const result = await api.updateMeta!({ date, ...patch });
+          if (!result?.success) {
+            message.error(toAppUserFriendlyError(result?.error, '更新日记状态失败'));
+            const confirmed = lastConfirmedMetaByDateRef.current[date] ?? previousFallback;
+            syncMetaByDate((previous) => {
+              const nextEntry: JournalMetaEntry = { ...previous[date] };
+              if (moodRev !== null && metaFieldRevisionRef.current.get(`${date}:mood`) === moodRev) {
+                nextEntry.mood = confirmed?.mood;
+              }
+              if (starredRev !== null && metaFieldRevisionRef.current.get(`${date}:starred`) === starredRev) {
+                nextEntry.starred = confirmed?.starred;
+              }
+              nextEntry.updatedAt = confirmed?.updatedAt ?? previous[date]?.updatedAt;
+              return { ...previous, [date]: nextEntry };
+            });
+            return false;
+          }
+
+          invalidateRawDbSnapshot();
+          const nextUpdatedAt = result.updatedAt ?? result.journal?.updatedAt;
+          const baseConfirmed = lastConfirmedMetaByDateRef.current[date] ?? previousFallback;
+          const nextConfirmedEntry: JournalMetaEntry = {
+            ...baseConfirmed,
+            ...patch,
+            ...(nextUpdatedAt ? { updatedAt: nextUpdatedAt } : {}),
+          };
+          lastConfirmedMetaByDateRef.current = {
+            ...lastConfirmedMetaByDateRef.current,
+            [date]: nextConfirmedEntry,
+          };
+
+          syncMetaByDate((previous) => {
+            const nextEntry: JournalMetaEntry = { ...previous[date] };
+            if (moodRev !== null && metaFieldRevisionRef.current.get(`${date}:mood`) === moodRev) {
+              nextEntry.mood = patch.mood;
+            }
+            if (starredRev !== null && metaFieldRevisionRef.current.get(`${date}:starred`) === starredRev) {
+              nextEntry.starred = patch.starred;
+            }
+            if (metaRevisionByDateRef.current.get(date) === nextRev && nextUpdatedAt) {
+              nextEntry.updatedAt = nextUpdatedAt;
+            }
+            return { ...previous, [date]: nextEntry };
+          });
+
+          return true;
+        } catch (error: unknown) {
+          message.error(toAppUserFriendlyError(error, '更新日记状态失败'));
+          const confirmed = lastConfirmedMetaByDateRef.current[date] ?? previousFallback;
+          syncMetaByDate((previous) => {
+            const nextEntry: JournalMetaEntry = { ...previous[date] };
+            if (moodRev !== null && metaFieldRevisionRef.current.get(`${date}:mood`) === moodRev) {
+              nextEntry.mood = confirmed?.mood;
+            }
+            if (starredRev !== null && metaFieldRevisionRef.current.get(`${date}:starred`) === starredRev) {
+              nextEntry.starred = confirmed?.starred;
+            }
+            nextEntry.updatedAt = confirmed?.updatedAt ?? previous[date]?.updatedAt;
+            return { ...previous, [date]: nextEntry };
+          });
+          return false;
+        } finally {
+          const remaining = (inFlightMetaCountRef.current.get(date) ?? 1) - 1;
+          if (remaining <= 0) {
+            inFlightMetaCountRef.current.delete(date);
+          } else {
+            inFlightMetaCountRef.current.set(date, remaining);
+          }
+        }
+      };
+
+      const queuedPromise = previousQueue.then(runTask, runTask);
+      const cleanupPromise = queuedPromise.finally(() => {
+        if (metaQueueByDateRef.current.get(date) === cleanupPromise) {
+          metaQueueByDateRef.current.delete(date);
+        }
+      });
+      metaQueueByDateRef.current.set(date, cleanupPromise);
+      return queuedPromise;
     },
-    [api],
+    [api, syncMetaByDate],
   );
 
   useEffect(() => {
@@ -474,8 +929,11 @@ export const useJournalLibrary = () => {
     };
   }, [clearSaveTimer, flushPendingSave]);
 
+  const todayDate = serverTodayDate ?? formatLogicalDate(new Date(), dayStartHour);
+
   return {
     rootPath,
+    todayDate,
     fileTree,
     activeFile,
     draftContent,

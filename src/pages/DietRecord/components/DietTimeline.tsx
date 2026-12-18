@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App, Empty, Image } from 'antd';
 import { softDeleteDietRecord } from '../../../commands/wellness';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import { useAuthorizedLocalMediaUrls } from '../../../services/mediaAuthorization';
 import type { DietRecord, MealType } from '../../../types';
 import { ICON_MAP } from '../../../utils/icons';
+import { isLogicalToday } from '../../../utils/logicalDate';
+import { toLifeManagerThumbnailUrl } from '../../../utils/urlUtils';
 import {
   FEELING_LABELS,
   MEAL_LABELS,
@@ -34,6 +36,16 @@ const DEFAULT_MEAL_TIME: Partial<Record<MealType, string>> = {
   dinner: '18:30',
 };
 
+const DIET_IMAGE_FALLBACK_URL =
+  'data:image/svg+xml;utf8,'
+  + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="84" height="84" viewBox="0 0 84 84">'
+    + '<rect width="84" height="84" rx="8" fill="#f3ede2"/>'
+    + '<path d="M18 60l16-17 12 12 10-10 14 15H18z" fill="#d5cbb8"/>'
+    + '<circle cx="30" cy="30" r="6" fill="#d5cbb8"/>'
+    + '</svg>',
+  );
+
 const toMinutes = (value: string): number => {
   const [hours, minutes] = value.split(':').map(Number);
   return (hours || 0) * 60 + (minutes || 0);
@@ -47,43 +59,70 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
   showSkeletons = false,
 }) => {
   const [records, setRecords] = useState<DietRecord[]>([]);
+  const [dayStartHour, setDayStartHour] = useState(0);
   const { message, modal } = App.useApp();
   const authorizedImageUrls = useAuthorizedLocalMediaUrls(records.map((record) => record.image));
+  const latestFetchSeqRef = useRef(0);
+  const activeDateRef = useRef(date);
+  activeDateRef.current = date;
 
-  const applyRecords = (nextRecords: DietRecord[]) => {
+  const applyRecords = useCallback((nextRecords: DietRecord[], targetDate = activeDateRef.current) => {
     const dayRecords = nextRecords
-      .filter((record) => record.date === date && !record.deletedAt)
+      .filter((record) => record.date === targetDate && !record.deletedAt)
       .sort((left, right) => left.time.localeCompare(right.time));
     setRecords(dayRecords);
-  };
-
-  const fetchRecords = async () => {
-    try {
-      const db = await getDB();
-      applyRecords(db.dietRecords || []);
-    } catch (error) {
-      console.error('Failed to fetch diet records:', error);
-    }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchRecords();
+    let cancelled = false;
 
-    const handleDbUpdate = (event: Event) => {
-      const detail = (event as CustomEvent).detail;
-      if (detail.key === 'dietRecords') {
-        if (Array.isArray(detail.value)) {
-          applyRecords(detail.value);
+    const fetchRecords = async () => {
+      const requestId = ++latestFetchSeqRef.current;
+      const targetDate = date;
+      try {
+        const db = await getDB();
+        if (cancelled || latestFetchSeqRef.current !== requestId || activeDateRef.current !== targetDate) {
           return;
         }
+        applyRecords(db.dietRecords || [], targetDate);
+        setDayStartHour(db.settings?.schedule?.dayStartHour ?? 0);
+      } catch (error) {
+        if (!cancelled && latestFetchSeqRef.current === requestId && activeDateRef.current === targetDate) {
+          console.error('Failed to fetch diet records:', error);
+        }
+      }
+    };
 
-        fetchRecords();
+    void fetchRecords();
+
+    const handleDbUpdate = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { key?: string; value?: unknown } | undefined;
+      if (!detail || !detail.key) {
+        void fetchRecords();
+        return;
+      }
+
+      if (detail.key === 'dietRecords') {
+        if (Array.isArray(detail.value)) {
+          latestFetchSeqRef.current += 1;
+          applyRecords(detail.value as DietRecord[], date);
+          return;
+        }
+        void fetchRecords();
+        return;
+      }
+
+      if (detail.key === 'settings') {
+        void fetchRecords();
       }
     };
 
     window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);
-    return () => window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
-  }, [date]);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
+    };
+  }, [applyRecords, date]);
 
   const timelineItems = useMemo(() => {
     const missingCore = showSkeletons
@@ -118,11 +157,13 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
     });
   };
 
+  const isToday = isLogicalToday(date, dayStartHour);
+
   if (records.length === 0 && !showSkeletons) {
     return (
       <Empty
         image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description="今天还没有记录哦，快去吃点好吃的吧！"
+        description={isToday ? '今天还没有记录哦，快去吃点好吃的吧！' : '当天还没有记录哦'}
         style={{ margin: '40px 0' }}
       />
     );
@@ -166,6 +207,7 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
           .filter(Boolean)
           .join(' · ');
         const authorizedUrl = authorizedImageUrls[records.indexOf(record)] || undefined;
+        const thumbnailUrl = authorizedUrl ? toLifeManagerThumbnailUrl(authorizedUrl, 128) : undefined;
 
         return (
           <div className="tl-row" data-meal-id={record.id} key={record.id} data-testid="diet-timeline-row">
@@ -204,12 +246,13 @@ const DietTimeline: React.FC<DietTimelineProps> = ({
               {record.image ? (
                 <Image
                   className="tl-thumb"
-                  src={authorizedUrl}
+                  src={thumbnailUrl}
+                  fallback={DIET_IMAGE_FALLBACK_URL}
                   alt={record.name}
                   width={42}
                   height={42}
                   style={{ objectFit: 'cover', borderRadius: 6 }}
-                  preview={{ mask: false }}
+                  preview={authorizedUrl ? { mask: false, src: authorizedUrl } : false}
                 />
               ) : null}
               <div className="tl-actions">

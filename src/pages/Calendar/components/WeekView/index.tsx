@@ -3,7 +3,19 @@ import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek';
 import type { Course, CourseSchedule, DBData, Task } from '../../../../types';
 import { resolveTasksForDateRange } from '../../../../services/recurringTasks';
-import { getSemesterWeek, getWeekRange, isCourseActiveInWeek } from '../../utils';
+import { resolveLogicalDate } from '../../../../utils/logicalDate';
+import {
+  computeTimeRangeDurationMinutes,
+  formatMinutesToHHMM,
+  getSemesterWeek,
+  getWeekRange,
+  isCourseScheduleActiveInSemesterWeek,
+  isOvernightTimeRange,
+  parseTimeToMinutes,
+  pickActiveCurrentSemester,
+  resolveCourseExceptionsForDate,
+  taskMatchesDate,
+} from '../../utils';
 import { FigmaIcon } from '../../../../components/design-system';
 
 dayjs.extend(isoWeek);
@@ -46,6 +58,7 @@ interface WeekViewProps {
   startHour?: number;
   endHour?: number;
   startOfWeek?: 0 | 1;
+  dayStartHour?: number;
   hiddenLayers?: CalendarLayerKey[];
   showTasks?: boolean;
   onCreateRange?: (date: string, startTime: string, endTime: string) => void;
@@ -74,19 +87,14 @@ type BlockItem = {
   date: string;
   col: number;
   colCount: number;
+  isOvernight?: boolean;
+  overnightSegment?: 'start' | 'end';
+  displayTimeText?: string;
+  overnightLabel?: string;
 };
 
-const parseMinutes = (value: string): number => {
-  const [hour, minute] = value.split(':').map(Number);
-  return (hour * 60) + minute;
-};
-
-const formatMinutes = (value: number): string => {
-  const safe = Math.max(0, Math.min((23 * 60) + 59, Math.round(value)));
-  const hour = Math.floor(safe / 60);
-  const minute = safe % 60;
-  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-};
+const parseMinutes = parseTimeToMinutes;
+const formatMinutes = formatMinutesToHHMM;
 
 const snapMinutes = (value: number): number => Math.round(value / SNAP_MINUTES) * SNAP_MINUTES;
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
@@ -139,13 +147,6 @@ const layoutItems = (items: BlockItem[]): BlockItem[] => {
   return sorted;
 };
 
-const taskMatchesDate = (task: Task, date: string): boolean => {
-  if (task.dateMode === 'range' && task.startDate && task.endDate) {
-    return date >= task.startDate && date <= task.endDate;
-  }
-  return (task.startDate || task.planDate) === date;
-};
-
 const WeekView: React.FC<WeekViewProps> = ({
   date,
   data,
@@ -159,6 +160,7 @@ const WeekView: React.FC<WeekViewProps> = ({
   startHour = PROTOTYPE_START_HOUR,
   endHour = PROTOTYPE_END_HOUR,
   startOfWeek: weekStartDay = 1,
+  dayStartHour,
   hiddenLayers = [],
   showTasks = true,
   onCreateRange,
@@ -175,11 +177,18 @@ const WeekView: React.FC<WeekViewProps> = ({
   const [isWeekEntering, setIsWeekEntering] = useState(false);
   const [resizingPreview, setResizingPreview] = useState<{ taskId: string; startMin: number; endMin: number } | null>(null);
   const composerClosingRef = useRef(false);
+  const isResizingRef = useRef(false);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(dayjs()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
+
+  const resolvedDayStartHour = dayStartHour ?? data.settings?.schedule?.dayStartHour;
+  const logicalToday = useMemo(
+    () => resolveLogicalDate(now, resolvedDayStartHour),
+    [now, resolvedDayStartHour],
+  );
 
   const startOfWeek = useMemo(() => getWeekRange(date, weekStartDay).start, [date, weekStartDay]);
   const startOfWeekKey = startOfWeek.format('YYYY-MM-DD');
@@ -194,10 +203,10 @@ const WeekView: React.FC<WeekViewProps> = ({
       dowShort: ['日', '一', '二', '三', '四', '五', '六'][jsDay],
       dayNum: day.date(),
       monthNum: day.month() + 1,
-      isToday: day.isSame(now, 'day'),
+      isToday: day.isSame(logicalToday, 'day'),
       isWeekend: jsDay === 0 || jsDay === 6,
     };
-  }), [startOfWeek, now]);
+  }), [startOfWeek, logicalToday]);
 
   useEffect(() => {
     setIsWeekEntering(true);
@@ -205,9 +214,10 @@ const WeekView: React.FC<WeekViewProps> = ({
     return () => window.clearTimeout(timer);
   }, [startOfWeekKey]);
 
-  const currentSemester = useMemo(() => (
-    data.semesters.find((semester) => semester.isCurrent) || data.semesters[0]
-  ), [data.semesters]);
+  const currentSemester = useMemo(
+    () => pickActiveCurrentSemester(data.semesters),
+    [data.semesters],
+  );
   const weekNumber = useMemo(() => getSemesterWeek(startOfWeek, currentSemester, weekStartDay), [startOfWeek, currentSemester, weekStartDay]);
 
   const visibleLayers = useMemo(() => new Set(
@@ -216,19 +226,19 @@ const WeekView: React.FC<WeekViewProps> = ({
 
   const tasksInWeek = useMemo(() => {
     if (!showTasks) return [];
-    const startStr = startOfWeek.format('YYYY-MM-DD');
+    const prevDayStr = startOfWeek.subtract(1, 'day').format('YYYY-MM-DD');
     const endStr = startOfWeek.add(6, 'day').format('YYYY-MM-DD');
     const baseTasks = data.tasks.filter((task) => {
       if (task.deletedAt || task.dateMode === 'recurring') return false;
       const taskDate = task.startDate || task.planDate;
       if (!taskDate) return false;
-      if (taskDate >= startStr && taskDate <= endStr) return true;
+      if (taskDate >= prevDayStr && taskDate <= endStr) return true;
       if (task.dateMode === 'range' && task.endDate) {
-        return taskDate <= endStr && task.endDate >= startStr;
+        return taskDate <= endStr && task.endDate >= prevDayStr;
       }
       return false;
     });
-    const recurring = resolveTasksForDateRange(data, { startDate: startStr, endDate: endStr });
+    const recurring = resolveTasksForDateRange(data, { startDate: prevDayStr, endDate: endStr });
     return [...baseTasks, ...recurring].filter((task) => visibleLayers.has(layerOfTask(task)));
   }, [data, startOfWeek, showTasks, visibleLayers]);
 
@@ -239,7 +249,7 @@ const WeekView: React.FC<WeekViewProps> = ({
     if (!visibleLayers.has('courses')) return [];
     return data.courses.flatMap((course) => (
       course.deletedAt ? [] : course.schedule
-        .filter((schedule) => !currentSemester || isCourseActiveInWeek(schedule, weekNumber))
+        .filter((schedule) => isCourseScheduleActiveInSemesterWeek(schedule, weekNumber, currentSemester))
         .map((schedule) => ({ course, schedule }))
     ));
   }, [data.courses, currentSemester, weekNumber, visibleLayers]);
@@ -316,9 +326,20 @@ const WeekView: React.FC<WeekViewProps> = ({
       setDraftGhost({ date: dateStr, start, end });
     };
 
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onCancel);
+    };
+
+    const onCancel = () => {
+      cleanup();
+      setDraftGhost(null);
+    };
+
+    const onUp = () => {
+      cleanup();
       if (drafting && currentDraft) {
         if (onQuickCreate) {
           composerClosingRef.current = false;
@@ -333,6 +354,8 @@ const WeekView: React.FC<WeekViewProps> = ({
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp, { once: true });
+    window.addEventListener('pointercancel', onCancel, { once: true });
+    window.addEventListener('blur', onCancel, { once: true });
   };
 
   const openAllDayComposer = (dateStr: string) => {
@@ -379,6 +402,11 @@ const WeekView: React.FC<WeekViewProps> = ({
     }
   };
 
+  useEffect(() => () => {
+    isResizingRef.current = false;
+    document.body.classList.remove('is-cal-resizing');
+  }, []);
+
   const startResize = (
     event: React.PointerEvent<HTMLSpanElement>,
     task: Task,
@@ -390,13 +418,23 @@ const WeekView: React.FC<WeekViewProps> = ({
     const originY = event.clientY;
     const start0 = parseMinutes(task.startTime);
     const end0 = task.endTime ? parseMinutes(task.endTime) : start0 + 60;
+    const origStartStr = formatMinutes(start0);
+    const origEndStr = formatMinutes(end0);
     let nextStart = start0;
     let nextEnd = end0;
+    let finished = false;
+    isResizingRef.current = true;
     document.body.classList.add('is-cal-resizing');
     setResizingPreview({ taskId: task.id, startMin: start0, endMin: end0 });
 
     const onMove = (moveEvent: PointerEvent) => {
       const delta = snapMinutes(((moveEvent.clientY - originY) / HOUR_HEIGHT) * 60);
+      if (delta === 0) {
+        nextStart = start0;
+        nextEnd = end0;
+        setResizingPreview({ taskId: task.id, startMin: start0, endMin: end0 });
+        return;
+      }
       if (direction === 'top') {
         nextStart = clamp(start0 + delta, startHour * 60, end0 - SNAP_MINUTES);
       } else {
@@ -405,16 +443,37 @@ const WeekView: React.FC<WeekViewProps> = ({
       setResizingPreview({ taskId: task.id, startMin: nextStart, endMin: nextEnd });
     };
 
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onCancel);
+      isResizingRef.current = false;
       document.body.classList.remove('is-cal-resizing');
       setResizingPreview(null);
-      onTaskResize(task.id, formatMinutes(nextStart), formatMinutes(nextEnd));
+    };
+
+    const onCancel = () => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+    };
+
+    const onUp = () => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      const nextStartStr = formatMinutes(nextStart);
+      const nextEndStr = formatMinutes(nextEnd);
+      if (nextStartStr !== origStartStr || nextEndStr !== origEndStr) {
+        onTaskResize(task.id, nextStartStr, nextEndStr);
+      }
     };
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp, { once: true });
+    window.addEventListener('pointercancel', onCancel, { once: true });
+    window.addEventListener('blur', onCancel, { once: true });
   };
 
   const nowMinutes = (now.hour() * 60) + now.minute();
@@ -560,24 +619,22 @@ const WeekView: React.FC<WeekViewProps> = ({
 
         <div className="cal-days-overlay">
           {days.map((day) => {
-            const dayTasks = timedTasks.filter((task) => taskMatchesDate(task, day.dateStr));
+            const prevDateStr = day.dateObj.subtract(1, 'day').format('YYYY-MM-DD');
             const items: BlockItem[] = [];
 
             courseItems.forEach(({ course, schedule }) => {
               const scheduleIso = schedule.dayOfWeek;
               if (scheduleIso !== day.isoDay) return;
-              const exception = (data.courseExceptions || []).find((item) => (
-                !item.deletedAt
-                && item.courseId === course.id
-                && item.originalDate === day.dateStr
-              ));
-              if (exception?.type === 'cancel') return;
-              const startTime = exception?.type === 'modify' && exception.newStartTime
-                ? exception.newStartTime
-                : schedule.startTime;
-              const endTime = exception?.type === 'modify' && exception.newEndTime
-                ? exception.newEndTime
-                : schedule.endTime;
+              const resolvedException = resolveCourseExceptionsForDate(
+                data.courseExceptions || [],
+                course.id,
+                day.dateStr,
+              );
+              if (resolvedException.cancel) return;
+              const modify = resolvedException.modify;
+              const note = resolvedException.note;
+              const startTime = modify?.newStartTime || schedule.startTime;
+              const endTime = modify?.newEndTime || schedule.endTime;
               items.push({
                 kind: 'course',
                 id: `${course.id}-${schedule.startTime}-${schedule.dayOfWeek}`,
@@ -585,7 +642,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                 color: course.color || '#5B8DEF',
                 startMin: parseMinutes(startTime),
                 endMin: parseMinutes(endTime),
-                sub: exception?.newLocation || schedule.location || course.defaultLocation || '',
+                sub: modify?.newLocation || note?.newLocation || schedule.location || course.defaultLocation || '',
                 weekTag: schedule.weekType === 'odd' ? '单周' : schedule.weekType === 'even' ? '双周' : '',
                 course,
                 schedule,
@@ -595,7 +652,57 @@ const WeekView: React.FC<WeekViewProps> = ({
               });
             });
 
-            dayTasks.forEach((task) => {
+            timedTasks.forEach((task) => {
+              const overnight = isOvernightTimeRange(task.startTime, task.endTime);
+              if (overnight) {
+                const overnightLabel = `跨夜 ${task.startTime}–${task.endTime}`;
+                if (taskMatchesDate(task, day.dateStr)) {
+                  items.push({
+                    kind: 'task',
+                    id: `${task.id}::overnight-start::${day.dateStr}`,
+                    title: task.title,
+                    color: sceneColor(task),
+                    startMin: parseMinutes(task.startTime || '00:00'),
+                    endMin: 24 * 60,
+                    sub: '',
+                    weekTag: '',
+                    task,
+                    date: day.dateStr,
+                    col: 0,
+                    colCount: 1,
+                    isOvernight: true,
+                    overnightSegment: 'start',
+                    displayTimeText: `${task.startTime} – 24:00`,
+                    overnightLabel,
+                  });
+                }
+                if (taskMatchesDate(task, prevDateStr)) {
+                  const endMin = parseMinutes(task.endTime || '00:00');
+                  if (endMin > 0) {
+                    items.push({
+                      kind: 'task',
+                      id: `${task.id}::overnight-end::${day.dateStr}`,
+                      title: task.title,
+                      color: sceneColor(task),
+                      startMin: 0,
+                      endMin,
+                      sub: '',
+                      weekTag: '',
+                      task,
+                      date: day.dateStr,
+                      col: 0,
+                      colCount: 1,
+                      isOvernight: true,
+                      overnightSegment: 'end',
+                      displayTimeText: `00:00 – ${task.endTime}`,
+                      overnightLabel,
+                    });
+                  }
+                }
+                return;
+              }
+
+              if (!taskMatchesDate(task, day.dateStr)) return;
               const isResizing = resizingPreview?.taskId === task.id;
               const startMin = isResizing ? resizingPreview.startMin : parseMinutes(task.startTime || '09:00');
               const endMin = isResizing
@@ -685,12 +792,17 @@ const WeekView: React.FC<WeekViewProps> = ({
                     || (item.kind === 'task' && selected?.type === 'task' && selected.id === item.task?.id)
                   );
 
+                  const ariaRange = item.overnightLabel
+                    ? `${item.overnightLabel}，当日 ${item.displayTimeText}`
+                    : `${formatMinutes(item.startMin)} 到 ${formatMinutes(item.endMin)}`;
+
                   return (
                     <div
                       key={item.id}
                       className={[
                         'cal-event-block',
                         item.kind === 'course' ? 'is-course' : 'is-event',
+                        item.isOvernight ? 'is-overnight' : '',
                         compact ? 'is-compact' : '',
                         micro ? 'is-micro' : '',
                         completed ? 'is-completed' : '',
@@ -699,15 +811,23 @@ const WeekView: React.FC<WeekViewProps> = ({
                       style={style}
                       role="button"
                       tabIndex={0}
-                      aria-label={`${item.title}，${formatMinutes(item.startMin)} 到 ${formatMinutes(item.endMin)}`}
+                      aria-label={`${item.title}，${ariaRange}`}
+                      data-overnight-segment={item.overnightSegment}
+                      data-overnight-range={item.isOvernight && item.task ? `${item.task.startTime}-${item.task.endTime}` : undefined}
                       draggable={item.kind === 'task'}
                       onDragStart={(event) => {
                         if (item.kind !== 'task' || !item.task) return;
-                        const duration = Math.max(15, item.endMin - item.startMin);
+                        if (isResizingRef.current || (event.target as HTMLElement | null)?.closest('.cal-ev__resize')) {
+                          event.preventDefault();
+                          return;
+                        }
+                        const taskDuration = item.isOvernight
+                          ? computeTimeRangeDurationMinutes(item.task.startTime, item.task.endTime)
+                          : Math.max(15, item.endMin - item.startMin);
                         event.dataTransfer.effectAllowed = 'move';
                         event.dataTransfer.setData(TASK_DRAG_MIME, JSON.stringify({
                           taskId: item.task.id,
-                          duration,
+                          duration: taskDuration,
                           title: item.task.title,
                         }));
                         event.dataTransfer.setData('text/plain', item.task.id);
@@ -741,7 +861,8 @@ const WeekView: React.FC<WeekViewProps> = ({
                             />
                           )}
                           <span className="cal-ev__title">{item.title}</span>
-                          {item.colCount === 1 ? <span className="cal-ev__meta">{formatMinutes(item.startMin)}</span> : null}
+                          {item.overnightLabel ? <span className="cal-ev__tag">{item.overnightLabel}</span> : null}
+                          {item.colCount === 1 ? <span className="cal-ev__meta">{item.displayTimeText ?? formatMinutes(item.startMin)}</span> : null}
                         </>
                       ) : (
                         <>
@@ -761,22 +882,37 @@ const WeekView: React.FC<WeekViewProps> = ({
                             )}
                             <span className="cal-ev__title">{item.title}</span>
                             {item.kind === 'course' && item.weekTag ? <span className="cal-ev__tag">{item.weekTag}</span> : null}
+                            {item.overnightLabel ? <span className="cal-ev__tag">{item.overnightLabel}</span> : null}
                           </span>
-                          <span className="cal-ev__meta">{formatMinutes(item.startMin)} – {formatMinutes(item.endMin)}</span>
+                          <span className="cal-ev__meta">{item.displayTimeText ?? `${formatMinutes(item.startMin)} – ${formatMinutes(item.endMin)}`}</span>
                           {item.kind === 'course' && item.sub && height >= 52 ? <span className="cal-ev__room">{item.sub}</span> : null}
                         </>
                       )}
 
-                      {item.task ? (
+                      {item.task && !item.isOvernight ? (
                         <>
                           <span
                             className="cal-ev__resize"
                             data-resize="top"
+                            draggable={false}
+                            onMouseDown={(event) => event.stopPropagation()}
+                            onDragStart={(event) => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                            }}
+                            onClick={(event) => event.stopPropagation()}
                             onPointerDown={(event) => startResize(event, item.task as Task, 'top')}
                           />
                           <span
                             className="cal-ev__resize"
                             data-resize="bottom"
+                            draggable={false}
+                            onMouseDown={(event) => event.stopPropagation()}
+                            onDragStart={(event) => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                            }}
+                            onClick={(event) => event.stopPropagation()}
                             onPointerDown={(event) => startResize(event, item.task as Task, 'bottom')}
                           />
                         </>

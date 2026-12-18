@@ -13,7 +13,9 @@ import { progressRepository, type ProgressRepository } from '../repositories/pro
 import { taskRepository, type TaskRepository } from '../repositories/taskRepository';
 import { buildDailyStatsFromFocusLogs } from './focusDerived';
 import { clampDaysCount } from '../utils/dayCountProgress';
+import { enqueueCollectionOp } from '../utils/commandQueue';
 import { splitFocusSpanAcrossMidnight } from '../utils/focusLogSplit';
+import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
 import { findActiveHabitRecord, isActiveFocusLog } from '../utils/syncFilters';
 import { sumTaskProgress } from '../services/progressRecords';
 import { syncProjectTask } from '../services/projectRules';
@@ -118,9 +120,9 @@ const materializeLogs = (
   input: Omit<FocusLog, 'id'>,
   nowIso: string,
   createId: () => string,
-  opts?: { preserveFirstId?: string; preserveCreatedAt?: string },
+  opts?: { preserveFirstId?: string; preserveCreatedAt?: string; dayStartHour?: number },
 ): FocusLog[] =>
-  splitFocusSpanAcrossMidnight(input).map((item, index) => ({
+  splitFocusSpanAcrossMidnight(input, { dayStartHour: opts?.dayStartHour }).map((item, index) => ({
     ...item,
     id: index === 0 && opts?.preserveFirstId ? opts.preserveFirstId : createId(),
     createdAt: index === 0 && opts?.preserveCreatedAt ? opts.preserveCreatedAt : nowIso,
@@ -149,19 +151,14 @@ const removeFocusSession = (
 
 const replaceFocusSessionLogs = (
   logs: FocusLog[],
-  target: FocusLog | undefined,
   recordId: string,
   replacements: FocusLog[],
 ): FocusLog[] => {
   const replacementById = new Map(replacements.map((item) => [item.id, item]));
-  const relatedLogs = target?.sessionId
-    ? logs.filter((item) => item.sessionId === target.sessionId)
-    : logs.filter((item) => item.id === recordId);
-  const relatedIds = new Set(relatedLogs.map((item) => item.id));
   const fallbackUpdatedAt = replacements[0]?.updatedAt || new Date().toISOString();
 
   const nextLogs = logs.map((item) => {
-    if (!relatedIds.has(item.id)) {
+    if (item.id !== recordId) {
       return item;
     }
 
@@ -194,10 +191,15 @@ export const createFocusCommands = (
   const createId = deps.createId ?? uuidv4;
   const now = deps.now ?? (() => new Date().toISOString());
 
-  const persistFocusMutation = async (nextFocusLogs: FocusLog[], previousLogs: FocusLog[]) => {
-    const snapshot = await appRepo.readSnapshot();
+  const persistFocusMutation = async (
+    nextFocusLogs: FocusLog[],
+    previousLogs: FocusLog[],
+    snapshotOverride?: Awaited<ReturnType<AppRepository['readSnapshot']>>,
+  ) => {
+    const snapshot = snapshotOverride ?? await appRepo.readSnapshot();
     const nowIso = now();
-    const currentDate = dayjs(nowIso).format('YYYY-MM-DD');
+    const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
+    const currentDate = formatLogicalDate(nowIso, dayStartHour);
 
     const updatedDailyStats = buildDailyStatsFromFocusLogs(nextFocusLogs);
     const oldFocusByTask = buildTaskDurationMap(previousLogs);
@@ -358,17 +360,19 @@ export const createFocusCommands = (
   };
 
   return {
-    addFocusSession: async (log) => {
+    addFocusSession: (log) => enqueueCollectionOp('focusLogs', async () => {
       const snapshot = await appRepo.readSnapshot();
       const nowIso = now();
-      const logsToInsert = materializeLogs(log, nowIso, createId);
+      const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
+      const logsToInsert = materializeLogs(log, nowIso, createId, { dayStartHour });
       const updatedLogs = [...snapshot.focusLogs, ...logsToInsert];
-      await persistFocusMutation(updatedLogs, snapshot.focusLogs);
-    },
-    replaceFocusSession: async (recordId, log) => {
+      await persistFocusMutation(updatedLogs, snapshot.focusLogs, snapshot);
+    }),
+    replaceFocusSession: (recordId, log) => enqueueCollectionOp('focusLogs', async () => {
       const snapshot = await appRepo.readSnapshot();
       const existingRecord = snapshot.focusLogs.find((item) => item.id === recordId && !item.deletedAt);
       const nowIso = now();
+      const dayStartHour = normalizeDayStartHour(snapshot.settings?.schedule?.dayStartHour);
       const logsToInsert = materializeLogs(
         {
           ...log,
@@ -376,18 +380,22 @@ export const createFocusCommands = (
         },
         nowIso,
         createId,
-        { preserveFirstId: recordId, preserveCreatedAt: existingRecord?.createdAt },
+        {
+          preserveFirstId: recordId,
+          preserveCreatedAt: existingRecord?.createdAt,
+          dayStartHour,
+        },
       );
-      const updatedLogs = replaceFocusSessionLogs(snapshot.focusLogs, existingRecord, recordId, logsToInsert);
-      await persistFocusMutation(updatedLogs, snapshot.focusLogs);
-    },
-    deleteFocusSession: async (recordId) => {
+      const updatedLogs = replaceFocusSessionLogs(snapshot.focusLogs, recordId, logsToInsert);
+      await persistFocusMutation(updatedLogs, snapshot.focusLogs, snapshot);
+    }),
+    deleteFocusSession: (recordId) => enqueueCollectionOp('focusLogs', async () => {
       const snapshot = await appRepo.readSnapshot();
       const existingRecord = snapshot.focusLogs.find((item) => item.id === recordId && !item.deletedAt);
       const updatedLogs = removeFocusSession(snapshot.focusLogs, existingRecord, recordId, now());
-      await persistFocusMutation(updatedLogs, snapshot.focusLogs);
-    },
-    restoreFocusSessions: async (logs) => {
+      await persistFocusMutation(updatedLogs, snapshot.focusLogs, snapshot);
+    }),
+    restoreFocusSessions: (logs) => enqueueCollectionOp('focusLogs', async () => {
       if (logs.length === 0) {
         return;
       }
@@ -414,8 +422,8 @@ export const createFocusCommands = (
         return;
       }
 
-      await persistFocusMutation(updatedLogs, snapshot.focusLogs);
-    },
+      await persistFocusMutation(updatedLogs, snapshot.focusLogs, snapshot);
+    }),
   };
 };
 

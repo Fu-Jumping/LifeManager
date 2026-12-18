@@ -78,7 +78,11 @@ import { createNotificationManager, type FocusReminderStatePayload } from './not
 import { createTrayManager, type CloseAction } from './trayManager';
 import { installSafeMainProcessLogging } from './safeMainProcessLogging';
 import { registerSingleInstanceGuard } from './singleInstance';
-import { createFocusSessionRuntime, type FocusSessionRuntime } from './focusSessionRuntime';
+import {
+  createFocusSessionRuntime,
+  type FocusSessionIdlePreviewInput,
+  type FocusSessionRuntime,
+} from './focusSessionRuntime';
 import { createMainProcessFocusSessionCommands } from './focusSessionCommandAdapter';
 import {
   createFocusFloatingWindowManager,
@@ -400,6 +404,8 @@ function registerFocusIpc () {
   focusIpcRegistered = true;
 
   ipcMain.handle('focus-session:get-snapshot', () => focusSessionRuntime?.getSnapshot() ?? null);
+  ipcMain.handle('focus-session:set-idle-preview', (_event, preview: FocusSessionIdlePreviewInput) =>
+    focusSessionRuntime?.setIdlePreview(preview) ?? null);
   ipcMain.handle('focus-session:start', async (_event, input: FocusSessionStartInput) =>
     focusSessionRuntime?.start(input));
   ipcMain.handle('focus-session:pause', () => focusSessionRuntime?.pause());

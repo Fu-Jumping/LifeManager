@@ -17,6 +17,8 @@ export function useTaskManagerData({
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const hasLoadedOnceRef = useRef(false);
+  const fetchSeqRef = useRef(0);
   const isSaving = useRef(false);
   const isModalVisibleRef = useRef(isTaskEditModalVisible);
 
@@ -24,11 +26,18 @@ export function useTaskManagerData({
     isModalVisibleRef.current = isTaskEditModalVisible;
   }, [isTaskEditModalVisible]);
 
-  const fetchTasks = useCallback(async () => {
-    setLoading(true);
-    setLoadError(false);
+  const fetchTasks = useCallback(async (options?: { silent?: boolean }) => {
+    const seq = ++fetchSeqRef.current;
+    const isInitialLoad = !hasLoadedOnceRef.current && !options?.silent;
+    if (isInitialLoad) {
+      setLoading(true);
+      setLoadError(false);
+    }
     try {
       const dbData = await getDB();
+      if (seq !== fetchSeqRef.current) {
+        return;
+      }
       if (dbData?.tasks) {
         setTasks(dbData.tasks);
       }
@@ -37,13 +46,21 @@ export function useTaskManagerData({
       if (dbData?.settings) {
         setSettings(dbData.settings);
       }
+      hasLoadedOnceRef.current = true;
       setLoadError(false);
     } catch (error) {
+      if (seq !== fetchSeqRef.current) {
+        return;
+      }
       console.error('Failed to fetch tasks:', error);
-      setLoadError(true);
+      if (!hasLoadedOnceRef.current) {
+        setLoadError(true);
+      }
       onLoadError();
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [onLoadError]);
 
@@ -52,7 +69,7 @@ export function useTaskManagerData({
 
     const handleFocus = () => {
       if (isSaving.current || isModalVisibleRef.current) return;
-      void fetchTasks();
+      void fetchTasks({ silent: true });
     };
 
     window.addEventListener('focus', handleFocus);

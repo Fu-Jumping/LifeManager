@@ -22,14 +22,18 @@ export const readRawDbSnapshot = async (): Promise<Partial<DBData> | undefined> 
     inlinePromise ?? window.electronAPI.dbRead(),
   );
 
-  inflightRawDbSnapshotPromise = snapshotPromise
+  const trackedPromise = snapshotPromise
     .then((snapshot) => snapshot as Partial<DBData> | undefined)
     .catch((error) => {
-      inflightRawDbSnapshotPromise = null;
+      if (inflightRawDbSnapshotPromise === trackedPromise) {
+        inflightRawDbSnapshotPromise = null;
+      }
       throw error;
     });
 
-  return inflightRawDbSnapshotPromise;
+  inflightRawDbSnapshotPromise = trackedPromise;
+
+  return trackedPromise;
 };
 
 export const prewarmRawDbSnapshot = async (): Promise<void> => {

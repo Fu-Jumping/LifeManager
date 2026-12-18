@@ -309,4 +309,132 @@ describe('useFileSystem', () => {
     expect(second.result.current.activeFile).toBe('C:\\notes\\a.md');
     expect(second.result.current.fileContent).toBe('remembered body');
   });
+
+  it('prevents stale edits from overwriting a new file save queue and locks old path during readFile', async () => {
+    vi.useRealTimers();
+    let resolveReadB!: (val: { success: boolean; content: string }) => void;
+    readFileMock.mockImplementation((path: string) => {
+      if (path.endsWith('a.md')) {
+        return Promise.resolve({ success: true, content: 'A-orig' });
+      }
+      return new Promise((resolve) => {
+        resolveReadB = resolve;
+      });
+    });
+
+    const { result } = renderHook(() => useFileSystem());
+
+    // Map preserves independent pending saves across multiple paths without clobbering
+    act(() => {
+      result.current.saveFile('C:\\notes\\c.md', 'C-draft');
+      result.current.saveFile('C:\\notes\\d.md', 'D-draft');
+    });
+
+    await act(async () => {
+      await result.current.openFile('C:\\notes\\a.md');
+    });
+
+    expect(writeFileMock).toHaveBeenCalledWith('C:\\notes\\c.md', 'C-draft');
+    expect(writeFileMock).toHaveBeenCalledWith('C:\\notes\\d.md', 'D-draft');
+    writeFileMock.mockClear();
+
+    // Begin switching from a.md to b.md (readFile('b.md') is now in flight)
+    let openBPromise!: Promise<void>;
+    act(() => {
+      openBPromise = result.current.openFile('C:\\notes\\b.md');
+    });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Stale editor for a.md attempts to enqueue a draft while b.md is loading -> should be locked out
+    act(() => {
+      result.current.updateDraft('C:\\notes\\a.md', 'A-stale-during-switch');
+      result.current.saveFile('C:\\notes\\a.md', 'A-stale-save');
+    });
+
+    await act(async () => {
+      resolveReadB({ success: true, content: 'B-disk' });
+      await openBPromise;
+    });
+
+    await act(async () => {
+      await result.current.flushPendingSave('test');
+    });
+
+    expect(result.current.activeFile).toBe('C:\\notes\\b.md');
+    expect(result.current.draftContent).toBe('B-disk');
+    expect(writeFileMock).not.toHaveBeenCalledWith('C:\\notes\\a.md', 'A-stale-during-switch');
+    expect(writeFileMock).not.toHaveBeenCalledWith('C:\\notes\\a.md', 'A-stale-save');
+  });
+
+  it('does not overwrite unsaved dirty draft when clicking the already-active file', async () => {
+    readFileMock.mockResolvedValue({ success: true, content: 'disk-content' });
+    const { result } = renderHook(() => useFileSystem());
+
+    await act(async () => {
+      await result.current.openFile('C:\\notes\\a.md');
+    });
+
+    act(() => {
+      result.current.updateDraft('C:\\notes\\a.md', 'unsaved-local-draft');
+    });
+
+    readFileMock.mockClear();
+    readFileMock.mockResolvedValue({ success: true, content: 'stale-disk-content' });
+
+    await act(async () => {
+      await result.current.openFile('C:\\notes\\a.md');
+    });
+
+    expect(readFileMock).not.toHaveBeenCalled();
+    expect(result.current.draftContent).toBe('unsaved-local-draft');
+  });
+
+  it('restores failed pending save only when no newer draft for that path was queued during write', async () => {
+    vi.useRealTimers();
+    readFileMock.mockResolvedValue({ success: true, content: 'init' });
+
+    let rejectOrFailFirstWrite!: (res: { success: boolean; error?: string }) => void;
+    writeFileMock
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        rejectOrFailFirstWrite = resolve;
+      }))
+      .mockResolvedValue({ success: true });
+
+    const { result } = renderHook(() => useFileSystem());
+
+    await act(async () => {
+      await result.current.openFile('C:\\notes\\a.md');
+    });
+
+    act(() => {
+      result.current.updateDraft('C:\\notes\\a.md', 'v1-failed');
+    });
+
+    let flushPromise!: Promise<boolean>;
+    act(() => {
+      flushPromise = result.current.flushPendingSave('manual');
+    });
+
+    // While v1-failed is being written, user types v2-newer for the same path
+    act(() => {
+      result.current.updateDraft('C:\\notes\\a.md', 'v2-newer');
+    });
+
+    await act(async () => {
+      rejectOrFailFirstWrite({ success: false, error: 'disk busy' });
+      const ok = await flushPromise;
+      expect(ok).toBe(false);
+    });
+
+    // Now flush again: v2-newer must NOT be overwritten by v1-failed
+    await act(async () => {
+      const ok = await result.current.flushPendingSave('retry');
+      expect(ok).toBe(true);
+    });
+
+    expect(writeFileMock).toHaveBeenLastCalledWith('C:\\notes\\a.md', 'v2-newer');
+  });
 });

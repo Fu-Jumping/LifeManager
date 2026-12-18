@@ -1,9 +1,13 @@
 import '@testing-library/jest-dom';
 import React from 'react';
-import { message } from 'antd';
+import { App as AntdApp, message } from 'antd';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import JournalLibraryWorkspace from './JournalLibraryWorkspace';
+import { DB_UPDATED_EVENT } from '../../services/dbEvents';
+import * as dbSnapshot from '../../services/dbSnapshot';
+import * as settingsSnapshot from '../../services/settingsSnapshot';
+import { DEFAULT_SETTINGS, mergeSettings } from '../../shared/settings';
 
 const readDirMock = vi.fn();
 const readFileMock = vi.fn();
@@ -13,8 +17,14 @@ const openRootMock = vi.fn();
 const openPathMock = vi.fn();
 const revealMock = vi.fn();
 const upsertEntryMock = vi.fn();
+const getMetaMock = vi.fn();
+const updateMetaMock = vi.fn();
 
 const RealDate = Date;
+
+const renderWorkspace = (ui: React.ReactElement = <JournalLibraryWorkspace />) => (
+  render(<AntdApp>{ui}</AntdApp>)
+);
 
 vi.mock('../../services/journalLibrary', () => ({
   getJournalLibraryAPI: () => ({
@@ -27,6 +37,8 @@ vi.mock('../../services/journalLibrary', () => ({
     openPath: openPathMock,
     reveal: revealMock,
     upsertEntry: upsertEntryMock,
+    getMeta: getMetaMock,
+    updateMeta: updateMetaMock,
   }),
 }));
 
@@ -175,10 +187,19 @@ describe('JournalLibraryWorkspace', () => {
 
     upsertEntryMock.mockReset();
     upsertEntryMock.mockResolvedValue({ success: false });
+
+    getMetaMock.mockReset();
+    getMetaMock.mockResolvedValue({ success: true, meta: {} });
+
+    updateMetaMock.mockReset();
+    updateMetaMock.mockResolvedValue({ success: true, updatedAt: '2026-03-18T12:00:00.000Z' });
+
+    vi.spyOn(settingsSnapshot, 'readSettingsSnapshot').mockResolvedValue(DEFAULT_SETTINGS);
   });
 
   afterEach(() => {
     globalThis.Date = RealDate;
+    vi.restoreAllMocks();
   });
 
   it('opens today when 回到今天 is clicked after the initial list render', async () => {
@@ -187,7 +208,7 @@ describe('JournalLibraryWorkspace', () => {
       content: 'today body',
     });
 
-    render(<JournalLibraryWorkspace />);
+    renderWorkspace();
 
     expect(await screen.findByText('选择一篇日记开始查看')).toBeInTheDocument();
     await clickOpenToday();
@@ -219,7 +240,7 @@ describe('JournalLibraryWorkspace', () => {
       ],
     });
 
-    render(<JournalLibraryWorkspace />);
+    renderWorkspace();
 
     fireEvent.change(openJournalSearch(), {
       target: { value: '2026-03-17' },
@@ -245,7 +266,7 @@ describe('JournalLibraryWorkspace', () => {
       content: 'today body',
     });
 
-    render(<JournalLibraryWorkspace />);
+    renderWorkspace();
 
     await clickOpenToday();
     const editor = await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 });
@@ -265,7 +286,7 @@ describe('JournalLibraryWorkspace', () => {
       content: 'today body',
     });
 
-    render(<JournalLibraryWorkspace />);
+    renderWorkspace();
 
     await clickOpenToday();
     await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 });
@@ -282,7 +303,7 @@ describe('JournalLibraryWorkspace', () => {
       content: 'today body',
     });
 
-    render(<JournalLibraryWorkspace />);
+    renderWorkspace();
 
     await clickOpenToday();
     await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 });
@@ -316,7 +337,7 @@ describe('JournalLibraryWorkspace', () => {
       ],
     });
 
-    render(<JournalLibraryWorkspace />);
+    renderWorkspace();
 
     expect((await screen.findAllByRole('button', { name: /回到今天|打开今日日记|新建今日日记/ })).length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: '新建笔记' })).not.toBeInTheDocument();
@@ -357,7 +378,7 @@ describe('JournalLibraryWorkspace', () => {
       data: treeWithoutToday,
     });
 
-    render(<JournalLibraryWorkspace />);
+    renderWorkspace();
 
     expect(await screen.findByText('选择一篇日记开始查看')).toBeInTheDocument();
 
@@ -376,7 +397,7 @@ describe('JournalLibraryWorkspace', () => {
       data: treeWithoutToday,
     });
 
-    render(<JournalLibraryWorkspace />);
+    renderWorkspace();
 
     await clickOpenToday();
 
@@ -393,7 +414,7 @@ describe('JournalLibraryWorkspace', () => {
 
     const onNavigate = vi.fn();
 
-    render(<JournalLibraryWorkspace onNavigate={onNavigate} />);
+    renderWorkspace(<JournalLibraryWorkspace onNavigate={onNavigate} />);
 
     await clickOpenToday();
     const modal = await screen.findByRole('dialog');
@@ -434,7 +455,7 @@ describe('JournalLibraryWorkspace', () => {
       },
     });
 
-    render(<JournalLibraryWorkspace />);
+    renderWorkspace();
 
     await clickOpenToday();
 
@@ -443,6 +464,7 @@ describe('JournalLibraryWorkspace', () => {
         date: '2026-03-18',
         lifeLog: '# Today\n\nTemplate body',
         showInLibrary: true,
+        createIfMissing: true,
       });
     });
     await waitFor(() => {
@@ -484,7 +506,7 @@ describe('JournalLibraryWorkspace', () => {
       },
     });
 
-    render(<JournalLibraryWorkspace />);
+    renderWorkspace();
 
     await clickOpenToday();
 
@@ -493,6 +515,7 @@ describe('JournalLibraryWorkspace', () => {
         date: '2026-03-18',
         lifeLog: '',
         showInLibrary: true,
+        createIfMissing: true,
       });
     });
     await waitFor(() => {
@@ -531,7 +554,7 @@ describe('JournalLibraryWorkspace', () => {
         content: 'today body',
       });
 
-    const { container } = render(<JournalLibraryWorkspace />);
+    const { container } = renderWorkspace();
 
     await screen.findByRole('button', { name: /打开今日日记/ });
     expect(container.querySelector('.notes-journal-notice')).toBeNull();
@@ -569,7 +592,7 @@ describe('JournalLibraryWorkspace', () => {
   it('renders an entry back to notes and navigates there', async () => {
     const onNavigate = vi.fn();
 
-    render(<JournalLibraryWorkspace onNavigate={onNavigate} />);
+    renderWorkspace(<JournalLibraryWorkspace onNavigate={onNavigate} />);
 
     const button = await screen.findByRole('button', { name: '笔记文档' });
     fireEvent.click(button);
@@ -594,7 +617,7 @@ describe('JournalLibraryWorkspace', () => {
       content: 'today body',
     });
 
-    render(<JournalLibraryWorkspace />);
+    renderWorkspace();
 
     await clickOpenToday();
 
@@ -604,5 +627,410 @@ describe('JournalLibraryWorkspace', () => {
     expect(
       await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 }),
     ).toHaveValue('today body');
+  });
+
+  it('JNL-01: refreshes tree, meta and clean editor content on DB_UPDATED_EVENT without overwriting dirty draft', async () => {
+    readFileMock.mockResolvedValue({
+      success: true,
+      content: 'initial body',
+    });
+    getMetaMock.mockResolvedValue({
+      success: true,
+      meta: {
+        '2026-03-18': { mood: '平静', starred: false, updatedAt: '2026-03-18T08:00:00.000Z' },
+      },
+    });
+
+    renderWorkspace();
+    await clickOpenToday();
+
+    const editor = await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 });
+    expect(editor).toHaveValue('initial body');
+
+    // Clean state: DB_UPDATED_EVENT with journals value syncs content and meta
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'journals',
+          value: {
+            '2026-03-18': {
+              date: '2026-03-18',
+              lifeLog: 'updated from daily summary',
+              mood: '开心',
+              starred: true,
+              updatedAt: '2026-03-18T09:30:00.000Z',
+            },
+          },
+        },
+      }));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('updated from daily summary');
+    });
+    expect(screen.getByRole('button', { name: '切换当日心情' })).toHaveTextContent('开心');
+    expect(screen.getByRole('button', { name: '取消收藏' })).toHaveAttribute('aria-pressed', 'true');
+
+    // Dirty state: unsaved draft is preserved when DB_UPDATED_EVENT arrives
+    fireEvent.change(screen.getByRole('textbox', { name: 'journal-editor' }), {
+      target: { value: 'unsaved local edit' },
+    });
+
+    readFileMock.mockResolvedValueOnce({
+      success: true,
+      content: 'remote overwrite attempt',
+    });
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: { key: 'journals' },
+      }));
+    });
+
+    expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('unsaved local edit');
+  });
+
+  it('JNL-01: calls invalidateRawDbSnapshot and updates outline updatedAt after writeFile succeeds', async () => {
+    const invalidateSpy = vi.spyOn(dbSnapshot, 'invalidateRawDbSnapshot');
+    readFileMock.mockResolvedValue({
+      success: true,
+      content: 'initial body',
+    });
+    const savedAt = '2026-03-18T14:45:00.000Z';
+    writeFileMock.mockResolvedValue({
+      success: true,
+      updatedAt: savedAt,
+    });
+
+    renderWorkspace();
+    await clickOpenToday();
+
+    const editor = await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 });
+    fireEvent.change(editor, { target: { value: '# Title\n\nupdated body' } });
+
+    await waitFor(() => {
+      expect(writeFileMock).toHaveBeenCalledWith(
+        'C:\\Journals\\2026\\2026-03\\2026-03-18.md',
+        '# Title\n\nupdated body',
+      );
+    });
+    expect(invalidateSpy).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    fireEvent.click(await screen.findByText('显示目录大纲'));
+
+    const expectedFormatted = new Date(savedAt).toLocaleString('zh-CN', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const outline = await screen.findByTestId('notes-outline-rail');
+    expect(within(outline).getByText(expectedFormatted)).toBeInTheDocument();
+  });
+
+  it('JNL-02: prompts 3 choices when applying template to non-empty journal and applies directly when empty', async () => {
+    localStorage.setItem('dailyJournalTemplate', '## 模板段落');
+    readFileMock.mockResolvedValue({
+      success: true,
+      content: '现有正文',
+    });
+
+    renderWorkspace();
+    await clickOpenToday();
+    await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 });
+
+    // 1) 取消不改动
+    const findActiveTemplateDialog = async () => {
+      const dialogs = await screen.findAllByRole('dialog');
+      return dialogs.find((el) => !el.classList.contains('ant-zoom-leave')) ?? dialogs[dialogs.length - 1];
+    };
+
+    fireEvent.click(screen.getByRole('button', { name: '套用或管理日记模板' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '套用日记模板' }));
+    let dialog = await findActiveTemplateDialog();
+    expect(dialog.closest('.paper-modal-compat')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    await waitFor(() => {
+      expect(dialog).toHaveClass('ant-zoom-leave');
+    });
+    expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('现有正文');
+
+    // 2) 追加到末尾
+    fireEvent.click(screen.getByRole('button', { name: '套用或管理日记模板' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '套用日记模板' }));
+    dialog = await findActiveTemplateDialog();
+    fireEvent.click(within(dialog).getByRole('button', { name: '追加到末尾' }));
+    await waitFor(() => {
+      expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('现有正文\n\n## 模板段落');
+    });
+
+    // 3) 覆盖当前内容
+    fireEvent.click(screen.getByRole('button', { name: '套用或管理日记模板' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '套用日记模板' }));
+    dialog = await findActiveTemplateDialog();
+    fireEvent.click(within(dialog).getByRole('button', { name: '覆盖当前内容' }));
+    await waitFor(() => {
+      expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('## 模板段落');
+    });
+
+    // 4) 空正文直接套用，不弹窗
+    fireEvent.change(screen.getByRole('textbox', { name: 'journal-editor' }), { target: { value: '   ' } });
+    const dialogsBeforeEmptyApply = screen.queryAllByRole('dialog').filter(
+      (el) => !el.classList.contains('ant-zoom-leave'),
+    );
+    expect(dialogsBeforeEmptyApply).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: '套用或管理日记模板' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '套用日记模板' }));
+    expect(
+      screen.queryAllByRole('dialog').filter((el) => !el.classList.contains('ant-zoom-leave')),
+    ).toHaveLength(0);
+    expect(screen.getByRole('textbox', { name: 'journal-editor' })).toHaveValue('## 模板段落');
+  });
+
+  it('JNL-03: locks concurrent today creation, disables buttons while pending, and respects dayStartHour', async () => {
+    // 凌晨 02:00，dayStartHour = 4 => 逻辑今天应为 2026-03-17
+    const earlyMorning = new RealDate(2026, 2, 18, 2, 0, 0);
+    class EarlyDate extends RealDate {
+      constructor(...args: ConstructorParameters<typeof Date>) {
+        if (args.length === 0) return earlyMorning;
+        return new RealDate(...args);
+      }
+      static now() {
+        return earlyMorning.getTime();
+      }
+    }
+    globalThis.Date = EarlyDate as unknown as DateConstructor;
+    vi.spyOn(settingsSnapshot, 'readSettingsSnapshot').mockResolvedValue(
+      mergeSettings({ schedule: { dayStartHour: 4 } }),
+    );
+
+    const treeOnly16 = [
+      {
+        key: 'C:\\Journals\\2026',
+        title: '2026',
+        isLeaf: false,
+        type: 'directory',
+        children: [
+          {
+            key: 'C:\\Journals\\2026\\2026-03',
+            title: '2026-03',
+            isLeaf: false,
+            type: 'directory',
+            children: [
+              {
+                key: 'C:\\Journals\\2026\\2026-03\\2026-03-16.md',
+                title: '2026-03-16.md',
+                isLeaf: true,
+                type: 'file',
+              },
+            ],
+          },
+        ],
+      },
+    ];
+
+    readDirMock.mockResolvedValue({
+      success: true,
+      rootPath: 'C:\\Journals',
+      data: treeOnly16,
+      todayDate: '2026-03-17',
+    });
+
+    let resolveUpsert!: (val: unknown) => void;
+    upsertEntryMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveUpsert = resolve;
+      }),
+    );
+
+    const { container } = renderWorkspace();
+    const newBtn = (await screen.findByRole('button', { name: '新建今日日记' })) as HTMLButtonElement;
+    const emptyTodayBtn = screen.getByRole('button', { name: '回到今天' }) as HTMLButtonElement;
+
+    fireEvent.click(newBtn);
+    fireEvent.click(emptyTodayBtn);
+    fireEvent.click(newBtn);
+
+    await waitFor(() => {
+      expect(upsertEntryMock).toHaveBeenCalledTimes(1);
+    });
+    expect(upsertEntryMock).toHaveBeenCalledWith({
+      date: '2026-03-17',
+      lifeLog: '',
+      showInLibrary: true,
+      createIfMissing: true,
+    });
+    expect(container.querySelector('#notes-new-btn')).toBeDisabled();
+    expect(screen.getByRole('button', { name: '回到今天' })).toBeDisabled();
+
+    readDirMock.mockResolvedValue({
+      success: true,
+      rootPath: 'C:\\Journals',
+      data: treeData,
+      todayDate: '2026-03-17',
+    });
+    readFileMock.mockResolvedValue({ success: true, content: '' });
+
+    await act(async () => {
+      resolveUpsert({
+        success: true,
+        filePath: 'C:\\Journals\\2026\\2026-03\\2026-03-17.md',
+        journal: { date: '2026-03-17', lifeLog: '', showInLibrary: true, updatedAt: '2026-03-17T18:00:00.000Z' },
+      });
+    });
+
+    await waitFor(() => {
+      expect(container.querySelector('#notes-new-btn')).not.toBeDisabled();
+    });
+    expect(readFileMock).toHaveBeenCalledWith('C:\\Journals\\2026\\2026-03\\2026-03-17.md');
+  });
+
+  it('JNL-04: serializes meta updates without bounce-back, shows error on failure, and refreshes getMeta even when tree length is unchanged', async () => {
+    const errorSpy = vi.spyOn(message, 'error').mockImplementation(() => undefined as any);
+    readFileMock.mockResolvedValue({
+      success: true,
+      content: 'today body',
+    });
+    getMetaMock
+      .mockResolvedValueOnce({
+        success: true,
+        meta: { '2026-03-18': { mood: '平静', starred: false } },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        meta: { '2026-03-18': { mood: '充实', starred: true } },
+      });
+
+    let resolveFirstMeta!: (val: unknown) => void;
+    let resolveSecondMeta!: (val: unknown) => void;
+    updateMetaMock
+      .mockImplementationOnce(() => new Promise((r) => { resolveFirstMeta = r; }))
+      .mockImplementationOnce(() => new Promise((r) => { resolveSecondMeta = r; }))
+      .mockResolvedValueOnce({ success: false, error: '日记不存在' });
+
+    renderWorkspace();
+    await clickOpenToday();
+    await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 });
+
+    // 连点星标：先收藏再取消收藏
+    fireEvent.click(screen.getByRole('button', { name: '收藏此日记' }));
+    fireEvent.click(screen.getByRole('button', { name: '取消收藏' }));
+
+    await waitFor(() => {
+      expect(updateMetaMock).toHaveBeenCalledTimes(1);
+    });
+    expect(updateMetaMock).toHaveBeenNthCalledWith(1, { date: '2026-03-18', starred: true });
+
+    await act(async () => {
+      resolveFirstMeta({ success: true, updatedAt: '2026-03-18T12:01:00.000Z' });
+    });
+
+    await waitFor(() => {
+      expect(updateMetaMock).toHaveBeenCalledTimes(2);
+    });
+    expect(updateMetaMock).toHaveBeenNthCalledWith(2, { date: '2026-03-18', starred: false });
+
+    await act(async () => {
+      resolveSecondMeta({ success: true, updatedAt: '2026-03-18T12:02:00.000Z' });
+    });
+
+    expect(screen.getByRole('button', { name: '收藏此日记' })).toHaveAttribute('aria-pressed', 'false');
+
+    // 失败时给出错误反馈并回滚
+    fireEvent.click(screen.getByRole('button', { name: '收藏此日记' }));
+    await waitFor(() => {
+      expect(errorSpy).toHaveBeenCalledWith('日记不存在');
+    });
+    expect(screen.getByRole('button', { name: '收藏此日记' })).toHaveAttribute('aria-pressed', 'false');
+
+    // 即使 fileTree.length 不变（始终为 1），刷新依然重新拉取 getMeta
+    fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
+    fireEvent.click(await screen.findByText('刷新'));
+    await waitFor(() => {
+      expect(getMetaMock).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByRole('button', { name: '切换当日心情' })).toHaveTextContent('充实');
+  });
+
+  it('JNL-05: counts combined mood+search results, resets mood on openToday, and renders 清空搜索 DSButton in empty stage', async () => {
+    getMetaMock.mockResolvedValue({
+      success: true,
+      meta: {
+        '2026-03-18': { mood: '平静', starred: false },
+        '2026-03-17': { mood: '开心', starred: false },
+      },
+    });
+    searchMock.mockResolvedValue({
+      success: true,
+      results: [
+        {
+          path: 'C:\\Journals\\2026\\2026-03\\2026-03-17.md',
+          title: '2026-03-17.md',
+          relativePath: '2026\\2026-03\\2026-03-17.md',
+          matchType: 'content',
+          excerpt: 'match',
+        },
+      ],
+    });
+    readFileMock.mockResolvedValue({ success: true, content: 'today body' });
+
+    const { container } = renderWorkspace();
+    await screen.findByText('选择一篇日记开始查看');
+
+    // 选心情「思考」+ 搜索 => 组合过滤实际叶子为 0，摘要显示 0 条而非 1 条
+    fireEvent.click(container.querySelector('[data-notes-mood="思考"]')!);
+    fireEvent.change(openJournalSearch(), { target: { value: 'match' } });
+
+    await waitFor(() => {
+      expect(screen.getByText('搜索结果 0 条')).toBeInTheDocument();
+    });
+
+    // 主区空态下有配套「清空搜索」DSButton
+    const emptyStage = container.querySelector('.notes-empty-stage') as HTMLElement;
+    const clearSearchBtn = within(emptyStage).getByRole('button', { name: '清空搜索' });
+    fireEvent.click(clearSearchBtn);
+    expect(screen.queryByText('搜索结果 0 条')).not.toBeInTheDocument();
+
+    // 回到今天时同步重置 mood 筛选为全部，确保今日日记在树中可见
+    await clickOpenToday();
+    expect(container.querySelector('.notes-filter-chip[aria-pressed="true"]')).toHaveTextContent('全部');
+    expect(await screen.findByRole('textbox', { name: 'journal-editor' }, { timeout: 5000 })).toHaveValue('today body');
+  });
+
+  it('JNL-07: hides outline when no file is active, disables outline menu item, and resets outline activeIndex on file switch', async () => {
+    localStorage.setItem('notesOutlineOpen', 'true');
+    readFileMock
+      .mockResolvedValueOnce({
+        success: true,
+        content: '# 第一节\n\n内容一',
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        content: '# 第二节\n\n内容二',
+      });
+
+    renderWorkspace();
+    expect(await screen.findByText('选择一篇日记开始查看')).toBeInTheDocument();
+
+    // 未打开任何日记时，不渲染大纲栏
+    expect(screen.queryByTestId('notes-outline-rail')).not.toBeInTheDocument();
+
+    // 打开第一篇，大纲出现并可高亮目录项
+    fireEvent.click(screen.getByRole('button', { name: /2026-03-18/ }));
+    const outline1 = await screen.findByTestId('notes-outline-rail');
+    const heading1 = within(outline1).getByTestId('notes-outline-link');
+    fireEvent.click(heading1);
+    expect(heading1).toHaveClass('is-active');
+
+    // 切换到第二篇，大纲重置 activeIndex
+    fireEvent.click(screen.getByRole('button', { name: /2026-03-17/ }));
+    await waitFor(() => {
+      expect(screen.getByTestId('active-journal-path')).toHaveTextContent('2026-03-17.md');
+    });
+    const outline2 = await screen.findByTestId('notes-outline-rail');
+    const heading2 = within(outline2).getByTestId('notes-outline-link');
+    expect(heading2).toHaveTextContent('第二节');
+    expect(heading2).not.toHaveClass('is-active');
   });
 });

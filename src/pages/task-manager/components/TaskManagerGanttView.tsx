@@ -201,23 +201,22 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
     }, new Map());
 
     const buildSegment = (task: Task) => {
-      const startValue = task.startDate || task.planDate || task.endDate;
-      const endValue = task.endDate || task.startDate || task.planDate;
-      if (!startValue || !endValue) return null;
+      const bounds = getTaskDateBounds(task);
+      if (!bounds) return null;
 
-      const taskStart = dayjs(startValue);
-      const taskEnd = dayjs(endValue);
+      const { start: taskStart, end: taskEnd } = bounds;
       if (taskEnd.isBefore(startDate, 'day') || taskStart.isAfter(viewEnd, 'day')) return null;
 
       const visibleStart = taskStart.isBefore(startDate, 'day') ? startDate : taskStart;
       const visibleEnd = taskEnd.isAfter(viewEnd, 'day') ? viewEnd : taskEnd;
       const startOffset = visibleStart.diff(startDate, 'day');
-      const durationDays = visibleEnd.diff(visibleStart, 'day') + 1;
+      const durationDays = Math.max(1, visibleEnd.diff(visibleStart, 'day') + 1);
+      const normalizedStartValue = taskStart.format('YYYY-MM-DD');
 
       return {
         id: task.id,
         task,
-        startValue,
+        startValue: normalizedStartValue,
         startOffset,
         endOffset: startOffset + durationDays - 1,
         left: labelColumnWidth + startOffset * cellWidth + 4,
@@ -288,30 +287,91 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
   const rowsHeight = rows.reduce((sum, row) => sum + row.rowHeight, 0);
   const contentHeight = headerHeight + Math.max(rowsHeight, 220);
 
-  const handleLabelResizeStart = (event: React.MouseEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
 
-    const startX = event.clientX;
+  useEffect(() => () => {
+    resizeCleanupRef.current?.();
+  }, []);
+
+  const beginLabelResize = (
+    startX: number,
+    target: HTMLElement,
+    pointerId?: number,
+  ) => {
+    resizeCleanupRef.current?.();
+
     const startWidth = labelColumnWidth;
     setIsResizing(true);
 
-    const onMouseMove = (moveEvent: MouseEvent) => {
+    if (typeof pointerId === 'number') {
+      try {
+        target.setPointerCapture?.(pointerId);
+      } catch {
+        // ignore pointer capture failures in unsupported environments
+      }
+    }
+
+    const updateWidth = (clientX: number) => {
       const nextWidth = Math.max(
         MIN_GANTT_LABEL_COLUMN_WIDTH,
-        Math.min(MAX_GANTT_LABEL_COLUMN_WIDTH, startWidth + (moveEvent.clientX - startX)),
+        Math.min(MAX_GANTT_LABEL_COLUMN_WIDTH, startWidth + (clientX - startX)),
       );
       setLabelColumnWidth(nextWidth);
     };
 
-    const onMouseUp = () => {
+    const onPointerMove = (moveEvent: PointerEvent) => updateWidth(moveEvent.clientX);
+    const onMouseMove = (moveEvent: MouseEvent) => updateWidth(moveEvent.clientX);
+
+    const stopResize = () => {
+      if (typeof pointerId === 'number') {
+        try {
+          if (target.hasPointerCapture?.(pointerId)) {
+            target.releasePointerCapture?.(pointerId);
+          }
+        } catch {
+          // ignore release failures
+        }
+      }
       setIsResizing(false);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', stopResize);
+      window.removeEventListener('pointercancel', stopResize);
       window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('mouseup', stopResize);
+      window.removeEventListener('blur', stopResize);
+      window.removeEventListener('keydown', onKeyDown);
+      if (resizeCleanupRef.current === stopResize) {
+        resizeCleanupRef.current = null;
+      }
     };
 
+    const onKeyDown = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key === 'Escape') {
+        stopResize();
+      }
+    };
+
+    resizeCleanupRef.current = stopResize;
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', stopResize);
+    window.addEventListener('pointercancel', stopResize);
     window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('mouseup', stopResize);
+    window.addEventListener('blur', stopResize);
+    window.addEventListener('keydown', onKeyDown);
+  };
+
+  const handleLabelPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    beginLabelResize(event.clientX, event.currentTarget, event.pointerId);
+  };
+
+  const handleLabelMouseDown = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (resizeCleanupRef.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    beginLabelResize(event.clientX, event.currentTarget);
   };
 
   return (
@@ -396,7 +456,8 @@ const TaskManagerGanttView: React.FC<TaskManagerGanttViewProps> = ({
                 aria-label="调整任务列宽"
                 aria-orientation="vertical"
                 className="task-manager-gantt__resize-handle"
-                onMouseDown={handleLabelResizeStart}
+                onPointerDown={handleLabelPointerDown}
+                onMouseDown={handleLabelMouseDown}
               />
             </div>
             {allDates.map((date) => {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { InputNumber, Slider, Row, Col } from 'antd';
 import dayjs from 'dayjs';
 import {
@@ -10,6 +10,7 @@ import { normalizeDailyWaterRecord } from '../../../commands/waterModel';
 import { updateUserSettings } from '../../../commands/settings';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import type { DailyWater, DietRecord } from '../../../types';
+import { isLogicalToday } from '../../../utils/logicalDate';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import { FEELING_LABELS } from '../../../constants/diet';
 import { PaperModal } from '../../../components/paper';
@@ -26,6 +27,19 @@ import waterCupAsset from '../../../assets/home-v1/cards/imgImageDszeNxMpTIq2ALr
 
 const WATER_CUP_ML = 200;
 const WATER_GOAL_PRESETS = [1500, 2000, 2500, 3000];
+const FALLBACK_WATER_GOAL = 2000;
+const MAX_WATER_CUPS_DISPLAY = 30;
+
+const resolvePositiveWaterGoal = (value: unknown, fallback = FALLBACK_WATER_GOAL): number => {
+  const safeFallback =
+    typeof fallback === 'number' && Number.isFinite(fallback) && fallback > 0
+      ? fallback
+      : FALLBACK_WATER_GOAL;
+
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? value
+    : safeFallback;
+};
 
 interface WaterTrackerProps {
   date: string;
@@ -36,86 +50,14 @@ const waterRecordCacheByDate = new Map<string, DailyWater>();
 const buildEmptyWaterRecord = (date: string, goal: number): DailyWater => normalizeDailyWaterRecord(
   {
     date,
-    goal,
+    goal: resolvePositiveWaterGoal(goal),
     intakes: [],
   },
-  goal,
+  resolvePositiveWaterGoal(goal),
 );
 
-const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
-  const [waterRecord, setWaterRecord] = useState<DailyWater>(() => (
-    waterRecordCacheByDate.get(date) ?? buildEmptyWaterRecord(date, 2000)
-  ));
-  const [isHydrated, setIsHydrated] = useState(() => waterRecordCacheByDate.has(date));
-  const [isGoalModalVisible, setIsGoalModalVisible] = useState(false);
-  const [targetGoal, setTargetGoal] = useState(2000);
-  const [pendingCupAdjust, setPendingCupAdjust] = useState(false);
-  const [feelingCounts, setFeelingCounts] = useState<Array<[string, number]>>([]);
-  const { showToast } = useHealthToast();
-  const intakeScrollbar = useTransientScrollbar();
-
-  const fetchWater = useCallback(async () => {
-    try {
-      const db = await getDB();
-      const settingGoal = db.settings?.diet?.dailyWaterGoal || 2000;
-      const recordInDb = db.waterRecords.find(
-        (record) => record.date === date && isActiveSyncEntity(record),
-      );
-
-      const nextRecord = recordInDb
-        ? normalizeDailyWaterRecord(recordInDb, settingGoal)
-        : buildEmptyWaterRecord(date, settingGoal);
-      waterRecordCacheByDate.set(date, nextRecord);
-      setWaterRecord(nextRecord);
-      setIsHydrated(true);
-
-      // 当日餐后感受计数（原型 feelingEntries 32261-32266：按首次出现顺序聚合）
-      const counts = new Map<string, number>();
-      (db.dietRecords as DietRecord[] | undefined)?.forEach((record) => {
-        if (record.date !== date || record.deletedAt || !record.feeling) return;
-        const label = FEELING_LABELS[record.feeling] || record.feeling;
-        counts.set(label, (counts.get(label) ?? 0) + 1);
-      });
-      setFeelingCounts(Array.from(counts.entries()));
-    } catch (error) {
-      console.error('Failed to fetch water record:', error);
-      setIsHydrated(true);
-    }
-  }, [date]);
-
-  useEffect(() => {
-    const cachedRecord = waterRecordCacheByDate.get(date);
-    if (cachedRecord) {
-      setWaterRecord(cachedRecord);
-      setIsHydrated(true);
-    } else {
-      setWaterRecord(buildEmptyWaterRecord(date, 2000));
-      setIsHydrated(false);
-    }
-
-    void fetchWater();
-
-    const handleDbUpdate = (event: Event) => {
-      const detail = (event as CustomEvent).detail;
-      if (detail.key === 'waterRecords' || detail.key === 'dietRecords') {
-        void fetchWater();
-      }
-    };
-
-    window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);
-    return () => window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
-  }, [date, fetchWater]);
-
-  const goal = waterRecord.goal || 2000;
-  const amount = waterRecord.amount || 0;
-  const rawPercent = Math.round((amount / goal) * 100);
-  const reached = amount >= goal;
-  const remainMl = Math.max(0, goal - amount);
-  const remainCups = Math.ceil(remainMl / WATER_CUP_ML);
-  const cupCount = Math.max(1, Math.round(goal / WATER_CUP_ML));
-  const filledCups = Math.min(cupCount, Math.round(amount / WATER_CUP_ML));
-
-  const activeIntakes = [...(waterRecord.intakes || [])]
+const sortActiveIntakesDesc = (record: DailyWater) =>
+  [...(record.intakes || [])]
     .filter((intake) => !intake.deletedAt)
     .sort(
       (left, right) =>
@@ -123,85 +65,223 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         || right.intakeId.localeCompare(left.intakeId),
     );
 
-  const addWater = async (nextAmount: number, label?: string) => {
+const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
+  const [waterRecord, setWaterRecord] = useState<DailyWater>(() => (
+    waterRecordCacheByDate.get(date) ?? buildEmptyWaterRecord(date, FALLBACK_WATER_GOAL)
+  ));
+  const [isHydrated, setIsHydrated] = useState(() => waterRecordCacheByDate.has(date));
+  const [isGoalModalVisible, setIsGoalModalVisible] = useState(false);
+  const [targetGoal, setTargetGoal] = useState(FALLBACK_WATER_GOAL);
+  const [feelingCounts, setFeelingCounts] = useState<Array<[string, number]>>([]);
+  const [dayStartHour, setDayStartHour] = useState(0);
+  const { showToast } = useHealthToast();
+  const intakeScrollbar = useTransientScrollbar();
+
+  const activeDateRef = useRef(date);
+  activeDateRef.current = date;
+  const latestFetchSeqRef = useRef(0);
+  const latestWaterRecordRef = useRef<DailyWater>(waterRecord);
+  latestWaterRecordRef.current = waterRecord;
+  const waterMutationQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  const enqueueWaterMutation = useCallback((task: () => Promise<void>) => {
+    const run = waterMutationQueueRef.current.then(task, task);
+    waterMutationQueueRef.current = run.catch(() => {});
+    return run;
+  }, []);
+
+  const commitWaterRecord = useCallback((targetDate: string, nextRecord: DailyWater) => {
+    waterRecordCacheByDate.set(targetDate, nextRecord);
+    if (activeDateRef.current === targetDate) {
+      latestWaterRecordRef.current = nextRecord;
+      setWaterRecord(nextRecord);
+      setIsHydrated(true);
+    }
+  }, []);
+
+  const fetchWater = useCallback(async (isCancelled?: () => boolean) => {
+    const requestId = ++latestFetchSeqRef.current;
+    const targetDate = date;
     try {
       const db = await getDB();
-      const defaultGoal = waterRecord.goal || db.settings?.diet?.dailyWaterGoal || 2000;
-      const { record } = await addWaterIntake(
-        {
-          date,
-          amount: nextAmount,
-          time: dayjs().format('HH:mm'),
-        },
-        {
-          defaultGoal,
-        },
+      if (isCancelled?.() || latestFetchSeqRef.current !== requestId || activeDateRef.current !== targetDate) {
+        return;
+      }
+      const settingGoal = resolvePositiveWaterGoal(db.settings?.diet?.dailyWaterGoal);
+      const recordInDb = (db.waterRecords ?? []).find(
+        (record) => record.date === targetDate && isActiveSyncEntity(record),
       );
 
-      waterRecordCacheByDate.set(date, record);
-      setWaterRecord(record);
-      setIsHydrated(true);
-      showToast(label ?? `已记录 +${nextAmount} mL`);
+      const nextRecord = recordInDb
+        ? normalizeDailyWaterRecord(recordInDb, settingGoal)
+        : buildEmptyWaterRecord(targetDate, settingGoal);
+      commitWaterRecord(targetDate, nextRecord);
+      setDayStartHour(db.settings?.schedule?.dayStartHour ?? 0);
 
-      if (waterRecord.amount < waterRecord.goal && record.amount >= record.goal) {
-        showToast('当日饮水已达标 🎉');
-      }
+      // 当日餐后感受计数（原型 feelingEntries 32261-32266：按首次出现顺序聚合）
+      const counts = new Map<string, number>();
+      (db.dietRecords as DietRecord[] | undefined)?.forEach((record) => {
+        if (record.date !== targetDate || record.deletedAt || !record.feeling) return;
+        const label = FEELING_LABELS[record.feeling] || record.feeling;
+        counts.set(label, (counts.get(label) ?? 0) + 1);
+      });
+      setFeelingCounts(Array.from(counts.entries()));
     } catch (error) {
-      console.error(error);
-      showToast('记录失败');
+      if (!isCancelled?.() && latestFetchSeqRef.current === requestId && activeDateRef.current === targetDate) {
+        console.error('Failed to fetch water record:', error);
+        setIsHydrated(true);
+      }
+    }
+  }, [commitWaterRecord, date]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const isCancelled = () => cancelled;
+    const cachedRecord = waterRecordCacheByDate.get(date);
+    if (cachedRecord) {
+      latestWaterRecordRef.current = cachedRecord;
+      setWaterRecord(cachedRecord);
+      setIsHydrated(true);
+    } else {
+      const empty = buildEmptyWaterRecord(date, FALLBACK_WATER_GOAL);
+      latestWaterRecordRef.current = empty;
+      setWaterRecord(empty);
+      setIsHydrated(false);
+    }
+
+    void fetchWater(isCancelled);
+
+    const handleDbUpdate = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { key?: string } | undefined;
+      if (!detail || !detail.key || detail.key === 'waterRecords' || detail.key === 'settings') {
+        waterRecordCacheByDate.clear();
+        void fetchWater(isCancelled);
+        return;
+      }
+      if (detail.key === 'dietRecords') {
+        void fetchWater(isCancelled);
+      }
+    };
+
+    window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
+    };
+  }, [date, fetchWater]);
+
+  const isToday = isLogicalToday(date, dayStartHour);
+  const goal = resolvePositiveWaterGoal(waterRecord.goal);
+  const amount = Math.max(0, Number.isFinite(waterRecord.amount) ? waterRecord.amount : 0);
+  const rawPercent = Math.round((amount / goal) * 100);
+  const reached = amount >= goal;
+  const remainMl = Math.max(0, goal - amount);
+  const remainCups = Math.ceil(remainMl / WATER_CUP_ML);
+  const cupCount = Math.max(1, Math.round(goal / WATER_CUP_ML));
+  const filledCups = Math.min(cupCount, Math.round(amount / WATER_CUP_ML));
+  const renderedCupCount = Math.min(MAX_WATER_CUPS_DISPLAY, cupCount);
+
+  const activeIntakes = sortActiveIntakesDesc(waterRecord);
+
+  const performAddWater = async (targetDate: string, nextAmount: number, label?: string) => {
+    const currentSnapshot =
+      activeDateRef.current === targetDate
+        ? latestWaterRecordRef.current
+        : (waterRecordCacheByDate.get(targetDate) ?? buildEmptyWaterRecord(targetDate, FALLBACK_WATER_GOAL));
+    const db = await getDB();
+    const defaultGoal = resolvePositiveWaterGoal(
+      currentSnapshot.goal,
+      resolvePositiveWaterGoal(db.settings?.diet?.dailyWaterGoal),
+    );
+    const { record } = await addWaterIntake(
+      {
+        date: targetDate,
+        amount: nextAmount,
+        time: dayjs().format('HH:mm'),
+      },
+      {
+        defaultGoal,
+      },
+    );
+
+    latestFetchSeqRef.current += 1;
+    commitWaterRecord(targetDate, record);
+    showToast(label ?? `已记录 +${nextAmount} mL`);
+
+    if (currentSnapshot.amount < defaultGoal && record.amount >= defaultGoal) {
+      showToast('当日饮水已达标 🎉');
     }
   };
 
-  const applyWaterGoal = async (nextGoal: number, viaPreset: boolean) => {
-    try {
-      const db = await getDB();
+  const addWater = (nextAmount: number, label?: string) => {
+    const targetDate = date;
+    return enqueueWaterMutation(async () => {
+      try {
+        await performAddWater(targetDate, nextAmount, label);
+      } catch (error) {
+        console.error(error);
+        showToast('记录失败');
+      }
+    });
+  };
 
-      await updateUserSettings({
-        diet: {
-          dailyWaterGoal: nextGoal,
-        },
-      });
+  const applyWaterGoal = (nextGoal: number, viaPreset: boolean) => {
+    const targetDate = date;
+    const safeGoal = resolvePositiveWaterGoal(nextGoal, goal);
+    return enqueueWaterMutation(async () => {
+      try {
+        const db = await getDB();
 
-      const recordInDb = db.waterRecords.find(
-        (record) => record.date === date && isActiveSyncEntity(record),
-      );
-      if (recordInDb) {
-        const { record } = await setWaterGoal(
-          {
-            date,
-            goal: nextGoal,
+        await updateUserSettings({
+          diet: {
+            dailyWaterGoal: safeGoal,
           },
-          {
-            defaultGoal: nextGoal,
-          },
+        });
+
+        const recordInDb = (db.waterRecords ?? []).find(
+          (record) => record.date === targetDate && isActiveSyncEntity(record),
         );
-        waterRecordCacheByDate.set(date, record);
-        setWaterRecord(record);
-      } else {
-        setWaterRecord((previous) => {
+        latestFetchSeqRef.current += 1;
+        if (recordInDb) {
+          const { record } = await setWaterGoal(
+            {
+              date: targetDate,
+              goal: safeGoal,
+            },
+            {
+              defaultGoal: safeGoal,
+            },
+          );
+          commitWaterRecord(targetDate, record);
+        } else {
+          const previous =
+            activeDateRef.current === targetDate
+              ? latestWaterRecordRef.current
+              : (waterRecordCacheByDate.get(targetDate) ?? buildEmptyWaterRecord(targetDate, safeGoal));
           const nextRecord = normalizeDailyWaterRecord(
             {
               ...previous,
-              goal: nextGoal,
+              goal: safeGoal,
               goalUpdatedAt: new Date().toISOString(),
             },
-            nextGoal,
+            safeGoal,
           );
-          waterRecordCacheByDate.set(date, nextRecord);
-          return nextRecord;
-        });
-      }
+          commitWaterRecord(targetDate, nextRecord);
+        }
 
-      showToast(`每日饮水目标已调整为 ${nextGoal} mL`);
-      void fetchWater();
-    } catch (error) {
-      console.error(error);
-      showToast('更新失败');
-    } finally {
-      if (!viaPreset) {
-        setIsGoalModalVisible(false);
+        showToast(`每日饮水目标已调整为 ${safeGoal} mL`);
+        if (activeDateRef.current === targetDate) {
+          void fetchWater();
+        }
+      } catch (error) {
+        console.error(error);
+        showToast('更新失败');
+      } finally {
+        if (!viaPreset) {
+          setIsGoalModalVisible(false);
+        }
       }
-    }
+    });
   };
 
   const cycleWaterGoal = () => {
@@ -211,65 +291,68 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
   };
 
   /** 水杯点击置量（原型 JS 32471-32477）：第 N 杯置到 N×200；已高于该量时逐笔回退软删最近 intake。 */
-  const setCupAmount = async (targetMl: number) => {
-    if (pendingCupAdjust) return;
-    if (amount < targetMl) {
-      await addWater(targetMl - amount, `已置水量到 ${targetMl} mL`);
-      return;
-    }
-    if (amount === targetMl) return;
+  const setCupAmount = (targetMl: number) => {
+    const targetDate = date;
+    return enqueueWaterMutation(async () => {
+      try {
+        let current =
+          activeDateRef.current === targetDate
+            ? latestWaterRecordRef.current
+            : (waterRecordCacheByDate.get(targetDate) ?? buildEmptyWaterRecord(targetDate, FALLBACK_WATER_GOAL));
+        const currentAmount = Math.max(0, Number.isFinite(current.amount) ? current.amount : 0);
 
-    setPendingCupAdjust(true);
-    try {
-      let current = waterRecord;
-      let guard = 0;
-      while (current.amount > targetMl && guard < 50) {
-        const newestIntake = [...(current.intakes || [])]
-          .filter((intake) => !intake.deletedAt)
-          .sort(
-            (left, right) =>
-              right.createdAt.localeCompare(left.createdAt)
-              || right.intakeId.localeCompare(left.intakeId),
-          )[0];
-        if (!newestIntake) break;
-        const { changed, record } = await softDeleteWaterIntake({ date, intakeId: newestIntake.intakeId });
-        if (!changed) break;
-        current = record;
-        guard += 1;
+        if (currentAmount < targetMl) {
+          await performAddWater(targetDate, targetMl - currentAmount, `已置水量到 ${targetMl} mL`);
+          return;
+        }
+        if (currentAmount === targetMl) return;
+
+        let guard = 0;
+        while (current.amount > targetMl && guard < 50) {
+          const newestIntake = sortActiveIntakesDesc(current)[0];
+          if (!newestIntake) break;
+          const { changed, record } = await softDeleteWaterIntake({ date: targetDate, intakeId: newestIntake.intakeId });
+          if (!changed) break;
+          current = record;
+          guard += 1;
+        }
+        latestFetchSeqRef.current += 1;
+        commitWaterRecord(targetDate, current);
+        showToast(`已回退水量到 ${current.amount} mL`);
+      } catch (error) {
+        console.error(error);
+        showToast('撤回失败');
       }
-      waterRecordCacheByDate.set(date, current);
-      setWaterRecord(current);
-      setIsHydrated(true);
-      showToast(`已回退水量到 ${current.amount} mL`);
-    } catch (error) {
-      console.error(error);
-      showToast('撤回失败');
-    } finally {
-      setPendingCupAdjust(false);
-    }
+    });
   };
 
   /** 撤回最近一笔真实饮水记录（既有 softDeleteWaterIntake 能力）。 */
-  const undoLatestIntake = async () => {
-    const newestIntake = activeIntakes[0];
-    if (!newestIntake) return;
-    try {
-      const { changed, record } = await softDeleteWaterIntake({
-        date,
-        intakeId: newestIntake.intakeId,
-      });
-      if (!changed) {
-        showToast('这条饮水记录已不存在');
-        return;
+  const undoLatestIntake = () => {
+    const targetDate = date;
+    return enqueueWaterMutation(async () => {
+      const current =
+        activeDateRef.current === targetDate
+          ? latestWaterRecordRef.current
+          : (waterRecordCacheByDate.get(targetDate) ?? buildEmptyWaterRecord(targetDate, FALLBACK_WATER_GOAL));
+      const newestIntake = sortActiveIntakesDesc(current)[0];
+      if (!newestIntake) return;
+      try {
+        const { changed, record } = await softDeleteWaterIntake({
+          date: targetDate,
+          intakeId: newestIntake.intakeId,
+        });
+        if (!changed) {
+          showToast('这条饮水记录已不存在');
+          return;
+        }
+        latestFetchSeqRef.current += 1;
+        commitWaterRecord(targetDate, record);
+        showToast(`已撤回 ${newestIntake.amount} mL 饮水记录`);
+      } catch (error) {
+        console.error(error);
+        showToast('撤回失败');
       }
-      waterRecordCacheByDate.set(date, record);
-      setWaterRecord(record);
-      setIsHydrated(true);
-      showToast(`已撤回 ${newestIntake.amount} mL 饮水记录`);
-    } catch (error) {
-      console.error(error);
-      showToast('撤回失败');
-    }
+    });
   };
 
   return (
@@ -284,7 +367,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         <header className="section-head">
           <div className="section-head__title">
             <img className="board-glyph" src={waterCupAsset} alt="" />
-            <h3>{date === dayjs().format('YYYY-MM-DD') ? '今日饮水' : '当日饮水'}</h3>
+            <h3>{isToday ? '今日饮水' : '当日饮水'}</h3>
           </div>
           <div className="water-head-meta">
             <button
@@ -327,12 +410,12 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
 
         <p className="water-hint">
           {reached
-            ? `已完成今日补水目标${rawPercent > 100 ? `（${rawPercent}%）` : ''}，保持均匀小口喝水节奏即可。`
+            ? `已完成${isToday ? '今日' : '当日'}补水目标${rawPercent > 100 ? `（${rawPercent}%）` : ''}，保持均匀小口喝水节奏即可。`
             : `距目标还差 ${remainMl} mL（约 ${remainCups} 杯），点下方水杯或快捷按钮即可补记。`}
         </p>
 
         <div className="water-cups" data-testid="water-cups">
-          {Array.from({ length: cupCount }, (_, index) => (
+          {Array.from({ length: renderedCupCount }, (_, index) => (
             <button
               key={index + 1}
               type="button"
@@ -365,7 +448,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
 
         {feelingCounts.length > 0 ? (
           <div className="diet-digest" data-testid="diet-digest">
-            <span className="diet-digest__head">{date === dayjs().format('YYYY-MM-DD') ? '今日餐后感受' : '当日餐后感受'}</span>
+            <span className="diet-digest__head">{isToday ? '今日餐后感受' : '当日餐后感受'}</span>
             <p className="diet-digest__summary">
               {feelingCounts.map(([label, count]) => `${label} ${count} 餐`).join(' · ')}
             </p>
@@ -379,7 +462,7 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
         {!isHydrated ? null : (
           <header className="section-head water-intake-panel__head">
             <div className="section-head__title">
-              <h3>{date === dayjs().format('YYYY-MM-DD') ? '今日饮水记录' : '当日饮水记录'}</h3>
+              <h3>{isToday ? '今日饮水记录' : '当日饮水记录'}</h3>
             </div>
             <div className="section-head__meta">共 {activeIntakes.length} 次</div>
           </header>
@@ -408,25 +491,25 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                     data-testid={`water-intake-delete-${intake.intakeId}`}
                     aria-label={`删除 ${intake.time} 的 ${intake.amount} mL 记录`}
                     onClick={() => {
-                      void (async () => {
+                      const targetDate = date;
+                      void enqueueWaterMutation(async () => {
                         try {
                           const { changed, record } = await softDeleteWaterIntake({
-                            date,
+                            date: targetDate,
                             intakeId: intake.intakeId,
                           });
                           if (!changed) {
                             showToast('这条饮水记录已不存在');
                             return;
                           }
-                          waterRecordCacheByDate.set(date, record);
-                          setWaterRecord(record);
-                          setIsHydrated(true);
+                          latestFetchSeqRef.current += 1;
+                          commitWaterRecord(targetDate, record);
                           showToast('已撤销这次饮水记录');
                         } catch (error) {
                           console.error(error);
                           showToast('删除失败');
                         }
-                      })();
+                      });
                     }}
                   >
                     ×
@@ -436,7 +519,9 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
             </div>
           ) : (
             <span className="water-intake-note">
-              {isHydrated ? '今天还没有记录饮水，先喝第一口吧。' : ''}
+              {isHydrated
+                ? (isToday ? '今天还没有记录饮水，先喝第一口吧。' : '当天还没有记录饮水，先喝第一口吧。')
+                : ''}
             </span>
           )}
         </div>

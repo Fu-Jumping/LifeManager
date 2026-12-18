@@ -23,10 +23,16 @@ import CalendarInspector, {
   type CalendarInspectorSelection,
 } from './components/CalendarInspector';
 import {
+  computeTimeRangeDurationMinutes,
+  computeWrappedEndTime,
+  findFirstAvailableSlot,
   getSemesterWeek,
   getWeekRange,
+  parseTimeToMinutes,
+  pickActiveCurrentSemester,
   resolveActiveCourseSessionsForWeek,
 } from './utils';
+import { formatLogicalDate, resolveLogicalDate } from '../../utils/logicalDate';
 import PageLoadingState from '../../components/PageLoadingState';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
 import { PaperModal } from '../../components/paper';
@@ -86,17 +92,6 @@ const readLayers = (): Record<CalendarLayerKey, boolean> => {
   }
 };
 
-const parseMinutes = (value?: string): number => {
-  if (!value) return 0;
-  const [hour, minute] = value.split(':').map(Number);
-  return (hour * 60) + minute;
-};
-
-const formatMinutes = (value: number): string => {
-  const safe = Math.max(0, Math.min((23 * 60) + 59, Math.round(value)));
-  return `${String(Math.floor(safe / 60)).padStart(2, '0')}:${String(safe % 60).padStart(2, '0')}`;
-};
-
 const clampNumber = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
 
 const CalendarPage: React.FC<CalendarPageProps> = ({
@@ -138,6 +133,8 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   const shellRef = useRef<HTMLDivElement | null>(null);
   const wasNarrowRef = useRef<boolean | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const hasInitialDateAlignedRef = useRef(Boolean(restoreState?.viewedDate));
+  const hasUserNavigatedRef = useRef(false);
 
   const showToast = (text: string) => {
     const toast = document.getElementById('cal-toast');
@@ -157,11 +154,12 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   useEffect(() => {
     if (!restoreState?.viewedDate) return;
     const restoredDate = dayjs(restoreState.viewedDate);
+    hasInitialDateAlignedRef.current = true;
     setCurrentDate(restoredDate);
     setWeeklyReviewDate(restoredDate);
-    setMiniMonth(getWeekRange(restoredDate, data?.settings?.schedule.startOfWeek ?? 1).start.startOf('month'));
+    setMiniMonth(restoredDate.startOf('month'));
     onRestoreStateApplied?.();
-  }, [data?.settings?.schedule.startOfWeek, onRestoreStateApplied, restoreState]);
+  }, [onRestoreStateApplied, restoreState]);
 
   useEffect(() => {
     localStorage.setItem(LAYER_STORAGE_KEY, JSON.stringify(layers));
@@ -172,6 +170,13 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       if (!data) setLoading(true);
       const dbData = await getDB();
       setData(dbData);
+      if (!hasInitialDateAlignedRef.current && !hasUserNavigatedRef.current) {
+        hasInitialDateAlignedRef.current = true;
+        const initialLogicalToday = resolveLogicalDate(undefined, dbData.settings?.schedule?.dayStartHour);
+        setCurrentDate(initialLogicalToday);
+        setWeeklyReviewDate(initialLogicalToday);
+        setMiniMonth(initialLogicalToday.startOf('month'));
+      }
     } catch (error) {
       console.error(error);
       message.error(toAppUserFriendlyError(error, '加载日历数据失败，请稍后重试'));
@@ -261,36 +266,46 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     return () => window.removeEventListener('keydown', handleEsc);
   }, [hasOpenModal, isNarrowStage, leftOpen, rightOpen]);
 
+  const dayStartHour = data?.settings?.schedule?.dayStartHour;
+  const logicalToday = resolveLogicalDate(undefined, dayStartHour);
   const weekStartDay = (data?.settings?.schedule.startOfWeek ?? 1) as 0 | 1;
   const weekRange = useMemo(() => getWeekRange(currentDate, weekStartDay), [currentDate, weekStartDay]);
   const weekStart = weekRange.start;
   const weekEnd = weekRange.end;
   const weekDays = useMemo(() => Array.from({ length: 7 }, (_, index) => weekStart.add(index, 'day')), [weekStart]);
-  const currentSemester = data?.semesters.find((semester) => semester.isCurrent) || data?.semesters[0];
+  const currentSemester = useMemo(
+    () => pickActiveCurrentSemester(data?.semesters),
+    [data?.semesters],
+  );
   const weekNum = getSemesterWeek(weekStart, currentSemester, weekStartDay);
   const semesterWeeks = currentSemester?.totalWeeks || 20;
-  const inSemester = weekNum >= 1 && weekNum <= semesterWeeks;
+  const inSemester = Boolean(currentSemester) && weekNum >= 1 && weekNum <= semesterWeeks;
 
   const setMiniMonthForDate = (date: dayjs.Dayjs) => {
-    setMiniMonth(getWeekRange(date, weekStartDay).start.startOf('month'));
+    setMiniMonth(date.startOf('month'));
   };
 
   const goPrevWeek = () => {
+    hasUserNavigatedRef.current = true;
     const next = currentDate.subtract(1, 'week');
     setCurrentDate(next);
     setMiniMonthForDate(next);
   };
   const goNextWeek = () => {
+    hasUserNavigatedRef.current = true;
     const next = currentDate.add(1, 'week');
     setCurrentDate(next);
     setMiniMonthForDate(next);
   };
   const goToday = () => {
-    setCurrentDate(dayjs());
-    setMiniMonthForDate(dayjs());
+    hasUserNavigatedRef.current = true;
+    const today = resolveLogicalDate(undefined, dayStartHour);
+    setCurrentDate(today);
+    setMiniMonthForDate(today);
   };
 
   const handleSelectDate = (date: string) => {
+    hasUserNavigatedRef.current = true;
     const next = dayjs(date);
     setCurrentDate(next);
     setMiniMonthForDate(next);
@@ -322,7 +337,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   };
 
   const handleStartFocus = (task: Task) => {
-    const today = dayjs().startOf('day');
+    const today = resolveLogicalDate(undefined, dayStartHour);
     const taskDate = dayjs(task.startDate || task.planDate);
     if (taskDate.isBefore(today)) {
       message.warning('无法对今日之前的任务进行计时，请先将任务移至今天或以后');
@@ -362,10 +377,10 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     };
     if (time) {
       const durationMin = (task.startTime && task.endTime)
-        ? Math.max(1, parseMinutes(task.endTime) - parseMinutes(task.startTime))
+        ? Math.max(1, computeTimeRangeDurationMinutes(task.startTime, task.endTime))
         : (typeof task.estimatedTime === 'number' && task.estimatedTime > 0 ? task.estimatedTime : 60);
       updatedTask.startTime = time;
-      updatedTask.endTime = formatMinutes(parseMinutes(time) + durationMin);
+      updatedTask.endTime = computeWrappedEndTime(time, durationMin);
     } else {
       updatedTask.startTime = undefined;
       updatedTask.endTime = undefined;
@@ -417,7 +432,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   };
 
   const handleStartFocusCourse = (course: Course) => {
-    const today = dayjs().format('YYYY-MM-DD');
+    const today = formatLogicalDate(undefined, dayStartHour);
     const nowIso = new Date().toISOString();
     handleStartFocus({
       id: `course-focus-${course.id}`,
@@ -494,7 +509,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       startTime: input.startTime,
       endTime: input.endTime,
       estimatedTime: input.startTime && input.endTime
-        ? Math.max(15, parseMinutes(input.endTime) - parseMinutes(input.startTime))
+        ? Math.max(15, parseTimeToMinutes(input.endTime) - parseTimeToMinutes(input.startTime))
         : 30,
       timeSpent: 0,
       isDailyPlan: true,
@@ -529,9 +544,20 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
 
   const backlogTasks = useMemo(() => (
     (data?.tasks ?? [])
-      .filter((task) => !task.deletedAt && task.status !== 'completed' && !task.startTime)
+      .filter((task) => (
+        !task.deletedAt
+        && task.status !== 'completed'
+        && !task.startTime
+        && task.dateMode !== 'recurring'
+        && task.dateMode !== 'progress'
+      ))
       .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
   ), [data?.tasks]);
+
+  const weeklyReviewRange = useMemo(
+    () => getWeekRange(weeklyReviewDate, weekStartDay),
+    [weeklyReviewDate, weekStartDay],
+  );
 
   const monthTitle = useMemo(() => {
     const first = weekDays[0];
@@ -553,7 +579,11 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       return;
     }
     const configuredStartOfWeek = data.settings?.schedule?.startOfWeek ?? 1;
-    const currentWeekRange = getWeekRange(dayjs(), configuredStartOfWeek);
+    const configuredDayStartHour = data.settings?.schedule?.dayStartHour;
+    const currentWeekRange = getWeekRange(
+      resolveLogicalDate(undefined, configuredDayStartHour),
+      configuredStartOfWeek,
+    );
     const viewedWeekRange = getWeekRange(currentDate, configuredStartOfWeek);
     const isFirstDayOfWeek = currentDate.day() === configuredStartOfWeek;
     const isViewingCurrentWeek = viewedWeekRange.start.isSame(currentWeekRange.start, 'day');
@@ -596,50 +626,56 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
 
   const handleQuickSchedule = async (task: Task) => {
     if (!data) return;
-    const targetDate = weekDays.some((day) => day.isSame(dayjs(), 'day'))
-      ? dayjs()
+    const targetDate = weekDays.some((day) => day.isSame(logicalToday, 'day'))
+      ? logicalToday
       : weekDays[0];
     const duration = clampNumber(Math.round(task.estimatedTime || 45), 15, 180);
     const startHour = data.settings?.schedule.startHour ?? 8;
     const endHour = data.settings?.schedule.endHour ?? 22;
-    const busy: Array<[number, number]> = [];
     const dateStr = targetDate.format('YYYY-MM-DD');
-    resolveActiveCourseSessionsForWeek(
+    const prevDateStr = targetDate.subtract(1, 'day').format('YYYY-MM-DD');
+
+    const activeSessions = resolveActiveCourseSessionsForWeek(
       activeCourses,
       weekDays,
       weekNum,
       data.courseExceptions || [],
-    ).forEach((session) => {
-      if (session.dateStr === dateStr) {
-        busy.push([parseMinutes(session.startTime), parseMinutes(session.endTime)]);
-      }
+      currentSemester,
+    );
+    const prevDayTasks = weekTasks.some((entry) => (entry.startDate || entry.planDate) === prevDateStr)
+      ? []
+      : [
+          ...data.tasks.filter((entry) => !entry.deletedAt && entry.dateMode !== 'recurring'),
+          ...resolveTasksForDateRange(data, { startDate: prevDateStr, endDate: prevDateStr }),
+        ];
+    const combinedTasks = Array.from(
+      new Map([...prevDayTasks, ...weekTasks].filter((item) => !item.deletedAt).map((item) => [item.id, item])).values(),
+    );
+
+    const slot = findFirstAvailableSlot({
+      dateStr,
+      durationMinutes: duration,
+      startHour,
+      endHour,
+      courseSessions: activeSessions,
+      tasks: combinedTasks,
     });
-    weekTasks.forEach((entry) => {
-      if (!entry.startTime) return;
-      const matches = entry.dateMode === 'range' && entry.startDate && entry.endDate
-        ? dateStr >= entry.startDate && dateStr <= entry.endDate
-        : (entry.startDate || entry.planDate) === dateStr;
-      if (!matches) return;
-      busy.push([
-        parseMinutes(entry.startTime),
-        entry.endTime ? parseMinutes(entry.endTime) : parseMinutes(entry.startTime) + 60,
-      ]);
-    });
-    let slotStart = startHour * 60;
-    for (; slotStart + duration <= endHour * 60; slotStart += 15) {
-      const slotEnd = slotStart + duration;
-      if (!busy.some(([busyStart, busyEnd]) => slotStart < busyEnd && slotEnd > busyStart)) break;
+
+    if (!slot) {
+      message.warning('今天已经排满，请手动换一天或调整时间');
+      return;
     }
+
     await saveTask({
       ...task,
-      startDate: dateStr,
-      planDate: dateStr,
+      startDate: slot.date,
+      planDate: slot.date,
       dateMode: 'single',
-      startTime: formatMinutes(slotStart),
-      endTime: formatMinutes(slotStart + duration),
+      startTime: slot.start,
+      endTime: slot.end,
       updatedAt: new Date().toISOString(),
     });
-    showToast(`已排入 ${dateStr.slice(5).replace('-', '/')} ${formatMinutes(slotStart)}–${formatMinutes(slotStart + duration)}`);
+    showToast(`已排入 ${slot.date.slice(5).replace('-', '/')} ${slot.start}–${slot.end}`);
     setSelection({ type: 'task', id: task.id });
     setRightOpen(true);
   };
@@ -650,7 +686,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
 
   const weekStartStr = weekStart.format('YYYY-MM-DD');
   const weekEndStr = weekEnd.format('YYYY-MM-DD');
-  const currentWeekStart = getWeekRange(dayjs(), weekStartDay).start;
+  const currentWeekStart = getWeekRange(logicalToday, weekStartDay).start;
   const isCurrentWeek = weekStart.isSame(currentWeekStart, 'day');
 
   return (
@@ -772,6 +808,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
           open={leftOpen}
           month={miniMonth}
           startOfWeek={weekStartDay}
+          dayStartHour={dayStartHour}
           weekNum={weekNum}
           weekDays={weekDays}
           courses={activeCourses}
@@ -783,7 +820,10 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
           courseExceptions={data.courseExceptions || []}
           layers={layers}
           quickSchedulingTaskId={selection.type === 'task' ? selection.id : null}
-          onMonthChange={setMiniMonth}
+          onMonthChange={(nextMonth) => {
+            hasUserNavigatedRef.current = true;
+            setMiniMonth(nextMonth);
+          }}
           onSelectDate={handleSelectDate}
           onToggleLayer={handleLayerToggle}
           onResetLayers={() => setLayers(DEFAULT_LAYERS)}
@@ -809,6 +849,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
               startHour={data.settings?.schedule.startHour}
               endHour={data.settings?.schedule.endHour}
               startOfWeek={data.settings?.schedule.startOfWeek}
+              dayStartHour={dayStartHour}
               hiddenLayers={(Object.keys(layers) as CalendarLayerKey[]).filter((key) => !layers[key])}
               showTasks
               onTaskCheck={handleTaskCheck}
@@ -850,6 +891,8 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             weekNum={weekNum}
             startHour={data.settings?.schedule.startHour ?? 8}
             endHour={data.settings?.schedule.endHour ?? 22}
+            currentSemester={currentSemester}
+            dayStartHour={dayStartHour}
             courses={activeCourses}
             weekTasks={weekTasks}
             allTasks={data.tasks}
@@ -928,7 +971,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             <ProgressTaskInfoModal
               open={!!viewingTask}
               task={viewingTask}
-              todayDate={dayjs().format('YYYY-MM-DD')}
+              todayDate={formatLogicalDate(undefined, dayStartHour)}
               onClose={() => setViewingTask(null)}
               onEdit={(task) => {
                 setViewingTask(null);
@@ -941,7 +984,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             <TaskInfoModal
               open={!!viewingTask}
               task={viewingTask}
-              todayDate={dayjs().format('YYYY-MM-DD')}
+              todayDate={formatLogicalDate(undefined, dayStartHour)}
               onClose={() => setViewingTask(null)}
               onEdit={(task) => {
                 setViewingTask(null);
@@ -1016,8 +1059,10 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
           <WeeklyReviewModal
             visible={isWeeklyReviewModalVisible}
             onCancel={() => setIsWeeklyReviewModalVisible(false)}
-            startDate={getWeekRange(weeklyReviewDate, weekStartDay).start}
-            endDate={getWeekRange(weeklyReviewDate, weekStartDay).end}
+            startDate={weeklyReviewRange.start}
+            endDate={weeklyReviewRange.end}
+            dayStartHour={dayStartHour}
+            startOfWeek={weekStartDay}
             onOpenAIAssistant={onOpenAIAssistant}
           />
         ) : null}
@@ -1029,6 +1074,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             viewedWeekStart={weekStartStr}
             viewedWeekEnd={weekEndStr}
             viewedDate={currentDate.format('YYYY-MM-DD')}
+            dayStartHour={dayStartHour}
             onOpenAIAssistant={onOpenAIAssistant}
             onOpenHandwrittenReview={() => setIsWeeklyReviewModalVisible(true)}
           />

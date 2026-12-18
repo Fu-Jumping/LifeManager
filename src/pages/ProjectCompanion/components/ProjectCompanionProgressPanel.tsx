@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { App } from 'antd';
-import type { DBData, ProgressRecord, Task } from '../../../types';
+import type { AppSettings, DBData, ProgressRecord, Task } from '../../../types';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
+import { formatLogicalDate, normalizeDayStartHour } from '../../../utils/logicalDate';
 import TaskEditModal from '../../../components/TaskEditModal';
 import ProgressTaskInfoModal from '../../../components/ProgressTaskInfoModal';
 import ProjectCompanionProgressView from './ProjectCompanionProgressView';
@@ -28,15 +29,23 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
   // 完整任务表单（详情弹窗「编辑」进入，字段不裁剪）。
   const [isTaskEditModalVisible, setIsTaskEditModalVisible] = useState(false);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
-  const [viewingTask, setViewingTask] = useState<Task | null>(null);
+  const [viewingTaskId, setViewingTaskId] = useState<string | null>(null);
+  const [dayStartHour, setDayStartHour] = useState<number>(0);
   // 弹窗「单步步长」为组件态（不落库），下传行内步进器沿用。
   const [stepOverrides, setStepOverrides] = useState<Record<string, number>>({});
+  const [lastSavedStep, setLastSavedStep] = useState<{ taskId: string; step: number; seq: number } | null>(null);
+
+  const viewingTask = useMemo(
+    () => (viewingTaskId ? tasks.find((item) => item.id === viewingTaskId && !item.deletedAt) ?? null : null),
+    [tasks, viewingTaskId],
+  );
 
   const fetchData = useCallback(async () => {
     try {
       const db = await getDB();
       setTasks(db.tasks || []);
       setProgressRecords(db.progressRecords || []);
+      setDayStartHour(normalizeDayStartHour(db.settings?.schedule?.dayStartHour));
     } catch (error) {
       console.error('Failed to load project companion progress:', error);
       message.error('加载项目进度失败');
@@ -59,6 +68,10 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
       }
       if (detail.key === 'progressRecords' && Array.isArray(detail.value)) {
         setProgressRecords(detail.value as ProgressRecord[]);
+      }
+      if (detail.key === 'settings' && detail.value && typeof detail.value === 'object') {
+        const nextSettings = detail.value as AppSettings;
+        setDayStartHour(normalizeDayStartHour(nextSettings.schedule?.dayStartHour));
       }
     };
 
@@ -90,7 +103,6 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
 
   const closeQuickModal = () => {
     setIsQuickModalVisible(false);
-    setQuickEditingTask(null);
   };
 
   if (loading) {
@@ -107,7 +119,7 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
         tasks={tasks}
         progressRecords={progressRecords}
         onTaskRefresh={handleTaskRefresh}
-        onView={setViewingTask}
+        onView={(task) => setViewingTaskId(task.id)}
         onCreateProject={() => {
           setQuickEditingTask(null);
           setIsQuickModalVisible(true);
@@ -117,6 +129,8 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
           setIsQuickModalVisible(true);
         }}
         stepOverrides={stepOverrides}
+        lastSavedStep={lastSavedStep}
+        dayStartHour={dayStartHour}
         railNode={railNode}
         railVisible={railVisible}
         progressSource="manager"
@@ -125,18 +139,33 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
       <ProjectQuickEditModal
         open={isQuickModalVisible}
         task={quickEditingTask}
+        initialStep={quickEditingTask ? stepOverrides[quickEditingTask.id] : undefined}
+        dayStartHour={dayStartHour}
         onClose={closeQuickModal}
-        onSaved={(step) => {
-          const editedId = quickEditingTask?.id;
-          if (editedId) setStepOverrides((previous) => ({ ...previous, [editedId]: step }));
+        onSaved={(step, savedTaskId) => {
+          const targetId = savedTaskId || quickEditingTask?.id;
+          if (targetId) {
+            setStepOverrides((previous) => ({ ...previous, [targetId]: step }));
+            setLastSavedStep((previous) => ({
+              taskId: targetId,
+              step,
+              seq: (previous?.seq ?? 0) + 1,
+            }));
+          }
           showPcToast(quickEditingTask ? '已更新项目' : '已创建项目');
           closeQuickModal();
           void fetchData();
         }}
-        onDeleted={() => {
-          showPcToast(`已删除「${quickEditingTask?.title || ''}」`);
+        onDeleted={async (deletedTaskId) => {
+          const deletedId = deletedTaskId || quickEditingTask?.id;
+          const title = quickEditingTask?.title || '';
+          if (deletedId) {
+            setTasks((previous) => previous.filter((item) => item.id !== deletedId));
+            if (viewingTaskId === deletedId) setViewingTaskId(null);
+          }
+          showPcToast(`已删除「${title}」`);
           closeQuickModal();
-          void fetchData();
+          await fetchData();
         }}
       />
 
@@ -156,9 +185,11 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
         <ProgressTaskInfoModal
           open
           task={viewingTask}
-          onClose={() => setViewingTask(null)}
+          todayDate={formatLogicalDate(undefined, dayStartHour)}
+          dayStartHour={dayStartHour}
+          onClose={() => setViewingTaskId(null)}
           onEdit={(task) => {
-            setViewingTask(null);
+            setViewingTaskId(null);
             setEditingTask(task);
             setIsTaskEditModalVisible(true);
           }}

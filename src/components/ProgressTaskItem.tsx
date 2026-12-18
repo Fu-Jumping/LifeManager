@@ -10,6 +10,8 @@ import {
   getProjectStatus,
 } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
+import { maxDaysInclusive } from '../utils/dayCountProgress';
+import { formatLogicalDate } from '../utils/logicalDate';
 import { PaperPopover } from './paper/Paper';
 import { DSButton, DSSegmented, DSTag, FigmaIcon, type DSTagColor } from './design-system';
 import './ProgressTaskItem.css';
@@ -39,6 +41,7 @@ interface ProgressTaskItemProps {
   progressSource?: NonNullable<ProgressRecord['source']>;
   compact?: boolean;
   appearance?: 'paper';
+  dayStartHour?: number;
 }
 
 const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
@@ -47,14 +50,15 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
   onStartFocus,
   progressSource = 'daily',
   compact = false,
+  dayStartHour,
 }) => {
   const [isEditOpen, setIsEditOpen] = useState(false);
-  const [editValue, setEditValue] = useState<number>(0);
+  const [editValue, setEditValue] = useState<number | null>(0);
   const [editMode, setEditMode] = useState<'absolute' | 'delta'>('absolute');
   const editorClassName = 'progress-task-inline-editor-paper';
 
   const config = task.progressConfig;
-  const today = dayjs().format('YYYY-MM-DD');
+  const today = formatLogicalDate(undefined, dayStartHour);
   const metrics = resolveTaskProgressMetrics(task, today);
   const projectStatus = getProjectStatus(task, today);
   const projectKind = getProjectKind(task);
@@ -64,6 +68,9 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
   const currentDisplay = metrics?.currentDisplay ?? 0;
   const percent = metrics?.percent ?? 0;
   const isCompleted = projectStatus === 'completed';
+  const startDate = task.startDate || task.planDate || task.createdAt?.slice(0, 10);
+  const isDayProgress = metrics?.isDayProgress ?? config?.unit === '\u5929';
+  const reachedDayLimit = isDayProgress && currentBase >= maxDaysInclusive(startDate, today);
   const isOverdue =
     projectKind === 'stage' &&
     !!task.endDate &&
@@ -95,7 +102,12 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
       absoluteNote: TEXT.editAbsolute,
       deltaNote: TEXT.editDelta,
     });
-    if (!result.changed) return;
+    if (!result.changed) {
+      if (isDayProgress && reachedDayLimit && (opts.mode === 'delta' ? opts.value > 0 : opts.value > currentBase)) {
+        message.info('今日天数已记录');
+      }
+      return;
+    }
 
     if (result.reopened) {
       message.info('\u9879\u76ee\u5df2\u91cd\u65b0\u5f00\u59cb\uff0c\u53ef\u7ee7\u7eed\u63a8\u8fdb');
@@ -183,7 +195,12 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                     />
                   </div>
                   <div className={`${editorClassName}__row`}>
-                    <InputNumber value={editValue} onChange={(value) => setEditValue(value || 0)} style={{ width: '100%' }} />
+                    <InputNumber
+                      value={editValue}
+                      min={editMode === 'absolute' ? 0 : undefined}
+                      onChange={(value) => setEditValue(typeof value === 'number' && Number.isFinite(value) ? value : null)}
+                      style={{ width: '100%' }}
+                    />
                   </div>
                   <DSButton
                     intent="themed"
@@ -191,7 +208,7 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
                     size="sm"
                     className={`${editorClassName}__actions`}
                     onClick={() => {
-                      void handleUpdateProgress({ mode: editMode, value: editValue });
+                      void handleUpdateProgress({ mode: editMode, value: editValue ?? 0 });
                       setIsEditOpen(false);
                     }}
                   >
@@ -219,14 +236,19 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
               content={
                 <div className={`${editorClassName} ${editorClassName}--count`}>
                   <div className={`${editorClassName}__row`}>
-                    <InputNumber value={editValue} onChange={(value) => setEditValue(value || 0)} />
+                    <InputNumber
+                      min={0}
+                      precision={0}
+                      value={editValue}
+                      onChange={(value) => setEditValue(typeof value === 'number' && Number.isFinite(value) ? value : null)}
+                    />
                     <DSButton
                       intent="themed"
                       mode="primary"
                       size="sm"
                       className={`${editorClassName}__actions`}
                       onClick={() => {
-                        void handleUpdateProgress({ mode: editMode, value: editValue });
+                        void handleUpdateProgress({ mode: editMode, value: editValue ?? 0 });
                         setIsEditOpen(false);
                       }}
                     >
@@ -245,7 +267,17 @@ const ProgressTaskItem: React.FC<ProgressTaskItemProps> = ({
             >
               <DSButton size="sm" intent="solid" mode="outlined" iconOnly aria-label={`修改${task.title}进度`} icon="edit" />
             </PaperPopover>
-            <DSButton size="sm" intent="solid" mode="outlined" iconOnly aria-label={`增加${task.title}进度`} icon="plus" onClick={() => void handleUpdateProgress({ mode: 'delta', value: 1 })} />
+            <DSButton
+              size="sm"
+              intent="solid"
+              mode="outlined"
+              iconOnly
+              aria-label={`增加${task.title}进度`}
+              title={reachedDayLimit ? '今日天数已记录' : undefined}
+              disabled={reachedDayLimit}
+              icon="plus"
+              onClick={() => void handleUpdateProgress({ mode: 'delta', value: 1 })}
+            />
           </div>
         )}
       </div>

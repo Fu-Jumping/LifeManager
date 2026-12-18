@@ -89,6 +89,7 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
       kanbanGroupBy: viewState.kanbanGroupBy,
       showCompleted: viewState.showCompleted,
       currentDate: viewState.logicalDate,
+      dayStartHour: settings?.schedule?.dayStartHour,
       objectTypeFilter: viewState.objectTypeFilter,
       projectKindFilter: viewState.projectKindFilter,
       projectStatusFilter: viewState.projectStatusFilter,
@@ -98,6 +99,7 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
   ), [
     activeTasks,
     scopeCounts,
+    settings?.schedule?.dayStartHour,
     viewState.activeTab,
     viewState.kanbanGroupBy,
     viewState.logicalDate,
@@ -189,6 +191,12 @@ const TaskManagerScene: React.FC<TaskManagerSceneProps> = ({
         <TaskManagerCalendarView
           tasks={calendarViewTasks}
           settings={settings}
+          panelDate={viewState.calendarPanelDate ?? viewState.logicalDate}
+          panelMode={viewState.calendarPanelMode ?? 'month'}
+          onPanelChange={(nextDate, nextMode) => {
+            viewState.setCalendarPanelDate?.(nextDate);
+            viewState.setCalendarPanelMode?.(nextMode);
+          }}
           onView={onViewTask}
           onAddTask={onAddTask}
         />

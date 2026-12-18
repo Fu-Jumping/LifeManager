@@ -28,6 +28,7 @@ import { updateDeviceSettings } from '../../../commands/settings';
 import { buildAIAssistantLaunchRequest } from '../../../shared/ai/entrySourceUi';
 import { WEEKLY_REFLECTION_COMMAND_TEXT } from '../../../services/aiChatOrchestrator';
 import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
+import { formatLogicalDate } from '../../../utils/logicalDate';
 import type { AIAssistantLaunchRequest } from '../../../types/ai';
 import type { ReflectionLetter, ReflectionScheduleWeekday } from '../../../types';
 import './WeeklyReflectionLauncherModal.css';
@@ -47,6 +48,7 @@ interface WeeklyReflectionLauncherModalProps {
     viewedWeekEnd: string;
     /** 周历当前查看中的日期（用于对话返回时恢复视图）。 */
     viewedDate: string;
+    dayStartHour?: number;
     onOpenAIAssistant?: (request: AIAssistantLaunchRequest) => void;
     /** 打开既有手写周回顾弹窗（次入口，原功能保留）。 */
     onOpenHandwrittenReview: () => void;
@@ -61,6 +63,7 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     viewedWeekStart,
     viewedWeekEnd,
     viewedDate,
+    dayStartHour,
     onOpenAIAssistant,
     onOpenHandwrittenReview,
 }) => {
@@ -74,8 +77,15 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
     const [scheduleEnabled, setScheduleEnabled] = useState(false);
     const [scheduleWeekday, setScheduleWeekday] = useState<ReflectionScheduleWeekday>('sunday');
     const [scheduleSaving, setScheduleSaving] = useState(false);
+    const [resolvedDayStartHour, setResolvedDayStartHour] = useState<number | undefined>(dayStartHour);
 
-    const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
+    useEffect(() => {
+        if (typeof dayStartHour === 'number') {
+            setResolvedDayStartHour(dayStartHour);
+        }
+    }, [dayStartHour]);
+
+    const today = formatLogicalDate(new Date(), resolvedDayStartHour);
     const anchor = useMemo(
         () => resolveCalendarReflectionAnchor(viewedWeekEnd, today),
         [viewedWeekEnd, today],
@@ -104,6 +114,9 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                 const schedule = settings.ai.weeklyReflectionSchedule;
                 setScheduleEnabled(schedule?.enabled ?? false);
                 setScheduleWeekday(schedule?.weekday ?? 'sunday');
+                if (typeof settings.schedule?.dayStartHour === 'number') {
+                    setResolvedDayStartHour(settings.schedule.dayStartHour);
+                }
             } catch {
                 // 设置读取失败时保持默认关闭，不打断主流程。
             }

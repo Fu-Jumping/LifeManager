@@ -3,18 +3,34 @@ import { Select } from 'antd';
 
 import { DSButton, FigmaIcon } from '../../../components/design-system';
 import { PaperModal, paperFloatingPanelClassNames } from '../../../components/paper';
+import type { StatisticsRangeType } from '../exportLogic';
 
 // 数据统计导出弹窗（决策 S-3：弹窗壳 1:1 复刻原型 stat-export-dialog，下拉仅保留真实存在的 PNG 通道）。
 type StatExportModalProps = {
   open: boolean;
+  rangeType?: StatisticsRangeType;
   exporting?: boolean;
   onConfirm: () => void;
   onClose: () => void;
 };
 
+const RANGE_EXPORT_LABELS: Record<StatisticsRangeType, string> = {
+  today: '今日简洁数据长图（PNG）',
+  week: '本周简洁数据长图（PNG）',
+  month: '本月简洁数据长图（PNG）',
+  year: '本年简洁数据长图（PNG）',
+  custom: '区间简洁数据长图（PNG）',
+};
+
 const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
 
-const StatExportModal: React.FC<StatExportModalProps> = ({ open, exporting = false, onConfirm, onClose }) => (
+const StatExportModal: React.FC<StatExportModalProps> = ({
+  open,
+  rangeType = 'week',
+  exporting = false,
+  onConfirm,
+  onClose,
+}) => (
   <PaperModal
     open={open}
     title="导出本周期统计总结"
@@ -57,7 +73,7 @@ const StatExportModal: React.FC<StatExportModalProps> = ({ open, exporting = fal
         style={{ width: '100%' }}
         classNames={selectClassNames}
         data-testid="stat-export-format"
-        options={[{ value: 'png', label: '本周简洁数据长图（PNG）' }]}
+        options={[{ value: 'png', label: RANGE_EXPORT_LABELS[rangeType] }]}
         disabled={exporting}
       />
     </div>

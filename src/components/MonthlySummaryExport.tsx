@@ -14,7 +14,7 @@ import {
 import { getProjectDateSummary, getProjectStatus } from '../services/projectRules';
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { formatDuration } from '../utils/timeUtils';
-import type { ThemeMode } from '../context/ThemeContext';
+import { useTheme, type ThemeMode } from '../context/ThemeContext';
 import type { Task } from '../types';
 import { QUALITY_OPTIONS } from './Sleep/constants';
 import appIconUrl from '../assets/logo.ico';
@@ -74,6 +74,8 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
   theme = 'emerald',
   username = '用户',
 }) => {
+  const { isDarkMode } = useTheme();
+  const isDark = isDarkMode || (typeof document !== 'undefined' && document.documentElement.getAttribute('data-color-mode') === 'dark');
   const chartColors = CHART_COLORS;
   
   // Chart styles
@@ -83,8 +85,8 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
     fontFamily: 'sans-serif' 
   };
   
-  // 静态印刷网格线保留固定浅灰，避免深色模式下导出长图被主题色压暗。
-  const gridColor = '#E5E7EB';
+  // 浅色导出保留清晰浅灰网格线，深色模式下使用自适应纸面分隔色。
+  const gridColor = isDark ? 'var(--lm-paper-line)' : '#E5E7EB';
 
   // CSS Variables Wrapper Style
   const containerStyle: React.CSSProperties = {
@@ -444,9 +446,8 @@ const MonthlySummaryExport: React.FC<MonthlySummaryExportProps> = ({
                     padding: '16px', 
                     backgroundColor: 'var(--lm-paper-bg)',
                     borderRadius: '8px',
-                    borderLeft: `4px solid ${task.color || 'var(--lm-paper-accent)'}`,
                     border: '1px solid var(--lm-paper-line)',
-                    borderLeftWidth: '4px',
+                    borderLeft: `4px solid ${task.color || 'var(--lm-paper-accent)'}`,
                     position: 'relative',
                     overflow: 'hidden'
                   }}>

@@ -23,6 +23,7 @@ interface HealthRecordSceneProps {
   activeSection: HealthRecordSection;
   selectedDate: Dayjs;
   selectedDateText: string;
+  todayText?: string;
   isToday: boolean;
   onSectionChange: (section: HealthRecordSection) => void;
   onTodayClick: () => void;
@@ -34,6 +35,7 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
   activeSection,
   selectedDate,
   selectedDateText,
+  todayText,
   isToday,
   onSectionChange,
   onTodayClick,
@@ -43,7 +45,8 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
   const [leftOpen, setLeftOpen] = useState(true);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const stageScrollbar = useTransientScrollbar();
-  const todayText = useMemo(() => dayjs().format('YYYY-MM-DD'), []);
+  const fallbackTodayText = useMemo(() => dayjs().format('YYYY-MM-DD'), []);
+  const resolvedTodayText = todayText ?? fallbackTodayText;
 
   const moveDay = useCallback((delta: number) => {
     onSelectedDateChange(dayjs(selectedDateText).add(delta, 'day'));
@@ -108,7 +111,7 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
               activeSection={activeSection}
               leftOpen={leftOpen}
               isToday={isToday}
-              dateLabel={formatHealthDateLabel(selectedDateText, todayText)}
+              dateLabel={formatHealthDateLabel(selectedDateText, resolvedTodayText)}
               selectedDate={selectedDate}
               onToggleLeft={() => setLeftOpen((open) => !open)}
               onSectionChange={onSectionChange}
@@ -129,7 +132,7 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
               <HealthRecentRail
                 activeSection={activeSection}
                 selectedDateText={selectedDateText}
-                todayText={todayText}
+                todayText={resolvedTodayText}
                 onSelectDate={(dateText) => onSelectedDateChange(dayjs(dateText))}
               />
             </aside>

@@ -267,6 +267,7 @@ export const getDB = async (): Promise<DBData> => {
 
     if (canPersistUpdates) {
       await window.electronAPI.dbUpdate(key, expandedCollections[key]);
+      invalidateRawDbSnapshot();
       dispatchDBUpdated(key, expandedCollections[key]);
     }
   }
@@ -276,6 +277,7 @@ export const getDB = async (): Promise<DBData> => {
     data = { ...data, tasks: migratedProjects.tasks };
     if (canPersistUpdates) {
       await window.electronAPI.dbUpdate('tasks', data.tasks);
+      invalidateRawDbSnapshot();
       dispatchDBUpdated('tasks', data.tasks);
     }
   }
@@ -285,6 +287,7 @@ export const getDB = async (): Promise<DBData> => {
     data = { ...data, tasks: syncedProjects.tasks };
     if (canPersistUpdates) {
       await window.electronAPI.dbUpdate('tasks', data.tasks);
+      invalidateRawDbSnapshot();
       dispatchDBUpdated('tasks', data.tasks);
     }
   }
@@ -294,6 +297,7 @@ export const getDB = async (): Promise<DBData> => {
     data = migrated;
     if (canPersistUpdates) {
       await window.electronAPI.dbUpdate('progressRecords', data.progressRecords);
+      invalidateRawDbSnapshot();
       dispatchDBUpdated('progressRecords', data.progressRecords);
     }
   }
@@ -307,8 +311,10 @@ export const getDB = async (): Promise<DBData> => {
     };
     if (canPersistUpdates) {
       await window.electronAPI.dbUpdate('tasks', data.tasks);
+      invalidateRawDbSnapshot();
       dispatchDBUpdated('tasks', data.tasks);
       await window.electronAPI.dbUpdate('taskOccurrences', data.taskOccurrences);
+      invalidateRawDbSnapshot();
       dispatchDBUpdated('taskOccurrences', data.taskOccurrences);
     }
   }
@@ -320,6 +326,7 @@ export const getDB = async (): Promise<DBData> => {
       data.settings.general.exportPath = normalizedExportPath;
       if (canPersistUpdates) {
         await window.electronAPI.dbUpdate('settings', data.settings);
+        invalidateRawDbSnapshot();
         dispatchDBUpdated('settings', data.settings);
       }
     }
@@ -388,6 +395,7 @@ export const clearAllData = async (opts?: { keepSettings?: boolean }): Promise<D
     ...(keepSettings ? { settings: DEFAULT_SETTINGS } : {}),
   };
 
+  invalidateRawDbSnapshot();
   dispatchAllDBUpdated(empty);
 
   return empty;

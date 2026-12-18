@@ -280,6 +280,178 @@ describe('StatisticsScene paper contracts（原型 stat-shell 骨架）', () => 
     expect(statCss).not.toMatch(/#[0-9a-fA-F]{6}\s*;?\s*\/\*\s*accent/);
     expect(statisticsSource).not.toMatch(/#[0-9a-fA-F]{6}/);
   });
+
+  it('STAT-01: syncs activeCategoryKey when initialCategoryKey updates after mount', () => {
+    const db = createDb();
+    const { rerender } = renderScene({ data: db, initialCategoryKey: null });
+    expect(screen.getByTestId('statistics-figma-scene')).toHaveAttribute('data-category', 'all');
+
+    rerender(
+      <StatisticsScene
+        data={db}
+        rangeType="week"
+        dateRange={[dayjs().startOf('week'), dayjs().endOf('week')]}
+        onRangeTypeChange={vi.fn()}
+        onDateRangeChange={vi.fn()}
+        onExport={vi.fn()}
+        startOfWeek={1}
+        initialCategoryKey="diet"
+      />,
+    );
+    expect(screen.getByTestId('statistics-figma-scene')).toHaveAttribute('data-category', 'diet');
+  });
+
+  it('STAT-06: displays heatRecentStreakDays and dynamic window active days note in progress KPI', () => {
+    const db = createDb();
+    db.progressRecords.push({
+      id: 'progress-gap',
+      taskId: 'project-1',
+      date: today.subtract(10, 'day').format('YYYY-MM-DD'),
+      delta: 3,
+      unitType: 'count',
+      createdAt: '',
+      updatedAt: '',
+    });
+
+    renderScene({ data: db });
+    fireEvent.click(screen.getByRole('button', { name: /项目与热力图/ }));
+
+    const kpiStrip = screen.getByTestId('stat-kpi-strip');
+    expect(kpiStrip).toHaveTextContent('连续推进天数2天');
+    expect(kpiStrip).toHaveTextContent('近 60 天活跃 3 天');
+
+    fireEvent.click(screen.getByRole('tab', { name: '近半年' }));
+    expect(screen.getByTestId('stat-kpi-strip')).toHaveTextContent('近半年活跃 3 天');
+
+    fireEvent.click(screen.getByRole('tab', { name: '近一年' }));
+    expect(screen.getByTestId('stat-kpi-strip')).toHaveTextContent('近一年活跃 3 天');
+  });
+
+  it('STAT-09: hides tooltip on scroll, heatWindow/data changes, clamps horizontally, and flips down near top', () => {
+    const db = createDb();
+    const { rerender } = renderScene({ data: db });
+
+    const barCols = document.querySelectorAll('.stat-bar-col');
+    expect(barCols.length).toBeGreaterThan(0);
+
+    // 靠视口顶部空间不足时向下翻转，且水平钳制 ≥ 132px
+    (barCols[0] as HTMLElement).getBoundingClientRect = () => ({
+      x: 10,
+      y: 20,
+      top: 20,
+      bottom: 60,
+      left: 10,
+      right: 30,
+      width: 20,
+      height: 40,
+      toJSON: () => ({}),
+    });
+
+    fireEvent.mouseEnter(barCols[0]);
+    const tooltip = screen.getByTestId('stat-tooltip');
+    expect(tooltip).toHaveClass('is-visible', 'is-bottom');
+    expect(tooltip).toHaveAttribute('data-placement', 'bottom');
+    expect(Number.parseFloat(tooltip.style.left)).toBeGreaterThanOrEqual(132);
+    expect(tooltip.style.top).toBe('60px');
+
+    // 主画布滚动收起气泡
+    fireEvent.scroll(screen.getByTestId('stat-center-stage'), { target: { scrollTop: 40 } });
+    expect(screen.getByTestId('stat-tooltip')).not.toHaveClass('is-visible');
+
+    // data 变动收起气泡
+    fireEvent.mouseEnter(barCols[0]);
+    expect(screen.getByTestId('stat-tooltip')).toHaveClass('is-visible');
+    rerender(
+      <StatisticsScene
+        data={{ ...db }}
+        rangeType="week"
+        dateRange={[dayjs().startOf('week'), dayjs().endOf('week')]}
+        onRangeTypeChange={vi.fn()}
+        onDateRangeChange={vi.fn()}
+        onExport={vi.fn()}
+        startOfWeek={1}
+      />,
+    );
+    expect(screen.getByTestId('stat-tooltip')).not.toHaveClass('is-visible');
+
+    // 环形图图例滚动收起气泡
+    const legendRow = document.querySelector('.stat-pie-legend-row');
+    expect(legendRow).not.toBeNull();
+    fireEvent.mouseEnter(legendRow!);
+    expect(screen.getByTestId('stat-tooltip')).toHaveClass('is-visible');
+    fireEvent.scroll(screen.getByTestId('statistics-legend-scroll'), { target: { scrollTop: 20 } });
+    expect(screen.getByTestId('stat-tooltip')).not.toHaveClass('is-visible');
+
+    // 长热力图横滚容器滚动 & heatWindow 切换收起气泡
+    fireEvent.click(screen.getByRole('button', { name: /项目与热力图/ }));
+    const heatCell = document.querySelector('.stat-heat-cell');
+    expect(heatCell).not.toBeNull();
+    fireEvent.mouseEnter(heatCell!);
+    expect(screen.getByTestId('stat-tooltip')).toHaveClass('is-visible');
+    fireEvent.click(screen.getByRole('tab', { name: '近半年' }));
+    expect(screen.getByTestId('stat-tooltip')).not.toHaveClass('is-visible');
+    fireEvent.scroll(screen.getByTestId('statistics-heatmap-scroll'), { target: { scrollLeft: 60 } });
+    expect(screen.getByTestId('stat-tooltip')).not.toHaveClass('is-visible');
+  });
+
+  it('STAT-10: toggles custom range picker open/closed, hides seg-thumb in custom mode, and uses controlled RangePicker value', () => {
+    const db = createDb();
+    const customRange: [dayjs.Dayjs, dayjs.Dayjs] = [dayjs('2026-06-01'), dayjs('2026-06-10')];
+    renderScene({ data: db, rangeType: 'custom', dateRange: customRange });
+
+    const tablist = screen.getByTestId('stat-range-tabs');
+    const thumb = tablist.querySelector('.seg-thumb') as HTMLElement;
+    expect(thumb).toBeInTheDocument();
+    expect(thumb.hidden).toBe(true);
+
+    const pickerInputs = document.querySelectorAll<HTMLInputElement>('.stat-range-picker-host input');
+    expect(pickerInputs[0]?.value).toBe('2026-06-01');
+    expect(pickerInputs[1]?.value).toBe('2026-06-10');
+
+    const toggleBtn = screen.getByTestId('stat-custom-range-button');
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('STAT-04: disables dates beyond 365-day span in RangePicker', () => {
+    renderScene();
+    fireEvent.click(screen.getByTestId('stat-custom-range-button'));
+
+    // RangePicker 受控面板支持禁用跨度超过 365 天的日期
+    expect(statisticsSource).toContain('MAX_CUSTOM_RANGE_DAYS');
+    expect(statisticsSource).toContain('disabledDate=');
+  });
+
+  it('STAT-11: filters zero-value pie items, handles user-defined 其他 tag safely, and keeps last conic slice', () => {
+    const db = createDb();
+    const todayStr = today.format('YYYY-MM-DD');
+    db.focusLogs = [
+      { id: 'f0', date: todayStr, startTime: '07:00', endTime: '07:00', duration: 0, tag: '零分钟', createdAt: '', updatedAt: '' },
+      { id: 'f1', date: todayStr, startTime: '08:00', endTime: '09:00', duration: 51, tag: '核心', createdAt: '', updatedAt: '' },
+      { id: 'f2', date: todayStr, startTime: '10:00', endTime: '10:17', duration: 17, tag: '其他', createdAt: '', updatedAt: '' },
+      { id: 'f3', date: todayStr, startTime: '11:00', endTime: '11:17', duration: 17, tag: '复盘', createdAt: '', updatedAt: '' },
+      { id: 'f4', date: todayStr, startTime: '12:00', endTime: '12:16', duration: 16, tag: '阅读', createdAt: '', updatedAt: '' },
+      { id: 'f5', date: todayStr, startTime: '13:00', endTime: '13:01', duration: 1, tag: '沟通', createdAt: '', updatedAt: '' },
+      { id: 'f6', date: todayStr, startTime: '14:00', endTime: '14:01', duration: 1, tag: '整理', createdAt: '', updatedAt: '' },
+    ];
+
+    renderScene({ data: db, rangeType: 'week', dateRange: [today.startOf('week'), today.endOf('week')] });
+
+    expect(screen.queryByText('零分钟')).not.toBeInTheDocument();
+    const legendRows = document.querySelectorAll('.stat-pie-legend-row');
+    expect(legendRows).toHaveLength(5);
+
+    const pie = document.querySelector('.stat-pie') as HTMLElement;
+    const bg = pie.style.background;
+    // 末尾切片起点应 < 100%（不能被四舍五入进位推到 100%+ 而消失）
+    const matches = Array.from(bg.matchAll(/(\d+(?:\.\d+)?)%\s+100(?:\.0+)?%/g));
+    expect(matches.length).toBeGreaterThan(0);
+    const lastStart = Number.parseFloat(matches[matches.length - 1][1]);
+    expect(lastStart).toBeLessThan(100);
+  });
 });
 
 function getCssBlock(cssText: string, selectorPattern: RegExp) {

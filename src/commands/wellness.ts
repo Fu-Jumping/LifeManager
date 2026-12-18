@@ -10,11 +10,17 @@ import {
   type WellnessRepository,
 } from '../repositories/wellnessRepository';
 import type { DietFavorite } from '../types';
+import { enqueueCollectionOp } from '../utils/commandQueue';
 
 export interface SaveSleepRecordResult {
   record: SleepRecord;
   records: SleepRecord[];
   created: boolean;
+}
+
+export interface SaveSleepRecordsBatchResult {
+  savedRecords: SleepRecord[];
+  records: SleepRecord[];
 }
 
 export interface SaveDietRecordResult {
@@ -58,6 +64,10 @@ export interface WellnessCommands {
     record: SleepRecord,
     nowIso?: string,
   ) => Promise<SaveSleepRecordResult>;
+  saveSleepRecordsBatch: (
+    records: SleepRecord[],
+    nowIso?: string,
+  ) => Promise<SaveSleepRecordsBatchResult>;
   softDeleteSleepRecord: (
     recordId: string,
     nowIso?: string,
@@ -109,14 +119,8 @@ const resolveExistingSleepIndex = (records: SleepRecord[], draft: SleepRecord): 
   return records.findIndex((record) => record.date === draft.date && !record.deletedAt);
 };
 
-const resolveExistingDietIndex = (records: DietRecord[], draft: DietRecord): number => {
-  const byId = records.findIndex((record) => record.id === draft.id);
-  if (byId >= 0) {
-    return byId;
-  }
-
-  return records.findIndex((record) => record.date === draft.date && record.time === draft.time && !record.deletedAt);
-};
+const resolveExistingDietIndex = (records: DietRecord[], draft: DietRecord): number =>
+  records.findIndex((record) => record.id === draft.id);
 
 const resolveExistingDietFavoriteIndex = (
   favorites: DietFavorite[],
@@ -136,11 +140,15 @@ const normalizeSleepRecord = (
     naps: record.naps ?? existing?.naps ?? [],
     source: record.source ?? existing?.source ?? 'manual',
     sourceUpdatedAt: record.sourceUpdatedAt ?? existing?.sourceUpdatedAt ?? nowIso,
-    sleepLatencyMinutes:
-      record.sleepLatencyMinutes ?? existing?.sleepLatencyMinutes,
-    nightAwakenings:
-      record.nightAwakenings ?? existing?.nightAwakenings,
-    wakeEnergy: record.wakeEnergy ?? existing?.wakeEnergy,
+    sleepLatencyMinutes: 'sleepLatencyMinutes' in record
+      ? (record.sleepLatencyMinutes ?? undefined)
+      : existing?.sleepLatencyMinutes,
+    nightAwakenings: 'nightAwakenings' in record
+      ? (record.nightAwakenings ?? undefined)
+      : existing?.nightAwakenings,
+    wakeEnergy: 'wakeEnergy' in record
+      ? (record.wakeEnergy ?? undefined)
+      : existing?.wakeEnergy,
     createdAt: record.createdAt ?? existing?.createdAt ?? nowIso,
     updatedAt: nowIso,
   };
@@ -223,10 +231,10 @@ export const createWellnessCommands = (
 ): WellnessCommands => {
   const wellnessRepo = deps.wellnessRepo ?? wellnessRepository;
 
-  const saveSleepRecord = async (
+  const saveSleepRecord = (
     record: SleepRecord,
     nowIso = new Date().toISOString(),
-  ): Promise<SaveSleepRecordResult> => {
+  ): Promise<SaveSleepRecordResult> => enqueueCollectionOp('sleepRecords', async () => {
     const records = await wellnessRepo.readSleepRecords();
     const existingIndex = resolveExistingSleepIndex(records, record);
     const existingRecord = existingIndex >= 0 ? records[existingIndex] : undefined;
@@ -243,12 +251,48 @@ export const createWellnessCommands = (
       records: nextRecords,
       created,
     };
-  };
+  });
 
-  const softDeleteSleepRecord = async (
+  const saveSleepRecordsBatch = (
+    recordsToSave: SleepRecord[],
+    nowIso = new Date().toISOString(),
+  ): Promise<SaveSleepRecordsBatchResult> => enqueueCollectionOp('sleepRecords', async () => {
+    const existingRecords = await wellnessRepo.readSleepRecords();
+    if (recordsToSave.length === 0) {
+      return {
+        savedRecords: [],
+        records: existingRecords,
+      };
+    }
+
+    const nextRecords = [...existingRecords];
+    const savedRecords: SleepRecord[] = [];
+
+    recordsToSave.forEach((record) => {
+      const existingIndex = resolveExistingSleepIndex(nextRecords, record);
+      const existingRecord = existingIndex >= 0 ? nextRecords[existingIndex] : undefined;
+      const normalizedRecord = normalizeSleepRecord(record, nowIso, existingRecord);
+      savedRecords.push(normalizedRecord);
+
+      if (existingIndex >= 0) {
+        nextRecords[existingIndex] = normalizedRecord;
+      } else {
+        nextRecords.push(normalizedRecord);
+      }
+    });
+
+    await wellnessRepo.writeSleepRecords(nextRecords);
+
+    return {
+      savedRecords,
+      records: nextRecords,
+    };
+  });
+
+  const softDeleteSleepRecord = (
     recordId: string,
     nowIso = new Date().toISOString(),
-  ): Promise<SoftDeleteResult<SleepRecord>> => {
+  ): Promise<SoftDeleteResult<SleepRecord>> => enqueueCollectionOp('sleepRecords', async () => {
     const records = await wellnessRepo.readSleepRecords();
     let changed = false;
     let updatedRecord: SleepRecord | undefined;
@@ -278,12 +322,12 @@ export const createWellnessCommands = (
       record: updatedRecord,
       records: changed ? nextRecords : records,
     };
-  };
+  });
 
-  const saveDietRecord = async (
+  const saveDietRecord = (
     record: DietRecord,
     nowIso = new Date().toISOString(),
-  ): Promise<SaveDietRecordResult> => {
+  ): Promise<SaveDietRecordResult> => enqueueCollectionOp('dietRecords', async () => {
     const records = await wellnessRepo.readDietRecords();
     const existingIndex = resolveExistingDietIndex(records, record);
     const existingRecord = existingIndex >= 0 ? records[existingIndex] : undefined;
@@ -300,12 +344,12 @@ export const createWellnessCommands = (
       records: nextRecords,
       created,
     };
-  };
+  });
 
-  const saveDietFavorite = async (
+  const saveDietFavorite = (
     favorite: DietFavorite,
     nowIso = new Date().toISOString(),
-  ): Promise<SaveDietFavoriteResult> => {
+  ): Promise<SaveDietFavoriteResult> => enqueueCollectionOp('dietFavorites', async () => {
     const favorites = await wellnessRepo.readDietFavorites();
     const existingIndex = resolveExistingDietFavoriteIndex(favorites, favorite);
     const existingFavorite = existingIndex >= 0 ? favorites[existingIndex] : undefined;
@@ -326,12 +370,12 @@ export const createWellnessCommands = (
       records: nextFavorites,
       created,
     };
-  };
+  });
 
-  const softDeleteDietRecord = async (
+  const softDeleteDietRecord = (
     recordId: string,
     nowIso = new Date().toISOString(),
-  ): Promise<SoftDeleteResult<DietRecord>> => {
+  ): Promise<SoftDeleteResult<DietRecord>> => enqueueCollectionOp('dietRecords', async () => {
     const records = await wellnessRepo.readDietRecords();
     let changed = false;
     let updatedRecord: DietRecord | undefined;
@@ -361,12 +405,12 @@ export const createWellnessCommands = (
       record: updatedRecord,
       records: changed ? nextRecords : records,
     };
-  };
+  });
 
-  const softDeleteDietFavorite = async (
+  const softDeleteDietFavorite = (
     favoriteId: string,
     nowIso = new Date().toISOString(),
-  ): Promise<SoftDeleteResult<DietFavorite>> => {
+  ): Promise<SoftDeleteResult<DietFavorite>> => enqueueCollectionOp('dietFavorites', async () => {
     const favorites = await wellnessRepo.readDietFavorites();
     let changed = false;
     let updatedFavorite: DietFavorite | undefined;
@@ -396,12 +440,12 @@ export const createWellnessCommands = (
       record: updatedFavorite,
       records: changed ? sortDietFavorites(nextFavorites) : favorites,
     };
-  };
+  });
 
-  const markDietFavoriteUsed = async (
+  const markDietFavoriteUsed = (
     favoriteId: string,
     nowIso = new Date().toISOString(),
-  ): Promise<SoftDeleteResult<DietFavorite>> => {
+  ): Promise<SoftDeleteResult<DietFavorite>> => enqueueCollectionOp('dietFavorites', async () => {
     const favorites = await wellnessRepo.readDietFavorites();
     let changed = false;
     let updatedFavorite: DietFavorite | undefined;
@@ -435,32 +479,32 @@ export const createWellnessCommands = (
       record: undefined,
       records: favorites,
     };
-  };
+  });
 
-  const addWaterIntake = async (
+  const addWaterIntake = (
     input: { date: string; amount: number; time?: string; intakeId?: string },
     options?: { defaultGoal?: number; nowIso?: string },
-  ): Promise<AddWaterIntakeResult> => {
+  ): Promise<AddWaterIntakeResult> => enqueueCollectionOp('waterRecords', async () => {
     const records = await wellnessRepo.readWaterRecords();
     const result = addWaterIntakeToRecords(records, input, options);
     await wellnessRepo.writeWaterRecords(result.records);
     return result;
-  };
+  });
 
-  const setWaterGoal = async (
+  const setWaterGoal = (
     input: { date: string; goal: number },
     options?: { defaultGoal?: number; nowIso?: string },
-  ): Promise<SetWaterGoalResult> => {
+  ): Promise<SetWaterGoalResult> => enqueueCollectionOp('waterRecords', async () => {
     const records = await wellnessRepo.readWaterRecords();
     const result = setWaterGoalOnRecords(records, input, options);
     await wellnessRepo.writeWaterRecords(result.records);
     return result;
-  };
+  });
 
-  const softDeleteWaterIntake = async (
+  const softDeleteWaterIntake = (
     input: { date: string; intakeId: string },
     options?: { defaultGoal?: number; nowIso?: string },
-  ): Promise<SoftDeleteWaterIntakeResult> => {
+  ): Promise<SoftDeleteWaterIntakeResult> => enqueueCollectionOp('waterRecords', async () => {
     const records = await wellnessRepo.readWaterRecords();
     const result = softDeleteWaterIntakeFromRecords(records, input, options);
     if (result.changed) {
@@ -468,12 +512,12 @@ export const createWellnessCommands = (
     }
 
     return result;
-  };
+  });
 
-  const restoreWaterIntake = async (
+  const restoreWaterIntake = (
     input: { date: string; intake: WaterIntake },
     options?: { defaultGoal?: number; nowIso?: string },
-  ): Promise<SoftDeleteWaterIntakeResult> => {
+  ): Promise<SoftDeleteWaterIntakeResult> => enqueueCollectionOp('waterRecords', async () => {
     const records = await wellnessRepo.readWaterRecords();
     const result = restoreWaterIntakeToRecords(records, input, options);
     if (result.changed) {
@@ -481,10 +525,11 @@ export const createWellnessCommands = (
     }
 
     return result;
-  };
+  });
 
   return {
     saveSleepRecord,
+    saveSleepRecordsBatch,
     softDeleteSleepRecord,
     saveDietRecord,
     saveDietFavorite,
@@ -501,6 +546,7 @@ export const createWellnessCommands = (
 const defaultWellnessCommands = createWellnessCommands();
 
 export const saveSleepRecord = defaultWellnessCommands.saveSleepRecord;
+export const saveSleepRecordsBatch = defaultWellnessCommands.saveSleepRecordsBatch;
 export const softDeleteSleepRecord = defaultWellnessCommands.softDeleteSleepRecord;
 export const saveDietRecord = defaultWellnessCommands.saveDietRecord;
 export const saveDietFavorite = defaultWellnessCommands.saveDietFavorite;

@@ -277,4 +277,38 @@ describe('Notes prototype workbench scene', () => {
     fireEvent.mouseEnter(moveMenu);
     expect(await screen.findByText('主文件夹')).toBeInTheDocument();
   });
+
+  it('keeps editor sessionKey stable during in-place title rename and changes it on file switch', async () => {
+    hookState.activeFile = 'G:\\LifeManager\\Notes\\本周工作安排\\寒假计划.md';
+    const { container, rerender } = render(<NotesPage />);
+    await screen.findByTestId('notes-figma-scene');
+
+    const initialSessionKey = editorPropsSpy.mock.calls.at(-1)?.[0]?.sessionKey;
+    expect(initialSessionKey).toBeTruthy();
+
+    // Simulate in-place titlebar rename updating activeFile
+    const titleInput = container.querySelector('#notes-title-input') as HTMLInputElement;
+    fireEvent.change(titleInput, { target: { value: '春季计划' } });
+    fireEvent.blur(titleInput);
+
+    await waitFor(() => {
+      expect(hookState.renameNode).toHaveBeenCalledWith(
+        'G:\\LifeManager\\Notes\\本周工作安排\\寒假计划.md',
+        'G:\\LifeManager\\Notes\\本周工作安排\\春季计划.md',
+      );
+    });
+
+    hookState.activeFile = 'G:\\LifeManager\\Notes\\本周工作安排\\春季计划.md';
+    rerender(<NotesPage />);
+
+    const afterRenameSessionKey = editorPropsSpy.mock.calls.at(-1)?.[0]?.sessionKey;
+    expect(afterRenameSessionKey).toBe(initialSessionKey);
+
+    // Switching to another file increments sessionKey
+    hookState.activeFile = 'G:\\LifeManager\\Notes\\其他文档.md';
+    rerender(<NotesPage />);
+
+    const afterSwitchSessionKey = editorPropsSpy.mock.calls.at(-1)?.[0]?.sessionKey;
+    expect(afterSwitchSessionKey).not.toBe(initialSessionKey);
+  });
 });

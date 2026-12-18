@@ -1,11 +1,19 @@
-import React, { useEffect, useState } from 'react';
-import dayjs from 'dayjs';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import dayjs, { type Dayjs } from 'dayjs';
 import 'dayjs/locale/zh-cn';
+import { DB_UPDATED_EVENT, getDB } from '../../services/db';
+import type { AppSettings } from '../../types';
 import type {
   AIAssistantDietRecordSourceState,
   AIAssistantHealthRecordSourceState,
   AIAssistantLaunchRequest,
 } from '../../types/ai';
+import {
+  formatLogicalDate,
+  isLogicalToday,
+  normalizeDayStartHour,
+  resolveLogicalDate,
+} from '../../utils/logicalDate';
 import DietHealthSection from './components/DietHealthSection';
 import HealthRecordScene, { type HealthRecordSection } from './components/HealthRecordScene';
 import SleepHealthSection from './components/SleepHealthSection';
@@ -43,9 +51,10 @@ const resolveStoredSection = (): HealthRecordSection => {
 
 const resolveInitialSelectedDate = (
   restoreState?: AIAssistantHealthRecordSourceState | AIAssistantDietRecordSourceState | null,
+  dayStartHour = 0,
 ) => {
   const parsed = dayjs(restoreState?.selectedDate);
-  return parsed.isValid() ? parsed : dayjs();
+  return parsed.isValid() ? parsed : resolveLogicalDate(undefined, dayStartHour);
 };
 
 const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
@@ -58,27 +67,81 @@ const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
   const [activeSection, setActiveSection] = useState<HealthRecordSection>(
     () => restoredSection ?? resolveStoredSection(),
   );
-  const [selectedDate, setSelectedDate] = useState(() => resolveInitialSelectedDate(restoreState));
+  const [dayStartHour, setDayStartHour] = useState<number>(0);
+  const [selectedDate, setSelectedDate] = useState(() => resolveInitialSelectedDate(restoreState, 0));
+  const hasCustomDateRef = useRef(Boolean(restoreState?.selectedDate));
+
+  const syncDayStartHour = useCallback((nextRawHour?: number) => {
+    const nextHour = normalizeDayStartHour(nextRawHour);
+    setDayStartHour(nextHour);
+    if (!hasCustomDateRef.current) {
+      setSelectedDate(resolveLogicalDate(undefined, nextHour));
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const loadSettings = async () => {
+      try {
+        const db = await getDB();
+        if (!active) return;
+        syncDayStartHour(db.settings?.schedule?.dayStartHour);
+      } catch (error) {
+        console.error('Failed to load schedule dayStartHour:', error);
+      }
+    };
+    void loadSettings();
+
+    const handleDbUpdated = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { key?: string; value?: unknown } | undefined;
+      if (detail?.key !== 'settings') {
+        return;
+      }
+      if (detail.value && typeof detail.value === 'object') {
+        const settings = detail.value as AppSettings;
+        syncDayStartHour(settings.schedule?.dayStartHour);
+        return;
+      }
+      void loadSettings();
+    };
+    window.addEventListener(DB_UPDATED_EVENT, handleDbUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated);
+    };
+  }, [syncDayStartHour]);
 
   useEffect(() => {
     if (!restoreState?.selectedDate) {
       return;
     }
 
+    hasCustomDateRef.current = true;
     const parsedRestoreDate = dayjs(restoreState.selectedDate);
-    setSelectedDate(parsedRestoreDate.isValid() ? parsedRestoreDate : dayjs());
+    setSelectedDate(parsedRestoreDate.isValid() ? parsedRestoreDate : resolveLogicalDate(undefined, dayStartHour));
     if (restoredSection) {
       setActiveSection(restoredSection);
     }
     onRestoreStateApplied?.();
-  }, [onRestoreStateApplied, restoreState, restoredSection]);
+  }, [dayStartHour, onRestoreStateApplied, restoreState, restoredSection]);
 
   useEffect(() => {
     window.localStorage.setItem(SECTION_STORAGE_KEY, activeSection);
   }, [activeSection]);
 
+  const handleSelectedDateChange = useCallback((nextDate: Dayjs) => {
+    hasCustomDateRef.current = true;
+    setSelectedDate(nextDate);
+  }, []);
+
+  const handleTodayClick = useCallback(() => {
+    hasCustomDateRef.current = false;
+    setSelectedDate(resolveLogicalDate(undefined, dayStartHour));
+  }, [dayStartHour]);
+
   const selectedDateText = selectedDate.format('YYYY-MM-DD');
-  const isToday = selectedDate.isSame(dayjs(), 'day');
+  const todayText = formatLogicalDate(undefined, dayStartHour);
+  const isToday = isLogicalToday(selectedDateText, dayStartHour);
 
   useEffect(() => {
     onAIContextStateChange?.({
@@ -92,13 +155,18 @@ const HealthRecordPage: React.FC<HealthRecordPageProps> = ({
       activeSection={activeSection}
       selectedDate={selectedDate}
       selectedDateText={selectedDateText}
+      todayText={todayText}
       isToday={isToday}
       onSectionChange={setActiveSection}
-      onTodayClick={() => setSelectedDate(dayjs())}
-      onSelectedDateChange={setSelectedDate}
+      onTodayClick={handleTodayClick}
+      onSelectedDateChange={handleSelectedDateChange}
     >
       {activeSection === 'sleep' ? (
-        <SleepHealthSection selectedDate={selectedDate} onSelectDate={setSelectedDate} />
+        <SleepHealthSection
+          selectedDate={selectedDate}
+          todayText={todayText}
+          onSelectDate={handleSelectedDateChange}
+        />
       ) : (
         <DietHealthSection selectedDate={selectedDate} onNavigateToStatistics={onNavigateToStatistics} />
       )}

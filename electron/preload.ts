@@ -35,6 +35,8 @@ import type {
   StartupThemeSnapshot,
 } from '../src/types';
 import type {
+  FocusSessionMode,
+  FocusSessionSelection,
   FocusSessionSnapshot,
   FocusSessionStartInput,
   FocusSessionStopOptions,
@@ -216,6 +218,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   close: () => ipcRenderer.send('window-control:close'),
   focusSessionGetSnapshot: (): Promise<FocusSessionSnapshot | null> =>
     ipcRenderer.invoke('focus-session:get-snapshot'),
+  focusSessionSetIdlePreview: (
+    preview: {
+      mode?: FocusSessionMode;
+      customMinutes?: number;
+      initialTimeSeconds?: number;
+      remainingSeconds?: number;
+      selection?: FocusSessionSelection;
+    },
+  ): Promise<FocusSessionSnapshot | null> =>
+    ipcRenderer.invoke('focus-session:set-idle-preview', preview),
   focusSessionSubscribe: (callback: (snapshot: FocusSessionSnapshot) => void) => {
     const listener = (_event: unknown, snapshot: FocusSessionSnapshot) => callback(snapshot);
     ipcRenderer.on('focus-session:snapshot', listener);
@@ -347,7 +359,14 @@ contextBridge.exposeInMainWorld('journalLibraryAPI', {
   openRoot: () => ipcRenderer.invoke('journal-library:open-root'),
   openPath: (path: string) => ipcRenderer.invoke('journal-library:open-path', path),
   reveal: (path: string) => ipcRenderer.invoke('journal-library:reveal', path),
-  upsertEntry: (payload: { date: string; lifeLog: string; showInLibrary?: boolean; mood?: string; starred?: boolean }) =>
+  upsertEntry: (payload: {
+    date: string;
+    lifeLog: string;
+    showInLibrary?: boolean;
+    mood?: string;
+    starred?: boolean;
+    createIfMissing?: boolean;
+  }) =>
     ipcRenderer.invoke('journal-library:upsert-entry', payload),
   getMeta: () => ipcRenderer.invoke('journal-library:get-meta'),
   updateMeta: (payload: { date: string; mood?: string; starred?: boolean }) =>
@@ -357,5 +376,6 @@ contextBridge.exposeInMainWorld('journalLibraryAPI', {
 if (new URLSearchParams(window.location.search).get('notes-export') === '1') {
   contextBridge.exposeInMainWorld('notesExportInternal', {
     notifyReady: () => ipcRenderer.send('notes:export-view-ready'),
+    notifyError: (message?: string) => ipcRenderer.send('notes:export-view-error', message),
   });
 }

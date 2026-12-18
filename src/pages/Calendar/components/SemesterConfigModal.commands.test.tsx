@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { message } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SemesterConfigModal from './SemesterConfigModal';
 import { updateDB } from '../../../services/db';
@@ -79,5 +80,32 @@ describe('SemesterConfigModal command wiring', () => {
     );
 
     expect(await screen.findByRole('spinbutton')).toHaveValue('16');
+  });
+
+  it('CAL-13: does not show global save error when form validation fails', async () => {
+    const errorSpy = vi.spyOn(message, 'error').mockImplementation(() => (() => undefined) as any);
+
+    try {
+      render(
+        <SemesterConfigModal
+          visible
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+        />,
+      );
+
+      const nameInput = await screen.findByDisplayValue('2025-2026 第一学期');
+      fireEvent.change(nameInput, { target: { value: '' } });
+      fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+      await waitFor(() => {
+        expect(nameInput).toHaveAttribute('aria-invalid', 'true');
+        expect(nameInput.closest('.ant-form-item')).toHaveClass('ant-form-item-has-error');
+      });
+      expect(saveSemesterConfigMock).not.toHaveBeenCalled();
+      expect(errorSpy).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

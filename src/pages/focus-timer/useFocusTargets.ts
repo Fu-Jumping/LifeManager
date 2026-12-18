@@ -8,7 +8,8 @@ import { applyManualProjectStatus, getProjectStatus, isProjectTask } from '../..
 import { resolveTasksForDate } from '../../services/recurringTasks';
 import { isRegularTaskVisibleOnDate } from '../../utils/taskDateVisibility';
 import { findActiveHabitRecord, isActiveHabit } from '../../utils/syncFilters';
-import type { DBData, Habit, HabitRecord, Task } from '../../types';
+import { formatLogicalDate } from '../../utils/logicalDate';
+import type { AppSettings, DBData, Habit, HabitRecord, Task } from '../../types';
 import type {
   FocusHabitView,
   FocusSelection,
@@ -102,6 +103,19 @@ const selectionFromHabit = (habit: Habit): Exclude<FocusSelection, null> => ({
   label: habit.title,
 });
 
+const parseStoredJson = <T extends { id?: unknown; title?: unknown }>(raw: string | null): T | null => {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as T | null;
+    if (parsed && typeof parsed === 'object' && typeof parsed.id === 'string' && typeof parsed.title === 'string') {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+};
+
 export const useFocusTargets = ({
   currentDate,
   selection,
@@ -114,8 +128,11 @@ export const useFocusTargets = ({
   const [taskOccurrences, setTaskOccurrences] = React.useState<NonNullable<DBData['taskOccurrences']>>([]);
   const [habits, setHabits] = React.useState<Habit[]>([]);
   const [habitRecords, setHabitRecords] = React.useState<HabitRecord[]>([]);
+  const [dayStartHour, setDayStartHour] = React.useState<number>(0);
   const [activeTab, setActiveTab] = React.useState<'tasks' | 'habits'>('tasks');
   const [dbLoaded, setDbLoaded] = React.useState(false);
+
+  const resolvedDate = currentDate ?? formatLogicalDate(new Date(), dayStartHour);
 
   const refreshTargets = React.useCallback(async () => {
     const dbData = await getDB();
@@ -123,6 +140,7 @@ export const useFocusTargets = ({
     setTaskOccurrences(dbData.taskOccurrences || []);
     setHabits(dbData.habits || []);
     setHabitRecords(dbData.habitRecords || []);
+    setDayStartHour(dbData.settings?.schedule?.dayStartHour ?? 0);
     setDbLoaded(true);
   }, []);
 
@@ -131,39 +149,59 @@ export const useFocusTargets = ({
   }, [refreshTargets]);
 
   React.useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
-      if (!detail?.key) return;
-
-      if (detail.key === 'tasks' && Array.isArray(detail.value)) {
-        setTasks(detail.value as Task[]);
+    const applyDbUpdate = (key?: keyof DBData | 'all', value?: unknown) => {
+      if (!key || key === 'all') {
+        void refreshTargets();
+        return;
       }
-      if (detail.key === 'taskOccurrences' && Array.isArray(detail.value)) {
-        setTaskOccurrences(detail.value as NonNullable<DBData['taskOccurrences']>);
+      if (key === 'tasks') {
+        if (Array.isArray(value)) setTasks(value as Task[]);
+        else void refreshTargets();
       }
-      if (detail.key === 'habits' && Array.isArray(detail.value)) {
-        setHabits(detail.value as Habit[]);
+      if (key === 'taskOccurrences') {
+        if (Array.isArray(value)) setTaskOccurrences(value as NonNullable<DBData['taskOccurrences']>);
+        else void refreshTargets();
       }
-      if (detail.key === 'habitRecords' && Array.isArray(detail.value)) {
-        setHabitRecords(detail.value as HabitRecord[]);
+      if (key === 'habits') {
+        if (Array.isArray(value)) setHabits(value as Habit[]);
+        else void refreshTargets();
+      }
+      if (key === 'habitRecords') {
+        if (Array.isArray(value)) setHabitRecords(value as HabitRecord[]);
+        else void refreshTargets();
+      }
+      if (key === 'settings' && value && typeof value === 'object') {
+        setDayStartHour((value as AppSettings).schedule?.dayStartHour ?? 0);
       }
     };
 
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { key?: keyof DBData | 'all'; value?: unknown } | undefined;
+      applyDbUpdate(detail?.key, detail?.value);
+    };
+
     window.addEventListener(DB_UPDATED_EVENT, handler);
-    return () => window.removeEventListener(DB_UPDATED_EVENT, handler);
-  }, []);
+    const unsubscribeIpc = window.electronAPI?.dbSubscribeUpdated?.((payload) => {
+      applyDbUpdate(payload?.key, payload?.value);
+    });
+
+    return () => {
+      window.removeEventListener(DB_UPDATED_EVENT, handler);
+      unsubscribeIpc?.();
+    };
+  }, [refreshTargets]);
 
   const todayTasks = React.useMemo(
-    () => resolveTodayTasks({ tasks, taskOccurrences }, currentDate).map((task) => toTaskView(task, currentDate)),
-    [currentDate, taskOccurrences, tasks],
+    () => resolveTodayTasks({ tasks, taskOccurrences }, resolvedDate).map((task) => toTaskView(task, resolvedDate)),
+    [resolvedDate, taskOccurrences, tasks],
   );
 
   const todayHabits = React.useMemo(
     () =>
       habits
-        .filter((habit) => isHabitDueOnDate(habit, currentDate))
-        .map((habit) => toHabitView(habit, habitRecords, currentDate)),
-    [currentDate, habitRecords, habits],
+        .filter((habit) => isHabitDueOnDate(habit, resolvedDate))
+        .map((habit) => toHabitView(habit, habitRecords, resolvedDate)),
+    [habitRecords, habits, resolvedDate],
   );
 
   React.useEffect(() => {
@@ -192,23 +230,23 @@ export const useFocusTargets = ({
   }, [onRequestStartSelection, onSelectionChange, rejectExternalStartIfBusy]);
 
   const persistHabitValue = React.useCallback(async (habit: FocusHabitView, value: number) => {
-    const existing = findActiveHabitRecord(habitRecords, habit.id, currentDate);
+    const existing = findActiveHabitRecord(habitRecords, habit.id, resolvedDate);
     const result = await upsertHabitRecord({
       id: existing?.id,
       habitId: habit.id,
-      date: currentDate,
+      date: resolvedDate,
       value,
     });
     setHabitRecords(result.records);
-  }, [currentDate, habitRecords]);
+  }, [habitRecords, resolvedDate]);
 
   const actions = React.useMemo<FocusTargetsActions>(() => ({
     setActiveTab,
     completeTask: async (taskView) => {
       const task = taskView.sourceTask;
       if (isProjectTask(task)) {
-        const nextStatus = getProjectStatus(task, currentDate) === 'completed' ? 'in_progress' : 'completed';
-        const result = await saveTask(applyManualProjectStatus(task, nextStatus, currentDate));
+        const nextStatus = getProjectStatus(task, resolvedDate) === 'completed' ? 'in_progress' : 'completed';
+        const result = await saveTask(applyManualProjectStatus(task, nextStatus, resolvedDate));
         setTasks(result.tasks);
         return;
       }
@@ -232,7 +270,7 @@ export const useFocusTargets = ({
       await persistHabitValue(habitView, habitView.currentValue + 1);
     },
     startHabitFocus: (habitView) => requestStartSelection(selectionFromHabit(habitView.sourceHabit)),
-  }), [currentDate, onOpenTaskDetail, persistHabitValue, refreshTargets, requestStartSelection]);
+  }), [onOpenTaskDetail, persistHabitValue, refreshTargets, requestStartSelection, resolvedDate]);
 
   React.useEffect(() => {
     const handleStartFocusTask = (event: Event) => {
@@ -240,6 +278,7 @@ export const useFocusTargets = ({
       if (!task) return;
       requestStartSelection(selectionFromTask(task));
       localStorage.removeItem('focus_initial_task');
+      localStorage.removeItem('pendingFocusTaskId');
     };
 
     const handleStartFocusHabit = (event: Event) => {
@@ -247,6 +286,7 @@ export const useFocusTargets = ({
       if (!habit) return;
       requestStartSelection(selectionFromHabit(habit));
       localStorage.removeItem('focus_initial_habit');
+      localStorage.removeItem('pendingFocusHabitId');
     };
 
     window.addEventListener('focus-timer-start-task', handleStartFocusTask);
@@ -261,24 +301,51 @@ export const useFocusTargets = ({
   React.useEffect(() => {
     if (!dbLoaded) return;
 
+    const rawInitialTask = localStorage.getItem('focus_initial_task');
     const pendingTaskId = localStorage.getItem('pendingFocusTaskId');
-    if (pendingTaskId) {
-      const task = todayTasks.find((item) => item.id === pendingTaskId || item.sourceTask.id === pendingTaskId);
-      if (task) {
-        requestStartSelection(selectionFromTask(task.sourceTask));
-        localStorage.removeItem('pendingFocusTaskId');
+    if (rawInitialTask || pendingTaskId) {
+      const parsedTask = parseStoredJson<Task>(rawInitialTask);
+      const targetTaskId = pendingTaskId || parsedTask?.id || (rawInitialTask && !rawInitialTask.trim().startsWith('{') ? rawInitialTask : null);
+      const matchedTask = (
+        (targetTaskId
+          ? todayTasks.find((item) => item.id === targetTaskId || item.sourceTask.id === targetTaskId)?.sourceTask
+          : undefined)
+        ?? (targetTaskId
+          ? tasks.find((item) => !item.deletedAt && item.id === targetTaskId)
+          : undefined)
+        ?? (parsedTask && !parsedTask.deletedAt ? parsedTask : undefined)
+      );
+
+      localStorage.removeItem('focus_initial_task');
+      localStorage.removeItem('pendingFocusTaskId');
+      if (matchedTask) {
+        requestStartSelection(selectionFromTask(matchedTask));
+        return;
       }
     }
 
+    const rawInitialHabit = localStorage.getItem('focus_initial_habit');
     const pendingHabitId = localStorage.getItem('pendingFocusHabitId');
-    if (pendingHabitId) {
-      const habit = todayHabits.find((item) => item.id === pendingHabitId);
-      if (habit) {
-        requestStartSelection(selectionFromHabit(habit.sourceHabit));
-        localStorage.removeItem('pendingFocusHabitId');
+    if (rawInitialHabit || pendingHabitId) {
+      const parsedHabit = parseStoredJson<Habit>(rawInitialHabit);
+      const targetHabitId = pendingHabitId || parsedHabit?.id || (rawInitialHabit && !rawInitialHabit.trim().startsWith('{') ? rawInitialHabit : null);
+      const matchedHabit = (
+        (targetHabitId
+          ? todayHabits.find((item) => item.id === targetHabitId)?.sourceHabit
+          : undefined)
+        ?? (targetHabitId
+          ? habits.find((item) => isActiveHabit(item) && item.id === targetHabitId)
+          : undefined)
+        ?? (parsedHabit && isActiveHabit(parsedHabit) ? parsedHabit : undefined)
+      );
+
+      localStorage.removeItem('focus_initial_habit');
+      localStorage.removeItem('pendingFocusHabitId');
+      if (matchedHabit) {
+        requestStartSelection(selectionFromHabit(matchedHabit));
       }
     }
-  }, [dbLoaded, requestStartSelection, todayHabits, todayTasks]);
+  }, [dbLoaded, habits, requestStartSelection, tasks, todayHabits, todayTasks]);
 
   const state = React.useMemo<FocusTargetsState>(() => ({
     tasks: todayTasks,

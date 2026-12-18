@@ -20,6 +20,7 @@ import { getProjectDateSummary, getProjectStatus, isProjectTask } from '../servi
 import { resolveTaskProgressMetrics } from '../services/taskProgressMetrics';
 import { parseMarkdown, type Block } from '../utils/markdownUtils';
 import { formatDuration, formatTimeRange } from '../utils/timeUtils';
+import { resolveLocalMediaDisplayUrl } from '../utils/urlUtils';
 import { useDailyQuote } from '../hooks/useAphorism';
 import type { Task, Habit, HabitRecord, FocusLog, SleepRecord, DietRecord, DailyWater, DailySummarySections } from '../types';
 import type { ThemeMode } from '../context/ThemeContext';
@@ -240,9 +241,10 @@ const MarkdownExportContent: React.FC<{ markdown: string }> = ({ markdown }) => 
     }
 
     if (block.type === 'image') {
+      const resolvedSrc = resolveLocalMediaDisplayUrl(block.src);
       elements.push(
         <figure className="daily-summary-export-markdown__image" key={block.id}>
-          <img src={block.src} alt={block.alt || ''} />
+          <img src={resolvedSrc} alt={block.alt || ''} />
           {block.alt ? <figcaption>{block.alt}</figcaption> : null}
         </figure>,
       );
@@ -337,23 +339,38 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
       .sort((a, b) => b.value - a.value);
   }, [activeFocusLogs]);
 
+  const totalFocusPieMinutes = React.useMemo(
+    () => pieData.reduce((sum, item) => sum + item.value, 0),
+    [pieData],
+  );
+
   const getFocusTagColor = React.useCallback((tag?: string) => {
     const tagName = tag || '无标签';
     const index = Math.max(0, pieData.findIndex((item) => item.name === tagName));
     return CHART_COLORS[index % CHART_COLORS.length];
   }, [pieData]);
 
-  const regularTasks = tasks.filter((task) => !task.deletedAt && !isProjectTask(task));
-  const completedTasks = regularTasks.filter((task) => task.status === 'completed');
+  const regularTasks = React.useMemo(
+    () => tasks.filter((task) => !task.deletedAt && !isProjectTask(task)),
+    [tasks],
+  );
+  const displayRegularTasks = React.useMemo(
+    () => [...regularTasks].sort((a, b) => Number(a.status === 'completed') - Number(b.status === 'completed')),
+    [regularTasks],
+  );
   const progressTasks = getDailyProjectCollections(tasks, date);
   const dueHabits = activeHabits.filter((habit) => {
-    const currentDate = dayjs(date);
+    const currentDate = dayjs(date).startOf('day');
+    if (!currentDate.isValid()) return false;
     const { type, days, interval } = habit.frequency;
     if (type === 'daily') return true;
     if (type === 'weekly') return days?.includes(currentDate.day()) ?? false;
     if (type === 'monthly') return days?.includes(currentDate.date()) ?? false;
-    if (type === 'custom' && interval) {
-      return currentDate.diff(dayjs(habit.createdAt), 'day') % interval === 0;
+    if (type === 'custom' && interval && interval > 0) {
+      const createdDate = dayjs(habit.createdAt).startOf('day');
+      if (!createdDate.isValid()) return false;
+      const diff = currentDate.diff(createdDate, 'day');
+      return diff >= 0 && diff % interval === 0;
     }
     return false;
   });
@@ -361,7 +378,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   const statItems = [
     { label: '专注时长', value: stats.focus },
     { label: '任务完成', value: stats.completion },
-    { label: '每日待办', value: stats.tomorrow },
+    { label: '明日计划', value: stats.tomorrow },
     { label: '记录字数', value: stats.words },
   ];
 
@@ -413,6 +430,19 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
               <Tooltip formatter={(value) => [`${value}min`, '专注']} />
             </PieChart>
           </ResponsiveContainer>
+          <div className="daily-summary-export-legend" data-testid="daily-summary-export-focus-legend">
+            {pieData.map((entry, index) => {
+              const percent = totalFocusPieMinutes > 0
+                ? Math.round((entry.value / totalFocusPieMinutes) * 100)
+                : 0;
+              return (
+                <span key={entry.name}>
+                  <i style={{ background: CHART_COLORS[index % CHART_COLORS.length] }} />
+                  {entry.name} {formatDurationText(entry.value)} · {percent}%
+                </span>
+              );
+            })}
+          </div>
         </div>
       ) : (
         <ExportEmpty>暂无数据</ExportEmpty>
@@ -546,14 +576,37 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
 
   const renderTasks = () => (
     <ExportSection sectionId="tasks" title="待办清单" icon={<ExportSectionIcon name="tasks" label="待办清单" />} compact>
-      {completedTasks.length ? (
+      {displayRegularTasks.length ? (
         <div className="daily-summary-export-list">
-          {completedTasks.map((task) => (
-            <div className="daily-summary-export-row" key={task.id}>
-              <FigmaIcon name="check-circle" size={16} />
-              <strong data-completed="true">{task.title}</strong>
-            </div>
-          ))}
+          {displayRegularTasks.map((task) => {
+            const isCompleted = task.status === 'completed';
+            return (
+              <div
+                className="daily-summary-export-row daily-summary-export-row--task"
+                key={task.id}
+                data-task-completed={isCompleted ? 'true' : 'false'}
+              >
+                {isCompleted ? (
+                  <FigmaIcon name="check-circle" size={16} />
+                ) : (
+                  <span
+                    className="daily-summary-export-task-box"
+                    aria-hidden="true"
+                    style={{
+                      display: 'inline-block',
+                      width: 16,
+                      height: 16,
+                      border: '2px solid rgba(27, 28, 26, 0.35)',
+                      borderRadius: 4,
+                      boxSizing: 'border-box',
+                      flex: '0 0 auto',
+                    }}
+                  />
+                )}
+                <strong data-completed={isCompleted ? 'true' : 'false'}>{task.title}</strong>
+              </div>
+            );
+          })}
         </div>
       ) : (
         <ExportEmpty>暂无待办清单</ExportEmpty>
@@ -625,7 +678,7 @@ const DailySummaryExport: React.FC<DailySummaryExportProps> = ({
   if (visibleSections.tasks) {
     mainLeftSections.push({
       id: 'tasks',
-      estimatedWeight: estimateListWeight(completedTasks.length),
+      estimatedWeight: estimateListWeight(displayRegularTasks.length),
       node: renderTasks(),
     });
   }

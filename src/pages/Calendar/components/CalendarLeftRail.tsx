@@ -3,8 +3,9 @@ import dayjs from 'dayjs';
 import type { Course, CourseException, Semester, Task, TaskOccurrenceRecord } from '../../../types';
 import type { CalendarLayerKey } from './WeekView';
 import { CAL_LAYERS, SCENE_COLOR, layerOfTask } from './calendarLayers';
-import { getSemesterWeek, isCourseActiveInWeek, resolveActiveCourseSessionsForWeek } from '../utils';
+import { getSemesterWeek, isCourseScheduleActiveInSemesterWeek, resolveActiveCourseSessionsForWeek } from '../utils';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
+import { resolveLogicalDate } from '../../../utils/logicalDate';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
 import { FigmaIcon } from '../../../components/design-system';
 
@@ -12,6 +13,7 @@ type CalendarLeftRailProps = {
   open: boolean;
   month: dayjs.Dayjs;
   startOfWeek: 0 | 1;
+  dayStartHour?: number;
   weekNum: number;
   weekDays: dayjs.Dayjs[];
   courses: Course[];
@@ -45,6 +47,7 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
   open,
   month,
   startOfWeek,
+  dayStartHour,
   weekNum,
   weekDays,
   courses,
@@ -67,9 +70,13 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
   const backlogScrollbar = useTransientScrollbar();
   const rows = useMemo(() => buildMiniRows(month, startOfWeek), [month, startOfWeek]);
   const activeDates = useMemo(() => new Set(weekDays.map((day) => day.format('YYYY-MM-DD'))), [weekDays]);
-  const today = dayjs();
+  const today = resolveLogicalDate(undefined, dayStartHour);
+  const activeSemester = currentSemester && !currentSemester.deletedAt ? currentSemester : undefined;
   const unslotted = useMemo(() => backlogTasks.filter((task) => (
-    task.status !== 'completed' && !task.startTime
+    task.status !== 'completed'
+    && !task.startTime
+    && task.dateMode !== 'recurring'
+    && task.dateMode !== 'progress'
   )), [backlogTasks]);
   const miniTasks = useMemo(() => {
     if (!allTasks) return weekTasks;
@@ -92,8 +99,8 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
   }, [courseExceptions]);
 
   const activeCourseSessions = useMemo(
-    () => resolveActiveCourseSessionsForWeek(courses, weekDays, weekNum, courseExceptions),
-    [courses, weekDays, weekNum, courseExceptions],
+    () => resolveActiveCourseSessionsForWeek(courses, weekDays, weekNum, courseExceptions, activeSemester),
+    [courses, weekDays, weekNum, courseExceptions, activeSemester],
   );
 
   const layerCounts = useMemo(() => {
@@ -138,9 +145,7 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
         <div className="cal-mini-grid" id="cal-mini-grid" data-testid="calendar-mini-calendar">
           {rows.map((row, rowIndex) => {
             const isActiveWeek = row.some((day) => activeDates.has(day.format('YYYY-MM-DD')));
-            const rowWeekNum = currentSemester ? getSemesterWeek(row[0], currentSemester, startOfWeek) : weekNum;
-            const rowInSemester = !currentSemester
-              || (rowWeekNum >= 1 && rowWeekNum <= (currentSemester.totalWeeks || 20));
+            const rowWeekNum = activeSemester ? getSemesterWeek(row[0], activeSemester, startOfWeek) : 0;
             return (
               <div key={rowIndex} className={`cal-mini-week${isActiveWeek ? ' is-active-week' : ''}`}>
                 {row.map((day) => {
@@ -152,12 +157,12 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
                     return (task.startDate || task.planDate) === dateStr;
                   });
                   const isoDay = ((day.day() + 6) % 7) + 1;
-                  const hasCourse = rowInSemester && courses.some((course) => (
+                  const hasCourse = courses.some((course) => (
                     !course.deletedAt
                     && !cancelledCourseKeys.has(`${course.id}::${dateStr}`)
                     && course.schedule.some((schedule) => (
                       schedule.dayOfWeek === isoDay
-                      && (!currentSemester || isCourseActiveInWeek(schedule, rowWeekNum))
+                      && isCourseScheduleActiveInSemesterWeek(schedule, rowWeekNum, activeSemester)
                     ))
                   ));
                   return (

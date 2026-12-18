@@ -11,6 +11,7 @@ interface MarkdownReadRendererProps {
   markdown: string;
   displayMode?: MarkdownReadDisplayMode;
   variant?: MarkdownReadVariant;
+  disableLazyImages?: boolean;
   className?: string;
   ariaLabel?: string;
   testId?: string;
@@ -65,6 +66,7 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
   markdown,
   displayMode = 'narrow',
   variant = 'app',
+  disableLazyImages = false,
   className = '',
   ariaLabel = 'Markdown 阅读区',
   testId = 'markdown-read-renderer',
@@ -72,6 +74,7 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
 }) => {
   const plugins = useMemo(() => createMarkdownReadPlugins(), []);
   const rootRef = React.useRef<HTMLElement | null>(null);
+  const isExportMode = variant === 'export' || disableLazyImages;
   const rootClassName = [
     'markdown-read-renderer',
     `markdown-read-renderer--${displayMode}`,
@@ -84,6 +87,8 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
+
+    let cancelled = false;
 
     root.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((anchor) => {
       const href = anchor.getAttribute('href') || '';
@@ -101,6 +106,7 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
       }
     });
 
+    const validImages: HTMLImageElement[] = [];
     root.querySelectorAll<HTMLImageElement>('img[src]').forEach((image) => {
       const src = image.getAttribute('src') || '';
       if (!isSafeImageSrc(src)) {
@@ -108,14 +114,53 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
         return;
       }
 
-      image.setAttribute('loading', 'lazy');
+      if (isExportMode) {
+        image.setAttribute('loading', 'eager');
+      } else {
+        image.setAttribute('loading', 'lazy');
+      }
       image.setAttribute('referrerpolicy', 'no-referrer');
+      validImages.push(image);
     });
-  }, [markdown]);
 
-  useEffect(() => {
-    onRendered?.();
-  }, [markdown, onRendered]);
+    const pendingImages = isExportMode
+      ? validImages.filter((image) => !image.complete)
+      : [];
+
+    if (pendingImages.length === 0) {
+      onRendered?.();
+      return undefined;
+    }
+
+    let remaining = pendingImages.length;
+    const cleanups: Array<() => void> = [];
+    const handleSettled = () => {
+      if (cancelled) return;
+      remaining -= 1;
+      if (remaining <= 0) {
+        onRendered?.();
+      }
+    };
+
+    pendingImages.forEach((image) => {
+      const onSettled = () => {
+        image.removeEventListener('load', onSettled);
+        image.removeEventListener('error', onSettled);
+        handleSettled();
+      };
+      image.addEventListener('load', onSettled);
+      image.addEventListener('error', onSettled);
+      cleanups.push(() => {
+        image.removeEventListener('load', onSettled);
+        image.removeEventListener('error', onSettled);
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      cleanups.forEach((cleanup) => cleanup());
+    };
+  }, [isExportMode, markdown, onRendered]);
 
   return (
     <section ref={rootRef} className={rootClassName} aria-label={ariaLabel} data-testid={testId}>

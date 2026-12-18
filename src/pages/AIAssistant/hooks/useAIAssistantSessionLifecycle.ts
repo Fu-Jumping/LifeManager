@@ -9,6 +9,11 @@ import {
 } from '../../../components/AIAssistant/conversationSidebarUtils';
 import type { UseAIChatControllerResult } from '../../../components/AIAssistant/useAIChatController';
 import { aiChatRepository } from '../../../repositories/aiChatRepository';
+import {
+  isAgentRuntimeAvailable,
+  listPendingAgentRuns,
+} from '../../../services/aiAgentBridge';
+import type { AgentPendingRunSummary } from '../../../types/aiAgent';
 import type {
   AIAssistantDefaultToolState,
   AIAssistantParseResult,
@@ -29,9 +34,13 @@ import {
   type CandidateUiMeta,
 } from '../utils/aiAssistantPageHelpers';
 
+export const AI_SURFACE_SYNC_EVENT = 'lifemanager:ai-surface-sync';
+
 export interface UseAIAssistantSessionLifecycleOptions {
   settingsLoaded?: boolean;
   surfaceMode?: 'workbench' | 'drawer';
+  entryRequestId?: string | null;
+  incognito?: boolean;
   hasExplicitEntryIntent?: boolean;
   normalizedModel: string;
   defaultReplyLength?: AIReplyLength;
@@ -59,6 +68,8 @@ export interface UseAIAssistantSessionLifecycleOptions {
   applyChatClarifications: (nextStates: AIClarificationState[]) => void;
   startWeeklyReflectionConversation: () => Promise<void>;
   setPersistedChatExecutions: Dispatch<SetStateAction<AIActionExecution[]>>;
+  setPendingAgentRuns?: Dispatch<SetStateAction<AgentPendingRunSummary[]>>;
+  onResetSessionTransientState?: () => void;
   setInput: Dispatch<SetStateAction<string>>;
   setParseResult: Dispatch<SetStateAction<AIAssistantParseResult | null>>;
   setCandidateUiMeta: Dispatch<SetStateAction<CandidateUiMeta>>;
@@ -67,6 +78,8 @@ export interface UseAIAssistantSessionLifecycleOptions {
 export function useAIAssistantSessionLifecycle({
   settingsLoaded = false,
   surfaceMode = 'workbench',
+  entryRequestId = null,
+  incognito = false,
   hasExplicitEntryIntent = false,
   normalizedModel,
   defaultReplyLength = 'detailed',
@@ -88,6 +101,8 @@ export function useAIAssistantSessionLifecycle({
   applyChatClarifications,
   startWeeklyReflectionConversation,
   setPersistedChatExecutions,
+  setPendingAgentRuns,
+  onResetSessionTransientState,
   setInput,
   setParseResult,
   setCandidateUiMeta,
@@ -99,6 +114,34 @@ export function useAIAssistantSessionLifecycle({
   const userSelectedModelRef = useRef(false);
   const hasExplicitSessionReplyLengthRef = useRef(false);
   const userSelectedReplyLengthRef = useRef(false);
+  const chatBusyRef = useRef(chatController.chatBusy);
+  const incognitoRef = useRef(incognito);
+  const activeSessionRef = useRef(chatController.activeSession);
+  const messagesRef = useRef(chatController.messages);
+  const surfaceModeRef = useRef(surfaceMode);
+  const hasExplicitEntryIntentRef = useRef(hasExplicitEntryIntent);
+  const chatTopicKeyRef = useRef(chatTopicKey);
+  const chatTopicKeysRef = useRef(chatTopicKeys);
+  const setPendingAgentRunsRef = useRef(setPendingAgentRuns);
+  const onResetSessionTransientStateRef = useRef(onResetSessionTransientState);
+  const surfaceActivationMountedRef = useRef(false);
+  const lastHydratedKeyRef = useRef(`${chatTopicKey}::${effectiveActiveDate}`);
+  const prevSurfaceTriggerRef = useRef({ surfaceMode, entryRequestId });
+  const hydrateChatRef = useRef(chatController.hydrate);
+
+  useEffect(() => {
+    chatBusyRef.current = chatController.chatBusy;
+    incognitoRef.current = incognito;
+    activeSessionRef.current = chatController.activeSession;
+    messagesRef.current = chatController.messages;
+    surfaceModeRef.current = surfaceMode;
+    hasExplicitEntryIntentRef.current = hasExplicitEntryIntent;
+    chatTopicKeyRef.current = chatTopicKey;
+    chatTopicKeysRef.current = chatTopicKeys;
+    setPendingAgentRunsRef.current = setPendingAgentRuns;
+    onResetSessionTransientStateRef.current = onResetSessionTransientState;
+    hydrateChatRef.current = chatController.hydrate;
+  });
 
   useEffect(() => {
     if (!settingsLoaded || !setChatReplyLength) {
@@ -130,6 +173,7 @@ export function useAIAssistantSessionLifecycle({
 
   useEffect(() => {
     let cancelled = false;
+    lastHydratedKeyRef.current = `${chatTopicKey}::${effectiveActiveDate}`;
     hasExplicitSessionModelRef.current = false;
     userSelectedModelRef.current = false;
     hasExplicitSessionReplyLengthRef.current = false;
@@ -233,9 +277,122 @@ export function useAIAssistantSessionLifecycle({
     };
   }, [chatTopicKey, effectiveActiveDate]);
 
+  // 双形态同步（工作台 ↔ 抽屉）：收到同步事件或形态/入口请求切换时，
+  // 若当前实例非生成中且非无痕模式，完整重新拉取当前会话最新消息/提案/澄清/待审批动作。
+  const syncCurrentSurfaceSession = useCallback(async () => {
+    if (chatBusyRef.current || incognitoRef.current) {
+      return;
+    }
+
+    try {
+      const sessions = await aiChatRepository.readActiveSessions();
+      if (chatBusyRef.current || incognitoRef.current) {
+        return;
+      }
+      setChatSessions(sessions);
+
+      const currentActive = activeSessionRef.current;
+      const currentInDb = currentActive?.id
+        ? sessions.find((session) => session.id === currentActive.id && !session.archivedAt) ?? null
+        : null;
+
+      const lastWorkbenchSessionId =
+        surfaceModeRef.current === 'workbench' && !hasExplicitEntryIntentRef.current
+          ? readLastWorkbenchAIChatSessionId()
+          : null;
+      const lastWorkbenchSession = lastWorkbenchSessionId
+        ? sessions.find((session) => session.id === lastWorkbenchSessionId && !session.archivedAt) ?? null
+        : null;
+      const pointerSessionId = readAIChatActiveSessionId(chatTopicKeyRef.current);
+      const pointerSession = pointerSessionId
+        ? sessions.find((session) => session.id === pointerSessionId && !session.archivedAt) ?? null
+        : null;
+      const fallbackPersistedSession =
+        lastWorkbenchSession
+        ?? pointerSession
+        ?? selectActiveChatSession(sessions, chatTopicKeysRef.current)
+        ?? null;
+
+      const targetSession =
+        currentInDb
+        ?? (messagesRef.current.length === 0 ? fallbackPersistedSession : null)
+        ?? currentActive;
+
+      if (!targetSession) {
+        return;
+      }
+
+      const [messages, proposals, executions, pendingRuns, allExecutions] = await Promise.all([
+        aiChatRepository.readMessages(targetSession.id),
+        aiChatRepository.readProposals(targetSession.id),
+        aiChatRepository.readExecutions(targetSession.id),
+        isAgentRuntimeAvailable()
+          ? listPendingAgentRuns(targetSession.id).catch(() => [] as AgentPendingRunSummary[])
+          : Promise.resolve([] as AgentPendingRunSummary[]),
+        aiChatRepository.readAllExecutions().catch(() => null),
+      ]);
+
+      if (chatBusyRef.current || incognitoRef.current) {
+        return;
+      }
+
+      setActiveChatSession(targetSession);
+      applyChatClarifications(targetSession.clarifications ?? []);
+      setPendingAgentRunsRef.current?.(pendingRuns);
+      if (allExecutions) {
+        setPersistedChatExecutions(allExecutions);
+      }
+      hydrateChatRef.current({
+        session: targetSession,
+        messages,
+        proposals,
+        executions,
+      });
+    } catch {
+      // 同步拉取失败时保留当前内存会话状态，避免打断交互。
+    }
+  }, [
+    applyChatClarifications,
+    setActiveChatSession,
+    setChatSessions,
+    setPersistedChatExecutions,
+  ]);
+
+  useEffect(() => {
+    const handleSurfaceSync = () => {
+      void syncCurrentSurfaceSession();
+    };
+    window.addEventListener(AI_SURFACE_SYNC_EVENT, handleSurfaceSync);
+    return () => {
+      window.removeEventListener(AI_SURFACE_SYNC_EVENT, handleSurfaceSync);
+    };
+  }, [syncCurrentSurfaceSession]);
+
+  useEffect(() => {
+    const currentScopeKey = `${chatTopicKey}::${effectiveActiveDate}`;
+    const prevTrigger = prevSurfaceTriggerRef.current;
+    prevSurfaceTriggerRef.current = { surfaceMode, entryRequestId };
+
+    if (!surfaceActivationMountedRef.current) {
+      surfaceActivationMountedRef.current = true;
+      return;
+    }
+    if (
+      prevTrigger.surfaceMode === surfaceMode
+      && prevTrigger.entryRequestId === entryRequestId
+    ) {
+      return;
+    }
+    // chatTopicKey 或 effectiveActiveDate 刚刚变化时，hydrateChatState 已完成同源拉取；
+    // 仅在同 scope 下切换 surfaceMode 或重新打开带新 requestId 的抽屉时主动同步。
+    if (lastHydratedKeyRef.current === currentScopeKey) {
+      void syncCurrentSurfaceSession();
+    }
+  }, [surfaceMode, entryRequestId, chatTopicKey, effectiveActiveDate, syncCurrentSurfaceSession]);
+
   // 对话列表数据：挂载加载 + 每个回合落库后刷新（含失败回合）。
   useEffect(() => {
-    if (chatController.chatBusy) {
+    if (chatController.chatBusy || incognito) {
       return;
     }
     let cancelled = false;
@@ -265,7 +422,7 @@ export function useAIAssistantSessionLifecycle({
     return () => {
       cancelled = true;
     };
-  }, [chatController.chatBusy, chatTopicKey, effectiveActiveDate, setChatSessions, setPersistedChatExecutions]);
+  }, [chatController.chatBusy, chatTopicKey, effectiveActiveDate, incognito, setChatSessions, setPersistedChatExecutions]);
 
   const handleToggleSidebar = () => {
     const nextOpen = !sidebarOpen;
@@ -287,6 +444,7 @@ export function useAIAssistantSessionLifecycle({
       ]);
 
       setActiveChatSession(session);
+      onResetSessionTransientStateRef.current?.();
       applyChatClarifications(session.clarifications ?? []);
       const nextRuntimeSettings = normalizeChatRuntimeSettings(
         session.runtimeSettings,
@@ -310,9 +468,11 @@ export function useAIAssistantSessionLifecycle({
       });
       setParseResult(null);
       setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
-      writeAIChatActiveSessionId(chatTopicKey, session.id);
-      if (surfaceMode === 'workbench') {
-        writeLastWorkbenchAIChatSessionId(session.id);
+      if (!incognitoRef.current) {
+        writeAIChatActiveSessionId(chatTopicKey, session.id);
+        if (surfaceMode === 'workbench') {
+          writeLastWorkbenchAIChatSessionId(session.id);
+        }
       }
     } catch {
       // 读取失败时保持当前会话不动，避免半切换状态。
@@ -340,6 +500,7 @@ export function useAIAssistantSessionLifecycle({
       setChatModel(normalizedModel);
     }
     setActiveChatSession(nextSession);
+    onResetSessionTransientStateRef.current?.();
     applyChatClarifications([]);
     chatController.hydrate({
       session: nextSession,
@@ -351,10 +512,12 @@ export function useAIAssistantSessionLifecycle({
     });
     setParseResult(null);
     setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
-    // 瞬态会话未持久化也能先记指针；首条消息落库后指针自然命中。
-    writeAIChatActiveSessionId(chatTopicKey, nextSession.id);
-    if (surfaceMode === 'workbench') {
-      writeLastWorkbenchAIChatSessionId(nextSession.id);
+    // 瞬态会话未持久化也能先记指针；首条消息落库后指针自然命中（无痕模式不落本地指针）。
+    if (!incognitoRef.current) {
+      writeAIChatActiveSessionId(chatTopicKey, nextSession.id);
+      if (surfaceMode === 'workbench') {
+        writeLastWorkbenchAIChatSessionId(nextSession.id);
+      }
     }
   };
 

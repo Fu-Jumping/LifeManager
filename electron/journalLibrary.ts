@@ -1,7 +1,8 @@
 import * as electron from 'electron';
+import dayjs from 'dayjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { getMainDB } from './db';
+import { broadcastDBUpdated, enqueueMainDBWrite, getMainDB } from './db';
 import { toAppUserFriendlyError } from '../src/shared/userFacingErrors';
 
 const { app, ipcMain, shell } = electron;
@@ -65,6 +66,55 @@ const toErrorResult = (error: unknown, fallbackMessage: string) => {
 const registerHandle = (channel: string, handler: Parameters<typeof ipcMain.handle>[1]) => {
   ipcMain.removeHandler?.(channel);
   ipcMain.handle(channel, handler);
+};
+
+const fallbackWriteQueue = (() => {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T>(task: () => Promise<T>): Promise<T> => {
+    const run = tail.then(task, task);
+    tail = run.catch(() => undefined);
+    return run;
+  };
+})();
+
+const runSerializedDBWrite = <T>(task: () => Promise<T>): Promise<T> => {
+  const enqueue = typeof enqueueMainDBWrite === 'function' ? enqueueMainDBWrite : fallbackWriteQueue;
+  return enqueue(task);
+};
+
+const notifyJournalsUpdated = (journals: JournalMap) => {
+  if (typeof broadcastDBUpdated === 'function') {
+    broadcastDBUpdated(null, 'journals', JSON.parse(JSON.stringify(journals)));
+  }
+};
+
+const getConfiguredDayStartHour = (): number => {
+  try {
+    const raw = getMainDB().data.settings?.schedule?.dayStartHour ?? 0;
+    return typeof raw === 'number' && Number.isFinite(raw)
+      ? Math.max(0, Math.min(23, Math.floor(raw)))
+      : 0;
+  } catch {
+    return 0;
+  }
+};
+
+export const resolveLogicalTodayDate = (
+  now = dayjs(),
+  dayStartHour = getConfiguredDayStartHour(),
+): string => {
+  const normalized =
+    typeof dayStartHour === 'number' && Number.isFinite(dayStartHour)
+      ? Math.max(0, Math.min(23, Math.floor(dayStartHour)))
+      : 0;
+  return (now.hour() < normalized ? now.subtract(1, 'day') : now).format('YYYY-MM-DD');
+};
+
+const resolveTargetJournalDate = (date?: string): string => {
+  if (typeof date === 'string' && date.trim().length > 0) {
+    return normalizeDate(date);
+  }
+  return resolveLogicalTodayDate();
 };
 
 const normalizeDate = (date: string): string => {
@@ -357,7 +407,10 @@ const isPathWithinRoot = (targetPath: string, rootPath: string): boolean => {
   const resolvedRoot = path.resolve(rootPath);
   const resolvedTarget = path.resolve(targetPath);
   const relativePath = path.relative(resolvedRoot, resolvedTarget);
-  return relativePath === '' || (!relativePath.startsWith('..') && !path.isAbsolute(relativePath));
+  return (
+    relativePath === '' ||
+    (relativePath !== '..' && !relativePath.startsWith(`..${path.sep}`) && !path.isAbsolute(relativePath))
+  );
 };
 
 const resolvePathInRoot = (inputPath: string, rootPath: string): string => {
@@ -397,7 +450,7 @@ export const setupJournalLibraryHandlers = () => {
     try {
       const root = await ensureJournalRootExists();
       const tree = buildJournalTree(getMainDB().data.journals || {}, root);
-      return { success: true, rootPath: root, data: tree };
+      return { success: true, rootPath: root, data: tree, todayDate: resolveLogicalTodayDate() };
     } catch (error) {
       return toErrorResult(error, 'Failed to read journal library');
     }
@@ -419,22 +472,33 @@ export const setupJournalLibraryHandlers = () => {
     try {
       const root = await ensureJournalRootExists();
       const date = getJournalDateFromPath(filePath, root);
-      const db = getMainDB();
-      const previous = db.data.journals?.[date];
       const showInLibrary = true;
       const nowIso = new Date().toISOString();
-      db.data.journals = {
-        ...db.data.journals,
-        [date]: {
-          date,
-          lifeLog: content,
-          showInLibrary,
-          mood: previous?.mood,
-          starred: previous?.starred,
-          updatedAt: nowIso,
-        },
-      };
-      await db.write();
+      const nextJournals = await runSerializedDBWrite(async () => {
+        const db = getMainDB();
+        const previous = db.data.journals?.[date];
+        const previousJournals = db.data.journals;
+        const updatedJournals: JournalMap = {
+          ...previousJournals,
+          [date]: {
+            date,
+            lifeLog: content,
+            showInLibrary,
+            mood: previous?.mood,
+            starred: previous?.starred,
+            updatedAt: nowIso,
+          },
+        };
+        db.data.journals = updatedJournals;
+        try {
+          await db.write();
+        } catch (error) {
+          db.data.journals = previousJournals;
+          throw error;
+        }
+        return updatedJournals;
+      });
+      notifyJournalsUpdated(nextJournals);
       // 2026-11-12（D3）：主数据落库成功后，镜像文件失败不再作为整体失败上报——
       // 渲染层若收到失败会重试，导致同一段内容重复追加。镜像有自愈机制
       // （读树/搜索均以主数据为准、按需重写），失败仅记录警告。
@@ -443,7 +507,7 @@ export const setupJournalLibraryHandlers = () => {
       } catch (mirrorError) {
         console.warn('[journal-library] journal mirror sync failed:', mirrorError);
       }
-      return { success: true };
+      return { success: true, updatedAt: nowIso };
     } catch (error) {
       return toErrorResult(error, 'Failed to write journal');
     }
@@ -453,40 +517,76 @@ export const setupJournalLibraryHandlers = () => {
     'journal-library:upsert-entry',
     async (
       _event,
-      payload: { date: string; lifeLog: string; showInLibrary?: boolean; mood?: string; starred?: boolean },
+      payload: {
+        date?: string;
+        lifeLog: string;
+        showInLibrary?: boolean;
+        mood?: string;
+        starred?: boolean;
+        createIfMissing?: boolean;
+      },
     ) => {
     try {
       const root = await ensureJournalRootExists();
-      const date = normalizeDate(payload.date);
-      const db = getMainDB();
-      const previous = db.data.journals?.[date];
-      const showInLibrary = payload.showInLibrary ?? previous?.showInLibrary;
-      const nowIso = new Date().toISOString();
-      db.data.journals = {
-        ...db.data.journals,
-        [date]: {
+      const date = resolveTargetJournalDate(payload?.date);
+      const outcome = await runSerializedDBWrite(async () => {
+        const db = getMainDB();
+        const previous = db.data.journals?.[date];
+        if (payload?.createIfMissing === true && hasVisibleJournalEntry(previous)) {
+          return {
+            mutated: false as const,
+            journal: previous,
+            journals: db.data.journals || {},
+          };
+        }
+
+        const showInLibrary = payload.showInLibrary ?? previous?.showInLibrary;
+        const nowIso = new Date().toISOString();
+        const nextEntry: DailyJournal = {
           date,
           lifeLog: payload.lifeLog,
           showInLibrary,
           mood: payload.mood ?? previous?.mood,
           starred: payload.starred ?? previous?.starred,
           updatedAt: nowIso,
-        },
-      };
-      await db.write();
+        };
+        const previousJournals = db.data.journals;
+        const updatedJournals: JournalMap = {
+          ...previousJournals,
+          [date]: nextEntry,
+        };
+        db.data.journals = updatedJournals;
+        try {
+          await db.write();
+        } catch (error) {
+          db.data.journals = previousJournals;
+          throw error;
+        }
+        return {
+          mutated: true as const,
+          journal: nextEntry,
+          journals: updatedJournals,
+        };
+      });
+
+      if (outcome.mutated) {
+        notifyJournalsUpdated(outcome.journals);
+      }
       // 2026-11-12（D3）：镜像失败降级为警告（同 write-file 注释），主数据已落库
       // 即返回成功，避免渲染层把失败当「可重试」而重复追加日记内容。
       let filePath = '';
       try {
-        filePath = await syncJournalMirror(root, date, payload.lifeLog, { showInLibrary });
+        filePath = await syncJournalMirror(root, date, outcome.journal.lifeLog, {
+          showInLibrary: outcome.journal.showInLibrary,
+        });
       } catch (mirrorError) {
         console.warn('[journal-library] journal mirror sync failed:', mirrorError);
       }
       return {
         success: true,
-        journal: db.data.journals[date],
+        journal: outcome.journal,
         filePath,
-        journals: JSON.parse(JSON.stringify(db.data.journals)),
+        journals: JSON.parse(JSON.stringify(outcome.journals)),
       };
     } catch (error) {
       return toErrorResult(error, 'Failed to save journal entry');
@@ -511,27 +611,47 @@ export const setupJournalLibraryHandlers = () => {
 
   registerHandle(
     'journal-library:update-meta',
-    async (_event, payload: { date: string; mood?: string; starred?: boolean }) => {
+    async (_event, payload: { date?: string; mood?: string; starred?: boolean }) => {
       try {
-        const date = normalizeDate(payload.date);
-        const db = getMainDB();
-        const previous = db.data.journals?.[date];
-        if (!previous) {
+        const date = resolveTargetJournalDate(payload?.date);
+        const outcome = await runSerializedDBWrite(async () => {
+          const db = getMainDB();
+          const previous = db.data.journals?.[date];
+          if (!previous) {
+            return null;
+          }
+          const nowIso = new Date().toISOString();
+          const next: DailyJournal = {
+            ...previous,
+            mood: payload.mood !== undefined ? payload.mood : previous.mood,
+            starred: payload.starred !== undefined ? payload.starred : previous.starred,
+            updatedAt: nowIso,
+          };
+          const previousJournals = db.data.journals;
+          const updatedJournals: JournalMap = {
+            ...previousJournals,
+            [date]: next,
+          };
+          db.data.journals = updatedJournals;
+          try {
+            await db.write();
+          } catch (error) {
+            db.data.journals = previousJournals;
+            throw error;
+          }
+          return {
+            journal: next,
+            journals: updatedJournals,
+            updatedAt: nowIso,
+          };
+        });
+
+        if (!outcome) {
           return { success: false, error: '日记不存在' };
         }
-        const nowIso = new Date().toISOString();
-        const next = {
-          ...previous,
-          mood: payload.mood !== undefined ? payload.mood : previous.mood,
-          starred: payload.starred !== undefined ? payload.starred : previous.starred,
-          updatedAt: nowIso,
-        };
-        db.data.journals = {
-          ...db.data.journals,
-          [date]: next,
-        };
-        await db.write();
-        return { success: true, journal: next };
+
+        notifyJournalsUpdated(outcome.journals);
+        return { success: true, journal: outcome.journal, updatedAt: outcome.updatedAt };
       } catch (error) {
         return toErrorResult(error, 'Failed to update journal metadata');
       }

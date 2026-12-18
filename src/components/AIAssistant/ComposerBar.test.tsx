@@ -360,4 +360,12 @@ describe('ComposerBar', () => {
       expect(onReplyLengthChange).toHaveBeenCalledWith('concise');
     });
   });
+
+  it('disables clear context button when busy is true (AI-09)', () => {
+    const handlers = renderComposer({ busy: true });
+    const clearButton = screen.getByRole('button', { name: '清空上下文' });
+    expect(clearButton).toBeDisabled();
+    fireEvent.click(clearButton);
+    expect(handlers.onClearContext).not.toHaveBeenCalled();
+  });
 });

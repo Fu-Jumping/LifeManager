@@ -1,9 +1,10 @@
 import { App } from 'antd';
 import dayjs from 'dayjs';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DietFavorite } from '../../../types';
+import { DB_UPDATED_EVENT } from '../../../services/db';
 import DietFavoritesPanel from './DietFavoritesPanel';
 import { HealthToastProvider } from '../../HealthRecord/components/HealthToast';
 
@@ -219,5 +220,50 @@ describe('DietFavoritesPanel（常吃快记带 + 管理 popover）', () => {
     renderPanel();
 
     expect(await screen.findByTestId('diet-fav-band-empty')).toHaveTextContent('还没有常吃菜谱');
+  });
+
+  it('DIET-06: refreshes derived meal-period labels when dietRecords updates', async () => {
+    getDBMock.mockResolvedValue({
+      dietFavorites: [favorite({ name: '燕麦酸奶蓝莓碗' })],
+      dietRecords: [
+        { id: 'r1', date: '2026-03-05', time: '08:05', type: 'breakfast', name: '燕麦酸奶蓝莓碗', icons: [], tags: [], feeling: 'light', deletedAt: null },
+      ],
+    });
+
+    renderPanel();
+    const rows = await screen.findByTestId('diet-fav-band-rows');
+    expect(rows.querySelector('.fav-period-icon')).toHaveAttribute('title', '早餐');
+
+    getDBMock.mockResolvedValue({
+      dietFavorites: [favorite({ name: '燕麦酸奶蓝莓碗' })],
+      dietRecords: [
+        { id: 'r2', date: '2026-03-06', time: '18:30', type: 'dinner', name: '燕麦酸奶蓝莓碗', icons: [], tags: [], feeling: 'light', deletedAt: null },
+      ],
+    });
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, { detail: { key: 'dietRecords' } }));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('diet-fav-band-rows').querySelector('.fav-period-icon')).toHaveAttribute('title', '晚餐');
+    });
+  });
+
+  it('DIET-07: blocks commitRename when target name collides with another favorite', async () => {
+    renderPanel();
+
+    await screen.findByTestId('diet-fav-band-rows');
+    fireEvent.click(screen.getByTestId('fav-inline-manage'));
+
+    fireEvent.click(await screen.findByTestId('fav-rename-fav-1'));
+    const renameInput = await screen.findByDisplayValue('燕麦酸奶蓝莓碗');
+    fireEvent.change(renameInput, { target: { value: '鸡胸肉杂粮便当' } });
+    fireEvent.keyDown(renameInput, { key: 'Enter' });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('health-toast').textContent).toContain('这道菜已经在常吃列表里了');
+    });
+    expect(saveDietFavoriteMock).not.toHaveBeenCalled();
   });
 });

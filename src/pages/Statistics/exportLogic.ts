@@ -1,6 +1,7 @@
 import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek';
 import type { ProgressRecord } from '../../types';
+import { resolveLogicalDate } from '../../utils/logicalDate';
 
 dayjs.extend(isoWeek);
 
@@ -80,10 +81,6 @@ const normalizeRange = (range: StatisticsRange): StatisticsRange => {
     start: range.start.startOf('day'),
     end: range.end.endOf('day'),
   };
-};
-
-const resolveLogicalDate = (now: dayjs.Dayjs, dayStartHour = 0) => {
-  return now.hour() < dayStartHour ? now.subtract(1, 'day') : now;
 };
 
 export const resolveWeekBounds = (value: dayjs.Dayjs, startOfWeek: 0 | 1): StatisticsRange => {

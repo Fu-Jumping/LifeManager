@@ -114,6 +114,7 @@ export function getProjectStatus(task: Task, date = dayjs().format('YYYY-MM-DD')
   if (
     projectMeta?.status === 'completed' &&
     projectMeta.completedAt &&
+    projectMeta.completionSource !== 'auto' &&
     !hasUpdatedSince(task, projectMeta.completedAt)
   ) {
     return 'completed';
@@ -146,7 +147,10 @@ export function syncProjectTask(task: Task, date = dayjs().format('YYYY-MM-DD'))
   const nextKind = getProjectKind(task);
   const { normalizedCurrentCount, currentBase, totalBase } = getProjectTargetSnapshot(task, date);
   const reachedTarget = totalBase > 0 && currentBase >= totalBase;
-  const reopened = prevStatus === 'completed' && nextStatus === 'in_progress' && hasUpdatedSince(task, prevMeta?.completedAt);
+  const reopened =
+    prevStatus === 'completed' &&
+    nextStatus === 'in_progress' &&
+    (prevMeta?.completionSource === 'auto' || hasUpdatedSince(task, prevMeta?.completedAt));
   const autoCompleted = prevStatus !== 'completed' && nextStatus === 'completed' && reachedTarget;
 
   const nextMeta: ProjectMeta = {
@@ -170,6 +174,8 @@ export function syncProjectTask(task: Task, date = dayjs().format('YYYY-MM-DD'))
 
   if (reopened) {
     nextMeta.reopenedAt = date;
+    nextMeta.completionSource = undefined;
+  } else if (prevStatus === 'completed' && nextStatus !== 'completed') {
     nextMeta.completionSource = undefined;
   }
 

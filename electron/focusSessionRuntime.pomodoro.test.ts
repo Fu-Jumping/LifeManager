@@ -228,4 +228,91 @@ describe('focus session runtime - pomodoro cycle', () => {
     }, config);
     expect(shortBreak).toMatchObject({ phase: 'shortBreak', completedFocusRounds: 1 });
   });
+
+  it('does not enter the next phase when stop is called during async finishCountdown persistence', async () => {
+    let resolvePersist!: () => void;
+    const addFocusSession = vi.fn(
+      () => new Promise<void>((resolve) => {
+        resolvePersist = resolve;
+      }),
+    );
+    const emitSnapshot = vi.fn();
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      emitSnapshot,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await startPomodoro(runtime, makeConfig({
+      rounds: 2,
+      sets: 1,
+      shortBreakMinutes: 1,
+      longBreakMinutes: 0,
+      autoStartNext: true,
+    }));
+
+    // Trigger finishCountdown at 60s; it starts awaiting addFocusSession.
+    vi.advanceTimersByTime(60_000);
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot().status).not.toBe('running');
+
+    // User stops while persistence is still pending.
+    const stopPromise = runtime.stop({ save: true });
+    resolvePersist();
+    await stopPromise;
+    await Promise.resolve();
+
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot()).toMatchObject({
+      status: 'idle',
+      isActive: false,
+      lastEvent: 'stopped',
+    });
+    expect(runtime.getSnapshot().cycle).toBeNull();
+    expect(emitSnapshot).not.toHaveBeenCalledWith(
+      expect.objectContaining({ lastEvent: 'phase-changed' }),
+    );
+  });
+
+  it('does not enter the next phase when pause is called during async finishCountdown persistence', async () => {
+    let resolvePersist!: () => void;
+    const addFocusSession = vi.fn(
+      () => new Promise<void>((resolve) => {
+        resolvePersist = resolve;
+      }),
+    );
+    const emitSnapshot = vi.fn();
+    const runtime = createFocusSessionRuntime({
+      addFocusSession,
+      emitSnapshot,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    await startPomodoro(runtime, makeConfig({
+      rounds: 2,
+      sets: 1,
+      shortBreakMinutes: 1,
+      longBreakMinutes: 0,
+      autoStartNext: true,
+    }));
+
+    vi.advanceTimersByTime(60_000);
+    expect(addFocusSession).toHaveBeenCalledTimes(1);
+
+    const pausedSnapshot = runtime.pause();
+    expect(pausedSnapshot.status).toBe('paused');
+
+    resolvePersist();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(runtime.getSnapshot().status).toBe('paused');
+    expect(emitSnapshot).not.toHaveBeenCalledWith(
+      expect.objectContaining({ lastEvent: 'phase-changed' }),
+    );
+  });
 });

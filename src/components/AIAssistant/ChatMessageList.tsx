@@ -82,6 +82,9 @@ export interface ChatMessageListProps {
   onSaveToNote?: (input: { messageId: string; content: string }) => void;
   /** 待审批 Agent 运行列表（按 assistantMessageId 归属到对应回复气泡下方）。 */
   pendingAgentRuns?: AgentPendingRunSummary[];
+  busyAgentRunIds?: ReadonlySet<string>;
+  busyProposalIds?: ReadonlySet<string>;
+  busyExecutionIds?: ReadonlySet<string>;
   onApproveAgentRun?: (input: AgentPendingApprovalApproveInput) => void;
   onRejectAgentRun?: (runId: string) => void;
   agentConflictByRunId?: Record<string, string>;
@@ -115,6 +118,9 @@ export interface ChatMessageRowSharedProps {
   onApproveAgentRun?: (input: AgentPendingApprovalApproveInput) => void;
   onRejectAgentRun?: (runId: string) => void;
   onRefreshAgentConflict?: (runId: string) => void;
+  busyAgentRunIds?: ReadonlySet<string>;
+  busyProposalIds?: ReadonlySet<string>;
+  busyExecutionIds?: ReadonlySet<string>;
 }
 
 /* ---------- 渲染收敛（流式#1） ----------
@@ -681,6 +687,8 @@ const renderBlock = (
         key={`${message.id}-actions`}
         proposals={selected}
         executions={shared.executions}
+        busyProposalIds={shared.busyProposalIds}
+        busyExecutionIds={shared.busyExecutionIds}
         variant={reflectionVariant ? 'reflection' : 'default'}
         onConfirm={shared.onConfirmProposal}
         onReject={shared.onRejectProposal}
@@ -976,6 +984,7 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
               <AgentPendingApprovalCard
                 key={run.runId}
                 pendingRun={run}
+                busy={shared.busyAgentRunIds?.has(run.runId)}
                 conflictMessage={conflictByRunId?.[run.runId]}
                 onApprove={shared.onApproveAgentRun ?? NOOP_APPROVE_AGENT_RUN}
                 onReject={shared.onRejectAgentRun ?? NOOP_REJECT_AGENT_RUN}
@@ -1016,6 +1025,9 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     onApproveAgentRun: props.onApproveAgentRun,
     onRejectAgentRun: props.onRejectAgentRun,
     onRefreshAgentConflict: props.onRefreshAgentConflict,
+    busyAgentRunIds: props.busyAgentRunIds,
+    busyProposalIds: props.busyProposalIds,
+    busyExecutionIds: props.busyExecutionIds,
   }), [
     props.proposals,
     props.executions,
@@ -1035,6 +1047,9 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     props.onApproveAgentRun,
     props.onRejectAgentRun,
     props.onRefreshAgentConflict,
+    props.busyAgentRunIds,
+    props.busyProposalIds,
+    props.busyExecutionIds,
   ]);
 
   const pendingRunsByMessageId = useMemo(() => {

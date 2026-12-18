@@ -3,6 +3,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { AIInspectorSelection } from '../../../components/AIAssistant/useAIChatController';
 import { WEEKLY_REFLECTION_COMMAND_TEXT } from '../../../services/aiChatOrchestrator';
 import {
+  clearLocalAIAssistantDraft,
   getLocalAIAssistantDraftScopeKey,
   writeLocalAIAssistantDraft,
   type AIAssistantLocalDraftSnapshot,
@@ -65,6 +66,7 @@ export interface UseAIAssistantDraftAndEntryOptions {
   setChatComposerText: (text: string) => void;
   startWeeklyReflectionConversation: () => Promise<void>;
   isDrawerSurface?: boolean;
+  incognito?: boolean;
 }
 
 export function useAIAssistantDraftAndEntry({
@@ -98,6 +100,7 @@ export function useAIAssistantDraftAndEntry({
   setChatComposerText,
   startWeeklyReflectionConversation,
   isDrawerSurface = false,
+  incognito = false,
 }: UseAIAssistantDraftAndEntryOptions) {
   // 2026-11-12 跨日草稿提示：日记草稿候选没有日期字段，确认恒写入当前生效日期。
   // 提示内容由下方生效日期监听统一写入（随候选镜像与翻日变化刷新）。
@@ -148,7 +151,7 @@ export function useAIAssistantDraftAndEntry({
 
   // 自动恢复未发送的对话草稿与详情栏状态（仅执行一次；旧解析字段不经此恢复）。
   useEffect(() => {
-    if (chatDraftRestoreAppliedRef.current) {
+    if (incognito || chatDraftRestoreAppliedRef.current) {
       return;
     }
     const draft = recoverableDraft;
@@ -186,6 +189,12 @@ export function useAIAssistantDraftAndEntry({
   });
 
   const saveCurrentWorkingDraftSnapshot = () => {
+    if (incognito) {
+      clearLocalAIAssistantDraft(activeDraftScopeKey);
+      clearLocalAIAssistantDraft(draftScopeKeyRef.current);
+      setRecoverableDraft(null);
+      return;
+    }
     const currentDraftSnapshot = createLocalDraftSnapshot();
     if (hasMeaningfulWorkingDraftContent(currentDraftSnapshot, activeEntryContext)) {
       writeLocalAIAssistantDraft(currentDraftSnapshot, activeDraftScopeKey);
@@ -194,12 +203,26 @@ export function useAIAssistantDraftAndEntry({
   };
 
   useEffect(() => {
+    if (incognito) {
+      clearLocalAIAssistantDraft(activeDraftScopeKey);
+      setRecoverableDraft(null);
+      return;
+    }
     setRecoverableDraft(readMeaningfulRecoverableDraft(activeEntryContext));
-  }, [activeDraftScopeKey, activeEntryContext]);
+  }, [activeDraftScopeKey, activeEntryContext, incognito]);
 
   useEffect(() => {
     const snapshot = createLocalDraftSnapshot();
     const snapshotScopeKey = draftScopeKeyRef.current;
+
+    if (incognito) {
+      clearLocalAIAssistantDraft(snapshotScopeKey);
+      if (activeDraftScopeKey !== snapshotScopeKey) {
+        clearLocalAIAssistantDraft(activeDraftScopeKey);
+      }
+      setRecoverableDraft(null);
+      return;
+    }
 
     if (!hasMeaningfulWorkingDraftContent(snapshot, activeEntryContext)) {
       return;
@@ -217,11 +240,13 @@ export function useAIAssistantDraftAndEntry({
     writeLocalAIAssistantDraft(persistedSnapshot, snapshotScopeKey);
     setRecoverableDraft(persistedSnapshot);
   }, [
+    activeDraftScopeKey,
     coachInput,
     coachResult,
     chatComposerText,
     chatInspectorOpen,
     chatInspectorSelection,
+    incognito,
     input,
     parseResult,
     recallQuery,

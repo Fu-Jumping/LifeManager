@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { DBData, DietRecord, FocusLog, Habit, HabitRecord, ProgressRecord, SleepRecord, Task } from '../../types';
 import {
   buildBedTimeDistribution,
+  buildDayBuckets,
   buildFocusHourSlotDistribution,
   buildFocusTagDistribution,
   buildHabitRangeStats,
@@ -17,6 +18,7 @@ import {
   buildTakeoutRate,
   buildWaterGoalStats,
 } from './statisticsMetrics';
+import { enumerateDatesInRange, isCustomRangeDateDisabled, resolveRangeDaysCount } from './statisticsRange';
 
 const today = dayjs('2026-06-21');
 
@@ -456,5 +458,153 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
     // 区间外（5 月）的 22:00 不再计入入睡分布。
     expect(model.sleepBedDistribution.find((row) => row.label === '22:00')).toBeUndefined();
     expect(model.sleepBedDistribution.reduce((sum, row) => sum + row.value, 0)).toBe(2);
+  });
+
+  it('STAT-02: maps week bucket labels from real date weekday when week starts on Sunday', () => {
+    const sundayRange: [dayjs.Dayjs, dayjs.Dayjs] = [dayjs('2026-06-14'), dayjs('2026-06-20')];
+    const statBuckets = buildStatBuckets('week', sundayRange);
+    const dayBuckets = buildDayBuckets('week', sundayRange);
+
+    expect(statBuckets.map((bucket) => bucket.label)).toEqual(['周日', '周一', '周二', '周三', '周四', '周五', '周六']);
+    expect(dayBuckets.map((bucket) => bucket.label)).toEqual(['周日', '周一', '周二', '周三', '周四', '周五', '周六']);
+  });
+
+  it('STAT-03: computes daily averages in multi-day buckets for habit, sleep and water series', () => {
+    const model = buildStatisticsViewModel({
+      data: baseDb({
+        habits: [
+          { id: 'h1', title: '早起', type: 'boolean', goal: 1, unit: '次', frequency: { type: 'daily' }, archived: false, createdAt: '' },
+        ],
+        habitRecords: Array.from({ length: 7 }, (_, i) => ({
+          id: `hr-${i}`,
+          habitId: 'h1',
+          date: dayjs('2026-06-01').add(i, 'day').format('YYYY-MM-DD'),
+          value: 1,
+          completed: true,
+          createdAt: '',
+          updatedAt: '',
+        })),
+        sleepRecords: [
+          { id: 's1', date: '2026-06-01', bedTime: '23:00', wakeTime: '06:00', duration: 420, quality: 4, tags: [], createdAt: '', updatedAt: '' },
+          { id: 's2', date: '2026-06-02', bedTime: '23:00', wakeTime: '07:00', duration: 480, quality: 5, tags: [], createdAt: '', updatedAt: '' },
+        ],
+        waterRecords: [
+          { id: 'w1', date: '2026-06-01', amount: 2100, goal: 2000, goalUpdatedAt: '', intakes: [], createdAt: '', updatedAt: '' },
+          { id: 'w2', date: '2026-06-02', amount: 1400, goal: 2000, goalUpdatedAt: '', intakes: [], createdAt: '', updatedAt: '' },
+        ],
+      }),
+      dateRange: [dayjs('2026-06-01'), dayjs('2026-06-30')],
+      rangeLabel: '2026 年 6 月',
+      rangeType: 'month',
+    });
+
+    // 第 1 周 7 天全打卡 -> 平均完成率 100%（不是 700%）
+    expect(model.habitBucketSeries[0]).toBe(100);
+    expect(model.habitBucketSeries.every((val) => val >= 0 && val <= 100)).toBe(true);
+    // 第 1 周 2 条有效睡眠记录（7h, 8h）-> 日均 7.5h（不是 15h）
+    expect(model.sleepBucketSeries[0]).toBe(7.5);
+    // 第 1 周 7 天共饮水 3500mL -> 日均 500mL
+    expect(model.waterBucketSeries[0]).toBe(500);
+  });
+
+  it('STAT-04: enumerates full leap-year dates and computes accurate daysCount', () => {
+    const leapYearRange: [dayjs.Dayjs, dayjs.Dayjs] = [dayjs('2024-01-01'), dayjs('2024-12-31')];
+    expect(enumerateDatesInRange(leapYearRange)).toHaveLength(366);
+    expect(resolveRangeDaysCount(leapYearRange)).toBe(366);
+
+    const anchor = dayjs('2026-01-01');
+    expect(isCustomRangeDateDisabled(dayjs('2026-12-31'), anchor)).toBe(false);
+    expect(isCustomRangeDateDisabled(dayjs('2027-01-01'), anchor)).toBe(true);
+    expect(isCustomRangeDateDisabled(dayjs('2025-01-01'), anchor)).toBe(true);
+    expect(isCustomRangeDateDisabled(dayjs('2025-01-02'), anchor)).toBe(false);
+    expect(isCustomRangeDateDisabled(dayjs('2028-01-01'), null)).toBe(false);
+  });
+
+  it('STAT-05: filters deleted water intakes and falls back when amount > 0 without valid intakes', () => {
+    const todayDate = '2026-06-21';
+    const deletedOnlyModel = buildStatisticsViewModel({
+      data: baseDb({
+        waterRecords: [
+          {
+            id: 'w1',
+            date: todayDate,
+            amount: 1500,
+            goal: 2000,
+            goalUpdatedAt: '',
+            intakes: [
+              {
+                intakeId: 'i-deleted',
+                time: '06:00',
+                amount: 300,
+                createdAt: '',
+                updatedAt: '',
+                deletedAt: '2026-06-21T06:05:00.000Z',
+              },
+            ],
+            createdAt: '',
+            updatedAt: '',
+          },
+        ],
+      }),
+      dateRange: [dayjs(todayDate), dayjs(todayDate).endOf('day')],
+      rangeLabel: '2026.06.21（今天）',
+      rangeType: 'today',
+      today: dayjs(todayDate),
+    });
+
+    // 已删除的 06:00 明细不应把今日时间槽扩展到 06时
+    expect(deletedOnlyModel.buckets[0].label).toBe('08时');
+    // 有 amount > 0 但无有效分时明细时，今日水柱图不能全为 0
+    expect(deletedOnlyModel.waterBucketSeries.reduce((sum, v) => sum + v, 0)).toBe(1500);
+  });
+
+  it('STAT-07: compares April against full March including March 31', () => {
+    const compare = buildPrevRangeFocusMinutes({
+      data: {
+        focusLogs: [
+          { id: 'f-mar-31', date: '2026-03-31', startTime: '10:00', endTime: '11:00', duration: 60, tag: '学习', createdAt: '', updatedAt: '' },
+        ],
+      },
+      rangeType: 'month',
+      dateRange: [dayjs('2026-04-01'), dayjs('2026-04-30')],
+    });
+
+    expect(compare.range[0].format('YYYY-MM-DD')).toBe('2026-03-01');
+    expect(compare.range[1].format('YYYY-MM-DD')).toBe('2026-03-31');
+    expect(compare.focusMinutes).toBe(60);
+  });
+
+  it('STAT-08: ignores or zeroes negative deltas in heatmap and formats negative recent progress without +-', () => {
+    const cells = buildProgressHeatmapCells(
+      [
+        { id: 'p-neg-count', taskId: 'project-1', date: '2026-06-21', delta: -5, unitType: 'count', createdAt: '', updatedAt: '' },
+        { id: 'p-neg-min', taskId: 'project-1', date: '2026-06-20', delta: -30, unitType: 'minute', createdAt: '', updatedAt: '' },
+        { id: 'p-pos', taskId: 'project-1', date: '2026-06-19', delta: 4, unitType: 'count', createdAt: '', updatedAt: '' },
+        { id: 'p-rollback', taskId: 'project-1', date: '2026-06-19', delta: -4, unitType: 'count', createdAt: '', updatedAt: '' },
+        { id: 'p-real-pos', taskId: 'project-1', date: '2026-06-18', delta: 2, unitType: 'count', createdAt: '', updatedAt: '' },
+      ],
+      '60',
+      today,
+    );
+    const byDate = new Map(cells.map((cell) => [cell.date, cell]));
+    expect(byDate.get('2026-06-21')).toMatchObject({ value: 0, level: 0, projects: '当天未记录推进' });
+    expect(byDate.get('2026-06-20')).toMatchObject({ value: 0, level: 0, projects: '当天未记录推进' });
+    expect(byDate.get('2026-06-19')).toMatchObject({ value: 0, level: 0, projects: '当天未记录推进' });
+    expect(byDate.get('2026-06-18')?.level).toBe(4);
+
+    const model = buildStatisticsViewModel({
+      data: baseDb({
+        progressRecords: [
+          { id: 'p1', taskId: 'project-1', date: '2026-06-21', delta: -5, unitType: 'count', createdAt: '2026-06-21T09:00:00Z', updatedAt: '' },
+          { id: 'p2', taskId: 'project-1', date: '2026-06-20', delta: 3, unitType: 'count', createdAt: '2026-06-20T09:00:00Z', updatedAt: '' },
+        ],
+      }),
+      dateRange: [dayjs('2026-06-15'), dayjs('2026-06-21')],
+      rangeLabel: '2026.06.15 - 06.21',
+      rangeType: 'week',
+      today,
+    });
+    expect(model.recentProgressRecords[0].deltaText).toBe('-5 次');
+    expect(model.recentProgressRecords[1].deltaText).toBe('+3 次');
   });
 });

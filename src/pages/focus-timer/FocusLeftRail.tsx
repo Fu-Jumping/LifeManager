@@ -34,6 +34,7 @@ export interface FocusLeftRailProps {
   onToast: (message: string) => void;
   currentDate: string;
   onRailClick?: () => void;
+  onPopoverOpenChange?: (open: boolean) => void;
 }
 
 /**
@@ -55,9 +56,14 @@ export const FocusLeftRail: React.FC<FocusLeftRailProps> = ({
   onToast,
   currentDate,
   onRailClick,
+  onPopoverOpenChange,
 }) => {
   const menuPopEl = React.useRef<HTMLDivElement | null>(null);
   const menuPopover = useFocusPopover(menuPopEl);
+
+  React.useEffect(() => {
+    onPopoverOpenChange?.(menuPopover.open);
+  }, [menuPopover.open, onPopoverOpenChange]);
   const [doneOpen, setDoneOpen] = React.useState(false);
   const [hideDone, setHideDone] = React.useState(false);
   const [onlyToday, setOnlyToday] = React.useState(true);

@@ -1,8 +1,9 @@
 import { App } from 'antd';
 import dayjs from 'dayjs';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DB_UPDATED_EVENT } from '../../../services/db';
 import type { SleepRecord } from '../../../types';
 import SleepHealthSection from './SleepHealthSection';
 import { HealthToastProvider } from './HealthToast';
@@ -309,5 +310,105 @@ describe('SleepHealthSection layout（原型睡眠主舞台）', () => {
     expect(empty.textContent).toContain('还没有睡眠记录');
     expect(empty.textContent).toMatch(/近 \d+ 晚平均/);
     expect(screen.getByTestId('sleep-quick-record')).toHaveTextContent('按均值快速记录');
+  });
+
+  it('SLP-05 & SLP-06: renders 20:30 early bedtime rhythm bar from top 0% and keeps chart-tip em high-contrast', async () => {
+    getDBMock.mockResolvedValue({
+      sleepRecords: [
+        createSleepRecord({ bedTime: '20:30', wakeTime: '06:30', duration: 600 }),
+      ],
+    });
+
+    renderSection();
+
+    await screen.findByTestId('health-sleep-chart');
+    const cols = screen.getAllByTestId('sleep-chart-col');
+    const todayCol = cols[cols.length - 1];
+    const bar = todayCol.querySelector('.chart-bar') as HTMLElement | null;
+    expect(bar).not.toBeNull();
+    expect(bar?.style.insetBlockStart).toBe('0%');
+    expect(parseFloat(bar?.style.blockSize ?? '0')).toBeGreaterThan(75);
+
+    const nodeProcess = process as NodeJS.Process & {
+      getBuiltinModule?: (name: 'fs') => typeof import('node:fs');
+    };
+    const prototypeCss = nodeProcess.getBuiltinModule?.('fs').readFileSync(
+      'src/pages/HealthRecord/health-prototype.css',
+      'utf8',
+    ) ?? '';
+    expect(prototypeCss).toMatch(/\.chart-tip em\s*\{[^}]*color-mix\(in srgb,\s*var\(--lm-toast-text\)\s*72%,\s*transparent\)/s);
+  });
+
+  it('SLP-09: does not clear existing memo on Enter when memoDraft is null and syncs external memo updates', async () => {
+    const initial = createSleepRecord({ memo: '原有睡前备注' });
+    getDBMock.mockResolvedValue({ sleepRecords: [initial] });
+
+    renderSection();
+
+    const noteInput = await screen.findByTestId('sleep-note-input') as HTMLInputElement;
+    expect(noteInput.value).toBe('原有睡前备注');
+
+    fireEvent.keyDown(noteInput, { key: 'Enter' });
+    expect(saveSleepRecordMock).not.toHaveBeenCalled();
+    expect(noteInput.value).toBe('原有睡前备注');
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(DB_UPDATED_EVENT, {
+        detail: {
+          key: 'sleepRecords',
+          value: [createSleepRecord({ memo: '弹窗更新后的备注' })],
+        },
+      }));
+    });
+    expect(noteInput.value).toBe('弹窗更新后的备注');
+  });
+
+  it('SLP-10: merges rapid consecutive clicks across quality, wakeEnergy, and factor tags without stale overwrite', async () => {
+    getDBMock.mockResolvedValue({
+      sleepRecords: [createSleepRecord({ quality: 3, wakeEnergy: 2, tags: [] })],
+    });
+
+    renderSection();
+
+    const qualityBtn = await screen.findByTestId('sleep-quality-seg-5');
+    const energyBtn = screen.getByTestId('sleep-energy-seg-4');
+    const factor1 = screen.getByTestId('sleep-factor-caffeine');
+    const factor2 = screen.getByTestId('sleep-factor-reading');
+
+    fireEvent.click(qualityBtn);
+    fireEvent.click(energyBtn);
+    fireEvent.click(factor1);
+    fireEvent.click(factor2);
+
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenCalledTimes(4);
+    });
+    expect(saveSleepRecordMock.mock.calls[3][0]).toEqual(
+      expect.objectContaining({
+        quality: 5,
+        wakeEnergy: 4,
+        tags: ['caffeine', 'reading'],
+      }),
+    );
+  });
+
+  it('SLP-13: does not highlight energy segment 3 when wakeEnergy is undefined and allows clicking it directly', async () => {
+    getDBMock.mockResolvedValue({
+      sleepRecords: [createSleepRecord({ wakeEnergy: undefined })],
+    });
+
+    renderSection();
+
+    const seg3 = await screen.findByTestId('sleep-energy-seg-3');
+    expect(seg3).not.toHaveClass('is-on');
+    expect(seg3).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(seg3);
+    await waitFor(() => {
+      expect(saveSleepRecordMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ wakeEnergy: 3 }),
+        expect.any(String),
+      );
+    });
   });
 });

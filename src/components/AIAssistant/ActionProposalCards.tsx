@@ -5,6 +5,9 @@ export interface ActionProposalCardsProps {
   proposals: AIActionProposal[];
   executions: AIActionExecution[];
   selectedProposalId?: string;
+  busy?: boolean;
+  busyProposalIds?: ReadonlySet<string>;
+  busyExecutionIds?: ReadonlySet<string>;
   /** reflection 变体用于周复盘行动提案：确认行动 / 婉拒。 */
   variant?: 'default' | 'reflection';
   onConfirm: (proposalId: string) => void;
@@ -38,6 +41,9 @@ export const ActionProposalCards = ({
   proposals,
   executions,
   selectedProposalId,
+  busy = false,
+  busyProposalIds,
+  busyExecutionIds,
   variant = 'default',
   onConfirm,
   onReject,
@@ -59,6 +65,8 @@ export const ActionProposalCards = ({
       const canConfirm = !blocked && !executed
         && (proposal.executionMode === 'confirm' || failedAutoPending);
       const canReject = !blocked && !executed;
+      const proposalBusy = Boolean(busy || busyProposalIds?.has(proposal.id));
+      const executionBusy = Boolean(busy || (execution && busyExecutionIds?.has(execution.id)));
       const selected = selectedProposalId === proposal.id;
       const hasPreview = Boolean(proposal.preview?.fieldChanges?.length);
 
@@ -111,6 +119,7 @@ export const ActionProposalCards = ({
                   type="button"
                   className="aiwb-btn aiwb-btn--primary"
                   aria-label={variant === 'reflection' ? '确认行动' : '确认'}
+                  disabled={proposalBusy}
                   onClick={() => onConfirm(proposal.id)}
                 >
                   {variant === 'reflection' ? '确认行动' : '确认'}
@@ -121,6 +130,7 @@ export const ActionProposalCards = ({
                   type="button"
                   className="aiwb-btn aiwb-btn--soft"
                   aria-label={variant === 'reflection' ? '婉拒' : '拒绝'}
+                  disabled={proposalBusy}
                   onClick={() => onReject(proposal.id)}
                 >
                   {variant === 'reflection' ? '婉拒' : '拒绝'}
@@ -133,6 +143,7 @@ export const ActionProposalCards = ({
                     type="button"
                     className="aiwb-btn aiwb-btn--undo"
                     aria-label="撤销"
+                    disabled={executionBusy}
                     onClick={() => onUndo(execution.id)}
                   >
                     撤销

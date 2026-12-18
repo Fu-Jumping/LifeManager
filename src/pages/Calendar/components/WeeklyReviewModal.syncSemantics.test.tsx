@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import dayjs from 'dayjs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WeeklyReviewModal from './WeeklyReviewModal';
 
 const {
@@ -57,9 +57,27 @@ vi.mock('../../../components/MarkdownEditor', () => ({
   ),
 }));
 
+const RealDate = Date;
+let mockNowIso = '2026-03-11T10:00:00.000Z';
+
 describe('WeeklyReviewModal sync semantics', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockNowIso = '2026-03-11T10:00:00.000Z';
+
+    class MockDate extends RealDate {
+      constructor(...args: ConstructorParameters<typeof Date>) {
+        if (args.length === 0) {
+          return new RealDate(mockNowIso);
+        }
+        return new RealDate(...args);
+      }
+
+      static now() {
+        return new RealDate(mockNowIso).getTime();
+      }
+    }
+    globalThis.Date = MockDate as unknown as DateConstructor;
 
     const db: any = {
       tasks: [
@@ -135,6 +153,10 @@ describe('WeeklyReviewModal sync semantics', () => {
         return db;
       }),
     };
+  });
+
+  afterEach(() => {
+    globalThis.Date = RealDate;
   });
 
   it('ignores deleted weekly reviews when loading the editor state', async () => {
@@ -482,5 +504,82 @@ describe('WeeklyReviewModal sync semantics', () => {
     } finally {
       errorSpy.mockRestore();
     }
+  });
+
+  it('CAL-05: guards week switching with unsaved confirmation and preserves viewed week on parent rerender with same date string', async () => {
+    const { rerender } = render(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={() => undefined}
+          startDate={dayjs('2026-03-09')}
+          endDate={dayjs('2026-03-15')}
+        />
+      </AntdApp>,
+    );
+
+    fireEvent.change(await screen.findByTestId('weekly-review-editor'), {
+      target: { value: 'Unsaved before switching week' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /查看上一周/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '保存并切换' }, { timeout: 3000 }));
+
+    await waitFor(() => {
+      expect(saveWeeklyReviewMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          startDate: '2026-03-09',
+          content: 'Unsaved before switching week',
+        }),
+        expect.any(String),
+      );
+    });
+
+    expect(await screen.findByText('2026-03-02 - 2026-03-08')).toBeInTheDocument();
+
+    // 父组件重渲染传入新的 dayjs 实例但日期字符串不变时，不应把当前查看周重置回 03-09
+    rerender(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={() => undefined}
+          startDate={dayjs('2026-03-09')}
+          endDate={dayjs('2026-03-15')}
+        />
+      </AntdApp>,
+    );
+    expect(screen.getByText('2026-03-02 - 2026-03-08')).toBeInTheDocument();
+  });
+
+  it('CAL-10: evaluates current week and export label against real system logical week rather than historical startDate', async () => {
+    mockNowIso = '2026-03-18T10:00:00.000Z'; // 真实自然周为 2026-03-16 ~ 2026-03-22
+
+    render(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={() => undefined}
+          startDate={dayjs('2026-03-02')}
+          endDate={dayjs('2026-03-08')}
+        />
+      </AntdApp>,
+    );
+
+    expect((await screen.findAllByRole('heading', { name: '该周总结' })).length).toBeGreaterThan(0);
+    expect(screen.queryByText('本周')).not.toBeInTheDocument();
+    expect(screen.getByTestId('weekly-review-export-button')).toHaveTextContent('导出图片');
+
+    const nextBtn = screen.getByRole('button', { name: /查看下一周/ });
+    expect(nextBtn).toBeEnabled();
+
+    // 翻两周回到真实本周 2026-03-16 ~ 2026-03-22
+    fireEvent.click(nextBtn);
+    expect(await screen.findByText('2026-03-09 - 2026-03-15')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /查看下一周/ }));
+
+    expect((await screen.findAllByRole('heading', { name: '本周总结' })).length).toBeGreaterThan(0);
+    expect(screen.getByText('本周')).toBeInTheDocument();
+    expect(screen.getByTestId('weekly-review-export-button')).toHaveTextContent('导出上周总结');
+    expect(screen.getByRole('button', { name: /查看下一周/ })).toBeDisabled();
   });
 });

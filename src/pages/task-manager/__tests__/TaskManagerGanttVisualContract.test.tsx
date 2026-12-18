@@ -133,4 +133,35 @@ describe('TaskManagerGanttView visual contract', () => {
     expect(screen.queryByText('当前范围暂无任务')).not.toBeInTheDocument();
     expect(screen.queryByText('暂无带日期的任务')).not.toBeInTheDocument();
   });
+
+  it('normalizes reversed task dates and cleans up resize listeners on Escape and blur (TM-09 & TM-10)', async () => {
+    const reversedTask: Task = {
+      ...tasks[0],
+      id: 'reversed-task',
+      title: '逆序任务',
+      startDate: dayjs().add(3, 'day').format('YYYY-MM-DD'),
+      endDate: dayjs().format('YYYY-MM-DD'),
+    };
+    const { unmount } = render(<TaskManagerGanttView tasks={[reversedTask]} onView={vi.fn()} />);
+
+    const segment = await screen.findByTestId('task-gantt-segment-reversed-task');
+    const widthPx = parseFloat(segment.style.width);
+    expect(Number.isFinite(widthPx)).toBe(true);
+    expect(widthPx).toBeGreaterThan(40);
+
+    const handle = screen.getByTestId('task-gantt-label-resize-handle');
+    const headerLabel = screen.getByTestId('task-gantt-header-label');
+
+    fireEvent.mouseDown(handle, { clientX: 200 });
+    expect(headerLabel).toHaveClass('task-manager-gantt__header-label--resizing');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(headerLabel).not.toHaveClass('task-manager-gantt__header-label--resizing');
+
+    fireEvent.mouseDown(handle, { clientX: 200 });
+    expect(headerLabel).toHaveClass('task-manager-gantt__header-label--resizing');
+    fireEvent.blur(window);
+    expect(headerLabel).not.toHaveClass('task-manager-gantt__header-label--resizing');
+
+    unmount();
+  });
 });

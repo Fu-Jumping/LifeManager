@@ -149,4 +149,67 @@ describe('focus session runtime', () => {
       displayTime: '00:00',
     }));
   });
+
+  it('syncs idle preview fields without starting a timer or leaving idle, and ignores updates while active', async () => {
+    const emitSnapshot = vi.fn();
+    const runtime = createFocusSessionRuntime({
+      addFocusSession: vi.fn(async () => {}),
+      emitSnapshot,
+      now: () => Date.now(),
+      setInterval: global.setInterval,
+      clearInterval: global.clearInterval,
+    });
+
+    const listener = vi.fn();
+    runtime.subscribe(listener);
+    listener.mockClear();
+    emitSnapshot.mockClear();
+
+    const previewed = runtime.setIdlePreview({
+      mode: 'custom',
+      customMinutes: 45,
+      remainingSeconds: 2700,
+      selection: { type: 'task', taskId: 'task-42', label: '算法刷题' },
+    });
+
+    expect(previewed).toMatchObject({
+      status: 'idle',
+      isActive: false,
+      hasStarted: false,
+      mode: 'custom',
+      customMinutes: 45,
+      initialTimeSeconds: 2700,
+      timeSeconds: 2700,
+      displayTime: '45:00',
+      selection: { type: 'task', taskId: 'task-42', label: '算法刷题' },
+      lastEvent: 'idle',
+    });
+    expect(emitSnapshot).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    // Advancing timers must not tick when idle preview was set.
+    vi.advanceTimersByTime(5_000);
+    expect(runtime.getSnapshot().timeSeconds).toBe(2700);
+    expect(runtime.getSnapshot().status).toBe('idle');
+
+    // While running, setIdlePreview must be a no-op.
+    await runtime.start({
+      mode: 'pomodoro',
+      customMinutes: 25,
+      initialTimeSeconds: 1500,
+      selection: { type: 'custom', label: '专注中' },
+      soundsEnabled: true,
+    });
+    emitSnapshot.mockClear();
+
+    const ignored = runtime.setIdlePreview({
+      mode: 'stopwatch',
+      initialTimeSeconds: 0,
+      selection: null,
+    });
+
+    expect(ignored.status).toBe('running');
+    expect(ignored.mode).toBe('pomodoro');
+    expect(emitSnapshot).not.toHaveBeenCalled();
+  });
 });

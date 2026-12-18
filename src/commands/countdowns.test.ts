@@ -153,4 +153,39 @@ describe('countdown commands', () => {
       window.electronAPI = originalApi;
     }
   });
+
+  it('serializes concurrent saveCountdown calls without losing either countdown', async () => {
+    vi.useRealTimers();
+    let countdowns: Countdown[] = [];
+    const repository: CountdownRepository = {
+      readAll: vi.fn(async () => {
+        const snapshot = [...countdowns];
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return snapshot;
+      }),
+      writeAll: vi.fn(async (next) => {
+        countdowns = next;
+        return next;
+      }),
+      findById: vi.fn(async (id) => countdowns.find((item) => item.id === id)),
+    };
+    const commands = createCountdownCommands({ countdownRepo: repository });
+
+    await Promise.all([
+      commands.saveCountdown({
+        id: 'cd-1',
+        title: 'First',
+        targetDate: '2026-09-01 00:00:00',
+        category: 'Life',
+      }),
+      commands.saveCountdown({
+        id: 'cd-2',
+        title: 'Second',
+        targetDate: '2026-09-02 00:00:00',
+        category: 'Work',
+      }),
+    ]);
+
+    expect(countdowns.map((item) => item.id)).toEqual(['cd-1', 'cd-2']);
+  });
 });

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { message } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CourseEditModal from './CourseEditModal';
 import { updateDB } from '../../../services/db';
@@ -177,5 +178,63 @@ describe('CourseEditModal command wiring', () => {
 
     expect(weekLabel.className).toContain('course-edit-week-label');
     expect(weekLabel.getAttribute('style')).toBeNull();
+  });
+
+  it('CAL-13: does not show global save error on validation errors and enforces startWeek <= endWeek', async () => {
+    const errorSpy = vi.spyOn(message, 'error').mockImplementation(() => (() => undefined) as any);
+
+    try {
+      render(
+        <CourseEditModal
+          visible
+          onCancel={() => undefined}
+          onSuccess={() => undefined}
+          course={{
+            id: 'course-1',
+            name: 'Linear Algebra',
+            teacher: 'Prof. Li',
+            color: '#1677ff',
+            defaultLocation: 'A101',
+            semesterId: 'semester-1',
+            schedule: [
+              {
+                id: 'schedule-1',
+                dayOfWeek: 1,
+                startTime: '09:00',
+                endTime: '10:00',
+                location: 'A101',
+                weekType: 'all',
+                startWeek: 8,
+                endWeek: 4,
+              },
+            ],
+            createdAt: '2026-03-01T00:00:00.000Z',
+            updatedAt: '2026-03-01T00:00:00.000Z',
+            deletedAt: null,
+          }}
+        />,
+      );
+
+      await screen.findByDisplayValue('Linear Algebra');
+      fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+      const weekInputs = screen.getAllByRole('spinbutton');
+      const endWeekInput = weekInputs[1];
+      await waitFor(() => {
+        expect(endWeekInput).toHaveAttribute('aria-invalid', 'true');
+        expect(endWeekInput.closest('.ant-form-item')).toHaveClass('ant-form-item-has-error');
+      });
+      expect(saveCourseMock).not.toHaveBeenCalled();
+      expect(errorSpy).not.toHaveBeenCalled();
+
+      // 修正为合法周次 endWeek >= startWeek 后即可正常保存
+      fireEvent.change(endWeekInput, { target: { value: '12' } });
+      fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+      await waitFor(() => {
+        expect(saveCourseMock).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

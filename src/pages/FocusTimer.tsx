@@ -4,6 +4,7 @@ import { App as AntdApp } from 'antd';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { isProjectTask } from '../services/projectRules';
 import type { AppSettings, FocusLog, Task } from '../types';
+import { formatLogicalDate } from '../utils/logicalDate';
 import { resolveAppAssetUrl } from '../utils/urlUtils';
 import { normalizePomodoroSettings } from '../shared/pomodoroSettings';
 import type { FocusSelection, FocusSettingsPanelKey } from './focus-timer/types';
@@ -18,6 +19,7 @@ import { useFocusTargets } from './focus-timer/useFocusTargets';
 import { useFocusTimerController } from './focus-timer/useFocusTimerController';
 import { useFocusTimerMedia } from './focus-timer/useFocusTimerMedia';
 import { useFocusTodayStats } from './focus-timer/useFocusTodayStats';
+import { hasVisibleFocusOverlay } from './focus-timer/useFocusZenAndShortcuts';
 import { saveSettings } from '../commands/settings';
 
 const { Suspense, lazy } = React;
@@ -33,6 +35,10 @@ const FocusTimerDisplayPanel = lazy(() => import('./focus-timer/FocusTimerDispla
 
 const dialogFallback = null;
 const SETTINGS_PANEL_WIDTH = 380;
+const SETTINGS_PANEL_MARGIN = 12;
+const SETTINGS_PANEL_GAP = 10;
+const SETTINGS_PANEL_MIN_VISIBLE_HEIGHT = 160;
+const SETTINGS_PANEL_MAX_HEIGHT = 720;
 const SETTINGS_PANEL_EXIT_TRANSITION_MS = 160;
 const FULLSCREEN_ENTER_TRANSITION_MS = 320;
 const FULLSCREEN_EXIT_TRANSITION_MS = 280;
@@ -79,12 +85,18 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   const [renderedSettingsPanel, setRenderedSettingsPanel] = React.useState<FocusSettingsPanelKey | null>(null);
   const [settingsPanelMotion, setSettingsPanelMotion] =
     React.useState<FocusSettingsPanelMotionState>('open');
-  const [settingsPanelPosition, setSettingsPanelPosition] = React.useState({ top: 76, left: 32 });
+  const [settingsPanelPosition, setSettingsPanelPosition] = React.useState({
+    bottom: 84,
+    left: 32,
+    maxHeight: 560,
+  });
+  const [fullscreenPopoverOpen, setFullscreenPopoverOpen] = React.useState(false);
   const [currentTime, setCurrentTime] = React.useState(dayjs());
 
   const pendingStartSelectionRef = React.useRef<Exclude<FocusSelection, null> | null>(null);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const settingsPanelRef = React.useRef<HTMLDivElement | null>(null);
+  const settingsAnchorRef = React.useRef<HTMLElement | null>(null);
   const settingsPanelCloseTimerRef = React.useRef<number | null>(null);
   const fullscreenTransitionTimerRef = React.useRef<number | null>(null);
   const nativeFullscreenRequestedRef = React.useRef(false);
@@ -146,9 +158,15 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     };
 
     window.addEventListener(DB_UPDATED_EVENT, handler);
+    const unsubscribeIpc = window.electronAPI?.dbSubscribeUpdated?.((payload) => {
+      if (payload?.key === 'settings') {
+        setAppSettings(payload.value as AppSettings);
+      }
+    });
     return () => {
       cancelled = true;
       window.removeEventListener(DB_UPDATED_EVENT, handler);
+      unsubscribeIpc?.();
     };
   }, []);
 
@@ -270,13 +288,14 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
   );
 
   const records = useFocusRecords();
+  const { setSelection: selectFocusTarget } = controller;
 
   const requestStartSelection = React.useCallback((nextSelection: Exclude<FocusSelection, null>) => {
     pendingStartSelectionRef.current = nextSelection;
-    setSelection(nextSelection);
-  }, []);
+    selectFocusTarget(nextSelection);
+  }, [selectFocusTarget]);
 
-  const currentDate = currentTime.format('YYYY-MM-DD');
+  const currentDate = formatLogicalDate(currentTime, appSettings?.schedule?.dayStartHour ?? 0);
   const targets = useFocusTargets({
     currentDate,
     selection,
@@ -323,6 +342,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
     setActiveSettingsPanel(null);
     setRenderedSettingsPanel(null);
+    setFullscreenPopoverOpen(false);
+    settingsAnchorRef.current = null;
     clearSettingsPanelCloseTimer();
     clearFullscreenTransitionTimer();
     setFullscreenTransition('entering');
@@ -347,6 +368,8 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
     setActiveSettingsPanel(null);
     setRenderedSettingsPanel(null);
+    setFullscreenPopoverOpen(false);
+    settingsAnchorRef.current = null;
     clearSettingsPanelCloseTimer();
     clearFullscreenTransitionTimer();
     setFullscreenTransition('exiting');
@@ -378,9 +401,48 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     settingsPanelCloseTimerRef.current = window.setTimeout(() => {
       settingsPanelCloseTimerRef.current = null;
       setRenderedSettingsPanel(null);
+      settingsAnchorRef.current = null;
       setSettingsPanelMotion('open');
     }, SETTINGS_PANEL_EXIT_TRANSITION_MS);
   }, [clearSettingsPanelCloseTimer, renderedSettingsPanel]);
+
+  const computeSettingsPanelPosition = React.useCallback((
+    anchor: HTMLElement,
+    panelEl?: HTMLElement | null,
+  ) => {
+    const rootBox = rootRef.current?.getBoundingClientRect();
+    const anchorBox = anchor.getBoundingClientRect();
+    const rootLeft = rootBox?.left ?? 0;
+    const rootTop = rootBox?.top ?? 0;
+    const rootWidth = rootBox && rootBox.width > 0 ? rootBox.width : window.innerWidth;
+    const rootHeight = rootBox && rootBox.height > 0 ? rootBox.height : window.innerHeight;
+    const measuredWidth = panelEl && panelEl.offsetWidth > 0 ? panelEl.offsetWidth : SETTINGS_PANEL_WIDTH;
+    const panelWidth = Math.min(measuredWidth, Math.max(0, rootWidth - SETTINGS_PANEL_MARGIN * 2));
+    const maxLeft = Math.max(SETTINGS_PANEL_MARGIN, rootWidth - panelWidth - SETTINGS_PANEL_MARGIN);
+    const nextLeft = Math.max(
+      SETTINGS_PANEL_MARGIN,
+      Math.min(anchorBox.left - rootLeft, maxLeft),
+    );
+    const rawBottom = rootHeight - (anchorBox.top - rootTop) + SETTINGS_PANEL_GAP;
+    const maxBottom = Math.max(
+      SETTINGS_PANEL_MARGIN,
+      rootHeight - SETTINGS_PANEL_MIN_VISIBLE_HEIGHT - SETTINGS_PANEL_MARGIN,
+    );
+    const nextBottom = Math.max(
+      SETTINGS_PANEL_MARGIN,
+      Math.min(rawBottom, maxBottom),
+    );
+    const nextMaxHeight = Math.max(
+      SETTINGS_PANEL_MIN_VISIBLE_HEIGHT,
+      Math.min(SETTINGS_PANEL_MAX_HEIGHT, rootHeight - nextBottom - SETTINGS_PANEL_MARGIN),
+    );
+
+    return {
+      bottom: Math.round(nextBottom),
+      left: Math.round(nextLeft),
+      maxHeight: Math.round(nextMaxHeight),
+    };
+  }, []);
 
   const toggleSettingsPanel = React.useCallback((
     panel: FocusSettingsPanelKey,
@@ -392,25 +454,33 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     }
 
     clearSettingsPanelCloseTimer();
-    const rootBox = rootRef.current?.getBoundingClientRect();
-    const anchorBox = anchor.getBoundingClientRect();
-    const rootLeft = rootBox?.left ?? 0;
-    const rootTop = rootBox?.top ?? 0;
-    const rootWidth = rootBox?.width ?? window.innerWidth;
-    const nextLeft = Math.max(
-      12,
-      Math.min(anchorBox.left - rootLeft, rootWidth - SETTINGS_PANEL_WIDTH - 12),
-    );
-    const nextTop = Math.max(12, anchorBox.bottom - rootTop + 10);
-
-    setSettingsPanelPosition({
-      top: Math.round(nextTop),
-      left: Math.round(nextLeft),
-    });
+    settingsAnchorRef.current = anchor;
+    setSettingsPanelPosition(computeSettingsPanelPosition(anchor, settingsPanelRef.current));
     setRenderedSettingsPanel(panel);
     setSettingsPanelMotion('open');
     setActiveSettingsPanel(panel);
-  }, [activeSettingsPanel, clearSettingsPanelCloseTimer, closeSettingsPanel]);
+  }, [activeSettingsPanel, clearSettingsPanelCloseTimer, closeSettingsPanel, computeSettingsPanelPosition]);
+
+  React.useLayoutEffect(() => {
+    if (!activeSettingsPanel || !renderedSettingsPanel) return undefined;
+
+    const updatePosition = () => {
+      const anchor = settingsAnchorRef.current;
+      if (!anchor || !anchor.isConnected) return;
+      const next = computeSettingsPanelPosition(anchor, settingsPanelRef.current);
+      setSettingsPanelPosition((previous) => (
+        previous.bottom === next.bottom
+        && previous.left === next.left
+        && previous.maxHeight === next.maxHeight
+          ? previous
+          : next
+      ));
+    };
+
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    return () => window.removeEventListener('resize', updatePosition);
+  }, [activeSettingsPanel, computeSettingsPanelPosition, isFullScreen, renderedSettingsPanel]);
 
   const showMissingSelectionWarning = React.useCallback(() => {
     messageApi.warning('请先选择专注内容');
@@ -494,13 +564,13 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
       const target = event.target;
       if (target instanceof HTMLElement
         && (target.closest('input, textarea, select, [contenteditable="true"]') || target.isContentEditable)) return;
-      if (activeSettingsPanel) return;
+      if (activeSettingsPanel || fullscreenPopoverOpen || hasVisibleFocusOverlay()) return;
       handleExitFullscreen();
     };
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [activeSettingsPanel, handleExitFullscreen, isFullScreen]);
+  }, [activeSettingsPanel, fullscreenPopoverOpen, handleExitFullscreen, isFullScreen]);
 
   return (
     <div
@@ -527,6 +597,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           onOpenDisplayPanel={(anchor) => toggleSettingsPanel('display', anchor)}
           onExitFullscreen={handleExitFullscreen}
           onStartUnavailable={showMissingSelectionWarning}
+          onPopoverOpenChange={setFullscreenPopoverOpen}
         />
       ) : (
         <FocusTimerPaperScene
@@ -552,6 +623,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           onOpenAudioPanel={(anchor) => toggleSettingsPanel('audio', anchor)}
           onOpenBackgroundPanel={(anchor) => toggleSettingsPanel('background', anchor)}
           onOpenDisplayPanel={(anchor) => toggleSettingsPanel('display', anchor)}
+          isSettingsPanelOpen={Boolean(activeSettingsPanel)}
         />
       )}
 
@@ -563,8 +635,9 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
           data-active-panel={renderedSettingsPanel}
           data-state={settingsPanelMotion}
           style={{
-            top: settingsPanelPosition.top,
+            bottom: settingsPanelPosition.bottom,
             left: settingsPanelPosition.left,
+            maxHeight: settingsPanelPosition.maxHeight,
           }}
           aria-live="polite"
         >

@@ -15,6 +15,7 @@ import {
   UNDO_COMMAND,
 } from 'lexical';
 import { paperFloatingPanelClassNames } from '../../../../components/paper';
+import { useNotesHistoryState } from './NotesUndoRedoStore';
 
 const isApplePlatform =
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
@@ -23,12 +24,17 @@ const notesToolbarTooltipClassNames = { root: paperFloatingPanelClassNames.toolt
 export const NotesUndoRedo: React.FC = () => {
   const [iconComponentFor, activeEditor] = useCellValues(iconComponentFor$, activeEditor$);
   const t = useTranslation();
-  const [canUndo, setCanUndo] = React.useState(false);
-  const [canRedo, setCanRedo] = React.useState(false);
+  const liftedHistoryState = useNotesHistoryState();
+  const [localCanUndo, setLocalCanUndo] = React.useState(false);
+  const [localCanRedo, setLocalCanRedo] = React.useState(false);
 
   React.useEffect(() => {
-    setCanUndo(false);
-    setCanRedo(false);
+    if (liftedHistoryState) {
+      return;
+    }
+
+    setLocalCanUndo(false);
+    setLocalCanRedo(false);
 
     if (!activeEditor) {
       return;
@@ -38,7 +44,7 @@ export const NotesUndoRedo: React.FC = () => {
       activeEditor.registerCommand(
         CAN_UNDO_COMMAND,
         (payload: boolean) => {
-          setCanUndo(payload);
+          setLocalCanUndo(payload);
           return false;
         },
         COMMAND_PRIORITY_CRITICAL,
@@ -46,13 +52,17 @@ export const NotesUndoRedo: React.FC = () => {
       activeEditor.registerCommand(
         CAN_REDO_COMMAND,
         (payload: boolean) => {
-          setCanRedo(payload);
+          setLocalCanRedo(payload);
           return false;
         },
         COMMAND_PRIORITY_CRITICAL,
       ),
     );
-  }, [activeEditor]);
+  }, [activeEditor, liftedHistoryState]);
+
+  const canUndo = liftedHistoryState ? liftedHistoryState.canUndo : localCanUndo;
+  const canRedo = liftedHistoryState ? liftedHistoryState.canRedo : localCanRedo;
+  const targetEditor = liftedHistoryState?.activeEditor ?? activeEditor;
 
   const undoTitle = t('toolbar.undo', 'Undo {{shortcut}}', {
     shortcut: isApplePlatform ? '⌘Z' : 'Ctrl+Z',
@@ -72,7 +82,7 @@ export const NotesUndoRedo: React.FC = () => {
             aria-disabled={!canUndo}
             aria-label={undoTitle}
             onClick={() => {
-              activeEditor?.dispatchCommand(UNDO_COMMAND, undefined);
+              targetEditor?.dispatchCommand(UNDO_COMMAND, undefined);
             }}
           >
             {iconComponentFor('undo')}
@@ -89,7 +99,7 @@ export const NotesUndoRedo: React.FC = () => {
             aria-disabled={!canRedo}
             aria-label={redoTitle}
             onClick={() => {
-              activeEditor?.dispatchCommand(REDO_COMMAND, undefined);
+              targetEditor?.dispatchCommand(REDO_COMMAND, undefined);
             }}
           >
             {iconComponentFor('redo')}

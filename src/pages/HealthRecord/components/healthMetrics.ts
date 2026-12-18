@@ -74,7 +74,7 @@ export const sleepTrackPct = (minutes: number): number => {
 };
 
 export const sleepChartPct = (minutes: number): number => {
-  const value = minutes < SLEEP_CHART_START ? minutes + 1440 : minutes;
+  const value = minutes < 720 ? minutes + 1440 : minutes;
   return Math.min(100, Math.max(0, ((value - SLEEP_CHART_START) / SLEEP_CHART_SPAN) * 100));
 };
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App } from 'antd';
 import { v4 as uuidv4 } from 'uuid';
 import dayjs from 'dayjs';
@@ -10,6 +10,7 @@ import {
   softDeleteDietFavorite,
 } from '../../../commands/wellness';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
+import { isLogicalToday } from '../../../utils/logicalDate';
 import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import type { HealthToastAction } from '../../HealthRecord/components/HealthToastContext';
 
@@ -76,18 +77,27 @@ export const useDietFavorites = ({
   const [renameValue, setRenameValue] = useState('');
   const [renaming, setRenaming] = useState(false);
   const [latestMealTypes, setLatestMealTypes] = useState<Map<string, MealType>>(new Map());
+  const [dayStartHour, setDayStartHour] = useState(0);
+  const fetchSeqRef = useRef(0);
 
   const fetchFavorites = useCallback(async () => {
+    const requestId = ++fetchSeqRef.current;
     try {
       const db = await getDB();
+      if (fetchSeqRef.current !== requestId) {
+        return;
+      }
       const activeFavorites = (db.dietFavorites ?? []).filter(isActiveSyncEntity);
       setFavorites(sortDietFavorites(activeFavorites));
       setLatestMealTypes(buildLatestMealTypeMap(
         activeFavorites,
         (db.dietRecords ?? []).filter(isActiveSyncEntity),
       ));
+      setDayStartHour(db.settings?.schedule?.dayStartHour ?? 0);
     } catch (error) {
-      console.error('Failed to fetch diet favorites:', error);
+      if (fetchSeqRef.current === requestId) {
+        console.error('Failed to fetch diet favorites:', error);
+      }
     }
   }, []);
 
@@ -95,8 +105,14 @@ export const useDietFavorites = ({
     void fetchFavorites();
 
     const handleDbUpdate = (event: Event) => {
-      const detail = (event as CustomEvent).detail;
-      if (detail.key === 'dietFavorites') {
+      const detail = (event as CustomEvent).detail as { key?: string } | undefined;
+      if (
+        !detail
+        || !detail.key
+        || detail.key === 'dietFavorites'
+        || detail.key === 'dietRecords'
+        || detail.key === 'settings'
+      ) {
         void fetchFavorites();
       }
     };
@@ -169,8 +185,25 @@ export const useDietFavorites = ({
       message.warning('请输入常吃名称');
       return;
     }
+    if (nextName === favorite.name) {
+      setRenamingId(null);
+      setRenameValue('');
+      return;
+    }
     try {
       setRenaming(true);
+      const db = await getDB();
+      const hasDuplicateInState = favorites.some(
+        (item) => item.id !== favorite.id && !item.deletedAt && item.name === nextName,
+      );
+      const hasDuplicateInDb = (db.dietFavorites ?? []).some(
+        (item) => item.id !== favorite.id && !item.deletedAt && item.name === nextName,
+      );
+      if (hasDuplicateInState || hasDuplicateInDb) {
+        showToast('这道菜已经在常吃列表里了');
+        return;
+      }
+
       await saveDietFavorite({ ...favorite, name: nextName });
       message.success('常吃已重命名');
       setRenamingId(null);
@@ -181,7 +214,7 @@ export const useDietFavorites = ({
     } finally {
       setRenaming(false);
     }
-  }, [message, renameValue]);
+  }, [favorites, message, renameValue, showToast]);
 
   const cancelRename = useCallback(() => {
     setRenamingId(null);
@@ -203,7 +236,7 @@ export const useDietFavorites = ({
 
   /** 快记：餐次优先取该常吃最近一次真实记录的餐次，回退按当前时刻推断（原型按 fav.type）。 */
   const quickLogFavorite = useCallback(async (favorite: DietFavorite) => {
-    const isToday = quickLogDate === dayjs().format('YYYY-MM-DD');
+    const isToday = isLogicalToday(quickLogDate, dayStartHour);
     const mealType = latestMealTypes.get(favorite.name)
       ?? (isToday ? inferMealTypeByHour(dayjs().hour()) : 'lunch' as MealType);
     const time = isToday ? dayjs().format('HH:mm') : '12:30';
@@ -230,7 +263,7 @@ export const useDietFavorites = ({
       console.error('Failed to quick log diet favorite:', error);
       message.error('记入失败');
     }
-  }, [latestMealTypes, message, quickLogDate, showToast]);
+  }, [dayStartHour, latestMealTypes, message, quickLogDate, showToast]);
 
   return useMemo(() => ({
     favorites,

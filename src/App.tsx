@@ -1,5 +1,5 @@
 // src/App.tsx
-import React, { Suspense, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Layout,
@@ -15,7 +15,7 @@ import { homeV1Assets } from './assets/home-v1/homeV1AssetManifest';
 import PageLoadingState from './components/PageLoadingState';
 import SidebarMenuStatic from './components/SidebarMenuStatic';
 import DailySummary from './pages/DailySummary';
-import { DB_UPDATED_EVENT } from './services/dbEvents';
+import { DB_UPDATED_EVENT, dispatchDBUpdated } from './services/dbEvents';
 import { registerGlobalToastHandler } from './services/globalToast';
 import { subscribeFocusCompletionReminder } from './services/focusCompletionReminder';
 import { readSettingsSnapshot } from './services/settingsSnapshot';
@@ -25,6 +25,7 @@ import {
 } from './services/weeklyReflectionSchedule';
 import { WEEKLY_REFLECTION_COMMAND_TEXT } from './services/reflectionWindow';
 import { markStartupTrace } from './services/startupTrace';
+import { releaseBootSplash } from './startup/bootSplashBridge';
 import { scheduleStartupPreload } from './startup/startupPreload';
 import type { AppSettings } from './types';
 import type {
@@ -48,6 +49,7 @@ import {
 } from './shared/ai/entryContextSummary';
 import { resolveAppAssetUrl } from './utils/urlUtils';
 import { formatIsoDateLocal } from './utils/dateFormatting';
+import { formatLogicalDate } from './utils/logicalDate';
 import type { SidebarDragResult } from './components/sidebarMenuTypes';
 import { DSAvatar, DSButton, DSGhostButton, FigmaIcon } from './components/design-system';
 import { paperModalCompatClassNames } from './components/paper';
@@ -342,6 +344,43 @@ const preloadAppPages = () => {
   });
 };
 
+const areEntryValuesEqual = (left: unknown, right: unknown): boolean => {
+  if (Object.is(left, right)) {
+    return true;
+  }
+
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') {
+    return false;
+  }
+
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left)
+      && Array.isArray(right)
+      && left.length === right.length
+      && left.every((item, index) => areEntryValuesEqual(item, right[index]));
+  }
+
+  const leftObj = left as Record<string, unknown>;
+  const rightObj = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftObj).filter((key) => leftObj[key] !== undefined);
+  const rightKeys = Object.keys(rightObj).filter((key) => rightObj[key] !== undefined);
+
+  if (leftKeys.length !== rightKeys.length) {
+    return false;
+  }
+
+  return leftKeys.every((key) => (
+    Object.prototype.hasOwnProperty.call(rightObj, key)
+    && areEntryValuesEqual(leftObj[key], rightObj[key])
+  ));
+};
+
+const dispatchAISurfaceSync = (): void => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('lifemanager:ai-surface-sync'));
+  }
+};
+
 // 包3 G9：本地时区日期（原 UTC 切片在东八区午夜 0–8 点会错日）。
 const formatCurrentDate = (): string => formatIsoDateLocal(new Date());
 
@@ -583,7 +622,23 @@ const AppInner: React.FC = () => {
 
   const buttonSfxEnabledRef = useRef(true);
   const sfxVolumeRef = useRef(0.5);
+  const buttonSfxPoolRef = useRef<Record<string, HTMLAudioElement>>({});
   const renderedKeyRef = useRef(renderedKey);
+
+  useEffect(() => {
+    if (!showSplash) {
+      releaseBootSplash();
+    }
+  }, [showSplash]);
+
+  useEffect(() => {
+    const unsubscribe = window.electronAPI?.dbSubscribeUpdated?.(({ key, value }) => {
+      dispatchDBUpdated(key, value);
+    });
+    return () => {
+      unsubscribe?.();
+    };
+  }, []);
 
   useEffect(() => {
     markStartupTrace('lm:renderer:react-commit');
@@ -675,12 +730,24 @@ const AppInner: React.FC = () => {
       else if (hasIcon('filter', 'filter') || text.includes('筛选') || text.includes('过滤')) key = 'nature';
       else if (btn.classList.contains('lm-ds-btn--primary') || btn.classList.contains('ant-btn-primary') || text === '确定' || text.includes('保存') || text.includes('完成')) key = 'bell';
 
-      const audio = new Audio(resolveAppAssetUrl(`sounds/${key}.wav`));
+      let audio = buttonSfxPoolRef.current[key];
+      if (!audio) {
+        audio = new Audio(resolveAppAssetUrl(`sounds/${key}.wav`));
+        buttonSfxPoolRef.current[key] = audio;
+      }
       audio.volume = sfxVolumeRef.current;
+      try {
+        audio.currentTime = 0;
+      } catch {
+        // Ignore currentTime reset errors before media metadata is loaded.
+      }
       audio.play().catch(() => void 0);
     };
     document.addEventListener('click', handler, true);
-    return () => document.removeEventListener('click', handler, true);
+    return () => {
+      document.removeEventListener('click', handler, true);
+      buttonSfxPoolRef.current = {};
+    };
   }, []);
 
   useEffect(() => {
@@ -703,6 +770,9 @@ const AppInner: React.FC = () => {
         const task = customEvent.detail;
         if (task) {
             setCurrentKey('3');
+            if (task.id) {
+                localStorage.setItem('pendingFocusTaskId', String(task.id));
+            }
             localStorage.setItem('focus_initial_task', JSON.stringify(task));
             window.dispatchEvent(new CustomEvent('focus-timer-start-task', { detail: task }));
         }
@@ -725,6 +795,9 @@ const AppInner: React.FC = () => {
         const habit = customEvent.detail;
         if (habit) {
             setCurrentKey('3');
+            if (habit.id) {
+                localStorage.setItem('pendingFocusHabitId', String(habit.id));
+            }
             localStorage.setItem('focus_initial_habit', JSON.stringify(habit));
             window.dispatchEvent(new CustomEvent('focus-timer-start-habit', { detail: habit }));
         }
@@ -840,6 +913,7 @@ const AppInner: React.FC = () => {
       }
       setAiSurfaceMode('workbench');
       setIsAIDrawerOpen(false);
+      dispatchAISurfaceSync();
     }
 
     setCurrentKey(key);
@@ -849,6 +923,7 @@ const AppInner: React.FC = () => {
     setAiAssistantEntry(createAIAssistantEntryContext(request));
     setAiSurfaceMode('drawer');
     setIsAIDrawerOpen(true);
+    dispatchAISurfaceSync();
   };
 
   const clearRestoreStates = () => {
@@ -1025,6 +1100,14 @@ const AppInner: React.FC = () => {
     if (!aiAssistantEntry || aiAssistantEntry.currentPage !== automatic.currentPage) {
       return automatic;
     }
+    if ((aiAssistantEntry.activeDate ?? undefined) !== (automatic.activeDate ?? undefined)) {
+      return automatic;
+    }
+    const currentSourceState = 'sourceState' in aiAssistantEntry ? aiAssistantEntry.sourceState : undefined;
+    const automaticSourceState = 'sourceState' in automatic ? automatic.sourceState : undefined;
+    if (!areEntryValuesEqual(currentSourceState, automaticSourceState)) {
+      return automatic;
+    }
     return aiAssistantEntry;
   };
 
@@ -1033,6 +1116,7 @@ const AppInner: React.FC = () => {
     setAiAssistantEntry(nextEntry);
     setAiSurfaceMode('drawer');
     setIsAIDrawerOpen(true);
+    dispatchAISurfaceSync();
   };
 
   // 周复盘定时提醒：到点检查（挂载时 + 每 30 分钟），命中即提示一次并记录当日已提示。
@@ -1048,7 +1132,7 @@ const AppInner: React.FC = () => {
           import('./commands/settings'),
         ]);
         const [settings, snapshot] = await Promise.all([readSettingsSnapshot(), getDB()]);
-        const today = new Date().toISOString().slice(0, 10);
+        const today = formatLogicalDate(new Date(), settings.schedule?.dayStartHour ?? 0);
         const schedule = settings.ai.weeklyReflectionSchedule;
         if (!isWeeklyReflectionDue(schedule, today, snapshot.reflectionLetters)) {
           return;
@@ -1094,7 +1178,12 @@ const AppInner: React.FC = () => {
     }));
     setAiSurfaceMode('drawer');
     setIsAIDrawerOpen(true);
+    dispatchAISurfaceSync();
   };
+
+  const handleStatisticsInitialCategoryConsumed = useCallback(() => {
+    setStatisticsInitialCategory(null);
+  }, []);
 
   const handleCloseAIDrawer = () => {
     setIsAIDrawerOpen(false);
@@ -1158,7 +1247,7 @@ const AppInner: React.FC = () => {
       return (
         <Statistics
           initialCategoryKey={statisticsInitialCategory}
-          onInitialCategoryConsumed={() => setStatisticsInitialCategory(null)}
+          onInitialCategoryConsumed={handleStatisticsInitialCategoryConsumed}
         />
       );
     }

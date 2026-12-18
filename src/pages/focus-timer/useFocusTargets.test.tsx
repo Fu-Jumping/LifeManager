@@ -139,6 +139,7 @@ describe('useFocusTargets', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     localStorage.clear();
     vi.restoreAllMocks();
   });
@@ -301,5 +302,72 @@ describe('useFocusTargets', () => {
     });
 
     await waitFor(() => expect(onSelectionChange).toHaveBeenCalledWith(null));
+  });
+
+  it('consumes and cleans up focus_initial_task / pendingFocusTaskId and focus_initial_habit / pendingFocusHabitId after dbLoaded', async () => {
+    const task = createTask({ id: 'init-task-1', title: '跨页启动任务', startDate: '2026-05-01', planDate: '2026-05-01' });
+    localStorage.setItem('focus_initial_task', JSON.stringify(task));
+    localStorage.setItem('pendingFocusTaskId', task.id);
+
+    const onRequestStartSelection = vi.fn();
+    renderTargets(createDb({ tasks: [task] }), { onRequestStartSelection });
+
+    await waitFor(() => {
+      expect(onRequestStartSelection).toHaveBeenCalledWith({
+        type: 'task',
+        taskId: 'init-task-1',
+        label: '跨页启动任务',
+      });
+    });
+    expect(localStorage.getItem('focus_initial_task')).toBeNull();
+    expect(localStorage.getItem('pendingFocusTaskId')).toBeNull();
+
+    const habit = createHabit({ id: 'init-habit-1', title: '跨页启动习惯', type: 'time' });
+    localStorage.setItem('focus_initial_habit', JSON.stringify(habit));
+    localStorage.setItem('pendingFocusHabitId', habit.id);
+
+    const onHabitStart = vi.fn();
+    renderTargets(createDb({ habits: [habit] }), { onRequestStartSelection: onHabitStart });
+
+    await waitFor(() => {
+      expect(onHabitStart).toHaveBeenCalledWith({
+        type: 'habit',
+        habitId: 'init-habit-1',
+        label: '跨页启动习惯',
+      });
+    });
+    expect(localStorage.getItem('focus_initial_habit')).toBeNull();
+    expect(localStorage.getItem('pendingFocusHabitId')).toBeNull();
+  });
+
+  it('uses formatLogicalDate with settings.schedule.dayStartHour when currentDate is omitted', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-05-28T02:30:00'));
+
+    const logicalYesterdayTask = createTask({
+      id: 'task-logical-yesterday',
+      title: '凌晨逻辑昨天任务',
+      planDate: '2026-05-27',
+      startDate: '2026-05-27',
+    });
+    const naturalTodayTask = createTask({
+      id: 'task-natural-today',
+      title: '自然日今天任务',
+      planDate: '2026-05-28',
+      startDate: '2026-05-28',
+    });
+
+    const { result } = renderTargets(createDb({
+      tasks: [logicalYesterdayTask, naturalTodayTask],
+      settings: { schedule: { dayStartHour: 4 } } as DBData['settings'],
+    }), { currentDate: undefined });
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(result.current.state.dbLoaded).toBe(true);
+    expect(result.current.state.tasks.map((task) => task.title)).toEqual(['凌晨逻辑昨天任务']);
   });
 });

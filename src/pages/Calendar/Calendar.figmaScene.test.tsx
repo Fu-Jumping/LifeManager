@@ -213,4 +213,34 @@ describe('CalendarPage prototype workbench', () => {
     expect(modal).toHaveTextContent('软件工程');
     expect(modal).not.toHaveTextContent('已归档历史课程');
   });
+
+  it('CAL-11: keeps mini-month aligned to date.startOf("month") on cross-month first days across restore, select and goToday', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date(2026, 4, 1, 12, 0)); // 2026-05-01 周五（所在周周一是 2026-04-27）
+
+    try {
+      render(
+        <AntdApp>
+          <CalendarPage restoreState={{ viewedDate: '2026-05-01' }} />
+        </AntdApp>,
+      );
+
+      await screen.findByTestId('calendar-paper-scene');
+      expect(document.querySelector('#cal-mini-title')).toHaveTextContent('2026 年 5 月');
+
+      fireEvent.click(screen.getByTestId('calendar-mini-day-2026-04-28'));
+      expect(document.querySelector('#cal-mini-title')).toHaveTextContent('2026 年 4 月');
+
+      fireEvent.click(screen.getByTestId('calendar-mini-day-2026-05-01'));
+      expect(document.querySelector('#cal-mini-title')).toHaveTextContent('2026 年 5 月');
+
+      fireEvent.click(screen.getByTestId('calendar-mini-day-2026-04-28'));
+      expect(document.querySelector('#cal-mini-title')).toHaveTextContent('2026 年 4 月');
+
+      fireEvent.click(screen.getByTestId('calendar-today-button'));
+      expect(document.querySelector('#cal-mini-title')).toHaveTextContent('2026 年 5 月');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

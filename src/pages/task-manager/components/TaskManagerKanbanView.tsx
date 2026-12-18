@@ -3,6 +3,7 @@ import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-p
 import type { Task, TaskStatus } from '../../../types';
 import { TASK_SCENES, TASK_STATUSES } from '../../../utils/constants';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { FigmaIcon } from '../../../components/design-system';
 import { IconLabel } from '../../../components/generated-icons/IconLabel';
 import TaskManagerDraggableTaskCard from './TaskManagerDraggableTaskCard';
 import TaskManagerEmptyState from './TaskManagerEmptyState';
@@ -154,11 +155,23 @@ const TaskManagerKanbanView: React.FC<TaskManagerKanbanViewProps> = ({
       }));
     }
 
-    return Object.entries(TASK_SCENES).map(([key, { label, color, iconName }]) => ({
-      id: key,
-      title: <IconLabel name={iconName} label={label} size={18} />,
-      color,
-    }));
+    return [
+      ...Object.entries(TASK_SCENES).map(([key, { label, color, iconName }]) => ({
+        id: key,
+        title: <IconLabel name={iconName} label={label} size={18} />,
+        color,
+      })),
+      {
+        id: 'other',
+        title: (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, lineHeight: 1.2 }}>
+            <FigmaIcon name="inbox" size={16} />
+            <span>未分类</span>
+          </span>
+        ),
+        color: 'var(--lm-paper-text-tertiary)',
+      },
+    ];
   }, [groupBy]);
 
   const tasksByGroup = useMemo(() => {
@@ -168,10 +181,10 @@ const TaskManagerKanbanView: React.FC<TaskManagerKanbanViewProps> = ({
     });
 
     tasks.forEach((task) => {
-      const key = groupBy === 'status' ? task.status : (task.scene || 'other');
-      if (map[key]) {
-        map[key].push(task);
-      }
+      const key = groupBy === 'status'
+        ? (map[task.status] ? task.status : 'todo')
+        : (task.scene && map[task.scene] ? task.scene : 'other');
+      map[key].push(task);
     });
     return map;
   }, [columns, groupBy, tasks]);

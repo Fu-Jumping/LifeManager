@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { FigmaIcon } from '../../../../components/design-system';
 import { useTransientScrollbar } from '../../../../hooks/useTransientScrollbar';
 import {
@@ -12,6 +12,7 @@ type NotesOutlineRailProps = {
   onSelectHeading: (heading: NotesOutlineItem) => void;
   onClose?: () => void;
   updatedText?: string;
+  documentKey?: string | number | null;
 };
 
 const NotesOutlineRail: React.FC<NotesOutlineRailProps> = ({
@@ -19,6 +20,7 @@ const NotesOutlineRail: React.FC<NotesOutlineRailProps> = ({
   onSelectHeading,
   onClose,
   updatedText = '刚刚',
+  documentKey,
 }) => {
   const scrollbar = useTransientScrollbar();
   const headings = useMemo(() => parseNotesOutline(markdown), [markdown]);
@@ -28,6 +30,10 @@ const NotesOutlineRail: React.FC<NotesOutlineRailProps> = ({
   ), [markdown]);
   const readMinutes = Math.max(1, Math.ceil(charCount / 320));
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    setActiveIndex(null);
+  }, [documentKey]);
 
   return (
     <aside

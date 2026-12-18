@@ -171,4 +171,50 @@ describe('habit commands', () => {
       },
     ]);
   });
+
+  it('normalizes empty or non-positive habit goal to 1 and serializes concurrent saves', async () => {
+    let store: Habit[] = [];
+    const commands = createHabitCommands({
+      habitRepository: {
+        readHabits: async () => {
+          const snapshot = [...store];
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          return snapshot;
+        },
+        writeHabits: async (habits) => {
+          store = habits;
+          return habits;
+        },
+        readHabitRecords: async () => [],
+        writeHabitRecords: async (records) => records,
+      },
+    });
+
+    const [first, second] = await Promise.all([
+      commands.saveHabit({
+        id: 'habit-a',
+        title: 'Habit A',
+        type: 'count',
+        goal: 0,
+        unit: '次',
+        frequency: { type: 'daily' },
+        archived: false,
+        createdAt: '2026-03-23T08:00:00.000Z',
+      }),
+      commands.saveHabit({
+        id: 'habit-b',
+        title: 'Habit B',
+        type: 'count',
+        goal: -3,
+        unit: '次',
+        frequency: { type: 'daily' },
+        archived: false,
+        createdAt: '2026-03-23T08:00:00.000Z',
+      }),
+    ]);
+
+    expect(first.habit.goal).toBe(1);
+    expect(second.habit.goal).toBe(1);
+    expect(store.map((item) => item.id)).toEqual(['habit-a', 'habit-b']);
+  });
 });

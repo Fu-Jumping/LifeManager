@@ -437,4 +437,44 @@ describe('electron db IPC handlers', () => {
     const afterClear = await chatReadHandler({}, { target: 'sessions' });
     expect(afterClear).toEqual([]);
   });
+
+  it('exports enqueueMainDBWrite and broadcastDBUpdated for external main-process serialization', async () => {
+    const mainWindow = new BrowserWindowMock();
+    const floatingWindow = new BrowserWindowMock();
+    const mod = await import('./db');
+    await mod.setupDB();
+
+    let activeTasks = 0;
+    let maxConcurrent = 0;
+    const order: number[] = [];
+
+    await Promise.all([
+      mod.enqueueMainDBWrite(async () => {
+        activeTasks += 1;
+        maxConcurrent = Math.max(maxConcurrent, activeTasks);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        order.push(1);
+        activeTasks -= 1;
+      }),
+      mod.enqueueMainDBWrite(async () => {
+        activeTasks += 1;
+        maxConcurrent = Math.max(maxConcurrent, activeTasks);
+        order.push(2);
+        activeTasks -= 1;
+      }),
+    ]);
+
+    expect(maxConcurrent).toBe(1);
+    expect(order).toEqual([1, 2]);
+
+    mod.broadcastDBUpdated(null, 'journals', { '2026-06-05': { date: '2026-06-05', lifeLog: 'ok' } });
+    expect(mainWindow.webContents.send).toHaveBeenCalledWith('db:updated', {
+      key: 'journals',
+      value: { '2026-06-05': { date: '2026-06-05', lifeLog: 'ok' } },
+    });
+    expect(floatingWindow.webContents.send).toHaveBeenCalledWith('db:updated', {
+      key: 'journals',
+      value: { '2026-06-05': { date: '2026-06-05', lifeLog: 'ok' } },
+    });
+  });
 });

@@ -4,7 +4,7 @@ import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import isoWeek from 'dayjs/plugin/isoWeek';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getSemesterWeek, getWeekRange } from '../../utils';
+import { getSemesterWeek, getWeekRange, resolveActiveCourseSessionsForWeek, resolveCourseExceptionsForDate } from '../../utils';
 import WeekView from './index';
 
 dayjs.extend(isoWeek);
@@ -519,5 +519,235 @@ describe('WeekView prototype layout', () => {
     expect(getSemesterWeek(sundayStart, semester, 0)).toBe(1);
     expect(getSemesterWeek(dayjs('2026-09-07'), semester, 1)).toBe(2);
     expect(getSemesterWeek(dayjs('2026-09-06'), semester, 0)).toBe(2);
+  });
+
+  it('CAL-01: prioritizes cancel > modify > note when multiple exceptions exist on the same course date', () => {
+    const noteExc = {
+      id: 'exc-note', courseId: 'c1', originalDate: '2026-05-04', type: 'note' as const,
+      note: '记得带教材', newLocation: '旧备注地点', createdAt: '', updatedAt: '', deletedAt: null,
+    };
+    const cancelExc = {
+      id: 'exc-cancel', courseId: 'c1', originalDate: '2026-05-04', type: 'cancel' as const,
+      reason: '本周调休', createdAt: '', updatedAt: '', deletedAt: null,
+    };
+    const modifyExc = {
+      id: 'exc-modify', courseId: 'c2', originalDate: '2026-05-05', type: 'modify' as const,
+      newStartTime: '14:00', newEndTime: '16:00', newLocation: 'B202', createdAt: '', updatedAt: '', deletedAt: null,
+    };
+    const noteExc2 = {
+      id: 'exc-note-2', courseId: 'c2', originalDate: '2026-05-05', type: 'note' as const,
+      note: '课堂测验', createdAt: '', updatedAt: '', deletedAt: null,
+    };
+
+    const resolved1 = resolveCourseExceptionsForDate([noteExc, cancelExc], 'c1', '2026-05-04');
+    expect(resolved1.primary?.type).toBe('cancel');
+
+    const resolved2 = resolveCourseExceptionsForDate([noteExc2, modifyExc], 'c2', '2026-05-05');
+    expect(resolved2.primary?.type).toBe('modify');
+
+    const data = buildData();
+    data.courses = [
+      {
+        id: 'c1', name: '被调休课程', color: '#5B8DEF',
+        schedule: [{ id: 's1', dayOfWeek: 1, startTime: '08:00', endTime: '10:00', weekType: 'all', startWeek: 1, endWeek: 20 }],
+      },
+      {
+        id: 'c2', name: '改期课程', color: '#10B981',
+        schedule: [{ id: 's2', dayOfWeek: 2, startTime: '08:00', endTime: '10:00', weekType: 'all', startWeek: 1, endWeek: 20, location: 'A101' }],
+      },
+    ];
+    data.courseExceptions = [noteExc, cancelExc, noteExc2, modifyExc];
+
+    const sessions = resolveActiveCourseSessionsForWeek(
+      data.courses,
+      Array.from({ length: 7 }, (_, i) => dayjs('2026-05-04').add(i, 'day')),
+      1,
+      data.courseExceptions,
+    );
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]).toMatchObject({
+      dateStr: '2026-05-05',
+      startTime: '14:00',
+      endTime: '16:00',
+      location: 'B202',
+    });
+
+    const { container } = renderWeekView(data);
+    expect(container.textContent).not.toContain('被调休课程');
+    expect(container.textContent).toContain('改期课程');
+    expect(container.textContent).toContain('14:00 – 16:00');
+    expect(container.textContent).toContain('B202');
+  });
+
+  it('CAL-02: activates courses every week when no active semester exists and enforces totalWeeks when configured', () => {
+    const data = buildData();
+    data.semesters = [{
+      id: 'sem-deleted', name: '已删除学期', startDate: '2026-05-04', totalWeeks: 1, isCurrent: true,
+      deletedAt: '2026-05-01T00:00:00.000Z',
+    }];
+    data.courses = [{
+      id: 'c-1', name: '每周生效测试课', color: '#5B8DEF',
+      schedule: [{ id: 's1', dayOfWeek: 1, startTime: '09:00', endTime: '10:00', weekType: 'all', startWeek: 1, endWeek: 1 }],
+    }];
+
+    // 无有效学期（仅有软删除学期），第 5 周视图依然绘制
+    const { container, rerender } = render(
+      <WeekView
+        date={dayjs('2026-06-01')}
+        data={data}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+    expect(container.querySelector('.cal-event-block.is-course')).toHaveTextContent('每周生效测试课');
+
+    // 配置有效学期 totalWeeks=2，即使课程 schedule 写到 20 周，第 3 周也不应绘制
+    data.semesters = [{
+      id: 'sem-active', name: '有效短学期', startDate: '2026-05-04', totalWeeks: 2, isCurrent: true,
+      deletedAt: null,
+    }];
+    data.courses = [{
+      id: 'c-2', name: '超总周数课程', color: '#5B8DEF',
+      schedule: [{ id: 's2', dayOfWeek: 1, startTime: '09:00', endTime: '10:00', weekType: 'all', startWeek: 1, endWeek: 20 }],
+    }];
+    rerender(
+      <WeekView
+        date={dayjs('2026-05-18')}
+        data={data}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+    expect(container.querySelector('.cal-event-block.is-course')).toBeNull();
+  });
+
+  it('CAL-03: prevents handle drag, cleans up on pointercancel/blur, and does not mutate truncated tasks on click', () => {
+    const onTaskResize = vi.fn();
+    const data = buildData();
+    data.tasks = [{
+      id: 'truncated-task', title: '跨边界任务', status: 'todo', dateMode: 'single',
+      startDate: '2026-05-05', planDate: '2026-05-05', startTime: '06:00', endTime: '10:00',
+    }];
+
+    const { container } = render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        startHour={8}
+        endHour={22}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+        onTaskResize={onTaskResize}
+      />,
+    );
+
+    const topHandle = container.querySelector<HTMLElement>('.cal-ev__resize[data-resize="top"]')!;
+    const block = container.querySelector<HTMLElement>('.cal-event-block.is-event')!;
+    expect(topHandle).toHaveAttribute('draggable', 'false');
+
+    // 手柄 dragstart 阻止冒泡与默认拖拽
+    const handleDragEvent = new Event('dragstart', { bubbles: true, cancelable: true });
+    topHandle.dispatchEvent(handleDragEvent);
+    expect(handleDragEvent.defaultPrevented).toBe(true);
+
+    // 轻点截断任务边界手柄不误改原时间
+    pointerDownAt(topHandle, 100);
+    pointerMoveAt(101);
+    pointerUpAt(101);
+    expect(onTaskResize).not.toHaveBeenCalled();
+
+    // pointercancel 清理 resizing 状态与 listener
+    pointerDownAt(topHandle, 100);
+    expect(document.body).toHaveClass('is-cal-resizing');
+    const blockDragWhileResizing = new Event('dragstart', { bubbles: true, cancelable: true });
+    block.dispatchEvent(blockDragWhileResizing);
+    expect(blockDragWhileResizing.defaultPrevented).toBe(true);
+    window.dispatchEvent(new Event('pointercancel'));
+    expect(document.body).not.toHaveClass('is-cal-resizing');
+    expect(onTaskResize).not.toHaveBeenCalled();
+
+    // blur 同样清理 resizing 状态
+    pointerDownAt(topHandle, 100);
+    expect(document.body).toHaveClass('is-cal-resizing');
+    window.dispatchEvent(new Event('blur'));
+    expect(document.body).not.toHaveClass('is-cal-resizing');
+    expect(onTaskResize).not.toHaveBeenCalled();
+  });
+
+  it('CAL-04: splits overnight tasks across start day (start-24:00) and next day (00:00-end) including prior-Sunday spillover', () => {
+    const data = buildData();
+    data.tasks = [
+      {
+        id: 'overnight-midweek', title: '周三通宵', status: 'todo', dateMode: 'single',
+        startDate: '2026-05-06', planDate: '2026-05-06', startTime: '22:00', endTime: '02:00',
+      },
+      {
+        id: 'overnight-sunday', title: '周日跨周一', status: 'todo', dateMode: 'single',
+        startDate: '2026-05-03', planDate: '2026-05-03', startTime: '23:00', endTime: '01:30',
+      },
+    ];
+
+    const { container } = render(
+      <WeekView
+        date={dayjs('2026-05-04')}
+        data={data}
+        startHour={0}
+        endHour={24}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+
+    const wedBlock = container.querySelector('.cal-day-lane[data-date="2026-05-06"] .cal-event-block.is-overnight');
+    const thuBlock = container.querySelector('.cal-day-lane[data-date="2026-05-07"] .cal-event-block.is-overnight');
+    const monSpillover = container.querySelector('.cal-day-lane[data-date="2026-05-04"] .cal-event-block.is-overnight');
+
+    expect(wedBlock).toHaveAttribute('data-overnight-segment', 'start');
+    expect(wedBlock).toHaveTextContent('22:00 – 24:00');
+    expect(wedBlock).toHaveTextContent('跨夜 22:00–02:00');
+
+    expect(thuBlock).toHaveAttribute('data-overnight-segment', 'end');
+    expect(thuBlock).toHaveTextContent('00:00 – 02:00');
+    expect(thuBlock).toHaveTextContent('跨夜 22:00–02:00');
+
+    expect(monSpillover).toHaveAttribute('data-overnight-segment', 'end');
+    expect(monSpillover).toHaveTextContent('周日跨周一');
+    expect(monSpillover).toHaveTextContent('00:00 – 01:30');
+    expect(monSpillover).toHaveTextContent('跨夜 23:00–01:30');
+  });
+
+  it('CAL-06: anchors today highlight and current-time line to logical date under dayStartHour', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 4, 27, 2, 30)); // 05-27 02:30 -> 逻辑今天应为 05-26
+
+    render(
+      <WeekView
+        date={dayjs('2026-05-25')}
+        data={buildData()}
+        startHour={0}
+        endHour={24}
+        dayStartHour={4}
+        onTaskCheck={vi.fn()}
+        onTaskClick={vi.fn()}
+        onCourseClick={vi.fn()}
+        onTaskDrop={vi.fn()}
+      />,
+    );
+
+    const headers = screen.getAllByTestId('calendar-paper-weekday-header');
+    const todayHeaders = headers.filter((header) => header.classList.contains('is-today'));
+    expect(todayHeaders).toHaveLength(1);
+    expect(todayHeaders[0]).toHaveAttribute('aria-label', '5月26日 周二');
+
+    const tuesdayLane = document.querySelector('.cal-day-lane[data-date="2026-05-26"]');
+    expect(tuesdayLane?.querySelector('[data-testid="calendar-paper-current-time"]')).not.toBeNull();
   });
 });

@@ -18,6 +18,38 @@ const normalizeForComparison = (pathValue: string): string => {
   return isWindowsLikePath(pathValue) ? replaced.toLowerCase() : replaced;
 };
 
+const WINDOWS_ILLEGAL_NAME_RE = /[<>:"|?*]/;
+
+const hasControlCharacters = (value: string): boolean => {
+  for (let index = 0; index < value.length; index += 1) {
+    if (value.charCodeAt(index) < 32) {
+      return true;
+    }
+  }
+  return false;
+};
+
+export const normalizePathKey = (pathValue: string): string => {
+  return normalizeForComparison(pathValue);
+};
+
+export const validateNoteSegmentName = (rawName: string): string | null => {
+  const trimmed = rawName.trim();
+  if (!trimmed) {
+    return '请输入名称';
+  }
+  if (rawName.includes('/') || rawName.includes('\\')) {
+    return '名称不能包含 / 或 \\';
+  }
+  if (trimmed === '.' || trimmed === '..' || trimmed.startsWith('.')) {
+    return '名称不能为 .、.. 或以 . 开头';
+  }
+  if (WINDOWS_ILLEGAL_NAME_RE.test(trimmed) || hasControlCharacters(trimmed)) {
+    return '名称包含非法字符';
+  }
+  return null;
+};
+
 export const getPathSeparator = (pathValue: string): '\\' | '/' => {
   if (pathValue.includes('\\') || WINDOWS_DRIVE_PATTERN.test(pathValue)) return '\\';
   return '/';

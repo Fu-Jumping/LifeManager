@@ -15,6 +15,7 @@ import {
   PanelRightIcon,
   PenLineIcon,
 } from '../../components/AIAssistant/aiWorkbenchIcons';
+import { DSButton, FigmaIcon } from '../../components/design-system';
 import { ReflectionConsentModal } from '../../components/AIAssistant/ReflectionConsentModal';
 import { useAIChatModelOptions } from '../../components/AIAssistant/useAIChatModelOptions';
 import { mergeAIModelOptions } from '../../components/AIAssistant/modelSelectUtils';
@@ -83,6 +84,7 @@ export interface AIAssistantPageProps {
 const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   surfaceMode = 'workbench',
   onOpenSettings,
+  onReturnToSource,
   entryContext = null,
 }) => {
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -116,6 +118,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const [memoryCards, setMemoryCards] = useState<AIMemoryCard[]>([]);
   const [incognito, setIncognito] = useState(false);
   const parseInFlightRef = useRef(false);
+  const pendingActionRef = useRef<string | null>(null);
   const nextUiIdRef = useRef(0);
   const confirmedTaskFingerprintsRef = useRef<Set<string>>(new Set());
 
@@ -358,6 +361,10 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const {
     chatController,
     pendingAgentRuns,
+    setPendingAgentRuns,
+    inFlightAgentRunIds,
+    inFlightProposalIds,
+    inFlightExecutionIds,
     agentConflictByRunId,
     workbenchState,
     handleApproveAgentRun,
@@ -373,14 +380,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     removePoolCandidatesByEntity,
     reflectionLetters,
     reflectionConsentOpen,
-    setReflectionConsentOpen,
     reflectionConsentPack,
     reflectionBusy,
     startWeeklyReflectionConversation,
     handleReflectionConsentConfirm,
+    handleReflectionConsentCancel,
     handleRetryChatMessage,
     handleSendComposerMessage,
     handleInspectorTabSelect,
+    resetSessionTurnTransientState,
     autoActionHistory,
     setAutoActionHistory,
     persistedChatExecutions,
@@ -462,6 +470,8 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   } = useAIAssistantSessionLifecycle({
     settingsLoaded: settings !== null,
     surfaceMode,
+    entryRequestId: entryContext?.requestId ?? null,
+    incognito,
     hasExplicitEntryIntent: Boolean(activeEntryContext?.suggestedInput?.trim()),
     normalizedModel,
     defaultReplyLength,
@@ -483,24 +493,26 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     applyChatClarifications,
     startWeeklyReflectionConversation,
     setPersistedChatExecutions,
+    setPendingAgentRuns,
+    onResetSessionTransientState: resetSessionTurnTransientState,
     setInput,
     setParseResult,
     setCandidateUiMeta,
   });
 
   const beginConfirmAction = useCallback((actionKey: string): boolean => {
-    if (parseInFlightRef.current || pendingActionKey !== null) {
+    if (parseInFlightRef.current || pendingActionRef.current !== null) {
       return false;
     }
 
-    queueMicrotask(() => {
-      setPendingActionKey((current) => current ?? actionKey);
-    });
+    pendingActionRef.current = actionKey;
+    setPendingActionKey(actionKey);
     setWriteFeedback(null);
     return true;
-  }, [pendingActionKey]);
+  }, []);
 
   const finishConfirmAction = useCallback(() => {
+    pendingActionRef.current = null;
     setPendingActionKey(null);
   }, []);
 
@@ -568,6 +580,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     setChatComposerText: chatController.setComposerText,
     startWeeklyReflectionConversation,
     isDrawerSurface,
+    incognito,
   });
 
   const candidateActions = useAIAssistantCandidateActions({
@@ -581,6 +594,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     isDrawerSurface,
     interactionBusy,
     pendingActionKey,
+    pendingActionRef,
     parseInFlightRef,
     confirmedTaskFingerprintsRef,
     parseResult,
@@ -789,6 +803,19 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                   <PanelLeftIcon size={16} strokeWidth={2} />
                 </button>
               ) : null}
+              {activeEntryContext && onReturnToSource ? (
+                <DSButton
+                  size="sm"
+                  intent="solid"
+                  mode="outlined"
+                  icon={<FigmaIcon name="arrow-left" size={14} />}
+                  data-testid="ai-topbar-return-source-btn"
+                  aria-label="返回原页面"
+                  onClick={() => onReturnToSource(activeEntryContext)}
+                >
+                  返回原页面
+                </DSButton>
+              ) : null}
               <ChatInfoBar
                 sourceLabel={sourceLabel}
                 activeDate={effectiveActiveDate}
@@ -830,6 +857,19 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                   </span>
                 ) : null}
               </button>
+              {surfaceMode === 'workbench' && onOpenSettings ? (
+                <DSButton
+                  size="sm"
+                  intent="solid"
+                  mode="outlined"
+                  icon={<FigmaIcon name="settings" size={14} />}
+                  data-testid="ai-topbar-settings-btn"
+                  aria-label="设置"
+                  onClick={onOpenSettings}
+                >
+                  设置
+                </DSButton>
+              ) : null}
             </div>
           </>
         )}
@@ -920,6 +960,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onEditUserMessage={handleEditUserMessage}
             onSaveToNote={handleSaveToNote}
             pendingAgentRuns={pendingAgentRuns}
+            busyAgentRunIds={inFlightAgentRunIds}
+            busyProposalIds={inFlightProposalIds}
+            busyExecutionIds={inFlightExecutionIds}
             onApproveAgentRun={handleApproveAgentRun}
             onRejectAgentRun={handleRejectAgentRun}
             agentConflictByRunId={agentConflictByRunId}
@@ -946,6 +989,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onRejectProposal={chatController.rejectProposal}
             onUndoExecution={chatController.undoExecution}
             pendingAgentRuns={pendingAgentRuns}
+            busyAgentRunIds={inFlightAgentRunIds}
+            busyProposalIds={inFlightProposalIds}
+            busyExecutionIds={inFlightExecutionIds}
             onApproveAgentRun={handleApproveAgentRun}
             onRejectAgentRun={handleRejectAgentRun}
             agentConflictByRunId={agentConflictByRunId}
@@ -1002,7 +1048,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
         providerModel={activeChatModel}
         loading={reflectionBusy}
         onConfirm={handleReflectionConsentConfirm}
-        onCancel={() => setReflectionConsentOpen(false)}
+        onCancel={handleReflectionConsentCancel}
       />
     </div>
   );

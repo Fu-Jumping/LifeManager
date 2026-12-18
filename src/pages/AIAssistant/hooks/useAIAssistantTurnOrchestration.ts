@@ -42,6 +42,7 @@ import {
 } from '../../../shared/ai/userFacingCopy';
 import type { AIRouteId } from '../../../services/aiIntentRouting';
 import {
+  isWeeklyReflectionRequest,
   runAIChatTurn,
   WEB_SEARCH_CONSENT_CLARIFICATION_ID,
   WEEKLY_REFLECTION_COMMAND_TEXT,
@@ -74,6 +75,8 @@ import type {
   AIAssistantParseResult,
   AIActionExecution,
   AIActionProposal,
+  AIChatBlock,
+  AIChatMessage,
   AIChatPendingCandidateRef,
   AIChatSession,
   AIClarificationState,
@@ -149,6 +152,38 @@ const buildAgentUndoableExecutions = (
   return { executions, latestTierAAutoAction };
 };
 
+const buildBackendCancelledTurn = (
+  userMessage: AIChatMessage,
+  assistantMessage: AIChatMessage,
+  sessionId: string,
+) => {
+  const existingText = assistantMessage.text?.trim() ?? '';
+  const noticeText = '本次回复已被取消，你可以直接重试或继续提问。';
+  const blocks: AIChatBlock[] = existingText
+    ? [
+        ...assistantMessage.blocks,
+        { kind: 'warning', warnings: [noticeText] },
+      ]
+    : [
+        { kind: 'text', text: noticeText },
+        { kind: 'warning', warnings: ['回复生成已取消'] },
+      ];
+
+  return {
+    userMessage: { ...userMessage, sessionId },
+    assistantMessage: {
+      ...assistantMessage,
+      sessionId,
+      text: existingText || noticeText,
+      status: 'complete' as const,
+      blocks,
+    },
+    proposals: [] as AIActionProposal[],
+    executions: [] as AIActionExecution[],
+    cancelled: true,
+  };
+};
+
 export interface UseAIAssistantTurnOrchestrationOptions {
   settings: AppSettings | null;
   secretStatus: AISecretStatus | null;
@@ -210,6 +245,7 @@ export function useAIAssistantTurnOrchestration({
   const [agentConflictByRunId, setAgentConflictByRunId] = useState<Record<string, string>>({});
   const [workbenchState, setWorkbenchState] = useState<AgentWorkbenchStateSnapshot | null>(null);
   const pendingWorkbenchDeltaSummaryRef = useRef<string | null>(null);
+  const pendingWeeklyReflectionTextRef = useRef<string | null>(null);
   const incognitoRef = useRef(incognito);
   const onMemoryChangedRef = useRef(onMemoryChanged);
   useEffect(() => {
@@ -241,9 +277,38 @@ export function useAIAssistantTurnOrchestration({
   // 阶段 1（根治 H1）：落库失败的重试载荷；notice 条的重试保存入口消费。
   const chatPersistRetryRef = useRef<(ChatPersistTurnBundle & { routeId?: AIRouteId }) | null>(null);
   const [chatPersistWarning, setChatPersistWarning] = useState(false);
-  // 阶段 1（T6）：同一提案的确认执行在途互斥——状态守卫与执行记录查重都是
-  // 「事后」防线，挡不住在途窗口内的第二次点击（并发双击会双重写库）。
-  const inFlightConfirmProposalIdsRef = useRef<Set<string>>(new Set());
+  // 阶段 1（T6）+ AI-07：按 ID 追踪在途集合锁（ref 同步互斥 + Set state 驱动按钮禁用）。
+  const inFlightProposalIdsRef = useRef<Set<string>>(new Set());
+  const [inFlightProposalIds, setInFlightProposalIds] = useState<Set<string>>(() => new Set());
+  const inFlightExecutionIdsRef = useRef<Set<string>>(new Set());
+  const [inFlightExecutionIds, setInFlightExecutionIds] = useState<Set<string>>(() => new Set());
+  const inFlightAgentRunIdsRef = useRef<Set<string>>(new Set());
+  const [inFlightAgentRunIds, setInFlightAgentRunIds] = useState<Set<string>>(() => new Set());
+
+  const acquireIdLock = useCallback((
+    ref: { current: Set<string> },
+    setState: Dispatch<SetStateAction<Set<string>>>,
+    id: string,
+  ): boolean => {
+    if (ref.current.has(id)) {
+      return false;
+    }
+    ref.current.add(id);
+    setState(new Set(ref.current));
+    return true;
+  }, []);
+
+  const releaseIdLock = useCallback((
+    ref: { current: Set<string> },
+    setState: Dispatch<SetStateAction<Set<string>>>,
+    id: string,
+  ) => {
+    if (!ref.current.has(id)) {
+      return;
+    }
+    ref.current.delete(id);
+    setState(new Set(ref.current));
+  }, []);
 
   const refreshReflectionLetters = useCallback(async () => {
     try {
@@ -307,6 +372,9 @@ export function useAIAssistantTurnOrchestration({
 
     if (nextSession.id === currentSessionId) {
       setActiveChatSession(nextSession);
+    }
+    if (incognitoRef.current) {
+      return nextSession;
     }
     await aiChatRepository.saveSession(nextSession);
     if (surfaceMode === 'workbench') {
@@ -501,20 +569,24 @@ export function useAIAssistantTurnOrchestration({
   const handleSendChatMessage = async (text: string, stream?: AIChatTurnStreamHandle) => {
     // 会话切换后所有写入都必须落在当前活跃会话，不能用 scope fallback 会话。
     const activeChatId = chatController.activeSession?.id ?? chatSession.id;
+    const isIncognitoTurn = incognitoRef.current;
     if (!settings || !secretStatus) {
-      // 配置未就绪的失败轮次同样复用预指定 id：失败消息原地替换流式占位，
-      // 非流式轮次 stream 为空，行为与现状一致。
-      return persistChatTurnResult(createFailedChatTurn(
+      const failedTurn = createFailedChatTurn(
         activeChatId,
         text,
         'AI 助手配置尚未加载完成，请稍候重试。',
         stream?.assistantMessageId,
-      ));
+      );
+      if (isIncognitoTurn) {
+        return failedTurn;
+      }
+      // 配置未就绪的失败轮次同样复用预指定 id：失败消息原地替换流式占位，
+      // 非流式轮次 stream 为空，行为与现状一致。
+      return persistChatTurnResult(failedTurn);
     }
 
     // 流式#7：快照获取与上下文构建并行——先发起 getDB，再在等待期间构建会话历史。
-    const isIncognitoTurn = incognitoRef.current;
-    const isWeeklyReflectionTurn = text.trim() === WEEKLY_REFLECTION_COMMAND_TEXT;
+    const isWeeklyReflectionTurn = isWeeklyReflectionRequest(text);
     const activeReflectionConsent =
       reflectionConsent && reflectionConsent.sessionId === activeChatId
         ? reflectionConsent
@@ -525,52 +597,82 @@ export function useAIAssistantTurnOrchestration({
 
     if (useAgentRuntime) {
       const chatHistory = isIncognitoTurn ? [] : buildChatHistoryEntries(chatController.messages);
-      const pendingDeltaNote = pendingWorkbenchDeltaSummaryRef.current;
+      const pendingDeltaNote = isIncognitoTurn ? null : pendingWorkbenchDeltaSummaryRef.current;
       pendingWorkbenchDeltaSummaryRef.current = null;
       const agentInputText = pendingDeltaNote
         ? `${text}\n\n[右侧工作台最近手动调整]\n${pendingDeltaNote}`
         : text;
       const activePage = activeEntryContext?.currentPage ?? 'ai-assistant';
 
-      const bridgeOut = await runAgentTurnThroughBridge({
-        input: {
-          ...(stream ? { runId: stream.runId, assistantMessageId: stream.assistantMessageId } : {}),
-          sessionId: activeChatId,
-          assistantMessageId: stream?.assistantMessageId ?? '',
-          providerPreset: providerPresetId,
-          baseUrl: normalizedBaseUrl,
-          model: activeChatModel,
-          input: agentInputText,
-          history: chatHistory,
-          enableStreaming: streamingEnabled,
-          webSearchEnabled: chatToolState.webSearch,
-          reasoningEffort: chatRuntimeSettings.reasoningEffort,
-          replyLength: chatRuntimeSettings.replyLength ?? 'detailed',
-          activeViewContext: {
-            route: activePage,
-            selectedDate: effectiveActiveDate,
+      let bridgeOut: Awaited<ReturnType<typeof runAgentTurnThroughBridge>>;
+      try {
+        bridgeOut = await runAgentTurnThroughBridge({
+          input: {
+            ...(stream ? { runId: stream.runId, assistantMessageId: stream.assistantMessageId } : {}),
+            sessionId: activeChatId,
+            assistantMessageId: stream?.assistantMessageId ?? '',
+            providerPreset: providerPresetId,
+            baseUrl: normalizedBaseUrl,
+            model: activeChatModel,
+            input: agentInputText,
+            history: chatHistory,
+            enableStreaming: streamingEnabled,
+            webSearchEnabled: chatToolState.webSearch,
+            reasoningEffort: chatRuntimeSettings.reasoningEffort,
+            replyLength: chatRuntimeSettings.replyLength ?? 'detailed',
+            activeViewContext: {
+              route: activePage,
+              selectedDate: effectiveActiveDate,
+            },
+            ...(isIncognitoTurn ? { incognito: true } : {}),
+            nowIso: new Date().toISOString(),
           },
-          ...(isIncognitoTurn ? { incognito: true } : {}),
-          nowIso: new Date().toISOString(),
-        },
-        streamHandle: stream,
-        userText: text,
-        onWorkbenchSnapshot: (nextSnapshot) => {
-          setWorkbenchState(nextSnapshot);
-        },
-        onWorkbenchDelta: (delta) => {
-          setWorkbenchState((current) =>
-            applyAgentStreamWorkbenchEvent(current ?? createInitialWorkbenchState(), {
-              runId: stream?.runId ?? '',
-              kind: 'ui-state-delta',
-              payload: JSON.stringify(delta),
-              at: delta.updatedAt,
-            }));
-        },
-      });
+          streamHandle: stream,
+          userText: text,
+          onWorkbenchSnapshot: (nextSnapshot) => {
+            setWorkbenchState(nextSnapshot);
+          },
+          onWorkbenchDelta: (delta) => {
+            setWorkbenchState((current) =>
+              applyAgentStreamWorkbenchEvent(current ?? createInitialWorkbenchState(), {
+                runId: stream?.runId ?? '',
+                kind: 'ui-state-delta',
+                payload: JSON.stringify(delta),
+                at: delta.updatedAt,
+              }));
+          },
+        });
+      } catch (error) {
+        if (stream?.isCancelled?.()) {
+          return;
+        }
+        const failedTurn = createFailedChatTurn(
+          activeChatId,
+          text,
+          toUserFriendlyErrorMessage(error, '回复生成失败，请重试。'),
+          stream?.assistantMessageId,
+        );
+        return isIncognitoTurn ? failedTurn : persistChatTurnResult(failedTurn);
+      }
 
-      if (stream?.isCancelled?.() || bridgeOut.cancelled) {
+      if (stream?.isCancelled?.()) {
         return;
+      }
+
+      if (bridgeOut.cancelled) {
+        const cancelledTurn = buildBackendCancelledTurn(
+          bridgeOut.userMessage,
+          bridgeOut.assistantMessage,
+          activeChatId,
+        );
+        if (isIncognitoTurn) {
+          return cancelledTurn;
+        }
+        const persistedCancelled = await persistChatTurnResult(cancelledTurn);
+        return {
+          ...persistedCancelled,
+          cancelled: true,
+        };
       }
 
       setParseResult(null);
@@ -598,7 +700,7 @@ export function useAIAssistantTurnOrchestration({
         bridgeOut.result.toolTrace,
         new Date().toISOString(),
       );
-      if (agentExecBundle.executions.length > 0) {
+      if (!isIncognitoTurn && agentExecBundle.executions.length > 0) {
         const seen = new Set(agentExecBundle.executions.map((item) => item.id));
         setPersistedChatExecutions((current) => [
           ...agentExecBundle.executions,
@@ -609,6 +711,20 @@ export function useAIAssistantTurnOrchestration({
         setLatestUndoableAction(agentExecBundle.latestTierAAutoAction);
       }
 
+      if (isIncognitoTurn) {
+        return {
+          userMessage: {
+            ...bridgeOut.userMessage,
+            sessionId: activeChatId,
+          },
+          assistantMessage: {
+            ...bridgeOut.assistantMessage,
+            sessionId: activeChatId,
+          },
+          ...(agentExecBundle.executions.length > 0 ? { executions: agentExecBundle.executions } : {}),
+        };
+      }
+
       const persisted = await persistChatTurnResult({
         userMessage: bridgeOut.userMessage,
         assistantMessage: bridgeOut.assistantMessage,
@@ -616,7 +732,7 @@ export function useAIAssistantTurnOrchestration({
         ...(nextClarifications.length > 0 ? { clarifications: nextClarifications } : {}),
       });
 
-      if (!isIncognitoTurn && bridgeOut.result.status !== 'error') {
+      if (bridgeOut.result.status !== 'error') {
         onMemoryChangedRef.current?.();
       }
 
@@ -629,74 +745,118 @@ export function useAIAssistantTurnOrchestration({
     // 已被上方 status 过滤覆盖。乐观前缀过滤保留（乐观用户消息 status 就是 complete）。
     // 「清空上下文」（H2，2026-10-28 拍板语义）：被排除的历史不再进入模型上下文，
     // 但消息仍保留显示——过滤只发生在装配点，readMessages 不滤（界面仍渲染）。
-    const chatHistory = buildChatHistoryEntries(chatController.messages);
+    const chatHistory = isIncognitoTurn ? [] : buildChatHistoryEntries(chatController.messages);
     const sessionForTurn = activeChatSession ?? chatController.activeSession ?? chatSession;
     const hasOnlyExcludedMessages = chatController.messages.length > 0
       && chatController.messages.every((message) => message.contextExcluded === true);
-    const previousRouteId =
-      sessionForTurn.contextClearedAt && hasOnlyExcludedMessages
+    const previousRouteId = isIncognitoTurn
+      ? undefined
+      : (
+          sessionForTurn.contextClearedAt && hasOnlyExcludedMessages
+            ? undefined
+            : (chatController.lastRouteId ?? undefined)
+        );
+    const turnContext = isIncognitoTurn
+      ? deriveTurnContext({
+        previousRouteId: undefined,
+        contextClearedAt: null,
+        recentCandidates: [],
+        pendingClarificationCount: 0,
+      })
+      : deriveTurnContext({
+        previousRouteId,
+        contextClearedAt: sessionForTurn.contextClearedAt ?? null,
+        recentCandidates: chatController.pendingCandidates,
+        pendingClarificationCount: chatPendingClarifications.length,
+      });
+
+    let snapshot: Awaited<ReturnType<typeof getDB>>;
+    let result: Awaited<ReturnType<typeof runAIChatTurn>>;
+    try {
+      snapshot = await snapshotPromise;
+      if (stream?.isCancelled?.()) {
+        return;
+      }
+      // 外搜确认闭环：会话内已回答过确认澄清时注入会话级授权，联网搜索提及
+      // 本地记录不再重复询问（'allow-local-context' 才携带摘要外发）。
+      const webSearchConsent = isIncognitoTurn
         ? undefined
-        : (chatController.lastRouteId ?? undefined);
-    const turnContext = deriveTurnContext({
-      previousRouteId,
-      contextClearedAt: sessionForTurn.contextClearedAt ?? null,
-      recentCandidates: chatController.pendingCandidates,
-      pendingClarificationCount: chatPendingClarifications.length,
-    });
-    const snapshot = await snapshotPromise;
+        : readWebSearchConsent(chatClarificationsRef.current);
+      result = await runAIChatTurn({
+        sessionId: activeChatId,
+        text,
+        entry: activeEntryContext ?? DEFAULT_CHAT_ENTRY_CONTEXT,
+        snapshot,
+        provider: {
+          providerPreset: providerPresetId,
+          baseUrl: normalizedBaseUrl,
+          model: activeChatModel,
+          enableStreaming: streamingEnabled,
+        },
+        runtimeSettings: chatRuntimeSettings,
+        toolState: chatToolState,
+        activeDate: effectiveActiveDate,
+        weekRange: effectiveWeekRange,
+        ...(stream ? {
+          runId: stream.runId,
+          isCancelled: stream.isCancelled,
+          ...(stream.onDelta ? { onDelta: stream.onDelta } : {}),
+        } : {}),
+        // 占位与正式 assistant 消息共用同一 id（收口原地替换不重挂载）：
+        // 预指定 id 经编排器 createAssistantMessage 消费（complete 与失败结果均透传）。
+        ...(stream?.assistantMessageId ? { assistantMessageId: stream.assistantMessageId } : {}),
+        chatHistory,
+        // P4-S3/S4：候选池注入——提示词渲染上一轮未确认候选 + 本地空字段确定性沿用（无痕态跳过）。
+        ...(!isIncognitoTurn && chatController.pendingCandidates.length > 0
+          ? { recentCandidates: chatController.pendingCandidates }
+          : {}),
+        // 包3 G7 跨天对话：会话上次活跃日期（每回合落库更新到会话实体），
+        // 与当前锚点不同时提示词渲染「会话隔了几天」块（无痕态跳过）。
+        ...(!isIncognitoTurn && (activeChatSession ?? chatSession).activeDate
+          ? { sessionLastActiveDate: (activeChatSession ?? chatSession).activeDate }
+          : {}),
+        ...(webSearchConsent ? { webSearchConsent } : {}),
+        turnContext,
+        ...(isWeeklyReflectionTurn && activeReflectionConsent
+          ? {
+            reflectionOptions: {
+              includeJournalExcerpts: activeReflectionConsent.includeJournalExcerpts,
+            },
+          }
+          : {}),
+      });
+    } catch (error) {
+      if (stream?.isCancelled?.()) {
+        return;
+      }
+      const failedTurn = createFailedChatTurn(
+        activeChatId,
+        text,
+        toUserFriendlyErrorMessage(error, '回复生成失败，请重试。'),
+        stream?.assistantMessageId,
+      );
+      return isIncognitoTurn ? failedTurn : persistChatTurnResult(failedTurn);
+    }
+
+    // 若本回合已在停止操作后晚到返回，彻底忽略后续写信、提案与入库动作；
+    // 若非前端手动取消而是后端返回 cancelled: true，则保留用户气泡并展示清晰取消提示。
     if (stream?.isCancelled?.()) {
       return;
     }
-    // 外搜确认闭环：会话内已回答过确认澄清时注入会话级授权，联网搜索提及
-    // 本地记录不再重复询问（'allow-local-context' 才携带摘要外发）。
-    const webSearchConsent = readWebSearchConsent(chatClarificationsRef.current);
-    const result = await runAIChatTurn({
-      sessionId: activeChatId,
-      text,
-      entry: activeEntryContext ?? DEFAULT_CHAT_ENTRY_CONTEXT,
-      snapshot,
-      provider: {
-        providerPreset: providerPresetId,
-        baseUrl: normalizedBaseUrl,
-        model: activeChatModel,
-        enableStreaming: streamingEnabled,
-      },
-      runtimeSettings: chatRuntimeSettings,
-      toolState: chatToolState,
-      activeDate: effectiveActiveDate,
-      weekRange: effectiveWeekRange,
-      ...(stream ? {
-        runId: stream.runId,
-        isCancelled: stream.isCancelled,
-        ...(stream.onDelta ? { onDelta: stream.onDelta } : {}),
-      } : {}),
-      // 占位与正式 assistant 消息共用同一 id（收口原地替换不重挂载）：
-      // 预指定 id 经编排器 createAssistantMessage 消费（complete 与失败结果均透传）。
-      ...(stream?.assistantMessageId ? { assistantMessageId: stream.assistantMessageId } : {}),
-      chatHistory,
-      // P4-S3/S4：候选池注入——提示词渲染上一轮未确认候选 + 本地空字段确定性沿用。
-      ...(chatController.pendingCandidates.length > 0
-        ? { recentCandidates: chatController.pendingCandidates }
-        : {}),
-      // 包3 G7 跨天对话：会话上次活跃日期（每回合落库更新到会话实体），
-      // 与当前锚点不同时提示词渲染「会话隔了几天」块。
-      ...((activeChatSession ?? chatSession).activeDate
-        ? { sessionLastActiveDate: (activeChatSession ?? chatSession).activeDate }
-        : {}),
-      ...(webSearchConsent ? { webSearchConsent } : {}),
-      turnContext,
-      ...(isWeeklyReflectionTurn && activeReflectionConsent
-        ? {
-          reflectionOptions: {
-            includeJournalExcerpts: activeReflectionConsent.includeJournalExcerpts,
-          },
-        }
-        : {}),
-    });
-
-    // 若本回合已在停止操作后晚到返回，彻底忽略后续写信、提案与入库动作。
-    if (stream?.isCancelled?.() || result.cancelled) {
-      return;
+    if (result.cancelled) {
+      const cancelledTurn = buildBackendCancelledTurn(
+        result.userMessage,
+        result.assistantMessage,
+        activeChatId,
+      );
+      if (isIncognitoTurn) {
+        return cancelledTurn;
+      }
+      const persistedCancelled = await persistChatTurnResult(cancelledTurn);
+      return {
+        ...persistedCancelled,
+        cancelled: true,
+      };
     }
 
     // 结构化留存不可断：复盘结论先落信件实体（对账锚点），聊天只是形式。
@@ -752,6 +912,29 @@ export function useAIAssistantTurnOrchestration({
     );
     applyChatClarifications(nextClarifications);
 
+    if (isIncognitoTurn) {
+      const assistantMessage = {
+        ...result.assistantMessage,
+        sessionId: activeChatId,
+      };
+      return {
+        userMessage: {
+          ...result.userMessage,
+          sessionId: activeChatId,
+        },
+        assistantMessage,
+        proposals: replacePendingProposalMessageId(
+          (result.proposals ?? []).map((proposal) => ({
+            ...proposal,
+            sessionId: activeChatId,
+          })),
+          assistantMessage.id,
+        ),
+        executions: result.executions ?? [],
+        ...(result.routeId ? { routeId: result.routeId } : {}),
+      };
+    }
+
     return persistChatTurnResult({
       ...result,
       ...(nextClarifications.length > 0 ? { clarifications: nextClarifications } : {}),
@@ -803,8 +986,10 @@ export function useAIAssistantTurnOrchestration({
         executor: 'user-confirmed',
         nowIso: new Date().toISOString(),
       });
-      await aiChatRepository.saveProposals([result.proposal]);
-      await aiChatRepository.saveExecution(result.execution);
+      if (!incognitoRef.current) {
+        await aiChatRepository.saveProposals([result.proposal]);
+        await aiChatRepository.saveExecution(result.execution);
+      }
       if (isReflectionProposalId(proposalId)) {
         const letterId = parseReflectionLetterId(proposalId);
         if (letterId) {
@@ -823,10 +1008,12 @@ export function useAIAssistantTurnOrchestration({
       });
     } catch (error) {
       const failureText = toUserFriendlyErrorMessage(error, '操作执行失败');
-      await aiChatRepository.updateProposalStatus(proposalId, {
-        status: 'failed',
-        failureMessage: failureText,
-      });
+      if (!incognitoRef.current) {
+        await aiChatRepository.updateProposalStatus(proposalId, {
+          status: 'failed',
+          failureMessage: failureText,
+        });
+      }
       chatController.hydrate({
         proposals: chatController.proposals.map((item) => (
           item.id === proposalId
@@ -845,6 +1032,9 @@ export function useAIAssistantTurnOrchestration({
     defaultInspectorOpen,
     onSendMessage: handleSendChatMessage,
     onCancelTurn: async (settled) => {
+      if (incognitoRef.current) {
+        return;
+      }
       await persistChatTurnResult({
         userMessage: settled.userMessage,
         assistantMessage: settled.assistantMessage,
@@ -858,26 +1048,30 @@ export function useAIAssistantTurnOrchestration({
       }
     },
     onClearMessages: async () => {
-      await aiChatRepository.clearSessionMessages(
-        chatController.activeSession?.id ?? chatSession.id,
-        new Date().toISOString(),
-      );
+      if (!incognitoRef.current) {
+        await aiChatRepository.clearSessionMessages(
+          chatController.activeSession?.id ?? chatSession.id,
+          new Date().toISOString(),
+        );
+      }
       setParseResult(null);
       setCandidateUiMeta(EMPTY_CANDIDATE_UI_META);
     },
     onClearContext: async () => {
       const clearedAt = new Date().toISOString();
       const targetSessionId = chatController.activeSession?.id ?? chatSession.id;
-      await aiChatRepository.markContextCleared(
-        targetSessionId,
-        clearedAt,
-      );
-      const currentSession = activeChatSession ?? chatController.activeSession;
-      if (currentSession?.id === targetSessionId && currentSession.lastRouteId) {
-        await persistChatSessionPatch({
-          contextClearedAt: clearedAt,
-          lastRouteId: null,
-        }, { baseSession: currentSession });
+      if (!incognitoRef.current) {
+        await aiChatRepository.markContextCleared(
+          targetSessionId,
+          clearedAt,
+        );
+        const currentSession = activeChatSession ?? chatController.activeSession;
+        if (currentSession?.id === targetSessionId && currentSession.lastRouteId) {
+          await persistChatSessionPatch({
+            contextClearedAt: clearedAt,
+            lastRouteId: null,
+          }, { baseSession: currentSession });
+        }
       }
       setActiveChatSession((current) => (
         current
@@ -893,14 +1087,13 @@ export function useAIAssistantTurnOrchestration({
     },
     onConfirmProposal: async (proposalId) => {
       // 在途互斥（并发双击防线）：同一提案确认在途时后续点击直接返回。
-      if (inFlightConfirmProposalIdsRef.current.has(proposalId)) {
+      if (!acquireIdLock(inFlightProposalIdsRef, setInFlightProposalIds, proposalId)) {
         return;
       }
-      inFlightConfirmProposalIdsRef.current.add(proposalId);
       try {
         await confirmChatProposal(proposalId);
       } finally {
-        inFlightConfirmProposalIdsRef.current.delete(proposalId);
+        releaseIdLock(inFlightProposalIdsRef, setInFlightProposalIds, proposalId);
       }
     },
     onRejectProposal: async (proposalId) => {
@@ -908,27 +1101,44 @@ export function useAIAssistantTurnOrchestration({
       if (!proposal || proposal.status === 'executed' || proposal.status === 'rejected') {
         return;
       }
-
-      await aiChatRepository.updateProposalStatus(proposalId, { status: 'rejected' });
-      if (isReflectionProposalId(proposalId)) {
-        const letterId = parseReflectionLetterId(proposalId);
-        if (letterId) {
-          await applyReflectionProposalRejected(letterId);
-          await refreshReflectionLetters();
-        }
+      if (!acquireIdLock(inFlightProposalIdsRef, setInFlightProposalIds, proposalId)) {
+        return;
       }
-      chatController.hydrate({
-        proposals: chatController.proposals.map((item) => (
-          item.id === proposalId
-            ? { ...item, status: 'rejected' }
-            : item)),
-      });
+
+      try {
+        if (!incognitoRef.current) {
+          await aiChatRepository.updateProposalStatus(proposalId, { status: 'rejected' });
+        }
+        if (isReflectionProposalId(proposalId)) {
+          const letterId = parseReflectionLetterId(proposalId);
+          if (letterId) {
+            await applyReflectionProposalRejected(letterId);
+            await refreshReflectionLetters();
+          }
+        }
+        chatController.hydrate({
+          proposals: chatController.proposals.map((item) => (
+            item.id === proposalId
+              ? { ...item, status: 'rejected' }
+              : item)),
+        });
+      } catch (error) {
+        setWriteFeedback({
+          type: 'error',
+          text: toUserFriendlyErrorMessage(error, '取消操作失败'),
+        });
+      } finally {
+        releaseIdLock(inFlightProposalIdsRef, setInFlightProposalIds, proposalId);
+      }
     },
     onUndoExecution: async (executionId) => {
       const execution =
         chatController.executions.find((item) => item.id === executionId)
         ?? persistedChatExecutions.find((item) => item.id === executionId);
       if (!execution || execution.undoneAt) {
+        return;
+      }
+      if (!acquireIdLock(inFlightExecutionIdsRef, setInFlightExecutionIds, executionId)) {
         return;
       }
 
@@ -950,16 +1160,18 @@ export function useAIAssistantTurnOrchestration({
             undoAvailable: false,
             undoneAt: new Date().toISOString(),
           };
-          await aiChatRepository.saveExecution(undone);
+          if (!incognitoRef.current) {
+            await aiChatRepository.saveExecution(undone);
+            setPersistedChatExecutions((current) =>
+              current.some((item) => item.id === executionId)
+                ? current.map((item) => (item.id === executionId ? undone : item))
+                : [undone, ...current]);
+          }
           chatController.hydrate({
             executions: chatController.executions.some((item) => item.id === executionId)
               ? chatController.executions.map((item) => (item.id === executionId ? undone : item))
               : [undone, ...chatController.executions],
           });
-          setPersistedChatExecutions((current) =>
-            current.some((item) => item.id === executionId)
-              ? current.map((item) => (item.id === executionId ? undone : item))
-              : [undone, ...current]);
           setLatestUndoableAction((current) =>
             current
             && (current.id === executionId
@@ -971,10 +1183,16 @@ export function useAIAssistantTurnOrchestration({
         }
 
         const undone = await undoAIActionExecution(execution);
-        await aiChatRepository.saveExecution(undone);
-        await aiChatRepository.updateProposalStatus(execution.proposalId, {
-          status: 'undone',
-        });
+        if (!incognitoRef.current) {
+          await aiChatRepository.saveExecution(undone);
+          await aiChatRepository.updateProposalStatus(execution.proposalId, {
+            status: 'undone',
+          });
+          setPersistedChatExecutions((current) =>
+            current.some((item) => item.id === executionId)
+              ? current.map((item) => (item.id === executionId ? undone : item))
+              : current);
+        }
         if (isReflectionProposalId(execution.proposalId)) {
           const letterId = parseReflectionLetterId(execution.proposalId);
           if (letterId) {
@@ -991,14 +1209,12 @@ export function useAIAssistantTurnOrchestration({
             ? chatController.executions.map((item) => (item.id === executionId ? undone : item))
             : [undone, ...chatController.executions],
         });
-        setPersistedChatExecutions((current) =>
-          current.some((item) => item.id === executionId)
-            ? current.map((item) => (item.id === executionId ? undone : item))
-            : current);
         setWriteFeedback({ type: 'success', text: '已撤销该动作' });
       } catch (error) {
         const failureText = toUserFriendlyErrorMessage(error, '撤销失败');
         setWriteFeedback({ type: 'error', text: failureText });
+      } finally {
+        releaseIdLock(inFlightExecutionIdsRef, setInFlightExecutionIds, executionId);
       }
     },
     onAnswerClarification: async (input) => {
@@ -1012,7 +1228,7 @@ export function useAIAssistantTurnOrchestration({
         && input.optionId
         && answeredState.originTurnText?.trim()
       ) {
-        await chatController.sendMessage(answeredState.originTurnText.trim());
+        await sendChatMessageSafely(answeredState.originTurnText.trim());
         return;
       }
 
@@ -1034,14 +1250,14 @@ export function useAIAssistantTurnOrchestration({
               .map((proposal) => `「${proposal.title}」（${proposal.summary}）`)
               .join('；')}`
             : '请解释刚才那个操作的风险。';
-          await chatController.sendMessage(explainText);
+          await sendChatMessageSafely(explainText);
           return;
         }
       }
 
       // 对话式澄清：选项/补充作为新的对话消息发送，走既有 runAIChatTurn 重新解析。
       if (input.text && input.text.trim()) {
-        await chatController.sendMessage(input.text.trim());
+        dispatchUserChatMessage(input.text.trim());
         return;
       }
       if (input.optionId) {
@@ -1050,7 +1266,7 @@ export function useAIAssistantTurnOrchestration({
         const optionLabel = answeredState?.question.options
           .find((option) => option.id === input.optionId)?.label;
         if (optionLabel?.trim()) {
-          await chatController.sendMessage(optionLabel);
+          dispatchUserChatMessage(optionLabel);
         }
       }
     },
@@ -1083,18 +1299,32 @@ export function useAIAssistantTurnOrchestration({
     });
   }, [chatController.removePendingCandidates]);
 
+  const sendChatMessageSafely = useCallback(async (text: string) => {
+    try {
+      await chatController.sendMessage(text);
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text: toUserFriendlyErrorMessage(error, '消息发送失败，请重试'),
+      });
+    }
+  }, [chatController.sendMessage, setWriteFeedback]);
+
   // 发起一次复盘对话：同会话内已确认过外发范围则直接发送，否则打开一次性确认弹层。
-  const startWeeklyReflectionConversation = useCallback(async () => {
+  const startWeeklyReflectionConversation = useCallback(async (requestedText?: string) => {
     if (reflectionBusy) {
       return;
     }
 
+    const targetText = requestedText?.trim() || WEEKLY_REFLECTION_COMMAND_TEXT;
     const activeChatId = chatController.activeSession?.id ?? chatSession.id;
     if (reflectionConsent?.confirmed && reflectionConsent.sessionId === activeChatId) {
-      chatController.sendMessage(WEEKLY_REFLECTION_COMMAND_TEXT);
+      pendingWeeklyReflectionTextRef.current = null;
+      void sendChatMessageSafely(targetText);
       return;
     }
 
+    pendingWeeklyReflectionTextRef.current = targetText;
     setReflectionBusy(true);
     try {
       const snapshot = await getDB();
@@ -1105,39 +1335,77 @@ export function useAIAssistantTurnOrchestration({
       });
       setReflectionConsentPack(pack);
       setReflectionConsentOpen(true);
+    } catch (error) {
+      pendingWeeklyReflectionTextRef.current = null;
+      setWriteFeedback({
+        type: 'error',
+        text: toUserFriendlyErrorMessage(error, '无法准备本周复盘数据，请稍后重试'),
+      });
     } finally {
       setReflectionBusy(false);
     }
   }, [
-    chatController,
+    chatController.activeSession?.id,
     chatSession.id,
     effectiveActiveDate,
     reflectionBusy,
     reflectionConsent?.confirmed,
     reflectionConsent?.sessionId,
+    sendChatMessageSafely,
+    setWriteFeedback,
   ]);
 
   const handleReflectionConsentConfirm = (includeJournalExcerpts: boolean) => {
     const activeChatId = chatController.activeSession?.id ?? chatSession.id;
+    const targetText = pendingWeeklyReflectionTextRef.current?.trim() || WEEKLY_REFLECTION_COMMAND_TEXT;
+    pendingWeeklyReflectionTextRef.current = null;
     setReflectionConsent({
       sessionId: activeChatId,
       confirmed: true,
       includeJournalExcerpts,
     });
     setReflectionConsentOpen(false);
-    chatController.sendMessage(WEEKLY_REFLECTION_COMMAND_TEXT);
+    void sendChatMessageSafely(targetText);
   };
+
+  const handleReflectionConsentCancel = useCallback(() => {
+    pendingWeeklyReflectionTextRef.current = null;
+    setReflectionConsentOpen(false);
+  }, []);
+
+  const dispatchUserChatMessage = useCallback((text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      return;
+    }
+    const activeChatId = chatController.activeSession?.id ?? chatSession.id;
+    if (
+      isWeeklyReflectionRequest(trimmed)
+      && !(reflectionConsent?.confirmed && reflectionConsent.sessionId === activeChatId)
+    ) {
+      void startWeeklyReflectionConversation(trimmed);
+      return;
+    }
+    void sendChatMessageSafely(text);
+  }, [
+    chatController.activeSession?.id,
+    chatSession.id,
+    reflectionConsent?.confirmed,
+    reflectionConsent?.sessionId,
+    sendChatMessageSafely,
+    startWeeklyReflectionConversation,
+  ]);
 
   /** 失败重试：把上一条用户消息原样重发（流式#1 回调稳定化）。 */
   const handleRetryChatMessage = useCallback((text: string) => {
-    void chatController.sendMessage(text);
-  }, [chatController.sendMessage]);
+    dispatchUserChatMessage(text);
+  }, [dispatchUserChatMessage]);
 
   /** 发送即清空旧解析输入镜像，与 composer 乐观清空保持一致。 */
   const handleSendComposerMessage = useCallback((text: string) => {
     setInput('');
-    void chatController.sendMessage(text);
-  }, [chatController.sendMessage, setInput]);
+    dispatchUserChatMessage(text);
+  }, [dispatchUserChatMessage, setInput]);
 
   /** 右栏页签切换：清空旧定位字段，避免残留上一轮提案 / 依据 / 候选快照。 */
   const handleInspectorTabSelect = useCallback((tab: AIInspectorSelection['tab']) => {
@@ -1145,117 +1413,136 @@ export function useAIAssistantTurnOrchestration({
   }, [chatController.selectTab]);
 
   const handleApproveAgentRun = useCallback(async (approveInput: AgentPendingApprovalApproveInput) => {
-    const targetPending = pendingAgentRuns.find((item) => item.runId === approveInput.runId);
-    const res = await resumeAgentRun({
-      runId: approveInput.runId,
-      providerPreset: providerPresetId,
-      baseUrl: normalizedBaseUrl,
-      model: activeChatModel,
-      enableStreaming: streamingEnabled,
-      reasoningEffort: chatRuntimeSettings.reasoningEffort,
-      approvedToolCallIds: approveInput.approvedToolCallIds,
-      modifiedArgsByToolCallId: approveInput.modifiedArgsByToolCallId,
-    });
-
-    if (!res.ok && res.error?.code === 'version_conflict') {
-      const conflictText = toUserFriendlyErrorMessage(
-        res.error.message,
-        formatVersionConflictMessage(),
-      );
-      setAgentConflictByRunId((current) => ({
-        ...current,
-        [approveInput.runId]: conflictText,
-      }));
-      setWriteFeedback({ type: 'error', text: conflictText });
+    if (!acquireIdLock(inFlightAgentRunIdsRef, setInFlightAgentRunIds, approveInput.runId)) {
       return;
     }
 
-    setAgentConflictByRunId((current) => {
-      if (!(approveInput.runId in current)) {
-        return current;
-      }
-      const next = { ...current };
-      delete next[approveInput.runId];
-      return next;
-    });
-
-    if (res.status === 'awaiting_approval' && Array.isArray(res.pendingActions) && res.pendingActions.length > 0) {
-      const nowIso = new Date().toISOString();
-      const refreshedPending: AgentPendingRunSummary = {
+    try {
+      const targetPending = pendingAgentRuns.find((item) => item.runId === approveInput.runId);
+      const res = await resumeAgentRun({
         runId: approveInput.runId,
-        sessionId: res.sessionId || targetPending?.sessionId || chatSession.id,
-        assistantMessageId: res.assistantMessageId || targetPending?.assistantMessageId || '',
-        status: 'awaiting_approval',
-        pendingActions: res.pendingActions,
-        expiresAt: targetPending?.expiresAt ?? nowIso,
-        createdAt: targetPending?.createdAt ?? nowIso,
-        updatedAt: nowIso,
-      };
-      setPendingAgentRuns((current) => [
-        refreshedPending,
-        ...current.filter((item) => item.runId !== approveInput.runId),
-      ]);
-    } else {
-      setPendingAgentRuns((current) => current.filter((item) => item.runId !== approveInput.runId));
-    }
-
-    const targetAssistantMsgId = targetPending?.assistantMessageId || res.assistantMessageId || '';
-    if (targetAssistantMsgId) {
-      const mapped = mapAgentRunResultToChatTurn({
-        sessionId: res.sessionId || targetPending?.sessionId || chatSession.id,
-        userMessageId: 'resumed-user',
-        assistantMessageId: targetAssistantMsgId,
-        userText: '',
-        result: res,
+        providerPreset: providerPresetId,
+        baseUrl: normalizedBaseUrl,
+        model: activeChatModel,
+        enableStreaming: streamingEnabled,
+        reasoningEffort: chatRuntimeSettings.reasoningEffort,
+        approvedToolCallIds: approveInput.approvedToolCallIds,
+        modifiedArgsByToolCallId: approveInput.modifiedArgsByToolCallId,
       });
-      if (chatController.messages.some((msg) => msg.id === targetAssistantMsgId)) {
-        chatController.hydrate({
-          messages: chatController.messages.map((msg) =>
-            msg.id === targetAssistantMsgId ? mapped.assistantMessage : msg),
-        });
-        await aiChatRepository.patchMessage(targetAssistantMsgId, {
-          text: mapped.assistantMessage.text,
-          blocks: mapped.assistantMessage.blocks,
-          status: mapped.assistantMessage.status,
-          ...(mapped.assistantMessage.errorMessage
-            ? { errorMessage: mapped.assistantMessage.errorMessage }
-            : {}),
-        }).catch(() => undefined);
-      }
-    }
 
-    if (res.ok && res.status === 'completed') {
-      const agentExecBundle = buildAgentUndoableExecutions(
-        res.toolTrace,
-        new Date().toISOString(),
-      );
-      if (agentExecBundle.executions.length > 0) {
-        for (const exec of agentExecBundle.executions) {
-          await aiChatRepository.saveExecution(exec).catch(() => undefined);
+      if (!res.ok && res.error?.code === 'version_conflict') {
+        const conflictText = toUserFriendlyErrorMessage(
+          res.error.message,
+          formatVersionConflictMessage(),
+        );
+        setAgentConflictByRunId((current) => ({
+          ...current,
+          [approveInput.runId]: conflictText,
+        }));
+        setWriteFeedback({ type: 'error', text: conflictText });
+        return;
+      }
+
+      setAgentConflictByRunId((current) => {
+        if (!(approveInput.runId in current)) {
+          return current;
         }
-        const seen = new Set(agentExecBundle.executions.map((item) => item.id));
-        chatController.hydrate({
-          executions: [
-            ...agentExecBundle.executions,
-            ...chatController.executions.filter((item) => !seen.has(item.id)),
-          ],
-        });
-        setPersistedChatExecutions((current) => [
-          ...agentExecBundle.executions,
-          ...current.filter((item) => !seen.has(item.id)),
+        const next = { ...current };
+        delete next[approveInput.runId];
+        return next;
+      });
+
+      if (res.status === 'awaiting_approval' && Array.isArray(res.pendingActions) && res.pendingActions.length > 0) {
+        const nowIso = new Date().toISOString();
+        const refreshedPending: AgentPendingRunSummary = {
+          runId: approveInput.runId,
+          sessionId: res.sessionId || targetPending?.sessionId || chatSession.id,
+          assistantMessageId: res.assistantMessageId || targetPending?.assistantMessageId || '',
+          status: 'awaiting_approval',
+          pendingActions: res.pendingActions,
+          expiresAt: targetPending?.expiresAt ?? nowIso,
+          createdAt: targetPending?.createdAt ?? nowIso,
+          updatedAt: nowIso,
+        };
+        setPendingAgentRuns((current) => [
+          refreshedPending,
+          ...current.filter((item) => item.runId !== approveInput.runId),
         ]);
+      } else {
+        setPendingAgentRuns((current) => current.filter((item) => item.runId !== approveInput.runId));
       }
-      setWriteFeedback({ type: 'success', text: '已确认并执行选定操作' });
-      if (!incognitoRef.current) {
-        onMemoryChangedRef.current?.();
+
+      const targetAssistantMsgId = targetPending?.assistantMessageId || res.assistantMessageId || '';
+      if (targetAssistantMsgId) {
+        const mapped = mapAgentRunResultToChatTurn({
+          sessionId: res.sessionId || targetPending?.sessionId || chatSession.id,
+          userMessageId: 'resumed-user',
+          assistantMessageId: targetAssistantMsgId,
+          userText: '',
+          result: res,
+        });
+        if (chatController.messages.some((msg) => msg.id === targetAssistantMsgId)) {
+          chatController.hydrate({
+            messages: chatController.messages.map((msg) =>
+              msg.id === targetAssistantMsgId ? mapped.assistantMessage : msg),
+          });
+          if (!incognitoRef.current) {
+            await aiChatRepository.patchMessage(targetAssistantMsgId, {
+              text: mapped.assistantMessage.text,
+              blocks: mapped.assistantMessage.blocks,
+              status: mapped.assistantMessage.status,
+              ...(mapped.assistantMessage.errorMessage
+                ? { errorMessage: mapped.assistantMessage.errorMessage }
+                : {}),
+            }).catch(() => undefined);
+          }
+        }
       }
-    } else if (!res.ok) {
+
+      if (res.ok && res.status === 'completed') {
+        const agentExecBundle = buildAgentUndoableExecutions(
+          res.toolTrace,
+          new Date().toISOString(),
+        );
+        if (agentExecBundle.executions.length > 0) {
+          if (!incognitoRef.current) {
+            for (const exec of agentExecBundle.executions) {
+              await aiChatRepository.saveExecution(exec).catch(() => undefined);
+            }
+            const seen = new Set(agentExecBundle.executions.map((item) => item.id));
+            setPersistedChatExecutions((current) => [
+              ...agentExecBundle.executions,
+              ...current.filter((item) => !seen.has(item.id)),
+            ]);
+          }
+          const seen = new Set(agentExecBundle.executions.map((item) => item.id));
+          chatController.hydrate({
+            executions: [
+              ...agentExecBundle.executions,
+              ...chatController.executions.filter((item) => !seen.has(item.id)),
+            ],
+          });
+        }
+        setWriteFeedback({ type: 'success', text: '已确认并执行选定操作' });
+        if (!incognitoRef.current) {
+          onMemoryChangedRef.current?.();
+        }
+      } else if (!res.ok) {
+        setWriteFeedback({
+          type: 'error',
+          text: toUserFriendlyErrorMessage(res.error?.message, '操作执行失败'),
+        });
+      }
+    } catch (error) {
       setWriteFeedback({
         type: 'error',
-        text: toUserFriendlyErrorMessage(res.error?.message, '操作执行失败'),
+        text: toUserFriendlyErrorMessage(error, '操作执行失败'),
       });
+    } finally {
+      releaseIdLock(inFlightAgentRunIdsRef, setInFlightAgentRunIds, approveInput.runId);
     }
   }, [
+    acquireIdLock,
     activeChatModel,
     chatController,
     chatRuntimeSettings.reasoningEffort,
@@ -1263,45 +1550,84 @@ export function useAIAssistantTurnOrchestration({
     normalizedBaseUrl,
     pendingAgentRuns,
     providerPresetId,
+    releaseIdLock,
     setWriteFeedback,
     streamingEnabled,
   ]);
 
   const handleRejectAgentRun = useCallback(async (runId: string) => {
-    const res = await rejectAgentRun({ runId });
-    setPendingAgentRuns((current) => current.filter((item) => item.runId !== runId));
-    setAgentConflictByRunId((current) => {
-      if (!(runId in current)) {
-        return current;
+    if (!acquireIdLock(inFlightAgentRunIdsRef, setInFlightAgentRunIds, runId)) {
+      return;
+    }
+
+    try {
+      const res = await rejectAgentRun({ runId });
+      setPendingAgentRuns((current) => current.filter((item) => item.runId !== runId));
+      setAgentConflictByRunId((current) => {
+        if (!(runId in current)) {
+          return current;
+        }
+        const next = { ...current };
+        delete next[runId];
+        return next;
+      });
+      if (res.ok) {
+        setWriteFeedback({ type: 'success', text: '已拒绝并取消该待确认操作' });
+      } else {
+        setWriteFeedback({
+          type: 'error',
+          text: toUserFriendlyErrorMessage(res.message, '取消待确认操作失败'),
+        });
       }
-      const next = { ...current };
-      delete next[runId];
-      return next;
-    });
-    if (res.ok) {
-      setWriteFeedback({ type: 'success', text: '已拒绝并取消该待确认操作' });
-    } else {
+    } catch (error) {
       setWriteFeedback({
         type: 'error',
-        text: toUserFriendlyErrorMessage(res.message, '取消待确认操作失败'),
+        text: toUserFriendlyErrorMessage(error, '取消待确认操作失败'),
       });
+    } finally {
+      releaseIdLock(inFlightAgentRunIdsRef, setInFlightAgentRunIds, runId);
     }
-  }, [setWriteFeedback]);
+  }, [acquireIdLock, releaseIdLock, setWriteFeedback]);
 
   const handleRefreshAgentConflict = useCallback(async (runId: string) => {
-    const refreshed = await listPendingAgentRuns(chatController.activeSession?.id ?? chatSession.id)
-      .catch(() => pendingAgentRuns);
-    setPendingAgentRuns(refreshed);
-    setAgentConflictByRunId((current) => {
-      if (!(runId in current)) {
-        return current;
-      }
-      const next = { ...current };
-      delete next[runId];
-      return next;
-    });
-    setWriteFeedback({ type: 'success', text: '已重新加载最新状态，可再次确认' });
-  }, [chatController.activeSession?.id, chatSession.id, pendingAgentRuns, setWriteFeedback]);
+    if (!acquireIdLock(inFlightAgentRunIdsRef, setInFlightAgentRunIds, runId)) {
+      return;
+    }
+
+    try {
+      const refreshed = await listPendingAgentRuns(chatController.activeSession?.id ?? chatSession.id)
+        .catch(() => pendingAgentRuns);
+      setPendingAgentRuns(refreshed);
+      setAgentConflictByRunId((current) => {
+        if (!(runId in current)) {
+          return current;
+        }
+        const next = { ...current };
+        delete next[runId];
+        return next;
+      });
+      setWriteFeedback({ type: 'success', text: '已重新加载最新状态，可再次确认' });
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text: toUserFriendlyErrorMessage(error, '刷新最新状态失败'),
+      });
+    } finally {
+      releaseIdLock(inFlightAgentRunIdsRef, setInFlightAgentRunIds, runId);
+    }
+  }, [acquireIdLock, chatController.activeSession?.id, chatSession.id, pendingAgentRuns, releaseIdLock, setWriteFeedback]);
+
+  const resetSessionTurnTransientState = useCallback(() => {
+    setWorkbenchState(null);
+    pendingWorkbenchDeltaSummaryRef.current = null;
+    setReflectionConsent(null);
+    setReflectionConsentOpen(false);
+    setReflectionConsentPack(null);
+    pendingWeeklyReflectionTextRef.current = null;
+    setLatestUndoableAction(null);
+    setAgentConflictByRunId({});
+    setPendingAgentRuns([]);
+  }, []);
 
   const handleWorkbenchEdit = useCallback(
     (delta: AgentWorkbenchStateDelta, nextState: AgentWorkbenchStateSnapshot) => {
@@ -1316,6 +1642,10 @@ export function useAIAssistantTurnOrchestration({
   return {
     chatController,
     pendingAgentRuns,
+    setPendingAgentRuns,
+    inFlightAgentRunIds,
+    inFlightProposalIds,
+    inFlightExecutionIds,
     agentConflictByRunId,
     workbenchState,
     handleApproveAgentRun,
@@ -1338,9 +1668,11 @@ export function useAIAssistantTurnOrchestration({
     reflectionBusy,
     startWeeklyReflectionConversation,
     handleReflectionConsentConfirm,
+    handleReflectionConsentCancel,
     handleRetryChatMessage,
     handleSendComposerMessage,
     handleInspectorTabSelect,
+    resetSessionTurnTransientState,
     autoActionHistory,
     setAutoActionHistory,
     persistedChatExecutions,

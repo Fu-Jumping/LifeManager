@@ -163,8 +163,10 @@
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   scrollbar-width: thin;
-  scrollbar-color: var(--lm-paper-line-strong) transparent;
   container-type: scroll-state;
+}
+.scroll-hint-y:not(.transient-scrollbars) {
+  scrollbar-color: var(--lm-paper-line-strong) transparent;
 }
 .scroll-hint-y::before,
 .scroll-hint-y::after {

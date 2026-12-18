@@ -1,7 +1,19 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TaskEditModal from './TaskEditModal';
+import TaskDateConfigModal from './TaskDateConfigModal';
+
+const { themeState } = vi.hoisted(() => ({
+  themeState: { currentTheme: 'green' as 'green' | 'blue' },
+}));
+
+vi.mock('../context/ThemeContext', () => ({
+  useTheme: () => ({
+    currentTheme: themeState.currentTheme,
+    setTheme: vi.fn(),
+  }),
+}));
 
 vi.mock('./MarkdownEditor', () => ({
   default: ({ value, onChange }: { value?: string; onChange?: (value: string) => void }) => (
@@ -43,6 +55,10 @@ if (!(globalThis as any).ResizeObserver) {
 }
 
 describe('TaskEditModal project mode', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
   beforeEach(() => {
     (window as any).__test_db__ = {
       tasks: [],
@@ -166,5 +182,145 @@ describe('TaskEditModal project mode', () => {
     // 决策 P-5 弹窗桥接：颜色由下拉改为原型 pc-dlg-swatch 色板，编辑态回显为选中方块。
     expect(screen.getByTestId('pc-color-swatch-10b981')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('场景')).toBeInTheDocument();
+  });
+
+  it('preserves user inputs when currentTheme changes and supports startTime-only editing (TM-09)', async () => {
+    themeState.currentTheme = 'green';
+    const { rerender } = render(
+      <TaskEditModal
+        visible
+        onCancel={vi.fn()}
+        onSuccess={vi.fn()}
+        task={{
+          id: 'start-only-1',
+          title: '仅开始时间任务',
+          description: '原始描述',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          planDate: '2026-05-07',
+          startDate: '2026-05-07',
+          startTime: '09:30',
+          color: '#10b981',
+          createdAt: '2026-05-07T08:00:00.000Z',
+          updatedAt: '2026-05-07T08:00:00.000Z',
+        }}
+      />,
+    );
+
+    expect(screen.getByRole('tab', { name: '指定时间' })).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.change(screen.getByRole('textbox', { name: /任务名称/ }), {
+      target: { value: '已编辑名称-不该被清空' },
+    });
+
+    themeState.currentTheme = 'blue';
+    rerender(
+      <TaskEditModal
+        visible
+        onCancel={vi.fn()}
+        onSuccess={vi.fn()}
+        task={{
+          id: 'start-only-1',
+          title: '仅开始时间任务',
+          description: '原始描述',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          planDate: '2026-05-07',
+          startDate: '2026-05-07',
+          startTime: '09:30',
+          color: '#10b981',
+          createdAt: '2026-05-07T08:00:00.000Z',
+          updatedAt: '2026-05-07T08:00:00.000Z',
+        }}
+      />,
+    );
+
+    expect(screen.getByRole('textbox', { name: /任务名称/ })).toHaveValue('已编辑名称-不该被清空');
+    expect(screen.getByTestId('pc-color-swatch-10b981')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('uses skip occurrence copy when deleting a recurring occurrence in TaskEditModal (TM-05)', () => {
+    render(
+      <TaskEditModal
+        visible
+        onCancel={vi.fn()}
+        onSuccess={vi.fn()}
+        task={{
+          id: 'rec-1:2026-05-07',
+          title: '重复日程实例',
+          status: 'todo',
+          isDailyPlan: false,
+          timeSpent: 0,
+          planDate: '2026-05-07',
+          startDate: '2026-05-07',
+          occurrenceMeta: {
+            taskId: 'rec-1',
+            occurrenceDate: '2026-05-07',
+            effectiveDate: '2026-05-07',
+            source: 'resolved-recurring-occurrence',
+          },
+          createdAt: '2026-05-07T08:00:00.000Z',
+          updatedAt: '2026-05-07T08:00:00.000Z',
+        }}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: /跳过此次/ })).toBeInTheDocument();
+  });
+
+  it('blocks invalid endDate < startDate in TaskDateConfigModal (TM-09)', async () => {
+    const onChange = vi.fn();
+
+    render(
+      <TaskDateConfigModal
+        open
+        value={{
+          dateMode: 'range',
+          startDate: '2026-05-10',
+          endDate: '2026-05-05',
+        }}
+        onCancel={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    await screen.findByText('结束');
+    fireEvent.click(screen.getByTestId('task-date-config-save'));
+
+    await waitFor(() => {
+      expect(screen.getByText('结束日期不能早于开始日期')).toBeInTheDocument();
+    }, { timeout: 3000 });
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('blocks invalid recurringUntil < startDate in TaskDateConfigModal (TM-09)', async () => {
+    const onChange = vi.fn();
+
+    render(
+      <TaskDateConfigModal
+        open
+        value={{
+          dateMode: 'recurring',
+          startDate: '2026-05-10',
+          recurringRule: {
+            frequency: 'daily',
+            interval: 1,
+            until: '2026-05-05',
+          },
+        }}
+        onCancel={vi.fn()}
+        onChange={onChange}
+      />,
+    );
+
+    await screen.findByText('截止日期');
+    fireEvent.click(screen.getByTestId('task-date-config-save'));
+
+    await waitFor(() => {
+      expect(screen.getByText('截止日期不能早于开始日期')).toBeInTheDocument();
+    }, { timeout: 3000 });
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

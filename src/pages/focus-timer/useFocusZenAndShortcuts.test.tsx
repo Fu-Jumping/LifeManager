@@ -250,4 +250,83 @@ describe('useFocusZenAndShortcuts', () => {
     fireEvent.keyDown(document, { key: 'F' });
     expect(onToggleImmersive).toHaveBeenCalledTimes(2);
   });
+
+  it('blocks Space/F/M/Esc when visible AntD modal, popover, or open focus-pop exists, while ignoring hidden ones', () => {
+    const onToggleRun = vi.fn();
+    const onToggleImmersive = vi.fn();
+    const onToggleMute = vi.fn();
+
+    const BlockHarness: React.FC = () => {
+      useFocusZenAndShortcuts({
+        hasStarted: false,
+        isActive: false,
+        mode: 'custom',
+        customMinutes: 45,
+        immersive: true,
+        onToggleImmersive,
+        onToggleRun,
+        onToggleMute,
+        onCustomMinutesChange: vi.fn(),
+        onToast: vi.fn(),
+      });
+      return null;
+    };
+
+    render(<BlockHarness />);
+
+    // Closed focus-pop and hidden ant-modal-wrap should NOT block shortcuts
+    const closedFocusPop = document.createElement('div');
+    closedFocusPop.className = 'focus-pop';
+    closedFocusPop.setAttribute('role', 'dialog');
+    document.body.appendChild(closedFocusPop);
+
+    const hiddenModalWrap = document.createElement('div');
+    hiddenModalWrap.className = 'ant-modal-wrap';
+    hiddenModalWrap.style.display = 'none';
+    const hiddenModal = document.createElement('div');
+    hiddenModal.className = 'ant-modal';
+    hiddenModal.setAttribute('role', 'dialog');
+    hiddenModalWrap.appendChild(hiddenModal);
+    document.body.appendChild(hiddenModalWrap);
+
+    fireEvent.keyDown(document, { code: 'Space', key: ' ' });
+    expect(onToggleRun).toHaveBeenCalledTimes(1);
+
+    // Visible AntD modal blocks Space, F, M, and Esc
+    const visibleModalWrap = document.createElement('div');
+    visibleModalWrap.className = 'ant-modal-wrap';
+    const visibleModal = document.createElement('div');
+    visibleModal.className = 'ant-modal';
+    visibleModal.setAttribute('role', 'dialog');
+    visibleModalWrap.appendChild(visibleModal);
+    document.body.appendChild(visibleModalWrap);
+
+    fireEvent.keyDown(document, { code: 'Space', key: ' ' });
+    fireEvent.keyDown(document, { key: 'f' });
+    fireEvent.keyDown(document, { key: 'm' });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onToggleRun).toHaveBeenCalledTimes(1);
+    expect(onToggleImmersive).not.toHaveBeenCalled();
+    expect(onToggleMute).not.toHaveBeenCalled();
+
+    visibleModalWrap.remove();
+
+    // Open focus-pop[data-open="true"] blocks shortcuts too
+    closedFocusPop.setAttribute('data-open', 'true');
+    fireEvent.keyDown(document, { code: 'Space', key: ' ' });
+    fireEvent.keyDown(document, { key: 'f' });
+    expect(onToggleRun).toHaveBeenCalledTimes(1);
+    expect(onToggleImmersive).not.toHaveBeenCalled();
+
+    // Visible ant-popover blocks shortcuts
+    closedFocusPop.remove();
+    const popover = document.createElement('div');
+    popover.className = 'ant-popover';
+    document.body.appendChild(popover);
+    fireEvent.keyDown(document, { key: 'm' });
+    expect(onToggleMute).not.toHaveBeenCalled();
+
+    popover.remove();
+    hiddenModalWrap.remove();
+  });
 });

@@ -3,7 +3,8 @@ import dayjs from 'dayjs';
 import type { DBData, FocusLog } from '../types';
 import { getDailyProjectCollections } from '../services/projectCollections';
 import { resolveTasksForDate } from '../services/recurringTasks';
-import { isActiveFocusLog } from './syncFilters';
+import { isActiveFocusLog, isActiveSyncEntity } from './syncFilters';
+import { resolveLogicalDate } from './logicalDate';
 import { isRegularTaskVisibleOnDate } from './taskDateVisibility';
 import { formatDuration } from './timeUtils';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
@@ -29,7 +30,7 @@ function mergeFocusSessionLogs(logs: FocusLog[]): FocusLog {
 }
 
 export function resolveDailySummaryLogicalDate(now: dayjs.Dayjs, dayStartHour = 0) {
-  return (now.hour() < dayStartHour ? now.subtract(1, 'day') : now).format('YYYY-MM-DD');
+  return resolveLogicalDate(now, dayStartHour).format('YYYY-MM-DD');
 }
 
 export function formatDailySummaryDurationText(minutes: number) {
@@ -115,9 +116,9 @@ export function buildDailySummaryExportData(data: DBData, targetDate: string) {
     journal: data.journals[targetDate]?.lifeLog || '',
     tomorrowTasks,
     username: data.settings?.general?.username || '用户',
-    sleep: data.sleepRecords?.find((record) => record.date === targetDate),
+    sleep: data.sleepRecords?.find((record) => record.date === targetDate && isActiveSyncEntity(record)),
     dietRecords: data.dietRecords || [],
-    waterRecord: data.waterRecords?.find((record) => record.date === targetDate),
+    waterRecord: data.waterRecords?.find((record) => record.date === targetDate && isActiveSyncEntity(record)),
     sectionVisibility,
   };
 }

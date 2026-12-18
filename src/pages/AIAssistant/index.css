@@ -403,6 +403,10 @@
   flex-wrap: wrap;
 }
 
+.aiwb-workspace[data-surface-mode="drawer"] .aiwb-header__left {
+  flex-wrap: wrap;
+}
+
 .aiwb-header__left,
 .aiwb-header__right {
   display: flex;
@@ -2051,10 +2055,15 @@ button.aiwb-trace__steprow:focus-visible {
   cursor: pointer;
 }
 
-.aiwb-chip-clear:hover {
+.aiwb-chip-clear:hover:not(:disabled) {
   border-color: var(--awb-border);
   background: var(--awb-surface);
   color: var(--awb-text-muted);
+}
+
+.aiwb-chip-clear:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .aiwb-chip-clear svg {

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Space, Typography } from 'antd';
 import { motion, type Variants } from 'framer-motion';
 import { useCoreSpirit } from '../hooks/useAphorism';
@@ -93,6 +93,11 @@ const EXIT_MS = 1200;
 const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
   const coreSpirit = useCoreSpirit();
   const [isExiting, setIsExiting] = useState(false);
+  const onFinishRef = useRef(onFinish);
+
+  useEffect(() => {
+    onFinishRef.current = onFinish;
+  }, [onFinish]);
 
   useEffect(() => {
     releaseBootSplash();
@@ -112,7 +117,7 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
         if (finished) return;
         finished = true;
         markStartupTrace('lm:renderer:splash-exit-end');
-        onFinish();
+        onFinishRef.current();
       }, EXIT_MS);
     };
 
@@ -146,7 +151,7 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
         window.clearTimeout(exitTimer);
       }
     };
-  }, [onFinish]);
+  }, []);
 
   return (
     <motion.div

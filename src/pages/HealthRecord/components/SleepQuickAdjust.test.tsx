@@ -165,4 +165,127 @@ describe('SleepQuickAdjust（当晚睡眠快速调节）', () => {
     expect(screen.getByTestId('sleep-compare')).toHaveTextContent('没有前一晚数据可对比');
     expect(screen.getByTestId('sleep-compare-late')).toHaveTextContent('实际晚 20m');
   });
+
+  it('SLP-02: keeps latestRef synced across external record switches and interactions so tapping a handle never reverts to stale values', () => {
+    const onCommit = vi.fn();
+    const { rerender } = render(
+      <SleepQuickAdjust
+        record={baseRecord({ id: 'sleep-a', date: '2026-05-09', bedTime: '23:20', wakeTime: '07:00', sleepLatencyMinutes: 15 })}
+        previousNet={null}
+        onCommit={onCommit}
+      />,
+    );
+
+    // 切换日期 / 外部 record 更新
+    rerender(
+      <SleepQuickAdjust
+        record={baseRecord({ id: 'sleep-b', date: '2026-05-10', bedTime: '22:30', wakeTime: '06:45', sleepLatencyMinutes: 10 })}
+        previousNet={null}
+        onCommit={onCommit}
+      />,
+    );
+
+    const rail = document.querySelector('.sleep-track__rail') as HTMLDivElement;
+    vi.spyOn(rail, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 320,
+      height: 18,
+      right: 320,
+      bottom: 18,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    // 轻点手柄（pointerDown + pointerUp 无移动）不应回退到旧记录 23:20 / 07:00 / 15
+    const bedHandle = screen.getByTestId('sleep-handle-bed');
+    fireEvent.pointerDown(bedHandle);
+    fireEvent.pointerUp(window);
+    expect(onCommit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        bedTime: '22:30',
+        wakeTime: '06:45',
+        sleepLatencyMinutes: 10,
+        duration: 495,
+      }),
+    );
+
+    // 键盘微调后再次轻点手柄，也不应回退
+    fireEvent.keyDown(bedHandle, { key: 'ArrowRight', shiftKey: true });
+    fireEvent.pointerDown(bedHandle);
+    fireEvent.pointerUp(window);
+    expect(onCommit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        bedTime: '22:45',
+        wakeTime: '06:45',
+        sleepLatencyMinutes: 10,
+        duration: 480,
+      }),
+    );
+  });
+
+  it('SLP-03: enters readonly track protection for out-of-track schedules and preserves real duration on awakening/latency edits', () => {
+    const onCommit = vi.fn();
+    const { rerender } = render(
+      <SleepQuickAdjust
+        record={baseRecord({ bedTime: '19:00', wakeTime: '07:00', duration: 720, sleepLatencyMinutes: 15, nightAwakenings: 0 })}
+        previousNet={null}
+        onCommit={onCommit}
+      />,
+    );
+
+    const track = screen.getByTestId('sleep-quick-track');
+    expect(track).toHaveAttribute('data-readonly', 'true');
+    expect(screen.getByTestId('sleep-track-readonly-note')).toHaveTextContent(
+      '当前作息超出夜间轨道，请点击「完整编辑」调整起止时间',
+    );
+    expect(screen.queryByTestId('sleep-handle-bed')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sleep-handle-wake')).not.toBeInTheDocument();
+    expect(screen.getByTestId('sleep-bed-chip')).toBeDisabled();
+    expect(screen.getByTestId('sleep-wake-chip')).toBeDisabled();
+    expect(screen.getByTestId('sleep-net-value')).toHaveTextContent('11h 45m');
+    expect(screen.getByTestId('sleep-inbed-value')).toHaveTextContent('12h 00m');
+
+    // 点击轨道不触发修改
+    const rail = document.querySelector('.sleep-track__rail') as HTMLDivElement;
+    fireEvent.pointerDown(rail, { clientX: 100 });
+    expect(onCommit).not.toHaveBeenCalled();
+
+    // 切换夜醒次数时，duration 按 resolveSleepWindow 保留 720，不覆写为 0
+    fireEvent.click(screen.getByTestId('sleep-awakenings-chip'));
+    expect(onCommit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        bedTime: '19:00',
+        wakeTime: '07:00',
+        nightAwakenings: 1,
+        duration: 720,
+      }),
+    );
+
+    // 调整入睡耗时时同样保留 720
+    fireEvent.click(screen.getByTestId('sleep-latency-chip'));
+    const latencyInput = document.querySelector('.sleep-times input.chip') as HTMLInputElement;
+    fireEvent.change(latencyInput, { target: { value: '20' } });
+    fireEvent.keyDown(latencyInput, { key: 'Enter' });
+    expect(onCommit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        bedTime: '19:00',
+        wakeTime: '07:00',
+        sleepLatencyMinutes: 20,
+        duration: 720,
+      }),
+    );
+
+    // 白天小睡 13:00-15:00 同样进入受保护只读态
+    rerender(
+      <SleepQuickAdjust
+        record={baseRecord({ bedTime: '13:00', wakeTime: '15:00', duration: 120, sleepLatencyMinutes: 10 })}
+        previousNet={null}
+        onCommit={onCommit}
+      />,
+    );
+    expect(screen.getByTestId('sleep-quick-track')).toHaveAttribute('data-readonly', 'true');
+    expect(screen.queryByTestId('sleep-handle-bed')).not.toBeInTheDocument();
+  });
 });

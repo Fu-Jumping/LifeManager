@@ -850,4 +850,66 @@ describe('InspectorPanel 依据页签视图切换与画像记忆集成（Phase D
 
     expect(aiAssistantRenderCounters.inspectorPanel).toBe(0);
   });
+
+  it('disables pending approval and proposal buttons when IDs are busy in inspector actions tab (AI-07)', () => {
+    render(
+      <InspectorPanel
+        open
+        selection={{ tab: 'actions' }}
+        proposals={[
+          {
+            id: 'prop-busy-1',
+            sessionId: 'session-1',
+            messageId: 'msg-1',
+            toolName: 'task.updateFields',
+            title: '修改任务',
+            summary: '改日期',
+            arguments: {},
+            riskLevel: 'low',
+            executionMode: 'confirm',
+            confidence: 0.9,
+            targetRefs: [],
+            createdAt: '2026-12-17T09:00:00.000Z',
+            status: 'pending',
+          },
+        ]}
+        executions={[]}
+        pendingAgentRuns={[
+          {
+            runId: 'run-insp-busy',
+            sessionId: 'session-1',
+            assistantMessageId: 'msg-1',
+            status: 'awaiting_approval',
+            expiresAt: '2026-12-17T12:00:00.000Z',
+            createdAt: '2026-12-17T10:00:00.000Z',
+            updatedAt: '2026-12-17T10:00:00.000Z',
+            pendingActions: [
+              {
+                toolCallId: 'tc-insp-1',
+                toolName: 'task.create',
+                riskTier: 'tier_b',
+                label: '新建待办',
+                summary: '创建任务',
+                args: { title: '测试' },
+                expectedVersions: [],
+                idempotencyKey: 'idem-insp-1',
+              },
+            ],
+          },
+        ]}
+        busyAgentRunIds={new Set(['run-insp-busy'])}
+        busyProposalIds={new Set(['prop-busy-1'])}
+        onApproveAgentRun={vi.fn()}
+        onRejectAgentRun={vi.fn()}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: '确认执行' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '取消操作' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '确认' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '拒绝' })).toBeDisabled();
+  });
 });

@@ -152,17 +152,32 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
   onRemoveBackground,
 }) => {
   const knownIntervals = [0.5, 1, 5, 10];
-  const isCustomRotate = bgMode === 'random_timer' && !knownIntervals.includes(bgTimerInterval);
+  const [customRotateSelected, setCustomRotateSelected] = React.useState(
+    () => bgMode === 'random_timer' && !knownIntervals.includes(bgTimerInterval),
+  );
+
+  React.useEffect(() => {
+    if (bgMode === 'static') {
+      setCustomRotateSelected(false);
+    } else if (!knownIntervals.includes(bgTimerInterval)) {
+      setCustomRotateSelected(true);
+    }
+  }, [bgMode, bgTimerInterval]);
+
+  const isCustomRotate = bgMode === 'random_timer' && (customRotateSelected || !knownIntervals.includes(bgTimerInterval));
 
   const handleRotateChange = (value: number | 'off' | 'custom') => {
     if (value === 'off') {
+      setCustomRotateSelected(false);
       onBgModeChange('static');
       return;
     }
     if (value === 'custom') {
+      setCustomRotateSelected(true);
       onBgModeChange('random_timer');
       return;
     }
+    setCustomRotateSelected(false);
     onBgModeChange('random_timer');
     onBgTimerIntervalChange(value);
   };
@@ -209,7 +224,7 @@ const FocusTimerBackgroundPanel: React.FC<FocusTimerBackgroundPanelProps> = ({
               ? bgMode === 'static'
               : option.value === 'custom'
                 ? isCustomRotate
-                : bgMode === 'random_timer' && bgTimerInterval === option.value;
+                : !isCustomRotate && bgMode === 'random_timer' && bgTimerInterval === option.value;
             return (
               <button
                 key={String(option.value)}

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { DatePicker, Form, Select, TimePicker } from 'antd';
 import dayjs from 'dayjs';
 import type { Countdown } from '../../types';
@@ -34,17 +34,25 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
 }) => {
   const [form] = Form.useForm();
   const [isAllDay, setIsAllDay] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
   const datePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      savingRef.current = false;
+      setSaving(false);
+      return;
+    }
 
     if (countdown) {
-      const target = dayjs(countdown.targetDate);
-      const nextIsAllDay = target.hour() === 0
-        && target.minute() === 0
-        && target.second() === 0;
+      const parsedTarget = dayjs(countdown.targetDate);
+      const fallbackTarget = dayjs().add(1, 'day').startOf('day');
+      const target = parsedTarget.isValid() ? parsedTarget : fallbackTarget;
+      const nextIsAllDay = parsedTarget.isValid()
+        ? (target.hour() === 0 && target.minute() === 0 && target.second() === 0)
+        : true;
       const isStandardCategory = COUNTDOWN_CATEGORIES.some((item) => item.value === countdown.category);
       setIsAllDay(nextIsAllDay);
       form.setFieldsValue({
@@ -72,6 +80,9 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
   }, [countdown, form, open]);
 
   const handleSave = async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
     try {
       const values = await form.validateFields();
       let targetDate = dayjs(values.date);
@@ -85,16 +96,20 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
           .second(time.second());
       }
 
-      const finalCategory = values.category === 'Other' && values.customCategory
-        ? values.customCategory
+      const trimmedTitle = String(values.title ?? '').trim();
+      const trimmedCustomCategory = typeof values.customCategory === 'string'
+        ? values.customCategory.trim()
+        : '';
+      const finalCategory = values.category === 'Other'
+        ? (trimmedCustomCategory || 'Other')
         : values.category;
 
       const input: CountdownSaveInput = {
         id: countdown?.id,
-        title: values.title,
+        title: trimmedTitle,
         targetDate: targetDate.format('YYYY-MM-DD HH:mm:ss'),
         category: finalCategory,
-        motto: values.motto?.trim() || undefined,
+        motto: typeof values.motto === 'string' ? values.motto.trim() || undefined : undefined,
       };
       if (typeof values.color === 'string' && values.color.length > 0) {
         input.color = values.color;
@@ -104,6 +119,9 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
       if (!(error as { errorFields?: unknown })?.errorFields) {
         console.error('Countdown form save failed:', error);
       }
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
   };
 
@@ -117,14 +135,21 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
       fixedFooter
       footer={(
         <div className="paper-compact-actions">
-          <DSButton mode="outlined" onClick={onClose}>取消</DSButton>
-          <DSButton onClick={() => void handleSave()}>保存</DSButton>
+          <DSButton mode="outlined" onClick={onClose} disabled={saving}>取消</DSButton>
+          <DSButton loading={saving} disabled={saving} onClick={() => void handleSave()}>保存</DSButton>
         </div>
       )}
       destroyOnHidden
     >
       <Form form={form} layout="vertical" className="paper-form-stack">
-        <Form.Item name="title" label="标题" rules={[{ required: true, message: '请输入标题' }]}>
+        <Form.Item
+          name="title"
+          label="标题"
+          rules={[
+            { required: true, message: '请输入标题' },
+            { whitespace: true, message: '标题不能为空白字符' },
+          ]}
+        >
           <DSInput placeholder="例如：期末考试、纪念日" maxLength={20} />
         </Form.Item>
 

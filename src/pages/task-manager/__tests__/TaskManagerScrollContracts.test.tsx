@@ -8,6 +8,8 @@ import {
 describe('TaskManager scroll contracts', () => {
   it('lists every allowed business scroll container used by the task manager scene', () => {
     expect(TASK_MANAGER_SCROLL_TEST_IDS).toEqual([
+      'task-manager-left-rail',
+      'task-manager-inspector-scroll',
       'task-manager-table-scroll',
       'task-manager-kanban-board-scroll',
       'task-manager-quadrant-scroll-q1',

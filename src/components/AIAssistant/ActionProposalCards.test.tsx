@@ -152,4 +152,37 @@ describe('ActionProposalCards', () => {
 
     expect(onUndo).toHaveBeenCalledWith('execution-1');
   });
+
+  it('disables confirm/reject and undo buttons when IDs are busy (AI-07)', () => {
+    render(
+      <ActionProposalCards
+        proposals={[
+          proposal,
+          {
+            ...proposal,
+            id: 'proposal-executed',
+            title: '已执行提案',
+            status: 'executed',
+            executionMode: 'auto',
+          },
+        ]}
+        executions={[
+          {
+            ...execution,
+            id: 'exec-busy',
+            proposalId: 'proposal-executed',
+          },
+        ]}
+        busyProposalIds={new Set(['proposal-1'])}
+        busyExecutionIds={new Set(['exec-busy'])}
+        onConfirm={vi.fn()}
+        onReject={vi.fn()}
+        onUndo={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: '确认' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '拒绝' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '撤销' })).toBeDisabled();
+  });
 });

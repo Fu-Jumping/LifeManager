@@ -11,6 +11,8 @@ import { HealthToastProvider } from '../../HealthRecord/components/HealthToast';
 const {
   saveDietRecordMock,
   saveDietFavoriteMock,
+  softDeleteDietFavoriteMock,
+  markDietFavoriteUsedMock,
   authorizedMediaUrlMock,
   getDBMock,
 } = vi.hoisted(() => ({
@@ -24,6 +26,8 @@ const {
     records: [favorite],
     created: true,
   })),
+  softDeleteDietFavoriteMock: vi.fn(async () => ({ changed: true })),
+  markDietFavoriteUsedMock: vi.fn(async () => ({ changed: true })),
   authorizedMediaUrlMock: vi.fn(() => undefined),
   getDBMock: vi.fn(async () => ({ dietFavorites: [] })),
 }));
@@ -31,6 +35,8 @@ const {
 vi.mock('../../../commands/wellness', () => ({
   saveDietRecord: saveDietRecordMock,
   saveDietFavorite: saveDietFavoriteMock,
+  softDeleteDietFavorite: softDeleteDietFavoriteMock,
+  markDietFavoriteUsed: markDietFavoriteUsedMock,
 }));
 
 vi.mock('../../../services/db', () => ({
@@ -53,6 +59,8 @@ const renderCard = (props: Partial<React.ComponentProps<typeof DietQuickEntryCar
 describe('DietQuickEntryCard（原型 composer 录入条）', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    getDBMock.mockResolvedValue({ dietFavorites: [] });
+    authorizedMediaUrlMock.mockReturnValue(undefined);
   });
 
   it('keeps editing data loading and submits updates through saveDietRecord after persistence', async () => {
@@ -245,5 +253,239 @@ describe('DietQuickEntryCard（原型 composer 录入条）', () => {
 
     expect(saveDietRecordMock).not.toHaveBeenCalled();
     expect(screen.getByTestId('health-toast')).not.toHaveTextContent('已记入');
+  });
+
+  it('DIET-03: preserves editingRecord.date when top selected date differs and shows editing date hint', async () => {
+    const editingRecord: DietRecord = {
+      id: 'diet-history-1',
+      date: '2026-02-14',
+      time: '12:15',
+      type: 'lunch',
+      name: '历史番茄面',
+      icons: [],
+      tags: [],
+      feeling: 'perfect',
+      createdAt: '2026-02-14T00:00:00.000Z',
+      updatedAt: '2026-02-14T00:00:00.000Z',
+      deletedAt: null,
+    };
+
+    renderCard({ date: '2026-05-10', editingRecord });
+
+    expect(await screen.findByDisplayValue('历史番茄面')).toBeInTheDocument();
+    expect(screen.getByTestId('diet-editing-date-hint')).toHaveTextContent('2026-02-14');
+
+    fireEvent.click(screen.getByTestId('diet-submit-btn'));
+
+    await waitFor(() => {
+      expect(saveDietRecordMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'diet-history-1',
+          date: '2026-02-14',
+        }),
+      );
+    });
+  });
+
+  it('DIET-04 & DIET-07: exits edit mode and clears cost when picking a favorite from top popover, and blocks duplicate favorite save', async () => {
+    const onCancelEdit = vi.fn();
+    const onApplyFavorite = vi.fn();
+    const existingFavorite: DietFavorite = {
+      id: 'fav-top-1',
+      name: '香煎鸡胸肉',
+      icons: ['FaLeaf'],
+      tags: ['homemade'],
+      feeling: 'light',
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+      lastUsedAt: null,
+    };
+    getDBMock.mockResolvedValue({ dietFavorites: [existingFavorite] });
+
+    const editingRecord: DietRecord = {
+      id: 'diet-edit-1',
+      date: '2026-03-01',
+      time: '12:00',
+      type: 'lunch',
+      name: '外卖汉堡',
+      icons: [],
+      tags: ['takeout'],
+      feeling: 'stuffed',
+      cost: 38,
+      createdAt: '2026-03-01T00:00:00.000Z',
+      updatedAt: '2026-03-01T00:00:00.000Z',
+      deletedAt: null,
+    };
+
+    const { rerender } = renderCard({ editingRecord, onCancelEdit, onApplyFavorite });
+    expect(await screen.findByDisplayValue('外卖汉堡')).toBeInTheDocument();
+    expect(screen.getByLabelText('花费')).toHaveValue('38.00');
+
+    fireEvent.click(screen.getByTestId('fav-manage-trigger'));
+    const favRowBtn = await screen.findByTitle('填入输入框');
+    fireEvent.click(favRowBtn);
+
+    expect(onCancelEdit).toHaveBeenCalledTimes(1);
+    expect(onApplyFavorite).toHaveBeenCalledWith(expect.objectContaining({ id: 'fav-top-1' }));
+
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <DietQuickEntryCard
+            date="2026-03-01"
+            editingRecord={null}
+            activeFavorite={existingFavorite}
+            onCancelEdit={onCancelEdit}
+            onApplyFavorite={onApplyFavorite}
+          />
+        </HealthToastProvider>
+      </App>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('香煎鸡胸肉')).toBeInTheDocument();
+    });
+    expect(screen.getByLabelText('花费')).toHaveValue('');
+
+    // 同名保存新常吃拦截（此时 activeFavorite 清空后输入同名）
+    rerender(
+      <App>
+        <HealthToastProvider>
+          <DietQuickEntryCard date="2026-03-01" editingRecord={null} activeFavorite={null} />
+        </HealthToastProvider>
+      </App>,
+    );
+    fireEvent.change(screen.getByLabelText('这一餐吃了什么'), { target: { value: '香煎鸡胸肉' } });
+    fireEvent.click(screen.getByTestId('diet-save-fav'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('health-toast')).toHaveTextContent('这道菜已经在常吃列表里了');
+    });
+    expect(saveDietFavoriteMock).not.toHaveBeenCalled();
+  });
+
+  it('DIET-09: revokes browser objectURL on remove/replace/reset/unmount, skips empty src, and renders fallback on error', async () => {
+    const createUrlSpy = vi.fn()
+      .mockReturnValueOnce('blob:diet-1')
+      .mockReturnValueOnce('blob:diet-2');
+    const revokeUrlSpy = vi.fn();
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = createUrlSpy;
+    URL.revokeObjectURL = revokeUrlSpy;
+
+    try {
+      // 授权返回空串时不传 src=""
+      authorizedMediaUrlMock.mockReturnValue('');
+      const editingWithImage: DietRecord = {
+        id: 'diet-img',
+        date: '2026-03-01',
+        time: '12:00',
+        type: 'lunch',
+        name: '带图记录',
+        image: 'lifemanager-file:///C:/img.jpg',
+        icons: [],
+        tags: [],
+        createdAt: '2026-03-01T00:00:00.000Z',
+        updatedAt: '2026-03-01T00:00:00.000Z',
+        deletedAt: null,
+      };
+      const firstView = renderCard({ editingRecord: editingWithImage });
+      const imgEl = await screen.findByAltText('diet-entry');
+      expect(imgEl.getAttribute('src')).not.toBe('');
+
+      // 真实加载失败触发 fallback
+      fireEvent.error(imgEl);
+      await waitFor(() => {
+        expect(imgEl.getAttribute('src')).toContain('data:image/svg+xml');
+      });
+      firstView.unmount();
+
+      // 浏览器文件回退：createObjectURL -> 移除照片 -> 释放
+      authorizedMediaUrlMock.mockImplementation((src?: string | null) => src || '');
+      const originalCreateElement = document.createElement.bind(document);
+      let fileInput: HTMLInputElement | null = null;
+      const createElementSpy = vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+        const el = originalCreateElement(tagName);
+        if (tagName.toLowerCase() === 'input') {
+          fileInput = el as HTMLInputElement;
+          vi.spyOn(fileInput, 'click').mockImplementation(() => {});
+        }
+        return el;
+      });
+
+      const view = renderCard();
+      fireEvent.change(screen.getByLabelText('这一餐吃了什么'), { target: { value: '照片测试' } });
+      fireEvent.click(screen.getByTestId('diet-photo-select'));
+
+      const file1 = new File(['a'], 'a.png', { type: 'image/png' });
+      Object.defineProperty(fileInput!, 'files', { value: [file1], configurable: true });
+      fireEvent.change(fileInput!);
+      await screen.findByAltText('diet-entry');
+      expect(createUrlSpy).toHaveBeenCalledTimes(1);
+
+      // 移除照片 → revoke
+      fireEvent.click(screen.getByRole('button', { name: '移除照片' }));
+      await waitFor(() => {
+        expect(revokeUrlSpy).toHaveBeenCalledWith('blob:diet-1');
+      });
+
+      // 再次选图然后清空重置 → revoke
+      fireEvent.click(screen.getByTestId('diet-photo-select'));
+      const file2 = new File(['b'], 'b.png', { type: 'image/png' });
+      Object.defineProperty(fileInput!, 'files', { value: [file2], configurable: true });
+      fireEvent.change(fileInput!);
+      await screen.findByAltText('diet-entry');
+
+      view.unmount();
+      expect(revokeUrlSpy).toHaveBeenCalledWith('blob:diet-2');
+      createElementSpy.mockRestore();
+    } finally {
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
+  });
+
+  it('DIET-10: prevents duplicate submit on rapid Enter and click via savingRef', async () => {
+    let resolveSave: (value: { record: DietRecord; records: DietRecord[]; created: boolean }) => void = () => {};
+    saveDietRecordMock.mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveSave = resolve;
+      }),
+    );
+
+    renderCard();
+    const nameInput = screen.getByLabelText('这一餐吃了什么');
+    fireEvent.change(nameInput, { target: { value: '快速连击测试餐' } });
+
+    fireEvent.keyDown(nameInput, { key: 'Enter' });
+    fireEvent.keyDown(nameInput, { key: 'Enter' });
+    fireEvent.click(screen.getByTestId('diet-submit-btn'));
+
+    await waitFor(() => {
+      expect(saveDietRecordMock).toHaveBeenCalledTimes(1);
+    });
+
+    resolveSave({
+      record: {
+        id: 'saved-1',
+        date: '2026-03-01',
+        time: '12:00',
+        type: 'lunch',
+        name: '快速连击测试餐',
+        icons: [],
+        tags: [],
+        createdAt: '2026-03-01T00:00:00.000Z',
+        updatedAt: '2026-03-01T00:00:00.000Z',
+        deletedAt: null,
+      },
+      records: [],
+      created: true,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('health-toast').textContent).toContain('已记入');
+    });
   });
 });

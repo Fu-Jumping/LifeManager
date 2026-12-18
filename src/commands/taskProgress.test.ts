@@ -282,4 +282,174 @@ describe('task progress commands', () => {
     expect(result.changed).toBe(false);
     expect(result.task).toEqual(task);
   });
+
+  it('rounds fractional count progress values to integers before persisting', async () => {
+    const task: Task = {
+      id: 'task-round',
+      title: 'Count rounding',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: '2026-04-17',
+      createdAt: '2026-04-17T00:00:00.000Z',
+      updatedAt: '2026-04-17T00:00:00.000Z',
+      progressConfig: {
+        type: 'count',
+        total: 10,
+        unit: '次',
+        currentCount: 2,
+      },
+    };
+    const writeTasks = vi.fn();
+    const writeProgressRecords = vi.fn();
+    const commands = createTaskProgressCommands({
+      taskRepo: {
+        readAll: async () => [task],
+        writeAll: async (tasks) => {
+          writeTasks(tasks);
+          return tasks;
+        },
+        findById: async () => task,
+      },
+      progressRepo: {
+        readAll: async () => [],
+        writeAll: async (records) => {
+          writeProgressRecords(records);
+          return records;
+        },
+      },
+    });
+
+    const result = await commands.applyTaskProgress(
+      {
+        taskId: 'task-round',
+        date: '2026-04-17',
+        mode: 'delta',
+        value: 2.6,
+        source: 'detail',
+        deltaNote: '小数测试',
+      },
+      '2026-04-17T12:00:00.000Z',
+    );
+
+    expect(result.changed).toBe(true);
+    expect(result.task?.progressConfig?.currentCount).toBe(5);
+    expect(result.record?.delta).toBe(3);
+  });
+
+  it('blocks switching a reached-target completed project back to paused or not_started', async () => {
+    const task: Task = {
+      id: 'task-full',
+      title: 'Full project',
+      status: 'completed',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: '2026-04-17',
+      createdAt: '2026-04-17T00:00:00.000Z',
+      updatedAt: '2026-04-17T00:00:00.000Z',
+      progressConfig: {
+        type: 'count',
+        total: 10,
+        unit: '次',
+        currentCount: 10,
+      },
+      projectMeta: {
+        kind: 'continuous',
+        status: 'completed',
+        completedAt: '2026-04-17',
+        completionSource: 'auto',
+      },
+    };
+    const writeTasks = vi.fn();
+    const commands = createTaskProgressCommands({
+      taskRepo: {
+        readAll: async () => [task],
+        writeAll: async (tasks) => {
+          writeTasks(tasks);
+          return tasks;
+        },
+        findById: async () => task,
+      },
+      progressRepo: {
+        readAll: async () => [],
+        writeAll: async (records) => records,
+      },
+    });
+
+    const pausedRes = await commands.setProjectTaskStatus(
+      { taskId: 'task-full', date: '2026-04-18', status: 'paused' },
+      '2026-04-18T12:00:00.000Z',
+    );
+    const notStartedRes = await commands.setProjectTaskStatus(
+      { taskId: 'task-full', date: '2026-04-18', status: 'not_started' },
+      '2026-04-18T12:00:00.000Z',
+    );
+
+    expect(pausedRes.changed).toBe(false);
+    expect(notStartedRes.changed).toBe(false);
+    expect(writeTasks).not.toHaveBeenCalled();
+  });
+
+  it('resolves logical date using dayStartHour when date is omitted', async () => {
+    const task: Task = {
+      id: 'task-logical',
+      title: 'Late night progress',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      dateMode: 'progress',
+      startDate: '2026-04-17',
+      createdAt: '2026-04-17T00:00:00.000Z',
+      updatedAt: '2026-04-17T00:00:00.000Z',
+      progressConfig: {
+        type: 'count',
+        total: 10,
+        unit: '次',
+        currentCount: 1,
+      },
+    };
+    const commands = createTaskProgressCommands({
+      taskRepo: {
+        readAll: async () => [task],
+        writeAll: async (tasks) => tasks,
+        findById: async () => task,
+      },
+      progressRepo: {
+        readAll: async () => [],
+        writeAll: async (records) => records,
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks: [task],
+          habits: [],
+          habitRecords: [],
+          focusLogs: [],
+          countdowns: [],
+          journals: {},
+          dailyStats: [],
+          settings: {
+            schedule: { startOfWeek: 1, dayStartHour: 4 },
+          } as never,
+        }),
+      },
+    });
+
+    // 本地 2026-04-18 02:30 在 dayStartHour=4 下应归入逻辑日期 2026-04-17
+    const earlyMorningLocal = new Date(2026, 3, 18, 2, 30, 0).toISOString();
+    const result = await commands.applyTaskProgress(
+      {
+        taskId: 'task-logical',
+        mode: 'delta',
+        value: 1,
+        source: 'manager',
+        deltaNote: '凌晨推进',
+      },
+      earlyMorningLocal,
+    );
+
+    expect(result.changed).toBe(true);
+    expect(result.record?.date).toBe('2026-04-17');
+  });
 });

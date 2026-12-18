@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DBData, FocusLog } from '../../types';
 import { useFocusRecords } from './useFocusRecords';
@@ -127,5 +127,38 @@ describe('useFocusRecords', () => {
     await waitFor(() => expect(result.current.completedFocusCount).toBe(count));
 
     expect(result.current.achievements.map((achievement) => achievement.unlocked)).toEqual(expectedUnlocks);
+  });
+
+  it('refreshes records on DB_UPDATED_EVENT all/focusLogs and dbSubscribeUpdated IPC', async () => {
+    const initialLogs = [createFocusLog(1, { tag: '初始记录' })];
+    const updatedLogs = [createFocusLog(1, { tag: '初始记录' }), createFocusLog(2, { tag: '新记录' })];
+    let ipcListener: ((payload: { key: keyof DBData; value: unknown }) => void) | null = null;
+    const unsubscribe = vi.fn();
+
+    (window as typeof window & { electronAPI?: unknown }).electronAPI = {
+      dbSubscribeUpdated: vi.fn((cb) => {
+        ipcListener = cb;
+        return unsubscribe;
+      }),
+    };
+
+    const { result, unmount } = renderRecords(initialLogs);
+    await waitFor(() => expect(result.current.recentRecords).toHaveLength(1));
+
+    getDBMock.mockResolvedValue(createDb(updatedLogs));
+    act(() => {
+      window.dispatchEvent(new CustomEvent('lifemanager:db-updated', { detail: { key: 'all' } }));
+    });
+    await waitFor(() => expect(result.current.recentRecords).toHaveLength(2));
+
+    const ipcLogs = [...updatedLogs, createFocusLog(3, { tag: '主进程同步' })];
+    act(() => {
+      ipcListener?.({ key: 'focusLogs', value: ipcLogs });
+    });
+    expect(result.current.recentRecords).toHaveLength(3);
+    expect(result.current.recentRecords[0].label).toBe('主进程同步');
+
+    unmount();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 });

@@ -234,8 +234,8 @@ import {
 import type { AIRouteId } from './aiIntentRouting';
 
 // 周复盘/写作/倾诉的门谓词已迁至 aiIntentRouting（词表单一拥有者取词）；
-// 此处仅保留「周复盘快捷指令」的确定性导出（快捷指令/周历入口合同）。
-export { WEEKLY_REFLECTION_COMMAND_TEXT };
+// 此处仅保留「周复盘快捷指令」与周复盘门谓词的确定性导出（快捷指令/周历入口合同）。
+export { isWeeklyReflectionRequest, WEEKLY_REFLECTION_COMMAND_TEXT };
 
 // 外搜确认澄清的固定 id：页面回答闭环（重发原查询）与会话级授权读取按此定位。
 export const WEB_SEARCH_CONSENT_CLARIFICATION_ID = 'clarification-web-search-consent';

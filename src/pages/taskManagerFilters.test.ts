@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Task } from '../types';
-import { countTaskManagerScopes, filterTaskManagerTasks } from './taskManagerFilters';
+import { countTaskManagerScopes, filterTaskManagerTasks, matchesTaskTimeScope } from './taskManagerFilters';
 
 function makeTask(partial: Partial<Task> = {}): Task {
   return {
@@ -249,5 +249,89 @@ describe('filterTaskManagerTasks', () => {
       self_growth: 1,
       finance: 1,
     });
+  });
+
+  it('supports recurring templates, stage/continuous projects, and dayStartHour logical today in time scopes (TM-02)', () => {
+    const dailyRecurring = makeTask({
+      id: 'rec-daily',
+      title: '每日打卡',
+      dateMode: 'recurring',
+      startDate: '2026-03-01',
+      recurringRule: { frequency: 'daily', interval: 1 },
+    });
+    const pastEndedRecurring = makeTask({
+      id: 'rec-ended',
+      title: '已结束重复规则',
+      dateMode: 'recurring',
+      startDate: '2026-03-01',
+      recurringRule: { frequency: 'daily', interval: 1, until: '2026-03-10' },
+    });
+    const stageActiveProject = makeProject({
+      id: 'proj-stage-active',
+      title: '进行中阶段项目',
+      startDate: '2026-03-10',
+      endDate: '2026-03-20',
+      projectMeta: { kind: 'stage', status: 'in_progress', manualStatus: null },
+    });
+    const stageOverdueProject = makeProject({
+      id: 'proj-stage-overdue',
+      title: '逾期阶段项目',
+      startDate: '2026-03-01',
+      endDate: '2026-03-10',
+      projectMeta: { kind: 'stage', status: 'in_progress', manualStatus: null },
+    });
+    const continuousProject = makeProject({
+      id: 'proj-continuous',
+      title: '持续型项目',
+      startDate: '2026-03-01',
+      projectMeta: { kind: 'continuous', status: 'in_progress', manualStatus: null },
+    });
+
+    expect(matchesTaskTimeScope(dailyRecurring, 'today', '2026-03-12')).toBe(true);
+    expect(matchesTaskTimeScope(dailyRecurring, 'tomorrow', '2026-03-12')).toBe(true);
+    expect(matchesTaskTimeScope(dailyRecurring, 'week', '2026-03-12')).toBe(true);
+    expect(matchesTaskTimeScope(dailyRecurring, 'overdue', '2026-03-12')).toBe(false);
+    expect(matchesTaskTimeScope(pastEndedRecurring, 'overdue', '2026-03-12')).toBe(false);
+
+    expect(matchesTaskTimeScope(stageActiveProject, 'today', '2026-03-12')).toBe(true);
+    expect(matchesTaskTimeScope(stageActiveProject, 'tomorrow', '2026-03-12')).toBe(true);
+    expect(matchesTaskTimeScope(stageActiveProject, 'week', '2026-03-12')).toBe(true);
+    expect(matchesTaskTimeScope(stageActiveProject, 'overdue', '2026-03-12')).toBe(false);
+
+    expect(matchesTaskTimeScope(stageOverdueProject, 'overdue', '2026-03-12')).toBe(true);
+    expect(matchesTaskTimeScope(continuousProject, 'overdue', '2026-03-12')).toBe(false);
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 2, 12, 2, 0, 0));
+      const march11Task = makeTask({ id: 'm11', planDate: '2026-03-11', startDate: '2026-03-11' });
+      expect(matchesTaskTimeScope(march11Task, 'today', undefined, 4)).toBe(true);
+      expect(matchesTaskTimeScope(march11Task, 'overdue', undefined, 4)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('follows showCompleted toggle in quadrant view (TM-12)', () => {
+    const todoTask = makeTask({ id: 'q-todo', status: 'todo', quadrant: 'q1' });
+    const doneTask = makeTask({ id: 'q-done', status: 'completed', quadrant: 'q1' });
+
+    expect(
+      filterTaskManagerTasks([todoTask, doneTask], {
+        activeTab: 'quadrant',
+        kanbanGroupBy: 'status',
+        showCompleted: false,
+        currentDate: '2026-03-12',
+      }).map((task) => task.id),
+    ).toEqual(['q-todo']);
+
+    expect(
+      filterTaskManagerTasks([todoTask, doneTask], {
+        activeTab: 'quadrant',
+        kanbanGroupBy: 'status',
+        showCompleted: true,
+        currentDate: '2026-03-12',
+      }).map((task) => task.id),
+    ).toEqual(['q-todo', 'q-done']);
   });
 });

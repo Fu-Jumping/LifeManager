@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
     Form,
     Select,
@@ -12,6 +12,7 @@ import {
 import type { UploadProps } from 'antd';
 import dayjs from 'dayjs';
 import { clearAllData, DEFAULT_SETTINGS, getDB, normalizeSettings, replaceAllData } from '../services/db';
+import { DB_UPDATED_EVENT } from '../services/dbEvents';
 import { normalizePomodoroSettings } from '../shared/pomodoroSettings';
 import { saveSettings } from '../commands/settings';
 import { resolveStartupAppearance } from '../shared/startupTheme';
@@ -54,11 +55,11 @@ import './settings/settings-paper.css';
 const { Title } = Typography;
 const { Option } = Select;
 
-const UserOptionsDataTab = lazy(() => import('./settings/UserOptionsDataTab'));
-const UserOptionsAboutTab = lazy(() => import('./settings/UserOptionsAboutTab'));
-const UserOptionsDisplayTab = lazy(() => import('./settings/UserOptionsDisplayTab'));
-const UserOptionsFocusTab = lazy(() => import('./settings/UserOptionsFocusTab'));
-const UserOptionsAiTab = lazy(() => import('./settings/UserOptionsAiTab'));
+import UserOptionsDataTab from './settings/UserOptionsDataTab';
+import UserOptionsAboutTab from './settings/UserOptionsAboutTab';
+import UserOptionsDisplayTab from './settings/UserOptionsDisplayTab';
+import UserOptionsFocusTab from './settings/UserOptionsFocusTab';
+import UserOptionsAiTab from './settings/UserOptionsAiTab';
 
 interface UserOptionsModalProps {
     visible: boolean;
@@ -220,6 +221,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const aiKeyDraftRef = useRef('');
     const aiCommittedKeyValueRef = useRef<string | null>(null);
     const aiSecretLoadingRef = useRef(false);
+    const aiKeyTouchedRef = useRef(false);
+    const aiKeyPersistInFlightRef = useRef<Promise<void> | null>(null);
+    const pendingAiKeyValueRef = useRef<string | null>(null);
+    const hasPendingAiKeyWriteRef = useRef(false);
+    const avatarDirtyRef = useRef(false);
+    const visibleRef = useRef(visible);
+    visibleRef.current = visible;
     const watchedAiProviderPreset = Form.useWatch('aiProviderPreset', form);
     const watchedAiBaseUrl = Form.useWatch('aiBaseUrl', form);
     const watchedAiModel = Form.useWatch('aiModel', form);
@@ -252,6 +260,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     useEffect(() => {
         if (visible) {
             setActiveTab(normalizedInitialTab);
+            avatarDirtyRef.current = false;
+            aiKeyTouchedRef.current = false;
             void fetchSettings();
             void fetchAISecretStatus();
             void fetchAIWebSearchConfig();
@@ -263,14 +273,38 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     // Ignore version fetch errors
                 }
             })();
+
+            const handleDbUpdate = (event: Event) => {
+                const detail = (event as CustomEvent<{ key?: string; value?: AppSettings }>).detail;
+                if (detail?.key !== 'settings' || !detail.value) {
+                    return;
+                }
+                const isDirty = form.isFieldsTouched(true) || avatarDirtyRef.current;
+                applySettingsSnapshot(detail.value, { onlyUntouched: isDirty });
+            };
+            window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);
+            return () => {
+                window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
+            };
         } else {
             form.resetFields();
             setAvatarUrl(undefined);
+            avatarDirtyRef.current = false;
             setSettings(null);
             setAiSecretStatus(null);
             setAiSecretLoading(false);
+            aiSecretLoadingRef.current = false;
+            aiKeyTouchedRef.current = false;
+            hasPendingAiKeyWriteRef.current = false;
+            pendingAiKeyValueRef.current = null;
+            aiKeyDraftRef.current = '';
+            aiCommittedKeyValueRef.current = null;
             setAiKeyDraft('');
             setAiCommittedKeyValue(null);
+            setAiWebSearchKeyStatus(null);
+            setAiWebSearchKeyDraft('');
+            setAiWebSearchKeySaving(false);
+            setShowWebSearchKey(false);
             setAiValidationLoading(false);
             setAiValidationResult(null);
             aiModelDiscoveryRequestIdRef.current += 1;
@@ -287,6 +321,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 aiKeyAutosaveTimerRef.current = null;
             }
         }
+        return undefined;
     }, [visible, normalizedInitialTab, form]);
 
     useEffect(() => {
@@ -340,78 +375,104 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         aiSecretStatus?.secretVersion,
     ]);
 
+    const applySettingsSnapshot = (
+        rawSettings: Partial<AppSettings>,
+        options: { onlyUntouched?: boolean } = {},
+    ) => {
+        const currentSettings = normalizeSettings(rawSettings).settings satisfies AppSettings;
+        const currentAiSettings = {
+            ...DEFAULT_AI_SETTINGS,
+            ...(DEFAULT_SETTINGS.ai ?? {}),
+            ...(currentSettings.ai ?? {}),
+        };
+        const normalizedPomodoro = normalizePomodoroSettings(currentSettings.focus.pomodoro);
+        const appearance = resolveStartupAppearance(currentSettings);
+
+        setSettings(currentSettings);
+
+        const nextFormValues: Record<string, unknown> = {
+            username: currentSettings.general.username,
+            signature: currentSettings.general.signature,
+            theme: currentSettings.general.theme,
+            exportPath: normalizeExportDir(currentSettings.general.exportPath),
+            colorModePref: appearance.colorModePref,
+            themeAccent: appearance.themeAccent,
+            themeTimeAuto: appearance.themeTimeAuto,
+            uiZoomFactor: currentSettings.interface.uiZoomFactor,
+            companionUseCustomName: currentSettings.companion.useCustomName,
+            companionCustomName: currentSettings.companion.customName,
+            companionTone: currentSettings.companion.tone,
+            companionNameUsage: currentSettings.companion.nameUsage,
+            companionLateNightCare: currentSettings.companion.lateNightCare,
+            companionFocusCare: currentSettings.companion.focusCare,
+            startHour: currentSettings.schedule.startHour,
+            endHour: currentSettings.schedule.endHour,
+            startOfWeek: currentSettings.schedule.startOfWeek,
+            dayStartHour: currentSettings.schedule.dayStartHour,
+            timeFormat: currentSettings.schedule.timeFormat,
+            dateFormat: currentSettings.schedule.dateFormat,
+            dateSeparator: currentSettings.schedule.dateSeparator,
+            defaultFocusDuration: currentSettings.focus.defaultDuration,
+            allowManualFocusEntry: currentSettings.focus.allowManualEntry,
+            pomodoroEnabled: normalizedPomodoro.enabled,
+            pomodoroRounds: normalizedPomodoro.rounds,
+            pomodoroSets: normalizedPomodoro.sets,
+            pomodoroShortBreak: normalizedPomodoro.shortBreakMinutes,
+            pomodoroLongBreak: normalizedPomodoro.longBreakMinutes,
+            pomodoroAutoStartNext: normalizedPomodoro.autoStartNext,
+            soundVolume: currentSettings.focus.sounds.volume,
+            focusSfxEnabled: currentSettings.focus.sounds.enabled ?? true,
+            notifyDailySummary: currentSettings.notifications.dailySummary.enabled,
+            notifyDailySummaryTime: dayjs(currentSettings.notifications.dailySummary.time, 'HH:mm'),
+            notifyFocusReminder: currentSettings.notifications.focusReminder.enabled,
+            notifyFocusReminderInterval: currentSettings.notifications.focusReminder.interval,
+            showDailySummarySleep: currentSettings.dailySummary.sections.sleep,
+            showDailySummaryFocus: currentSettings.dailySummary.sections.focus,
+            showDailySummaryDiet: currentSettings.dailySummary.sections.diet,
+            showDailySummaryJournal: currentSettings.dailySummary.sections.journal,
+            showDailySummaryTasks: currentSettings.dailySummary.sections.tasks,
+            showDailySummaryProjectProgress: currentSettings.dailySummary.sections.projectProgress,
+            showDailySummaryHabits: currentSettings.dailySummary.sections.habits,
+            showDailySummaryTomorrowTasks: currentSettings.dailySummary.sections.tomorrowTasks,
+            showSplashScreen: currentSettings.interface.showSplashScreen,
+            buttonSfxEnabled: currentSettings.interface.buttonSfxEnabled ?? true,
+            closeAction: currentSettings.interface.closeAction ?? 'ask',
+            aiProviderPreset: currentAiSettings.providerPreset,
+            aiBaseUrl: currentAiSettings.baseUrl,
+            aiModel: currentAiSettings.model,
+            aiEnableStreaming: currentAiSettings.enableStreaming,
+            aiAllowWellnessWrites: currentAiSettings.allowWellnessWrites,
+            aiReplyLength: currentAiSettings.replyLength ?? 'detailed',
+        };
+
+        if (!options.onlyUntouched) {
+            setAiValidationResult(currentAiSettings.lastValidation ?? null);
+            setAvatarUrl(currentSettings.general.avatar);
+            avatarDirtyRef.current = false;
+            form.setFieldsValue(nextFormValues);
+            return;
+        }
+
+        const untouchedPatch: Record<string, unknown> = {};
+        for (const [fieldKey, fieldValue] of Object.entries(nextFormValues)) {
+            if (!form.isFieldTouched(fieldKey)) {
+                untouchedPatch[fieldKey] = fieldValue;
+            }
+        }
+        if (Object.keys(untouchedPatch).length > 0) {
+            form.setFieldsValue(untouchedPatch);
+        }
+        if (!avatarDirtyRef.current) {
+            setAvatarUrl(currentSettings.general.avatar);
+        }
+    };
+
     const fetchSettings = async () => {
         try {
             setLoading(true);
             const dbData = await getDB();
-            if (dbData.settings) {
-                const currentSettings = normalizeSettings(dbData.settings).settings satisfies AppSettings;
-                const currentAiSettings = {
-                    ...DEFAULT_AI_SETTINGS,
-                    ...(DEFAULT_SETTINGS.ai ?? {}),
-                    ...(currentSettings.ai ?? {}),
-                };
-
-                setSettings(currentSettings);
-                setAiValidationResult(currentAiSettings.lastValidation ?? null);
-                setAvatarUrl(currentSettings.general.avatar);
-                const normalizedPomodoro = normalizePomodoroSettings(currentSettings.focus.pomodoro);
-                const appearance = resolveStartupAppearance(currentSettings);
-
-                form.setFieldsValue({
-                    username: currentSettings.general.username,
-                    signature: currentSettings.general.signature,
-                    theme: currentSettings.general.theme,
-                    exportPath: normalizeExportDir(currentSettings.general.exportPath),
-                    colorModePref: appearance.colorModePref,
-                    themeAccent: appearance.themeAccent,
-                    themeTimeAuto: appearance.themeTimeAuto,
-                    uiZoomFactor: currentSettings.interface.uiZoomFactor,
-                    companionUseCustomName: currentSettings.companion.useCustomName,
-                    companionCustomName: currentSettings.companion.customName,
-                    companionTone: currentSettings.companion.tone,
-                    companionNameUsage: currentSettings.companion.nameUsage,
-                    companionLateNightCare: currentSettings.companion.lateNightCare,
-                    companionFocusCare: currentSettings.companion.focusCare,
-                    startHour: currentSettings.schedule.startHour,
-                    endHour: currentSettings.schedule.endHour,
-                    startOfWeek: currentSettings.schedule.startOfWeek,
-                    dayStartHour: currentSettings.schedule.dayStartHour,
-                    timeFormat: currentSettings.schedule.timeFormat,
-                    dateFormat: currentSettings.schedule.dateFormat,
-                    dateSeparator: currentSettings.schedule.dateSeparator,
-                    defaultFocusDuration: currentSettings.focus.defaultDuration,
-                    allowManualFocusEntry: currentSettings.focus.allowManualEntry,
-                    pomodoroEnabled: normalizedPomodoro.enabled,
-                    pomodoroRounds: normalizedPomodoro.rounds,
-                    pomodoroSets: normalizedPomodoro.sets,
-                    pomodoroShortBreak: normalizedPomodoro.shortBreakMinutes,
-                    pomodoroLongBreak: normalizedPomodoro.longBreakMinutes,
-                    pomodoroAutoStartNext: normalizedPomodoro.autoStartNext,
-                    soundVolume: currentSettings.focus.sounds.volume,
-                    focusSfxEnabled: currentSettings.focus.sounds.enabled ?? true,
-                    notifyDailySummary: currentSettings.notifications.dailySummary.enabled,
-                    notifyDailySummaryTime: dayjs(currentSettings.notifications.dailySummary.time, 'HH:mm'),
-                    notifyFocusReminder: currentSettings.notifications.focusReminder.enabled,
-                    notifyFocusReminderInterval: currentSettings.notifications.focusReminder.interval,
-                    showDailySummarySleep: currentSettings.dailySummary.sections.sleep,
-                    showDailySummaryFocus: currentSettings.dailySummary.sections.focus,
-                    showDailySummaryDiet: currentSettings.dailySummary.sections.diet,
-                    showDailySummaryJournal: currentSettings.dailySummary.sections.journal,
-                    showDailySummaryTasks: currentSettings.dailySummary.sections.tasks,
-                    showDailySummaryProjectProgress: currentSettings.dailySummary.sections.projectProgress,
-                    showDailySummaryHabits: currentSettings.dailySummary.sections.habits,
-                    showDailySummaryTomorrowTasks: currentSettings.dailySummary.sections.tomorrowTasks,
-                    showSplashScreen: currentSettings.interface.showSplashScreen,
-                    buttonSfxEnabled: currentSettings.interface.buttonSfxEnabled ?? true,
-                    closeAction: currentSettings.interface.closeAction ?? 'ask',
-                    aiProviderPreset: currentAiSettings.providerPreset,
-                    aiBaseUrl: currentAiSettings.baseUrl,
-                    aiModel: currentAiSettings.model,
-                    aiEnableStreaming: currentAiSettings.enableStreaming,
-                    aiAllowWellnessWrites: currentAiSettings.allowWellnessWrites,
-                    aiReplyLength: currentAiSettings.replyLength ?? 'detailed',
-                });
+            if (dbData.settings && visibleRef.current) {
+                applySettingsSnapshot(dbData.settings);
             }
         } catch (error) {
             console.error('Failed to load settings', error);
@@ -424,24 +485,40 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const fetchAISecretStatus = async () => {
         if (!window.electronAPI?.aiSecretRead) {
             setAiSecretStatus(null);
+            aiCommittedKeyValueRef.current = null;
             setAiCommittedKeyValue(null);
+            aiKeyDraftRef.current = '';
             setAiKeyDraft('');
             return;
         }
 
         try {
             setAiSecretLoading(true);
+            aiSecretLoadingRef.current = true;
             const snapshot = await aiSecretStore.read();
+            if (!visibleRef.current || aiKeyTouchedRef.current || aiKeyPersistInFlightRef.current) {
+                return;
+            }
             setAiSecretStatus(snapshot.status);
+            aiCommittedKeyValueRef.current = snapshot.apiKey;
             setAiCommittedKeyValue(snapshot.apiKey);
+            aiKeyDraftRef.current = snapshot.apiKey ?? '';
             setAiKeyDraft(snapshot.apiKey ?? '');
         } catch (error) {
             console.error('Failed to load AI secret status', error);
+            if (!visibleRef.current || aiKeyTouchedRef.current || aiKeyPersistInFlightRef.current) {
+                return;
+            }
             setAiSecretStatus(null);
+            aiCommittedKeyValueRef.current = null;
             setAiCommittedKeyValue(null);
+            aiKeyDraftRef.current = '';
             setAiKeyDraft('');
         } finally {
-            setAiSecretLoading(false);
+            if (!aiKeyPersistInFlightRef.current) {
+                aiSecretLoadingRef.current = false;
+                setAiSecretLoading(false);
+            }
         }
     };
 
@@ -491,50 +568,83 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     const persistAiApiKey = async (
         requestedValue = aiKeyDraftRef.current,
     ): Promise<void> => {
-        if (aiSecretLoadingRef.current) {
-            return;
-        }
+        pendingAiKeyValueRef.current = requestedValue;
+        hasPendingAiKeyWriteRef.current = true;
 
-        const currentCommittedValue = aiCommittedKeyValueRef.current;
-        if (requestedValue === (currentCommittedValue ?? '')) {
-            return;
-        }
-
-        try {
-            setAiSecretLoading(true);
-            clearAiKeyAutosaveTimer();
-
-            if (!requestedValue.trim()) {
-                const nextStatus = await aiSecretStore.clear();
-                setAiSecretStatus(nextStatus);
-                setAiCommittedKeyValue(null);
-                setAiKeyDraft('');
-                invalidateAiValidationState();
-                resetAiModelDiscoveryState();
+        if (aiKeyPersistInFlightRef.current) {
+            await aiKeyPersistInFlightRef.current;
+            if (!hasPendingAiKeyWriteRef.current) {
                 return;
             }
-
-            const nextStatus = await aiSecretStore.save(requestedValue);
-            setAiSecretStatus(nextStatus);
-            setAiCommittedKeyValue(requestedValue);
-            invalidateAiValidationState();
-            resetAiModelDiscoveryState();
-            if (nextStatus.hasKey) {
-                discoverAiModels({ secretStatus: nextStatus });
-            }
-        } catch (error) {
-            console.error('Failed to persist AI API key', error);
-            message.error(toAppUserFriendlyError(error, 'AI API Key 保存失败'));
-        } finally {
-            setAiSecretLoading(false);
         }
+
+        let finished = false;
+        const runPersistQueue = async (): Promise<void> => {
+            aiSecretLoadingRef.current = true;
+            setAiSecretLoading(true);
+
+            try {
+                while (hasPendingAiKeyWriteRef.current) {
+                    const nextValue = pendingAiKeyValueRef.current ?? '';
+                    hasPendingAiKeyWriteRef.current = false;
+                    pendingAiKeyValueRef.current = null;
+
+                    const currentCommittedValue = aiCommittedKeyValueRef.current;
+                    if (nextValue === (currentCommittedValue ?? '')) {
+                        continue;
+                    }
+
+                    clearAiKeyAutosaveTimer();
+
+                    if (!nextValue.trim()) {
+                        const nextStatus = await aiSecretStore.clear();
+                        setAiSecretStatus(nextStatus);
+                        aiCommittedKeyValueRef.current = null;
+                        setAiCommittedKeyValue(null);
+                        if (aiKeyDraftRef.current === nextValue) {
+                            aiKeyDraftRef.current = '';
+                            setAiKeyDraft('');
+                        }
+                        invalidateAiValidationState();
+                        resetAiModelDiscoveryState();
+                        continue;
+                    }
+
+                    const nextStatus = await aiSecretStore.save(nextValue);
+                    setAiSecretStatus(nextStatus);
+                    aiCommittedKeyValueRef.current = nextValue;
+                    setAiCommittedKeyValue(nextValue);
+                    invalidateAiValidationState();
+                    resetAiModelDiscoveryState();
+                    if (nextStatus.hasKey) {
+                        discoverAiModels({ secretStatus: nextStatus });
+                    }
+                }
+            } catch (error) {
+                hasPendingAiKeyWriteRef.current = false;
+                pendingAiKeyValueRef.current = null;
+                console.error('Failed to persist AI API key', error);
+                message.error(toAppUserFriendlyError(error, 'AI API Key 保存失败'));
+            } finally {
+                finished = true;
+                aiKeyPersistInFlightRef.current = null;
+                aiSecretLoadingRef.current = false;
+                setAiSecretLoading(false);
+            }
+        };
+
+        const queuePromise = runPersistQueue();
+        if (!finished) {
+            aiKeyPersistInFlightRef.current = queuePromise;
+        }
+        await queuePromise;
     };
 
-    const scheduleAiApiKeyPersist = (nextValue: string) => {
+    const scheduleAiApiKeyPersist = (_nextValue: string) => {
         clearAiKeyAutosaveTimer();
         aiKeyAutosaveTimerRef.current = window.setTimeout(() => {
             aiKeyAutosaveTimerRef.current = null;
-            void persistAiApiKey(nextValue);
+            void persistAiApiKey(aiKeyDraftRef.current);
         }, AI_API_KEY_AUTOSAVE_DELAY_MS);
     };
 
@@ -544,6 +654,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     };
 
     const handleAiKeyDraftChange = (value: string) => {
+        aiKeyTouchedRef.current = true;
+        aiKeyDraftRef.current = value;
         setAiKeyDraft(value);
         scheduleAiApiKeyPersist(value);
     };
@@ -941,7 +1053,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         };
     };
 
-    const persistAIWebSearchKey = async (): Promise<void> => {
+    const persistAIWebSearchKey = async (
+        options: { throwOnError?: boolean; silentSuccessToast?: boolean } = {},
+    ): Promise<void> => {
         const electronAPI = getElectronAPIWithAIStream();
         if (!electronAPI?.aiSearchSecretSave || !electronAPI?.aiSearchSecretClear) {
             return;
@@ -955,9 +1069,14 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 : await electronAPI.aiSearchSecretClear() as { hasKey: boolean };
             setAiWebSearchKeyStatus(Boolean(nextStatus?.hasKey));
             setAiWebSearchKeyDraft('');
-            message.success(requestedValue ? '联网搜索密钥已保存' : '联网搜索密钥已清除');
+            if (!options.silentSuccessToast) {
+                message.success(requestedValue ? '联网搜索密钥已保存' : '联网搜索密钥已清除');
+            }
         } catch (error) {
             console.error('Failed to persist web search key', error);
+            if (options.throwOnError) {
+                throw error;
+            }
             message.error(toAppUserFriendlyError(error, '联网搜索密钥保存失败'));
         } finally {
             setAiWebSearchKeySaving(false);
@@ -981,7 +1100,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             await electronAPI.aiWebSearchSaveConfig(config);
         } catch (error) {
             console.error('Failed to save web search config', error);
-            message.error('联网搜索配置保存失败');
+            throw new Error('联网搜索配置保存失败', { cause: error });
         }
     };
 
@@ -996,9 +1115,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
 
             const values = form.getFieldsValue(true);
             const newSettings = buildSettingsFromValues(values);
+            if (aiWebSearchKeyDraft.trim()) {
+                await persistAIWebSearchKey({ throwOnError: true, silentSuccessToast: true });
+            }
             await persistAIWebSearchConfig(values as Record<string, unknown>);
             const result = await saveSettings(newSettings);
             setSettings(result.settings);
+            avatarDirtyRef.current = false;
             form.setFieldValue('exportPath', normalizeExportDir(result.settings.general.exportPath));
             form.setFieldValue('aiProviderPreset', result.settings.ai.providerPreset);
             form.setFieldValue('aiBaseUrl', result.settings.ai.baseUrl);
@@ -1012,7 +1135,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             return true;
         } catch (error) {
             console.error('Save failed', error);
-            message.error('保存失败，请检查输入');
+            message.error(toAppUserFriendlyError(error, '保存失败，请检查输入'));
             return false;
         }
     };
@@ -1022,7 +1145,8 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
     };
 
     const confirmBeforeClose = () => {
-        if (!form.isFieldsTouched(true)) {
+        const hasPendingWebSearchKeyDraft = aiWebSearchKeyDraft.trim().length > 0;
+        if (!form.isFieldsTouched(true) && !avatarDirtyRef.current && !hasPendingWebSearchKeyDraft) {
             return true;
         }
 
@@ -1065,6 +1189,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         void (async () => {
             try {
                 setAiValidationLoading(true);
+                await flushAiApiKeyPersist();
                 const values = form.getFieldsValue(true);
                 const result = await aiConnectionValidationService.validateConnection({
                     providerPreset: values.aiProviderPreset ?? DEFAULT_AI_SETTINGS.providerPreset,
@@ -1126,6 +1251,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         reader.readAsDataURL(file);
         reader.onload = () => {
             const base64 = reader.result as string;
+            avatarDirtyRef.current = true;
             setAvatarUrl(base64);
         };
         return false;
@@ -1238,14 +1364,18 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 cancelText: '取消',
                 okType: 'danger',
                 onOk: async () => {
-                    const restored = await restorePackage({
-                        filePath: inspection.filePath,
-                    });
-                    applyRestoredRendererPrefs(restored.rendererPrefs);
-                    message.success(
-                        `数据恢复完成（恢复前应急备份已保存至 ${restored.preRestoreBackupPath}），页面即将刷新`,
-                    );
-                    setTimeout(() => window.location.reload(), 1500);
+                    try {
+                        const restored = await restorePackage({
+                            filePath: inspection.filePath,
+                        });
+                        applyRestoredRendererPrefs(restored.rendererPrefs);
+                        message.success(
+                            `数据恢复完成（恢复前应急备份已保存至 ${restored.preRestoreBackupPath}），页面即将刷新`,
+                        );
+                        setTimeout(() => window.location.reload(), 1500);
+                    } catch (error) {
+                        message.error(toAppUserFriendlyError(error, '备份导入失败，请确认文件完整有效'));
+                    }
                 },
             });
         } catch (error) {
@@ -1272,9 +1402,13 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     cancelText: '取消',
                     okType: 'danger',
                     onOk: async () => {
-                        await replaceAllData(data);
-                        message.success('数据导入成功，页面即将刷新');
-                        setTimeout(() => window.location.reload(), 1500);
+                        try {
+                            await replaceAllData(data);
+                            message.success('数据导入成功，页面即将刷新');
+                            setTimeout(() => window.location.reload(), 1500);
+                        } catch (error) {
+                            message.error(toAppUserFriendlyError(error, '数据导入失败，请确认文件完整有效'));
+                        }
                     },
                 });
             } catch (error) {
@@ -1312,15 +1446,19 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             onOk: async () => {
                 if (confirmText.trim() !== '删除') {
                     message.error('请输入“删除”确认');
-                    throw new Error('删除确认必填');
+                    return;
                 }
-                await clearAllData({ keepSettings: true });
-                localStorage.removeItem('customBackgrounds');
-                localStorage.removeItem('customNoises');
-                localStorage.removeItem('focusSettings');
+                try {
+                    await clearAllData({ keepSettings: true });
+                    localStorage.removeItem('customBackgrounds');
+                    localStorage.removeItem('customNoises');
+                    localStorage.removeItem('focusSettings');
 
-                message.success('所有本地数据已清除');
-                setTimeout(() => window.location.reload(), 1000);
+                    message.success('所有本地数据已清除');
+                    setTimeout(() => window.location.reload(), 1000);
+                } catch (error) {
+                    message.error(toAppUserFriendlyError(error, '清除数据失败，请稍后重试'));
+                }
             },
         });
         confirmModal.update({ okButtonProps: { disabled: true } });
@@ -1463,13 +1601,11 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 </span>
             ),
             children: (
-                <Suspense fallback={null}>
-                    <UserOptionsDisplayTab
-                        form={form}
-                        sectionTitleStyle={sectionTitleStyle}
-                        enableDailySummaryDrag={activeTab === 'display' || normalizedInitialTab === 'display'}
-                    />
-                </Suspense>
+                <UserOptionsDisplayTab
+                    form={form}
+                    sectionTitleStyle={sectionTitleStyle}
+                    enableDailySummaryDrag={activeTab === 'display' || normalizedInitialTab === 'display'}
+                />
             ),
         },
         {
@@ -1591,12 +1727,10 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 </span>
             ),
             children: (
-                <Suspense fallback={null}>
-                    <UserOptionsFocusTab
-                        form={form}
-                        sectionTitleStyle={sectionTitleStyle}
-                    />
-                </Suspense>
+                <UserOptionsFocusTab
+                    form={form}
+                    sectionTitleStyle={sectionTitleStyle}
+                />
             ),
         },
         {
@@ -1608,7 +1742,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 </span>
             ),
             children: (
-                <Suspense fallback={null}>
+                <>
                     <UserOptionsAiTab
                         form={form}
                         sectionTitleStyle={sectionTitleStyle}
@@ -1706,7 +1840,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                             </Space>
                         </Form.Item>
                     </section>
-                </Suspense>
+                </>
             ),
         },
         {
@@ -1718,18 +1852,16 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 </span>
             ),
             children: (
-                <Suspense fallback={null}>
-                    <UserOptionsDataTab
-                        form={form}
-                        onSelectExportPath={handleSelectExportPath}
-                        onExport={handleExport}
-                        onExportJson={handleExportJson}
-                        onPickAndImport={handlePickAndImport}
-                        useNativeImport={useNativeBackupImport}
-                        onImport={handleImport}
-                        onClearData={handleClearData}
-                    />
-                </Suspense>
+                <UserOptionsDataTab
+                    form={form}
+                    onSelectExportPath={handleSelectExportPath}
+                    onExport={handleExport}
+                    onExportJson={handleExportJson}
+                    onPickAndImport={handlePickAndImport}
+                    useNativeImport={useNativeBackupImport}
+                    onImport={handleImport}
+                    onClearData={handleClearData}
+                />
             ),
         },
         {
@@ -1741,13 +1873,11 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                 </span>
             ),
             children: (
-                <Suspense fallback={null}>
-                    <UserOptionsAboutTab
-                        appIconUrl={appIconUrl}
-                        appVersion={appVersion}
-                        coreSpirit={coreSpirit}
-                    />
-                </Suspense>
+                <UserOptionsAboutTab
+                    appIconUrl={appIconUrl}
+                    appVersion={appVersion}
+                    coreSpirit={coreSpirit}
+                />
             ),
         },
     ];

@@ -60,6 +60,14 @@ const resolveDurationMinutes = (start: Dayjs, end: Dayjs): number => {
   return raw < 0 ? raw + 24 * 60 : raw;
 };
 
+const normalizeOptionalNumber = (value: unknown): number | undefined => {
+  if (value === null || value === undefined || value === '') {
+    return undefined;
+  }
+  const numeric = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(numeric) ? numeric : undefined;
+};
+
 const formatDurationLabel = (minutes: number): string => {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
@@ -216,6 +224,13 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
     try {
       setLoading(true);
       const values = await form.validateFields();
+      const bedTimeText = values.bedTime.format('HH:mm');
+      const wakeTimeText = values.wakeTime.format('HH:mm');
+      if (bedTimeText === wakeTimeText) {
+        message.error('入睡时间与起床时间不能相同');
+        return;
+      }
+
       const nowIso = new Date().toISOString();
       const naps = buildNapSessions(values.naps);
       const durationMinutes = resolveDurationMinutes(values.bedTime, values.wakeTime);
@@ -223,15 +238,15 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
       const record: SleepRecord = {
         id: existingRecord?.id || uuidv4(),
         date: currentDate,
-        bedTime: values.bedTime.format('HH:mm'),
-        wakeTime: values.wakeTime.format('HH:mm'),
+        bedTime: bedTimeText,
+        wakeTime: wakeTimeText,
         duration: durationMinutes,
         quality: (values.quality ?? quality ?? 3) as SleepRecord['quality'],
         tags: selectedTags,
         memo: values.memo?.trim() || undefined,
-        sleepLatencyMinutes: values.sleepLatencyMinutes,
-        nightAwakenings: values.nightAwakenings,
-        wakeEnergy: values.wakeEnergy as SleepRecord['wakeEnergy'],
+        sleepLatencyMinutes: normalizeOptionalNumber(values.sleepLatencyMinutes),
+        nightAwakenings: normalizeOptionalNumber(values.nightAwakenings),
+        wakeEnergy: normalizeOptionalNumber(values.wakeEnergy) as SleepRecord['wakeEnergy'],
         naps,
         source: existingRecord?.source ?? 'manual',
         sourceUpdatedAt: nowIso,
@@ -339,7 +354,21 @@ const SleepRecordModal: React.FC<SleepRecordModalProps> = ({
                   />
                 </Form.Item>
                 <span className="sleep-record-paper-form__time-sep">至</span>
-                <Form.Item name="wakeTime" rules={[{ required: true, message: '请选择起床时间' }]}>
+                <Form.Item
+                  name="wakeTime"
+                  dependencies={['bedTime']}
+                  rules={[
+                    { required: true, message: '请选择起床时间' },
+                    {
+                      validator: async (_, value: Dayjs | undefined) => {
+                        const bed = form.getFieldValue('bedTime') as Dayjs | undefined;
+                        if (bed && value && bed.format('HH:mm') === value.format('HH:mm')) {
+                          throw new Error('入睡时间与起床时间不能相同');
+                        }
+                      },
+                    },
+                  ]}
+                >
                   <TimePicker
                     format="HH:mm"
                     placeholder="起床时间"

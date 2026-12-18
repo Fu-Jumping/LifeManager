@@ -726,4 +726,188 @@ describe('task commands', () => {
       },
     });
   });
+
+  it('clears stale recurring occurrence override keys when restored to match baseTask', async () => {
+    const recurringTask: Task = {
+      id: 'series-5',
+      title: 'Base Title',
+      description: 'Base Description',
+      status: 'todo',
+      isDailyPlan: false,
+      timeSpent: 0,
+      startTime: '09:00',
+      endTime: '09:30',
+      color: '#10b981',
+      dateMode: 'recurring',
+      startDate: '2026-05-01',
+      recurringRule: { frequency: 'daily', interval: 1 },
+      createdAt: '2026-05-01T09:00:00.000Z',
+      updatedAt: '2026-05-01T09:00:00.000Z',
+    };
+    let taskOccurrences = [
+      {
+        id: 'series-5:2026-05-12',
+        taskId: 'series-5',
+        occurrenceDate: '2026-05-12',
+        effectiveDate: '2026-05-13',
+        titleOverride: 'Custom Title',
+        startTimeOverride: '10:00',
+        colorOverride: '#ff0000',
+        createdAt: '2026-05-12T08:00:00.000Z',
+        updatedAt: '2026-05-12T08:00:00.000Z',
+      },
+    ];
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => [recurringTask],
+        writeAll: async (tasks) => tasks,
+        findById: async () => undefined,
+      },
+      appRepo: {
+        readSnapshot: async () => ({
+          tasks: [recurringTask],
+          taskOccurrences,
+        }),
+        readCollection: async () => taskOccurrences,
+        writeCollection: async (_key, value) => {
+          taskOccurrences = value as typeof taskOccurrences;
+          return { tasks: [recurringTask], taskOccurrences };
+        },
+      } as any,
+    });
+
+    const result = await commands.saveTask(
+      {
+        ...recurringTask,
+        id: 'series-5:2026-05-12',
+        title: 'Base Title',
+        planDate: '2026-05-12',
+        startDate: '2026-05-12',
+        startTime: '09:00',
+        endTime: '09:30',
+        color: '#10b981',
+        occurrenceMeta: {
+          taskId: 'series-5',
+          occurrenceDate: '2026-05-12',
+          effectiveDate: '2026-05-12',
+          source: 'resolved-recurring-occurrence',
+        },
+      },
+      '2026-05-12T10:00:00.000Z',
+    );
+
+    expect(taskOccurrences).toEqual([
+      {
+        id: 'series-5:2026-05-12',
+        taskId: 'series-5',
+        occurrenceDate: '2026-05-12',
+        createdAt: '2026-05-12T08:00:00.000Z',
+        updatedAt: '2026-05-12T10:00:00.000Z',
+      },
+    ]);
+    expect(result.task.title).toBe('Base Title');
+    expect(result.task.planDate).toBe('2026-05-12');
+  });
+
+  it('cascade-cleans progressRecords and taskOccurrences on permanent delete and clearDeletedTasks', async () => {
+    let tasks: Task[] = [
+      {
+        id: 'task-del',
+        title: 'Deleted',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-01T00:00:00.000Z',
+        deletedAt: '2026-05-02T00:00:00.000Z',
+      },
+      {
+        id: 'task-keep',
+        title: 'Keep',
+        status: 'todo',
+        isDailyPlan: false,
+        timeSpent: 0,
+        createdAt: '2026-05-01T00:00:00.000Z',
+        updatedAt: '2026-05-01T00:00:00.000Z',
+      },
+    ];
+    let progressRecords = [
+      { id: 'pr-1', taskId: 'task-del', date: '2026-05-01', unitType: 'count' as const, delta: 1, createdAt: '2026-05-01T00:00:00.000Z' },
+      { id: 'pr-2', taskId: 'task-keep', date: '2026-05-01', unitType: 'count' as const, delta: 2, createdAt: '2026-05-01T00:00:00.000Z' },
+    ];
+    let taskOccurrences = [
+      { id: 'task-del:2026-05-01', taskId: 'task-del', occurrenceDate: '2026-05-01', createdAt: '2026-05-01T00:00:00.000Z', updatedAt: '2026-05-01T00:00:00.000Z' },
+      { id: 'task-keep:2026-05-01', taskId: 'task-keep', occurrenceDate: '2026-05-01', createdAt: '2026-05-01T00:00:00.000Z', updatedAt: '2026-05-01T00:00:00.000Z' },
+    ];
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((t) => t.id === id),
+      },
+      appRepo: {
+        readCollection: async (key: string) => (key === 'progressRecords' ? progressRecords : taskOccurrences),
+        writeCollection: async (key: string, value: unknown) => {
+          if (key === 'progressRecords') progressRecords = value as typeof progressRecords;
+          if (key === 'taskOccurrences') taskOccurrences = value as typeof taskOccurrences;
+          return { tasks, progressRecords, taskOccurrences };
+        },
+      } as any,
+    });
+
+    await commands.permanentlyDeleteTask('task-del');
+
+    expect(progressRecords.map((item) => item.id)).toEqual(['pr-2']);
+    expect(taskOccurrences.map((item) => item.id)).toEqual(['task-keep:2026-05-01']);
+  });
+
+  it('clears startDate together with planDate when clearing planDate on a single-day task with matching dates', async () => {
+    const singleDayTask: Task = {
+      id: 'task-single',
+      title: 'Single day',
+      status: 'todo',
+      dateMode: 'single',
+      startDate: '2026-05-10',
+      planDate: '2026-05-10',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-05-01T00:00:00.000Z',
+    };
+    const rangeTask: Task = {
+      id: 'task-range',
+      title: 'Range task',
+      status: 'todo',
+      dateMode: 'range',
+      startDate: '2026-05-10',
+      endDate: '2026-05-12',
+      planDate: '2026-05-10',
+      isDailyPlan: false,
+      timeSpent: 0,
+      createdAt: '2026-05-01T00:00:00.000Z',
+      updatedAt: '2026-05-01T00:00:00.000Z',
+    };
+    let tasks = [singleDayTask, rangeTask];
+    const commands = createTaskCommands({
+      taskRepo: {
+        readAll: async () => tasks,
+        writeAll: async (next) => {
+          tasks = next;
+          return next;
+        },
+        findById: async (id) => tasks.find((t) => t.id === id),
+      },
+    });
+
+    const singleResult = await commands.setTaskPlanDate('task-single', undefined, '2026-05-10T10:00:00.000Z');
+    expect(singleResult.task?.planDate).toBeUndefined();
+    expect(singleResult.task?.startDate).toBeUndefined();
+
+    const rangeResult = await commands.setTaskPlanDate('task-range', undefined, '2026-05-10T10:00:00.000Z');
+    expect(rangeResult.task?.planDate).toBeUndefined();
+    expect(rangeResult.task?.startDate).toBe('2026-05-10');
+  });
 });

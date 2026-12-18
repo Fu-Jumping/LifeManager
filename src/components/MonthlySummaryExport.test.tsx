@@ -2,6 +2,7 @@ import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import MonthlySummaryExport from './MonthlySummaryExport';
+import { ThemeContext, type ThemeContextType } from '../context/ThemeContext';
 
 const captured = {
   pieProps: [] as Record<string, any>[],
@@ -137,5 +138,57 @@ describe('MonthlySummaryExport', () => {
     expect(document.getElementById('monthly-summary-export')).toHaveAttribute('data-theme', 'sunset');
     expect(captured.cellProps.at(0)?.fill).toBe('#0EA5E9');
     expect(captured.gridProps.at(0)?.stroke).toBe('#E5E7EB');
+  });
+
+  it('preserves task borderLeft color and uses adaptive paper divider stroke in dark mode', () => {
+    const darkThemeContext: ThemeContextType = {
+      currentTheme: 'emerald',
+      resolvedTheme: 'emerald',
+      isDarkMode: true,
+      userTheme: 'emerald',
+      colorModePref: 'dark',
+      resolvedColorMode: 'dark',
+      themeAccent: 'emerald',
+      themeTimeAuto: false,
+      tempColorOverride: null,
+      setAppearanceMode: async () => undefined,
+      setThemeAccent: async () => undefined,
+      setThemeTimeAuto: async () => undefined,
+      toggleTempColorMode: async () => ({ mode: 'dark', message: '', isTempOverride: false }),
+    };
+
+    render(
+      <ThemeContext.Provider value={darkThemeContext}>
+        <MonthlySummaryExport
+          startDate="2026-03-01"
+          endDate="2026-03-31"
+          stats={{ totalFocus: 120, avgFocus: 4, completionRate: '60%' }}
+          dailyFocus={[{ date: '2026-03-01', value: 30, label: '03-01' }]}
+          tagDistribution={[]}
+          habits={[]}
+          progressTasks={[
+            {
+              id: 'project-color',
+              title: '月度彩色边框项目',
+              status: 'todo',
+              isDailyPlan: false,
+              timeSpent: 0,
+              color: '#123456',
+              dateMode: 'progress',
+              startDate: '2026-03-08',
+              endDate: '2026-03-21',
+              createdAt: '2026-03-08T00:00:00.000Z',
+              updatedAt: '2026-03-12T00:00:00.000Z',
+              progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 3 },
+            },
+          ]}
+        />
+      </ThemeContext.Provider>,
+    );
+
+    const titleNode = screen.getByText('月度彩色边框项目');
+    const cardNode = titleNode.parentElement?.parentElement?.parentElement as HTMLElement;
+    expect(cardNode.style.borderLeftColor).toBe('rgb(18, 52, 86)');
+    expect(captured.gridProps.at(0)?.stroke).toBe('var(--lm-paper-line)');
   });
 });

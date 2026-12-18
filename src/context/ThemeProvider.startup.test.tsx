@@ -231,4 +231,67 @@ describe('ThemeProvider startup theme bootstrap', () => {
     expect(probe).toHaveAttribute('data-warning', '#ec8b09');
     expect(probe).toHaveAttribute('data-success', '#70b450');
   });
+
+  it('expires schedule temporary override when waking up on the next day even in the same half-day slot', async () => {
+    const { act, fireEvent } = await import('@testing-library/react');
+    vi.useFakeTimers();
+
+    try {
+      vi.setSystemTime(new Date('2026-04-23T12:00:00'));
+      window.electronAPI = {
+        ...window.electronAPI!,
+        getStartupSnapshot: vi.fn(() => ({
+          userTheme: 'emerald',
+          theme: 'emerald',
+          backgroundColor: '#FBF9F6',
+          colorScheme: 'light',
+          colorMode: 'light',
+          colorModePref: 'schedule',
+          themePref: 'manual',
+          showSplashScreen: true,
+        })),
+      };
+
+      const view = render(
+        <ThemeProvider>
+          <ThemeProbe />
+        </ThemeProvider>,
+      );
+
+      expect(document.documentElement).toHaveAttribute('data-color-mode', 'light');
+      fireEvent.click(view.getByTestId('temp-toggle-btn'));
+      expect(document.documentElement).toHaveAttribute('data-color-mode', 'dark');
+
+      // 跨夜次日同半天（12:00 day）唤醒：cycleKey 已变更，应自动失效并恢复浅色昼夜规则
+      vi.setSystemTime(new Date('2026-04-24T12:00:00'));
+      act(() => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      expect(document.documentElement).toHaveAttribute('data-color-mode', 'light');
+
+      // 同一晚跨午夜（22:00 -> 次日 01:00）仍属于同一夜间周期，临时覆盖保持到 07:00
+      vi.setSystemTime(new Date('2026-04-24T22:00:00'));
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(document.documentElement).toHaveAttribute('data-color-mode', 'dark');
+      fireEvent.click(view.getByTestId('temp-toggle-btn'));
+      expect(document.documentElement).toHaveAttribute('data-color-mode', 'light');
+
+      vi.setSystemTime(new Date('2026-04-25T01:00:00'));
+      act(() => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(document.documentElement).toHaveAttribute('data-color-mode', 'light');
+
+      // 到次日夜间（2026-04-25T22:00:00）恢复正常深色
+      vi.setSystemTime(new Date('2026-04-25T22:00:00'));
+      act(() => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      expect(document.documentElement).toHaveAttribute('data-color-mode', 'dark');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

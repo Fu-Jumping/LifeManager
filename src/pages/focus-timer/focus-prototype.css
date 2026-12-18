@@ -26,6 +26,7 @@
 
 /* 页面编排根（承载 full-bleed scenic 高度；旧 FocusTimerPaperScene.css 退役后由本文件承接） */
 .focus-timer-root {
+  position: relative;
   block-size: 100%;
   min-block-size: 0;
 }
@@ -1830,7 +1831,9 @@ progress.focus-progress-ring::-moz-progress-bar {
   width: auto;
   max-width: min(380px, calc(100% - 24px));
   max-height: min(720px, calc(100% - 24px));
-  overflow: visible;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 10px;
   border: 1px solid var(--lm-paper-line-strong);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.92);
@@ -1838,7 +1841,7 @@ progress.focus-progress-ring::-moz-progress-bar {
   color: var(--lm-paper-text);
   box-shadow: 0 12px 32px rgba(34, 30, 24, 0.12), 0 2px 6px rgba(34, 30, 24, 0.05);
   font-size: 12px;
-  transform-origin: top left;
+  transform-origin: bottom left;
   will-change: opacity, transform;
 }
 .focus-timer-panel[data-state='open'] {

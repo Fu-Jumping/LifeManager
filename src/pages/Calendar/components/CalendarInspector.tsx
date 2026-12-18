@@ -1,9 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import dayjs from 'dayjs';
-import type { Course, CourseException, Task, TaskQuadrant, TaskScene } from '../../../types';
+import type { Course, CourseException, Semester, Task, TaskQuadrant, TaskScene } from '../../../types';
 import type { CalendarLayerKey } from './WeekView';
 import { layerOfTask, SCENE_COLOR } from './calendarLayers';
-import { isCourseActiveInWeek, resolveActiveCourseSessionsForWeek } from '../utils';
+import { resolveLogicalDate } from '../../../utils/logicalDate';
+import {
+  findFirstAvailableSlot,
+  isOvernightTimeRange,
+  parseTimeToMinutes,
+  resolveActiveCourseSessionsForWeek,
+  resolveTaskIntervalsOnDate,
+} from '../utils';
 import {
   DSGhostButton,
   DSWeeklySummaryCard,
@@ -39,6 +46,8 @@ type CalendarInspectorProps = {
   weekNum: number;
   startHour: number;
   endHour: number;
+  currentSemester?: Semester;
+  dayStartHour?: number;
   courses: Course[];
   weekTasks: Task[];
   allTasks: Task[];
@@ -64,12 +73,6 @@ type CalendarInspectorProps = {
   onOpenAIAssistant?: () => void;
 };
 
-const parseMinutes = (value?: string): number => {
-  if (!value) return 0;
-  const [hour, minute] = value.split(':').map(Number);
-  return (hour * 60) + minute;
-};
-
 const sceneLabel = (task: Task): string => {
   if (task.scene === 'study') return '学习';
   if (task.scene === 'internship') return '实习';
@@ -85,6 +88,8 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   weekNum,
   startHour,
   endHour,
+  currentSemester,
+  dayStartHour,
   courses,
   weekTasks,
   allTasks,
@@ -112,42 +117,76 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   const [courseNote, setCourseNote] = useState('');
   const [linkedTaskId, setLinkedTaskId] = useState('');
   const [taskTitle, setTaskTitle] = useState('');
+  const activeSemester = currentSemester && !currentSemester.deletedAt ? currentSemester : undefined;
+  const logicalToday = resolveLogicalDate(undefined, dayStartHour);
   const course = selected.type === 'course'
     ? courses.find((item) => item.id === selected.id) ?? null
     : null;
   const task = selected.type === 'task'
-    ? (weekTasks.find((item) => item.id === selected.id)
+    ? (weekTasks.find((item) => item.id === selected.id && !item.deletedAt)
       ?? allTasks.find((item) => item.id === selected.id && !item.deletedAt)
       ?? null)
     : null;
 
   const visibleTasks = useMemo(() => weekTasks.filter((item) => (
-    layers[layerOfTask(item)]
+    !item.deletedAt && layers[layerOfTask(item)]
   )), [weekTasks, layers]);
   const timedTasks = useMemo(() => visibleTasks.filter((item) => Boolean(item.startTime)), [visibleTasks]);
+  const allScheduleTasks = useMemo(() => {
+    const byId = new Map<string, Task>();
+    weekTasks.forEach((item) => {
+      if (!item.deletedAt) byId.set(item.id, item);
+    });
+    allTasks.forEach((item) => {
+      if (!item.deletedAt && item.dateMode !== 'recurring' && !byId.has(item.id)) {
+        byId.set(item.id, item);
+      }
+    });
+    return Array.from(byId.values());
+  }, [allTasks, weekTasks]);
+  const visibleScheduleTimedTasks = useMemo(
+    () => allScheduleTasks.filter((item) => Boolean(item.startTime) && layers[layerOfTask(item)]),
+    [allScheduleTasks, layers],
+  );
   const courseSlots = useMemo(() => (
     layers.courses
-      ? resolveActiveCourseSessionsForWeek(courses, weekDays, weekNum, courseExceptions)
+      ? resolveActiveCourseSessionsForWeek(courses, weekDays, weekNum, courseExceptions, activeSemester)
       : []
-  ), [courses, weekDays, weekNum, courseExceptions, layers.courses]);
+  ), [courses, weekDays, weekNum, courseExceptions, layers.courses, activeSemester]);
 
   const summary = useMemo(() => {
+    const mixMinutes: Record<CalendarLayerKey, number> = {
+      courses: 0,
+      study: 0,
+      work: 0,
+      life: 0,
+    };
     const loads = weekDays.map((day) => {
       const dateStr = day.format('YYYY-MM-DD');
+      const prevDateStr = day.subtract(1, 'day').format('YYYY-MM-DD');
       let minutes = 0;
       courseSlots.forEach((session) => {
         if (session.dateStr === dateStr) {
-          minutes += Math.max(0, parseMinutes(session.endTime) - parseMinutes(session.startTime));
+          const start = parseTimeToMinutes(session.startTime);
+          const end = isOvernightTimeRange(session.startTime, session.endTime)
+            ? 24 * 60
+            : parseTimeToMinutes(session.endTime);
+          const delta = Math.max(0, end - start);
+          minutes += delta;
+          mixMinutes.courses += delta;
+        } else if (session.dateStr === prevDateStr && isOvernightTimeRange(session.startTime, session.endTime)) {
+          const delta = Math.max(0, parseTimeToMinutes(session.endTime));
+          minutes += delta;
+          mixMinutes.courses += delta;
         }
       });
-      timedTasks.forEach((item) => {
-        const matches = item.dateMode === 'range' && item.startDate && item.endDate
-          ? dateStr >= item.startDate && dateStr <= item.endDate
-          : (item.startDate || item.planDate) === dateStr;
-        if (matches && item.startTime) {
-          const end = item.endTime ? parseMinutes(item.endTime) : parseMinutes(item.startTime) + 60;
-          minutes += Math.max(0, end - parseMinutes(item.startTime));
-        }
+      visibleScheduleTimedTasks.forEach((item) => {
+        const layerKey = layerOfTask(item);
+        resolveTaskIntervalsOnDate(item, dateStr, prevDateStr).forEach(([intervalStart, intervalEnd]) => {
+          const delta = Math.max(0, intervalEnd - intervalStart);
+          minutes += delta;
+          mixMinutes[layerKey] += delta;
+        });
       });
       return { dateStr, minutes };
     });
@@ -156,20 +195,10 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
     const peak = Math.max(60, ...loads.map((item) => item.minutes));
     const peakValue = Math.max(...loads.map((item) => item.minutes));
     const peakIndex = loads.findIndex((item) => item.minutes === peakValue);
-    const mix = (Object.keys(LAYER_META) as CalendarLayerKey[]).map((key) => {
-      let minutes = 0;
-      if (key === 'courses') {
-        minutes = courseSlots.reduce((sum, item) => (
-          sum + Math.max(0, parseMinutes(item.endTime) - parseMinutes(item.startTime))
-        ), 0);
-      } else {
-        minutes = timedTasks.filter((item) => layerOfTask(item) === key).reduce((sum, item) => {
-          const end = item.endTime ? parseMinutes(item.endTime) : parseMinutes(item.startTime) + 60;
-          return sum + Math.max(0, end - parseMinutes(item.startTime));
-        }, 0);
-      }
-      return { ...LAYER_META[key], minutes };
-    });
+    const mix = (Object.keys(LAYER_META) as CalendarLayerKey[]).map((key) => ({
+      ...LAYER_META[key],
+      minutes: mixMinutes[key],
+    }));
     return {
       loads,
       totalMins,
@@ -181,7 +210,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
       mix,
       averageHours: totalMins / 7 / 60,
     };
-  }, [weekDays, courseSlots, visibleTasks, timedTasks]);
+  }, [weekDays, courseSlots, visibleScheduleTimedTasks, timedTasks]);
 
   const inspectorColor = course?.color
     || (task ? (task.color || SCENE_COLOR[task.scene || ''] || '#2a8851') : undefined);
@@ -208,7 +237,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   }, [course, courseExceptions, scheduleDate]);
   const linkedTasks = useMemo(() => (
     (course?.linkedTaskIds ?? [])
-      .map((taskId) => allTasks.find((item) => item.id === taskId))
+      .map((taskId) => allTasks.find((item) => item.id === taskId && !item.deletedAt))
       .filter((item): item is Task => Boolean(item))
   ), [allTasks, course?.linkedTaskIds]);
   const availableLinkTasks = useMemo(() => (
@@ -221,36 +250,25 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
 
   const quickSlot = useMemo(() => {
     if (!task || task.startTime) return null;
-    const targetDate = weekDays.some((day) => day.isSame(dayjs(), 'day')) ? dayjs() : weekDays[0];
+    const targetDate = weekDays.some((day) => day.isSame(logicalToday, 'day')) ? logicalToday : weekDays[0];
     const dateStr = targetDate.format('YYYY-MM-DD');
     const duration = Math.max(15, Math.min(180, Math.round(task.estimatedTime || 45)));
-    const busy: Array<[number, number]> = [];
-    resolveActiveCourseSessionsForWeek(courses, weekDays, weekNum, courseExceptions).forEach((session) => {
-      if (session.dateStr === dateStr) {
-        busy.push([parseMinutes(session.startTime), parseMinutes(session.endTime)]);
-      }
+    const activeSessions = resolveActiveCourseSessionsForWeek(
+      courses,
+      weekDays,
+      weekNum,
+      courseExceptions,
+      activeSemester,
+    );
+    return findFirstAvailableSlot({
+      dateStr,
+      durationMinutes: duration,
+      startHour,
+      endHour,
+      courseSessions: activeSessions,
+      tasks: allScheduleTasks,
     });
-    timedTasks.forEach((entry) => {
-      const matches = entry.dateMode === 'range' && entry.startDate && entry.endDate
-        ? dateStr >= entry.startDate && dateStr <= entry.endDate
-        : (entry.startDate || entry.planDate) === dateStr;
-      if (!matches || !entry.startTime) return;
-      busy.push([
-        parseMinutes(entry.startTime),
-        entry.endTime ? parseMinutes(entry.endTime) : parseMinutes(entry.startTime) + 60,
-      ]);
-    });
-    let slotStart = startHour * 60;
-    for (; slotStart + duration <= endHour * 60; slotStart += 15) {
-      const slotEnd = slotStart + duration;
-      if (!busy.some(([busyStart, busyEnd]) => slotStart < busyEnd && slotEnd > busyStart)) break;
-    }
-    return {
-      date: dateStr,
-      start: `${String(Math.floor(slotStart / 60)).padStart(2, '0')}:${String(slotStart % 60).padStart(2, '0')}`,
-      end: `${String(Math.floor((slotStart + duration) / 60)).padStart(2, '0')}:${String((slotStart + duration) % 60).padStart(2, '0')}`,
-    };
-  }, [courseExceptions, courses, endHour, startHour, task, timedTasks, weekDays, weekNum]);
+  }, [activeSemester, allScheduleTasks, courseExceptions, courses, endHour, logicalToday, startHour, task, weekDays, weekNum]);
 
   useEffect(() => {
     setCourseNote(course?.note ?? '');
@@ -277,7 +295,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
           {weekDays.map((day, index) => (
             <div
               key={day.format('YYYY-MM-DD')}
-              className={`cal-ov-bar${day.isSame(dayjs(), 'day') ? ' is-today' : ''}`}
+              className={`cal-ov-bar${day.isSame(logicalToday, 'day') ? ' is-today' : ''}`}
               title={`${WEEKDAY_LABELS[day.day()]}：${(summary.loads[index].minutes / 60).toFixed(1)} 小时`}
             >
               <span className="cal-ov-bar__val">{summary.loads[index].minutes ? (summary.loads[index].minutes / 60).toFixed(1) : '0'}</span>
@@ -518,10 +536,16 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
           <div className="cal-prop"><span className="cal-prop__label">状态</span><span className="cal-prop__value">{task.status === 'completed' ? '已完成' : '待完成'}</span></div>
         </div>
         <div className="cal-insp-actions">
-          {isBacklog && quickSlot ? (
-            <button type="button" className="cal-mini-btn cal-mini-btn--primary" onClick={() => onQuickSchedule(task)}>
-              排入 {quickSlot.date.slice(5).replace('-', '/')} {quickSlot.start}–{quickSlot.end}
-            </button>
+          {isBacklog ? (
+            quickSlot ? (
+              <button type="button" className="cal-mini-btn cal-mini-btn--primary" onClick={() => onQuickSchedule(task)}>
+                排入 {quickSlot.date.slice(5).replace('-', '/')} {quickSlot.start}–{quickSlot.end}
+              </button>
+            ) : (
+              <button type="button" className="cal-mini-btn" onClick={() => onQuickSchedule(task)}>
+                今日已排满
+              </button>
+            )
           ) : (
             <button type="button" className="cal-mini-btn cal-mini-btn--primary" onClick={() => onTaskEdit(task)}>编辑任务</button>
           )}

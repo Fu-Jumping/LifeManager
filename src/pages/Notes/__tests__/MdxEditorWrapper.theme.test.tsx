@@ -202,8 +202,8 @@ describe('MdxEditorWrapper theme and state binding', () => {
     fireEvent.click(screen.getByText('实时预览'));
 
     expect(screen.getByTestId('markdown-read-renderer')).toHaveAttribute('data-markdown', '# 只读');
-    expect(screen.queryByTestId('mdx')).not.toBeInTheDocument();
-    expect(container.querySelector('.notes-editor-surface-inner')).not.toBeInTheDocument();
+    expect(screen.getByTestId('mdx')).not.toBeVisible();
+    expect(container.querySelector('.notes-editor-surface-inner')).toHaveAttribute('hidden');
     expect(onChange).not.toHaveBeenCalled();
   });
 
@@ -279,5 +279,36 @@ describe('MdxEditorWrapper theme and state binding', () => {
     );
 
     expect(container.querySelector('.notes-statusbar')).toHaveTextContent('字符: 7 · 约 1 分钟');
+  });
+
+  it('preserves view mode when fileName changes via in-place rename with stable sessionKey', () => {
+    isDarkMode = false;
+    const { rerender } = render(
+      <MdxEditorWrapper
+        sessionKey="session-1"
+        markdown="# 正文"
+        fileName="C:\\notes\\old.md"
+        onChange={() => {}}
+        isSaving={false}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '实时排版' }));
+    fireEvent.click(screen.getByText('Markdown 源码'));
+    expect(screen.getByLabelText('Markdown 源码')).toBeInTheDocument();
+
+    // In-place rename updates fileName while keeping sessionKey unchanged
+    rerender(
+      <MdxEditorWrapper
+        sessionKey="session-1"
+        markdown="# 正文"
+        fileName="C:\\notes\\new.md"
+        onChange={() => {}}
+        isSaving={false}
+      />,
+    );
+
+    expect(screen.getByDisplayValue('new')).toBeInTheDocument();
+    expect(screen.getByLabelText('Markdown 源码')).toBeInTheDocument();
   });
 });

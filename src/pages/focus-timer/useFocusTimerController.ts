@@ -1,4 +1,5 @@
 import React from 'react';
+import type { FocusSessionLastEvent } from '../../shared/focusSessionTypes';
 import type {
   FocusSelection,
   FocusTimerMode,
@@ -59,15 +60,42 @@ export const useFocusTimerController = (
   const defaultDurationMinutes = Math.max(1, options.defaultDurationMinutes || 25);
   const [modeState, setModeState] = React.useState<FocusTimerMode>(() => readInitialMode());
   const [customMinutes, setCustomMinutesState] = React.useState(() => defaultDurationMinutes);
+  const [dismissedCompletedKey, setDismissedCompletedKey] = React.useState<string | null>(null);
   const hasEditedCustomMinutesRef = React.useRef(false);
   const completedEventKeyRef = React.useRef<string | null>(null);
   const phaseChangedEventKeyRef = React.useRef<string | null>(null);
+  const prevLastEventRef = React.useRef<FocusSessionLastEvent | null>(null);
 
   const mode = modeState;
   const snapshot = bridge.snapshot ?? focusSessionFallbackSnapshot;
-  const isSharedSessionVisible = snapshot.status !== 'idle';
+  const latestSnapshotRef = React.useRef(snapshot);
+
+  React.useEffect(() => {
+    latestSnapshotRef.current = snapshot;
+  }, [snapshot]);
+
+  const isSessionLocked = snapshot.status === 'running' || snapshot.status === 'paused';
+  const completedKey = snapshot.status === 'completed'
+    ? `${snapshot.completedAtMs ?? 'completed'}:${snapshot.startedAtMs ?? 'unknown'}`
+    : null;
+  const isCompletedVisible = snapshot.status === 'completed'
+    && completedKey !== null
+    && dismissedCompletedKey !== completedKey;
+  const isSharedSessionVisible = isSessionLocked || isCompletedVisible;
   const idleInitialTimeSeconds = resolveInitialSeconds(mode, customMinutes, defaultDurationMinutes);
   const canStart = canStartFocus(options.selection);
+
+  const dismissCompleted = React.useCallback(() => {
+    if (completedKey) {
+      setDismissedCompletedKey(completedKey);
+    }
+  }, [completedKey]);
+
+  React.useEffect(() => {
+    if (snapshot.status !== 'completed') {
+      setDismissedCompletedKey(null);
+    }
+  }, [snapshot.status]);
 
   React.useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -76,9 +104,22 @@ export const useFocusTimerController = (
   }, [mode]);
 
   React.useEffect(() => {
-    if (isSharedSessionVisible || hasEditedCustomMinutesRef.current) return;
+    if (isSessionLocked || hasEditedCustomMinutesRef.current) return;
     setCustomMinutesState(defaultDurationMinutes);
-  }, [defaultDurationMinutes, isSharedSessionVisible]);
+  }, [defaultDurationMinutes, isSessionLocked]);
+
+  const buildIdlePreviewPayload = React.useCallback(() => ({
+    mode,
+    customMinutes,
+    initialTimeSeconds: idleInitialTimeSeconds,
+    remainingSeconds: idleInitialTimeSeconds,
+    selection: options.selection,
+  }), [customMinutes, idleInitialTimeSeconds, mode, options.selection]);
+
+  React.useEffect(() => {
+    if (snapshot.status !== 'idle') return;
+    void window.electronAPI?.focusSessionSetIdlePreview?.(buildIdlePreviewPayload());
+  }, [buildIdlePreviewPayload, snapshot.status]);
 
   const reset = React.useCallback(() => {
     if (snapshot.status === 'running' || snapshot.status === 'paused') {
@@ -108,23 +149,34 @@ export const useFocusTimerController = (
 
     phaseChangedEventKeyRef.current = eventKey;
     options.playSfx('break');
+    options.onSessionCompleted?.();
   }, [options, snapshot.cycle, snapshot.lastEvent, snapshot.startedAtMs]);
 
+  React.useEffect(() => {
+    const prevLastEvent = prevLastEventRef.current;
+    prevLastEventRef.current = snapshot.lastEvent;
+    if (snapshot.lastEvent !== 'stopped' || prevLastEvent === 'stopped') return;
+    options.onSessionCompleted?.();
+  }, [options, snapshot.lastEvent]);
+
   const setMode = React.useCallback((nextMode: FocusTimerMode) => {
-    if (isSharedSessionVisible) return;
+    if (isSessionLocked) return;
+    dismissCompleted();
     setModeState(nextMode);
-  }, [isSharedSessionVisible]);
+  }, [dismissCompleted, isSessionLocked]);
 
   const setCustomMinutes = React.useCallback((minutes: number) => {
-    if (isSharedSessionVisible) return;
+    if (isSessionLocked) return;
+    dismissCompleted();
     hasEditedCustomMinutesRef.current = true;
     setCustomMinutesState(Math.max(1, Math.floor(minutes || 1)));
-  }, [isSharedSessionVisible]);
+  }, [dismissCompleted, isSessionLocked]);
 
   const setSelection = React.useCallback((selection: FocusSelection) => {
-    if (snapshot.status === 'running' || snapshot.status === 'paused') return;
+    if (isSessionLocked) return;
+    dismissCompleted();
     options.onSelectionChange(selection);
-  }, [options, snapshot.status]);
+  }, [dismissCompleted, isSessionLocked, options]);
 
   const start = React.useCallback(async () => {
     if (snapshot.status === 'paused') {
@@ -140,6 +192,7 @@ export const useFocusTimerController = (
       return;
     }
 
+    dismissCompleted();
     options.playSfx('start');
     await bridge.start({
       mode,
@@ -152,6 +205,7 @@ export const useFocusTimerController = (
   }, [
     bridge,
     customMinutes,
+    dismissCompleted,
     idleInitialTimeSeconds,
     mode,
     options,
@@ -170,17 +224,36 @@ export const useFocusTimerController = (
 
   const requestStop = React.useCallback(() => {
     if (snapshot.status !== 'running' && snapshot.status !== 'paused') return;
-    const isOnBreak = Boolean(snapshot.cycle && snapshot.cycle.phase !== 'focus');
     options.confirmStop({
       onOk: async () => {
         options.playSfx('end');
-        if (!isOnBreak && snapshot.elapsedMs < 60_000) {
+        const latestBeforeStop = latestSnapshotRef.current;
+        const stoppedSnapshot = await bridge.stop({ save: true });
+        const resolvedCycle = stoppedSnapshot.cycle ?? latestBeforeStop.cycle;
+        const resolvedIsOnBreak = Boolean(resolvedCycle && resolvedCycle.phase !== 'focus');
+        const resolvedElapsedMs = stoppedSnapshot.elapsedMs > 0
+          ? stoppedSnapshot.elapsedMs
+          : latestBeforeStop.elapsedMs;
+        if (!resolvedIsOnBreak && resolvedElapsedMs < 60_000) {
           options.onInfo('时间太短，不保存记录');
         }
-        await bridge.stop({ save: true });
       },
     });
-  }, [bridge, options, snapshot.cycle, snapshot.elapsedMs, snapshot.status]);
+  }, [bridge, options, snapshot.status]);
+
+  const showFloating = React.useCallback(async () => {
+    if (snapshot.status === 'idle') {
+      await window.electronAPI?.focusSessionSetIdlePreview?.(buildIdlePreviewPayload());
+    }
+    return bridge.showFloating();
+  }, [bridge, buildIdlePreviewPayload, snapshot.status]);
+
+  const toggleFloating = React.useCallback(async () => {
+    if (snapshot.status === 'idle') {
+      await window.electronAPI?.focusSessionSetIdlePreview?.(buildIdlePreviewPayload());
+    }
+    return bridge.toggleFloating();
+  }, [bridge, buildIdlePreviewPayload, snapshot.status]);
 
   const rejectExternalStartIfBusy = React.useCallback((): boolean => {
     if (snapshot.status === 'running' || snapshot.status === 'paused') {
@@ -237,7 +310,7 @@ export const useFocusTimerController = (
     requestStop,
     reset,
     rejectExternalStartIfBusy,
-    showFloating: bridge.showFloating,
-    toggleFloating: bridge.toggleFloating,
+    showFloating,
+    toggleFloating,
   };
 };

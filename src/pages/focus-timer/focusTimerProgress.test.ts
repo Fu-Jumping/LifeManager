@@ -81,4 +81,30 @@ describe('getFocusTimerProgress', () => {
       timeSeconds: 450,
     })).toBeCloseTo(0.75, 5);
   });
+
+  it('已完成态（completed）无论何种模式均返回满环进度 1，避免显示为空环', () => {
+    expect(getFocusTimerProgress({
+      mode: 'pomodoro',
+      hasStarted: false,
+      initialTimeSeconds: 1500,
+      timeSeconds: 0,
+      status: 'completed',
+    })).toBe(1);
+
+    expect(getFocusTimerProgress({
+      mode: 'custom',
+      hasStarted: false,
+      initialTimeSeconds: 900,
+      timeSeconds: 0,
+      status: 'completed',
+    })).toBe(1);
+
+    expect(getFocusTimerProgress({
+      mode: 'stopwatch',
+      hasStarted: false,
+      initialTimeSeconds: 0,
+      timeSeconds: 0,
+      status: 'completed',
+    })).toBe(1);
+  });
 });

@@ -158,6 +158,12 @@
   }
 }
 
+.sleep-csv-preview {
+  max-height: 280px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .sleep-csv-preview .ant-table-wrapper,
 .sleep-csv-preview table {
   font-family: var(--lm-paper-font);

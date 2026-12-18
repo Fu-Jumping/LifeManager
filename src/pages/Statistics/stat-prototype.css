@@ -176,6 +176,9 @@
 .stat-shell .wb-topbar .tm-tablist > .seg-thumb {
   border-radius: 7px !important;
 }
+.stat-shell .wb-topbar .tm-tablist > .seg-thumb[hidden] {
+  display: none;
+}
 .stat-shell .wb-topbar .tm-tablist .tm-tab {
   border-radius: 7px !important;
   padding: 5px 11px;
@@ -931,6 +934,9 @@
 }
 .stat-shell .stat-tooltip.is-visible {
   opacity: 1;
+}
+.stat-shell .stat-tooltip.is-bottom {
+  transform: translate(-50%, 10px);
 }
 .stat-shell .stat-tooltip strong {
   display: block;

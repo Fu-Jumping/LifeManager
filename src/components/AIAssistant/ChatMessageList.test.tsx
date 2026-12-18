@@ -1685,4 +1685,62 @@ describe('ChatMessageList 工具调用明细、存入笔记与待确认操作卡
     expect(children[3]).toHaveAttribute('data-message-id', 'msg-ctx-u2');
     expect(children[3]).not.toHaveClass('aiwb-msg--context-excluded');
   });
+
+  it('passes busyAgentRunIds and busyProposalIds to approval and proposal cards (AI-07)', () => {
+    const pendingRun: AgentPendingRunSummary = {
+      runId: 'run-busy-1',
+      sessionId: 'session-1',
+      assistantMessageId: 'msg-busy-a1',
+      status: 'awaiting_approval',
+      expiresAt: '2026-12-17T12:00:00.000Z',
+      createdAt: '2026-12-17T10:00:00.000Z',
+      updatedAt: '2026-12-17T10:00:00.000Z',
+      pendingActions: [
+        {
+          toolCallId: 'tc-1',
+          toolName: 'task.create',
+          riskTier: 'tier_b',
+          label: '新建任务',
+          summary: '创建任务',
+          args: { title: '测试' },
+          expectedVersions: [],
+          idempotencyKey: 'idem-1',
+        },
+      ],
+    };
+    const msgWithAction: AIChatMessage = {
+      id: 'msg-busy-a1',
+      sessionId: 'session-1',
+      role: 'assistant',
+      createdAt: '2026-12-17T10:00:00.000Z',
+      status: 'complete',
+      blocks: [{ kind: 'action-proposal', proposalIds: [proposal.id] }],
+    };
+
+    render(
+      <ChatMessageList
+        messages={[msgWithAction]}
+        proposals={[proposal]}
+        executions={[]}
+        runtimeMode="standard"
+        pendingAgentRuns={[pendingRun]}
+        busyAgentRunIds={new Set(['run-busy-1'])}
+        busyProposalIds={new Set([proposal.id])}
+        onConfirmAllCandidates={vi.fn()}
+        onIgnoreAllCandidates={vi.fn()}
+        onInspect={vi.fn()}
+        onConfirmProposal={vi.fn()}
+        onRejectProposal={vi.fn()}
+        onUndoExecution={vi.fn()}
+        onAnswerClarification={vi.fn()}
+        onApproveAgentRun={vi.fn()}
+        onRejectAgentRun={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: '确认执行' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '取消操作' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '确认' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '拒绝' })).toBeDisabled();
+  });
 });

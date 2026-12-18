@@ -1,0 +1,254 @@
+import '@testing-library/jest-dom';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { App as AntdApp } from 'antd';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Habit } from '../types';
+import HabitForm from './HabitForm';
+
+if (!window.matchMedia) {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  });
+}
+
+if (!(globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver) {
+  (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
+const selectAntdOption = async (combobox: HTMLElement, optionText: string) => {
+  fireEvent.mouseDown(combobox);
+  await waitFor(() => {
+    const match = Array.from(document.querySelectorAll('.ant-select-item-option')).find(
+      (node) => node.textContent?.trim() === optionText,
+    );
+    expect(match).toBeTruthy();
+  });
+  const option = Array.from(document.querySelectorAll('.ant-select-item-option')).find(
+    (node) => node.textContent?.trim() === optionText,
+  ) as HTMLElement;
+  fireEvent.click(option);
+};
+
+const renderHabitForm = (props: Partial<React.ComponentProps<typeof HabitForm>> = {}) => {
+  const onCancel = props.onCancel ?? vi.fn();
+  const onSave = props.onSave ?? vi.fn();
+  return {
+    onCancel,
+    onSave,
+    ...render(
+      <AntdApp>
+        <HabitForm
+          visible={props.visible ?? true}
+          onCancel={onCancel}
+          onSave={onSave}
+          initialValues={props.initialValues ?? null}
+        />
+      </AntdApp>,
+    ),
+  };
+};
+
+describe('HabitForm validation, field reset, and submit lock (HAB-07)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('rejects whitespace-only title and trims valid title on submit', async () => {
+    const onSave = vi.fn();
+    renderHabitForm({ onSave });
+
+    const titleInput = screen.getByPlaceholderText('例如：早起、阅读、喝水');
+    fireEvent.change(titleInput, { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    expect(await screen.findByText('请输入名称')).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.change(titleInput, { target: { value: '  晨跑  ' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: '晨跑',
+          type: 'boolean',
+          goal: 1,
+        }),
+      );
+    });
+  });
+
+  it('requires goal > 0 for count/time habits and resets goal to 1 when switching back to boolean', async () => {
+    const onSave = vi.fn();
+    renderHabitForm({ onSave });
+
+    fireEvent.change(screen.getByPlaceholderText('例如：早起、阅读、喝水'), {
+      target: { value: '喝水' },
+    });
+
+    const comboboxes = screen.getAllByRole('combobox');
+    await selectAntdOption(comboboxes[0], '计数 (次/个)');
+
+    const goalSpin = screen.getByRole('spinbutton');
+    fireEvent.change(goalSpin, { target: { value: '5' } });
+    expect((goalSpin as HTMLInputElement).value).toBe('5');
+
+    fireEvent.change(goalSpin, { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(await screen.findByText('目标数值必须大于 0')).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+
+    // 切回打钩类型，目标值重置为 1 且可直接保存
+    await selectAntdOption(comboboxes[0], '打钩 (是/否)');
+
+    await waitFor(() => {
+      expect((screen.getByRole('spinbutton') as HTMLInputElement).value).toBe('1');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'boolean',
+          goal: 1,
+        }),
+      );
+    });
+  });
+
+  it('clears frequencyDays/frequencyInterval when switching frequencyType and validates weekly/monthly/custom', async () => {
+    const onSave = vi.fn();
+    const editingWeekly: Habit = {
+      id: 'h-weekly',
+      title: '周练',
+      type: 'boolean',
+      goal: 1,
+      unit: '次',
+      frequency: { type: 'weekly', days: [1, 3] },
+      archived: false,
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+
+    renderHabitForm({ onSave, initialValues: editingWeekly });
+
+    const comboboxes = screen.getAllByRole('combobox');
+    const frequencySelect = comboboxes[1];
+
+    // 从每周切换为每月：必须清空原 [1, 3]，不串台成每月1日/3日，且未选日期时阻止提交
+    await selectAntdOption(frequencySelect, '每月');
+    expect(await screen.findByText('选择日期')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(await screen.findByText('请至少选择一个日期')).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+
+    // 切换为每周但不选天也阻止提交
+    await selectAntdOption(frequencySelect, '每周');
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(await screen.findByText('请至少选择一天')).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+
+    // 切换为自定义间隔，必须 >= 1
+    await selectAntdOption(frequencySelect, '自定义间隔');
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(await screen.findByText('请输入间隔天数')).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+
+    const intervalSpin = screen.getAllByRole('spinbutton')[1];
+    fireEvent.change(intervalSpin, { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(await screen.findByText('间隔天数必须大于等于 1')).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.change(intervalSpin, { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          frequency: expect.objectContaining({
+            type: 'custom',
+            interval: 3,
+            days: undefined,
+          }),
+        }),
+      );
+    });
+  });
+
+  it('resets form fields before populating when reopened and locks submit button while saving', async () => {
+    let resolveSave: (() => void) | null = null;
+    const onSave = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+
+    const editing: Habit = {
+      id: 'h-edit',
+      title: '旧习惯',
+      type: 'count',
+      goal: 8,
+      unit: '杯',
+      frequency: { type: 'weekly', days: [2] },
+      archived: false,
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+
+    const { rerender } = render(
+      <AntdApp>
+        <HabitForm visible onCancel={vi.fn()} onSave={onSave} initialValues={editing} />
+      </AntdApp>,
+    );
+
+    expect(screen.getByDisplayValue('旧习惯')).toBeInTheDocument();
+
+    // 关闭后以新建态重新打开，应 resetFields 清除旧编辑态字段
+    rerender(
+      <AntdApp>
+        <HabitForm visible={false} onCancel={vi.fn()} onSave={onSave} initialValues={null} />
+      </AntdApp>,
+    );
+    rerender(
+      <AntdApp>
+        <HabitForm visible onCancel={vi.fn()} onSave={onSave} initialValues={null} />
+      </AntdApp>,
+    );
+
+    const titleInput = screen.getByPlaceholderText('例如：早起、阅读、喝水') as HTMLInputElement;
+    expect(titleInput.value).toBe('');
+
+    fireEvent.change(titleInput, { target: { value: '新习惯' } });
+    const saveBtn = screen.getByRole('button', { name: '保存' });
+    fireEvent.click(saveBtn);
+    fireEvent.click(saveBtn);
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledTimes(1);
+    });
+    expect(saveBtn).toBeDisabled();
+
+    await act(async () => {
+      resolveSave?.();
+    });
+
+    await waitFor(() => {
+      expect(saveBtn).not.toBeDisabled();
+    });
+  });
+});

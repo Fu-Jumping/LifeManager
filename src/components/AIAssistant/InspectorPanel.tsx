@@ -97,6 +97,9 @@ export interface InspectorPanelProps {
   onRejectProposal: (proposalId: string) => void;
   onUndoExecution: (executionId: string) => void;
   pendingAgentRuns?: AgentPendingRunSummary[];
+  busyAgentRunIds?: ReadonlySet<string>;
+  busyProposalIds?: ReadonlySet<string>;
+  busyExecutionIds?: ReadonlySet<string>;
   onApproveAgentRun?: (input: AgentPendingApprovalApproveInput) => void;
   onRejectAgentRun?: (runId: string) => void;
   agentConflictByRunId?: Record<string, string>;
@@ -602,6 +605,9 @@ export const InspectorPanel = memo(function InspectorPanel ({
   onRejectProposal,
   onUndoExecution,
   pendingAgentRuns,
+  busyAgentRunIds,
+  busyProposalIds,
+  busyExecutionIds,
   onApproveAgentRun,
   onRejectAgentRun,
   agentConflictByRunId,
@@ -851,6 +857,7 @@ export const InspectorPanel = memo(function InspectorPanel ({
           <AgentPendingApprovalCard
             key={run.runId}
             pendingRun={run}
+            busy={busyAgentRunIds?.has(run.runId)}
             conflictMessage={agentConflictByRunId?.[run.runId]}
             onApprove={onApproveAgentRun ?? NOOP_APPROVE_AGENT_RUN}
             onReject={onRejectAgentRun ?? NOOP_REJECT_AGENT_RUN}
@@ -862,6 +869,8 @@ export const InspectorPanel = memo(function InspectorPanel ({
             proposals={visibleProposals}
             executions={executions}
             selectedProposalId={selection?.proposalId}
+            busyProposalIds={busyProposalIds}
+            busyExecutionIds={busyExecutionIds}
             onConfirm={onConfirmProposal}
             onReject={onRejectProposal}
             onUndo={onUndoExecution}
@@ -873,6 +882,8 @@ export const InspectorPanel = memo(function InspectorPanel ({
         proposals={visibleProposals}
         executions={executions}
         selectedProposalId={selection?.proposalId}
+        busyProposalIds={busyProposalIds}
+        busyExecutionIds={busyExecutionIds}
         onConfirm={onConfirmProposal}
         onReject={onRejectProposal}
         onUndo={onUndoExecution}

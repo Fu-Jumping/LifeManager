@@ -17,6 +17,81 @@ interface BlockItemProps {
   placeholder?: string;
 }
 
+type BlockShortcutMatch = {
+  type: BlockType;
+  content: string;
+  prefixLength: number;
+  checked?: boolean;
+};
+
+const matchParagraphShortcut = (text: string): BlockShortcutMatch | null => {
+  if (/^###(?:\s|\u00A0)/.test(text)) {
+    return { type: 'h3', content: text.substring(4), prefixLength: 4 };
+  }
+  if (/^##(?:\s|\u00A0)/.test(text)) {
+    return { type: 'h2', content: text.substring(3), prefixLength: 3 };
+  }
+  if (/^#(?:\s|\u00A0)/.test(text)) {
+    return { type: 'h1', content: text.substring(2), prefixLength: 2 };
+  }
+  if (/^- \[ \](?:\s|\u00A0)/.test(text)) {
+    return { type: 'checkbox', content: text.substring(6), prefixLength: 6, checked: false };
+  }
+  if (/^- \[[xX]\](?:\s|\u00A0)/.test(text)) {
+    return { type: 'checkbox', content: text.substring(6), prefixLength: 6, checked: true };
+  }
+  if (/^(?:-|\*)(?:\s|\u00A0)/.test(text)) {
+    return { type: 'ul', content: text.substring(2), prefixLength: 2 };
+  }
+  const olMatch = text.match(/^(\d+\.(?:\s|\u00A0))/);
+  if (olMatch) {
+    return {
+      type: 'ol',
+      content: text.slice(olMatch[1].length),
+      prefixLength: olMatch[1].length,
+    };
+  }
+  return null;
+};
+
+const placeCaretAtOffset = (el: HTMLElement, offset: number) => {
+  const selection = window.getSelection();
+  if (!selection) return;
+  const range = document.createRange();
+  const targetOffset = Math.max(0, Math.floor(offset));
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  let remaining = targetOffset;
+
+  while (node) {
+    const len = (node.textContent ?? '').length;
+    if (remaining <= len) {
+      break;
+    }
+    remaining -= len;
+    node = walker.nextNode();
+  }
+
+  if (node) {
+    range.setStart(node, Math.min(remaining, (node.textContent ?? '').length));
+    range.collapse(true);
+  } else {
+    range.selectNodeContents(el);
+    range.collapse(false);
+  }
+
+  try {
+    if (typeof selection.removeAllRanges === 'function') {
+      selection.removeAllRanges();
+    }
+    if (typeof selection.addRange === 'function') {
+      selection.addRange(range);
+    }
+  } catch {
+    void 0;
+  }
+};
+
 const BlockItem: React.FC<BlockItemProps> = ({
   block,
   index,
@@ -32,6 +107,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
   placeholder,
 }) => {
   const contentRef = useRef<HTMLDivElement>(null);
+  const pendingShortcutCaretRef = useRef<number | null>(null);
   const authorizedImageSrc = useAuthorizedLocalMediaUrl(block.src);
 
   // Set initial content and update if block.id changes (recycling component)
@@ -39,13 +115,24 @@ const BlockItem: React.FC<BlockItemProps> = ({
     if (block.type === 'image') return;
     const el = contentRef.current;
     if (!el) return;
-    if (block.content === el.innerHTML) return;
 
-    const isActive = document.activeElement === el;
-    const isEmpty = el.innerHTML === '' && (el.textContent ?? '') === '';
+    const hasPendingShortcutCaret = pendingShortcutCaretRef.current !== null;
+    if (block.content !== el.innerHTML) {
+      const isActive = document.activeElement === el;
+      const isEmpty = el.innerHTML === '' && (el.textContent ?? '') === '';
 
-    if (!isActive || isEmpty) {
-      el.innerHTML = block.content;
+      if (!isActive || isEmpty || hasPendingShortcutCaret) {
+        el.innerHTML = block.content;
+        const nextEmpty = !block.content || block.content === '<br>' || block.content === '<br/>' || block.content.trim() === '';
+        el.setAttribute('data-empty', nextEmpty ? 'true' : 'false');
+      }
+    }
+
+    if (hasPendingShortcutCaret) {
+      const nextCaretOffset = pendingShortcutCaretRef.current ?? 0;
+      pendingShortcutCaretRef.current = null;
+      el.focus();
+      placeCaretAtOffset(el, nextCaretOffset);
     }
   }, [block.id, block.type, block.content]);
 
@@ -58,52 +145,44 @@ const BlockItem: React.FC<BlockItemProps> = ({
     const isEmpty = !newContent || newContent === '<br>' || newContent === '<br/>' || newContent.trim() === '';
     e.currentTarget.setAttribute('data-empty', isEmpty ? 'true' : 'false');
 
-    if (newContent !== block.content) {
-         updateBlock(block.id, { content: newContent });
-    }
-    
     const text = e.currentTarget.textContent || '';
-    
+
     if (block.type === 'p') {
-      // H1: "# "
-      if (text.startsWith('# ') || text.startsWith('#\u00A0')) {
-         updateBlock(block.id, { type: 'h1', content: text.substring(2) });
-         return;
+      const shortcut = matchParagraphShortcut(text);
+      if (shortcut) {
+        let caretOffset = text.length;
+        try {
+          const selection = window.getSelection();
+          if (selection && selection.rangeCount > 0) {
+            const range = selection.getRangeAt(0);
+            if (range?.endContainer && e.currentTarget.contains(range.endContainer)) {
+              const preRange = range.cloneRange();
+              preRange.selectNodeContents(e.currentTarget);
+              preRange.setEnd(range.endContainer, range.endOffset);
+              caretOffset = preRange.toString().length;
+            }
+          }
+        } catch {
+          caretOffset = text.length;
+        }
+
+        const nextCaretOffset = Math.max(0, caretOffset - shortcut.prefixLength);
+        pendingShortcutCaretRef.current = nextCaretOffset;
+        e.currentTarget.textContent = shortcut.content;
+        e.currentTarget.setAttribute('data-empty', shortcut.content.trim() === '' ? 'true' : 'false');
+        placeCaretAtOffset(e.currentTarget, nextCaretOffset);
+
+        updateBlock(block.id, {
+          type: shortcut.type,
+          content: shortcut.content,
+          ...(shortcut.checked !== undefined ? { checked: shortcut.checked } : {}),
+        });
+        return;
       }
-      
-      // H2: "## "
-      if (text.startsWith('## ') || text.startsWith('##\u00A0')) {
-         updateBlock(block.id, { type: 'h2', content: text.substring(3) });
-         return;
-      }
-      
-      // H3: "### "
-      if (text.startsWith('### ') || text.startsWith('###\u00A0')) {
-         updateBlock(block.id, { type: 'h3', content: text.substring(4) });
-         return;
-      }
-      
-      // UL: "- " or "* "
-      if (text.startsWith('- ') || text.startsWith('-\u00A0') || text.startsWith('* ') || text.startsWith('*\u00A0')) {
-         updateBlock(block.id, { type: 'ul', content: text.substring(2) });
-         return;
-      }
-      
-      // OL: "1. "
-      if (text.match(/^\d+\.(\s|\u00A0)/)) {
-         updateBlock(block.id, { type: 'ol', content: text.replace(/^\d+\.(\s|\u00A0)/, '') });
-         return;
-      }
-      
-      // Checkbox: "- [ ] "
-      if (text.startsWith('- [ ] ') || text.startsWith('- [ ]\u00A0')) {
-          updateBlock(block.id, { type: 'checkbox', content: text.substring(6), checked: false });
-          return;
-      }
-      if (text.startsWith('- [x] ') || text.startsWith('- [x]\u00A0')) {
-          updateBlock(block.id, { type: 'checkbox', content: text.substring(6), checked: true });
-          return;
-      }
+    }
+
+    if (newContent !== block.content) {
+      updateBlock(block.id, { content: newContent });
     }
   };
 

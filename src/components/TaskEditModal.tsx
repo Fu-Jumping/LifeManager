@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Form, Select, DatePicker, message, Popconfirm } from 'antd';
 import dayjs from 'dayjs';
 import { v4 as uuidv4 } from 'uuid';
@@ -50,6 +50,28 @@ interface TaskEditModalProps {
   initialEndTime?: string;
 }
 
+const resolveTimeRange = (
+  startTime?: string,
+  endTime?: string,
+  estimatedTime?: number,
+): [dayjs.Dayjs, dayjs.Dayjs] | undefined => {
+  if (!startTime) return undefined;
+  const parsedStart = dayjs(startTime, 'HH:mm');
+  if (!parsedStart.isValid()) return undefined;
+  if (endTime) {
+    const parsedEnd = dayjs(endTime, 'HH:mm');
+    if (parsedEnd.isValid()) {
+      return [parsedStart, parsedEnd];
+    }
+  }
+  const durationMinutes = Math.max(15, Math.round(estimatedTime || 60));
+  const candidateEnd = parsedStart.add(durationMinutes, 'minute');
+  const resolvedEnd = candidateEnd.isAfter(parsedStart, 'day')
+    ? parsedStart.endOf('day')
+    : candidateEnd;
+  return [parsedStart, resolvedEnd];
+};
+
 const TaskEditModal: React.FC<TaskEditModalProps> = ({
   visible,
   onCancel,
@@ -64,48 +86,67 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
   const [description, setDescription] = useState('');
   const [timeMode, setTimeMode] = useState<'all_day' | 'time'>('all_day');
   const { currentTheme } = useTheme();
+  const hasUserChangedColorRef = useRef(false);
+  const initializedKeyRef = useRef<string | null>(null);
+  const currentThemeRef = useRef(currentTheme);
+  currentThemeRef.current = currentTheme;
+  const isRecurringOccurrence = Boolean(task?.occurrenceMeta?.source === 'resolved-recurring-occurrence');
 
   useEffect(() => {
-    if (visible) {
-      if (task) {
-        setDescription(task.description || '');
-        const hasTime = !!(task.startTime && task.endTime);
-        setTimeMode(hasTime ? 'time' : 'all_day');
-        form.setFieldsValue({
-          ...task,
-          timeRange: hasTime
-            ? [dayjs(task.startTime, 'HH:mm'), dayjs(task.endTime, 'HH:mm')]
-            : undefined,
-          dateConfig: {
-            dateMode: task.dateMode || 'single',
-            startDate: task.startDate || task.planDate,
-            endDate: task.endDate,
-            recurringRule: task.recurringRule,
-            progressConfig: task.progressConfig,
-            projectMeta: task.projectMeta,
-          },
-        });
-      } else {
-        form.resetFields();
-        setDescription('');
-        setTimeMode(initialStartTime ? 'time' : 'all_day');
-        form.setFieldsValue({
-          color: getDefaultTaskColorForTheme(currentTheme),
-          status: 'todo',
-          quadrant: 'q2',
-          scene: 'study',
-          dateConfig: {
-            dateMode: 'single',
-            startDate: initialDate || dayjs().format('YYYY-MM-DD'),
-          },
-          timeRange:
-            initialStartTime && initialEndTime
-              ? [dayjs(initialStartTime, 'HH:mm'), dayjs(initialEndTime, 'HH:mm')]
-              : undefined,
-        });
-      }
+    if (!visible) {
+      hasUserChangedColorRef.current = false;
+      initializedKeyRef.current = null;
+      return;
     }
-  }, [visible, task, initialDate, initialStartTime, initialEndTime, form, currentTheme]);
+
+    const initKey = `${task?.id ?? 'new'}:${initialDate ?? ''}:${initialStartTime ?? ''}:${initialEndTime ?? ''}`;
+    if (initializedKeyRef.current === initKey) {
+      return;
+    }
+    initializedKeyRef.current = initKey;
+    hasUserChangedColorRef.current = false;
+    if (task) {
+      form.resetFields();
+      setDescription(task.description || '');
+      const initialRange = resolveTimeRange(task.startTime, task.endTime, task.estimatedTime);
+      const hasTime = Boolean(initialRange);
+      setTimeMode(hasTime ? 'time' : 'all_day');
+      form.setFieldsValue({
+        ...task,
+        timeRange: initialRange,
+        dateConfig: {
+          dateMode: task.dateMode || 'single',
+          startDate: task.startDate || task.planDate,
+          endDate: task.endDate,
+          recurringRule: task.recurringRule,
+          progressConfig: task.progressConfig,
+          projectMeta: task.projectMeta,
+        },
+      });
+    } else {
+      form.resetFields();
+      setDescription('');
+      const initialRange = resolveTimeRange(initialStartTime, initialEndTime);
+      setTimeMode(initialStartTime ? 'time' : 'all_day');
+      form.setFieldsValue({
+        color: getDefaultTaskColorForTheme(currentThemeRef.current),
+        status: 'todo',
+        quadrant: 'q2',
+        scene: 'study',
+        dateConfig: {
+          dateMode: 'single',
+          startDate: initialDate || dayjs().format('YYYY-MM-DD'),
+        },
+        timeRange: initialRange,
+      });
+    }
+  }, [visible, task, initialDate, initialStartTime, initialEndTime, form]);
+
+  useEffect(() => {
+    if (visible && !task && !hasUserChangedColorRef.current) {
+      form.setFieldValue('color', getDefaultTaskColorForTheme(currentTheme));
+    }
+  }, [currentTheme, form, task, visible]);
 
   const finalizeTaskForSave = (candidate: Task, dateConfig?: any): Task => {
     if (candidate.dateMode !== 'progress' || !candidate.progressConfig) {
@@ -211,7 +252,7 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
     try {
       setIsSaving(true);
       await softDeleteTask(task.id);
-      message.success('任务已移至回收站');
+      message.success(isRecurringOccurrence ? '已跳过此次重复日程' : '任务已移至回收站');
       onSuccess();
     } catch (error) {
       console.error('Delete failed:', error);
@@ -251,15 +292,15 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
           task && (
             <Popconfirm
               key="delete"
-              title="确定要删除此任务吗？"
-              description="任务将被移至回收站，可在 7 天内恢复。"
+              title={isRecurringOccurrence ? '确定跳过此次重复日程吗？' : '确定要删除此任务吗？'}
+              description={isRecurringOccurrence ? '仅跳过该日期的这一次日程，不影响重复规则和其他日期。' : '任务将被移至回收站，可在 7 天内恢复。'}
               onConfirm={handleDelete}
-              okText="删除"
+              okText={isRecurringOccurrence ? '跳过此次' : '删除'}
               cancelText="取消"
               okButtonProps={{ danger: true }}
             >
               <DSButton intent="danger" mode="secondary" icon="trash" className="task-edit-paper-form__delete">
-                删除
+                {isRecurringOccurrence ? '跳过此次' : '删除'}
               </DSButton>
             </Popconfirm>
           ),
@@ -271,7 +312,16 @@ const TaskEditModal: React.FC<TaskEditModalProps> = ({
           </DSButton>,
         ].filter(Boolean)}
       >
-        <Form form={form} layout="vertical" className="task-edit-paper-form">
+        <Form
+          form={form}
+          layout="vertical"
+          className="task-edit-paper-form"
+          onValuesChange={(changedValues) => {
+            if ('color' in changedValues) {
+              hasUserChangedColorRef.current = true;
+            }
+          }}
+        >
           <div className="task-edit-paper-form__grid">
             <section className="task-edit-paper-form__section task-edit-paper-form__main" aria-label="任务内容">
               <Form.Item

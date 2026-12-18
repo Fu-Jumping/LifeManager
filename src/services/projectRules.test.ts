@@ -256,4 +256,36 @@ describe('projectRules', () => {
     expect(secondSync.changed).toBe(false);
     expect(secondSync.task).toBe(firstSync.task);
   });
+
+  it('reopens an auto-completed project on the same day when progress drops below target or target increases', () => {
+    const autoCompleted = syncProjectTask(
+      makeProjectTask({
+        progressConfig: {
+          type: 'count',
+          total: 10,
+          unit: '次',
+          currentCount: 10,
+        },
+        updatedAt: '2026-03-12T09:00:00.000Z',
+      }),
+      '2026-03-12',
+    ).task;
+
+    expect(autoCompleted.projectMeta?.completionSource).toBe('auto');
+
+    const withHigherTarget = {
+      ...autoCompleted,
+      progressConfig: {
+        ...autoCompleted.progressConfig!,
+        total: 15,
+      },
+      updatedAt: '2026-03-12T10:00:00.000Z',
+    };
+
+    const reopenedResult = syncProjectTask(withHigherTarget, '2026-03-12');
+    expect(reopenedResult.reopened).toBe(true);
+    expect(reopenedResult.task.status).toBe('todo');
+    expect(reopenedResult.task.projectMeta?.status).toBe('in_progress');
+    expect(reopenedResult.task.projectMeta?.completionSource).toBeUndefined();
+  });
 });

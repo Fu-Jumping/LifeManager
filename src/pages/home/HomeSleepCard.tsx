@@ -33,8 +33,15 @@ const HomeSleepCard: React.FC<HomeSleepCardProps> = ({ view, onOpenHealth }) => 
   }
 
   const delta = view.yesterdayDeltaMinutes;
-  const deltaDirection = delta === null || delta >= 0 ? 'up' : 'down';
-  const deltaPrefix = delta !== null && delta < 0 ? '比昨天少睡' : '比昨天多睡';
+  const showDeltaTrend = delta !== null && delta !== 0;
+  const deltaDirection = delta !== null && delta < 0 ? 'down' : 'up';
+  const deltaPrefix = delta === null
+    ? '较昨天'
+    : delta === 0
+      ? '较昨天'
+      : delta < 0
+        ? '比昨天少睡'
+        : '比昨天多睡';
 
   return (
     <HomeCardShell
@@ -48,11 +55,13 @@ const HomeSleepCard: React.FC<HomeSleepCardProps> = ({ view, onOpenHealth }) => 
         <div className="lm-home-sleep__value">
           <div className="lm-home-sleep__duration">
             <HomeDuration value={view.duration} size="md" />
-            <img
-              src={deltaDirection === 'up' ? homeV1Assets.trendUpIcon : homeV1Assets.trendDownIcon}
-              alt=""
-              className="lm-home-sleep__trend"
-            />
+            {showDeltaTrend ? (
+              <img
+                src={deltaDirection === 'up' ? homeV1Assets.trendUpIcon : homeV1Assets.trendDownIcon}
+                alt=""
+                className="lm-home-sleep__trend"
+              />
+            ) : null}
           </div>
           {view.bedTime && view.wakeTime ? (
             <DSTimeDivider
@@ -81,7 +90,13 @@ const HomeSleepCard: React.FC<HomeSleepCardProps> = ({ view, onOpenHealth }) => 
       <div className="lm-home-sleep__compare">
         <div className="lm-home-sleep__compare-cell">
           <span className="lm-home-sleep__compare-label">{deltaPrefix}</span>
-          <HomeDuration value={buildHomeDuration(Math.abs(delta ?? 0))} size="sm" />
+          {delta === null ? (
+            <span className="lm-home-delta__fallback">昨天无记录</span>
+          ) : delta === 0 ? (
+            <span className="lm-home-delta__fallback">与昨天持平</span>
+          ) : (
+            <HomeDuration value={buildHomeDuration(Math.abs(delta))} size="sm" />
+          )}
         </div>
         <div className="lm-home-sleep__compare-cell">
           <span className="lm-home-sleep__compare-label">本周平均</span>

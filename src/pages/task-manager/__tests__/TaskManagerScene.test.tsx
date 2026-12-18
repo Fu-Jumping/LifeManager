@@ -1,8 +1,10 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import { message } from 'antd';
 import { describe, expect, it, vi } from 'vitest';
 import TaskManagerScene from '../TaskManagerScene';
+import TaskManagerFilterPanel from '../components/TaskManagerFilterPanel';
 import type { Task } from '../../../types';
 import { homeV1Assets } from '../../../assets/home-v1/homeV1AssetManifest';
 
@@ -920,5 +922,194 @@ describe('TaskManagerScene paper workbench contract', () => {
     const projectBox = screen.getByTestId('task-manager-inspector-project');
     expect(projectBox).toHaveTextContent('3 / 10 篇');
     expect(screen.getByTestId('task-manager-inspector-checkin')).toBeInTheDocument();
+  });
+
+  it('renders an unclassified column in scene-grouped kanban and enables showCompleted in quadrant (TM-01 & TM-12 & TM-13)', () => {
+    const unclassifiedTask = buildTask({ id: 'unclassified-1', title: '无场景任务', scene: undefined });
+    const { rerender } = renderSceneWithState([unclassifiedTask], {
+      activeTab: 'kanban',
+      kanbanGroupBy: 'scene',
+    });
+
+    const otherCol = screen.getByTestId('task-kanban-column-other');
+    expect(otherCol).toBeInTheDocument();
+    expect(within(otherCol).getByText('无场景任务')).toBeInTheDocument();
+    expect(screen.getByTestId('task-manager-kanban-count-other')).toHaveTextContent('1');
+    expect(screen.getByTestId('task-manager-left-rail')).toHaveClass('transient-scrollbars');
+
+    const completedQuadrantTask = buildTask({
+      id: 'q-done-1',
+      title: '象限已完成',
+      status: 'completed',
+      quadrant: 'q1',
+    });
+    rerender(
+      <TaskManagerScene
+        loading={false}
+        loadError={false}
+        viewState={{ ...buildViewState(), activeTab: 'quadrant', showCompleted: true }}
+        filteredTasks={[completedQuadrantTask]}
+        activeTasks={[completedQuadrantTask]}
+        calendarViewTasks={[completedQuadrantTask]}
+        taskOccurrences={[]}
+        progressRecords={[]}
+        settings={null}
+        hasProjectTasks={false}
+        aiContextSummary="当前视图：四象限"
+        onAddTask={vi.fn()}
+        onEditTask={vi.fn()}
+        onViewTask={vi.fn()}
+        onTaskUpdate={vi.fn()}
+        onDeleteTask={vi.fn()}
+        onKanbanDragEnd={vi.fn()}
+        onQuadrantDragEnd={vi.fn()}
+        onOpenRecycleBin={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('task-manager-rail-show-completed-switch')).not.toBeDisabled();
+    expect(within(screen.getByTestId('task-manager-quadrant-q1')).getByText('象限已完成')).toBeInTheDocument();
+  });
+
+  it('blocks reopening a 100% completed project in the inspector and shows skip copy for recurring occurrences (TM-05 & TM-06 & TM-13)', async () => {
+    const warnSpy = vi.spyOn(message, 'warning').mockImplementation(() => (() => {}) as never);
+    const fullProject = buildTask({
+      id: 'proj-full',
+      title: '已满目标项目',
+      status: 'completed',
+      dateMode: 'progress',
+      startDate: '2026-06-01',
+      progressConfig: { type: 'count', total: 5, unit: '次', currentCount: 5 },
+      projectMeta: { kind: 'continuous', status: 'completed', manualStatus: null, completionSource: 'auto' },
+    });
+    const onTaskUpdate = vi.fn();
+
+    const { rerender } = renderSceneWithProps(
+      { selectedTask: fullProject, hasProjectTasks: true, onTaskUpdate },
+      [fullProject],
+    );
+
+    expect(screen.getByTestId('task-manager-inspector-scroll')).toHaveClass('transient-scrollbars');
+
+    fireEvent.click(screen.getByTestId('task-manager-inspector-check'));
+    fireEvent.change(screen.getByTestId('task-manager-inspector-status'), { target: { value: 'in_progress' } });
+
+    expect(onTaskUpdate).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledWith('进度已满，如需重新开启请先调低进度或调大目标');
+    warnSpy.mockRestore();
+
+    const occurrenceTask = buildTask({
+      id: 'rec-1:2026-06-20',
+      title: '每日例会',
+      planDate: '2026-06-20',
+      startDate: '2026-06-20',
+      occurrenceMeta: {
+        taskId: 'rec-1',
+        occurrenceDate: '2026-06-20',
+        effectiveDate: '2026-06-20',
+        source: 'resolved-recurring-occurrence',
+      },
+    });
+    rerender(
+      <TaskManagerScene
+        loading={false}
+        loadError={false}
+        viewState={buildViewState()}
+        filteredTasks={[occurrenceTask]}
+        activeTasks={[occurrenceTask]}
+        calendarViewTasks={[occurrenceTask]}
+        taskOccurrences={[]}
+        progressRecords={[]}
+        settings={null}
+        hasProjectTasks={false}
+        aiContextSummary="当前视图：列表视图"
+        selectedTask={occurrenceTask}
+        onCloseInspector={vi.fn()}
+        onAddTask={vi.fn()}
+        onEditTask={vi.fn()}
+        onViewTask={vi.fn()}
+        onTaskUpdate={vi.fn()}
+        onDeleteTask={vi.fn()}
+        onKanbanDragEnd={vi.fn()}
+        onQuadrantDragEnd={vi.fn()}
+        onOpenRecycleBin={vi.fn()}
+        onTaskRefresh={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('task-manager-inspector-delete')).toHaveTextContent('跳过此次重复日程');
+  });
+
+  it('serializes inspector updates and merges pending title draft when immediately postponing (TM-08)', async () => {
+    const selectedTask = buildTask({
+      id: 'task-serial',
+      title: '旧标题',
+      status: 'todo',
+      dateMode: 'single',
+      planDate: '2026-06-20',
+      startDate: '2026-06-20',
+    });
+
+    const callOrder: Array<{ title: string; planDate?: string }> = [];
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const onTaskUpdate = vi.fn(async (next: Task) => {
+      callOrder.push({ title: next.title, planDate: next.planDate });
+      if (callOrder.length === 1) {
+        await firstGate;
+      }
+    });
+
+    renderSceneWithProps({ selectedTask, onTaskUpdate }, [selectedTask]);
+
+    const titleInput = within(screen.getByTestId('task-manager-right-inspector')).getByLabelText('任务标题');
+    fireEvent.change(titleInput, { target: { value: '新标题' } });
+    fireEvent.blur(titleInput);
+    fireEvent.click(screen.getByTestId('task-manager-inspector-postpone'));
+
+    expect(onTaskUpdate).toHaveBeenCalledTimes(1);
+    releaseFirst();
+
+    await waitFor(() => {
+      expect(onTaskUpdate).toHaveBeenCalledTimes(2);
+    });
+    expect(callOrder[0]).toEqual({ title: '新标题', planDate: '2026-06-20' });
+    expect(callOrder[1]).toEqual({ title: '新标题', planDate: '2026-06-21' });
+  });
+
+  it('clears completed regularStatusFilter when showCompleted turns false (TM-13)', () => {
+    const onShowCompletedChange = vi.fn();
+    const onRegularStatusFilterChange = vi.fn();
+
+    render(
+      <TaskManagerFilterPanel
+        activeView="table"
+        enabledFilterCount={1}
+        hasProjectTasks={false}
+        showCompleted
+        onShowCompletedChange={onShowCompletedChange}
+        kanbanGroupBy="status"
+        onKanbanGroupByChange={vi.fn()}
+        sceneFilter={null}
+        onSceneFilterChange={vi.fn()}
+        quadrantFilter={null}
+        onQuadrantFilterChange={vi.fn()}
+        regularStatusFilter="completed"
+        onRegularStatusFilterChange={onRegularStatusFilterChange}
+        objectTypeFilter="all"
+        onObjectTypeFilterChange={vi.fn()}
+        projectKindFilter={null}
+        onProjectKindFilterChange={vi.fn()}
+        projectStatusFilter={null}
+        onProjectStatusFilterChange={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: '隐藏已完成' }));
+    expect(onShowCompletedChange).toHaveBeenCalledWith(false);
+    expect(onRegularStatusFilterChange).toHaveBeenCalledWith(null);
   });
 });

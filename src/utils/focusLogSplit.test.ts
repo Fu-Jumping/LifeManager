@@ -61,4 +61,80 @@ describe('splitFocusSpanAcrossMidnight', () => {
       },
     ]);
   });
+
+  it('keeps a late-night span before dayStartHour unsplit on the logical day', () => {
+    const logs = splitFocusSpanAcrossMidnight(
+      {
+        date: '2026-12-17',
+        startTime: '23:30',
+        endTime: '01:30',
+        duration: 120,
+        tag: 'Late Study',
+      },
+      { dayStartHour: 3 },
+    );
+
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      date: '2026-12-17',
+      startTime: '23:30',
+      endTime: '01:30',
+      duration: 120,
+    });
+  });
+
+  it('splits at dayStartHour when the span crosses the logical day boundary', () => {
+    const logs = splitFocusSpanAcrossMidnight(
+      {
+        date: '2026-12-17',
+        startTime: '23:30',
+        endTime: '04:00',
+        duration: 270,
+        tag: 'All Nighter',
+      },
+      { dayStartHour: 3 },
+    );
+
+    expect(logs).toHaveLength(2);
+    expect(logs.map((log) => ({
+      date: log.date,
+      startTime: log.startTime,
+      endTime: log.endTime,
+      duration: log.duration,
+    }))).toEqual([
+      {
+        date: '2026-12-17',
+        startTime: '23:30',
+        endTime: '03:00',
+        duration: 210,
+      },
+      {
+        date: '2026-12-18',
+        startTime: '03:00',
+        endTime: '04:00',
+        duration: 60,
+      },
+    ]);
+  });
+
+  it('assigns an early-morning span before dayStartHour to the previous logical day', () => {
+    const logs = splitFocusSpanAcrossMidnight(
+      {
+        date: '2026-12-18',
+        startTime: '01:00',
+        endTime: '02:00',
+        duration: 60,
+        tag: 'After Midnight',
+      },
+      { dayStartHour: 3 },
+    );
+
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({
+      date: '2026-12-17',
+      startTime: '01:00',
+      endTime: '02:00',
+      duration: 60,
+    });
+  });
 });

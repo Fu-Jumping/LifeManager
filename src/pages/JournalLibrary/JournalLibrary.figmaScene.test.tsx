@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom';
-import { message } from 'antd';
+import { App as AntdApp, message } from 'antd';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import JournalLibraryWorkspace from './JournalLibraryWorkspace';
@@ -66,7 +66,11 @@ describe('JournalLibrary prototype workbench scene', () => {
 
   it('uses the 1:1 Notes workbench while preserving journal actions and toast delete notice', async () => {
     const infoSpy = vi.spyOn(message, 'info').mockImplementation(() => undefined as any);
-    const { container } = render(<JournalLibraryWorkspace />);
+    const { container } = render(
+      <AntdApp>
+        <JournalLibraryWorkspace />
+      </AntdApp>,
+    );
 
     const scene = await screen.findByTestId('notes-figma-scene');
     expect(scene).toHaveClass('notes-root', 'notes-shell', 'notes-figma-scene', 'journal-paper-scene');
@@ -116,7 +120,11 @@ describe('JournalLibrary prototype workbench scene', () => {
   });
 
   it('renders the journal tree, search and editor inside the prototype surfaces', async () => {
-    const { container } = render(<JournalLibraryWorkspace />);
+    const { container } = render(
+      <AntdApp>
+        <JournalLibraryWorkspace />
+      </AntdApp>,
+    );
 
     await screen.findByTestId('notes-figma-scene');
     expect(container.querySelector('.notes-tree-scroll')).toBeTruthy();
@@ -131,7 +139,11 @@ describe('JournalLibrary prototype workbench scene', () => {
   });
 
   it('persists mood, star and template actions through real handlers', async () => {
-    render(<JournalLibraryWorkspace />);
+    render(
+      <AntdApp>
+        <JournalLibraryWorkspace />
+      </AntdApp>,
+    );
     await screen.findByTestId('notes-figma-scene');
 
     fireEvent.click(screen.getByRole('button', { name: '切换当日心情' }));
@@ -145,14 +157,24 @@ describe('JournalLibrary prototype workbench scene', () => {
     localStorage.setItem('dailyJournalTemplate', '# 模板');
     fireEvent.click(screen.getByRole('button', { name: '套用或管理日记模板' }));
     fireEvent.click(await screen.findByText('套用日记模板'));
-    expect(hookState.updateDraft).toHaveBeenCalledWith(
-      'G:\\LifeManager\\Journals\\2026\\2026-05-10.md',
-      '# 模板',
-    );
+    expect(hookState.updateDraft).not.toHaveBeenCalled();
+
+    const confirmDialog = await screen.findByRole('dialog');
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: '覆盖当前内容' }));
+    await waitFor(() => {
+      expect(hookState.updateDraft).toHaveBeenCalledWith(
+        'G:\\LifeManager\\Journals\\2026\\2026-05-10.md',
+        '# 模板',
+      );
+    });
   });
 
   it('opens the journal outline and supports collapsing the mirror sidebar', async () => {
-    const { container } = render(<JournalLibraryWorkspace />);
+    const { container } = render(
+      <AntdApp>
+        <JournalLibraryWorkspace />
+      </AntdApp>,
+    );
     await screen.findByTestId('notes-figma-scene');
 
     fireEvent.click(screen.getByRole('button', { name: '更多排版与文档设置' }));
@@ -190,7 +212,11 @@ describe('JournalLibrary prototype workbench scene', () => {
     ];
     hookState.activeFile = 'G:\\LifeManager\\Journals\\2026\\2026-12\\2026-05-10.md';
 
-    const { container, rerender } = render(<JournalLibraryWorkspace />);
+    const { container, rerender } = render(
+      <AntdApp>
+        <JournalLibraryWorkspace />
+      </AntdApp>,
+    );
     await screen.findByTestId('notes-figma-scene');
 
     // 文件树心情彩色圆点 + 心情文字
@@ -237,7 +263,11 @@ describe('JournalLibrary prototype workbench scene', () => {
 
     // 无 mood 时显示「心情」占位而不假冒「平静」
     hookState.metaByDate = {};
-    rerender(<JournalLibraryWorkspace />);
+    rerender(
+      <AntdApp>
+        <JournalLibraryWorkspace />
+      </AntdApp>,
+    );
     const moodBtn = screen.getByRole('button', { name: '切换当日心情' });
     expect(moodBtn).toHaveTextContent('心情');
     expect(moodBtn).not.toHaveTextContent('平静');

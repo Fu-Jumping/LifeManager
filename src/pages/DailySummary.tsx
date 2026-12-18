@@ -19,7 +19,7 @@ import { resolveTasksForDate } from '../services/recurringTasks';
 import { authorizeLocalMarkdownMedia } from '../services/mediaAuthorization';
 import { isRegularTaskVisibleOnDate } from '../utils/taskDateVisibility';
 import { getGreetingMessage } from '../utils/timeUtils';
-import { findActiveHabitRecord, isActiveFocusLog, isActiveHabit, isActiveSyncEntity } from '../utils/syncFilters';
+import { findActiveHabitRecord, isActiveFocusLog, isActiveSyncEntity } from '../utils/syncFilters';
 import { useDailyQuote } from '../hooks/useAphorism';
 import { useTransientScrollbar } from '../hooks/useTransientScrollbar';
 import { useTheme } from '../context/ThemeContext';
@@ -28,7 +28,9 @@ import { buildExportHtml2CanvasOptions, captureElementToPngDataUrl, ExportTooLar
 import { waitForExportContainerReady } from '../utils/exportRender';
 import { buildDailySummaryExportData } from '../utils/dailySummaryExport';
 import { DEFAULT_DAILY_SUMMARY_SECTIONS } from '../shared/settings';
+import { isHabitDueOnDate } from './home/homeModel';
 import HomeDailySummaryPage from './home/HomeDailySummaryPage';
+import { formatLogicalDate, resolveLogicalDate } from '../utils/logicalDate';
 import type {
   AIAssistantDailySummarySourceState,
   AIAssistantLaunchRequest,
@@ -79,9 +81,11 @@ const normalizeDailySummarySnapshot = (snapshot: DBData): DBData => ({
 
 const resolveDailySummaryViewMode = (
   activeDate: string | undefined,
+  dayStartHour = 0,
+  now: dayjs.ConfigType = Date.now(),
 ): 'today' | 'yesterday' | 'past' => {
-  const today = dayjs().format('YYYY-MM-DD');
-  const yesterday = dayjs().subtract(1, 'day').format('YYYY-MM-DD');
+  const today = formatLogicalDate(now, dayStartHour);
+  const yesterday = resolveLogicalDate(now, dayStartHour).subtract(1, 'day').format('YYYY-MM-DD');
 
   if (!activeDate || activeDate === today) {
     return 'today';
@@ -194,31 +198,10 @@ const formatCompactMinutes = (minutes: number): string => {
   return `${remainderMinutes}m`;
 };
 
-function isHabitDueOnDate(habit: Habit, date: string) {
-  if (!isActiveHabit(habit)) {
-    return false;
-  }
-
-  const { type, days, interval } = habit.frequency;
-  const targetDate = dayjs(date);
-
-  if (type === 'daily') {
-    return true;
-  }
-  if (type === 'weekly') {
-    return days?.includes(targetDate.day()) ?? false;
-  }
-  if (type === 'monthly') {
-    return days?.includes(targetDate.date()) ?? false;
-  }
-  if (type === 'custom' && interval) {
-    const created = dayjs(habit.createdAt);
-    const diff = targetDate.diff(created, 'day');
-    return diff % interval === 0;
-  }
-
-  return false;
-}
+type PendingJournalSaveEntry = {
+  journal: DailyJournal;
+  timer?: ReturnType<typeof setTimeout>;
+};
 
 const DailySummary: React.FC<DailySummaryProps> = ({
   onNavigate,
@@ -231,23 +214,27 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   const quote = useDailyQuote();
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<DBData | null>(null);
+  const [clockTick, setClockTick] = useState(() => Date.now());
   const allowManualFocusEntry = data?.settings?.focus?.allowManualEntry ?? true;
+  const dayStartHour = data?.settings?.schedule?.dayStartHour ?? 0;
   const initialRestoreDate = restoreState?.activeDate;
   
   type ViewMode = 'today' | 'yesterday' | 'past';
-  const [viewMode, setViewMode] = useState<ViewMode>(() => resolveDailySummaryViewMode(initialRestoreDate));
-  const [pastDate, setPastDate] = useState(() => initialRestoreDate ?? dayjs().subtract(2, 'day').format('YYYY-MM-DD'));
+  const [viewMode, setViewMode] = useState<ViewMode>(() => resolveDailySummaryViewMode(initialRestoreDate, 0));
+  const [pastDate, setPastDate] = useState(() => initialRestoreDate ?? resolveLogicalDate(undefined, 0).subtract(2, 'day').format('YYYY-MM-DD'));
 
   // Refs - must be declared before useEffect to maintain Hooks order
   const pageRef = useRef<HTMLDivElement>(null);
   const exportRef = useRef<HTMLDivElement>(null);
   const dailySummaryExportComponentRef = useRef<DailySummaryExportComponentType | null>(null);
   const dataRef = useRef<DBData | null>(null);
-  const journalsUpdateTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingJournalSaveRef = useRef<DailyJournal | null>(null);
+  const pendingJournalSaveRef = useRef<Map<string, PendingJournalSaveEntry>>(new Map());
+  const inFlightJournalSavesRef = useRef<Map<string, DailyJournal>>(new Map());
+  const fetchRequestIdRef = useRef(0);
   const isProcessingRef = useRef(false);
   const defaultViewModeInitializedRef = useRef(Boolean(initialRestoreDate));
   const appliedRestoreDateRef = useRef<string | null>(initialRestoreDate ?? null);
+  const restoreViewAlignedRef = useRef(false);
   const pageScrollbar = useTransientScrollbar();
 
   const [isManualModalVisible, setIsManualModalVisible] = useState(false);
@@ -272,18 +259,45 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     return saved === 'true';
   });
 
+  const logicalToday = useMemo(
+    () => formatLogicalDate(clockTick, dayStartHour),
+    [clockTick, dayStartHour],
+  );
+  const logicalYesterday = useMemo(
+    () => resolveLogicalDate(clockTick, dayStartHour).subtract(1, 'day').format('YYYY-MM-DD'),
+    [clockTick, dayStartHour],
+  );
+
   const currentDate = useMemo(() => {
-    const now = dayjs();
     if (viewMode === 'today') {
-      return now.format('YYYY-MM-DD');
+      return logicalToday;
     }
 
     if (viewMode === 'yesterday') {
-      return now.subtract(1, 'day').format('YYYY-MM-DD');
+      return logicalYesterday;
     }
 
     return pastDate;
-  }, [pastDate, viewMode]);
+  }, [logicalToday, logicalYesterday, pastDate, viewMode]);
+
+  useEffect(() => {
+    const checkLogicalDayRollover = () => {
+      const nowMs = Date.now();
+      if (formatLogicalDate(nowMs, dayStartHour) !== logicalToday) {
+        setClockTick(nowMs);
+      }
+    };
+
+    const intervalId = window.setInterval(checkLogicalDayRollover, 60_000);
+    window.addEventListener('focus', checkLogicalDayRollover);
+    document.addEventListener('visibilitychange', checkLogicalDayRollover);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', checkLogicalDayRollover);
+      document.removeEventListener('visibilitychange', checkLogicalDayRollover);
+    };
+  }, [dayStartHour, logicalToday]);
 
   useEffect(() => {
       // Load template on mount
@@ -299,13 +313,14 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
     if (appliedRestoreDateRef.current !== restoreDate) {
       appliedRestoreDateRef.current = restoreDate;
+      restoreViewAlignedRef.current = Boolean(dataRef.current);
       defaultViewModeInitializedRef.current = true;
-      setViewMode(resolveDailySummaryViewMode(restoreDate));
+      setViewMode(resolveDailySummaryViewMode(restoreDate, dayStartHour));
       setPastDate(restoreDate);
     }
 
     onRestoreStateApplied?.();
-  }, [onRestoreStateApplied, restoreState]);
+  }, [dayStartHour, onRestoreStateApplied, restoreState]);
 
   const handleSaveTemplate = () => {
       localStorage.setItem('dailyJournalTemplate', templateContent);
@@ -335,35 +350,74 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     );
   }, []);
 
+  const mergeJournalsPreservingPending = React.useCallback(
+    (incomingJournals: DBData['journals']): DBData['journals'] => {
+      const merged: DBData['journals'] = { ...incomingJournals };
+
+      inFlightJournalSavesRef.current.forEach((journal, date) => {
+        if (merged[date]?.lifeLog !== journal.lifeLog) {
+          merged[date] = journal;
+        }
+      });
+
+      pendingJournalSaveRef.current.forEach((entry, date) => {
+        merged[date] = entry.journal;
+      });
+
+      return merged;
+    },
+    [],
+  );
+
   const persistJournalEntry = React.useCallback(async (journal: DailyJournal) => {
-    const result = await upsertJournalEntry({
-      date: journal.date,
-      lifeLog: journal.lifeLog,
-    });
+    inFlightJournalSavesRef.current.set(journal.date, journal);
+    try {
+      const result = await upsertJournalEntry({
+        date: journal.date,
+        lifeLog: journal.lifeLog,
+      });
 
-    if (!result.success) {
-      throw new Error(result.error || 'Failed to save journal entry');
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to save journal entry');
+      }
+
+      if (inFlightJournalSavesRef.current.get(journal.date) === journal) {
+        inFlightJournalSavesRef.current.delete(journal.date);
+      }
+
+      if (result.journals) {
+        emitJournalsUpdated(result.journals);
+      }
+
+      return result;
+    } catch (error) {
+      if (inFlightJournalSavesRef.current.get(journal.date) === journal) {
+        inFlightJournalSavesRef.current.delete(journal.date);
+      }
+      throw error;
     }
-
-    if (result.journals) {
-      emitJournalsUpdated(result.journals);
-    }
-
-    return result;
   }, [emitJournalsUpdated]);
 
   const flushJournalSave = React.useCallback(async () => {
-    if (journalsUpdateTimer.current) {
-      clearTimeout(journalsUpdateTimer.current);
-      journalsUpdateTimer.current = null;
-    }
-    const pending = pendingJournalSaveRef.current;
-    pendingJournalSaveRef.current = null;
-    if (!pending) return;
-    try {
-      await persistJournalEntry(pending);
-    } catch (error) {
-      console.error('Failed to flush journal save:', error);
+    const pendingEntries = Array.from(pendingJournalSaveRef.current.values());
+    if (pendingEntries.length === 0) return;
+
+    pendingJournalSaveRef.current.clear();
+    const journalsToFlush: DailyJournal[] = [];
+
+    pendingEntries.forEach((entry) => {
+      if (entry.timer) {
+        clearTimeout(entry.timer);
+      }
+      journalsToFlush.push(entry.journal);
+    });
+
+    const results = await Promise.allSettled(
+      journalsToFlush.map((journal) => persistJournalEntry(journal)),
+    );
+    const failed = results.find((item): item is PromiseRejectedResult => item.status === 'rejected');
+    if (failed) {
+      console.error('Failed to flush journal save:', failed.reason);
       message.error('保存失败，请重试');
     }
   }, [message, persistJournalEntry]);
@@ -400,31 +454,45 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, [applyHabitRecords, currentDate]);
 
   const fetchData = React.useCallback(async () => {
+    const requestId = ++fetchRequestIdRef.current;
     const shouldShowPageLoading = !dataRef.current;
     try {
       if (shouldShowPageLoading) {
         setLoading(true);
       }
-      const dbData = normalizeDailySummarySnapshot(await getDB());
+      const rawSnapshot = normalizeDailySummarySnapshot(await getDB());
+      if (requestId !== fetchRequestIdRef.current) {
+        return;
+      }
 
-      const dayStartHour = dbData.settings?.schedule.dayStartHour || 0;
+      const dbData: DBData = {
+        ...rawSnapshot,
+        journals: mergeJournalsPreservingPending(rawSnapshot.journals),
+      };
+
+      const resolvedDayStartHour = dbData.settings?.schedule?.dayStartHour ?? 0;
       if (!defaultViewModeInitializedRef.current) {
         defaultViewModeInitializedRef.current = true;
-        setViewMode(dayjs().hour() < dayStartHour ? 'yesterday' : 'today');
+        setViewMode('today');
+      } else if (appliedRestoreDateRef.current && !restoreViewAlignedRef.current) {
+        restoreViewAlignedRef.current = true;
+        setViewMode(resolveDailySummaryViewMode(appliedRestoreDateRef.current, resolvedDayStartHour));
       }
 
       dataRef.current = dbData;
       setData(dbData);
 
     } catch (error) {
-      console.error('Failed to fetch data:', error);
-      message.error('数据加载失败');
+      if (requestId === fetchRequestIdRef.current) {
+        console.error('Failed to fetch data:', error);
+        message.error('数据加载失败');
+      }
     } finally {
-      if (shouldShowPageLoading) {
+      if (shouldShowPageLoading && requestId === fetchRequestIdRef.current) {
         setLoading(false);
       }
     }
-  }, [message]);
+  }, [mergeJournalsPreservingPending, message]);
 
   useEffect(() => {
     fetchData();
@@ -435,20 +503,42 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
       if (!detail?.key) return;
       if (detail.key === 'tasks' && Array.isArray(detail.value)) {
-        setData((prev) => (prev ? { ...prev, tasks: detail.value as Task[] } : prev));
+        const nextTasks = detail.value as Task[];
+        setData((prev) => (prev ? { ...prev, tasks: nextTasks } : prev));
+        if (dataRef.current) {
+          dataRef.current = { ...dataRef.current, tasks: nextTasks };
+        }
       }
       if (detail.key === 'taskOccurrences' && Array.isArray(detail.value)) {
+        const nextOccurrences = detail.value as NonNullable<DBData['taskOccurrences']>;
         setData((prev) => (
           prev
             ? {
                 ...prev,
-                taskOccurrences: detail.value as NonNullable<DBData['taskOccurrences']>,
+                taskOccurrences: nextOccurrences,
               }
             : prev
         ));
+        if (dataRef.current) {
+          dataRef.current = { ...dataRef.current, taskOccurrences: nextOccurrences };
+        }
+      }
+      if (detail.key === 'habits' && Array.isArray(detail.value)) {
+        const nextHabits = detail.value as Habit[];
+        setData((prev) => (prev ? { ...prev, habits: nextHabits } : prev));
+        if (dataRef.current) {
+          dataRef.current = { ...dataRef.current, habits: nextHabits };
+        }
+      }
+      if (detail.key === 'habitRecords' && Array.isArray(detail.value)) {
+        const nextHabitRecords = detail.value as DBData['habitRecords'];
+        setData((prev) => (prev ? { ...prev, habitRecords: nextHabitRecords } : prev));
+        if (dataRef.current) {
+          dataRef.current = { ...dataRef.current, habitRecords: nextHabitRecords };
+        }
       }
       if (detail.key === 'journals' && detail.value) {
-        const nextJournals = detail.value as DBData['journals'];
+        const nextJournals = mergeJournalsPreservingPending(detail.value as DBData['journals']);
         setData((prev) => (prev ? { ...prev, journals: nextJournals } : prev));
         if (dataRef.current) {
           dataRef.current = { ...dataRef.current, journals: nextJournals };
@@ -476,7 +566,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
     window.addEventListener(DB_UPDATED_EVENT, handler as EventListener);
     return () => window.removeEventListener(DB_UPDATED_EVENT, handler as EventListener);
-  }, []);
+  }, [mergeJournalsPreservingPending]);
 
   useEffect(() => {
     const handleOpenDetail = (e: Event) => {
@@ -543,15 +633,16 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
   useEffect(() => {
     return () => {
-      if (journalsUpdateTimer.current) {
-        clearTimeout(journalsUpdateTimer.current);
-        journalsUpdateTimer.current = null;
-      }
-      const pendingJournal = pendingJournalSaveRef.current;
-      if (!pendingJournal) return;
-      pendingJournalSaveRef.current = null;
-      void persistJournalEntry(pendingJournal).catch((e) => {
-        console.error('Failed to persist journals on unmount', e);
+      const pendingEntries = Array.from(pendingJournalSaveRef.current.values());
+      if (pendingEntries.length === 0) return;
+      pendingJournalSaveRef.current.clear();
+      pendingEntries.forEach((entry) => {
+        if (entry.timer) {
+          clearTimeout(entry.timer);
+        }
+        void persistJournalEntry(entry.journal).catch((e) => {
+          console.error('Failed to persist journals on unmount', e);
+        });
       });
     };
   }, [persistJournalEntry]);
@@ -569,22 +660,23 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, [fetchData]);
 
   const scheduleJournalsUpdate = (journal: DailyJournal) => {
-    if (journalsUpdateTimer.current) {
-      clearTimeout(journalsUpdateTimer.current);
+    const existing = pendingJournalSaveRef.current.get(journal.date);
+    if (existing?.timer) {
+      clearTimeout(existing.timer);
     }
-    pendingJournalSaveRef.current = journal;
-    journalsUpdateTimer.current = setTimeout(async () => {
+    const entry: PendingJournalSaveEntry = { journal };
+    entry.timer = setTimeout(async () => {
       try {
-        const pendingJournal = pendingJournalSaveRef.current;
-        pendingJournalSaveRef.current = null;
-        journalsUpdateTimer.current = null;
-        if (!pendingJournal) return;
-        await persistJournalEntry(pendingJournal);
+        const currentEntry = pendingJournalSaveRef.current.get(journal.date);
+        if (currentEntry !== entry) return;
+        pendingJournalSaveRef.current.delete(journal.date);
+        await persistJournalEntry(entry.journal);
       } catch (error) {
         console.error('Failed to update journals:', error);
         message.error('保存失败，请重试');
       }
     }, 400);
+    pendingJournalSaveRef.current.set(journal.date, entry);
   };
 
   const updateCurrentJournal = (patch: Partial<Pick<DailyJournal, 'lifeLog'>>) => {
@@ -616,10 +708,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
 
   const handleTaskCheck = async (taskId: string, checked: boolean) => {
     await setTaskCompleted(taskId, checked);
-
-    const latestSnapshot = normalizeDailySummarySnapshot(await getDB());
-    setData((prev) => (prev ? { ...prev, ...latestSnapshot } : latestSnapshot));
-    dataRef.current = latestSnapshot;
+    await fetchData();
   };
 
   const ensureExportTargetReady = React.useCallback(async () => {
@@ -715,17 +804,21 @@ const DailySummary: React.FC<DailySummaryProps> = ({
     [displayProjects, displayRegularTasks],
   );
 
+  const logicalTomorrowDate = useMemo(
+    () => dayjs(currentDate).add(1, 'day').format('YYYY-MM-DD'),
+    [currentDate],
+  );
+
   const tomorrowTasks = useMemo(() => {
     if (!data) return [];
-    const tomorrow = dayjs(currentDate).add(1, 'day').format('YYYY-MM-DD');
     return [
       ...data.tasks.filter((task) => {
         if (task.deletedAt || task.dateMode === 'recurring') return false;
-        return task.planDate === tomorrow;
+        return task.planDate === logicalTomorrowDate;
       }),
-      ...resolveTasksForDate(data, tomorrow),
+      ...resolveTasksForDate(data, logicalTomorrowDate),
     ];
-  }, [data, currentDate]);
+  }, [data, logicalTomorrowDate]);
 
   const DailySummaryExportComponent = dailySummaryExportComponentRef.current;
 
@@ -874,9 +967,16 @@ const DailySummary: React.FC<DailySummaryProps> = ({
           quote={quote}
           sectionVisibility={sectionVisibility}
           allowManualFocusEntry={allowManualFocusEntry}
-          onSelectToday={() => setViewMode('today')}
-          onSelectYesterday={() => setViewMode('yesterday')}
+          onSelectToday={() => {
+            void flushJournalSave();
+            setViewMode('today');
+          }}
+          onSelectYesterday={() => {
+            void flushJournalSave();
+            setViewMode('yesterday');
+          }}
           onSelectPast={(date) => {
+            void flushJournalSave();
             setPastDate(date);
             setViewMode('past');
           }}
@@ -917,6 +1017,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         {isPlanningModalVisible ? (
           <TomorrowPlanningModal
             visible={isPlanningModalVisible}
+            targetDate={logicalTomorrowDate}
             onCancel={() => {
                 setIsPlanningModalVisible(false);
                 fetchData();

@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import RangeSummaryExport from './RangeSummaryExport';
+import { ThemeContext, type ThemeContextType } from '../context/ThemeContext';
 
 const captured = {
   pieProps: [] as Record<string, any>[],
@@ -110,5 +111,73 @@ describe('RangeSummaryExport', () => {
     expect(screen.getByTestId('range-summary-export')).toHaveAttribute('data-theme', 'sunset');
     expect(captured.cellProps.at(0)?.fill).toBe('#0EA5E9');
     expect(captured.gridProps.at(0)?.stroke).toBe('#E5E7EB');
+  });
+
+  it('renders cross-year subtitle, sleep influence, task borderLeft color and dark mode grid stroke', () => {
+    const darkThemeContext: ThemeContextType = {
+      currentTheme: 'emerald',
+      resolvedTheme: 'emerald',
+      isDarkMode: true,
+      userTheme: 'emerald',
+      colorModePref: 'dark',
+      resolvedColorMode: 'dark',
+      themeAccent: 'emerald',
+      themeTimeAuto: false,
+      tempColorOverride: null,
+      setAppearanceMode: async () => undefined,
+      setThemeAccent: async () => undefined,
+      setThemeTimeAuto: async () => undefined,
+      toggleTempColorMode: async () => ({ mode: 'dark', message: '', isTempOverride: false }),
+    };
+
+    render(
+      <ThemeContext.Provider value={darkThemeContext}>
+        <RangeSummaryExport
+          startDate="2025-12-20"
+          endDate="2026-01-10"
+          stats={{ totalFocus: 300, avgFocus: 14, completionRate: '60%' }}
+          dailyFocus={[{ date: '2025-12-20', value: 30, label: '2025-12-20' }]}
+          tagDistribution={[]}
+          habits={[]}
+          sleepStats={{
+            avgDuration: 450,
+            avgQuality: 4.2,
+            totalRecords: 6,
+            influence: {
+              positive: [{ name: '运动', impact: 12.5 }],
+              negative: [{ name: '咖啡因', impact: -8.3 }],
+            },
+          }}
+          progressTasks={[
+            {
+              id: 'project-color',
+              title: '跨年彩色边框项目',
+              status: 'todo',
+              isDailyPlan: false,
+              timeSpent: 0,
+              color: '#123456',
+              dateMode: 'progress',
+              startDate: '2025-12-20',
+              endDate: '2026-01-10',
+              createdAt: '2025-12-20T00:00:00.000Z',
+              updatedAt: '2026-01-10T00:00:00.000Z',
+              progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 4 },
+            },
+          ]}
+        />
+      </ThemeContext.Provider>,
+    );
+
+    expect(screen.getByText('2025 - 2026')).toBeInTheDocument();
+    expect(screen.getByText('睡眠影响因素')).toBeInTheDocument();
+    expect(screen.getByText('运动')).toBeInTheDocument();
+    expect(screen.getByText('+12.5%')).toBeInTheDocument();
+    expect(screen.getByText('咖啡因')).toBeInTheDocument();
+    expect(screen.getByText('-8.3%')).toBeInTheDocument();
+
+    const titleNode = screen.getByText('跨年彩色边框项目');
+    const cardNode = titleNode.parentElement?.parentElement?.parentElement as HTMLElement;
+    expect(cardNode.style.borderLeftColor).toBe('rgb(18, 52, 86)');
+    expect(captured.gridProps.at(0)?.stroke).toBe('var(--lm-paper-line)');
   });
 });

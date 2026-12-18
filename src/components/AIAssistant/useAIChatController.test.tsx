@@ -1490,5 +1490,75 @@ describe('useAIChatController 会话级候选池（P4-S2）', () => {
 
       expect(result.current.lastRouteId).toBe('advice');
     });
+
+    it('blocks clearContext while a turn is in flight (AI-09)', async () => {
+      let releaseTurn: (() => void) | null = null;
+      const onClearContext = vi.fn(async () => undefined);
+      const { result } = renderHook(() => useAIChatController({
+        initialSession: { ...session, lastRouteId: 'advice' },
+        runtimeSettings,
+        toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+        onSendMessage: vi.fn(async () => {
+          await new Promise<void>((resolve) => {
+            releaseTurn = resolve;
+          });
+          return {
+            userMessage: { ...message, id: 'u-1', role: 'user' as const, text: '你好' },
+            assistantMessage: { ...message, id: 'a-1', text: '收到' },
+          };
+        }),
+        onClearContext,
+      }));
+
+      let pendingSend!: Promise<void>;
+      act(() => {
+        pendingSend = result.current.sendMessage('你好');
+      });
+      await waitFor(() => expect(result.current.chatBusy).toBe(true));
+
+      await act(async () => {
+        await result.current.clearContext();
+      });
+      expect(onClearContext).not.toHaveBeenCalled();
+      expect(result.current.lastRouteId).toBe('advice');
+
+      releaseTurn?.();
+      await act(async () => {
+        await pendingSend;
+      });
+    });
+
+    it('preserves user bubble and normalizes empty assistant cancelled turn (AI-06)', async () => {
+      const { result } = renderHook(() => useAIChatController({
+        initialSession: { ...session, lastRouteId: 'advice' },
+        runtimeSettings,
+        toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+        onSendMessage: vi.fn(async () => ({
+          userMessage: {
+            ...message,
+            id: 'u-cancelled',
+            role: 'user' as const,
+            text: '后台被取消的问题',
+            blocks: [{ kind: 'text' as const, text: '后台被取消的问题' }],
+          },
+          assistantMessage: {
+            ...message,
+            id: 'a-cancelled',
+            text: undefined,
+            blocks: [],
+          },
+          cancelled: true,
+        })),
+      }));
+
+      await act(async () => {
+        await result.current.sendMessage('后台被取消的问题');
+      });
+
+      expect(result.current.messages).toHaveLength(2);
+      expect(result.current.messages[0]?.text).toBe('后台被取消的问题');
+      expect(result.current.messages[1]?.text).toBe('本次生成已取消。');
+      expect(result.current.lastRouteId).toBe('advice');
+    });
   });
 });

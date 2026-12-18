@@ -13,6 +13,8 @@ import {
   settingsRepository,
   type SettingsRepository,
 } from '../repositories/settingsRepository';
+import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
+import { enqueueCollectionOp } from '../utils/commandQueue';
 
 type DeepPartial<T> = {
   [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K];
@@ -90,14 +92,16 @@ export const createSettingsCommands = (
 ): SettingsCommands => {
   const settingsRepo = deps.settingsRepo ?? settingsRepository;
 
-  const saveSettings = async (
+  const saveSettings = (
     settings: AppSettingsPatch,
-  ): Promise<NormalizedSettings> => {
+  ): Promise<NormalizedSettings> => enqueueCollectionOp('settings', async () => {
+    invalidateRawDbSnapshot();
     const currentSettings = await settingsRepo.read();
     const nextSettings = mergeSettingsWithBase(currentSettings, settings);
     const savedSettings = await settingsRepo.write(nextSettings);
+    invalidateRawDbSnapshot();
     return normalizeSettings(savedSettings);
-  };
+  });
 
   return {
     saveSettings,

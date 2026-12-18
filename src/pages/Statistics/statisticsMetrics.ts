@@ -17,7 +17,7 @@ import {
   isActiveSyncEntity,
 } from '../../utils/syncFilters';
 import type { StatisticsDateRange } from './statisticsRange';
-import { enumerateDatesInRange } from './statisticsRange';
+import { enumerateDatesInRange, resolveRangeDaysCount } from './statisticsRange';
 import type { StatisticsRangeType } from './exportLogic';
 
 export type TrendPoint = {
@@ -263,7 +263,9 @@ const buildHeatmapCells = (records: ProgressRecord[], start: dayjs.Dayjs, end: d
 
   records.forEach((record) => {
     if (record.deletedAt) return;
-    const value = record.unitType === 'minute' ? Math.max(1, Math.round(record.delta / 30)) : record.delta;
+    const value = record.unitType === 'minute'
+      ? (record.delta > 0 ? Math.max(1, Math.round(record.delta / 30)) : Math.round(record.delta / 30))
+      : record.delta;
     valuesByDate.set(record.date, (valuesByDate.get(record.date) ?? 0) + value);
   });
 
@@ -274,8 +276,9 @@ const buildHeatmapCells = (records: ProgressRecord[], start: dayjs.Dayjs, end: d
 
   while ((current.isBefore(end, 'day') || current.isSame(end, 'day')) && guard < 400) {
     const date = current.format('YYYY-MM-DD');
-    const value = valuesByDate.get(date) ?? 0;
-    const level = value === 0 || maxValue === 0 ? 0 : Math.max(1, Math.ceil((value / maxValue) * 4));
+    const rawValue = valuesByDate.get(date) ?? 0;
+    const value = rawValue > 0 ? rawValue : 0;
+    const level = value <= 0 || maxValue <= 0 ? 0 : Math.max(1, Math.ceil((value / maxValue) * 4));
     cells.push({ date, value, level });
     current = current.add(1, 'day');
     guard += 1;
@@ -303,7 +306,7 @@ export const buildProgressHeatmapCells = (
 
   const projectsByDate = new Map<string, Set<string>>();
   records.forEach((record) => {
-    if (record.deletedAt) return;
+    if (record.deletedAt || record.delta <= 0) return;
     const set = projectsByDate.get(record.date) ?? new Set<string>();
     set.add(titlesById?.get(record.taskId) || '项目推进');
     projectsByDate.set(record.date, set);
@@ -312,7 +315,7 @@ export const buildProgressHeatmapCells = (
   return cells.map((cell) => ({
     ...cell,
     label: dayjs(cell.date).format('M月DD日'),
-    projects: projectsByDate.get(cell.date)
+    projects: cell.value > 0 && projectsByDate.get(cell.date)
       ? Array.from(projectsByDate.get(cell.date)!).join('、')
       : '当天未记录推进',
   }));
@@ -326,7 +329,7 @@ export type StatBucket = {
   hourTo?: number;
 };
 
-const WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+const WEEKDAY_LABELS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
 
 // 今日分档（原型行 34230：08时 … 20时，共 7 根）：固定以 08:00–22:00、每 2 小时一档为核心窗口；
 // 当天在核心窗口之外也有记录时，按 2 小时为步长向两侧扩展到覆盖最早 / 最晚记录，保证记录不丢。
@@ -369,7 +372,7 @@ export const buildStatBuckets = (
 
   const dates = enumerateDatesInRange(dateRange);
   if (rangeType === 'week') {
-    return dates.map((date, index) => ({ label: WEEKDAY_LABELS[index] ?? '', dates: [date] }));
+    return dates.map((date) => ({ label: WEEKDAY_LABELS[dayjs(date).day()] ?? '', dates: [date] }));
   }
 
   const totalDays = dates.length;
@@ -426,7 +429,7 @@ export const buildDayBuckets = (rangeType: StatisticsRangeType, dateRange: Stati
 
   const dates = enumerateDatesInRange(dateRange);
   if (rangeType === 'week') {
-    return dates.map((date, index) => ({ label: WEEKDAY_LABELS[index] ?? '', dates: [date] }));
+    return dates.map((date) => ({ label: WEEKDAY_LABELS[dayjs(date).day()] ?? '', dates: [date] }));
   }
 
   const totalDays = dates.length;
@@ -495,7 +498,8 @@ const shiftRangeForCompare = (rangeType: StatisticsRangeType, dateRange: Statist
     return [start.subtract(7, 'day'), end.subtract(7, 'day')];
   }
   if (rangeType === 'month') {
-    return [start.subtract(1, 'month'), end.subtract(1, 'month')];
+    const prevMonthStart = start.subtract(1, 'month').startOf('month');
+    return [prevMonthStart, start.subtract(1, 'month').endOf('month')];
   }
   if (rangeType === 'year') {
     return [start.subtract(1, 'year'), end.subtract(1, 'year')];
@@ -693,7 +697,7 @@ export const buildStatisticsViewModel = ({
   const startStr = dateRange[0].format('YYYY-MM-DD');
   const endStr = dateRange[1].format('YYYY-MM-DD');
   const dates = enumerateDatesInRange(dateRange);
-  const daysCount = Math.max(1, dates.length);
+  const daysCount = resolveRangeDaysCount(dateRange);
   const activeFocusLogs = getActiveFocusLogs(data.focusLogs || [], startStr, endStr);
   const activeHabits = (data.habits || []).filter(isActiveHabit);
   const activeHabitRecords = (data.habitRecords || []).filter(isActiveHabitRecord);
@@ -720,7 +724,9 @@ export const buildStatisticsViewModel = ({
   const todayHourHints = rangeType === 'today'
     ? [
         ...activeFocusLogs.map((log) => dayjs(`${log.date}T${log.startTime || '00:00'}`).hour()),
-        ...activeWaterRecords.flatMap((record) => (record.intakes || []).map((intake) => Number.parseInt(intake.time?.slice(0, 2) ?? '', 10))),
+        ...activeWaterRecords.flatMap((record) => (record.intakes || [])
+          .filter((intake) => !intake.deletedAt)
+          .map((intake) => Number.parseInt(intake.time?.slice(0, 2) ?? '', 10))),
       ]
     : [];
   const buckets = buildStatBuckets(rangeType, dateRange, todayHourHints);
@@ -808,12 +814,16 @@ export const buildStatisticsViewModel = ({
     .slice()
     .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''))
     .slice(0, 5)
-    .map((record) => ({
-      id: record.id,
-      date: record.date,
-      title: progressTitleById.get(record.taskId) || '项目推进',
-      deltaText: `+${record.delta} ${record.unitType === 'minute' ? '分钟' : record.unitType === 'day' ? '天' : '次'}`,
-    }));
+    .map((record) => {
+      const unitLabel = record.unitType === 'minute' ? '分钟' : record.unitType === 'day' ? '天' : '次';
+      const signPrefix = record.delta > 0 ? '+' : '';
+      return {
+        id: record.id,
+        date: record.date,
+        title: progressTitleById.get(record.taskId) || '项目推进',
+        deltaText: `${signPrefix}${record.delta} ${unitLabel}`,
+      };
+    });
   const progressCompletedCount = projectTasks.filter((task) => getProjectStatus(task, endStr) === 'completed').length;
   // 进行中 / 总数用全量项目口径（列表卡 Top 8 截断不影响 KPI 与徽标读数）。
   const progressTotalCount = projectTasks.length;
@@ -830,7 +840,12 @@ export const buildStatisticsViewModel = ({
     }, 0);
     habitByDate.set(date, activeHabits.length ? Math.round((done / activeHabits.length) * 100) : 0);
   });
-  const habitBucketSeries = sumByStatBuckets(dayBuckets, habitByDate);
+  const habitBucketSeries = dayBuckets.map((bucket) => {
+    const bucketDates = bucket.dates ?? [];
+    if (!bucketDates.length) return 0;
+    const totalRate = bucketDates.reduce((sum, date) => sum + (habitByDate.get(date) ?? 0), 0);
+    return Math.round(totalRate / bucketDates.length);
+  });
   const habitRanking = habitStats.perHabit
     .map((row) => ({ name: row.title, percent: Math.round((row.completedDays / habitRangeDays) * 100) }))
     .sort((a, b) => b.percent - a.percent);
@@ -842,13 +857,28 @@ export const buildStatisticsViewModel = ({
   }));
 
   // ---- 睡眠 ----
-  const sleepBucketByDate = new Map<string, number>();
+  const sleepMinutesByDate = new Map<string, { totalMinutes: number; count: number }>();
   activeSleepRecords.forEach((record) => {
-    sleepBucketByDate.set(record.date, Number((record.duration / 60).toFixed(1)));
+    const entry = sleepMinutesByDate.get(record.date) ?? { totalMinutes: 0, count: 0 };
+    entry.totalMinutes += record.duration;
+    entry.count += 1;
+    sleepMinutesByDate.set(record.date, entry);
   });
-  // 桶内求和后再取整到一位小数，避免 0.1 步进累加出 41.800000000000004 这类浮点尾数。
-  const sleepBucketSeries = sumByStatBuckets(dayBuckets, sleepBucketByDate)
-    .map((value) => Number(value.toFixed(1)));
+  // 多日桶按有效记录日均小时展示，避免整周/整月求和后与单日 7h 达标线错配。
+  const sleepBucketSeries = dayBuckets.map((bucket) => {
+    const bucketDates = bucket.dates ?? [];
+    let totalMinutes = 0;
+    let count = 0;
+    bucketDates.forEach((date) => {
+      const entry = sleepMinutesByDate.get(date);
+      if (entry) {
+        totalMinutes += entry.totalMinutes;
+        count += entry.count;
+      }
+    });
+    if (count === 0) return 0;
+    return Number((totalMinutes / count / 60).toFixed(1));
+  });
   const sleepGoalRate = activeSleepRecords.length
     ? Math.round((activeSleepRecords.filter((record) => record.duration >= 420).length / activeSleepRecords.length) * 100)
     : 0;
@@ -877,17 +907,31 @@ export const buildStatisticsViewModel = ({
   activeWaterRecords.forEach((record) => {
     waterByDate.set(record.date, (waterByDate.get(record.date) ?? 0) + record.amount);
     if (rangeType === 'today') {
-      (record.intakes || []).forEach((intake) => {
-        const hour = Number.parseInt(intake.time?.slice(0, 2) ?? '', 10);
-        if (Number.isFinite(hour)) {
-          waterByHour.set(hour, (waterByHour.get(hour) ?? 0) + intake.amount);
-        }
-      });
+      let validTimedTotal = 0;
+      (record.intakes || [])
+        .filter((intake) => !intake.deletedAt)
+        .forEach((intake) => {
+          const hour = Number.parseInt(intake.time?.slice(0, 2) ?? '', 10);
+          if (Number.isInteger(hour) && hour >= 0 && hour < 24) {
+            waterByHour.set(hour, (waterByHour.get(hour) ?? 0) + intake.amount);
+            validTimedTotal += intake.amount;
+          }
+        });
+      // 当日存在总饮水量但无有效分时明细（或有未归入分时的余量）时，兜底归入 12 时段避免今日柱图误判无数据。
+      const unallocated = record.amount - validTimedTotal;
+      if (unallocated > 0) {
+        waterByHour.set(12, (waterByHour.get(12) ?? 0) + unallocated);
+      }
     }
   });
   const waterBucketSeries = rangeType === 'today'
     ? sumByStatBuckets(buckets, waterByDate, waterByHour)
-    : sumByStatBuckets(buckets, waterByDate);
+    : buckets.map((bucket) => {
+        const bucketDates = bucket.dates ?? [];
+        if (!bucketDates.length) return 0;
+        const total = bucketDates.reduce((sum, date) => sum + (waterByDate.get(date) ?? 0), 0);
+        return Math.round(total / bucketDates.length);
+      });
   const waterGoalStats = buildWaterGoalStats(activeWaterRecords, dates, waterGoalSetting);
   const mealCountLabels: Record<string, string> = {
     breakfast: '早餐',

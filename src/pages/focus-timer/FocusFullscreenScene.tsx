@@ -32,6 +32,7 @@ export interface FocusFullscreenSceneProps {
   onOpenDisplayPanel: (anchor: HTMLElement) => void;
   onExitFullscreen: () => void;
   onStartUnavailable?: () => void;
+  onPopoverOpenChange?: (open: boolean) => void;
 }
 
 const getSelectionLabel = (controller: UseFocusTimerControllerResult): string => {
@@ -59,6 +60,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
   onOpenDisplayPanel,
   onExitFullscreen,
   onStartUnavailable,
+  onPopoverOpenChange,
 }) => {
   const { state } = controller;
   const backgroundUrl = media.selectedAtmosphereBackgroundUrl;
@@ -67,6 +69,10 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
   const { showToast, toast } = useFocusToast();
   const timerPopEl = React.useRef<HTMLDivElement | null>(null);
   const timerPopover = useFocusPopover(timerPopEl);
+
+  React.useEffect(() => {
+    onPopoverOpenChange?.(timerPopover.open);
+  }, [onPopoverOpenChange, timerPopover.open]);
   const isDarkSurface = Boolean(backgroundUrl);
   const isOnBreak = Boolean(state.cycle && state.cycle.phase !== 'focus');
 
@@ -170,6 +176,7 @@ export const FocusFullscreenScene: React.FC<FocusFullscreenSceneProps> = ({
               hasStarted={state.hasStarted}
               initialTimeSeconds={state.initialTimeSeconds}
               timeSeconds={state.timeSeconds}
+              status={state.status}
             />
             <div className="focus-ring-center" aria-hidden="true">
               <div

@@ -23,15 +23,31 @@ const sectionIndex = (section: ProjectCompanionSectionKey) => Math.max(
   PROJECT_COMPANION_SECTIONS.findIndex((item) => item.key === section),
 );
 
-/** 原型窄屏判定（原型行 33270）：窗口 ≤1220 自动收起左栏。 */
-const isWindowNarrow = () => window.innerWidth <= 1220;
+/** 容器窄屏断点：与 pc-prototype.css `@container pc-stage (inline-size < 980px)` 抽屉浮起断点严格同步。 */
+const NARROW_CONTAINER_BREAKPOINT = 980;
+
+const readContainerWidth = (node: HTMLElement | null): number => {
+  if (node) {
+    const rectWidth = node.getBoundingClientRect().width;
+    if (rectWidth > 0) return rectWidth;
+    if (node.clientWidth > 0) return node.clientWidth;
+  }
+  return typeof window !== 'undefined' ? window.innerWidth : NARROW_CONTAINER_BREAKPOINT;
+};
+
+const getInitialNarrow = () => (
+  typeof window !== 'undefined' ? window.innerWidth < NARROW_CONTAINER_BREAKPOINT : false
+);
 
 const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'progress' }) => {
   const [activeSection, setActiveSection] = useState<ProjectCompanionSectionKey>(initialSection);
   const [transitionDirection, setTransitionDirection] = useState<'from-left' | 'from-right'>('from-right');
-  const [leftOpen, setLeftOpen] = useState(() => !isWindowNarrow());
+  const [isNarrow, setIsNarrow] = useState<boolean>(getInitialNarrow);
+  const [leftOpen, setLeftOpen] = useState<boolean>(() => !getInitialNarrow());
   const [railNode, setRailNode] = useState<HTMLElement | null>(null);
   const [toastText, setToastText] = useState('');
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const lastNarrowRef = useRef<boolean>(isNarrow);
   const toastTimerRef = useRef<number | null>(null);
 
   const showPcToast = useCallback((message: string) => {
@@ -62,14 +78,42 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
     window.dispatchEvent(new CustomEvent(PROJECT_COMPANION_CREATE_EVENT, { detail: { section: activeSection } }));
   }, [activeSection]);
 
-  // 原型：窄屏跨断点自动收起 / 展开左栏（原型行 33918-33926）。
+  // 监听 .pc-shell 容器宽度，使遮罩显隐与 CSS @container pc-stage (inline-size < 980px) 同步。
   useEffect(() => {
-    let lastNarrow = isWindowNarrow();
-    const onResize = () => {
-      const nowNarrow = isWindowNarrow();
-      if (nowNarrow !== lastNarrow) {
-        lastNarrow = nowNarrow;
+    const node = shellRef.current;
+    const applyWidth = (width: number) => {
+      const nowNarrow = width < NARROW_CONTAINER_BREAKPOINT;
+      setIsNarrow(nowNarrow);
+      if (nowNarrow !== lastNarrowRef.current) {
+        lastNarrowRef.current = nowNarrow;
         setLeftOpen(!nowNarrow);
+      }
+    };
+
+    const initialWidth = readContainerWidth(node);
+    if (initialWidth > 0) {
+      applyWidth(initialWidth);
+    }
+
+    if (node && typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        const entryWidth = entry?.borderBoxSize?.[0]?.inlineSize ?? entry?.contentRect?.width;
+        const nextWidth = typeof entryWidth === 'number' && entryWidth > 0
+          ? entryWidth
+          : readContainerWidth(node);
+        if (nextWidth > 0) {
+          applyWidth(nextWidth);
+        }
+      });
+      observer.observe(node);
+      return () => observer.disconnect();
+    }
+
+    const onResize = () => {
+      const nextWidth = readContainerWidth(node);
+      if (nextWidth > 0) {
+        applyWidth(nextWidth);
       }
     };
     window.addEventListener('resize', onResize);
@@ -83,7 +127,7 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
   const railScrollbar = useTransientScrollbar();
   const stageScrollbar = useTransientScrollbar();
 
-  const narrow = leftOpen && isWindowNarrow();
+  const narrow = leftOpen && isNarrow;
 
   return (
     <ProjectCompanionToastContext.Provider value={showPcToast}>
@@ -94,7 +138,7 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
         data-material="paper"
         data-paper-page="project-companion"
       >
-        <div className="pc-shell" data-testid="project-companion-pc-shell">
+        <div className="pc-shell" ref={shellRef} data-testid="project-companion-pc-shell">
           <ProjectCompanionSceneHeader
             activeKey={activeSection}
             onChange={handleSectionChange}

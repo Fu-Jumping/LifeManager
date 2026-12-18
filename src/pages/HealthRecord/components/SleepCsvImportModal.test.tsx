@@ -5,17 +5,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SleepRecord } from '../../../types';
 import SleepCsvImportModal from './SleepCsvImportModal';
 
-const { getDBMock, saveSleepRecordMock } = vi.hoisted(() => ({
+const { getDBMock, saveSleepRecordsBatchMock } = vi.hoisted(() => ({
   getDBMock: vi.fn(),
-  saveSleepRecordMock: vi.fn(async (record: SleepRecord) => ({
-    record,
-    records: [record],
-    created: true,
+  saveSleepRecordsBatchMock: vi.fn(async (records: SleepRecord[]) => ({
+    savedRecords: records,
+    records,
   })),
 }));
 
 vi.mock('../../../commands/wellness', () => ({
-  saveSleepRecord: saveSleepRecordMock,
+  saveSleepRecordsBatch: saveSleepRecordsBatchMock,
 }));
 
 vi.mock('../../../services/db', () => ({
@@ -75,7 +74,7 @@ describe('SleepCsvImportModal（CSV 弹窗化，决策 H-3）', () => {
     expect(screen.getByText('未选择任何文件')).toBeInTheDocument();
   });
 
-  it('parses a vendor csv, previews rows, and writes merged records through saveSleepRecord', async () => {
+  it('parses a vendor csv, previews rows, and writes merged records in a single saveSleepRecordsBatch call', async () => {
     const onClose = vi.fn();
     render(
       <App>
@@ -103,9 +102,10 @@ describe('SleepCsvImportModal（CSV 弹窗化，决策 H-3）', () => {
     fireEvent.click(confirm);
 
     await waitFor(() => {
-      expect(saveSleepRecordMock).toHaveBeenCalledTimes(2);
+      expect(saveSleepRecordsBatchMock).toHaveBeenCalledTimes(1);
     });
-    expect(saveSleepRecordMock.mock.calls[0][0]).toEqual(
+    expect(saveSleepRecordsBatchMock.mock.calls[0][0]).toHaveLength(2);
+    expect(saveSleepRecordsBatchMock.mock.calls[0][0][0]).toEqual(
       expect.objectContaining({
         date: '2026-05-09',
         bedTime: '23:20',
@@ -116,6 +116,41 @@ describe('SleepCsvImportModal（CSV 弹窗化，决策 H-3）', () => {
     // 合并统计提示（新增 2）
     expect(await screen.findByText(/导入完成：新增 2，更新 0/)).toBeInTheDocument();
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('paginates large CSV previews at 50 rows per page and constrains preview scroll height in CSS', async () => {
+    const rows = Array.from({ length: 65 }, (_, index) => {
+      const month = index < 20 ? '03' : (index < 45 ? '04' : '05');
+      const dayNum = index < 20 ? index + 1 : (index < 45 ? index - 19 : index - 44);
+      const day = String(dayNum).padStart(2, '0');
+      return `2026-${month}-${day},23:00,07:00,4,10,0,4,day-${index + 1}`;
+    });
+    const largeCsv = [
+      '日期,入睡时间,起床时间,睡眠质量,入睡耗时,夜醒次数,起床精力,备注',
+      ...rows,
+    ].join('\n');
+
+    render(
+      <App>
+        <SleepCsvImportModal open onClose={vi.fn()} />
+      </App>,
+    );
+
+    await screen.findByText('导入手表 / 手环睡眠 CSV');
+    await loadCsv(largeCsv);
+
+    const preview = await screen.findByTestId('sleep-csv-import-preview');
+    expect(preview.querySelectorAll('tbody tr.ant-table-row')).toHaveLength(50);
+    expect(preview.querySelector('.ant-pagination')).not.toBeNull();
+
+    const nodeProcess = process as NodeJS.Process & {
+      getBuiltinModule?: (name: 'fs') => typeof import('node:fs');
+    };
+    const cssText = nodeProcess.getBuiltinModule?.('fs').readFileSync(
+      'src/pages/HealthRecord/HealthRecordScene.css',
+      'utf8',
+    ) ?? '';
+    expect(cssText).toMatch(/\.sleep-csv-preview\s*\{[^}]*max-height:\s*280px;[^}]*overflow-y:\s*auto;/s);
   });
 
   it('falls back to the manual mapping mode when the vendor parse fails', async () => {
@@ -145,9 +180,9 @@ describe('SleepCsvImportModal（CSV 弹窗化，决策 H-3）', () => {
 
     fireEvent.click(screen.getByTestId('sleep-csv-import-confirm'));
     await waitFor(() => {
-      expect(saveSleepRecordMock).toHaveBeenCalledTimes(1);
+      expect(saveSleepRecordsBatchMock).toHaveBeenCalledTimes(1);
     });
-    expect(saveSleepRecordMock.mock.calls[0][0]).toEqual(
+    expect(saveSleepRecordsBatchMock.mock.calls[0][0][0]).toEqual(
       expect.objectContaining({
         date: '2026-05-09',
         bedTime: '23:00',

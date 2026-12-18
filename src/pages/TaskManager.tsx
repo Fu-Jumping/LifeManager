@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { App } from 'antd';
+import { App, message as staticMessage } from 'antd';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import updateLocale from 'dayjs/plugin/updateLocale';
@@ -49,26 +49,54 @@ const TaskManager: React.FC<TaskManagerProps> = ({
     occurrenceMeta?: Task['occurrenceMeta'];
   } | null>(null);
   const handleLoadError = useCallback(() => {
-    message.error('加载任务失败');
+    if (typeof message?.error === 'function') {
+      message.error('加载任务失败');
+    } else {
+      staticMessage.error('加载任务失败');
+    }
   }, [message]);
 
   const data = useTaskManagerData({
     isTaskEditModalVisible,
     onLoadError: handleLoadError,
   });
+  const dayStartHour = data.settings?.schedule?.dayStartHour;
   const viewState = useTaskManagerViewState({
     restoreState,
     onRestoreStateApplied,
+    dayStartHour,
   });
   const derived = useTaskManagerDerivedData({
     tasks: data.tasks,
     taskOccurrences: data.taskOccurrences,
     viewState,
+    dayStartHour,
   });
+  const handleDeleteSuccess = useCallback((deletedTask: Task) => {
+    const isOccurrence = deletedTask.occurrenceMeta?.source === 'resolved-recurring-occurrence';
+    const text = isOccurrence ? '已跳过此次重复日程' : '任务已移至回收站';
+    if (typeof message?.success === 'function') {
+      message.success(text);
+    } else {
+      staticMessage.success(text);
+    }
+  }, [message]);
+  const handleActionWarning = useCallback((text: string) => {
+    if (typeof message?.warning === 'function') {
+      message.warning(text);
+    } else {
+      staticMessage.warning(text);
+    }
+  }, [message]);
+  const handleSilentRefresh = useCallback(() => data.fetchTasks({ silent: true }), [data.fetchTasks]);
   const actions = useTaskManagerActions({
     tasks: data.tasks,
     setTasks: data.setTasks,
-    onDeleteSuccess: () => message.success?.('任务已移至回收站'),
+    kanbanGroupBy: viewState.kanbanGroupBy,
+    logicalDate: viewState.logicalDate,
+    onDeleteSuccess: handleDeleteSuccess,
+    onWarning: handleActionWarning,
+    onRefreshData: handleSilentRefresh,
   });
 
   useEffect(() => {

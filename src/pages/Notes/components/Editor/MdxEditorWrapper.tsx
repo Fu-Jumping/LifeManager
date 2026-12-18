@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { message } from 'antd';
 import type { MDXEditorMethods } from '@mdxeditor/editor';
 import '@mdxeditor/editor/style.css';
 import {
@@ -8,7 +9,7 @@ import {
 import { useTheme } from '../../../../context/ThemeContext';
 import type { NotesSaveState } from '../../types';
 import { countNotesCharacters } from '../../utils/outline';
-import { getBasename } from '../../utils/path';
+import { getBasename, validateNoteSegmentName } from '../../utils/path';
 import NotesEditableMdxSurface from './NotesEditableMdxSurface';
 import {
   readStoredDisplayMode,
@@ -23,6 +24,7 @@ interface Props {
   markdown: string;
   fileName: string | null;
   relativePath?: string | null;
+  sessionKey?: string | number;
   onChange: (markdown: string) => void;
   onRename?: (newName: string) => boolean | void | Promise<boolean | void>;
   isSaving?: boolean;
@@ -43,6 +45,7 @@ const MdxEditorWrapper: React.FC<Props> = ({
   markdown,
   fileName,
   relativePath = null,
+  sessionKey,
   onChange,
   onRename,
   isSaving = false,
@@ -55,6 +58,7 @@ const MdxEditorWrapper: React.FC<Props> = ({
 }) => {
   const editorRef = useRef<MDXEditorMethods>(null);
   const { isDarkMode } = useTheme();
+  const effectiveSessionKey = sessionKey ?? fileName ?? 'notes-empty-editor';
 
   const [title, setTitle] = useState(getDisplayTitle(fileName));
   const [isPreviewMode, setIsPreviewMode] = useState(false);
@@ -66,9 +70,12 @@ const MdxEditorWrapper: React.FC<Props> = ({
 
   useEffect(() => {
     setTitle(getDisplayTitle(fileName));
+  }, [fileName]);
+
+  useEffect(() => {
     setIsPreviewMode(false);
     setIsSourceMode(false);
-  }, [fileName]);
+  }, [effectiveSessionKey]);
 
   useEffect(() => {
     localStorage.setItem(NOTES_EDITOR_DISPLAY_MODE_KEY, displayMode);
@@ -107,6 +114,13 @@ const MdxEditorWrapper: React.FC<Props> = ({
       return;
     }
 
+    const validationError = validateNoteSegmentName(title);
+    if (validationError) {
+      message.warning(validationError);
+      setTitle(previousTitle);
+      return;
+    }
+
     try {
       const result = await onRename(nextTitle);
       if (result === false) {
@@ -131,7 +145,7 @@ const MdxEditorWrapper: React.FC<Props> = ({
   }, []);
 
   const handleEditablePasteCapture: React.ClipboardEventHandler<HTMLDivElement> = (event) => {
-    if (isPreviewMode) {
+    if (isPreviewMode || isSourceMode) {
       return;
     }
 
@@ -192,6 +206,17 @@ const MdxEditorWrapper: React.FC<Props> = ({
         } as React.CSSProperties}
       >
         {metaBar}
+        <NotesEditableMdxSurface
+          markdown={markdown}
+          fileName={fileName}
+          sessionKey={effectiveSessionKey}
+          hidden={isSourceMode || isPreviewMode}
+          displayMode={displayMode}
+          isDarkMode={isDarkMode}
+          editorRef={editorRef}
+          onPasteCapture={handleEditablePasteCapture}
+          onChange={onChange}
+        />
         {isSourceMode ? (
           <textarea
             className="notes-editor-source"
@@ -200,19 +225,10 @@ const MdxEditorWrapper: React.FC<Props> = ({
             spellCheck={false}
             onChange={(event) => onChange(event.target.value)}
           />
-        ) : isPreviewMode ? (
+        ) : null}
+        {isPreviewMode ? (
           <NotesReaderSurface markdown={markdown} displayMode={displayMode} />
-        ) : (
-          <NotesEditableMdxSurface
-            markdown={markdown}
-            fileName={fileName}
-            displayMode={displayMode}
-            isDarkMode={isDarkMode}
-            editorRef={editorRef}
-            onPasteCapture={handleEditablePasteCapture}
-            onChange={onChange}
-          />
-        )}
+        ) : null}
       </div>
 
       <NotesEditorStatusbar

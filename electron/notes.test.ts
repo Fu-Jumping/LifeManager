@@ -467,4 +467,164 @@ describe('electron notes handlers', () => {
     expect(currentMeta.docs['folder\\nested.md']).toBeUndefined();
     expect(currentMeta.docs['archive\\renamed.md']).toEqual({ tags: ['重点'], starred: true });
   });
+
+  it('allows filenames starting with double dots such as ..todo.md inside notes root', async () => {
+    const mod = await import('./notes');
+    const root = 'C:\\Documents\\LifeManager\\Notes';
+
+    expect(mod.resolvePathInRoot('..todo.md', root)).toBe(
+      'C:\\Documents\\LifeManager\\Notes\\..todo.md',
+    );
+    expect(() => mod.resolvePathInRoot('..\\outside.md', root)).toThrow();
+    expect(() => mod.resolvePathInRoot('..', root)).toThrow();
+  });
+
+  it('rejects invalid note names and existing directories on create/rename/move', async () => {
+    const mod = await import('./notes');
+    mod.setupNotesHandlers();
+
+    fsMock.access.mockResolvedValue(undefined);
+    const createHandler = handlers.get('notes:create')!;
+
+    for (const invalidTarget of [
+      'C:\\Documents\\LifeManager\\Notes\\   ',
+      'C:\\Documents\\LifeManager\\Notes\\bad:name.md',
+      'C:\\Documents\\LifeManager\\Notes\\bad?.md',
+      'C:\\Documents\\LifeManager\\Notes\\.hidden.md',
+      'C:\\Documents\\LifeManager\\Notes\\folder\\',
+    ]) {
+      const res = await createHandler({}, invalidTarget, 'file');
+      expect(res).toMatchObject({ success: false, code: 'INVALID_PATH' });
+    }
+
+    // Creating an already existing folder must fail with TARGET_ALREADY_EXISTS
+    const dupDirRes = await createHandler({}, 'C:\\Documents\\LifeManager\\Notes\\existing-dir', 'directory');
+    expect(dupDirRes).toMatchObject({ success: false, code: 'TARGET_ALREADY_EXISTS' });
+    expect(fsMock.mkdir).not.toHaveBeenCalledWith('C:\\Documents\\LifeManager\\Notes\\existing-dir', expect.anything());
+
+    // Rename & move also reject invalid target names
+    const renameHandler = handlers.get('notes:rename')!;
+    const invalidRename = await renameHandler(
+      {},
+      'C:\\Documents\\LifeManager\\Notes\\draft.md',
+      'C:\\Documents\\LifeManager\\Notes\\.dotfile.md',
+    );
+    expect(invalidRename).toMatchObject({ success: false, code: 'INVALID_PATH' });
+
+    const moveHandler = handlers.get('notes:move')!;
+    const invalidMove = await moveHandler(
+      {},
+      'C:\\Documents\\LifeManager\\Notes\\draft.md',
+      'C:\\Documents\\LifeManager\\Notes\\bad*name.md',
+    );
+    expect(invalidMove).toMatchObject({ success: false, code: 'INVALID_PATH' });
+  });
+
+  it('allows case-only in-place rename on Windows without TARGET_ALREADY_EXISTS', async () => {
+    if (process.platform !== 'win32') return;
+
+    const mod = await import('./notes');
+    mod.setupNotesHandlers();
+
+    let currentMeta = {
+      version: 1,
+      docs: {
+        'note.md': { tags: ['重点'], starred: true },
+      },
+    };
+
+    // Simulate case-insensitive Windows filesystem where Note.md resolves to existing note.md
+    fsMock.access.mockResolvedValue(undefined);
+    fsMock.stat.mockImplementation(async (targetPath: string) => {
+      if (targetPath.endsWith('\\Notes')) {
+        return { isDirectory: () => true, isFile: () => false };
+      }
+      return { isDirectory: () => false, isFile: () => true };
+    });
+    fsMock.readFile.mockResolvedValue(JSON.stringify(currentMeta));
+    fsMock.writeFile.mockImplementation(async (_target: string, content: string) => {
+      currentMeta = JSON.parse(content);
+    });
+    fsMock.rename.mockResolvedValue(undefined);
+
+    const renameHandler = handlers.get('notes:rename')!;
+    const result = await renameHandler(
+      {},
+      'C:\\Documents\\LifeManager\\Notes\\note.md',
+      'C:\\Documents\\LifeManager\\Notes\\Note.md',
+    );
+
+    expect(result).toEqual({ success: true });
+    expect(fsMock.rename).toHaveBeenCalledWith(
+      'C:\\Documents\\LifeManager\\Notes\\note.md',
+      'C:\\Documents\\LifeManager\\Notes\\Note.md',
+    );
+    expect(currentMeta.docs['note.md']).toBeUndefined();
+    expect(currentMeta.docs['Note.md']).toEqual({ tags: ['重点'], starred: true });
+  });
+
+  it('cleans up export timer on load failure and rejects immediately on export-view-error without printing PDF', async () => {
+    vi.useFakeTimers();
+    const unhandledRejections: unknown[] = [];
+    const rejectionListener = (reason: unknown) => {
+      unhandledRejections.push(reason);
+    };
+    process.on('unhandledRejection', rejectionListener);
+
+    try {
+      const mod = await import('./notes');
+      const parentWindow = new BrowserWindowMock({ show: true });
+
+      // Case 1: explicit export-view-error rejects immediately without printing PDF
+      const exportPromise = mod.exportNoteToPdf({
+        sourceWindow: parentWindow as any,
+        noteFilePath: 'C:\\Documents\\LifeManager\\Notes\\active.md',
+        outputPath: 'C:\\exports\\active.pdf',
+      });
+      const exportWindow = browserWindowInstances.at(-1)!;
+      ipcMainMock.emit('notes:export-view-error', { sender: exportWindow.webContents }, '加载笔记失败');
+
+      await expect(exportPromise).rejects.toThrow('加载笔记失败');
+      expect(exportWindow.webContents.printToPDF).not.toHaveBeenCalled();
+      expect(fsMock.writeFile).not.toHaveBeenCalled();
+      expect(exportWindow.close).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(unhandledRejections).toHaveLength(0);
+
+      // Case 2: loadNotesExportWindow fails -> readyPromise timeout is cancelled and causes no unhandledRejection
+      const loadSpy = vi.fn(async () => {
+        throw new Error('ERR_CONNECTION_REFUSED');
+      });
+      const nextWindowIndex = browserWindowInstances.length;
+      const origPush = browserWindowInstances.push.bind(browserWindowInstances);
+      const pushSpy = vi.spyOn(browserWindowInstances, 'push').mockImplementation((...items) => {
+        for (const item of items) {
+          item.loadURL = loadSpy;
+        }
+        return origPush(...items);
+      });
+
+      try {
+        const failedLoadPromise = mod.exportNoteToPdf({
+          sourceWindow: parentWindow as any,
+          noteFilePath: 'C:\\Documents\\LifeManager\\Notes\\active.md',
+          outputPath: 'C:\\exports\\active2.pdf',
+        });
+        await expect(failedLoadPromise).rejects.toThrow('ERR_CONNECTION_REFUSED');
+      } finally {
+        pushSpy.mockRestore();
+      }
+
+      const secondExportWindow = browserWindowInstances[nextWindowIndex]!;
+      expect(secondExportWindow.close).toHaveBeenCalledTimes(1);
+      expect(secondExportWindow.webContents.printToPDF).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(unhandledRejections).toHaveLength(0);
+    } finally {
+      process.off('unhandledRejection', rejectionListener);
+      vi.useRealTimers();
+    }
+  });
 });

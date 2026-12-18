@@ -1,15 +1,19 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import dayjs from 'dayjs';
 import { DSButton, FigmaIcon } from '../../components/design-system';
 import type { AppSettings, Countdown } from '../../types';
 import { formatTime } from '../../utils/dateFormatting';
-import { getCountdownMetrics, getCountdownProgress } from '../../services/countdownMetrics';
+import {
+  getCountdownMetrics,
+  getCountdownProgressSummary,
+  type CountdownMetrics,
+  type CountdownProgressSummary,
+} from '../../services/countdownMetrics';
 import { COUNTDOWN_CATEGORIES } from '../../components/countdown/CountdownFormModal';
 import PaperEmptyState from '../ProjectCompanion/components/PaperEmptyState';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import {
-  PcAllGlyph,
   PcFeedRow,
   PcRailEmptyLine,
   PcRailGroup,
@@ -26,7 +30,8 @@ interface CountdownTimerSceneProps {
   onCategoryChange: (category: string) => void;
   onAdd: () => void;
   onEdit: (countdown: Countdown) => void;
-  onDelete: (id: string) => void;
+  onDelete: (id: string) => Promise<void> | void;
+  tick?: number;
   railNode?: HTMLElement | null;
   railVisible?: boolean;
 }
@@ -34,6 +39,191 @@ interface CountdownTimerSceneProps {
 // 重要日子专用：原型 pcFmtDate（原型行 33347-33351）的中文长日期，月/日不补零；
 // 全局 formatDate 随用户日期格式设置变化，此处场景固定用原型格式，不改公共函数。
 const formatSceneLongDate = (target: dayjs.Dayjs) => `${target.year()} 年 ${target.month() + 1} 月 ${target.date()} 日`;
+
+// 展示排序（CTD-06 / CTD-10）：有效日期排前，未过去按剩余时间升序在前，已过去按已过时间升序在后。
+const sortCountdownsForDisplay = (items: Countdown[], now: dayjs.Dayjs): Countdown[] => (
+  items
+    .map((item) => ({
+      item,
+      metrics: getCountdownMetrics(item.targetDate, now),
+      targetMs: dayjs(item.targetDate).valueOf(),
+    }))
+    .sort((left, right) => {
+      if (left.metrics.isValid !== right.metrics.isValid) {
+        return left.metrics.isValid ? -1 : 1;
+      }
+      if (!left.metrics.isValid && !right.metrics.isValid) {
+        return 0;
+      }
+      if (left.metrics.isPast !== right.metrics.isPast) {
+        return left.metrics.isPast ? 1 : -1;
+      }
+      if (left.metrics.days !== right.metrics.days) {
+        return left.metrics.days - right.metrics.days;
+      }
+      const leftRemainingMs = !left.metrics.isPast && left.metrics.isAllDay && left.metrics.isToday ? 0 : left.metrics.diffMs;
+      const rightRemainingMs = !right.metrics.isPast && right.metrics.isAllDay && right.metrics.isToday ? 0 : right.metrics.diffMs;
+      if (leftRemainingMs !== rightRemainingMs) {
+        return leftRemainingMs - rightRemainingMs;
+      }
+      return left.targetMs - right.targetMs;
+    })
+    .map((entry) => entry.item)
+);
+
+const formatRowProgressLabel = (summary: CountdownProgressSummary): string => {
+  const { metrics, elapsedDays, totalDays, progress } = summary;
+  if (!metrics.isValid) return '日期无效';
+  if (metrics.isPast) return '已达成';
+  if (metrics.isToday && metrics.isAllDay) return '就是今天';
+  if (metrics.isWithin24Hours && totalDays <= 1) return `进度 ${progress}%`;
+  return `已过 ${elapsedDays} / ${totalDays} 天`;
+};
+
+const formatRailFeedValue = (metrics: CountdownMetrics): string => {
+  if (!metrics.isValid) return '日期无效';
+  if (metrics.isAllDay && metrics.isToday && !metrics.isPast) return '今天';
+  if (metrics.isPast) {
+    if (metrics.days >= 1) return `已过 ${metrics.days} 天`;
+    if (metrics.hours > 0) return `已过 ${metrics.hours} 小时 ${metrics.minutes} 分`;
+    if (metrics.minutes > 0) return `已过 ${metrics.minutes} 分`;
+    if (metrics.seconds > 0) return `已过 ${metrics.seconds} 秒`;
+    return '刚刚过期';
+  }
+  if (metrics.isWithin24Hours) {
+    if (metrics.hours > 0) return `${metrics.hours} 小时 ${metrics.minutes} 分`;
+    if (metrics.minutes > 0) return `${metrics.minutes} 分钟`;
+    if (metrics.seconds > 0) return `${metrics.seconds} 秒`;
+    return '即将开始';
+  }
+  return `${metrics.days} 天`;
+};
+
+const renderFocusMetric = (metrics: CountdownMetrics): React.ReactNode => {
+  if (!metrics.isValid) {
+    return <strong data-testid="countdown-feature-days">—</strong>;
+  }
+  if (metrics.isAllDay && metrics.isToday && !metrics.isPast) {
+    return <strong data-testid="countdown-feature-days">今天</strong>;
+  }
+  if (metrics.isWithin24Hours || (metrics.isPast && !metrics.isAllDay && metrics.days === 0)) {
+    if (metrics.hours > 0) {
+      return (
+        <>
+          <strong data-testid="countdown-feature-days">{metrics.hours}</strong>
+          <span> 小时 </span>
+          <strong>{metrics.minutes}</strong>
+          <span> 分钟</span>
+        </>
+      );
+    }
+    if (metrics.minutes > 0) {
+      return (
+        <>
+          <strong data-testid="countdown-feature-days">{metrics.minutes}</strong>
+          <span> 分钟</span>
+        </>
+      );
+    }
+    if (metrics.seconds > 0) {
+      return (
+        <>
+          <strong data-testid="countdown-feature-days">{metrics.seconds}</strong>
+          <span> 秒</span>
+        </>
+      );
+    }
+    return <strong data-testid="countdown-feature-days">刚刚</strong>;
+  }
+  return (
+    <>
+      <strong data-testid="countdown-feature-days">{metrics.days}</strong>
+      <span>天</span>
+    </>
+  );
+};
+
+const renderRowCountdown = (metrics: CountdownMetrics): React.ReactNode => {
+  if (!metrics.isValid) {
+    return (
+      <>
+        <strong>—</strong>
+        <span>日期无效</span>
+      </>
+    );
+  }
+  if (metrics.isAllDay && metrics.isToday && !metrics.isPast) {
+    return <strong>今天</strong>;
+  }
+  if (metrics.isPast) {
+    if (metrics.days >= 1) {
+      return (
+        <>
+          <strong>{metrics.days}</strong>
+          <span>天前</span>
+        </>
+      );
+    }
+    if (metrics.hours > 0) {
+      return (
+        <>
+          <strong>{metrics.hours} 小时 {metrics.minutes} 分</strong>
+          <span>前</span>
+        </>
+      );
+    }
+    if (metrics.minutes > 0) {
+      return (
+        <>
+          <strong>{metrics.minutes} 分</strong>
+          <span>前</span>
+        </>
+      );
+    }
+    if (metrics.seconds > 0) {
+      return (
+        <>
+          <strong>{metrics.seconds} 秒</strong>
+          <span>前</span>
+        </>
+      );
+    }
+    return <strong>刚刚</strong>;
+  }
+  if (metrics.isWithin24Hours) {
+    if (metrics.hours > 0) {
+      return (
+        <>
+          <strong>{metrics.hours} 小时 {metrics.minutes} 分</strong>
+          <span>后</span>
+        </>
+      );
+    }
+    if (metrics.minutes > 0) {
+      return (
+        <>
+          <strong>{metrics.minutes} 分</strong>
+          <span>后</span>
+        </>
+      );
+    }
+    if (metrics.seconds > 0) {
+      return (
+        <>
+          <strong>{metrics.seconds} 秒</strong>
+          <span>后</span>
+        </>
+      );
+    }
+    return <strong>即将开始</strong>;
+  }
+  return (
+    <>
+      <strong>{metrics.days}</strong>
+      <span>天后</span>
+    </>
+  );
+};
 
 const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
   countdowns,
@@ -44,25 +234,35 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
   onAdd,
   onEdit,
   onDelete,
+  tick = 0,
   railNode = null,
   railVisible = false,
 }) => {
   const recordsScrollbar = useTransientScrollbar();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [deletingIds, setDeletingIds] = useState<Set<string>>(() => new Set());
+  const deletingIdsRef = useRef<Set<string>>(new Set());
+
+  const now = dayjs();
+  const timeSliceKey = `${tick}:${now.format('YYYY-MM-DD HH:mm:ss')}`;
+
   const categoryFor = (category: string) => COUNTDOWN_CATEGORIES.find((item) => item.value === category) || { label: category, value: 'Other', color: '#8d968b' };
-  const targetLabel = (item: Countdown) => {
+  const targetLabel = (item: Countdown, metrics: CountdownMetrics) => {
     const target = dayjs(item.targetDate);
+    if (!metrics.isValid || !target.isValid()) return '日期无效';
     const date = formatSceneLongDate(target);
-    return getCountdownMetrics(item.targetDate).isAllDay ? date : `${date} ${formatTime(target.format('HH:mm'), settings || undefined)}`;
+    return metrics.isAllDay ? date : `${date} ${formatTime(target.format('HH:mm'), settings || undefined)}`;
   };
 
-  // 展示排序（计划 6.4 步骤 6）：已过去（纪念日语义）排后，其余按剩余天数升序。
-  const ordered = useMemo(() => [...filteredCountdowns].sort((left, right) => {
-    const leftMetrics = getCountdownMetrics(left.targetDate);
-    const rightMetrics = getCountdownMetrics(right.targetDate);
-    if (leftMetrics.isPast !== rightMetrics.isPast) return leftMetrics.isPast ? 1 : -1;
-    return leftMetrics.days - rightMetrics.days;
-  }), [filteredCountdowns]);
+  // CTD-10：将秒级 tick 驱动的时间切片 key 纳入依赖，跨过到期时刻或午夜时自动重排。
+  const ordered = useMemo(
+    () => sortCountdownsForDisplay(filteredCountdowns, dayjs()),
+    [filteredCountdowns, timeSliceKey],
+  );
+  const orderedAll = useMemo(
+    () => sortCountdownsForDisplay(countdowns, dayjs()),
+    [countdowns, timeSliceKey],
+  );
 
   // 选中节点随筛选失效时回落列表第一项（原型行 33779-33780）。
   const selected = useMemo(
@@ -73,27 +273,35 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
     if (selected && selected.id !== selectedId) setSelectedId(selected.id);
   }, [selected, selectedId]);
 
-  const selectedMetrics = selected ? getCountdownMetrics(selected.targetDate) : null;
-  const selectedCategoryMeta = selected ? categoryFor(selected.category) : null;
-  // 聚焦卡进度条（原型 __bar）：按 createdAt → 目标 的经过比例（原型 pcCdMeta，原型行 33353-33362）。
-  const selectedPct = selected && selectedMetrics
-    ? (selectedMetrics.isPast
-      ? 100
-      : getCountdownProgress(selected.createdAt || dayjs().format('YYYY-MM-DD HH:mm:ss'), selected.targetDate))
-    : 0;
-
-  const renderRowProgress = (item: Countdown) => {
-    const metrics = getCountdownMetrics(item.targetDate);
-    const target = dayjs(item.targetDate).startOf('day');
-    const created = dayjs(item.createdAt || dayjs().format('YYYY-MM-DD')).startOf('day');
-    const total = Math.max(1, target.diff(created, 'day'));
-    const now = dayjs();
-    const elapsed = metrics.isPast
-      ? total
-      : Math.min(total, Math.max(0, now.startOf('day').diff(created, 'day')));
-    const pct = metrics.isPast ? 100 : Math.min(100, Math.max(0, Math.round((elapsed / total) * 100)));
-    return { total, elapsed, pct, metrics };
+  const handleDeleteClick = async (id: string) => {
+    if (deletingIdsRef.current.has(id)) return;
+    deletingIdsRef.current.add(id);
+    setDeletingIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+    try {
+      await onDelete(id);
+    } catch (error) {
+      console.error('Delete countdown action failed:', error);
+    } finally {
+      deletingIdsRef.current.delete(id);
+      setDeletingIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    }
   };
+
+  const selectedSummary = selected
+    ? getCountdownProgressSummary(selected.createdAt || now, selected.targetDate, { now })
+    : null;
+  const selectedMetrics = selectedSummary?.metrics ?? null;
+  const selectedCategoryMeta = selected ? categoryFor(selected.category) : null;
+  const selectedPct = selectedSummary?.progress ?? 0;
 
   const renderRail = () => {
     if (!railNode || !railVisible) return null;
@@ -120,17 +328,22 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
         </PcRailGroup>
         <PcRailGroup label="全部节点" count="天数">
           <div className="pc-rail__feed" data-testid="countdown-timer-rail-feed">
-            {countdowns.length === 0 ? (
+            {orderedAll.length === 0 ? (
               <PcRailEmptyLine text="暂无节点" />
-            ) : countdowns.map((item) => {
-              const metrics = getCountdownMetrics(item.targetDate);
+            ) : orderedAll.map((item) => {
+              const metrics = getCountdownMetrics(item.targetDate, now);
               return (
                 <PcFeedRow
                   key={item.id}
                   title={item.title}
-                  value={metrics.isPast ? `已过 ${metrics.days} 天` : `${metrics.days} 天`}
+                  value={formatRailFeedValue(metrics)}
                   selected={selectedIdValue === item.id}
-                  onSelect={() => setSelectedId(item.id)}
+                  onSelect={() => {
+                    setSelectedId(item.id);
+                    if (selectedCategory !== 'All' && item.category !== selectedCategory) {
+                      onCategoryChange('All');
+                    }
+                  }}
                 />
               );
             })}
@@ -155,22 +368,29 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
         <div className="pc-cd-focus" data-testid="countdown-feature-card" data-material="paper">
           <div className="pc-cd-focus__main">
             <div className="pc-cd-focus__tags">
-              <span className="pc-cd-tag is-accent">{selectedMetrics.isPast ? '已过去' : '倒计时'}</span>
+              <span className="pc-cd-tag is-accent">
+                {!selectedMetrics.isValid ? '日期无效' : selectedMetrics.isPast ? '已过去' : '倒计时'}
+              </span>
               <span className="pc-cd-tag">{selectedCategoryMeta?.label || selected.category}</span>
             </div>
             <div className="pc-cd-focus__title">{selected.title}</div>
             <div className="pc-cd-focus__meta">
-              {targetLabel(selected)}{selected.motto ? ` · ${selected.motto}` : ''}
+              {targetLabel(selected, selectedMetrics)}{selected.motto ? ` · ${selected.motto}` : ''}
             </div>
             <div className="pc-cd-focus__bar" aria-hidden="true"><span style={{ inlineSize: `${selectedPct}%` }} /></div>
           </div>
           <div className="pc-cd-focus__right">
             <span className="pc-cd-focus__sub">
-              {selectedMetrics.isPast ? '已经过去' : selectedMetrics.isToday ? '目标日就是今天' : '距离目标还剩'}
+              {!selectedMetrics.isValid
+                ? '请检查目标日期'
+                : selectedMetrics.isPast
+                  ? '已经过去'
+                  : selectedMetrics.isAllDay && selectedMetrics.isToday
+                    ? '目标日就是今天'
+                    : '距离目标还剩'}
             </span>
             <div className="pc-cd-focus__num">
-              <strong data-testid="countdown-feature-days">{selectedMetrics.days}</strong>
-              <span>天</span>
+              {renderFocusMetric(selectedMetrics)}
             </div>
             <DSButton
               size="sm"
@@ -213,8 +433,10 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
             {ordered.length === 0 ? (
               <div className="pc-empty">当前分类下没有重要日子，点击右上角「新建重要日子」添加</div>
             ) : ordered.map((item) => {
-              const { total, elapsed, pct, metrics } = renderRowProgress(item);
+              const summary = getCountdownProgressSummary(item.createdAt || now, item.targetDate, { now });
+              const { metrics, progress } = summary;
               const category = categoryFor(item.category);
+              const isDeleting = deletingIds.has(item.id);
               return (
                 <article
                   className={`pc-cd-row${selected?.id === item.id ? ' is-selected' : ''}`}
@@ -232,15 +454,14 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
                       <span className="pc-cd-tag">{category.label}</span>
                       <span className="pc-cd-row__title">{item.title}</span>
                     </div>
-                    <div className="pc-cd-row__motto">{targetLabel(item)}{item.motto ? ` · ${item.motto}` : ''}</div>
+                    <div className="pc-cd-row__motto">{targetLabel(item, metrics)}{item.motto ? ` · ${item.motto}` : ''}</div>
                   </div>
                   <div className="pc-cd-row__prog">
-                    <span>{metrics.isPast ? '已达成' : `已过 ${elapsed} / ${total} 天`}</span>
-                    <span className="pc-cd-row__track"><span style={{ inlineSize: `${pct}%` }} /></span>
+                    <span>{formatRowProgressLabel(summary)}</span>
+                    <span className="pc-cd-row__track"><span style={{ inlineSize: `${progress}%` }} /></span>
                   </div>
                   <div className="pc-cd-row__days">
-                    <strong>{metrics.isToday && !metrics.isPast ? '今天' : metrics.days}</strong>
-                    <span>{metrics.isPast ? '天前' : '天后'}</span>
+                    {renderRowCountdown(metrics)}
                   </div>
                   <div className="pc-cd-row__actions">
                     <button
@@ -260,9 +481,11 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
                       className="pc-icon-btn pc-icon-btn--danger"
                       title="删除"
                       aria-label={`删除${item.title}`}
+                      disabled={isDeleting}
+                      aria-busy={isDeleting || undefined}
                       onClick={(event) => {
                         event.stopPropagation();
-                        onDelete(item.id);
+                        void handleDeleteClick(item.id);
                       }}
                     >
                       <FigmaIcon name="trash" size={13} aria-hidden />

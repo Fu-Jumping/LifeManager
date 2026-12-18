@@ -23,8 +23,10 @@ import { DIET_ICON_CATEGORIES } from '../../../data/dietIcons';
 import { paperFloatingPanelClassNames } from '../../../components/paper';
 import { DSButton, DSInput, DSTag, FigmaIcon } from '../../../components/design-system';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import { useAuthorizedLocalMediaUrl } from '../../../services/mediaAuthorization';
 import type { DietFavorite, DietFeeling, DietRecord, FoodSource, MealType } from '../../../types';
+import { isActiveSyncEntity } from '../../../utils/syncFilters';
 import { ICON_MAP } from '../../../utils/icons';
 import { filePathToLifeManagerFileUrl } from '../../../utils/urlUtils';
 import { useHealthToast } from '../../HealthRecord/components/HealthToastContext';
@@ -59,6 +61,16 @@ const DEFAULT_MEAL_TIME_MAP: Partial<Record<MealType, string>> = {
   dinner: '17:00',
 };
 
+const DIET_IMAGE_FALLBACK_URL =
+  'data:image/svg+xml;utf8,'
+  + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">'
+    + '<rect width="128" height="128" rx="8" fill="#f3ede2"/>'
+    + '<path d="M28 92l24-26 18 18 14-14 20 22H28z" fill="#d5cbb8"/>'
+    + '<circle cx="46" cy="46" r="9" fill="#d5cbb8"/>'
+    + '</svg>',
+  );
+
 const resolveTimeValue = (value?: string) => {
   if (!value) {
     return dayjs();
@@ -74,6 +86,7 @@ interface DietQuickEntryCardProps {
   activeFavorite?: DietFavorite | null;
   onSaved?: (record: DietRecord) => void;
   onFavoriteSaved?: (favorite: DietFavorite) => void;
+  onApplyFavorite?: (favorite: DietFavorite) => void;
   onCancelEdit?: () => void;
   onClearFavorite?: () => void;
   /** 骨架行预填信号：把缺失餐次与默认时间带回录入条（原型 data-fill-slot 行为）。 */
@@ -138,6 +151,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   activeFavorite,
   onSaved,
   onFavoriteSaved,
+  onApplyFavorite,
   onCancelEdit,
   onClearFavorite,
   prefilledSlot,
@@ -147,26 +161,56 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
   const { showToast } = useHealthToast();
   const { token } = theme.useToken();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const savingRecordRef = useRef(false);
+  const savingFavoriteRef = useRef(false);
+  const activeBlobUrlRef = useRef<string | null>(null);
   const [imagePath, setImagePath] = useState<string | undefined>(undefined);
   const [selectedIcons, setSelectedIcons] = useState<string[]>([]);
   const [iconPickerExpanded, setIconPickerExpanded] = useState(false);
   const [savingRecord, setSavingRecord] = useState(false);
   const [savingFavorite, setSavingFavorite] = useState(false);
   const [favPopoverOpen, setFavPopoverOpen] = useState(false);
+  const [internalActiveFavorite, setInternalActiveFavorite] = useState<DietFavorite | null>(null);
+  const effectiveActiveFavorite = activeFavorite ?? internalActiveFavorite;
   const authorizedImageUrl = useAuthorizedLocalMediaUrl(imagePath);
   const iconPickerScrollbar = useTransientScrollbar();
   const selectClassNames = { popup: { root: paperFloatingPanelClassNames.select } };
   const timePickerClassNames = { popup: { root: paperFloatingPanelClassNames.datePicker } };
 
+  const revokeActiveBlobUrl = (nextUrl?: string) => {
+    if (
+      activeBlobUrlRef.current
+      && activeBlobUrlRef.current !== nextUrl
+      && typeof URL.revokeObjectURL === 'function'
+    ) {
+      URL.revokeObjectURL(activeBlobUrlRef.current);
+      activeBlobUrlRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    revokeActiveBlobUrl(imagePath);
+  }, [imagePath]);
+
+  useEffect(() => () => {
+    revokeActiveBlobUrl();
+  }, []);
+
   const favoritesApi = useDietFavorites({
     quickLogDate: date,
     onApplyFavorite: (favorite) => {
       setFavPopoverOpen(false);
-      onClearFavorite?.();
+      onCancelEdit?.();
+      if (onApplyFavorite) {
+        onApplyFavorite(favorite);
+      } else {
+        setInternalActiveFavorite({ ...favorite });
+      }
       form.setFieldsValue({
         name: favorite.name,
         tags: favorite.tags,
         feeling: favorite.feeling ?? 'perfect',
+        cost: undefined,
       });
       setSelectedIcons(favorite.icons ?? []);
       setImagePath(undefined);
@@ -176,8 +220,40 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     showToast,
   });
 
+  useEffect(() => {
+    const handleDbUpdate = (event: Event) => {
+      const detail = (event as CustomEvent).detail as { key?: string; value?: unknown } | undefined;
+      if (detail?.key && detail.key !== 'dietFavorites') {
+        return;
+      }
+      setInternalActiveFavorite((current) => {
+        if (!current) {
+          return null;
+        }
+        const source = Array.isArray(detail?.value)
+          ? (detail.value as DietFavorite[])
+          : favoritesApi.favorites;
+        const matched = source.find(
+          (favorite) => favorite.id === current.id && isActiveSyncEntity(favorite),
+        );
+        if (!matched) {
+          return null;
+        }
+        const contentChanged =
+          matched.name !== current.name
+          || matched.feeling !== current.feeling
+          || JSON.stringify(matched.icons ?? []) !== JSON.stringify(current.icons ?? [])
+          || JSON.stringify(matched.tags ?? []) !== JSON.stringify(current.tags ?? []);
+        return contentChanged ? matched : current;
+      });
+    };
+
+    window.addEventListener(DB_UPDATED_EVENT, handleDbUpdate);
+    return () => window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
+  }, [favoritesApi.favorites]);
+
   const nameValue = Form.useWatch('name', form) ?? '';
-  const isComposerOpen = Boolean(String(nameValue).trim()) || Boolean(editingRecord) || Boolean(activeFavorite);
+  const isComposerOpen = Boolean(String(nameValue).trim()) || Boolean(editingRecord) || Boolean(effectiveActiveFavorite);
 
   const applyCreateDefaults = () => {
     form.setFieldsValue({
@@ -194,6 +270,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
 
   useEffect(() => {
     if (editingRecord) {
+      setInternalActiveFavorite(null);
       form.setFieldsValue({
         time: resolveTimeValue(editingRecord.time),
         type: editingRecord.type,
@@ -211,21 +288,22 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       return;
     }
 
-    if (activeFavorite) {
+    if (effectiveActiveFavorite) {
       form.setFieldsValue({
         time: resolveTimeValue(),
         type: form.getFieldValue('type') ?? 'dinner',
-        name: activeFavorite.name,
-        tags: activeFavorite.tags,
-        feeling: activeFavorite.feeling ?? 'perfect',
+        name: effectiveActiveFavorite.name,
+        tags: effectiveActiveFavorite.tags,
+        feeling: effectiveActiveFavorite.feeling ?? 'perfect',
+        cost: undefined,
       });
-      setSelectedIcons(activeFavorite.icons);
+      setSelectedIcons(effectiveActiveFavorite.icons ?? []);
       setImagePath(undefined);
       return;
     }
 
     applyCreateDefaults();
-  }, [activeFavorite, date, editingRecord, form]);
+  }, [date, editingRecord, effectiveActiveFavorite, form]);
 
   // 骨架行点击：预填缺失餐次与默认时间并聚焦（原型 JS 32413-32425）。
   useEffect(() => {
@@ -306,13 +384,17 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     input.onchange = (event) => {
       const file = (event.target as HTMLInputElement).files?.[0];
       if (file) {
-        setImagePath(URL.createObjectURL(file));
+        const objectUrl = URL.createObjectURL(file);
+        revokeActiveBlobUrl(objectUrl);
+        activeBlobUrlRef.current = objectUrl;
+        setImagePath(objectUrl);
       }
     };
     input.click();
   };
 
   const resetCreateFlow = () => {
+    setInternalActiveFavorite(null);
     applyCreateDefaults();
     onCancelEdit?.();
     onClearFavorite?.();
@@ -333,6 +415,10 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     feeling?: DietFeeling;
     cost?: number;
   }) => {
+    if (savingRecordRef.current) {
+      return;
+    }
+
     const trimmedName = values.name.trim();
     if (!trimmedName) {
       message.warning('请输入这顿饭的名称');
@@ -340,12 +426,13 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       return;
     }
 
+    savingRecordRef.current = true;
+    setSavingRecord(true);
     try {
-      setSavingRecord(true);
       const nowIso = new Date().toISOString();
       const record: DietRecord = {
         id: editingRecord?.id ?? uuidv4(),
-        date,
+        date: editingRecord?.date ?? date,
         time: values.time.format('HH:mm'),
         type: values.type,
         name: trimmedName,
@@ -368,11 +455,16 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       console.error('Failed to save diet record:', error);
       message.error('保存记录失败');
     } finally {
+      savingRecordRef.current = false;
       setSavingRecord(false);
     }
   };
 
   const handleSaveFavorite = async () => {
+    if (savingFavoriteRef.current) {
+      return;
+    }
+
     const values = await form.validateFields(['name']).catch(() => null);
     if (!values) {
       return;
@@ -384,28 +476,46 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       return;
     }
 
+    savingFavoriteRef.current = true;
+    setSavingFavorite(true);
     try {
-      setSavingFavorite(true);
+      const db = await getDB();
+      const activeId = effectiveActiveFavorite?.id;
+      const hasDuplicateInState = favoritesApi.favorites.some(
+        (favorite) => favorite.id !== activeId && !favorite.deletedAt && favorite.name === trimmedName,
+      );
+      const hasDuplicateInDb = (db.dietFavorites ?? []).some(
+        (favorite) => favorite.id !== activeId && !favorite.deletedAt && favorite.name === trimmedName,
+      );
+      if (hasDuplicateInState || hasDuplicateInDb) {
+        showToast('这道菜已经在常吃列表里了');
+        return;
+      }
+
       const nowIso = new Date().toISOString();
       const favorite: DietFavorite = {
-        id: activeFavorite?.id ?? uuidv4(),
+        id: effectiveActiveFavorite?.id ?? uuidv4(),
         name: trimmedName,
         icons: selectedIcons,
         tags: form.getFieldValue('tags') ?? [],
         feeling: form.getFieldValue('feeling'),
-        createdAt: activeFavorite?.createdAt ?? nowIso,
-        updatedAt: activeFavorite?.updatedAt ?? nowIso,
+        createdAt: effectiveActiveFavorite?.createdAt ?? nowIso,
+        updatedAt: effectiveActiveFavorite?.updatedAt ?? nowIso,
         deletedAt: null,
-        lastUsedAt: activeFavorite?.lastUsedAt ?? null,
+        lastUsedAt: effectiveActiveFavorite?.lastUsedAt ?? null,
       };
 
       const result = await saveDietFavorite(favorite);
-      message.success(activeFavorite ? '常吃已更新' : '已保存到常吃');
+      message.success(effectiveActiveFavorite ? '常吃已更新' : '已保存到常吃');
+      if (!onFavoriteSaved) {
+        setInternalActiveFavorite(result.record);
+      }
       onFavoriteSaved?.(result.record);
     } catch (error) {
       console.error('Failed to save diet favorite:', error);
       message.error('保存常吃失败');
     } finally {
+      savingFavoriteRef.current = false;
       setSavingFavorite(false);
     }
   };
@@ -440,6 +550,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                 if (event.nativeEvent.isComposing) return;
                 if (event.key === 'Enter') {
                   event.preventDefault();
+                  if (savingRecordRef.current) return;
                   form.submit();
                 }
               }}
@@ -562,7 +673,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                 onClick={() => void handleSaveFavorite()}
                 loading={savingFavorite}
               >
-                ☆ {activeFavorite ? '更新常吃' : '存为常吃'}
+                ☆ {effectiveActiveFavorite ? '更新常吃' : '存为常吃'}
               </DSButton>
               <DSButton
                 size="sm"
@@ -577,8 +688,19 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
             <div className="composer-extra-section">
               <div className="composer-extra-section__head">
                 <span>餐盘 / 可视化食物</span>
-                {editingRecord || activeFavorite ? (
-                  <DSTag size="sm">{editingRecord ? '编辑中' : '来自常吃'}</DSTag>
+                {editingRecord || effectiveActiveFavorite ? (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    {editingRecord ? (
+                      <>
+                        <DSTag size="sm">编辑中</DSTag>
+                        <DSTag size="sm" data-testid="diet-editing-date-hint">
+                          归属日期 · {editingRecord.date}
+                        </DSTag>
+                      </>
+                    ) : (
+                      <DSTag size="sm">来自常吃</DSTag>
+                    )}
+                  </span>
                 ) : null}
               </div>
               {selectedIconPreview}
@@ -642,7 +764,8 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
                   }}
                 >
                   <Image
-                    src={authorizedImageUrl}
+                    src={authorizedImageUrl || undefined}
+                    fallback={DIET_IMAGE_FALLBACK_URL}
                     alt="diet-entry"
                     style={{ width: '100%', maxHeight: 200, objectFit: 'cover', display: 'block' }}
                   />

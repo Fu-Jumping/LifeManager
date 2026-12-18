@@ -143,7 +143,7 @@ describe('focus commands', () => {
     ]);
   });
 
-  it('replaces a cross-midnight session as one command-owned mutation', async () => {
+  it('replaces only the targeted cross-midnight slice without soft-deleting sibling session slices', async () => {
     const task: Task = {
       id: 'task-1',
       title: 'Night Task',
@@ -270,17 +270,21 @@ describe('focus commands', () => {
       }),
       expect.objectContaining({
         id: 'focus-2',
-        deletedAt: '2026-03-20T01:00:00.000Z',
+        date: '2026-03-20',
+        duration: 10,
       }),
     ]);
+    const writtenLogs = (deps.focusRepo.writeAll as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as FocusLog[];
+    expect(writtenLogs.find((item) => item.id === 'focus-2')?.deletedAt).toBeUndefined();
     expect(deps.appRepo.writeCollection).toHaveBeenCalledWith('dailyStats', [
       { date: '2026-03-19', focusDuration: 15 },
+      { date: '2026-03-20', focusDuration: 10 },
     ]);
     expect(deps.taskRepo.writeAll).toHaveBeenCalledWith([
       expect.objectContaining({
         id: 'task-1',
-        timeSpent: 15,
-        progressConfig: expect.objectContaining({ currentCount: 1 }),
+        timeSpent: 25,
+        progressConfig: expect.objectContaining({ currentCount: 2 }),
         updatedAt: '2026-03-20T01:00:00.000Z',
       }),
     ]);
@@ -288,6 +292,10 @@ describe('focus commands', () => {
       expect.objectContaining({
         id: 'task-1:2026-03-19:focus-day',
         date: '2026-03-19',
+      }),
+      expect.objectContaining({
+        id: 'task-1:2026-03-20:focus-day',
+        date: '2026-03-20',
       }),
     ]);
     expect(deps.habitRepo.writeHabitRecords).toHaveBeenCalledWith([
@@ -299,7 +307,62 @@ describe('focus commands', () => {
       expect.objectContaining({
         id: 'habit-record-2',
         date: '2026-03-20',
-        deletedAt: '2026-03-20T01:00:00.000Z',
+        value: 10,
+      }),
+    ]);
+  });
+
+  it('uses settings.schedule.dayStartHour when splitting a focus session', async () => {
+    const snapshot: DBData = {
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      settings: {
+        schedule: {
+          startHour: 7,
+          endHour: 23,
+          startOfWeek: 1,
+          dayStartHour: 3,
+          timeFormat: '24h',
+          dateFormat: 'YYYY-MM-DD',
+          dateSeparator: '-',
+        },
+      } as DBData['settings'],
+    };
+    const deps = createBaseDeps(snapshot);
+    const commands = createFocusCommands({
+      ...deps,
+      createId: () => 'focus-night',
+      now: () => '2026-12-18T01:30:00.000Z',
+    });
+
+    await commands.addFocusSession({
+      date: '2026-12-17',
+      startTime: '23:30',
+      endTime: '01:30',
+      duration: 120,
+      tag: 'Late Study',
+    });
+
+    expect(deps.focusRepo.writeAll).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 'focus-night',
+        date: '2026-12-17',
+        startTime: '23:30',
+        endTime: '01:30',
+        duration: 120,
       }),
     ]);
   });
