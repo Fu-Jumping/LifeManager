@@ -647,13 +647,16 @@
 
 - DB 入口：
   - `src/services/db.ts`
-  - `electron/db.ts`
+  - `electron/db.ts`（含 `enqueueMainDBWrite` 串行写入队列与 `broadcastDBUpdated` 跨窗口实时广播）
   - `electron/storage/schema.ts`（SQLite Schema v2：27 张 v1 表 + 6 张 AI 画像/记忆/挂起运行表 + 3 张 FTS5 虚拟表）
   - `electron/storage/zhSegmenter.ts`、`electron/storage/ftsIndexRepository.ts`、`electron/storage/agentMemoryRepository.ts`、`electron/storage/agentPendingRunRepository.ts`
+- 跨页面公共规则与队列：
+  - `src/utils/logicalDate.ts`（统一全应用 `dayStartHour`“新的一天”逻辑日计算与专注跨零点/跨切换点拆分边界）
+  - `src/utils/commandQueue.ts`（渲染进程写命令串行队列，避免连续读写冲突）
 - 类型定义：
   - `src/types/index.ts`
 - 应用导航：
-  - `src/App.tsx`
+  - `src/App.tsx`（含多窗口 `dbSubscribeUpdated` 监听转发及 `lifemanager:ai-surface-sync` 同步）
 - 近期收口点：
   - 侧边栏用户卡片新增用户选项入口提示图标
   - 默认头像 fallback 统一 `DEFAULT_AVATAR`

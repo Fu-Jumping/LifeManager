@@ -1620,6 +1620,21 @@
 - 反例（不应采用）：以「未验证 / 配置漂移 / 最近一次测试失败」为由在本地拦截发送；或因缺少验证记录而静默降级流式等能力。
 - 关联模块：AI 助手 / 连接测试门槛（见 `docs/plans/2026-10-12-ai-assistant-connection-gate-removal-plan.md`）
 
+- 日期：2026-12-17
+- 偏好类型：交互 / 业务逻辑（全界面排查 16 项拍板）
+- 偏好内容：
+  1. 首页日记放大弹窗保留实时自动保存，底部改为单个「关闭」按钮。
+  2. 任务管理四象限视图跟随「显示已完成」开关，与列表一致。
+  3. 已达标 100% 项目不允许直接点回未完成，提示先调低进度或调大目标。
+  4. 周历未配置学期时默认课程每周生效，四处统计与空档避让保持统一；跨午夜任务自动拆成两段展示；当天排满提示不强行写入。
+  5. 日记库对已有正文日记套用模板时弹窗三选一（覆盖 / 追加到末尾 / 取消）。
+  6. 睡眠快速调节保持夜间区间，超出时段走「完整编辑」；重要日子全天按日历天、精确时刻不足 24h 显示小时分钟。
+  7. 专注补录/详情结束早于开始默认报错需勾选「跨午夜」才放行；跨午夜编辑只改当前段；未开始前允许打开悬浮窗并同步选区与预设。
+  8. 统计多日睡眠/饮水柱图按日均展示，自定义区间限制最多 365 天；AI 无痕模式彻底不留本地历史会话与草稿。
+  9. 「新的一天（`dayStartHour`）」全站统一算逻辑今天，包含专注跨夜切分边界、习惯、饮食、日记库新建今日与明日计划。
+- 默认继承范围：全站所有 14 个界面模块与公共日期/状态规则。
+- 关联模块：全站 14 个界面 / `src/utils/logicalDate.ts` / `docs/plans/2026-12-17-full-ui-bug-audit-remediation-plan.md`
+
 ## 7.4 关键对话记录（初始）
 
 - 日期：2026-08-20
@@ -2364,3 +2379,12 @@
   3. 实机运行 `run-agent-live-eval.mjs`（`--mode cdp`）或对真实库写种子前，必须强制验证 `--backup-tag` 对应的备份 manifest 与 MD5 完整。
   4. 脚本内调用 PowerShell 优先使用 `pwsh`，仅在环境无 `pwsh` 时兜底 `powershell.exe`。
 - 关联模块：electron/ai/eval/* / scripts/eval/* / docs/testing/agent-live-eval-cases.json / docs/testing/ai-agent-eval-and-optimization-workflow.md / docs/testing/ai-agent-eval-issue-ledger.md / docs/ai/TESTING.md §3.9.2
+
+- 日期：2026-12-17
+- 对话类型：关键修改 / 关键偏好（全 14 界面 Bug 排查 16 项产品规则拍板）
+- 对话摘要：完成全软件 14 个界面的只读排查（153 项独立缺陷）后，用户对 15 项需取舍规则及「新的一天（`dayStartHour`）」熬夜换日机制全部拍板定案，并要求高并行按阶段系统清零全部缺陷。
+- 落地动作：写入详细实施计划 `docs/plans/2026-12-17-full-ui-bug-audit-remediation-plan.md`；新建全站逻辑今天工具 `src/utils/logicalDate.ts` 与命令串行队列 `src/utils/commandQueue.ts`；分阶段并行修复主进程与全站 14 个界面。
+- 后续约束：
+  1. 全站日期涉及「今天 / 昨日」及专注跨夜切分点统一服从 `settings.schedule.dayStartHour` 逻辑今天口径（默认 `0` 时与自然日完全一致）。
+  2. 15 项产品取舍按 2026-12-17 偏好台账严格执行，不得私自改回冲突口径（如四象限不跟随开关、日记弹窗加回取消按钮、无痕模式留本地历史或专注跨夜编辑连删另一天分片等）。
+- 关联模块：全站 14 个界面 / `src/utils/logicalDate.ts` / `src/utils/commandQueue.ts` / `electron/db.ts` / `docs/plans/2026-12-17-full-ui-bug-audit-remediation-plan.md`

@@ -650,12 +650,12 @@
 - `runAgentEvalSuite`
 - `AGENT_EVAL_SUITE`
 
-## 14. 我想改 DB / IPC / 预加载
+## 14. 我想改 DB / IPC / 预加载 / 逻辑日期与串行队列
 
 看：
 
 - `electron/preload.ts`
-- `electron/db.ts`（含 `swapMainSqliteFile` 原子替换主库）
+- `electron/db.ts`（含 `swapMainSqliteFile` 原子替换主库、`enqueueMainDBWrite` 串行写队列与 `broadcastDBUpdated` 广播）
 - `electron/backup/zipArchive.ts`
 - `electron/backup/backupService.ts`
 - `electron/storage/schema.ts`（`SCHEMA_VERSION = 2`：27 张 v1 核心表 + 6 张 AI 画像/记忆/挂起运行表 + 3 张 FTS5 虚拟表）
@@ -664,7 +664,9 @@
 - `electron/storage/agentMemoryRepository.ts`
 - `electron/storage/agentPendingRunRepository.ts`
 - `electron/ai/agentIpc.ts`、`electron/ai/memoryIpc.ts`
-- `src/services/db.ts`
+- `src/services/db.ts`、`src/services/dbSnapshot.ts`
+- `src/utils/logicalDate.ts`（全站 `dayStartHour` 逻辑今天统一工具：`resolveLogicalDate`、`formatLogicalDate`、`isLogicalToday`）
+- `src/utils/commandQueue.ts`（按集合 key 串行化读-改-写队列 `enqueueCollectionOp`）
 - `src/types/backup.ts`
 - `src/global.d.ts`
 
@@ -673,6 +675,11 @@
 - `contextBridge.exposeInMainWorld`
 - `db:update`
 - `DB_UPDATED_EVENT`
+- `resolveLogicalDate`
+- `formatLogicalDate`
+- `isLogicalToday`
+- `enqueueCollectionOp`
+- `enqueueMainDBWrite`
 - `backup:export-package`
 - `backup:export-json`
 - `backup:pick-and-inspect`
