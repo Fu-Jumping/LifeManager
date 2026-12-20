@@ -37,6 +37,7 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
   const [stepOverrides, setStepOverrides] = useState<Record<string, number>>({});
   const [lastSavedStep, setLastSavedStep] = useState<{ taskId: string; step: number; seq: number } | null>(null);
   const dataEpochRef = React.useRef(0);
+  const hasLoadedOnceRef = React.useRef(false);
 
   const viewingTask = useMemo(
     () => (viewingTaskId ? tasks.find((item) => item.id === viewingTaskId && !item.deletedAt) ?? null : null),
@@ -48,6 +49,7 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
     try {
       const db = await getDB();
       if (epoch !== dataEpochRef.current) return;
+      hasLoadedOnceRef.current = true;
       setTasks(db.tasks || []);
       setProgressRecords(db.progressRecords || []);
       setDayStartHour(normalizeDayStartHour(db.settings?.schedule?.dayStartHour));
@@ -70,6 +72,7 @@ const ProjectCompanionProgressPanel: React.FC<ProjectCompanionProgressPanelProps
     const handler = (event: Event) => {
       const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
       if (!detail?.key) return;
+      if (!hasLoadedOnceRef.current) return;
 
       if (detail.key === 'tasks' && Array.isArray(detail.value)) {
         dataEpochRef.current += 1;

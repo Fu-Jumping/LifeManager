@@ -444,10 +444,9 @@ const DailySummary: React.FC<DailySummaryProps> = ({
   }, [message]);
 
   const patchData = React.useCallback((updater: (prev: DBData) => DBData) => {
+    if (!dataRef.current) return;
     fetchRequestIdRef.current += 1;
-    if (dataRef.current) {
-      dataRef.current = updater(dataRef.current);
-    }
+    dataRef.current = updater(dataRef.current);
     setData((prev) => {
       if (!prev) return prev;
       const next = updater(prev);

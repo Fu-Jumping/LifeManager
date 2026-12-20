@@ -143,6 +143,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   const hasInitialDateAlignedRef = useRef(Boolean(initialRestoredDate));
   const hasUserNavigatedRef = useRef(false);
   const fetchSeqRef = useRef(0);
+  const hasLoadedOnceRef = useRef(false);
   const checkingTaskIdsRef = useRef<Set<string>>(new Set());
   const togglingSkipKeysRef = useRef<Set<string>>(new Set());
   const [togglingSkipKeys, setTogglingSkipKeys] = useState<Set<string>>(() => new Set());
@@ -185,9 +186,10 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   const fetchData = async () => {
     const seq = ++fetchSeqRef.current;
     try {
-      if (!data) setLoading(true);
+      if (!hasLoadedOnceRef.current) setLoading(true);
       const dbData = await getDB();
       if (seq !== fetchSeqRef.current) return;
+      hasLoadedOnceRef.current = true;
       setData(dbData);
       if (!hasInitialDateAlignedRef.current && !hasUserNavigatedRef.current) {
         hasInitialDateAlignedRef.current = true;
@@ -215,6 +217,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     const handler = (event: Event) => {
       const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
       if (!detail?.key) return;
+      if (!hasLoadedOnceRef.current) return;
       if (detail.key === 'settings' && detail.value) {
         fetchSeqRef.current += 1;
         setData((prev) => (prev ? { ...prev, settings: detail.value as DBData['settings'] } : prev));

@@ -80,6 +80,8 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
   const messageRef = useRef(message);
   const onInitialCategoryConsumedRef = useRef(onInitialCategoryConsumed);
   const fetchSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const hasLoadedOnceRef = useRef(false);
   const startOfWeek = (data?.settings?.schedule?.startOfWeek ?? 1) as 0 | 1;
   const dayStartHour = data?.settings?.schedule?.dayStartHour ?? 0;
   const logicalToday = useLogicalToday(dayStartHour);
@@ -92,18 +94,31 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
     onInitialCategoryConsumedRef.current = onInitialCategoryConsumed;
   }, [onInitialCategoryConsumed]);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const loadData = useCallback(async () => {
     const seq = ++fetchSeqRef.current;
     try {
       const dbData = await getDB();
-      if (seq !== fetchSeqRef.current) return;
+      if (!mountedRef.current || seq !== fetchSeqRef.current) return;
+      hasLoadedOnceRef.current = true;
       setData({
         ...dbData,
         dailyStats: resolveDailyStatsForDisplay(dbData.dailyStats, dbData.focusLogs || []),
       });
       setLoadError(false);
+      setLoading(false);
     } catch (error) {
       console.error('Failed to reload statistics db', error);
+      if (mountedRef.current && seq === fetchSeqRef.current && !hasLoadedOnceRef.current) {
+        setLoadError(true);
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -114,6 +129,7 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
     try {
       const dbData = await getDB();
       if (isCancelled?.() || seq !== fetchSeqRef.current) return;
+      hasLoadedOnceRef.current = true;
       setData({
         ...dbData,
         dailyStats: resolveDailyStatsForDisplay(dbData.dailyStats, dbData.focusLogs || []),

@@ -81,6 +81,7 @@ export function useTaskManagerData({
     const handler = (event: Event) => {
       const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
       if (!detail?.key) return;
+      if (!hasLoadedOnceRef.current) return;
       if (
         detail.key === 'settings'
         || detail.key === 'tasks'
