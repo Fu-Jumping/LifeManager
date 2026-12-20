@@ -11,6 +11,7 @@ import {
   Typography,
 } from 'antd';
 import dayjs from 'dayjs';
+import { isImeComposingEvent } from '../utils/interactionGuards';
 import type { MenuProps } from 'antd';
 import type { ProjectStatus, Task } from '../types';
 import { applyTaskProgress, setProjectTaskStatus } from '../commands/taskProgress';
@@ -533,7 +534,10 @@ const ProgressTaskInfoModal: React.FC<Props> = ({
                       value={countDraft}
                       onChange={(value) => setCountDraft(typeof value === 'number' && Number.isFinite(value) ? value : null)}
                       onBlur={() => void commitCountDraft()}
-                      onPressEnter={() => void commitCountDraft()}
+                      onPressEnter={(event) => {
+                        if (isImeComposingEvent(event)) return;
+                        void commitCountDraft();
+                      }}
                       onStep={(value) => void handleCountQuickChange(value)}
                       style={{ width: 80 }}
                       disabled={isActing}

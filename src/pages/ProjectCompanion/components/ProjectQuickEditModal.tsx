@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { App, DatePicker, Form, Select } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import dayjs, { type Dayjs } from 'dayjs';
+import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import 'dayjs/locale/zh-cn';
 import { DSButton, DSInput, FigmaIcon } from '../../../components/design-system';
 import PcColorSwatchField from '../../../components/PcDialogControls';
@@ -98,6 +99,7 @@ const QuickEditStepper: React.FC<QuickEditStepperProps> = ({
       onChange={(event) => onDraftChange(name, event.target.value)}
       onBlur={() => onCommit(name, min, max)}
       onKeyDown={(event) => {
+        if (isImeComposingEvent(event)) return;
         if (event.key === 'Enter') {
           event.preventDefault();
           onCommit(name, min, max);

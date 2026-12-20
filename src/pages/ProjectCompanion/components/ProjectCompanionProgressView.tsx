@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { App, Popconfirm } from 'antd';
 import dayjs from 'dayjs';
+import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import { DSButton, DSGhostButton, DSInput, FigmaIcon } from '../../../components/design-system';
 import type { ProgressRecord, Task } from '../../../types';
 import PaperEmptyState from './PaperEmptyState';
@@ -578,6 +579,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                         onChange={(event) => setStepDrafts((previous) => ({ ...previous, [listDraftKey]: event.target.value }))}
                         onBlur={() => commitStepDraft(task, listDraftKey)}
                         onKeyDown={(event) => {
+                          if (isImeComposingEvent(event)) return;
                           if (event.key === 'Enter') {
                             event.preventDefault();
                             commitStepDraft(task, listDraftKey);
@@ -711,6 +713,7 @@ const ProjectCompanionProgressView: React.FC<ProjectCompanionProgressViewProps> 
                     onChange={(event) => setStepDrafts((previous) => ({ ...previous, [selectedDetailDraftKey]: event.target.value }))}
                     onBlur={() => commitStepDraft(selectedTask, selectedDetailDraftKey)}
                     onKeyDown={(event) => {
+                      if (isImeComposingEvent(event)) return;
                       if (event.key === 'Enter') {
                         event.preventDefault();
                         commitStepDraft(selectedTask, selectedDetailDraftKey);

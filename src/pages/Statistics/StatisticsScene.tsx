@@ -4,6 +4,7 @@ import dayjs from 'dayjs';
 
 import type { DBData } from '../../types';
 import type { StatisticsRangeType } from './exportLogic';
+import { hasVisibleAntdOverlay } from '../focus-timer/useFocusZenAndShortcuts';
 import { PaperPage, paperFloatingPanelClassNames } from '../../components/paper';
 import { DSButton, DSGhostButton, DSSegmented, FigmaIcon } from '../../components/design-system';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
@@ -1364,7 +1365,9 @@ const StatisticsScene: React.FC<StatisticsSceneProps> = ({
   // Esc 隐藏气泡并收起窄屏抽屉
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat || event.defaultPrevented || event.isComposing) return;
       if (event.key !== 'Escape') return;
+      if (hasVisibleAntdOverlay() || document.querySelector('.ant-drawer-open')) return;
       setTip((prev) => (prev && prev.visible ? { ...prev, visible: false } : prev));
       if (isNarrow && leftOpen) {
         setLeftOpen(false);

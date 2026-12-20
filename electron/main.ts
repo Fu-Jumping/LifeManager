@@ -799,26 +799,33 @@ function createWindow () {
     });
   });
 
+  const autoUpdaterHandlers: Array<[string, (...args: unknown[]) => void]> = [];
   if (UPDATES_ENABLED) {
-    autoUpdater.on('update-available', (info) => {
-      win.webContents.send('update-available', info);
-    });
-
-    autoUpdater.on('update-not-available', (info) => {
-      win.webContents.send('update-not-available', info);
-    });
-
-    autoUpdater.on('error', (err) => {
-      win.webContents.send('update-error', err.toString());
-    });
-
-    autoUpdater.on('download-progress', (progressObj) => {
-      win.webContents.send('download-progress', progressObj);
-    });
-
-    autoUpdater.on('update-downloaded', (info) => {
-      win.webContents.send('update-downloaded', info);
-    });
+    const onUpdateAvailable = (info: unknown) => {
+      if (!win.isDestroyed()) win.webContents.send('update-available', info);
+    };
+    const onUpdateNotAvailable = (info: unknown) => {
+      if (!win.isDestroyed()) win.webContents.send('update-not-available', info);
+    };
+    const onUpdateError = (err: unknown) => {
+      if (!win.isDestroyed()) win.webContents.send('update-error', String(err));
+    };
+    const onDownloadProgress = (progressObj: unknown) => {
+      if (!win.isDestroyed()) win.webContents.send('download-progress', progressObj);
+    };
+    const onUpdateDownloaded = (info: unknown) => {
+      if (!win.isDestroyed()) win.webContents.send('update-downloaded', info);
+    };
+    autoUpdaterHandlers.push(
+      ['update-available', onUpdateAvailable],
+      ['update-not-available', onUpdateNotAvailable],
+      ['error', onUpdateError],
+      ['download-progress', onDownloadProgress],
+      ['update-downloaded', onUpdateDownloaded],
+    );
+    for (const [eventName, listener] of autoUpdaterHandlers) {
+      autoUpdater.on(eventName, listener);
+    }
   }
 
   markMainStartupTrace('lm:main:renderer-load-start');
@@ -837,6 +844,9 @@ function createWindow () {
 
   win.on('closed', () => {
     clearTimeout(fallbackShowTimer);
+    for (const [eventName, listener] of autoUpdaterHandlers) {
+      autoUpdater.removeListener(eventName, listener);
+    }
     if (mainWindow?.id === win.id) {
       mainWindow = null;
     }

@@ -7,7 +7,7 @@ import isoWeek from 'dayjs/plugin/isoWeek';
 import advancedFormat from 'dayjs/plugin/advancedFormat';
 
 import { getDB, DB_UPDATED_EVENT } from '../../services/db';
-import { saveTask, setTaskCompleted, updateTaskFields } from '../../commands/tasks';
+import { patchTask, saveTask, setTaskCompleted, updateTaskFields } from '../../commands/tasks';
 import {
   patchCourse,
   saveCourseException,
@@ -499,18 +499,16 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   };
 
   const handleTaskMove = async (taskId: string, date: string, startTime: string, endTime: string) => {
-    const task = resolveCalendarTask(taskId);
-    if (!task) return;
     try {
-      await saveTask({
-        ...task,
+      await patchTask(taskId, (latest) => ({
+        ...latest,
         startDate: date,
         planDate: date,
-        dateMode: 'single',
+        ...(latest.occurrenceMeta ? {} : { dateMode: 'single' as const }),
         startTime,
         endTime,
         updatedAt: new Date().toISOString(),
-      });
+      }));
       showToast('任务已移动');
     } catch (error) {
       console.error(error);
@@ -519,27 +517,27 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   };
 
   const handleTaskDrop = async (taskId: string, date: string, time?: string) => {
-    const task = resolveCalendarTask(taskId);
-    if (!task) return;
-    const updatedTask: Task = {
-      ...task,
-      startDate: date,
-      planDate: date,
-      dateMode: 'single',
-      updatedAt: new Date().toISOString(),
-    };
-    if (time) {
-      const durationMin = (task.startTime && task.endTime)
-        ? Math.max(1, computeTimeRangeDurationMinutes(task.startTime, task.endTime))
-        : (typeof task.estimatedTime === 'number' && task.estimatedTime > 0 ? task.estimatedTime : 60);
-      updatedTask.startTime = time;
-      updatedTask.endTime = computeWrappedEndTime(time, durationMin);
-    } else {
-      updatedTask.startTime = undefined;
-      updatedTask.endTime = undefined;
-    }
     try {
-      await saveTask(updatedTask);
+      await patchTask(taskId, (latest) => {
+        const updatedTask: Task = {
+          ...latest,
+          startDate: date,
+          planDate: date,
+          ...(latest.occurrenceMeta ? {} : { dateMode: 'single' as const }),
+          updatedAt: new Date().toISOString(),
+        };
+        if (time) {
+          const durationMin = (latest.startTime && latest.endTime)
+            ? Math.max(1, computeTimeRangeDurationMinutes(latest.startTime, latest.endTime))
+            : (typeof latest.estimatedTime === 'number' && latest.estimatedTime > 0 ? latest.estimatedTime : 60);
+          updatedTask.startTime = time;
+          updatedTask.endTime = computeWrappedEndTime(time, durationMin);
+        } else {
+          updatedTask.startTime = undefined;
+          updatedTask.endTime = undefined;
+        }
+        return updatedTask;
+      });
       showToast('任务已更新');
     } catch (error) {
       console.error(error);
@@ -548,15 +546,13 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   };
 
   const handleTaskResize = async (taskId: string, newStartTime: string, newEndTime: string) => {
-    const task = resolveCalendarTask(taskId);
-    if (!task) return;
     try {
-      await saveTask({
-        ...task,
+      await patchTask(taskId, (latest) => ({
+        ...latest,
         startTime: newStartTime,
         endTime: newEndTime,
         updatedAt: new Date().toISOString(),
-      });
+      }));
       showToast('任务时间已更新');
     } catch (error) {
       console.error(error);
@@ -567,7 +563,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   const handleTaskRename = async (task: Task, title: string) => {
     try {
       if (task.id.includes(':')) {
-        await saveTask({ ...task, title, updatedAt: new Date().toISOString() });
+        await patchTask(task.id, (latest) => ({ ...latest, title, updatedAt: new Date().toISOString() }));
       } else {
         await updateTaskFields(task.id, { title });
       }
@@ -582,7 +578,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   const handleTaskSceneChange = async (task: Task, scene: NonNullable<Task['scene']>) => {
     try {
       if (task.id.includes(':')) {
-        await saveTask({ ...task, scene, updatedAt: new Date().toISOString() });
+        await patchTask(task.id, (latest) => ({ ...latest, scene, updatedAt: new Date().toISOString() }));
       } else {
         await updateTaskFields(task.id, { scene });
       }
@@ -596,16 +592,12 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
 
   const handleTaskUnslot = async (task: Task) => {
     try {
-      if (task.id.includes(':')) {
-        await saveTask({
-          ...task,
-          startTime: undefined,
-          endTime: undefined,
-          updatedAt: new Date().toISOString(),
-        });
-      } else {
-        await updateTaskFields(task.id, { startTime: undefined, endTime: undefined });
-      }
+      await patchTask(task.id, (latest) => ({
+        ...latest,
+        startTime: undefined,
+        endTime: undefined,
+        updatedAt: new Date().toISOString(),
+      }));
       await fetchData();
       setSelection({ type: 'task', id: task.id });
       showToast('已移回待排任务');

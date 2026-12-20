@@ -5,7 +5,7 @@ import { App as AntdApp, message } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Task } from '../types';
 import { getDB } from '../services/db';
-import { saveTask, softDeleteTask, updateTaskFields } from '../commands/tasks';
+import { patchTask, saveTask, softDeleteTask, updateTaskFields } from '../commands/tasks';
 import dayjs from 'dayjs';
 import { useTaskManagerActions, PROJECT_PROGRESS_FULL_BLOCK_MESSAGE } from './task-manager/hooks/useTaskManagerActions';
 import { useTaskManagerDerivedData } from './task-manager/hooks/useTaskManagerDerivedData';
@@ -27,6 +27,11 @@ vi.mock('../commands/tasks', () => ({
     task,
     tasks: [task],
     created: false,
+  })),
+  patchTask: vi.fn(async (taskId: string, updater: (latest: Task) => Task | null) => ({
+    changed: true,
+    task: updater(makeTask({ id: taskId })) ?? undefined,
+    tasks: [],
   })),
   softDeleteTask: vi.fn(async () => ({
     changed: true,
@@ -154,6 +159,11 @@ describe('TaskManager Stage 2A regressions', () => {
       onWarning,
     }));
 
+    vi.mocked(patchTask).mockImplementationOnce(async (_taskId, updater) => {
+      const next = updater(fullProject);
+      return { changed: Boolean(next), task: next ?? fullProject, tasks: [fullProject] };
+    });
+
     await act(async () => {
       await result.current.onDragEnd({
         draggableId: 'proj-100',
@@ -168,6 +178,14 @@ describe('TaskManager Stage 2A regressions', () => {
 
     expect(onWarning).toHaveBeenCalledWith(PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
     expect(saveTask).not.toHaveBeenCalled();
+
+    vi.mocked(patchTask).mockImplementationOnce(async (_taskId, updater) => {
+      const next = updater(incompleteCompletedProject);
+      if (next) {
+        await saveTask(next);
+      }
+      return { changed: Boolean(next), task: next ?? incompleteCompletedProject, tasks: next ? [next] : [] };
+    });
 
     await act(async () => {
       await result.current.onDragEnd({

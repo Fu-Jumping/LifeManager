@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { InputNumber, Slider, Row, Col } from 'antd';
 import dayjs from 'dayjs';
+import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import {
   addWaterIntake,
   setWaterGoal,
@@ -643,7 +644,10 @@ const WaterTracker: React.FC<WaterTrackerProps> = ({ date }) => {
                     onChange={(value) => {
                       setTargetGoal(typeof value === 'number' && Number.isFinite(value) ? value : null);
                     }}
-                    onPressEnter={handleSaveCustomGoal}
+                    onPressEnter={(event) => {
+                      if (isImeComposingEvent(event)) return;
+                      handleSaveCustomGoal();
+                    }}
                     style={{ width: '100%' }}
                   />
                   <span className="water-goal-number__unit">mL</span>

@@ -5,14 +5,47 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import CalendarPage from './index';
 import { buildTaskOccurrenceRecordId } from '../../services/recurringTasks';
 
-const { setTaskCompletedMock, saveTaskMock } = vi.hoisted(() => ({
-  setTaskCompletedMock: vi.fn(async () => ({ changed: true, tasks: [] })),
-  saveTaskMock: vi.fn(async (task) => ({ task, tasks: [task], created: false })),
-}));
+const { setTaskCompletedMock, saveTaskMock, patchTaskMock, dbTasksRef } = vi.hoisted(() => {
+  const saveTask = vi.fn(async (task: any) => ({ task, tasks: [task], created: false }));
+  const dbTasks: { current: any[] } = { current: [] };
+  const patchTask = vi.fn(async (taskId: string, updater: (latest: any) => any) => {
+    const base = dbTasks.current.find((t) => t.id === taskId)
+      ?? (taskId.includes(':')
+        ? {
+            ...dbTasks.current.find((t) => t.id === taskId.split(':')[0]),
+            id: taskId,
+            planDate: taskId.split(':')[1],
+            startDate: taskId.split(':')[1],
+            occurrenceMeta: {
+              taskId: taskId.split(':')[0],
+              occurrenceDate: taskId.split(':')[1],
+              effectiveDate: taskId.split(':')[1],
+              source: 'resolved-recurring-occurrence',
+            },
+          }
+        : undefined);
+    if (!base) {
+      return { changed: false, task: undefined, tasks: dbTasks.current };
+    }
+    const next = updater(base);
+    if (!next) {
+      return { changed: false, task: base, tasks: dbTasks.current };
+    }
+    const saved = await saveTask(next);
+    return { changed: true, task: saved.task, tasks: saved.tasks };
+  });
+  return {
+    setTaskCompletedMock: vi.fn(async () => ({ changed: true, tasks: [] })),
+    saveTaskMock: saveTask,
+    patchTaskMock: patchTask,
+    dbTasksRef: dbTasks,
+  };
+});
 
 vi.mock('../../commands/tasks', () => ({
   setTaskCompleted: setTaskCompletedMock,
   saveTask: saveTaskMock,
+  patchTask: patchTaskMock,
 }));
 
 vi.mock('./components/WeekView', () => ({
@@ -88,9 +121,7 @@ describe('CalendarPage task command wiring', () => {
   beforeEach(() => {
     vi.clearAllMocks();
 
-    (window as any).electronAPI = {
-      dbRead: vi.fn(async () => ({
-        tasks: [
+    const initialTasks = [
           {
             id: 'task-1',
             title: 'Calendar task',
@@ -167,7 +198,12 @@ describe('CalendarPage task command wiring', () => {
             createdAt: '2026-03-15T00:00:00.000Z',
             updatedAt: '2026-03-15T00:00:00.000Z',
           },
-        ],
+    ];
+    dbTasksRef.current = initialTasks;
+
+    (window as any).electronAPI = {
+      dbRead: vi.fn(async () => ({
+        tasks: initialTasks,
         taskOccurrences: [],
         habits: [],
         habitRecords: [],

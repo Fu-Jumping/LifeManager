@@ -54,6 +54,8 @@ export interface ComposerBarProps {
   onClearContext: () => void;
   /** 切换无痕模式；未传入时不渲染切换按钮以保持现有布局兼容。 */
   onToggleIncognito?: () => void;
+  /** 卸载或窗口关闭前同步落盘尚未失焦提交的草稿。 */
+  onFlushDraft?: (draft: string) => void;
 }
 
 const toggleTool = (
@@ -105,6 +107,7 @@ export const ComposerBar = memo(function ComposerBar ({
   onQuickPhrase,
   onClearContext,
   onToggleIncognito,
+  onFlushDraft,
 }: ComposerBarProps) {
   // 渲染计数观察（流式#6 验收线）：effect 仅在输入区真实提交渲染时执行，
   // memo 命中跳过渲染时不触发；副作用收敛在 effect 期满足纯渲染约束。
@@ -114,11 +117,39 @@ export const ComposerBar = memo(function ComposerBar ({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   // 输入草稿为本地 state：击键不再经过页面级 state（composerText 逐键驱动整页渲染）。
   const [draft, setDraft] = useState(value);
+  const draftRef = useRef(draft);
+  const valueRef = useRef(value);
+  const onChangeRef = useRef(onChange);
+  const onFlushDraftRef = useRef(onFlushDraft);
+
+  useEffect(() => {
+    draftRef.current = draft;
+    valueRef.current = value;
+    onChangeRef.current = onChange;
+    onFlushDraftRef.current = onFlushDraft;
+  });
 
   // 外部预填/清空（value prop 变化）同步到本地草稿；击 keystroke 不改 value prop，不会回环。
   useEffect(() => {
     setDraft((current) => (current === value ? current : value));
   }, [value]);
+
+  useEffect(() => {
+    const flushPendingDraft = () => {
+      if (draftRef.current !== valueRef.current) {
+        if (onFlushDraftRef.current) {
+          onFlushDraftRef.current(draftRef.current);
+        } else {
+          onChangeRef.current(draftRef.current);
+        }
+      }
+    };
+    window.addEventListener('beforeunload', flushPendingDraft);
+    return () => {
+      window.removeEventListener('beforeunload', flushPendingDraft);
+      flushPendingDraft();
+    };
+  }, []);
 
   useLayoutEffect(() => {
     const node = textareaRef.current;

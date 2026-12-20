@@ -11,6 +11,7 @@ import { scrollToOutlineHeading, type NotesOutlineItem } from '../Notes/utils/ou
 import { getBasename, getDirname, getPathSeparator, isDescendantPath, isSamePath } from '../Notes/utils/path';
 import { useJournalLibrary } from './hooks/useJournalLibrary';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
+import { hasVisibleAntdOverlay } from '../focus-timer/useFocusZenAndShortcuts';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
 import { formatLogicalDate } from '../../utils/logicalDate';
 import { getJournalMoodColor, JOURNAL_MOODS, type JournalMood } from './journalMoods';
@@ -227,7 +228,9 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     const isNarrowOutlineOpen = Boolean(activeFile && isOutlineOpen);
     if (!isNarrowStage || (isSidebarCollapsed && !isNarrowOutlineOpen)) return;
     const handleEsc = (event: KeyboardEvent) => {
+      if (event.repeat || event.defaultPrevented || event.isComposing) return;
       if (event.key === 'Escape') {
+        if (hasVisibleAntdOverlay() || document.querySelector('.ant-drawer-open')) return;
         setIsSidebarCollapsed(true);
         setIsOutlineOpen(false);
       }

@@ -89,7 +89,7 @@ export const useFileSystem = () => {
   const saveTimerRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<Map<string, PendingSave>>(new Map());
   const currentWritePromiseRef = useRef<Promise<boolean> | null>(null);
-  const currentWritePathRef = useRef<string | null>(null);
+  const currentWriteRef = useRef<PendingSave | null>(null);
 
   const syncActiveFile = useCallback((nextActiveFile: string | null) => {
     activeFileRef.current = nextActiveFile;
@@ -206,7 +206,7 @@ export const useFileSystem = () => {
         pendingSaveRef.current.delete(pathKey);
         setSaveState('saving');
 
-        currentWritePathRef.current = nextSave.path;
+        currentWriteRef.current = nextSave;
         const writePromise = api
           .writeFile(nextSave.path, nextSave.content)
           .then((res) => {
@@ -251,7 +251,7 @@ export const useFileSystem = () => {
           })
           .finally(() => {
             currentWritePromiseRef.current = null;
-            currentWritePathRef.current = null;
+            currentWriteRef.current = null;
           });
 
         currentWritePromiseRef.current = writePromise;
@@ -314,8 +314,11 @@ export const useFileSystem = () => {
         openingTargetPathRef.current = rewritePathPrefix(openingTargetPathRef.current, oldPrefix, newPrefix);
       }
 
-      if (currentWritePathRef.current && isWithinPrefix(currentWritePathRef.current, oldPrefix)) {
-        currentWritePathRef.current = rewritePathPrefix(currentWritePathRef.current, oldPrefix, newPrefix);
+      if (currentWriteRef.current && isWithinPrefix(currentWriteRef.current.path, oldPrefix)) {
+        currentWriteRef.current = {
+          ...currentWriteRef.current,
+          path: rewritePathPrefix(currentWriteRef.current.path, oldPrefix, newPrefix),
+        };
       }
 
       updateNavigation((prev) => ({
@@ -369,7 +372,7 @@ export const useFileSystem = () => {
       if (!switchingFiles) {
         const hasQueuedSave =
           pendingSaveRef.current.has(pathKey) ||
-          (currentWritePathRef.current !== null && isSamePath(currentWritePathRef.current, path));
+          (currentWriteRef.current !== null && isSamePath(currentWriteRef.current.path, path));
         const isDirty = hasQueuedSave || draftContentRef.current !== persistedContentRef.current;
         if (isDirty) {
           return;
@@ -439,7 +442,15 @@ export const useFileSystem = () => {
         syncDraftContent(content);
       }
 
-      if (activeFileRef.current && isSamePath(activeFileRef.current, path) && content === persistedContentRef.current) {
+      const activeWriteMatches = Boolean(
+        currentWriteRef.current && isSamePath(currentWriteRef.current.path, path),
+      );
+      if (
+        activeFileRef.current
+        && isSamePath(activeFileRef.current, path)
+        && content === persistedContentRef.current
+        && (!activeWriteMatches || content === currentWriteRef.current?.content)
+      ) {
         pendingSaveRef.current.delete(normalizePathKey(path));
         if (pendingSaveRef.current.size === 0) {
           clearSaveTimer();
@@ -465,7 +476,13 @@ export const useFileSystem = () => {
 
       syncDraftContent(content);
 
-      if (content === persistedContentRef.current) {
+      const activeWriteMatches = Boolean(
+        currentWriteRef.current && isSamePath(currentWriteRef.current.path, path),
+      );
+      if (
+        content === persistedContentRef.current
+        && (!activeWriteMatches || content === currentWriteRef.current?.content)
+      ) {
         pendingSaveRef.current.delete(normalizePathKey(path));
         if (pendingSaveRef.current.size === 0) {
           clearSaveTimer();

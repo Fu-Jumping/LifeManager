@@ -112,10 +112,12 @@ export function useConfirmGuard() {
 export function isImeComposingEvent(event: {
   nativeEvent?: { isComposing?: boolean; keyCode?: number };
   keyCode?: number;
+  key?: string;
 }): boolean {
   return Boolean(
     event.nativeEvent?.isComposing
       || event.nativeEvent?.keyCode === 229
-      || event.keyCode === 229,
+      || event.keyCode === 229
+      || event.key === 'Process',
   );
 }

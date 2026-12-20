@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { App, Popconfirm, message as staticMessage } from 'antd';
 import dayjs from 'dayjs';
+import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import { applyTaskProgress, setProjectTaskStatus } from '../../../commands/taskProgress';
 import { DSTodoCheck, FigmaIcon } from '../../../components/design-system';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
@@ -490,6 +491,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
             onChange={(event) => setTitleDraft(event.target.value)}
             onBlur={commitTitle}
             onKeyDown={(event) => {
+              if (isImeComposingEvent(event)) return;
               if (event.key === 'Enter') {
                 event.currentTarget.blur();
               }
@@ -686,6 +688,7 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
                 onChange={(event) => setEstDraft(event.target.value)}
                 onBlur={commitEstimatedTime}
                 onKeyDown={(event) => {
+                  if (isImeComposingEvent(event)) return;
                   if (event.key === 'Enter') {
                     event.currentTarget.blur();
                   }

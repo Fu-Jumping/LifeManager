@@ -128,13 +128,27 @@ const DietHealthSection: React.FC<DietHealthSectionProps> = ({
     });
   }, []);
 
+  const favoriteFetchSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const refreshActiveFavorite = useCallback(async (favoritesSource?: DietFavorite[]) => {
+    const seq = ++favoriteFetchSeqRef.current;
     if (favoritesSource) {
       syncActiveFavoriteWithList(favoritesSource);
       return;
     }
     try {
       const db = await getDB();
+      if (!mountedRef.current || seq !== favoriteFetchSeqRef.current) {
+        return;
+      }
       syncActiveFavoriteWithList(db.dietFavorites ?? []);
     } catch (error) {
       console.error('Failed to sync active diet favorite:', error);

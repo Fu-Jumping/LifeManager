@@ -31,14 +31,19 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [editingCountdown, setEditingCountdown] = useState<Countdown | null>(null);
   const [selectedCategory, setSelectedCategory] = useState('All');
-  const fetchSeqRef = useRef(0);
+  const countdownsSeqRef = useRef(0);
+  const settingsSeqRef = useRef(0);
 
   const fetchCountdowns = async () => {
-    const seq = ++fetchSeqRef.current;
+    const cSeq = ++countdownsSeqRef.current;
+    const sSeq = ++settingsSeqRef.current;
     const [items, db] = await Promise.all([countdownRepository.readAll(), getDB()]);
-    if (seq !== fetchSeqRef.current) return;
-    setCountdowns(sortCountdowns(items));
-    if (db.settings) setSettings(db.settings);
+    if (cSeq === countdownsSeqRef.current) {
+      setCountdowns(sortCountdowns(items));
+    }
+    if (sSeq === settingsSeqRef.current && db.settings) {
+      setSettings(db.settings);
+    }
   };
 
   useEffect(() => {
@@ -50,11 +55,11 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
       const detail = (event as CustomEvent).detail as { key?: keyof DBData; value?: unknown } | undefined;
       if (!detail?.key) return;
       if (detail.key === 'settings' && detail.value) {
-        fetchSeqRef.current += 1;
+        settingsSeqRef.current += 1;
         setSettings(detail.value as AppSettings);
       }
       if (detail.key === 'countdowns' && Array.isArray(detail.value)) {
-        fetchSeqRef.current += 1;
+        countdownsSeqRef.current += 1;
         const nextItems = sortCountdowns(detail.value as Countdown[]);
         setCountdowns(nextItems);
         setEditingCountdown((prev) => {
@@ -104,7 +109,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
     try {
       const result = await deleteCountdown(id);
       if (!result.changed) return;
-      fetchSeqRef.current += 1;
+      countdownsSeqRef.current += 1;
       setCountdowns(sortCountdowns(result.countdowns));
       setEditingCountdown((prev) => {
         if (prev?.id === id) {
@@ -123,7 +128,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
   const handleSave = useCallback(async (input: CountdownSaveInput) => {
     try {
       const result = await saveCountdown(input);
-      fetchSeqRef.current += 1;
+      countdownsSeqRef.current += 1;
       setCountdowns(sortCountdowns(result.countdowns));
       if (result.created) {
         setSelectedCategory((prev) => (

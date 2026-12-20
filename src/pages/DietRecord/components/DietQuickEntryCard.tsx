@@ -9,6 +9,7 @@ import {
   TimePicker,
 } from 'antd';
 import dayjs from 'dayjs';
+import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import { v4 as uuidv4 } from 'uuid';
 import {
   saveDietFavorite,
@@ -621,7 +622,7 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
               maxLength={60}
               onKeyDown={(event) => {
                 // Enter 快速记入（原型 JS 32365-32371；输入法组合中不触发）。
-                if (event.nativeEvent.isComposing) return;
+                if (isImeComposingEvent(event)) return;
                 if (event.key === 'Enter') {
                   event.preventDefault();
                   if (savingRecordRef.current) return;

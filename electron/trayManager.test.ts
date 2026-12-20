@@ -375,4 +375,48 @@ describe('tray manager close behavior', () => {
     await Promise.all([first, second]);
     expect(win.hide).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps close confirmation locked until saveCloseAction finishes', async () => {
+    const { createTrayManager } = await import('./trayManager');
+
+    let resolveConfirm!: (value: { action: 'tray' | 'quit'; remember: boolean } | null) => void;
+    let resolveSave!: () => void;
+    const confirmCloseAction = vi.fn(
+      () => new Promise<{ action: 'tray' | 'quit'; remember: boolean } | null>((resolve) => {
+        resolveConfirm = resolve;
+      }),
+    );
+    const saveCloseAction = vi.fn(
+      () => new Promise<void>((resolve) => {
+        resolveSave = resolve;
+      }),
+    );
+
+    const manager = createTrayManager({
+      getCloseAction: () => 'ask',
+      saveCloseAction,
+      confirmCloseAction,
+      quitApp: vi.fn(),
+      restoreMainWindow: vi.fn(),
+      iconPath: 'build/icon.ico',
+    });
+
+    const win = {
+      hide: vi.fn(),
+      isDestroyed: () => false,
+    } as any;
+
+    const first = manager.handleWindowClose({ preventDefault: vi.fn() } as any, win);
+    resolveConfirm({ action: 'tray', remember: true });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const second = manager.handleWindowClose({ preventDefault: vi.fn() } as any, win);
+    expect(confirmCloseAction).toHaveBeenCalledTimes(1);
+    expect(saveCloseAction).toHaveBeenCalledTimes(1);
+
+    resolveSave();
+    await Promise.all([first, second]);
+    expect(win.hide).toHaveBeenCalledTimes(1);
+  });
 });

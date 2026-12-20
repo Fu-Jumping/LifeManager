@@ -57,6 +57,11 @@ export interface TaskCommands {
   uncompleteTask: (taskId: string, nowIso?: string) => Promise<SetTaskCompletedResult>;
   saveTask: (task: Task, nowIso?: string) => Promise<SaveTaskResult>;
   saveTasks: (tasks: Task[], nowIso?: string) => Promise<SaveTasksResult>;
+  patchTask: (
+    taskId: string,
+    updater: (latest: Task) => Task | null,
+    nowIso?: string,
+  ) => Promise<UpdateTaskResult>;
   updateTaskFields: (
     taskId: string,
     patch: UpdateTaskFieldsPatch,
@@ -477,6 +482,94 @@ export const createTaskCommands = (
     };
   });
 
+  const buildOccurrencePatchRecord = (
+    baseTask: Task,
+    nextTask: Task,
+    nowIso: string,
+    existingRecord?: TaskOccurrenceRecord,
+  ): TaskOccurrenceRecord => {
+    const effectiveDate =
+      nextTask.planDate !== nextTask.occurrenceMeta?.occurrenceDate ? nextTask.planDate : undefined;
+    return {
+      ...buildOccurrenceRecordBase(nextTask, nowIso, existingRecord),
+      ...(effectiveDate ? { effectiveDate } : {}),
+      ...(nextTask.title !== baseTask.title ? { titleOverride: nextTask.title } : {}),
+      ...((nextTask.description ?? '') !== (baseTask.description ?? '')
+        ? { descriptionOverride: nextTask.description?.length ? nextTask.description : null }
+        : {}),
+      ...((nextTask.startTime ?? '') !== (baseTask.startTime ?? '')
+        ? { startTimeOverride: nextTask.startTime ?? null }
+        : {}),
+      ...((nextTask.endTime ?? '') !== (baseTask.endTime ?? '')
+        ? { endTimeOverride: nextTask.endTime ?? null }
+        : {}),
+      ...((nextTask.scene ?? null) !== (baseTask.scene ?? null)
+        ? { sceneOverride: nextTask.scene ?? null }
+        : {}),
+      ...((nextTask.quadrant ?? null) !== (baseTask.quadrant ?? null)
+        ? { quadrantOverride: nextTask.quadrant ?? null }
+        : {}),
+      ...((nextTask.estimatedTime ?? null) !== (baseTask.estimatedTime ?? null)
+        ? { estimatedTimeOverride: nextTask.estimatedTime ?? null }
+        : {}),
+      ...((nextTask.color ?? null) !== (baseTask.color ?? null)
+        ? { colorOverride: nextTask.color ?? null }
+        : {}),
+      ...((nextTask.status ?? baseTask.status) !== baseTask.status
+        ? { statusOverride: nextTask.status }
+        : {}),
+    };
+  };
+
+  const patchTask = (
+    taskId: string,
+    updater: (latest: Task) => Task | null,
+    nowIso = new Date().toISOString(),
+  ): Promise<UpdateTaskResult> => {
+    if (taskId.includes(':')) {
+      return updateRecurringOccurrence(
+        taskId,
+        (baseTask, currentOccurrenceTask, existingRecord) => {
+          const updated = updater(currentOccurrenceTask);
+          if (!updated) {
+            return existingRecord ?? buildOccurrenceRecordBase(currentOccurrenceTask, nowIso);
+          }
+          return buildOccurrencePatchRecord(baseTask, updated, nowIso, existingRecord);
+        },
+        nowIso,
+        { replace: true },
+      );
+    }
+
+    return enqueueCollectionOp('tasks', async () => {
+      invalidateDefaultSnapshot();
+      const existingTask = await taskRepo.findById(taskId);
+      if (!existingTask || existingTask.deletedAt) {
+        return {
+          changed: false,
+          task: undefined,
+          tasks: await taskRepo.readAll(),
+        };
+      }
+
+      const nextTask = updater(existingTask);
+      if (!nextTask) {
+        return {
+          changed: false,
+          task: existingTask,
+          tasks: await taskRepo.readAll(),
+        };
+      }
+
+      const result = await saveTaskUnlocked(nextTask, nowIso);
+      return {
+        changed: true,
+        task: result.task,
+        tasks: result.tasks,
+      };
+    });
+  };
+
   const updateTaskFields = (
     taskId: string,
     patch: UpdateTaskFieldsPatch,
@@ -795,6 +888,7 @@ export const createTaskCommands = (
     uncompleteTask: (taskId, nowIso) => setTaskCompleted(taskId, false, nowIso),
     saveTask,
     saveTasks,
+    patchTask,
     updateTaskFields,
     softDeleteTask,
     setTaskPlanDate,
@@ -812,6 +906,7 @@ export const completeTask = defaultTaskCommands.completeTask;
 export const uncompleteTask = defaultTaskCommands.uncompleteTask;
 export const saveTask = defaultTaskCommands.saveTask;
 export const saveTasks = defaultTaskCommands.saveTasks;
+export const patchTask = defaultTaskCommands.patchTask;
 export const updateTaskFields = defaultTaskCommands.updateTaskFields;
 export const softDeleteTask = defaultTaskCommands.softDeleteTask;
 export const setTaskPlanDate = defaultTaskCommands.setTaskPlanDate;

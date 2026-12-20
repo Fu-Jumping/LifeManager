@@ -132,24 +132,23 @@ export const createTrayManager = (options: TrayManagerOptions) => {
     }
 
     closeConfirmInFlight = true;
-    let result: ConfirmCloseActionResult;
     try {
-      result = await options.confirmCloseAction();
+      const result: ConfirmCloseActionResult = await options.confirmCloseAction();
+      if (!result) return;
+
+      if (result.remember) {
+        await options.saveCloseAction(result.action);
+      }
+
+      if (result.action === 'tray') {
+        hideToTray(win);
+        return;
+      }
+
+      quitApp();
     } finally {
       closeConfirmInFlight = false;
     }
-    if (!result) return;
-
-    if (result.remember) {
-      await options.saveCloseAction(result.action);
-    }
-
-    if (result.action === 'tray') {
-      hideToTray(win);
-      return;
-    }
-
-    quitApp();
   };
 
   const attachWindow = (win: BrowserWindowLike) => {

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { App } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { saveSleepRecord } from '../../../commands/wellness';
+import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import { FigmaIcon } from '../../../components/design-system';
 import { DB_UPDATED_EVENT, getDB } from '../../../services/db';
 import { summarizeSleepTrend } from '../../../services/wellnessTrends';
@@ -121,7 +122,32 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   useEffect(() => () => {
     window.clearTimeout(saveTimerRef.current);
     window.clearTimeout(memoTimerRef.current);
+    memoTimerRef.current = 0;
+    const pendingMemo = pendingMemoRef.current;
     pendingMemoRef.current = null;
+    if (pendingMemo) {
+      const nowIso = new Date().toISOString();
+      const nextMemo = pendingMemo.value.trim() || undefined;
+      const base =
+        pendingRecordRef.current
+        && pendingRecordRef.current.id === pendingMemo.record.id
+        && pendingRecordRef.current.date === pendingMemo.record.date
+          ? pendingRecordRef.current
+          : pendingMemo.record;
+      if (nextMemo !== (base.memo?.trim() || undefined)) {
+        const nextRecord: SleepRecord = {
+          ...base,
+          memo: nextMemo,
+          source: base.source ?? 'manual',
+          sourceUpdatedAt: nowIso,
+          updatedAt: nowIso,
+        };
+        saveQueueRef.current = saveQueueRef.current
+          .then(() => saveSleepRecord(nextRecord, nowIso))
+          .then(() => undefined)
+          .catch(() => undefined);
+      }
+    }
   }, []);
 
   const selectedRecord = useMemo(
@@ -130,6 +156,9 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
   );
 
   useEffect(() => {
+    window.clearTimeout(memoTimerRef.current);
+    memoTimerRef.current = 0;
+    pendingMemoRef.current = null;
     setMemoDraft(null);
   }, [selectedDateText, selectedRecord?.id, selectedRecord?.memo]);
 
@@ -380,6 +409,7 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
             </header>
 
             <SleepQuickAdjust
+              key={record.id}
               record={record}
               previousNet={previousNet}
               onCommit={handleQuickAdjustCommit}
@@ -501,24 +531,28 @@ const SleepHealthSection: React.FC<SleepHealthSectionProps> = ({
                 onBlur={() => {
                   if (memoDraft === null) return;
                   window.clearTimeout(memoTimerRef.current);
+                  memoTimerRef.current = 0;
                   const nextMemo = memoDraft.trim() || undefined;
                   const prevMemo = record.memo?.trim() || undefined;
                   if (nextMemo !== prevMemo) {
                     commitMemo(memoDraft);
                   } else {
+                    pendingMemoRef.current = null;
                     setMemoDraft(null);
                   }
                 }}
                 onKeyDown={(event) => {
-                  if (event.nativeEvent.isComposing) return;
+                  if (isImeComposingEvent(event)) return;
                   if (event.key === 'Enter') {
                     if (memoDraft === null) return;
                     window.clearTimeout(memoTimerRef.current);
+                    memoTimerRef.current = 0;
                     const nextMemo = memoDraft.trim() || undefined;
                     const prevMemo = record.memo?.trim() || undefined;
                     if (nextMemo !== prevMemo) {
                       commitMemo(memoDraft);
                     } else {
+                      pendingMemoRef.current = null;
                       setMemoDraft(null);
                     }
                   }

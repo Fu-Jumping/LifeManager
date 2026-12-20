@@ -111,20 +111,36 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
     }
   }, [logicalTodayStr]);
 
+  const mountedRef = useRef(true);
+  const habitsSeqRef = useRef(0);
+  const recordsSeqRef = useRef(0);
+  const settingsSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const fetchData = useCallback(async (showLoading = true) => {
+    const habitsSeq = ++habitsSeqRef.current;
+    const recordsSeq = ++recordsSeqRef.current;
+    const settingsSeq = ++settingsSeqRef.current;
     if (showLoading) {
       setLoading(true);
     }
     try {
       const db = await getDB();
-      setHabits(db.habits || []);
-      setRecords(db.habitRecords || []);
-      applyScheduleSettings(db.settings?.schedule);
+      if (!mountedRef.current) return;
+      if (habitsSeq === habitsSeqRef.current) setHabits(db.habits || []);
+      if (recordsSeq === recordsSeqRef.current) setRecords(db.habitRecords || []);
+      if (settingsSeq === settingsSeqRef.current) applyScheduleSettings(db.settings?.schedule);
     } catch (error) {
       console.error('Failed to load habits:', error);
       message.error('加载习惯数据失败');
     } finally {
-      if (showLoading) {
+      if (showLoading && mountedRef.current) {
         setLoading(false);
       }
     }
@@ -140,9 +156,16 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
       if (key === 'all') {
         if (value && typeof value === 'object') {
           const snapshot = value as Partial<DBData>;
-          if (Array.isArray(snapshot.habits)) setHabits(snapshot.habits);
-          if (Array.isArray(snapshot.habitRecords)) setRecords(snapshot.habitRecords);
+          if (Array.isArray(snapshot.habits)) {
+            habitsSeqRef.current += 1;
+            setHabits(snapshot.habits);
+          }
+          if (Array.isArray(snapshot.habitRecords)) {
+            recordsSeqRef.current += 1;
+            setRecords(snapshot.habitRecords);
+          }
           if (snapshot.settings && typeof snapshot.settings === 'object') {
+            settingsSeqRef.current += 1;
             applyScheduleSettings((snapshot.settings as AppSettings).schedule);
           }
         } else {
@@ -151,17 +174,26 @@ const HabitTracker: React.FC<HabitTrackerProps> = ({
         return;
       }
       if (key === 'habits') {
-        if (Array.isArray(value)) setHabits(value as Habit[]);
-        else void fetchData(false);
+        if (Array.isArray(value)) {
+          habitsSeqRef.current += 1;
+          setHabits(value as Habit[]);
+        } else {
+          void fetchData(false);
+        }
         return;
       }
       if (key === 'habitRecords') {
-        if (Array.isArray(value)) setRecords(value as HabitRecord[]);
-        else void fetchData(false);
+        if (Array.isArray(value)) {
+          recordsSeqRef.current += 1;
+          setRecords(value as HabitRecord[]);
+        } else {
+          void fetchData(false);
+        }
         return;
       }
       if (key === 'settings') {
         if (value && typeof value === 'object') {
+          settingsSeqRef.current += 1;
           applyScheduleSettings((value as AppSettings).schedule);
         } else {
           void fetchData(false);

@@ -145,10 +145,12 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
 
   React.useEffect(() => {
     let cancelled = false;
+    let settingsSeq = 0;
 
     const fetchSettings = async () => {
+      const seq = ++settingsSeq;
       const db = await getDB();
-      if (!cancelled) {
+      if (!cancelled && seq === settingsSeq) {
         setAppSettings(db.settings || null);
       }
     };
@@ -158,6 +160,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     const handler = (event: Event) => {
       const detail = (event as CustomEvent).detail as { key?: string; value?: unknown } | undefined;
       if (detail?.key === 'settings') {
+        settingsSeq += 1;
         setAppSettings(detail.value as AppSettings);
       }
     };
@@ -165,6 +168,7 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     window.addEventListener(DB_UPDATED_EVENT, handler);
     const unsubscribeIpc = window.electronAPI?.dbSubscribeUpdated?.((payload) => {
       if (payload?.key === 'settings') {
+        settingsSeq += 1;
         setAppSettings(payload.value as AppSettings);
       }
     });

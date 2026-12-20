@@ -326,6 +326,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             aiValidationInFlightRef.current = false;
             aiWebSearchKeySavingRef.current = false;
             avatarLoadSeqRef.current += 1;
+            importLoadSeqRef.current += 1;
             if (programmaticScrollCleanupRef.current) {
                 programmaticScrollCleanupRef.current();
                 programmaticScrollCleanupRef.current = null;
@@ -685,8 +686,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     }
                 }
             } catch (error) {
-                hasPendingAiKeyWriteRef.current = false;
-                pendingAiKeyValueRef.current = null;
+                if (!hasPendingAiKeyWriteRef.current) {
+                    pendingAiKeyValueRef.current = null;
+                }
                 console.error('Failed to persist AI API key', error);
                 message.error(toAppUserFriendlyError(error, 'AI API Key 保存失败'));
             } finally {
@@ -1603,12 +1605,15 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         }
     };
 
+    const importLoadSeqRef = useRef(0);
     const handleImport: UploadProps['beforeUpload'] = (file) => {
         if (backupBusyRef.current || savingRef.current || reloadingAfterMutationRef.current || browserImportConfirmRef.current) return false;
+        const seq = ++importLoadSeqRef.current;
         backupBusyRef.current = true;
         setBackupBusy(true);
         const reader = new FileReader();
         reader.onerror = () => {
+            if (seq !== importLoadSeqRef.current || !visibleRef.current) return;
             if (!reloadingAfterMutationRef.current) {
                 backupBusyRef.current = false;
                 setBackupBusy(false);
@@ -1616,6 +1621,7 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
             message.error('无法读取这份备份文件，请确认文件完整有效');
         };
         reader.onload = async (e) => {
+            if (seq !== importLoadSeqRef.current || !visibleRef.current) return;
             try {
                 const content = e.target?.result as string;
                 const data = JSON.parse(content) as DBData;
@@ -1640,6 +1646,9 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
                     },
                     onOk: async () => {
                         browserImportConfirmRef.current = null;
+                        if (reloadingAfterMutationRef.current || !visibleRef.current) {
+                            return;
+                        }
                         backupBusyRef.current = true;
                         setBackupBusy(true);
                         try {

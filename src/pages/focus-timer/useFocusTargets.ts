@@ -118,13 +118,35 @@ export const useFocusTargets = ({
 
   const resolvedDate = currentDate ?? formatLogicalDate(new Date(), dayStartHour);
 
+  const mountedRef = React.useRef(true);
+  const tasksSeqRef = React.useRef(0);
+  const occSeqRef = React.useRef(0);
+  const habitsSeqRef = React.useRef(0);
+  const habitRecordsSeqRef = React.useRef(0);
+  const settingsSeqRef = React.useRef(0);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const refreshTargets = React.useCallback(async () => {
+    const tasksSeq = ++tasksSeqRef.current;
+    const occSeq = ++occSeqRef.current;
+    const habitsSeq = ++habitsSeqRef.current;
+    const habitRecordsSeq = ++habitRecordsSeqRef.current;
+    const settingsSeq = ++settingsSeqRef.current;
     const dbData = await getDB();
-    setTasks(dbData.tasks || []);
-    setTaskOccurrences(dbData.taskOccurrences || []);
-    setHabits(dbData.habits || []);
-    setHabitRecords(dbData.habitRecords || []);
-    setDayStartHour(dbData.settings?.schedule?.dayStartHour ?? 0);
+    if (!mountedRef.current) return;
+    if (tasksSeq === tasksSeqRef.current) setTasks(dbData.tasks || []);
+    if (occSeq === occSeqRef.current) setTaskOccurrences(dbData.taskOccurrences || []);
+    if (habitsSeq === habitsSeqRef.current) setHabits(dbData.habits || []);
+    if (habitRecordsSeq === habitRecordsSeqRef.current) setHabitRecords(dbData.habitRecords || []);
+    if (settingsSeq === settingsSeqRef.current) {
+      setDayStartHour(dbData.settings?.schedule?.dayStartHour ?? 0);
+    }
     setDbLoaded(true);
   }, []);
 
@@ -139,22 +161,39 @@ export const useFocusTargets = ({
         return;
       }
       if (key === 'tasks') {
-        if (Array.isArray(value)) setTasks(value as Task[]);
-        else void refreshTargets();
+        if (Array.isArray(value)) {
+          tasksSeqRef.current += 1;
+          setTasks(value as Task[]);
+        } else {
+          void refreshTargets();
+        }
       }
       if (key === 'taskOccurrences') {
-        if (Array.isArray(value)) setTaskOccurrences(value as NonNullable<DBData['taskOccurrences']>);
-        else void refreshTargets();
+        if (Array.isArray(value)) {
+          occSeqRef.current += 1;
+          setTaskOccurrences(value as NonNullable<DBData['taskOccurrences']>);
+        } else {
+          void refreshTargets();
+        }
       }
       if (key === 'habits') {
-        if (Array.isArray(value)) setHabits(value as Habit[]);
-        else void refreshTargets();
+        if (Array.isArray(value)) {
+          habitsSeqRef.current += 1;
+          setHabits(value as Habit[]);
+        } else {
+          void refreshTargets();
+        }
       }
       if (key === 'habitRecords') {
-        if (Array.isArray(value)) setHabitRecords(value as HabitRecord[]);
-        else void refreshTargets();
+        if (Array.isArray(value)) {
+          habitRecordsSeqRef.current += 1;
+          setHabitRecords(value as HabitRecord[]);
+        } else {
+          void refreshTargets();
+        }
       }
       if (key === 'settings' && value && typeof value === 'object') {
+        settingsSeqRef.current += 1;
         setDayStartHour((value as AppSettings).schedule?.dayStartHour ?? 0);
       }
     };

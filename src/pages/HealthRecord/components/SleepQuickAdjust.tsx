@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { SleepRecord } from '../../../types';
 import { parseHourMinute } from '../../../utils/logicalDate';
+import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import {
   SLEEP_TRACK_SPAN,
   SLEEP_TRACK_START,
@@ -336,7 +337,7 @@ const SleepQuickAdjust: React.FC<SleepQuickAdjustProps> = ({
           onChange={(event) => setChipDraft(event.target.value)}
           onBlur={commitChipEditor}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
+            if (isImeComposingEvent(event)) return;
             if (event.key === 'Enter') {
               event.preventDefault();
               commitChipEditor();

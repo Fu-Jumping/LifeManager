@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { hasVisibleAntdOverlay } from '../focus-timer/useFocusZenAndShortcuts';
 import { PaperPage } from '../../components/paper';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import type { ProjectCompanionSectionKey } from './components/ProjectCompanionSections';
@@ -150,7 +151,9 @@ const ProjectCompanion: React.FC<ProjectCompanionProps> = ({ initialSection = 'p
   useEffect(() => {
     if (!narrow) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat || event.defaultPrevented || event.isComposing) return;
       if (event.key === 'Escape') {
+        if (hasVisibleAntdOverlay() || document.querySelector('.ant-drawer-open')) return;
         setLeftOpen(false);
       }
     };

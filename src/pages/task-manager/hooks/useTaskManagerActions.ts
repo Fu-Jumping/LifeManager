@@ -2,7 +2,7 @@ import { useCallback, useRef } from 'react';
 import dayjs from 'dayjs';
 import type { DropResult } from '@hello-pangea/dnd';
 import type { Task, TaskQuadrant, TaskScene, TaskStatus } from '../../../types';
-import { saveTask, softDeleteTask, updateTaskFields } from '../../../commands/tasks';
+import { patchTask, saveTask, softDeleteTask, updateTaskFields } from '../../../commands/tasks';
 import {
   applyManualProjectStatus,
   isProjectTask,
@@ -124,60 +124,68 @@ export function useTaskManagerActions({
     }
 
     const targetTask = tasks.find((task) => task.id === draggableId);
-    if (!targetTask) return;
+    if (!targetTask || updatingTaskIdsRef.current.has(draggableId)) return;
+    updatingTaskIdsRef.current.add(draggableId);
 
-    if (kanbanGroupBy === 'scene') {
-      const nextScene: TaskScene | undefined =
-        destination.droppableId === 'other'
-          ? undefined
-          : (destination.droppableId as TaskScene);
-      const patchResult = await updateTaskFields(targetTask.id, { scene: nextScene });
+    try {
+      if (kanbanGroupBy === 'scene') {
+        const nextScene: TaskScene | undefined =
+          destination.droppableId === 'other'
+            ? undefined
+            : (destination.droppableId as TaskScene);
+        const patchResult = await updateTaskFields(targetTask.id, { scene: nextScene });
+        if (patchResult.tasks) {
+          setTasks(patchResult.tasks);
+        }
+        return;
+      }
+
+      const today = resolveToday();
+      const newStatus = destination.droppableId as TaskStatus;
+
+      if (targetTask.dateMode === 'recurring' && !targetTask.occurrenceMeta) {
+        onWarning?.('重复规则任务不支持直接变更状态');
+        return;
+      }
+
+      if (isProjectTask(targetTask)) {
+        let blocked = false;
+        const result = await patchTask(targetTask.id, (latest) => {
+          if (newStatus === 'completed') {
+            return applyManualProjectStatus(latest, 'completed', today);
+          }
+          if (hasProjectReachedTarget(latest, today)) {
+            blocked = true;
+            return null;
+          }
+          const nextProjectStatus = newStatus === 'blocked' ? 'paused' : 'in_progress';
+          return syncProjectTask(
+            applyManualProjectStatus(latest, nextProjectStatus, today),
+            today,
+          ).task;
+        });
+        if (blocked) {
+          onWarning?.(PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
+          return;
+        }
+        if (result.tasks) {
+          setTasks(result.tasks);
+        }
+        return;
+      }
+
+      if (targetTask.occurrenceMeta) {
+        await patchTask(targetTask.id, (latest) => ({ ...latest, status: newStatus }));
+        await onRefreshData?.();
+        return;
+      }
+
+      const patchResult = await updateTaskFields(targetTask.id, { status: newStatus });
       if (patchResult.tasks) {
         setTasks(patchResult.tasks);
       }
-      return;
-    }
-
-    const today = resolveToday();
-    const newStatus = destination.droppableId as TaskStatus;
-
-    if (targetTask.dateMode === 'recurring' && !targetTask.occurrenceMeta) {
-      onWarning?.('重复规则任务不支持直接变更状态');
-      return;
-    }
-
-    if (isProjectTask(targetTask)) {
-      if (newStatus === 'completed') {
-        const nextTask = applyManualProjectStatus(targetTask, 'completed', today);
-        const saveResult = await saveTask(nextTask);
-        setTasks(saveResult.tasks);
-        return;
-      }
-
-      if (hasProjectReachedTarget(targetTask, today)) {
-        onWarning?.(PROJECT_PROGRESS_FULL_BLOCK_MESSAGE);
-        return;
-      }
-
-      const nextProjectStatus = newStatus === 'blocked' ? 'paused' : 'in_progress';
-      const nextTask = syncProjectTask(
-        applyManualProjectStatus(targetTask, nextProjectStatus, today),
-        today,
-      ).task;
-      const saveResult = await saveTask(nextTask);
-      setTasks(saveResult.tasks);
-      return;
-    }
-
-    if (targetTask.occurrenceMeta) {
-      await saveTask({ ...targetTask, status: newStatus });
-      await onRefreshData?.();
-      return;
-    }
-
-    const patchResult = await updateTaskFields(targetTask.id, { status: newStatus });
-    if (patchResult.tasks) {
-      setTasks(patchResult.tasks);
+    } finally {
+      updatingTaskIdsRef.current.delete(draggableId);
     }
   }, [kanbanGroupBy, logicalDate, onRefreshData, onWarning, setTasks, tasks]);
 
@@ -192,17 +200,22 @@ export function useTaskManagerActions({
 
     const newQuadrant = destination.droppableId as TaskQuadrant;
     const targetTask = tasks.find((task) => task.id === draggableId);
-    if (!targetTask) return;
+    if (!targetTask || updatingTaskIdsRef.current.has(draggableId)) return;
+    updatingTaskIdsRef.current.add(draggableId);
 
-    if (targetTask.occurrenceMeta) {
-      await saveTask({ ...targetTask, quadrant: newQuadrant });
-      await onRefreshData?.();
-      return;
-    }
+    try {
+      if (targetTask.occurrenceMeta) {
+        await patchTask(targetTask.id, (latest) => ({ ...latest, quadrant: newQuadrant }));
+        await onRefreshData?.();
+        return;
+      }
 
-    const patchResult = await updateTaskFields(targetTask.id, { quadrant: newQuadrant });
-    if (patchResult.tasks) {
-      setTasks(patchResult.tasks);
+      const patchResult = await updateTaskFields(targetTask.id, { quadrant: newQuadrant });
+      if (patchResult.tasks) {
+        setTasks(patchResult.tasks);
+      }
+    } finally {
+      updatingTaskIdsRef.current.delete(draggableId);
     }
   }, [onRefreshData, setTasks, tasks]);
 

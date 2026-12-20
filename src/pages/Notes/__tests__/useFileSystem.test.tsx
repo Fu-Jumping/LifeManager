@@ -530,4 +530,46 @@ describe('useFileSystem', () => {
     const updatedNewMtime = result.current.fileTree.find((n) => n.key === 'C:\\notes\\new.md')?.mtimeMs ?? 0;
     expect(updatedNewMtime).toBeGreaterThanOrEqual(beforeSave);
   });
+
+  it('queues reverting draft back to saved content while an earlier write is in flight', async () => {
+    vi.useRealTimers();
+    let resolveFirstWrite!: (res: { success: boolean }) => void;
+    writeFileMock
+      .mockImplementationOnce(
+        () => new Promise((resolve) => {
+          resolveFirstWrite = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({ success: true });
+    readFileMock.mockResolvedValue({ success: true, content: 'A' });
+
+    const { result } = renderHook(() => useFileSystem());
+
+    await act(async () => {
+      await result.current.openFile('C:\\notes\\a.md');
+    });
+
+    act(() => {
+      result.current.updateDraft('C:\\notes\\a.md', 'B');
+    });
+
+    let flushFirst!: Promise<boolean>;
+    act(() => {
+      flushFirst = result.current.flushPendingSave('debounce');
+    });
+
+    // While writeFile('B') is still in flight, revert back to saved content 'A'.
+    act(() => {
+      result.current.updateDraft('C:\\notes\\a.md', 'A');
+    });
+
+    await act(async () => {
+      resolveFirstWrite({ success: true });
+      await flushFirst;
+    });
+
+    expect(writeFileMock).toHaveBeenCalledTimes(2);
+    expect(writeFileMock).toHaveBeenNthCalledWith(1, 'C:\\notes\\a.md', 'B');
+    expect(writeFileMock).toHaveBeenNthCalledWith(2, 'C:\\notes\\a.md', 'A');
+  });
 });

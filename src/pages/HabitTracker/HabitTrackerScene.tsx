@@ -9,6 +9,7 @@ import { PaperPopover, paperFloatingPanelClassNames } from '../../components/pap
 import type { Habit, HabitRecord } from '../../types';
 import { resolveLogicalDate } from '../../utils/logicalDate';
 import { isActiveHabit } from '../../utils/syncFilters';
+import { isImeComposingEvent } from '../../utils/interactionGuards';
 import PaperEmptyState from '../ProjectCompanion/components/PaperEmptyState';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import {
@@ -316,7 +317,8 @@ const HabitTrackerScene: React.FC<HabitTrackerSceneProps> = ({
                         aria-label={`${habit.title}数值`}
                         value={valuePopoverInput}
                         onChange={(val) => setValuePopoverInput(typeof val === 'number' && Number.isFinite(val) ? val : null)}
-                        onPressEnter={() => {
+                        onPressEnter={(event) => {
+                          if (isImeComposingEvent(event)) return;
                           setValuePopoverHabitId(null);
                           void onCheckIn(habit, valuePopoverInput ?? 0);
                         }}

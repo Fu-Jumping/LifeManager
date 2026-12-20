@@ -213,6 +213,28 @@ export function useAIAssistantDraftAndEntry({
     }
   };
 
+  const flushComposerDraft = (draftText: string) => {
+    if (incognito) {
+      clearLocalAIAssistantDraft(draftScopeKeyRef.current);
+      return;
+    }
+    const nextSnapshot: AIAssistantLocalDraftSnapshot = {
+      ...createLocalDraftSnapshot(),
+      chatComposerText: draftText,
+    };
+    if (!hasMeaningfulWorkingDraftContent(nextSnapshot, activeEntryContext)) {
+      return;
+    }
+    const persistedSnapshot: AIAssistantLocalDraftSnapshot = isDrawerSurface
+      ? {
+          ...nextSnapshot,
+          chatInspectorOpen: recoverableDraft?.chatInspectorOpen,
+          chatInspectorSelection: recoverableDraft?.chatInspectorSelection,
+        }
+      : nextSnapshot;
+    writeLocalAIAssistantDraft(persistedSnapshot, draftScopeKeyRef.current);
+  };
+
   useEffect(() => {
     if (incognito) {
       clearLocalAIAssistantDraft(activeDraftScopeKey);
@@ -365,5 +387,6 @@ export function useAIAssistantDraftAndEntry({
     restoredDraftDateNotice,
     activeDraftScopeKey,
     saveCurrentWorkingDraftSnapshot,
+    flushComposerDraft,
   };
 }

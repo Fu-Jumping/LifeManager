@@ -107,11 +107,28 @@ const buildAchievements = (completedFocusCount: number): FocusAchievementView[] 
 export const useFocusRecords = (dayStartHourOverride?: number): UseFocusRecordsResult => {
   const [focusLogs, setFocusLogs] = React.useState<FocusLog[]>([]);
   const [dayStartHour, setDayStartHour] = React.useState<number>(0);
+  const mountedRef = React.useRef(true);
+  const logsSeqRef = React.useRef(0);
+  const settingsSeqRef = React.useRef(0);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const refreshFocusRecords = React.useCallback(async () => {
+    const logsSeq = ++logsSeqRef.current;
+    const settingsSeq = ++settingsSeqRef.current;
     const dbData = await getDB();
-    setFocusLogs(dbData.focusLogs || []);
-    setDayStartHour(dbData.settings?.schedule?.dayStartHour ?? 0);
+    if (!mountedRef.current) return;
+    if (logsSeq === logsSeqRef.current) {
+      setFocusLogs(dbData.focusLogs || []);
+    }
+    if (settingsSeq === settingsSeqRef.current) {
+      setDayStartHour(dbData.settings?.schedule?.dayStartHour ?? 0);
+    }
   }, []);
 
   React.useEffect(() => {
@@ -121,10 +138,12 @@ export const useFocusRecords = (dayStartHourOverride?: number): UseFocusRecordsR
   React.useEffect(() => {
     const applyFocusLogsUpdate = (key?: keyof DBData | 'all', value?: unknown) => {
       if (key === 'focusLogs' && Array.isArray(value)) {
+        logsSeqRef.current += 1;
         setFocusLogs(value as FocusLog[]);
         return;
       }
       if (key === 'settings' && value && typeof value === 'object') {
+        settingsSeqRef.current += 1;
         setDayStartHour((value as AppSettings).schedule?.dayStartHour ?? 0);
         return;
       }

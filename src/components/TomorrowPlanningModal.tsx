@@ -240,14 +240,21 @@ const TomorrowPlanningModal: React.FC<TomorrowPlanningModalProps> = ({
 
     const task = tasks.find(t => t.id === draggableId);
     if (!task || task.occurrenceMeta || task.dateMode === 'recurring' || isMultiDayRangeTask(task)) return;
+    if (pendingTaskIdsRef.current.has(draggableId)) return;
 
     const nextPlanDate = destination.droppableId === 'tomorrow' ? tomorrow : undefined;
+    pendingTaskIdsRef.current.add(draggableId);
+    setPendingTaskIds(new Set(pendingTaskIdsRef.current));
     try {
       const commandResult = await setTaskPlanDate(draggableId, nextPlanDate);
+      fetchRequestIdRef.current += 1;
       setTasks((prev) => commandResult.tasks ?? prev);
     } catch (error) {
       console.error('Failed to move task in tomorrow planning:', error);
       message.error?.('更新计划失败，请重试');
+    } finally {
+      pendingTaskIdsRef.current.delete(draggableId);
+      setPendingTaskIds(new Set(pendingTaskIdsRef.current));
     }
   };
 

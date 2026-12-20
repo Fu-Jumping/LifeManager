@@ -149,8 +149,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
 
   useEffect(() => {
     let cancelled = false;
+    let loadSeq = 0;
+    let secretSeq = 0;
 
     const loadState = async () => {
+      const currentLoadSeq = ++loadSeq;
+      const currentSecretSeq = ++secretSeq;
       try {
         const [nextSettings, nextSecretStatus, nextTasks, nextMemoryCards, nextSnapshot] = await Promise.all([
           readSettingsSnapshot(),
@@ -164,14 +168,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
           return;
         }
 
-        setSettings(nextSettings);
-        setSecretStatus(nextSecretStatus);
-        applyAvailableTasks(nextTasks);
-        applyAvailableHabits(nextSnapshot.habits ?? []);
-        setMemoryCards(sortMemoryCards(nextMemoryCards));
-        setStatusError(null);
+        if (currentLoadSeq === loadSeq) {
+          setSettings(nextSettings);
+          applyAvailableTasks(nextTasks);
+          applyAvailableHabits(nextSnapshot.habits ?? []);
+          setMemoryCards(sortMemoryCards(nextMemoryCards));
+          setStatusError(null);
+        }
+        if (currentSecretSeq === secretSeq) {
+          setSecretStatus(nextSecretStatus);
+        }
       } catch (error) {
-        if (cancelled) {
+        if (cancelled || currentLoadSeq !== loadSeq) {
           return;
         }
 
@@ -182,17 +190,18 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     };
 
     const refreshSecretStatus = async () => {
+      const currentSecretSeq = ++secretSeq;
       try {
         const nextSecretStatus = await aiSecretStore.readStatus();
 
-        if (cancelled) {
+        if (cancelled || currentSecretSeq !== secretSeq) {
           return;
         }
 
         setSecretStatus(nextSecretStatus);
         setStatusError(null);
       } catch (error) {
-        if (cancelled) {
+        if (cancelled || currentSecretSeq !== secretSeq) {
           return;
         }
 
@@ -219,6 +228,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     const handleAiSecretStatusChanged = (event: Event) => {
       const detail = (event as CustomEvent<AISecretStatus | undefined>).detail;
       if (detail) {
+        secretSeq += 1;
         setSecretStatus(detail);
         setStatusError(null);
         return;
@@ -574,6 +584,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   const {
     restoredDraftDateNotice,
     saveCurrentWorkingDraftSnapshot,
+    flushComposerDraft,
   } = useAIAssistantDraftAndEntry({
     entryContext,
     workingEntryContext,
@@ -1083,6 +1094,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             focusSignal={composerFocusSignal}
             placeholder="继续追问，或输入指令（如：把周五的任务移到上午）..."
             onChange={handleChatComposerChange}
+            onFlushDraft={flushComposerDraft}
             onSend={handleSendComposerMessage}
             onCancel={chatController.cancelTurn}
             onModelChange={handleChatModelChange}

@@ -56,8 +56,13 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
     wakeTime: '',
   });
   const [importing, setImporting] = useState(false);
+  const [loadingFile, setLoadingFile] = useState(false);
   const importingRef = useRef(false);
   const fileLoadSeqRef = useRef(0);
+  const isOpenRef = useRef(open);
+  isOpenRef.current = open;
+  const vendorRef = useRef<SleepImportVendor>(importVendor);
+  vendorRef.current = importVendor;
   const [importReport, setImportReport] = useState<string>('');
   const [pickedFileName, setPickedFileName] = useState<string>('');
   const mappingScrollbar = useTransientScrollbar();
@@ -96,6 +101,8 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
   }, [fetchRecords, open]);
 
   const clearImportSession = () => {
+    fileLoadSeqRef.current += 1;
+    setLoadingFile(false);
     setParsedTable(null);
     setPendingDrafts([]);
     setMappingMode(false);
@@ -105,16 +112,20 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
 
   const handleClose = () => {
     if (importingRef.current) return;
-    fileLoadSeqRef.current += 1;
     clearImportSession();
     onClose();
   };
 
   const handleFileLoad = async (file: File) => {
     const seq = ++fileLoadSeqRef.current;
+    setLoadingFile(true);
+    setParsedTable(null);
+    setPendingDrafts([]);
+    setMappingMode(false);
+    setImportReport('正在读取 CSV 文件…');
     try {
       const text = await file.text();
-      if (seq !== fileLoadSeqRef.current) return;
+      if (!isOpenRef.current || seq !== fileLoadSeqRef.current) return;
       const table = parseCsvTable(text);
       if (table.headers.length === 0 || table.rows.length === 0) {
         message.error('CSV 内容为空或格式无效');
@@ -122,15 +133,16 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
         return;
       }
 
+      const activeVendor = vendorRef.current;
       setParsedTable(table);
       setColumnMapping(buildInitialMapping(table.headers));
-      const vendorDrafts = importVendor === 'mapped'
+      const vendorDrafts = activeVendor === 'mapped'
         ? []
-        : parseVendorSleepCsv(importVendor, table);
+        : parseVendorSleepCsv(activeVendor, table);
       if (vendorDrafts && vendorDrafts.length > 0) {
         setPendingDrafts(vendorDrafts);
         setMappingMode(false);
-        setImportReport(`已按${importVendor === 'huawei' ? '华为' : '小米'}格式自动识别出 ${vendorDrafts.length} 条记录。`);
+        setImportReport(`已按${activeVendor === 'huawei' ? '华为' : '小米'}格式自动识别出 ${vendorDrafts.length} 条记录。`);
         return;
       }
 
@@ -138,10 +150,14 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
       setMappingMode(true);
       setImportReport('未能自动识别格式，请手动对应各列后生成预览。');
     } catch (error) {
-      if (seq !== fileLoadSeqRef.current) return;
+      if (!isOpenRef.current || seq !== fileLoadSeqRef.current) return;
       console.error('Failed to read sleep csv file', error);
       message.error('读取 CSV 文件失败');
       clearImportSession();
+    } finally {
+      if (seq === fileLoadSeqRef.current) {
+        setLoadingFile(false);
+      }
     }
   };
 
@@ -222,8 +238,8 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
         <DSButton
           key="confirm"
           icon={<FigmaIcon name="refresh" size={14} />}
-          disabled={pendingDrafts.length === 0 || importing}
-          loading={importing}
+          disabled={pendingDrafts.length === 0 || importing || loadingFile}
+          loading={importing || loadingFile}
           onClick={() => void handleConfirmImport()}
           data-testid="sleep-csv-import-confirm"
         >
@@ -265,6 +281,7 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
                   className="sleep-csv-filepick__input"
                   type="file"
                   accept=".csv,text/csv"
+                  disabled={importing}
                   aria-labelledby="sleep-csv-file-label"
                   onChange={(event) => {
                     const file = event.target.files?.[0];

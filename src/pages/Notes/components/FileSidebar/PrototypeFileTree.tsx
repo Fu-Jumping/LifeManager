@@ -146,15 +146,22 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
     paths: string[],
     fn: () => T | Promise<T>,
   ): T | Promise<T> | false => {
-    const keys = paths.map(normalizePathKey);
-    if (keys.some((key) => inFlightOpsRef.current.has(key))) {
+    const overlaps = (candidate: string) => {
+      for (const active of inFlightOpsRef.current) {
+        if (isSamePath(candidate, active) || isDescendantPath(candidate, active) || isDescendantPath(active, candidate)) {
+          return true;
+        }
+      }
+      return false;
+    };
+    if (paths.some(overlaps)) {
       return false;
     }
     const result = fn();
     if (result && typeof (result as Promise<unknown>).then === 'function') {
-      keys.forEach((key) => inFlightOpsRef.current.add(key));
+      paths.forEach((path) => inFlightOpsRef.current.add(path));
       return (result as Promise<T>).finally(() => {
-        keys.forEach((key) => inFlightOpsRef.current.delete(key));
+        paths.forEach((path) => inFlightOpsRef.current.delete(path));
       });
     }
     return result;
@@ -270,7 +277,11 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
       return;
     }
     if (key === 'delete') {
-      if (inFlightOpsRef.current.has(normalizePathKey(path))) return;
+      for (const active of inFlightOpsRef.current) {
+        if (isSamePath(path, active) || isDescendantPath(path, active) || isDescendantPath(active, path)) {
+          return;
+        }
+      }
       onDelete(path);
     }
     if (key === 'reveal') {

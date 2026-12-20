@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { App } from 'antd';
 import type { DietFavorite } from '../../../types';
+import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import { FEELING_LABELS, MEAL_LABELS, TAG_LABELS } from '../../../constants/diet';
 import { DSButton, DSGhostButton, DSInput, DSTag, FigmaIcon } from '../../../components/design-system';
 import { mealPeriodOf } from '../../HealthRecord/components/healthMetrics';
@@ -193,7 +194,7 @@ export const FavoritePopoverContent: React.FC<FavoriteRowSharedProps> = ({ api, 
           autoComplete="off"
           onChange={(event) => setAddValue(event.target.value)}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
+            if (isImeComposingEvent(event)) return;
             if (event.key === 'Enter') {
               event.preventDefault();
               void submitAdd();

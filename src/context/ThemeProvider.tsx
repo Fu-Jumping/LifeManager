@@ -418,17 +418,29 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }, THEME_TRANSITION_MS);
   }, []);
 
-  useEffect(() => () => {
-    if (transitionTimerRef.current !== null) {
-      window.clearTimeout(transitionTimerRef.current);
-    }
-    if (appearancePersistTimerRef.current !== null) {
-      window.clearTimeout(appearancePersistTimerRef.current);
-      appearancePersistTimerRef.current = null;
-    }
-    if (typeof document !== 'undefined') {
-      document.documentElement.classList.remove('is-theme-transitioning');
-    }
+  const flushAppearancePersistRef = useRef<() => Promise<void>>(async () => undefined);
+
+  useEffect(() => {
+    const flushOnExit = () => {
+      if (appearancePersistTimerRef.current !== null) {
+        window.clearTimeout(appearancePersistTimerRef.current);
+        appearancePersistTimerRef.current = null;
+      }
+      if (Object.keys(pendingAppearancePatchRef.current).length > 0) {
+        void flushAppearancePersistRef.current();
+      }
+    };
+    window.addEventListener('pagehide', flushOnExit);
+    return () => {
+      window.removeEventListener('pagehide', flushOnExit);
+      if (transitionTimerRef.current !== null) {
+        window.clearTimeout(transitionTimerRef.current);
+      }
+      flushOnExit();
+      if (typeof document !== 'undefined') {
+        document.documentElement.classList.remove('is-theme-transitioning');
+      }
+    };
   }, []);
 
   const [startOfWeek, setStartOfWeek] = useState<0 | 1>(1);
@@ -605,6 +617,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     }
   }, []);
+  flushAppearancePersistRef.current = flushAppearancePersist;
 
   const persistInterfaceAppearance = useCallback(
     async (patch: Partial<AppSettings['interface']>) => {

@@ -30,6 +30,7 @@ import {
 import './notes.css';
 import './notes-prototype.css';
 import PageLoadingState from '../../components/PageLoadingState';
+import { hasVisibleAntdOverlay } from '../focus-timer/useFocusZenAndShortcuts';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
 import {
   WORKSPACE_SIDEBAR_KEYBOARD_STEP,
@@ -261,6 +262,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const lastOpenRootAtRef = useRef(0);
   const activeFileRef = useRef<string | null>(activeFile);
   activeFileRef.current = activeFile;
+  const rootPathRef = useRef(rootPath);
+  rootPathRef.current = rootPath;
+  const metaWorkspaceEpochRef = useRef(0);
   const noteTagsRef = useRef<Record<string, string[]>>(noteTags);
   const starredPathsRef = useRef<Set<string>>(starredPaths);
   const metaQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -354,15 +358,26 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         });
         return docs;
       };
+      const capturedRootPath = rootPath;
+      const capturedEpoch = metaWorkspaceEpochRef.current;
       const docs = buildDocs(nextTags, nextStarred);
       const task = async () => {
+        if (
+          metaWorkspaceEpochRef.current !== capturedEpoch
+          || !isSamePath(rootPathRef.current, capturedRootPath)
+        ) {
+          return;
+        }
         try {
           const res = await notesAPI.writeMeta!({ version: 1, docs });
           if (res && typeof res === 'object' && 'success' in res && !res.success) {
             throw new Error((res as { error?: string }).error || '保存笔记元数据失败');
           }
         } catch (error) {
-          if (metaReadSeqRef.current === mutationSeq) {
+          if (
+            metaWorkspaceEpochRef.current === capturedEpoch
+            && metaReadSeqRef.current === mutationSeq
+          ) {
             noteTagsRef.current = prevTagsSnapshot;
             starredPathsRef.current = prevStarredSnapshot;
             setNoteTags(prevTagsSnapshot);
@@ -461,6 +476,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   }, [showTags]);
 
   useEffect(() => {
+    metaWorkspaceEpochRef.current += 1;
     const seq = ++metaReadSeqRef.current;
     noteTagsRef.current = {};
     starredPathsRef.current = new Set();
@@ -582,7 +598,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat || event.defaultPrevented || event.isComposing) return;
       if (event.key === 'Escape') {
+        if (hasVisibleAntdOverlay() || document.querySelector('.ant-drawer-open')) return;
         setIsWorkspacePanelOpen(false);
       }
     };
@@ -631,7 +649,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     const isNarrowOutlineOpen = Boolean(activeFile && isOutlineOpen);
     if (!isNarrowStage || (isSidebarCollapsed && !isNarrowOutlineOpen)) return;
     const handleEsc = (event: KeyboardEvent) => {
+      if (event.repeat || event.defaultPrevented || event.isComposing) return;
       if (event.key === 'Escape') {
+        if (hasVisibleAntdOverlay() || document.querySelector('.ant-drawer-open')) return;
         setIsSidebarCollapsed(true);
         setIsOutlineOpen(false);
       }
@@ -746,6 +766,15 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     setIsCreateModalOpen(true);
   };
 
+  const hasOverlappingPendingPath = (candidates: string[]): boolean => {
+    for (const activePath of pendingPathOpsRef.current) {
+      if (candidates.some((item) => isSamePath(item, activePath) || isDescendantPath(item, activePath) || isDescendantPath(activePath, item))) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   const handleInlineRename = async (path: string, nextName: string): Promise<boolean> => {
     const validationError = validateNoteSegmentName(nextName);
     if (validationError) {
@@ -760,11 +789,11 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     };
     const nextPath = buildRenamedPath(target, nextName);
     if (isSamePath(nextPath, path)) return true;
-    const lockKeys = [normalizePathKey(path), normalizePathKey(nextPath)];
-    if (lockKeys.some((key) => pendingPathOpsRef.current.has(key))) {
+    const lockPaths = [path, nextPath];
+    if (hasOverlappingPendingPath(lockPaths)) {
       return false;
     }
-    lockKeys.forEach((key) => pendingPathOpsRef.current.add(key));
+    lockPaths.forEach((p) => pendingPathOpsRef.current.add(p));
     try {
       pendingPathMigrationRef.current = { from: path, to: nextPath };
       const succeeded = await renameNode(path, nextPath);
@@ -776,16 +805,16 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       messageApi.success('已重命名');
       return true;
     } finally {
-      lockKeys.forEach((key) => pendingPathOpsRef.current.delete(key));
+      lockPaths.forEach((p) => pendingPathOpsRef.current.delete(p));
     }
   };
 
   const handleMoveNode = async (source: string, target: string): Promise<boolean> => {
-    const lockKeys = [normalizePathKey(source), normalizePathKey(target)];
-    if (lockKeys.some((key) => pendingPathOpsRef.current.has(key))) {
+    const lockPaths = [source, target];
+    if (hasOverlappingPendingPath(lockPaths)) {
       return false;
     }
-    lockKeys.forEach((key) => pendingPathOpsRef.current.add(key));
+    lockPaths.forEach((p) => pendingPathOpsRef.current.add(p));
     try {
       pendingPathMigrationRef.current = { from: source, to: target };
       const succeeded = await moveNode(source, target);
@@ -796,7 +825,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       migrateMetaForPathChange(source, target);
       return true;
     } finally {
-      lockKeys.forEach((key) => pendingPathOpsRef.current.delete(key));
+      lockPaths.forEach((p) => pendingPathOpsRef.current.delete(p));
     }
   };
 
@@ -834,8 +863,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   };
 
   const handleDelete = (path: string) => {
-    const key = normalizePathKey(path);
-    if (deleteConfirmOpenRef.current || pendingPathOpsRef.current.has(key)) {
+    if (deleteConfirmOpenRef.current || hasOverlappingPendingPath([path])) {
       return;
     }
     deleteConfirmOpenRef.current = true;
@@ -854,14 +882,14 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       onCancel: clearConfirm,
       afterClose: clearConfirm,
       onOk: async () => {
-        if (pendingPathOpsRef.current.has(key)) return;
-        pendingPathOpsRef.current.add(key);
+        if (hasOverlappingPendingPath([path])) return;
+        pendingPathOpsRef.current.add(path);
         try {
           const succeeded = await deleteNode(path);
           if (succeeded === false) return;
           migrateMetaForPathChange(path, null);
         } finally {
-          pendingPathOpsRef.current.delete(key);
+          pendingPathOpsRef.current.delete(path);
           clearConfirm();
         }
       },
@@ -1129,11 +1157,13 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
   const handleImportDrop: React.DragEventHandler<HTMLElement> = async (event) => {
     event.preventDefault();
+    event.stopPropagation();
     await importMarkdownFiles(Array.from(event.dataTransfer.files));
   };
 
   const handleImportDragOver: React.DragEventHandler<HTMLElement> = (event) => {
     event.preventDefault();
+    event.stopPropagation();
     event.dataTransfer.dropEffect = 'copy';
   };
 
@@ -1243,7 +1273,10 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     const target: RenameTarget = { path: sourceFile, type: 'file', name: previousTitle };
     const nextPath = buildRenamedPath(target, nextTitle);
     if (isSamePath(nextPath, sourceFile)) return;
+    const lockPaths = [sourceFile, nextPath];
+    if (hasOverlappingPendingPath(lockPaths)) return;
     isRenamingTitleRef.current = true;
+    lockPaths.forEach((p) => pendingPathOpsRef.current.add(p));
     try {
       pendingPathMigrationRef.current = { from: sourceFile, to: nextPath };
       const succeeded = await renameNode(sourceFile, nextPath);
@@ -1256,6 +1289,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       }
       migrateMetaForPathChange(sourceFile, nextPath);
     } finally {
+      lockPaths.forEach((p) => pendingPathOpsRef.current.delete(p));
       isRenamingTitleRef.current = false;
     }
   };
@@ -1755,10 +1789,10 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                     };
                     const nextPath = buildRenamedPath(target, newName);
                     if (isSamePath(nextPath, sourceFile)) return true;
-                    const lockKeys = [normalizePathKey(sourceFile), normalizePathKey(nextPath)];
-                    if (lockKeys.some((key) => pendingPathOpsRef.current.has(key))) return false;
+                    const lockPaths = [sourceFile, nextPath];
+                    if (hasOverlappingPendingPath(lockPaths)) return false;
                     isRenamingTitleRef.current = true;
-                    lockKeys.forEach((key) => pendingPathOpsRef.current.add(key));
+                    lockPaths.forEach((p) => pendingPathOpsRef.current.add(p));
                     try {
                       pendingPathMigrationRef.current = { from: sourceFile, to: nextPath };
                       const succeeded = await renameNode(sourceFile, nextPath);
@@ -1769,7 +1803,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                       }
                       return succeeded;
                     } finally {
-                      lockKeys.forEach((key) => pendingPathOpsRef.current.delete(key));
+                      lockPaths.forEach((p) => pendingPathOpsRef.current.delete(p));
                       isRenamingTitleRef.current = false;
                     }
                   }}
