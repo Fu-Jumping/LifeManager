@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { isImeComposingEvent } from '../../../utils/interactionGuards';
+import { hasVisibleAntdOverlay } from '../../../utils/overlayVisibility';
 import { formatHealthDateLabel } from './healthMetrics';
 import { HealthCsvProvider } from './HealthPageChrome';
 import HealthRecentRail from './HealthRecentRail';
@@ -65,30 +67,17 @@ const HealthRecordScene: React.FC<HealthRecordSceneProps> = ({
       );
     };
 
-    const hasOpenFloatingLayer = (): boolean => {
-      const candidates = document.querySelectorAll<HTMLElement>(
-        '.ant-modal-wrap, .ant-popover, .ant-select-dropdown, .ant-picker-dropdown, [role="dialog"], [role="listbox"], [role="menu"]',
-      );
-      for (const el of candidates) {
-        if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') continue;
-        if (
-          el.classList.contains('ant-popover-hidden')
-          || el.classList.contains('ant-select-dropdown-hidden')
-          || el.classList.contains('ant-picker-dropdown-hidden')
-        ) {
-          continue;
-        }
-        if (el.style.display === 'none') continue;
-        if (window.getComputedStyle(el).display === 'none') continue;
-        return true;
-      }
-      return false;
-    };
-
     const handler = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.defaultPrevented || event.repeat || isImeComposingEvent(event) || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as (HTMLElement & { isContentEditable?: boolean }) | null;
-      if (isInteractiveTarget(target) || hasOpenFloatingLayer()) return;
+      if (
+        isInteractiveTarget(target)
+        || hasVisibleAntdOverlay(
+          '.ant-modal-wrap, .ant-modal, .ant-drawer, .ant-popover, .ant-select-dropdown, .ant-picker-dropdown, .ant-dropdown, [role="dialog"], [role="listbox"], [role="menu"]',
+        )
+      ) {
+        return;
+      }
       if (event.key === 'ArrowUp') {
         event.preventDefault();
         moveDay(-1);

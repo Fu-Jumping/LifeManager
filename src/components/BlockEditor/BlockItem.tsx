@@ -1,6 +1,7 @@
 import React, { useRef, useLayoutEffect } from 'react';
 import { useAuthorizedLocalMediaUrl } from '../../services/mediaAuthorization';
 import type { Block, BlockType } from '../../utils/markdownUtils';
+import { isImeComposingEvent } from '../../utils/interactionGuards';
 
 interface BlockItemProps {
   block: Block;
@@ -191,6 +192,7 @@ const BlockItem: React.FC<BlockItemProps> = ({
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (readOnly) return;
+    if (isImeComposingEvent(e)) return;
     if (block.type === 'image') {
       if (e.key === 'Enter') {
         e.preventDefault();

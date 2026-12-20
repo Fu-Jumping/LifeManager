@@ -235,9 +235,11 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     const isNarrowOutlineOpen = Boolean(activeFile && isOutlineOpen);
     if (!isNarrowStage || (isSidebarCollapsed && !isNarrowOutlineOpen)) return;
     const handleEsc = (event: KeyboardEvent) => {
-      if (event.repeat || event.defaultPrevented || event.isComposing) return;
+      if (event.repeat || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
-        if (hasVisibleAntdOverlay() || document.querySelector('.ant-drawer-open')) return;
+        if (hasVisibleAntdOverlay()) return;
+        event.preventDefault();
+        event.stopPropagation();
         setIsSidebarCollapsed(true);
         setIsOutlineOpen(false);
       }
@@ -249,6 +251,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   useEffect(() => {
     const handleQuickSearch = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'f') return;
+      if (event.defaultPrevented || event.repeat || hasVisibleAntdOverlay()) return;
       event.preventDefault();
       if (isNarrowStage) {
         setIsOutlineOpen(false);
@@ -849,7 +852,9 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
                   autoComplete="off"
                   onChange={(event) => setSearchQuery(event.target.value)}
                   onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229 || event.key === 'Process') return;
                     if (event.key === 'Escape') {
+                      event.preventDefault();
                       event.stopPropagation();
                       setSearchQuery('');
                       setIsSearchOpen(false);

@@ -95,6 +95,23 @@ export const FavoritePopoverContent: React.FC<FavoriteRowSharedProps> = ({ api, 
     }
   };
 
+  const cancelRenameRef = useRef(api.cancelRename);
+  useEffect(() => {
+    cancelRenameRef.current = api.cancelRename;
+  }, [api.cancelRename]);
+  const isRenaming = Boolean(api.renamingId);
+  useEffect(() => {
+    if (!isRenaming) return undefined;
+    const handleCaptureEsc = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || isImeComposingEvent(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      cancelRenameRef.current();
+    };
+    window.addEventListener('keydown', handleCaptureEsc, true);
+    return () => window.removeEventListener('keydown', handleCaptureEsc, true);
+  }, [isRenaming]);
+
   return (
     <div className="fav-manage-popover" data-testid="fav-manage-popover">
       <div className="fav-pop-head">
@@ -114,6 +131,7 @@ export const FavoritePopoverContent: React.FC<FavoriteRowSharedProps> = ({ api, 
                 onChange={(event) => api.setRenameValue(event.target.value)}
                 onPressEnter={() => void api.commitRename(favorite)}
                 onKeyDown={(event) => {
+                  if (isImeComposingEvent(event)) return;
                   if (event.key === 'Escape') {
                     event.preventDefault();
                     event.stopPropagation();

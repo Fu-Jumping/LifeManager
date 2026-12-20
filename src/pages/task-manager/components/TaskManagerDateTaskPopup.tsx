@@ -5,6 +5,8 @@ import { getProjectStatus, isProjectTask, PROJECT_STATUS_META } from '../../../s
 import { TASK_STATUSES } from '../../../utils/constants';
 import { formatTime } from '../../../utils/dateFormatting';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { isImeComposingEvent } from '../../../utils/interactionGuards';
+import { hasVisibleAntdOverlay } from '../../../utils/overlayVisibility';
 
 const STATUS_TAG_COLOR: Record<string, DSTagColor> = {
   default: 'grey',
@@ -46,10 +48,12 @@ const TaskManagerDateTaskPopup: React.FC<TaskManagerDateTaskPopupProps> = ({
   useEffect(() => {
     if (!onClose) return undefined;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        onClose();
-      }
+      if (event.key !== 'Escape') return;
+      if (event.repeat || event.defaultPrevented || isImeComposingEvent(event)) return;
+      if (hasVisibleAntdOverlay()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);

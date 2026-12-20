@@ -575,7 +575,10 @@ const FocusTimer: React.FC<FocusTimerProps> = ({ onFullscreenChange }) => {
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      if (event.repeat || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (hasVisibleAntdOverlay()) return;
+      event.preventDefault();
+      event.stopPropagation();
       closeSettingsPanel();
     };
 

@@ -14,6 +14,8 @@ import {
   softDeleteCourseException,
 } from '../../commands/calendar';
 import { isProjectTask } from '../../services/projectRules';
+import { isImeComposingEvent } from '../../utils/interactionGuards';
+import { hasVisibleAntdOverlay } from '../../utils/overlayVisibility';
 import type { DBData, Task, TaskStatus, TaskScene, Course, CourseSchedule, CourseException } from '../../types';
 import { resolveRecurringOccurrenceTask, resolveTasksForDateRange } from '../../services/recurringTasks';
 import WeekView from './components/WeekView';
@@ -287,7 +289,9 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   useEffect(() => {
     if (hasOpenModal || (!rightOpen && !(isNarrowStage && leftOpen))) return;
     const handleEsc = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || isImeComposingEvent(event)) return;
+      if (hasVisibleAntdOverlay()) return;
+      event.preventDefault();
       if (rightOpen) {
         setRightOpen(false);
         return;

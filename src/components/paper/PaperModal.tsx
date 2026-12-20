@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Tooltip } from 'antd';
 import { DSGhostButton, FigmaIcon, type DSGhostButtonProps } from '../design-system';
 import { paperFloatingPanelClassNames } from './paperFloatingPanel';
@@ -166,6 +166,8 @@ const renderHeaderAction = (action: PaperModalAction) => {
   return action.wrapButton ? action.wrapButton(buttonWithTooltip) : buttonWithTooltip;
 };
 
+const PaperModalZIndexContext = createContext<number | null>(null);
+
 export const PaperModal: React.FC<PaperModalProps> = ({
   open,
   title,
@@ -203,6 +205,9 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   const closeMotionFrameRef = useRef<number | null>(null);
   const measureFrameRef = useRef<number | null>(null);
   const heightTransitionReadyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const parentZIndex = useContext(PaperModalZIndexContext);
+  const triggerElementRef = useRef<HTMLElement | null>(null);
+  const prevOpenRef = useRef(false);
   const isClosingRef = useRef(false);
   const [isPresented, setIsPresented] = useState(open);
   const [isClosing, setIsClosing] = useState(false);
@@ -212,7 +217,11 @@ export const PaperModal: React.FC<PaperModalProps> = ({
 
   const resolvedWidth = width ?? SIZE_WIDTH[size];
   const stackClass = stackLevel === 2 ? 'paper-modal--stack-top' : 'paper-modal--stack-base';
-  const resolvedZIndex = zIndex ?? (stackLevel === 2 ? 1020 : undefined);
+  const baseZIndex = zIndex ?? (stackLevel === 2 ? 1020 : 1000);
+  const resolvedZIndex = parentZIndex != null
+    ? Math.max(baseZIndex, parentZIndex + 100)
+    : (zIndex ?? (stackLevel === 2 ? 1020 : undefined));
+  const providedZIndex = resolvedZIndex ?? 1000;
 
   const clearCloseMotionFrame = useCallback(() => {
     if (closeMotionFrameRef.current != null && typeof window !== 'undefined') {
@@ -292,7 +301,16 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   }, [closeDisabled, onBeforeClose, onClose, open]);
 
   useEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+
     if (open) {
+      if (!wasOpen && typeof document !== 'undefined') {
+        const active = document.activeElement;
+        triggerElementRef.current = active instanceof HTMLElement && active !== document.body
+          ? active
+          : null;
+      }
       isClosingRef.current = false;
       clearCloseTimer();
       clearCloseMotionStyle();
@@ -305,8 +323,14 @@ export const PaperModal: React.FC<PaperModalProps> = ({
     if (!isPresented || isClosingRef.current) return;
 
     const activeElement = typeof document !== 'undefined' ? document.activeElement : null;
-    if (activeElement instanceof HTMLElement && shellRef.current?.contains(activeElement)) {
+    const focusInsideShell = Boolean(activeElement instanceof HTMLElement && shellRef.current?.contains(activeElement));
+    const focusOnBody = typeof document !== 'undefined' && activeElement === document.body;
+    if (focusInsideShell && activeElement instanceof HTMLElement) {
       activeElement.blur();
+    }
+    if ((focusInsideShell || focusOnBody) && triggerElementRef.current?.isConnected) {
+      triggerElementRef.current.focus();
+      triggerElementRef.current = null;
     }
 
     if (prefersReducedMotion()) {
@@ -371,8 +395,15 @@ export const PaperModal: React.FC<PaperModalProps> = ({
     };
   }, [clearCloseMotionFrame, isCloseActive, prefersReducedMotion]);
 
+  const setShellRef = useCallback((node: HTMLElement | null) => {
+    shellRef.current = node;
+    if (node && open && isPresented) {
+      node.closest('[role="dialog"]')?.setAttribute('aria-labelledby', titleId);
+    }
+  }, [isPresented, open, titleId]);
+
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open || !isPresented) return undefined;
 
     const dialog = shellRef.current?.closest('[role="dialog"]');
     if (!dialog) return undefined;
@@ -384,7 +415,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
         dialog.removeAttribute('aria-labelledby');
       }
     };
-  }, [open, titleId]);
+  }, [isPresented, open, titleId]);
 
   useEffect(() => {
     if (!isPresented || typeof window === 'undefined' || typeof ResizeObserver === 'undefined') {
@@ -503,8 +534,9 @@ export const PaperModal: React.FC<PaperModalProps> = ({
       width={resolvedWidth}
       centered
       destroyOnHidden={destroyOnHidden}
+      focusable={{ focusTriggerAfterClose: false }}
       maskClosable={closeDisabled ? false : maskClosable}
-      keyboard={closeDisabled ? false : keyboard}
+      keyboard={closeDisabled || isClosing ? false : keyboard}
       closable={false}
       zIndex={resolvedZIndex}
       transitionName={antModalTransitionName}
@@ -525,7 +557,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
       styles={{ body: { padding: 0 } }}
     >
       <section
-        ref={shellRef}
+        ref={setShellRef}
         className={mergeClassNames(
           'paper-modal__shell',
           isHeightTransitionReady && 'paper-modal__shell--height-transition-ready',
@@ -569,7 +601,9 @@ export const PaperModal: React.FC<PaperModalProps> = ({
         </header>
 
         <div ref={bodyRef} className={mergeClassNames('paper-modal__body transient-scrollbars', bodyClassName)}>
-          {children}
+          <PaperModalZIndexContext.Provider value={providedZIndex}>
+            {children}
+          </PaperModalZIndexContext.Provider>
         </div>
 
         {fixedFooter && footer ? <footer ref={footerRef} className="paper-modal__footer">{footer}</footer> : null}

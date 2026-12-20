@@ -1,4 +1,6 @@
 import React from 'react';
+import { isImeComposingEvent } from '../../utils/interactionGuards';
+import { hasVisibleAntdOverlay } from '../../utils/overlayVisibility';
 
 export interface UseFocusPopoverResult {
   open: boolean;
@@ -42,6 +44,10 @@ export const useFocusPopover = (
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      if (event.repeat || event.defaultPrevented || isImeComposingEvent(event)) return;
+      if (hasVisibleAntdOverlay()) return;
+      event.preventDefault();
+      event.stopPropagation();
       setOpen(false);
     };
 

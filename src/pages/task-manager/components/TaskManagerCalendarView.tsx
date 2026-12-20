@@ -10,6 +10,8 @@ import { TASK_STATUSES } from '../../../utils/constants';
 import { formatTime } from '../../../utils/dateFormatting';
 import { resolveLogicalDate } from '../../../utils/logicalDate';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
+import { isImeComposingEvent } from '../../../utils/interactionGuards';
+import { hasVisibleAntdOverlay } from '../../../utils/overlayVisibility';
 import TaskManagerDateTaskPopup from './TaskManagerDateTaskPopup';
 import TaskManagerEmptyState from './TaskManagerEmptyState';
 
@@ -199,9 +201,11 @@ const TaskManagerCalendarView: React.FC<TaskManagerCalendarViewProps> = ({
   useEffect(() => {
     if (!popupDate) return undefined;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setPopupDate(null);
-      }
+      if (event.key !== 'Escape') return;
+      if (event.repeat || event.defaultPrevented || isImeComposingEvent(event)) return;
+      if (hasVisibleAntdOverlay()) return;
+      event.preventDefault();
+      setPopupDate(null);
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);

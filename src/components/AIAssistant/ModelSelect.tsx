@@ -8,6 +8,7 @@ import {
   SparkleIcon,
 } from './aiWorkbenchIcons';
 import { filterAIModelOptions, type ResolvedAIModelOption } from './modelSelectUtils';
+import { isImeComposingEvent } from '../../utils/interactionGuards';
 
 export interface ModelSelectProps {
   model: string;
@@ -106,7 +107,17 @@ export const ModelSelect = ({
   useEffect(() => {
     if (!open) {
       setKeyword('');
+      return undefined;
     }
+    const handleCaptureEsc = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || isImeComposingEvent(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setOpen(false);
+      triggerRef.current?.focus();
+    };
+    window.addEventListener('keydown', handleCaptureEsc, true);
+    return () => window.removeEventListener('keydown', handleCaptureEsc, true);
   }, [open]);
 
   // 过滤变化后高亮回落到当前模型或第一项，避免停留在越界索引。
@@ -141,16 +152,13 @@ export const ModelSelect = ({
   };
 
   const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      closeMenu();
+    if (isImeComposingEvent(event)) {
       return;
     }
-    if (
-      event.nativeEvent.isComposing
-      || event.keyCode === 229
-      || event.key === 'Process'
-    ) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeMenu();
       return;
     }
     const isFromSearch = event.target === searchRef.current;

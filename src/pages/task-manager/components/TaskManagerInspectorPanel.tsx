@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { App, Popconfirm, message as staticMessage } from 'antd';
 import dayjs from 'dayjs';
 import { isImeComposingEvent } from '../../../utils/interactionGuards';
+import { hasVisibleAntdOverlay } from '../../../utils/overlayVisibility';
 import { applyTaskProgress, setProjectTaskStatus } from '../../../commands/taskProgress';
 import { DSTodoCheck, FigmaIcon } from '../../../components/design-system';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
@@ -455,10 +456,14 @@ const TaskManagerInspectorPanel: React.FC<TaskManagerInspectorPanelProps> = ({
   };
 
   const handleKeyDown: React.KeyboardEventHandler<HTMLElement> = (event) => {
-    if (event.key === 'Escape') {
-      event.stopPropagation();
-      onClose();
-    }
+    if (event.key !== 'Escape') return;
+    if (event.repeat || event.defaultPrevented || isImeComposingEvent(event)) return;
+    if (!event.currentTarget.contains(event.target as Node | null)) return;
+    if (event.target instanceof HTMLSelectElement) return;
+    if (hasVisibleAntdOverlay()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onClose();
   };
 
   const kindBadge = projectTask

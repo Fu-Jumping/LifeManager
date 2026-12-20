@@ -4,6 +4,7 @@ import isoWeek from 'dayjs/plugin/isoWeek';
 import type { Course, CourseSchedule, DBData, Task } from '../../../../types';
 import { resolveTasksForDateRange } from '../../../../services/recurringTasks';
 import { resolveLogicalDate } from '../../../../utils/logicalDate';
+import { isImeComposingEvent } from '../../../../utils/interactionGuards';
 import {
   computeTimeRangeDurationMinutes,
   computeWrappedEndTime,
@@ -653,13 +654,14 @@ const WeekView: React.FC<WeekViewProps> = ({
                       onChange={(event) => setComposerTitle(event.target.value)}
                       onBlur={() => { void commitComposer(); }}
                       onKeyDown={(event) => {
+                        if (isImeComposingEvent(event)) return;
                         if (event.key === 'Enter') {
-                          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                           event.preventDefault();
                           void commitComposer();
                         }
                         if (event.key === 'Escape') {
                           event.preventDefault();
+                          event.stopPropagation();
                           closeComposer();
                         }
                       }}
@@ -1104,13 +1106,14 @@ const WeekView: React.FC<WeekViewProps> = ({
                         onChange={(event) => setComposerTitle(event.target.value)}
                         onBlur={() => { void commitComposer(); }}
                         onKeyDown={(event) => {
+                          if (isImeComposingEvent(event)) return;
                           if (event.key === 'Enter') {
-                            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                             event.preventDefault();
                             void commitComposer();
                           }
                           if (event.key === 'Escape') {
                             event.preventDefault();
+                            event.stopPropagation();
                             closeComposer();
                           }
                         }}

@@ -549,6 +549,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   useEffect(() => {
     const handleQuickSearch = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'f') return;
+      if (event.defaultPrevented || event.repeat || hasVisibleAntdOverlay()) return;
       event.preventDefault();
       setIsWorkspacePanelOpen(false);
       setIsSidebarCollapsed(false);
@@ -608,9 +609,11 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat || event.defaultPrevented || event.isComposing) return;
+      if (event.repeat || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
-        if (hasVisibleAntdOverlay() || document.querySelector('.ant-drawer-open')) return;
+        if (hasVisibleAntdOverlay()) return;
+        event.preventDefault();
+        event.stopPropagation();
         setIsWorkspacePanelOpen(false);
       }
     };
@@ -659,9 +662,11 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     const isNarrowOutlineOpen = Boolean(activeFile && isOutlineOpen);
     if (!isNarrowStage || (isSidebarCollapsed && !isNarrowOutlineOpen)) return;
     const handleEsc = (event: KeyboardEvent) => {
-      if (event.repeat || event.defaultPrevented || event.isComposing) return;
+      if (event.repeat || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.key === 'Escape') {
-        if (hasVisibleAntdOverlay() || document.querySelector('.ant-drawer-open')) return;
+        if (hasVisibleAntdOverlay()) return;
+        event.preventDefault();
+        event.stopPropagation();
         setIsSidebarCollapsed(true);
         setIsOutlineOpen(false);
       }
@@ -1544,7 +1549,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                   autoComplete="off"
                   onChange={(event) => handleSearchChange(event.target.value)}
                   onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229 || event.key === 'Process') return;
                     if (event.key === 'Escape') {
+                      event.preventDefault();
                       event.stopPropagation();
                       setSearchQuery('');
                       setIsSearchOpen(false);
@@ -1780,6 +1787,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                         event.currentTarget.blur();
                       }
                       if (event.key === 'Escape') {
+                        event.preventDefault();
                         event.stopPropagation();
                         setEditorTitle(stripMarkdownExtension(getBasename(activeFile)));
                       }

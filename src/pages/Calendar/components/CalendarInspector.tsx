@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
 import type { Course, CourseException, Semester, Task, TaskOccurrenceRecord, TaskQuadrant, TaskScene } from '../../../types';
 import { CAL_LAYERS, type CalendarLayerKey, layerOfTask, SCENE_COLOR, sceneColor } from './calendarLayers';
+import { isImeComposingEvent } from '../../../utils/interactionGuards';
 import { resolveLogicalDate } from '../../../utils/logicalDate';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import {
@@ -133,6 +134,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   const [courseNote, setCourseNote] = useState('');
   const [linkedTaskId, setLinkedTaskId] = useState('');
   const [taskTitle, setTaskTitle] = useState('');
+  const skipTitleBlurRef = useRef(false);
   const activeSemester = currentSemester && !currentSemester.deletedAt ? currentSemester : undefined;
   const effectiveNow = nowProp ?? dayjs();
   const logicalToday = logicalTodayProp ?? resolveLogicalDate(effectiveNow, dayStartHour);
@@ -599,19 +601,24 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
             aria-label="日程标题"
             onChange={(event) => setTaskTitle(event.target.value)}
             onBlur={() => {
+              if (skipTitleBlurRef.current) {
+                skipTitleBlurRef.current = false;
+                return;
+              }
               const nextTitle = taskTitle.trim();
               if (nextTitle && nextTitle !== task.title) onTaskRename(task, nextTitle);
               else setTaskTitle(task.title);
             }}
             onKeyDown={(event) => {
+              if (isImeComposingEvent(event)) return;
               if (event.key === 'Enter') {
-                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                 event.preventDefault();
                 event.currentTarget.blur();
               }
               if (event.key === 'Escape') {
                 event.preventDefault();
                 event.stopPropagation();
+                skipTitleBlurRef.current = true;
                 setTaskTitle(task.title);
                 event.currentTarget.blur();
               }

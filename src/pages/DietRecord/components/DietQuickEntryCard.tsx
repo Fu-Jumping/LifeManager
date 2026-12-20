@@ -259,9 +259,11 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
     return () => window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdate);
   }, [favoritesApi.favorites]);
 
+  const [isFocusedWithin, setIsFocusedWithin] = useState(false);
   const nameValue = Form.useWatch('name', form) ?? '';
   const isComposerOpen =
     Boolean(String(nameValue).trim())
+    || isFocusedWithin
     || Boolean(editingRecord)
     || Boolean(effectiveActiveFavorite)
     || prefillActive
@@ -626,6 +628,12 @@ const DietQuickEntryCard: React.FC<DietQuickEntryCardProps> = ({
       className={`diet-composer${isComposerOpen ? ' is-open' : ''}`}
       data-testid="diet-quick-entry-card"
       aria-label={editingRecord ? '编辑这顿饭' : '记录一餐'}
+      onFocus={() => setIsFocusedWithin(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setIsFocusedWithin(false);
+        }
+      }}
     >
       <Form
         form={form}

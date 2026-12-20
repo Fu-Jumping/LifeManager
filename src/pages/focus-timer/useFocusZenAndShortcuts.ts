@@ -1,6 +1,10 @@
 import React from 'react';
 import dayjs from 'dayjs';
+import { isImeComposingEvent } from '../../utils/interactionGuards';
+import { hasVisibleAntdOverlay, isOverlayElementVisible } from '../../utils/overlayVisibility';
 import type { FocusTimerMode } from './types';
+
+export { hasVisibleAntdOverlay };
 
 export interface UseFocusZenAndShortcutsOptions {
   enabled?: boolean;
@@ -50,52 +54,15 @@ const FOCUS_BLOCKING_LAYER_SELECTOR = [
   'dialog[open]',
   '.ant-modal-wrap',
   '.ant-modal',
+  '.ant-drawer.ant-drawer-open',
   '[role="dialog"]',
   '.ant-popover',
+  '.ant-select-dropdown',
+  '.ant-picker-dropdown',
+  '.ant-dropdown',
   '.focus-pop[data-open="true"]',
   '.focus-timer-panel',
 ].join(', ');
-
-const isElementHidden = (element: Element): boolean => {
-  if (element.hasAttribute('hidden') || element.getAttribute('aria-hidden') === 'true') {
-    return true;
-  }
-  if (element.classList.contains('ant-popover-hidden')) {
-    return true;
-  }
-  if (element instanceof HTMLElement) {
-    if (element.style.display === 'none' || element.style.visibility === 'hidden') {
-      return true;
-    }
-  }
-  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
-    const computed = window.getComputedStyle(element);
-    if (computed.display === 'none' || computed.visibility === 'hidden') {
-      return true;
-    }
-  }
-  return false;
-};
-
-export const hasVisibleAntdOverlay = (): boolean => {
-  if (typeof document === 'undefined') return false;
-  const candidates = document.querySelectorAll(
-    '.ant-modal-wrap, .ant-modal, .ant-popover, .ant-select-dropdown, .ant-picker-dropdown, .ant-dropdown',
-  );
-  for (const element of candidates) {
-    if (element.closest('[hidden], [aria-hidden="true"], .ant-popover-hidden, .ant-select-dropdown-hidden, .ant-picker-dropdown-hidden')) {
-      continue;
-    }
-    const hiddenModalWrap = element.closest('.ant-modal-wrap');
-    if (hiddenModalWrap && isElementHidden(hiddenModalWrap)) {
-      continue;
-    }
-    if (!isElementHidden(element)) {
-      return true;
-    }
-  }
-  return false;
-};
 
 export const hasVisibleFocusOverlay = (): boolean => {
   if (typeof document === 'undefined') return false;
@@ -110,14 +77,7 @@ export const hasVisibleFocusOverlay = (): boolean => {
     if (element.classList.contains('focus-timer-panel') && element.getAttribute('data-state') === 'closing') {
       continue;
     }
-    if (element.closest('[hidden], [aria-hidden="true"], .ant-popover-hidden')) {
-      continue;
-    }
-    const hiddenModalWrap = element.closest('.ant-modal-wrap');
-    if (hiddenModalWrap && isElementHidden(hiddenModalWrap)) {
-      continue;
-    }
-    if (!isElementHidden(element)) {
+    if (isOverlayElementVisible(element)) {
       return true;
     }
   }
@@ -239,6 +199,7 @@ export const useFocusZenAndShortcuts = (
     if (!enabled) return undefined;
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isImeComposingEvent(event)) return;
       const target = event.target;
       if (isEditableTarget(target)) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;

@@ -6,6 +6,7 @@ import {
   REPLY_LENGTH_OPTIONS,
   type ReplyLengthOption,
 } from './replyLengthOptions';
+import { isImeComposingEvent } from '../../utils/interactionGuards';
 
 export interface ReplyLengthSelectProps {
   value: AIReplyLength;
@@ -76,6 +77,19 @@ export const ReplyLengthSelect = ({
     highlighted?.scrollIntoView?.({ block: 'nearest' });
   }, [highlightIndex]);
 
+  useEffect(() => {
+    if (!open) return undefined;
+    const handleCaptureEsc = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || isImeComposingEvent(event)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setOpen(false);
+      triggerRef.current?.focus();
+    };
+    window.addEventListener('keydown', handleCaptureEsc, true);
+    return () => window.removeEventListener('keydown', handleCaptureEsc, true);
+  }, [open]);
+
   const closeMenu = (focusTrigger = true) => {
     setOpen(false);
     if (focusTrigger) {
@@ -96,16 +110,13 @@ export const ReplyLengthSelect = ({
   };
 
   const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      closeMenu();
+    if (isImeComposingEvent(event)) {
       return;
     }
-    if (
-      event.nativeEvent.isComposing
-      || event.keyCode === 229
-      || event.key === 'Process'
-    ) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeMenu();
       return;
     }
     if (event.key === 'ArrowDown') {
