@@ -449,14 +449,28 @@ export const generateReflectionLetterWithAI = async (
   });
 };
 
+let reflectionIpcInFlight = false;
+
 export const setupAIReflection = (): void => {
   ipcMain.removeHandler('ai:generate-reflection-letter');
 
   ipcMain.handle(
     'ai:generate-reflection-letter',
     async (_event, input: AIReflectionLetterInput, runId?: string) => {
-      const apiKey = getAiSecretStore().readApiKey();
-      return generateReflectionLetterWithAI(input, { apiKey, runId });
+      if (reflectionIpcInFlight) {
+        return buildFailureResult(input, new Date().toISOString(), 0, {
+          code: 'unknown',
+          retryable: true,
+          message: '正在生成回顾信，请勿重复点击',
+        });
+      }
+      reflectionIpcInFlight = true;
+      try {
+        const apiKey = getAiSecretStore().readApiKey();
+        return await generateReflectionLetterWithAI(input, { apiKey, runId });
+      } finally {
+        reflectionIpcInFlight = false;
+      }
     },
   );
 };

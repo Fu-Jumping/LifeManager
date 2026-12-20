@@ -440,4 +440,53 @@ describe('focus session runtime', () => {
     runtime.pause();
     expect(clearIntervalSpy.mock.calls.length).toBeGreaterThan(clearsBeforePause);
   });
+
+  it('coalesces concurrent stop calls into one persistence write and allows starting a new session afterward', async () => {
+    vi.useFakeTimers();
+    try {
+      let releasePersist!: () => void;
+      const addFocusSession = vi.fn(
+        () => new Promise<void>((resolve) => {
+          releasePersist = resolve;
+        }),
+      );
+      const runtime = createFocusSessionRuntime({
+        addFocusSession,
+        now: () => Date.now(),
+        setInterval: global.setInterval,
+        clearInterval: global.clearInterval,
+      });
+
+      await runtime.start({
+        mode: 'stopwatch',
+        customMinutes: 25,
+        initialTimeSeconds: 0,
+        selection: { type: 'custom', label: '防重入停止' },
+        soundsEnabled: false,
+      });
+      vi.advanceTimersByTime(120_000);
+
+      const firstStop = runtime.stop({ save: true });
+      const secondStop = runtime.stop({ save: true });
+      releasePersist();
+      await Promise.all([firstStop, secondStop]);
+
+      expect(addFocusSession).toHaveBeenCalledTimes(1);
+
+      const restarted = await runtime.start({
+        mode: 'stopwatch',
+        customMinutes: 25,
+        initialTimeSeconds: 0,
+        selection: { type: 'custom', label: '新会话' },
+        soundsEnabled: false,
+      });
+      expect(restarted.status).toBe('running');
+      vi.advanceTimersByTime(60_000);
+      addFocusSession.mockImplementationOnce(async () => {});
+      await runtime.stop({ save: true });
+      expect(addFocusSession).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

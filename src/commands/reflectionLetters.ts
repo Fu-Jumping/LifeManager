@@ -8,6 +8,8 @@ import {
   reflectionLetterRepository,
   type ReflectionLetterRepository,
 } from '../repositories/reflectionLetterRepository';
+import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
+import { enqueueCollectionOp } from '../utils/commandQueue';
 
 export interface SaveReflectionLetterInput {
   /** 可选显式 id（对话式生成由编排器预先分配，供提案/消息块引用）；缺省时新建自增。 */
@@ -77,8 +79,12 @@ export const createReflectionLetterCommands = (
   const createId = deps.createId ?? uuidv4;
 
   return {
-    saveReflectionLetter: async (input, nowIso = new Date().toISOString()) => {
-      const letters = await repository.readAll();
+    saveReflectionLetter: (input, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('reflectionLetters', async () => {
+        if (!deps.repository) {
+          invalidateRawDbSnapshot();
+        }
+        const letters = await repository.readAll();
       const targetLetter = letters.find(
         (letter) => isActiveLetter(letter) && isSameWeek(letter, input.weekStart),
       );
@@ -111,12 +117,12 @@ export const createReflectionLetterCommands = (
 
       await repository.writeAll(nextLetters);
 
-      return {
-        letter: nextLetter,
-        letters: nextLetters,
-        created: !targetLetter,
-      };
-    },
+        return {
+          letter: nextLetter,
+          letters: nextLetters,
+          created: !targetLetter,
+        };
+      }),
     getReflectionLetterByWeek: async (weekStart) => {
       const letters = await repository.readAll();
       return letters.find((letter) => isActiveLetter(letter) && isSameWeek(letter, weekStart));
@@ -127,8 +133,12 @@ export const createReflectionLetterCommands = (
         .filter(isActiveLetter)
         .sort((a, b) => b.weekStart.localeCompare(a.weekStart));
     },
-    updateReflectionLetterAction: async (letterId, patch, nowIso = new Date().toISOString()) => {
-      const letters = await repository.readAll();
+    updateReflectionLetterAction: (letterId, patch, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('reflectionLetters', async () => {
+        if (!deps.repository) {
+          invalidateRawDbSnapshot();
+        }
+        const letters = await repository.readAll();
       let updatedLetter: ReflectionLetter | undefined;
 
       const nextLetters = letters.map((letter) => {
@@ -148,10 +158,14 @@ export const createReflectionLetterCommands = (
         await repository.writeAll(nextLetters);
       }
 
-      return { changed: Boolean(updatedLetter), letter: updatedLetter };
-    },
-    softDeleteReflectionLetter: async (letterId, nowIso = new Date().toISOString()) => {
-      const letters = await repository.readAll();
+        return { changed: Boolean(updatedLetter), letter: updatedLetter };
+      }),
+    softDeleteReflectionLetter: (letterId, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('reflectionLetters', async () => {
+        if (!deps.repository) {
+          invalidateRawDbSnapshot();
+        }
+        const letters = await repository.readAll();
       let changed = false;
       let deletedLetter: ReflectionLetter | undefined;
 
@@ -171,8 +185,8 @@ export const createReflectionLetterCommands = (
         await repository.writeAll(nextLetters);
       }
 
-      return { changed, letter: deletedLetter };
-    },
+        return { changed, letter: deletedLetter };
+      }),
   };
 };
 

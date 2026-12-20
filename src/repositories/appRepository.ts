@@ -1,5 +1,7 @@
 import * as dbService from '../services/db';
+import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import type { DBData } from '../types';
+import { enqueueCollectionOp } from '../utils/commandQueue';
 
 export interface AppRepository {
   readSnapshot: () => Promise<DBData>;
@@ -45,14 +47,18 @@ export const createAppRepository = (
       value: DBData[K],
     ) => updateDBValue(key, value),
     replaceSnapshot: async (snapshot) => replaceDBSnapshot(snapshot),
-    updateCollection: async <K extends keyof DBData>(
+    updateCollection: <K extends keyof DBData>(
       key: K,
       updater: (current: DBData[K], snapshot: DBData) => DBData[K],
-    ) => {
-      const snapshot = await readDB();
-      const nextValue = updater(snapshot[key], snapshot);
-      return updateDBValue(key, nextValue);
-    },
+    ) =>
+      enqueueCollectionOp(String(key), async () => {
+        if (!deps.readDB) {
+          invalidateRawDbSnapshot();
+        }
+        const snapshot = await readDB();
+        const nextValue = updater(snapshot[key], snapshot);
+        return updateDBValue(key, nextValue);
+      }),
   };
 };
 

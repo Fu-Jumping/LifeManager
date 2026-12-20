@@ -337,4 +337,42 @@ describe('tray manager close behavior', () => {
 
     expect(trayCtorMock).toHaveBeenCalledTimes(2);
   });
+
+  it('opens only one close confirmation dialog when close is triggered repeatedly', async () => {
+    const { createTrayManager } = await import('./trayManager');
+
+    let resolveConfirm!: (value: { action: 'tray' | 'quit'; remember: boolean } | null) => void;
+    const confirmCloseAction = vi.fn(
+      () => new Promise<{ action: 'tray' | 'quit'; remember: boolean } | null>((resolve) => {
+        resolveConfirm = resolve;
+      }),
+    );
+
+    const manager = createTrayManager({
+      getCloseAction: () => 'ask',
+      saveCloseAction: vi.fn(),
+      confirmCloseAction,
+      quitApp: vi.fn(),
+      restoreMainWindow: vi.fn(),
+      iconPath: 'build/icon.ico',
+    });
+
+    const win = {
+      hide: vi.fn(),
+      isDestroyed: () => false,
+    } as any;
+    const firstEvent = { preventDefault: vi.fn() } as any;
+    const secondEvent = { preventDefault: vi.fn() } as any;
+
+    const first = manager.handleWindowClose(firstEvent, win);
+    const second = manager.handleWindowClose(secondEvent, win);
+
+    expect(confirmCloseAction).toHaveBeenCalledTimes(1);
+    expect(firstEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(secondEvent.preventDefault).toHaveBeenCalledTimes(1);
+
+    resolveConfirm({ action: 'tray', remember: false });
+    await Promise.all([first, second]);
+    expect(win.hide).toHaveBeenCalledTimes(1);
+  });
 });

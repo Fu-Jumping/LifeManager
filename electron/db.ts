@@ -359,6 +359,14 @@ export const getMainSqliteDatabase = (): Database.Database | null => {
   return candidate.getDatabase();
 };
 
+let backupOperationInFlight = false;
+
+export const setBackupOperationInFlight = (active: boolean): void => {
+  backupOperationInFlight = active;
+};
+
+export const isBackupOperationInFlight = (): boolean => backupOperationInFlight;
+
 export const mutateMainDB = async <T>(
   mutator: (draft: DBData) => { changedKeys: Array<keyof DBData>; result: T },
 ): Promise<T> =>
@@ -748,6 +756,9 @@ export const setupDB = async () => {
 
   ipcMain.handle('db:replace-all', async (event, snapshot: Partial<DBData>) => {
     assertNoExternalWriteLease('db:replace-all');
+    if (backupOperationInFlight) {
+      throw new Error('正在执行备份或恢复操作，请等待完成后再试');
+    }
     return enqueueDBWrite(async () => {
       const next = await replaceAllDBData(db, snapshot);
       broadcastAllDBCollections(event?.sender ?? null);
@@ -757,6 +768,9 @@ export const setupDB = async () => {
 
   ipcMain.handle('db:clear-all', async (_event, opts?: { keepSettings?: boolean }) => {
     assertNoExternalWriteLease('db:clear-all');
+    if (backupOperationInFlight) {
+      throw new Error('正在执行备份或恢复操作，请等待完成后再试');
+    }
     return enqueueDBWrite(async () => {
       const keepSettings = opts?.keepSettings !== false;
       const currentSettings = db.data.settings;
@@ -770,6 +784,7 @@ export const setupDB = async () => {
 
       db.data = nextData;
       await db.write();
+      broadcastAllDBCollections(null);
       return cloneDBData(db.data);
     });
   });

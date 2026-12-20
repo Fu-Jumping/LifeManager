@@ -4,6 +4,8 @@ import {
   calendarRepository,
   type CalendarRepository,
 } from '../repositories/calendarRepository';
+import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
+import { enqueueCollectionOp } from '../utils/commandQueue';
 
 export interface SaveCourseResult {
   course: Course;
@@ -109,10 +111,13 @@ export const createCalendarCommands = (
 ): CalendarCommands => {
   const repository = deps.calendarRepository ?? calendarRepository;
 
-  const saveCourse = async (
+  const saveCourse = (
     course: Course,
     nowIso = new Date().toISOString(),
-  ): Promise<SaveCourseResult> => {
+  ): Promise<SaveCourseResult> => enqueueCollectionOp('courses', async () => {
+    if (!deps.calendarRepository) {
+      invalidateRawDbSnapshot();
+    }
     const [courses, semesters] = await Promise.all([
       repository.readCourses(),
       repository.readSemesters(),
@@ -144,12 +149,15 @@ export const createCalendarCommands = (
       courses: nextCourses,
       created,
     };
-  };
+  });
 
-  const softDeleteCourse = async (
+  const softDeleteCourse = (
     courseId: string,
     nowIso = new Date().toISOString(),
-  ): Promise<SoftDeleteCourseResult> => {
+  ): Promise<SoftDeleteCourseResult> => enqueueCollectionOp('courses', async () => {
+    if (!deps.calendarRepository) {
+      invalidateRawDbSnapshot();
+    }
     const courses = await repository.readCourses();
     let changed = false;
     let updatedCourse: Course | undefined;
@@ -179,27 +187,62 @@ export const createCalendarCommands = (
       course: updatedCourse,
       courses: changed ? nextCourses : courses,
     };
-  };
+  });
 
-  const saveCourseException = async (
+  const isSingleSlotExceptionType = (type: CourseException['type']) =>
+    type === 'cancel' || type === 'note';
+
+  const saveCourseException = (
     courseException: Omit<CourseException, 'createdAt' | 'updatedAt' | 'deletedAt'> &
       Partial<Pick<CourseException, 'createdAt' | 'updatedAt' | 'deletedAt'>>,
     nowIso = new Date().toISOString(),
-  ): Promise<SaveCourseExceptionResult> => {
+  ): Promise<SaveCourseExceptionResult> => enqueueCollectionOp('courseExceptions', async () => {
+    if (!deps.calendarRepository) {
+      invalidateRawDbSnapshot();
+    }
     const courseExceptions = await repository.readCourseExceptions();
-    const existingCourseException = courseExceptions.find(
+    const byId = courseExceptions.find(
       (item) => item.id === courseException.id,
     );
+    const sameSlotActive = isSingleSlotExceptionType(courseException.type) && !courseException.deletedAt
+      ? courseExceptions.filter(
+          (item) =>
+            !item.deletedAt
+            && item.courseId === courseException.courseId
+            && item.originalDate === courseException.originalDate
+            && item.type === courseException.type,
+        )
+      : [];
+    const existingCourseException = byId ?? sameSlotActive[0];
+    const resolvedId = existingCourseException?.id ?? courseException.id;
     const normalizedCourseException = normalizeCourseExceptionForSave(
-      courseException,
+      {
+        ...courseException,
+        id: resolvedId,
+      },
       nowIso,
       existingCourseException,
     );
     const created = !existingCourseException;
+    const duplicateSlotIds = new Set(
+      sameSlotActive
+        .filter((item) => item.id !== normalizedCourseException.id)
+        .map((item) => item.id),
+    );
     const nextCourseExceptions = existingCourseException
-      ? courseExceptions.map((item) =>
-          item.id === normalizedCourseException.id ? normalizedCourseException : item,
-        )
+      ? courseExceptions.map((item) => {
+          if (item.id === normalizedCourseException.id) {
+            return normalizedCourseException;
+          }
+          if (duplicateSlotIds.has(item.id)) {
+            return {
+              ...item,
+              updatedAt: nowIso,
+              deletedAt: nowIso,
+            };
+          }
+          return item;
+        })
       : [...courseExceptions, normalizedCourseException];
 
     await repository.writeCourseExceptions(nextCourseExceptions);
@@ -209,30 +252,54 @@ export const createCalendarCommands = (
       courseExceptions: nextCourseExceptions,
       created,
     };
-  };
+  });
 
-  const softDeleteCourseException = async (
+  const softDeleteCourseException = (
     courseExceptionId: string,
     nowIso = new Date().toISOString(),
-  ): Promise<SoftDeleteCourseExceptionResult> => {
+  ): Promise<SoftDeleteCourseExceptionResult> => enqueueCollectionOp('courseExceptions', async () => {
+    if (!deps.calendarRepository) {
+      invalidateRawDbSnapshot();
+    }
     const courseExceptions = await repository.readCourseExceptions();
+    const target = courseExceptions.find((item) => item.id === courseExceptionId);
+    const shouldDedupeSlot = Boolean(
+      target && isSingleSlotExceptionType(target.type),
+    );
     let changed = false;
     let updatedCourseException: CourseException | undefined;
 
     const nextCourseExceptions = courseExceptions.map((courseException) => {
-      if (courseException.id !== courseExceptionId) {
+      const isTarget = courseException.id === courseExceptionId;
+      const isDuplicateActiveSlot = Boolean(
+        shouldDedupeSlot
+        && target
+        && !courseException.deletedAt
+        && courseException.courseId === target.courseId
+        && courseException.originalDate === target.originalDate
+        && courseException.type === target.type,
+      );
+      if (!isTarget && !isDuplicateActiveSlot) {
         return courseException;
       }
 
-      updatedCourseException = courseException.deletedAt
-        ? courseException
-        : {
-            ...courseException,
-            updatedAt: nowIso,
-            deletedAt: nowIso,
-          };
-      changed = !courseException.deletedAt;
-      return updatedCourseException;
+      if (courseException.deletedAt) {
+        if (isTarget) {
+          updatedCourseException = courseException;
+        }
+        return courseException;
+      }
+
+      const deleted = {
+        ...courseException,
+        updatedAt: nowIso,
+        deletedAt: nowIso,
+      };
+      if (isTarget) {
+        updatedCourseException = deleted;
+      }
+      changed = true;
+      return deleted;
     });
 
     if (changed) {
@@ -244,12 +311,15 @@ export const createCalendarCommands = (
       courseException: updatedCourseException,
       courseExceptions: changed ? nextCourseExceptions : courseExceptions,
     };
-  };
+  });
 
-  const saveSemesterConfig = async (
+  const saveSemesterConfig = (
     input: SaveSemesterConfigInput,
     nowIso = new Date().toISOString(),
-  ): Promise<SaveSemesterConfigResult> => {
+  ): Promise<SaveSemesterConfigResult> => enqueueCollectionOp('semesters', async () => {
+    if (!deps.calendarRepository) {
+      invalidateRawDbSnapshot();
+    }
     const semesters = await repository.readSemesters();
     const targetId = input.id ?? uuidv4();
     const existingSemester = semesters.find((semester) => semester.id === targetId);
@@ -310,12 +380,15 @@ export const createCalendarCommands = (
       semesters: nextSemesters,
       created: !existingSemester,
     };
-  };
+  });
 
-  const softDeleteSemester = async (
+  const softDeleteSemester = (
     semesterId: string,
     nowIso = new Date().toISOString(),
-  ): Promise<SoftDeleteSemesterResult> => {
+  ): Promise<SoftDeleteSemesterResult> => enqueueCollectionOp('semesters', async () => {
+    if (!deps.calendarRepository) {
+      invalidateRawDbSnapshot();
+    }
     const semesters = await repository.readSemesters();
     let changed = false;
     let updatedSemester: Semester | undefined;
@@ -344,7 +417,7 @@ export const createCalendarCommands = (
       semester: updatedSemester,
       semesters: changed ? nextSemesters : semesters,
     };
-  };
+  });
 
   return {
     getCurrentSemester: async () => {

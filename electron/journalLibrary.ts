@@ -241,7 +241,16 @@ const pruneEmptyParents = async (rootPath: string, date: string) => {
   }
 };
 
-export const syncJournalMirror = async (
+const mirrorQueue = (() => {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T>(task: () => Promise<T>): Promise<T> => {
+    const run = tail.then(task, task);
+    tail = run.catch(() => undefined);
+    return run;
+  };
+})();
+
+const syncJournalMirrorUnlocked = async (
   rootPath: string,
   date: string,
   lifeLog: string,
@@ -266,10 +275,17 @@ export const syncJournalMirror = async (
   return filePath;
 };
 
-export const reconcileJournalLibraryMirror = async (
+export const syncJournalMirror = (
+  rootPath: string,
+  date: string,
+  lifeLog: string,
+  options: JournalMirrorOptions = {},
+): Promise<string> => mirrorQueue(() => syncJournalMirrorUnlocked(rootPath, date, lifeLog, options));
+
+export const reconcileJournalLibraryMirror = (
   root: string,
   journals: Record<string, DailyJournal>,
-): Promise<{ removedFiles: number; writtenFiles: number }> => {
+): Promise<{ removedFiles: number; writtenFiles: number }> => mirrorQueue(async () => {
   await fs.mkdir(root, { recursive: true });
 
   const expectedEntries = new Map<string, DailyJournal>();
@@ -343,12 +359,12 @@ export const reconcileJournalLibraryMirror = async (
   const sortedDates = [...expectedEntries.keys()].sort((left, right) => left.localeCompare(right));
   for (const date of sortedDates) {
     const entry = expectedEntries.get(date)!;
-    await syncJournalMirror(root, date, entry.lifeLog, { showInLibrary: entry.showInLibrary });
+    await syncJournalMirrorUnlocked(root, date, entry.lifeLog, { showInLibrary: entry.showInLibrary });
     writtenFiles += 1;
   }
 
   return { removedFiles, writtenFiles };
-};
+});
 
 const getJournalEntries = (journals: JournalMap) => {
   return Object.values(journals || {})

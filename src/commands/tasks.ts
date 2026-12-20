@@ -5,6 +5,7 @@ import {
   buildTaskOccurrenceRecordId,
   resolveRecurringOccurrenceTask,
 } from '../services/recurringTasks';
+import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { enqueueCollectionOp } from '../utils/commandQueue';
 
 export interface SetTaskCompletedResult {
@@ -107,12 +108,19 @@ export const createTaskCommands = (
     return [] as NonNullable<DBData[K]>;
   };
 
+  const invalidateDefaultSnapshot = () => {
+    if (!deps.appRepo && !deps.taskRepo) {
+      invalidateRawDbSnapshot();
+    }
+  };
+
   const cleanupOrphanedTaskDependents = async (remainingTaskIds: Set<string>): Promise<void> => {
     if (typeof appRepo.writeCollection !== 'function') {
       return;
     }
 
     await enqueueCollectionOp('progressRecords', async () => {
+      if (!deps.appRepo) invalidateRawDbSnapshot();
       const progressRecords = await readAppCollection('progressRecords');
       const nextProgressRecords = progressRecords.filter((record) =>
         remainingTaskIds.has(record.taskId),
@@ -123,6 +131,7 @@ export const createTaskCommands = (
     });
 
     await enqueueCollectionOp('taskOccurrences', async () => {
+      if (!deps.appRepo) invalidateRawDbSnapshot();
       const taskOccurrences = await readAppCollection('taskOccurrences');
       const nextTaskOccurrences = taskOccurrences.filter((record) =>
         remainingTaskIds.has(record.taskId),
@@ -186,6 +195,7 @@ export const createTaskCommands = (
     nowIso: string,
     options?: { replace?: boolean },
   ): Promise<UpdateTaskResult> => enqueueCollectionOp('taskOccurrences', async () => {
+    if (!deps.appRepo) invalidateRawDbSnapshot();
     const snapshot = await appRepo.readSnapshot();
     const currentOccurrenceTask = resolveOccurrenceFromSnapshot(snapshot, occurrenceTaskId);
     if (!currentOccurrenceTask?.occurrenceMeta) {
@@ -257,21 +267,53 @@ export const createTaskCommands = (
     nowIso = new Date().toISOString(),
   ): Promise<SetTaskCompletedResult> => {
     if (taskId.includes(':')) {
-      const result = await updateRecurringOccurrence(
-        taskId,
-        (_baseTask, occurrenceTask, existingRecord) => ({
-          ...buildOccurrenceRecordBase(occurrenceTask, nowIso, existingRecord),
-          statusOverride: completed ? 'completed' : 'todo',
-        }),
-        nowIso,
-      );
-      return {
-        changed: result.changed,
-        task: result.task,
-      };
+      const nextStatus = completed ? 'completed' : 'todo';
+      return enqueueCollectionOp('taskOccurrences', async () => {
+        if (!deps.appRepo) invalidateRawDbSnapshot();
+        const snapshot = await appRepo.readSnapshot();
+        const currentOccurrenceTask = resolveOccurrenceFromSnapshot(snapshot, taskId);
+        if (!currentOccurrenceTask?.occurrenceMeta) {
+          return {
+            changed: false,
+            task: undefined,
+          };
+        }
+        if (currentOccurrenceTask.status === nextStatus) {
+          return {
+            changed: false,
+            task: currentOccurrenceTask,
+          };
+        }
+        const existingRecord = (snapshot.taskOccurrences ?? []).find(
+          (item) => item.id === currentOccurrenceTask.id,
+        );
+        const nextRecord: TaskOccurrenceRecord = {
+          ...buildOccurrenceRecordBase(currentOccurrenceTask, nowIso, existingRecord),
+          statusOverride: nextStatus,
+        };
+        const nextRecords = await upsertTaskOccurrenceRecord(nextRecord);
+        const nextResolvedTask = resolveRecurringOccurrenceTask(
+          {
+            tasks: snapshot.tasks,
+            taskOccurrences: nextRecords,
+          },
+          currentOccurrenceTask.occurrenceMeta.taskId,
+          currentOccurrenceTask.occurrenceMeta.occurrenceDate,
+        ) ?? {
+          ...currentOccurrenceTask,
+          status: nextStatus,
+          updatedAt: nowIso,
+        };
+
+        return {
+          changed: true,
+          task: nextResolvedTask,
+        };
+      });
     }
 
     return enqueueCollectionOp('tasks', async () => {
+      invalidateDefaultSnapshot();
       const tasks = await taskRepo.readAll();
       let changed = false;
       let updatedTask: Task | undefined;
@@ -335,6 +377,7 @@ export const createTaskCommands = (
   ): Promise<SaveTaskResult> => {
     if (isResolvedRecurringOccurrenceTask(task)) {
       return enqueueCollectionOp('taskOccurrences', async () => {
+        if (!deps.appRepo) invalidateRawDbSnapshot();
         const snapshot = await appRepo.readSnapshot();
         const baseTask = findBaseRecurringTask(snapshot.tasks, task.occurrenceMeta!.taskId);
         if (!baseTask) {
@@ -397,13 +440,17 @@ export const createTaskCommands = (
       });
     }
 
-    return enqueueCollectionOp('tasks', () => saveTaskUnlocked(task, nowIso));
+    return enqueueCollectionOp('tasks', () => {
+      invalidateDefaultSnapshot();
+      return saveTaskUnlocked(task, nowIso);
+    });
   };
 
   const saveTasks = (
     tasksToSave: Task[],
     nowIso = new Date().toISOString(),
   ): Promise<SaveTasksResult> => enqueueCollectionOp('tasks', async () => {
+    invalidateDefaultSnapshot();
     const existingTasks = await taskRepo.readAll();
     const nextTasks = [...existingTasks];
     const savedTasks: Task[] = [];
@@ -435,6 +482,7 @@ export const createTaskCommands = (
     patch: UpdateTaskFieldsPatch,
     nowIso = new Date().toISOString(),
   ): Promise<UpdateTaskResult> => enqueueCollectionOp('tasks', async () => {
+    invalidateDefaultSnapshot();
     const existingTask = await taskRepo.findById(taskId);
 
     if (!existingTask || existingTask.deletedAt) {
@@ -510,6 +558,7 @@ export const createTaskCommands = (
     }
 
     return enqueueCollectionOp('tasks', async () => {
+      invalidateDefaultSnapshot();
       const tasks = await taskRepo.readAll();
       let changed = false;
       let updatedTask: Task | undefined;
@@ -569,6 +618,7 @@ export const createTaskCommands = (
     }
 
     return enqueueCollectionOp('tasks', async () => {
+      invalidateDefaultSnapshot();
       const tasks = await taskRepo.readAll();
       let changed = false;
       let updatedTask: Task | undefined;
@@ -613,6 +663,7 @@ export const createTaskCommands = (
     taskId: string,
     nowIso = new Date().toISOString(),
   ): Promise<UpdateTaskResult> => enqueueCollectionOp('tasks', async () => {
+    invalidateDefaultSnapshot();
     const tasks = await taskRepo.readAll();
     let changed = false;
     let updatedTask: Task | undefined;
@@ -650,6 +701,7 @@ export const createTaskCommands = (
   const permanentlyDeleteTask = (
     taskId: string,
   ): Promise<DeleteTasksResult> => enqueueCollectionOp('tasks', async () => {
+    invalidateDefaultSnapshot();
     const tasks = await taskRepo.readAll();
     const nextTasks = tasks.filter((task) => task.id !== taskId);
     const changed = nextTasks.length !== tasks.length;
@@ -667,6 +719,7 @@ export const createTaskCommands = (
   });
 
   const clearDeletedTasks = (): Promise<DeleteTasksResult> => enqueueCollectionOp('tasks', async () => {
+    invalidateDefaultSnapshot();
     const tasks = await taskRepo.readAll();
     const nextTasks = tasks.filter((task) => !task.deletedAt);
     const removedCount = tasks.length - nextTasks.length;
@@ -688,6 +741,7 @@ export const createTaskCommands = (
     retentionDays = 7,
     now: Date | string | number = Date.now(),
   ): Promise<DeleteTasksResult> => enqueueCollectionOp('tasks', async () => {
+    invalidateDefaultSnapshot();
     const tasks = await taskRepo.readAll();
     const safeDays =
       typeof retentionDays === 'number' && Number.isFinite(retentionDays) && retentionDays >= 0

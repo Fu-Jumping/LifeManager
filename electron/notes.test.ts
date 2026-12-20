@@ -643,4 +643,38 @@ describe('electron notes handlers', () => {
       }
     }
   });
+
+  it('does not fall back to permanent delete when trashItem fails with EBUSY or EPERM, and succeeds on star-only meta write', async () => {
+    const mod = await import('./notes');
+    mod.setupNotesHandlers();
+
+    fsMock.access.mockResolvedValue(undefined);
+    fsMock.stat.mockResolvedValue({ isDirectory: () => false, isFile: () => true });
+
+    const busyError = Object.assign(new Error('Resource busy'), { code: 'EBUSY' });
+    shellMock.trashItem.mockRejectedValueOnce(busyError);
+
+    const deleteHandler = handlers.get('notes:delete')!;
+    const deleteRes = await deleteHandler({}, 'C:\\Documents\\LifeManager\\Notes\\locked.md');
+    expect(deleteRes.success).toBe(false);
+    expect(fsMock.rm).not.toHaveBeenCalled();
+    expect(fsMock.unlink).not.toHaveBeenCalled();
+
+    const permError = Object.assign(new Error('Permission denied'), { code: 'EPERM' });
+    shellMock.trashItem.mockRejectedValueOnce(permError);
+    const permRes = await deleteHandler({}, 'C:\\Documents\\LifeManager\\Notes\\locked.md');
+    expect(permRes.success).toBe(false);
+    expect(fsMock.rm).not.toHaveBeenCalled();
+    expect(fsMock.unlink).not.toHaveBeenCalled();
+
+    const initialMeta = { version: 1 as const, docs: { 'note.md': { tags: ['重点'], starred: false } } };
+    fsMock.readFile.mockResolvedValueOnce(JSON.stringify(initialMeta));
+    const writeMeta = handlers.get('notes:write-meta')!;
+    const metaRes = await writeMeta({}, {
+      version: 1,
+      docs: { 'note.md': { tags: ['重点'], starred: true } },
+    });
+    expect(metaRes.success).toBe(true);
+    expect(fsMock.readdir).not.toHaveBeenCalled();
+  });
 });

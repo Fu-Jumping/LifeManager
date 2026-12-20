@@ -557,4 +557,84 @@ describe('focus commands', () => {
       }),
     ]);
   });
+
+  it('replaces cross-midnight sibling slices in place without duplicating on repeat update and skips deleted logs', async () => {
+    let seq = 0;
+    const snapshot: DBData = {
+      tasks: [],
+      habits: [],
+      habitRecords: [],
+      focusLogs: [
+        {
+          id: 'focus-a',
+          sessionId: 'sess-x',
+          date: '2026-05-01',
+          startTime: '23:30',
+          endTime: '23:59',
+          duration: 29,
+          tag: '夜学',
+          createdAt: '2026-05-01T23:30:00.000Z',
+        },
+        {
+          id: 'focus-b',
+          sessionId: 'sess-x',
+          date: '2026-05-02',
+          startTime: '00:00',
+          endTime: '00:30',
+          duration: 30,
+          tag: '夜学',
+          createdAt: '2026-05-02T00:00:00.000Z',
+        },
+        {
+          id: 'focus-deleted',
+          date: '2026-05-02',
+          startTime: '10:00',
+          endTime: '10:30',
+          duration: 30,
+          tag: '已删',
+          deletedAt: '2026-05-02T11:00:00.000Z',
+        },
+      ],
+      progressRecords: [],
+      countdowns: [],
+      journals: {},
+      dailyStats: [],
+      courses: [],
+      courseExceptions: [],
+      semesters: [],
+      weeklyReviews: [],
+      sleepRecords: [],
+      dietRecords: [],
+      waterRecords: [],
+      settings: undefined as never,
+    };
+
+    const deps = createBaseDeps(snapshot);
+    const commands = createFocusCommands({
+      ...deps,
+      createId: () => `gen-${++seq}`,
+      now: () => '2026-05-02T12:00:00.000Z',
+    });
+
+    await commands.replaceFocusSession('focus-a', {
+      sessionId: 'sess-x',
+      date: '2026-05-01',
+      startTime: '23:30',
+      endTime: '00:30',
+      duration: 60,
+      tag: '夜学改',
+    });
+    const afterFirst = (deps.focusRepo.writeAll as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as FocusLog[];
+    expect(afterFirst.filter((item) => item.sessionId === 'sess-x' && !item.deletedAt)).toHaveLength(2);
+    expect(afterFirst.find((item) => item.id === 'focus-b')?.tag).toBe('夜学改');
+
+    await commands.replaceFocusSession('focus-deleted', {
+      date: '2026-05-02',
+      startTime: '10:00',
+      endTime: '10:45',
+      duration: 45,
+      tag: '不应复活',
+    });
+    expect(deps.focusRepo.writeAll).toHaveBeenCalledTimes(1);
+  });
 });

@@ -301,8 +301,22 @@ export const createAIMemoryService = (
     };
   };
 
+  let consolidateInFlight = false;
+
   const consolidate = (req?: MemoryConsolidateRequest): MemoryConsolidationResult => {
     const nowIso = req?.nowIso ?? now();
+    if (consolidateInFlight) {
+      return {
+        scannedJournals: 0,
+        scannedReviews: 0,
+        extractedFacts: 0,
+        promotedSemantic: 0,
+        proposedProfileUpdates: 0,
+        archivedByDecay: 0,
+        skippedExcluded: 0,
+        ranAt: nowIso,
+      };
+    }
     const repo = ensureMemoryRepo();
     if (!repo) {
       return {
@@ -317,13 +331,18 @@ export const createAIMemoryService = (
       };
     }
 
-    return consolidateOfflineMemories({
-      dbData: getDbSnapshot(),
-      memoryRepo: repo,
-      ...(req?.lookbackDays !== undefined ? { lookbackDays: req.lookbackDays } : {}),
-      ...(req?.decayAfterDays !== undefined ? { decayAfterDays: req.decayAfterDays } : {}),
-      nowIso,
-    });
+    consolidateInFlight = true;
+    try {
+      return consolidateOfflineMemories({
+        dbData: getDbSnapshot(),
+        memoryRepo: repo,
+        ...(req?.lookbackDays !== undefined ? { lookbackDays: req.lookbackDays } : {}),
+        ...(req?.decayAfterDays !== undefined ? { decayAfterDays: req.decayAfterDays } : {}),
+        nowIso,
+      });
+    } finally {
+      consolidateInFlight = false;
+    }
   };
 
   return {

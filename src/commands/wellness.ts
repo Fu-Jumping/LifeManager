@@ -122,10 +122,28 @@ const resolveExistingSleepIndex = (records: SleepRecord[], draft: SleepRecord): 
 const resolveExistingDietIndex = (records: DietRecord[], draft: DietRecord): number =>
   records.findIndex((record) => record.id === draft.id);
 
+const normalizeFavoriteNameKey = (name: string): string =>
+  name.trim().replace(/\s+/g, ' ').toLowerCase();
+
 const resolveExistingDietFavoriteIndex = (
   favorites: DietFavorite[],
   draft: DietFavorite,
-): number => favorites.findIndex((favorite) => favorite.id === draft.id);
+): number => {
+  const byId = favorites.findIndex((favorite) => favorite.id === draft.id);
+  if (byId >= 0) {
+    return byId;
+  }
+  if (draft.deletedAt) {
+    return -1;
+  }
+  const nameKey = normalizeFavoriteNameKey(draft.name);
+  if (!nameKey) {
+    return -1;
+  }
+  return favorites.findIndex(
+    (favorite) => !favorite.deletedAt && normalizeFavoriteNameKey(favorite.name) === nameKey,
+  );
+};
 
 const normalizeSleepRecord = (
   record: SleepRecord,
@@ -135,6 +153,7 @@ const normalizeSleepRecord = (
   const normalized: SleepRecord = {
     ...(existing ?? {}),
     ...record,
+    id: existing?.id ?? record.id,
     quality: record.quality ?? existing?.quality ?? 3,
     tags: record.tags ?? existing?.tags ?? [],
     naps: record.naps ?? existing?.naps ?? [],
@@ -191,6 +210,7 @@ const normalizeDietFavorite = (
   const normalized: DietFavorite = {
     ...(existing ?? {}),
     ...favorite,
+    id: existing?.id ?? favorite.id,
     icons: favorite.icons ?? existing?.icons ?? [],
     tags: favorite.tags ?? existing?.tags ?? [],
     createdAt: favorite.createdAt ?? existing?.createdAt ?? nowIso,

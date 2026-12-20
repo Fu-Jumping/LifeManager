@@ -12,6 +12,8 @@ import type {
   AIMemoryCardUpdatePatch,
   AIMemoryDraft,
 } from '../types/ai';
+import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
+import { enqueueCollectionOp } from '../utils/commandQueue';
 
 export interface AIMemoryCommands {
   confirmMemoryDraft: (draft: AIMemoryDraft, nowIso?: string) => Promise<AIMemoryCard>;
@@ -68,91 +70,119 @@ export const createAIMemoryCommands = (
   const createId = deps.createId ?? uuidv4;
 
   return {
-    confirmMemoryDraft: async (draft, nowIso = new Date().toISOString()) => {
-      const normalizedDraft = normalizeAIMemoryDraft(draft);
-      if (!normalizedDraft) {
-        throw new Error('Invalid memory draft');
-      }
-      const cards = await repository.readAll();
-      const nextCard = createCardFromDraft(normalizedDraft, 'active', createId(), nowIso);
-      await repository.writeAll(sortCards([...cards, nextCard]));
-      return nextCard;
-    },
-    saveMemoryDraftAsPending: async (draft, nowIso = new Date().toISOString()) => {
-      const normalizedDraft = normalizeAIMemoryDraft(draft);
-      if (!normalizedDraft) {
-        throw new Error('Invalid memory draft');
-      }
-      const cards = await repository.readAll();
-      const nextCard = createCardFromDraft(normalizedDraft, 'pending', createId(), nowIso);
-      await repository.writeAll(sortCards([...cards, nextCard]));
-      return nextCard;
-    },
-    updateMemoryCard: async (id, patch, nowIso = new Date().toISOString()) => {
-      const rawPatchKeys = Object.keys((patch ?? {}) as Record<string, unknown>);
-      if (rawPatchKeys.some((key) => key !== 'title' && key !== 'summary')) {
-        throw new Error('Only title and summary can be updated');
-      }
-      const normalizedPatch = normalizeAIMemoryCardUpdatePatch(patch);
-      if (!normalizedPatch) {
-        throw new Error('Invalid memory update patch');
-      }
+    confirmMemoryDraft: (draft, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('aiMemoryCards', async () => {
+        const normalizedDraft = normalizeAIMemoryDraft(draft);
+        if (!normalizedDraft) {
+          throw new Error('Invalid memory draft');
+        }
+        if (!deps.repository) {
+          invalidateRawDbSnapshot();
+        }
+        const cards = await repository.readAll();
+        const nextCard = createCardFromDraft(normalizedDraft, 'active', createId(), nowIso);
+        await repository.writeAll(sortCards([...cards, nextCard]));
+        return nextCard;
+      }),
+    saveMemoryDraftAsPending: (draft, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('aiMemoryCards', async () => {
+        const normalizedDraft = normalizeAIMemoryDraft(draft);
+        if (!normalizedDraft) {
+          throw new Error('Invalid memory draft');
+        }
+        if (!deps.repository) {
+          invalidateRawDbSnapshot();
+        }
+        const cards = await repository.readAll();
+        const nextCard = createCardFromDraft(normalizedDraft, 'pending', createId(), nowIso);
+        await repository.writeAll(sortCards([...cards, nextCard]));
+        return nextCard;
+      }),
+    updateMemoryCard: (id, patch, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('aiMemoryCards', async () => {
+        const rawPatchKeys = Object.keys((patch ?? {}) as Record<string, unknown>);
+        if (rawPatchKeys.some((key) => key !== 'title' && key !== 'summary')) {
+          throw new Error('Only title and summary can be updated');
+        }
+        const normalizedPatch = normalizeAIMemoryCardUpdatePatch(patch);
+        if (!normalizedPatch) {
+          throw new Error('Invalid memory update patch');
+        }
 
-      const cards = await repository.readAll();
-      const current = ensureExistingCard(cards, id);
-      const nextCard: AIMemoryCard = {
-        ...current,
-        ...normalizedPatch,
-        updatedAt: nowIso,
-      };
-      await repository.writeAll(sortCards(cards.map((card) => (card.id === id ? nextCard : card))));
-      return nextCard;
-    },
-    activateMemoryCard: async (id, nowIso = new Date().toISOString()) => {
-      const cards = await repository.readAll();
-      const current = ensureExistingCard(cards, id);
-      const nextCard: AIMemoryCard = {
-        ...current,
-        status: 'active',
-        updatedAt: nowIso,
-        lastConfirmedAt: nowIso,
-      };
-      await repository.writeAll(sortCards(cards.map((card) => (card.id === id ? nextCard : card))));
-      return nextCard;
-    },
-    archiveMemoryCard: async (id, nowIso = new Date().toISOString()) => {
-      const cards = await repository.readAll();
-      const current = ensureExistingCard(cards, id);
-      const nextCard: AIMemoryCard = {
-        ...current,
-        status: 'archived',
-        updatedAt: nowIso,
-      };
-      await repository.writeAll(sortCards(cards.map((card) => (card.id === id ? nextCard : card))));
-      return nextCard;
-    },
-    deleteMemoryCard: async (id, nowIso = new Date().toISOString()) => {
-      const cards = await repository.readAll();
-      const current = ensureExistingCard(cards, id);
-      const nextCard: AIMemoryCard = {
-        ...current,
-        updatedAt: nowIso,
-        deletedAt: nowIso,
-      };
-      await repository.writeAll(sortCards(cards.map((card) => (card.id === id ? nextCard : card))));
-      return nextCard;
-    },
-    touchMemoryCardUsage: async (id, nowIso = new Date().toISOString()) => {
-      const cards = await repository.readAll();
-      const current = ensureExistingCard(cards, id);
-      const nextCard: AIMemoryCard = {
-        ...current,
-        updatedAt: nowIso,
-        lastUsedAt: nowIso,
-      };
-      await repository.writeAll(sortCards(cards.map((card) => (card.id === id ? nextCard : card))));
-      return nextCard;
-    },
+        if (!deps.repository) {
+          invalidateRawDbSnapshot();
+        }
+        const cards = await repository.readAll();
+        const current = ensureExistingCard(cards, id);
+        const nextCard: AIMemoryCard = {
+          ...current,
+          ...normalizedPatch,
+          updatedAt: nowIso,
+        };
+        await repository.writeAll(sortCards(cards.map((card) => (card.id === id ? nextCard : card))));
+        return nextCard;
+      }),
+    activateMemoryCard: (id, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('aiMemoryCards', async () => {
+        if (!deps.repository) {
+          invalidateRawDbSnapshot();
+        }
+        const cards = await repository.readAll();
+        const current = ensureExistingCard(cards, id);
+        const nextCard: AIMemoryCard = {
+          ...current,
+          status: 'active',
+          updatedAt: nowIso,
+          lastConfirmedAt: nowIso,
+        };
+        await repository.writeAll(sortCards(cards.map((card) => (card.id === id ? nextCard : card))));
+        return nextCard;
+      }),
+    archiveMemoryCard: (id, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('aiMemoryCards', async () => {
+        if (!deps.repository) {
+          invalidateRawDbSnapshot();
+        }
+        const cards = await repository.readAll();
+        const current = ensureExistingCard(cards, id);
+        const nextCard: AIMemoryCard = {
+          ...current,
+          status: 'archived',
+          updatedAt: nowIso,
+        };
+        await repository.writeAll(sortCards(cards.map((card) => (card.id === id ? nextCard : card))));
+        return nextCard;
+      }),
+    deleteMemoryCard: (id, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('aiMemoryCards', async () => {
+        if (!deps.repository) {
+          invalidateRawDbSnapshot();
+        }
+        const cards = await repository.readAll();
+        const current = ensureExistingCard(cards, id);
+        const nextCard: AIMemoryCard = {
+          ...current,
+          updatedAt: nowIso,
+          deletedAt: nowIso,
+        };
+        await repository.writeAll(sortCards(cards.map((card) => (card.id === id ? nextCard : card))));
+        return nextCard;
+      }),
+    touchMemoryCardUsage: (id, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('aiMemoryCards', async () => {
+        if (!deps.repository) {
+          invalidateRawDbSnapshot();
+        }
+        const cards = await repository.readAll();
+        const current = ensureExistingCard(cards, id);
+        const nextCard: AIMemoryCard = {
+          ...current,
+          updatedAt: nowIso,
+          lastUsedAt: nowIso,
+        };
+        await repository.writeAll(sortCards(cards.map((card) => (card.id === id ? nextCard : card))));
+        return nextCard;
+      }),
   };
 };
 

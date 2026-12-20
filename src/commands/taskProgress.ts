@@ -11,8 +11,10 @@ import {
   syncProjectTask,
 } from '../services/projectRules';
 import { clampDaysCount } from '../utils/dayCountProgress';
+import { enqueueCollectionOp, enqueueCollectionOps } from '../utils/commandQueue';
 import { formatLogicalDate, normalizeDayStartHour } from '../utils/logicalDate';
 import { toMinutes } from '../utils/progressTime';
+import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 
 const DAY_UNIT = '\u5929';
 
@@ -202,12 +204,16 @@ export const createTaskProgressCommands = (
   };
 
   return {
-    applyTaskProgress: async (input, nowIso = new Date().toISOString()) => {
-      const { date: effectiveDate, dayStartHour } = await resolveEffectiveContext(input.date, nowIso);
-      const [tasks, progressRecords] = await Promise.all([
-        taskRepo.readAll(),
-        progressRepo.readAll(),
-      ]);
+    applyTaskProgress: (input, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOps(['progressRecords', 'tasks'], async () => {
+        if (!deps.taskRepo && !deps.progressRepo) {
+          invalidateRawDbSnapshot();
+        }
+        const { date: effectiveDate, dayStartHour } = await resolveEffectiveContext(input.date, nowIso);
+        const [tasks, progressRecords] = await Promise.all([
+          taskRepo.readAll(),
+          progressRepo.readAll(),
+        ]);
       const task = tasks.find((item) => item.id === input.taskId && !item.deletedAt);
 
       if (!task?.progressConfig) {
@@ -287,18 +293,22 @@ export const createTaskProgressCommands = (
       const nextProgressRecords = [...progressRecords, record];
       await progressRepo.writeAll(nextProgressRecords);
 
-      return {
-        changed: true,
-        task: nextTask,
-        tasks: nextTasks,
-        progressRecords: nextProgressRecords,
-        record,
-        reopened,
-      };
-    },
-    setProjectTaskStatus: async (input, nowIso = new Date().toISOString()) => {
-      const { date: effectiveDate, dayStartHour } = await resolveEffectiveContext(input.date, nowIso);
-      const tasks = await taskRepo.readAll();
+        return {
+          changed: true,
+          task: nextTask,
+          tasks: nextTasks,
+          progressRecords: nextProgressRecords,
+          record,
+          reopened,
+        };
+      }),
+    setProjectTaskStatus: (input, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('tasks', async () => {
+        if (!deps.taskRepo) {
+          invalidateRawDbSnapshot();
+        }
+        const { date: effectiveDate, dayStartHour } = await resolveEffectiveContext(input.date, nowIso);
+        const tasks = await taskRepo.readAll();
       const task = tasks.find((item) => item.id === input.taskId && !item.deletedAt);
 
       if (!task || !isProjectTask(task)) {
@@ -353,14 +363,18 @@ export const createTaskProgressCommands = (
       const nextTasks = tasks.map((item) => (item.id === nextTask.id ? nextTask : item));
       await taskRepo.writeAll(nextTasks);
 
-      return {
-        changed: true,
-        task: nextTask,
-        tasks: nextTasks,
-      };
-    },
-    softDeleteProgressRecord: async (recordId, nowIso = new Date().toISOString()) => {
-      const progressRecords = await progressRepo.readAll();
+        return {
+          changed: true,
+          task: nextTask,
+          tasks: nextTasks,
+        };
+      }),
+    softDeleteProgressRecord: (recordId, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('progressRecords', async () => {
+        if (!deps.progressRepo) {
+          invalidateRawDbSnapshot();
+        }
+        const progressRecords = await progressRepo.readAll();
       let changed = false;
       let deletedRecord: ProgressRecord | undefined;
 
@@ -382,12 +396,12 @@ export const createTaskProgressCommands = (
         await progressRepo.writeAll(nextProgressRecords);
       }
 
-      return {
-        changed,
-        record: deletedRecord,
-        progressRecords: changed ? nextProgressRecords : progressRecords,
-      };
-    },
+        return {
+          changed,
+          record: deletedRecord,
+          progressRecords: changed ? nextProgressRecords : progressRecords,
+        };
+      }),
   };
 };
 

@@ -97,7 +97,6 @@ describe('focus session command adapter', () => {
 
   it('falls back to enqueueMainDBWrite + broadcastDBUpdated when mutateMainDB reports uninitialized internal db', async () => {
     mutateMainDBMock.mockRejectedValueOnce(new Error('Database has not been initialized'));
-    mutateMainDBMock.mockRejectedValueOnce(new Error('Database has not been initialized'));
 
     const { createMainProcessFocusSessionCommands } = await import('./focusSessionCommandAdapter');
     const commands = createMainProcessFocusSessionCommands({
@@ -113,8 +112,8 @@ describe('focus session command adapter', () => {
       tag: '复盘',
     });
 
-    expect(enqueueMainDBWriteMock).toHaveBeenCalledTimes(2);
-    expect(writeMock).toHaveBeenCalledTimes(2);
+    expect(enqueueMainDBWriteMock).toHaveBeenCalledTimes(1);
+    expect(writeMock).toHaveBeenCalledTimes(1);
     expect(broadcastDBUpdatedMock).toHaveBeenCalledWith(null, 'focusLogs', dbMock.data.focusLogs);
     expect(broadcastDBUpdatedMock).toHaveBeenCalledWith(null, 'dailyStats', dbMock.data.dailyStats);
   });
@@ -295,6 +294,7 @@ describe('focus session command adapter', () => {
       { date: '2026-04-10', focusDuration: 10 },
       { date: '2026-04-11', focusDuration: 20 },
     ]);
+    expect(mutateMainDBMock).toHaveBeenCalledTimes(1);
   });
 
   it('splits a single segment spanning >= 24h across logical day boundaries while conserving minutes (FOC-04)', async () => {

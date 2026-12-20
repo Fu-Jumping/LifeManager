@@ -91,7 +91,18 @@ async function resolveAvailableImagePath(dir: string, fileName: string) {
   }
 }
 
-export const saveImageToDefaultPath = async ({
+let saveImageQueue: Promise<unknown> = Promise.resolve();
+
+const enqueueSaveImage = <T>(task: () => Promise<T>): Promise<T> => {
+  const next = saveImageQueue.catch(() => undefined).then(() => task());
+  saveImageQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+};
+
+export const saveImageToDefaultPath = ({
   data,
   fileName,
   defaultPath,
@@ -99,7 +110,7 @@ export const saveImageToDefaultPath = async ({
   data: string;
   fileName: string;
   defaultPath: string;
-}): Promise<SaveImageResult> => {
+}): Promise<SaveImageResult> => enqueueSaveImage(async () => {
   const dir = normalizeImageExportDir(defaultPath);
 
   let stat: fs.Stats;
@@ -127,4 +138,4 @@ export const saveImageToDefaultPath = async ({
   const filePath = await resolveAvailableImagePath(dir, fileName);
   await writeBase64ImageFile(filePath, data);
   return { canceled: false, filePath, normalizedDir: dir };
-};
+});

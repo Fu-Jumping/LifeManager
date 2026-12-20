@@ -283,6 +283,9 @@ export const createFocusFloatingWindowManager = ({
   let floatingWindow: BrowserWindowLike | null = null;
   let userOpenedInThisRun = false;
   let hiddenForMainFullscreen = false;
+  let isMainFullscreen = false;
+  let creatingWindowPromise: Promise<FocusFloatingBrowserWindow | null> | null = null;
+  let toggleQueue: Promise<unknown> = Promise.resolve();
   let pendingProgrammaticResize: { bounds: Bounds; expiresAtMs: number } | null = null;
   let nativeResizeCommitTimer: ReturnType<typeof setTimeout> | null = null;
   let displaySettings = normalizeFocusFloatingDisplaySettings(
@@ -617,57 +620,91 @@ export const createFocusFloatingWindowManager = ({
     return storedBounds;
   };
 
-  const createWindow = async () => {
-    const initialBounds = getInitialBounds();
-    const size = getCurrentSize();
-    floatingWindow = new BrowserWindowCtor({
-      x: initialBounds.x,
-      y: initialBounds.y,
-      width: size.width,
-      height: size.height,
-      minWidth: FOCUS_FLOATING_SIZE_LIMITS.minWidth,
-      maxWidth: FOCUS_FLOATING_SIZE_LIMITS.maxWidth,
-      minHeight: FOCUS_FLOATING_SIZE_LIMITS.minHeight,
-      maxHeight: FOCUS_FLOATING_SIZE_LIMITS.maxHeight,
-      useContentSize: true,
-      frame: false,
-      transparent: false,
-      backgroundColor: FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR,
-      resizable: true,
-      roundedCorners: true,
-      thickFrame: true,
-      maximizable: false,
-      minimizable: false,
-      fullscreenable: false,
-      skipTaskbar: true,
-      show: false,
-      alwaysOnTop: true,
-      autoHideMenuBar: true,
-      title: '专注悬浮窗',
-      icon: iconPath,
-      webPreferences: {
-        preload: preloadPath,
-        nodeIntegration: false,
-        contextIsolation: true,
-        sandbox: true,
-        webSecurity: true,
-      },
-    });
+  const createWindow = async (): Promise<FocusFloatingBrowserWindow | null> => {
+    if (creatingWindowPromise) {
+      return creatingWindowPromise;
+    }
 
-    floatingWindow.setAlwaysOnTop(true, 'floating');
-    floatingWindow.setSkipTaskbar?.(true);
-    floatingWindow.on('moved', persistBounds);
-    floatingWindow.on('resize', scheduleNativeResizeCommit);
-    floatingWindow.on('resized', commitNativeResizeState);
-    floatingWindow.on('closed', () => {
-      clearNativeResizeCommitTimer();
-      floatingWindow = null;
-      hiddenForMainFullscreen = false;
-    });
+    const createTask = (async (): Promise<FocusFloatingBrowserWindow | null> => {
+      const initialBounds = getInitialBounds();
+      const size = getCurrentSize();
+      const win = new BrowserWindowCtor({
+        x: initialBounds.x,
+        y: initialBounds.y,
+        width: size.width,
+        height: size.height,
+        minWidth: FOCUS_FLOATING_SIZE_LIMITS.minWidth,
+        maxWidth: FOCUS_FLOATING_SIZE_LIMITS.maxWidth,
+        minHeight: FOCUS_FLOATING_SIZE_LIMITS.minHeight,
+        maxHeight: FOCUS_FLOATING_SIZE_LIMITS.maxHeight,
+        useContentSize: true,
+        frame: false,
+        transparent: false,
+        backgroundColor: FOCUS_FLOATING_WINDOW_BACKGROUND_COLOR,
+        resizable: true,
+        roundedCorners: true,
+        thickFrame: true,
+        maximizable: false,
+        minimizable: false,
+        fullscreenable: false,
+        skipTaskbar: true,
+        show: false,
+        alwaysOnTop: true,
+        autoHideMenuBar: true,
+        title: '专注悬浮窗',
+        icon: iconPath,
+        webPreferences: {
+          preload: preloadPath,
+          nodeIntegration: false,
+          contextIsolation: true,
+          sandbox: true,
+          webSecurity: true,
+        },
+      });
+      floatingWindow = win;
 
-    await loadWindowUrl(floatingWindow, { focusFloating: '1' });
-    applyWindowSizeAndBounds({ guardProgrammaticResize: false });
-    return floatingWindow;
+      win.setAlwaysOnTop(true, 'floating');
+      win.setSkipTaskbar?.(true);
+      win.on('moved', persistBounds);
+      win.on('resize', scheduleNativeResizeCommit);
+      win.on('resized', commitNativeResizeState);
+      win.on('closed', () => {
+        clearNativeResizeCommitTimer();
+        if (floatingWindow === win) {
+          floatingWindow = null;
+        }
+        hiddenForMainFullscreen = false;
+      });
+
+      try {
+        await loadWindowUrl(win, { focusFloating: '1' });
+        if (win.isDestroyed()) {
+          if (floatingWindow === win) {
+            floatingWindow = null;
+          }
+          return null;
+        }
+        applyWindowSizeAndBounds({ guardProgrammaticResize: false });
+        return win;
+      } catch (error) {
+        if (!win.isDestroyed()) {
+          win.destroy();
+        }
+        if (floatingWindow === win) {
+          floatingWindow = null;
+        }
+        throw error;
+      }
+    })();
+
+    creatingWindowPromise = createTask;
+    try {
+      return await createTask;
+    } finally {
+      if (creatingWindowPromise === createTask) {
+        creatingWindowPromise = null;
+      }
+    }
   };
 
   const applyWindowSizeAndBounds = (
@@ -686,12 +723,21 @@ export const createFocusFloatingWindowManager = ({
     userOpenedInThisRun = true;
     hiddenForMainFullscreen = false;
 
-    if (!floatingWindow || floatingWindow.isDestroyed()) {
+    if (!floatingWindow || floatingWindow.isDestroyed() || creatingWindowPromise) {
       await createWindow();
     }
 
     if (!floatingWindow || floatingWindow.isDestroyed()) {
       return null;
+    }
+
+    if (!userOpenedInThisRun) {
+      return floatingWindow;
+    }
+
+    if (isMainFullscreen) {
+      hiddenForMainFullscreen = true;
+      return floatingWindow;
     }
 
     broadcastDisplaySettings();
@@ -716,14 +762,25 @@ export const createFocusFloatingWindowManager = ({
   return {
     show,
     hide,
-    toggle: async () => {
-      if (isVisible()) {
-        hide();
-        return false;
-      }
+    toggle: () => {
+      const runToggle = async () => {
+        if (creatingWindowPromise) {
+          await creatingWindowPromise.catch(() => null);
+        }
+        if (isVisible()) {
+          hide();
+          return false;
+        }
+        await show();
+        return Boolean(userOpenedInThisRun && !isMainFullscreen && isVisible());
+      };
 
-      await show();
-      return true;
+      const next = toggleQueue.catch(() => undefined).then(() => runToggle());
+      toggleQueue = next.then(
+        () => undefined,
+        () => undefined,
+      );
+      return next;
     },
     revealMainWindow,
     getDisplaySettings: () => ({ ...displaySettings }),
@@ -818,6 +875,7 @@ export const createFocusFloatingWindowManager = ({
       };
     },
     setMainFullscreen: (active) => {
+      isMainFullscreen = active;
       if (active) {
         if (isVisible()) {
           hiddenForMainFullscreen = true;

@@ -169,6 +169,8 @@ export const createAIAgentService = (
   const committedExecutionKeys = new Set<string>();
   const skillStatesByRun = new Map<string, RunSkillState>();
   const incognitoRunIds = new Set<string>();
+  const activeRunBySessionId = new Map<string, string>();
+  const inFlightResumeRunIds = new Set<string>();
 
   const getOrCreateRunSkillState = (runId: string): RunSkillState => {
     let state = skillStatesByRun.get(runId);
@@ -379,12 +381,39 @@ export const createAIAgentService = (
   };
 
   const run = async (input: AgentRunInput): Promise<AgentRunResult> => {
-    const bundle = ensureReposBundle();
-    syncFtsBestEffort(bundle.ftsRepo);
-
     const runId = typeof input.runId === 'string' && input.runId.trim().length > 0
       ? input.runId.trim()
       : randomUUID();
+    const sessionKey = input.sessionId?.trim() || '';
+    if (sessionKey && activeRunBySessionId.has(sessionKey)) {
+      return {
+        ok: false,
+        status: 'error',
+        runId,
+        sessionId: input.sessionId,
+        assistantMessageId: input.assistantMessageId,
+        route: 'fast_path',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '',
+        toolTrace: [],
+        usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 0 },
+        error: {
+          code: 'SESSION_BUSY',
+          message: '上一条对话还在处理中，请稍候再发送。',
+          retryable: true,
+        },
+      };
+    }
+
+    if (sessionKey) {
+      activeRunBySessionId.set(sessionKey, runId);
+    }
+
+    try {
+    const bundle = ensureReposBundle();
+    syncFtsBestEffort(bundle.ftsRepo);
+
     const resolvedNowIso = input.nowIso ?? now();
     const isIncognito = input.incognito === true;
     if (isIncognito) {
@@ -436,92 +465,143 @@ export const createAIAgentService = (
       memoryTailContext = tailSections.join('\n\n');
     }
 
-    try {
-      const effectiveWebSearchEnabled =
-        input.webSearchEnabled === false
-          ? false
-          : Boolean(bundle.webSearchService?.readConfig().enabled);
-      const result = await runAgentLoop(
-        {
-          ...input,
-          webSearchEnabled: effectiveWebSearchEnabled,
-          runId,
+    const effectiveWebSearchEnabled =
+      input.webSearchEnabled === false
+        ? false
+        : Boolean(bundle.webSearchService?.readConfig().enabled);
+    const result = await runAgentLoop(
+      {
+        ...input,
+        webSearchEnabled: effectiveWebSearchEnabled,
+        runId,
+        nowIso: resolvedNowIso,
+      },
+      {
+        apiKey: getApiKey(),
+        registry: deps.registry,
+        toolBus: bundle.toolBus,
+        pendingRunRepo: bundle.pendingRunRepo,
+        verifyExpectedVersions: verifyVersionsForResume,
+        getDynamicAllowedTools: (activeRunId) => {
+          const state = skillStatesByRun.get(activeRunId);
+          return state ? getEffectiveAllowedTools(state) ?? undefined : undefined;
+        },
+        ...(memoryTailContext ? { memoryTailContext } : {}),
+        onStreamDelta: emitDelta,
+        systemPrompt: deps.systemPrompt ?? defaultSystemPrompt,
+        budgetMs: deps.budgetMs,
+        now,
+        createId: deps.createId,
+      },
+    );
+
+    if (
+      !isIncognito
+      && bundle.memoryRepo
+      && perception.emotionLevel !== 'crisis'
+      && (result.status === 'completed'
+        || result.status === 'awaiting_approval'
+        || result.status === 'clarify_required')
+    ) {
+      try {
+        await extractAndPersistInlineMemories({
+          memoryRepo: bundle.memoryRepo,
+          userInput: input.input,
+          sessionId: input.sessionId,
+          messageId: result.assistantMessageId,
+          incognito: false,
           nowIso: resolvedNowIso,
-        },
-        {
-          apiKey: getApiKey(),
-          registry: deps.registry,
-          toolBus: bundle.toolBus,
-          pendingRunRepo: bundle.pendingRunRepo,
-          verifyExpectedVersions: verifyVersionsForResume,
-          getDynamicAllowedTools: (activeRunId) => {
-            const state = skillStatesByRun.get(activeRunId);
-            return state ? getEffectiveAllowedTools(state) ?? undefined : undefined;
-          },
-          ...(memoryTailContext ? { memoryTailContext } : {}),
-          onStreamDelta: emitDelta,
-          systemPrompt: deps.systemPrompt ?? defaultSystemPrompt,
-          budgetMs: deps.budgetMs,
-          now,
-          createId: deps.createId,
-        },
-      );
-
-      if (
-        !isIncognito
-        && bundle.memoryRepo
-        && perception.emotionLevel !== 'crisis'
-        && (result.status === 'completed'
-          || result.status === 'awaiting_approval'
-          || result.status === 'clarify_required')
-      ) {
-        try {
-          await extractAndPersistInlineMemories({
-            memoryRepo: bundle.memoryRepo,
-            userInput: input.input,
-            sessionId: input.sessionId,
-            messageId: result.assistantMessageId,
-            incognito: false,
-            nowIso: resolvedNowIso,
-          });
-        } catch (error) {
-          console.error('[AgentIPC InlineMemory] Failed to extract inline memories:', error);
-        }
+        });
+      } catch (error) {
+        console.error('[AgentIPC InlineMemory] Failed to extract inline memories:', error);
       }
+    }
 
-      return result;
+    return result;
     } finally {
       skillStatesByRun.delete(runId);
       incognitoRunIds.delete(runId);
+      if (sessionKey && activeRunBySessionId.get(sessionKey) === runId) {
+        activeRunBySessionId.delete(sessionKey);
+      }
     }
   };
 
   const resume = async (input: AgentResumeInput): Promise<AgentRunResult> => {
-    const bundle = ensureReposBundle();
-    const pending = bundle.pendingRunRepo?.getPendingRun(input.runId) ?? null;
-    const loadedDrafts = pending ? parsePendingActionsFromStateJson(pending.stateJson) : [];
+    if (inFlightResumeRunIds.has(input.runId)) {
+      return {
+        ok: false,
+        status: 'error',
+        runId: input.runId,
+        sessionId: '',
+        assistantMessageId: '',
+        route: 'agent_loop',
+        emotionLevel: 'neutral',
+        circadianWindow: 'morning',
+        replyText: '',
+        toolTrace: [],
+        usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 0 },
+        error: {
+          code: 'concurrent_resume',
+          message: '正在处理审批请求，请勿重复点击。',
+          retryable: true,
+        },
+      };
+    }
+
+    inFlightResumeRunIds.add(input.runId);
     const registeredKeys: string[] = [];
     const registeredCallIds: string[] = [];
     const registeredIdempotencyCallIds: string[] = [];
-
-    for (const draft of loadedDrafts) {
-      if (draft.toolCallId && draft.idempotencyKey) {
-        resumeIdempotencyKeyByToolCallId.set(draft.toolCallId, draft.idempotencyKey);
-        registeredIdempotencyCallIds.push(draft.toolCallId);
-      }
-      if (Array.isArray(draft.expectedVersions) && draft.expectedVersions.length > 0) {
-        if (draft.idempotencyKey) {
-          resumeVersionsByKey.set(draft.idempotencyKey, draft.expectedVersions);
-          registeredKeys.push(draft.idempotencyKey);
-        }
-        if (draft.toolCallId) {
-          resumeVersionsByToolCallId.set(draft.toolCallId, draft.expectedVersions);
-          registeredCallIds.push(draft.toolCallId);
-        }
-      }
-    }
+    let pendingSessionKey = '';
 
     try {
+      const bundle = ensureReposBundle();
+      const pending = bundle.pendingRunRepo?.getPendingRun(input.runId) ?? null;
+      const candidateSessionKey = pending?.sessionId?.trim() || '';
+      if (candidateSessionKey && activeRunBySessionId.has(candidateSessionKey)) {
+        return {
+          ok: false,
+          status: 'error',
+          runId: input.runId,
+          sessionId: pending?.sessionId ?? '',
+          assistantMessageId: pending?.assistantMessageId ?? '',
+          route: 'agent_loop',
+          emotionLevel: 'neutral',
+          circadianWindow: 'morning',
+          replyText: '',
+          toolTrace: [],
+          usageSummary: { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, steps: 0, durationMs: 0 },
+          error: {
+            code: 'SESSION_BUSY',
+            message: '当前对话正在执行中，请稍候再处理审批。',
+            retryable: true,
+          },
+        };
+      }
+      if (candidateSessionKey) {
+        pendingSessionKey = candidateSessionKey;
+        activeRunBySessionId.set(pendingSessionKey, input.runId);
+      }
+
+      const loadedDrafts = pending ? parsePendingActionsFromStateJson(pending.stateJson) : [];
+      for (const draft of loadedDrafts) {
+        if (draft.toolCallId && draft.idempotencyKey) {
+          resumeIdempotencyKeyByToolCallId.set(draft.toolCallId, draft.idempotencyKey);
+          registeredIdempotencyCallIds.push(draft.toolCallId);
+        }
+        if (Array.isArray(draft.expectedVersions) && draft.expectedVersions.length > 0) {
+          if (draft.idempotencyKey) {
+            resumeVersionsByKey.set(draft.idempotencyKey, draft.expectedVersions);
+            registeredKeys.push(draft.idempotencyKey);
+          }
+          if (draft.toolCallId) {
+            resumeVersionsByToolCallId.set(draft.toolCallId, draft.expectedVersions);
+            registeredCallIds.push(draft.toolCallId);
+          }
+        }
+      }
+
       const effectiveWebSearchEnabled =
         input.webSearchEnabled === false
           ? false
@@ -532,18 +612,22 @@ export const createAIAgentService = (
           webSearchEnabled: effectiveWebSearchEnabled,
         },
         {
-        apiKey: getApiKey(),
-        registry: deps.registry,
-        toolBus: bundle.toolBus,
-        pendingRunRepo: bundle.pendingRunRepo,
-        verifyExpectedVersions: verifyVersionsForResume,
-        onStreamDelta: emitDelta,
-        systemPrompt: deps.systemPrompt ?? defaultSystemPrompt,
-        budgetMs: deps.budgetMs,
-        now,
-        createId: deps.createId,
-      });
+          apiKey: getApiKey(),
+          registry: deps.registry,
+          toolBus: bundle.toolBus,
+          pendingRunRepo: bundle.pendingRunRepo,
+          verifyExpectedVersions: verifyVersionsForResume,
+          onStreamDelta: emitDelta,
+          systemPrompt: deps.systemPrompt ?? defaultSystemPrompt,
+          budgetMs: deps.budgetMs,
+          now,
+          createId: deps.createId,
+        });
     } finally {
+      inFlightResumeRunIds.delete(input.runId);
+      if (pendingSessionKey && activeRunBySessionId.get(pendingSessionKey) === input.runId) {
+        activeRunBySessionId.delete(pendingSessionKey);
+      }
       for (const key of registeredKeys) {
         resumeVersionsByKey.delete(key);
       }

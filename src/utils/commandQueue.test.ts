@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { enqueueCollectionOp } from './commandQueue';
+import { enqueueCollectionOp, enqueueCollectionOps } from './commandQueue';
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -57,5 +57,32 @@ describe('commandQueue', () => {
     await Promise.all([slow, fast]);
 
     expect(events.indexOf('b:run')).toBeLessThan(events.indexOf('a:end'));
+  });
+
+  it('acquires multiple collection locks in deterministic order without deadlocking', async () => {
+    const events: string[] = [];
+
+    const first = enqueueCollectionOps(['tasks', 'focusLogs', 'tasks'], async () => {
+      events.push('multi1:start');
+      await delay(20);
+      events.push('multi1:end');
+      return 'one';
+    });
+
+    const second = enqueueCollectionOps(['progressRecords', 'tasks', 'focusLogs'], async () => {
+      events.push('multi2:start');
+      events.push('multi2:end');
+      return 'two';
+    });
+
+    const third = enqueueCollectionOp('focusLogs', async () => {
+      events.push('single:run');
+      return 'three';
+    });
+
+    const results = await Promise.all([first, second, third]);
+    expect(results).toEqual(['one', 'two', 'three']);
+    expect(events.indexOf('multi1:end')).toBeLessThan(events.indexOf('multi2:start'));
+    expect(events.indexOf('multi1:end')).toBeLessThan(events.indexOf('single:run'));
   });
 });

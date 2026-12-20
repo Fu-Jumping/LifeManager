@@ -226,9 +226,11 @@ export const createFocusSessionRuntime = ({
   let timerId: TimerId | null = null;
   let didComplete = false;
   let sessionGeneration = 0;
+  let publishSeq = 0;
   let isCompletingPhase = false;
   let userActionDuringCompletion: 'none' | 'pause' | 'stop' = 'none';
   let inFlightCompletionPromise: Promise<void> | null = null;
+  let inFlightStopPromise: Promise<FocusSessionSnapshot> | null = null;
   let currentPhasePersisted = false;
   const listeners = new Set<(next: FocusSessionSnapshot) => void>();
 
@@ -376,7 +378,8 @@ export const createFocusSessionRuntime = ({
   const publish = (
     next: FocusSessionSnapshot,
   ): FocusSessionSnapshot => {
-    snapshot = next;
+    publishSeq += 1;
+    snapshot = { ...next, seq: publishSeq };
     emitSnapshot?.(snapshot);
     listeners.forEach((listener) => listener(snapshot));
     return snapshot;
@@ -688,6 +691,9 @@ export const createFocusSessionRuntime = ({
       return publish(nextSnapshot);
     },
     start: async (input) => {
+      if (inFlightStopPromise) {
+        await inFlightStopPromise.catch(() => undefined);
+      }
       if (snapshot.status === 'running' || snapshot.status === 'paused') {
         return snapshot;
       }
@@ -750,6 +756,7 @@ export const createFocusSessionRuntime = ({
       return publish(snapshot);
     },
     pause: () => {
+      if (inFlightStopPromise) return snapshot;
       if (isCompletingPhase && snapshot.status === 'paused') {
         userActionDuringCompletion = 'pause';
         // 不递增 sessionGeneration，使 finishCountdown 落库完成后得以切入下一阶段暂停态并清零 didComplete。
@@ -771,6 +778,7 @@ export const createFocusSessionRuntime = ({
       return publishComputed('paused');
     },
     resume: () => {
+      if (inFlightStopPromise) return snapshot;
       if (snapshot.status !== 'paused' || isCompletingPhase) return snapshot;
       const resumedWallMs = wallNow();
       const resumedMonoMs = monoNow();
@@ -793,12 +801,16 @@ export const createFocusSessionRuntime = ({
       ensureTimer();
       return publishComputed('resumed');
     },
-    stop: async (options) => {
+    stop: (options) => {
+      if (inFlightStopPromise) {
+        return inFlightStopPromise;
+      }
       if (snapshot.status !== 'running' && snapshot.status !== 'paused') {
-        return snapshot;
+        return Promise.resolve(snapshot);
       }
 
       sessionGeneration += 1;
+      const stopGeneration = sessionGeneration;
       if (isCompletingPhase) {
         userActionDuringCompletion = 'stop';
       }
@@ -816,49 +828,68 @@ export const createFocusSessionRuntime = ({
       snapshot = stopSnapshot;
       clearTimer();
 
-      if (inFlightCompletionPromise) {
-        try {
-          await inFlightCompletionPromise;
-        } catch {
-          // Ensure stop finishes cleanup even if in-flight persistence failed.
+      const stopTask = (async (): Promise<FocusSessionSnapshot> => {
+        if (inFlightCompletionPromise) {
+          try {
+            await inFlightCompletionPromise;
+          } catch {
+            // Ensure stop finishes cleanup even if in-flight persistence failed.
+          }
         }
-      }
 
-      const isFocusPhase = !stopSnapshot.cycle || stopSnapshot.cycle.phase === 'focus';
-      let lastStopSaved = isFocusPhase && currentPhasePersisted;
-      if (options.save && isFocusPhase && !currentPhasePersisted) {
-        lastStopSaved = await persistCurrentSession(Boolean(options.completed));
-      }
+        if (stopGeneration !== sessionGeneration) {
+          return snapshot;
+        }
 
-      if (options.completed) {
-        const completedWallMs = activeSegments.length > 0
-          ? activeSegments[activeSegments.length - 1]!.endMs
-          : stopWallMs;
-        const completedSnapshot: FocusSessionSnapshot = {
-          ...stopSnapshot,
-          status: 'completed',
-          hasStarted: false,
-          isActive: false,
-          timeSeconds: 0,
-          displayTime: formatTime(stopSnapshot.initialTimeSeconds > 0 ? stopSnapshot.initialTimeSeconds : Math.floor(stopSnapshot.elapsedMs / 1000)),
-          statusLabel: '已完成',
-          modeStatusLabel: `${MODE_LABELS[stopSnapshot.mode]} · 已完成`,
-          progressPercent: 100,
-          completedAtMs: completedWallMs,
-          lastEvent: 'completed',
-          lastStoppedElapsedMs: stoppedElapsedMs,
-          lastStopSaved,
-          cumulativeFocusMs: 0,
-        };
-        resetActiveSegments();
-        cycleConfig = null;
-        focusSecondsForCycle = 0;
-        cumulativeFocusMs = 0;
-        currentPhasePersisted = false;
-        return publish(completedSnapshot);
-      }
+        const isFocusPhase = !stopSnapshot.cycle || stopSnapshot.cycle.phase === 'focus';
+        let lastStopSaved = isFocusPhase && currentPhasePersisted;
+        if (options.save && isFocusPhase && !currentPhasePersisted) {
+          lastStopSaved = await persistCurrentSession(Boolean(options.completed));
+        }
 
-      return resetToIdle('stopped', { lastStoppedElapsedMs: stoppedElapsedMs, lastStopSaved });
+        if (stopGeneration !== sessionGeneration) {
+          return snapshot;
+        }
+
+        if (options.completed) {
+          const completedWallMs = activeSegments.length > 0
+            ? activeSegments[activeSegments.length - 1]!.endMs
+            : stopWallMs;
+          const completedSnapshot: FocusSessionSnapshot = {
+            ...stopSnapshot,
+            status: 'completed',
+            hasStarted: false,
+            isActive: false,
+            timeSeconds: 0,
+            displayTime: formatTime(stopSnapshot.initialTimeSeconds > 0 ? stopSnapshot.initialTimeSeconds : Math.floor(stopSnapshot.elapsedMs / 1000)),
+            statusLabel: '已完成',
+            modeStatusLabel: `${MODE_LABELS[stopSnapshot.mode]} · 已完成`,
+            progressPercent: 100,
+            completedAtMs: completedWallMs,
+            lastEvent: 'completed',
+            lastStoppedElapsedMs: stoppedElapsedMs,
+            lastStopSaved,
+            cumulativeFocusMs: 0,
+          };
+          resetActiveSegments();
+          cycleConfig = null;
+          focusSecondsForCycle = 0;
+          cumulativeFocusMs = 0;
+          currentPhasePersisted = false;
+          return publish(completedSnapshot);
+        }
+
+        return resetToIdle('stopped', { lastStoppedElapsedMs: stoppedElapsedMs, lastStopSaved });
+      })();
+
+      const trackedStopPromise: Promise<FocusSessionSnapshot> = stopTask.finally(() => {
+        if (inFlightStopPromise === trackedStopPromise) {
+          inFlightStopPromise = null;
+        }
+      });
+      inFlightStopPromise = trackedStopPromise;
+
+      return inFlightStopPromise;
     },
     dispose: () => {
       sessionGeneration += 1;

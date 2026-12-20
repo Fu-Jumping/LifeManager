@@ -29,8 +29,16 @@ export interface ArchiveHabitResult {
   habits?: Habit[];
 }
 
+export interface IncrementHabitRecordInput {
+  habitId: string;
+  date: string;
+  delta: number;
+  note?: string;
+}
+
 export interface HabitCommands {
   upsertHabitRecord: (input: UpsertHabitRecordInput, nowIso?: string) => Promise<UpsertHabitRecordResult>;
+  incrementHabitRecord: (input: IncrementHabitRecordInput, nowIso?: string) => Promise<UpsertHabitRecordResult>;
   softDeleteHabitRecord: (recordId: string, nowIso?: string) => Promise<SoftDeleteHabitRecordResult>;
   saveHabit: (habit: Habit, nowIso?: string) => Promise<SaveHabitResult>;
   archiveHabit: (habitId: string, nowIso?: string) => Promise<ArchiveHabitResult>;
@@ -111,6 +119,60 @@ export const createHabitCommands = (
 
         const nextRecords = existing
           ? records.map((item) => (item.id === existing.id ? record : item))
+          : [...records, record];
+
+        await repository.writeHabitRecords(nextRecords);
+
+        return {
+          record,
+          records: nextRecords,
+        };
+      }),
+    incrementHabitRecord: (input, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('habitRecords', async () => {
+        const [habits, records] = await Promise.all([
+          repository.readHabits(),
+          repository.readHabitRecords(),
+        ]);
+        const habit = habits.find((item) => item.id === input.habitId);
+        const activeExisting = findActiveHabitRecord(records, input.habitId, input.date);
+        const fallbackExisting = activeExisting
+          ?? [...records]
+            .reverse()
+            .find(
+              (record) => record.habitId === input.habitId && record.date === input.date,
+            );
+        const baseValue = activeExisting ? Math.max(0, activeExisting.value || 0) : 0;
+        const nextValue = Math.max(0, baseValue + input.delta);
+        const completed = habit
+          ? nextValue >= normalizeHabitGoal(habit.goal)
+          : fallbackExisting?.completed ?? false;
+        const record: HabitRecord = fallbackExisting
+          ? {
+              ...fallbackExisting,
+              habitId: input.habitId,
+              date: input.date,
+              value: nextValue,
+              completed,
+              note: input.note !== undefined ? input.note : fallbackExisting.note,
+              createdAt: fallbackExisting.createdAt ?? nowIso,
+              updatedAt: nowIso,
+              deletedAt: null,
+            }
+          : {
+              id: uuidv4(),
+              habitId: input.habitId,
+              date: input.date,
+              value: nextValue,
+              completed,
+              note: input.note,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+              deletedAt: null,
+            };
+
+        const nextRecords = fallbackExisting
+          ? records.map((item) => (item.id === fallbackExisting.id ? record : item))
           : [...records, record];
 
         await repository.writeHabitRecords(nextRecords);
@@ -209,6 +271,7 @@ export const createHabitCommands = (
 const defaultHabitCommands = createHabitCommands();
 
 export const upsertHabitRecord = defaultHabitCommands.upsertHabitRecord;
+export const incrementHabitRecord = defaultHabitCommands.incrementHabitRecord;
 export const softDeleteHabitRecord = defaultHabitCommands.softDeleteHabitRecord;
 export const saveHabit = defaultHabitCommands.saveHabit;
 export const archiveHabit = defaultHabitCommands.archiveHabit;

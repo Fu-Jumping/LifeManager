@@ -226,4 +226,42 @@ describe('Paper components', () => {
     expect(await screen.findByText('气泡内容')).toBeInTheDocument();
     expect(document.querySelector('.ant-popover')).toHaveClass('paper-floating', 'paper-floating-panel');
   });
+
+  it('blocks closing when closeDisabled is true and sets inert immediately on close', async () => {
+    vi.useFakeTimers();
+    try {
+      const onClose = vi.fn();
+      const { rerender } = render(
+        <PaperModal open closeDisabled title="锁定弹窗" onClose={onClose}>
+          <input aria-label="输入框" />
+        </PaperModal>,
+      );
+
+      const closeBtn = screen.getByRole('button', { name: '关闭弹窗' });
+      expect(closeBtn).toBeDisabled();
+      fireEvent.click(closeBtn);
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(onClose).not.toHaveBeenCalled();
+
+      rerender(
+        <PaperModal open closeDisabled={false} title="锁定弹窗" onClose={onClose}>
+          <input aria-label="输入框" />
+        </PaperModal>,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+
+      rerender(
+        <PaperModal open={false} closeDisabled={false} title="锁定弹窗" onClose={onClose}>
+          <input aria-label="输入框" />
+        </PaperModal>,
+      );
+
+      const shell = document.querySelector('.paper-modal__shell');
+      expect(shell).toHaveAttribute('inert');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

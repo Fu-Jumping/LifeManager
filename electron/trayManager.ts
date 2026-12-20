@@ -33,6 +33,7 @@ export const createTrayManager = (options: TrayManagerOptions) => {
   let attachedWindow: BrowserWindowLike | null = null;
   let isQuitting = false;
   let shouldRestoreTrayOnCancel = false;
+  let closeConfirmInFlight = false;
   let externalAgentNotice: string | null = null;
 
   const disposeTray = () => {
@@ -126,7 +127,17 @@ export const createTrayManager = (options: TrayManagerOptions) => {
       return;
     }
 
-    const result = await options.confirmCloseAction();
+    if (closeConfirmInFlight) {
+      return;
+    }
+
+    closeConfirmInFlight = true;
+    let result: ConfirmCloseActionResult;
+    try {
+      result = await options.confirmCloseAction();
+    } finally {
+      closeConfirmInFlight = false;
+    }
     if (!result) return;
 
     if (result.remember) {

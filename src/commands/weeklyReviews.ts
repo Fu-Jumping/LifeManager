@@ -4,6 +4,8 @@ import {
   weeklyReviewRepository,
   type WeeklyReviewRepository,
 } from '../repositories/weeklyReviewRepository';
+import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
+import { enqueueCollectionOp } from '../utils/commandQueue';
 
 export interface SaveWeeklyReviewInput {
   id?: string;
@@ -75,8 +77,12 @@ export const createWeeklyReviewCommands = (
   const createId = deps.createId ?? uuidv4;
 
   return {
-    saveWeeklyReview: async (input, nowIso = new Date().toISOString()) => {
-      const reviews = await repository.readAll();
+    saveWeeklyReview: (input, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('weeklyReviews', async () => {
+        if (!deps.weeklyReviewRepository) {
+          invalidateRawDbSnapshot();
+        }
+        const reviews = await repository.readAll();
       const targetReview = resolveTargetReview(reviews, input);
       const nextReview: WeeklyReview = {
         id: targetReview?.id ?? input.id ?? createId(),
@@ -138,14 +144,18 @@ export const createWeeklyReviewCommands = (
 
       await repository.writeAll(nextReviews);
 
-      return {
-        review: nextReview,
-        reviews: nextReviews,
-        created: !targetReview,
-      };
-    },
-    softDeleteWeeklyReview: async (reviewId, nowIso = new Date().toISOString()) => {
-      const reviews = await repository.readAll();
+        return {
+          review: nextReview,
+          reviews: nextReviews,
+          created: !targetReview,
+        };
+      }),
+    softDeleteWeeklyReview: (reviewId, nowIso = new Date().toISOString()) =>
+      enqueueCollectionOp('weeklyReviews', async () => {
+        if (!deps.weeklyReviewRepository) {
+          invalidateRawDbSnapshot();
+        }
+        const reviews = await repository.readAll();
       let changed = false;
       let deletedReview: WeeklyReview | undefined;
 
@@ -169,12 +179,12 @@ export const createWeeklyReviewCommands = (
         await repository.writeAll(nextReviews);
       }
 
-      return {
-        changed,
-        review: deletedReview,
-        reviews: changed ? nextReviews : reviews,
-      };
-    },
+        return {
+          changed,
+          review: deletedReview,
+          reviews: changed ? nextReviews : reviews,
+        };
+      }),
   };
 };
 

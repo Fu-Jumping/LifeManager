@@ -1,6 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import dayjs from 'dayjs';
-import { createFocusCommands, type FocusCommands } from '../src/commands/focus';
+import {
+  computeFocusMutationDraft,
+  createFocusCommands,
+  materializeFocusLogs,
+  removeFocusSessionLogs,
+  replaceFocusSessionLogs,
+  type FocusCommands,
+} from '../src/commands/focus';
 import type { AppRepository } from '../src/repositories/appRepository';
 import type { FocusRepository } from '../src/repositories/focusRepository';
 import type { HabitRepository } from '../src/repositories/habitRepository';
@@ -223,12 +230,29 @@ export const createMainProcessFocusSessionCommands = (
   };
 
   const commands = createFocusCommands(deps);
-  const persistFocusSessionDirect = commands.addFocusSession;
   const shouldDeferPersistence = (): boolean => {
     if (typeof options.deferFocusPersistence === 'function') {
       return Boolean(options.deferFocusPersistence());
     }
     return Boolean(options.deferFocusPersistence);
+  };
+
+  const createId = options.createId ?? randomUUID;
+  const now = options.now ?? (() => new Date().toISOString());
+  const applyDraftToDB = (draft: DBData, result: ReturnType<typeof computeFocusMutationDraft>) => {
+    draft.focusLogs = result.nextFocusLogs;
+    draft.dailyStats = result.updatedDailyStats;
+    if (result.updatedTasks && result.updatedProgressRecords) {
+      draft.tasks = result.updatedTasks;
+      draft.progressRecords = result.updatedProgressRecords;
+    }
+    if (result.updatedHabitRecords) {
+      draft.habitRecords = result.updatedHabitRecords;
+    }
+    return {
+      changedKeys: result.changedKeys,
+      result: undefined,
+    };
   };
 
   return {
@@ -253,32 +277,139 @@ export const createMainProcessFocusSessionCommands = (
       const shouldSplitSegments = sortedSegments.length > 1
         || (sortedSegments.length === 1 && sortedSegments[0]!.endMs - sortedSegments[0]!.startMs >= MS_PER_DAY);
 
-      if (!shouldSplitSegments) {
-        await persistFocusSessionDirect(baseLog);
+      await runMainProcessMutation((draft) => {
+        const nowIso = now();
+        const dayStartHour = normalizeDayStartHour(
+          getDayStartHour() ?? draft.settings?.schedule?.dayStartHour,
+        );
+        const previousLogs = draft.focusLogs ?? [];
+        const logsToInsert: FocusLog[] = [];
+
+        if (!shouldSplitSegments) {
+          logsToInsert.push(
+            ...materializeFocusLogs(baseLog, nowIso, createId, {
+              dayStartHour,
+              dateKind: 'physical',
+            }),
+          );
+        } else {
+          const slices = splitSegmentsIntoLogicalDaySlices(
+            sortedSegments,
+            baseLog.duration,
+            dayStartHour,
+          );
+          if (slices.length === 0) {
+            logsToInsert.push(
+              ...materializeFocusLogs(baseLog, nowIso, createId, {
+                dayStartHour,
+                dateKind: 'physical',
+              }),
+            );
+          } else {
+            const sessionId = baseLog.sessionId || randomUUID();
+            for (const slice of slices) {
+              logsToInsert.push(
+                ...materializeFocusLogs(
+                  {
+                    ...baseLog,
+                    sessionId,
+                    date: dayjs(slice.startMs).format('YYYY-MM-DD'),
+                    startTime: dayjs(slice.startMs).format('HH:mm'),
+                    endTime: dayjs(slice.endMs).format('HH:mm'),
+                    duration: slice.minutes,
+                  },
+                  nowIso,
+                  createId,
+                  {
+                    dayStartHour,
+                    dateKind: 'physical',
+                  },
+                ),
+              );
+            }
+          }
+        }
+
+        const nextFocusLogs = [...previousLogs, ...logsToInsert];
+        const mutation = computeFocusMutationDraft(draft, nextFocusLogs, previousLogs, nowIso, createId);
+        return applyDraftToDB(draft, mutation);
+      });
+    },
+    replaceFocusSession: async (recordId, log, writeOptions) => {
+      await runMainProcessMutation((draft) => {
+        const previousLogs = draft.focusLogs ?? [];
+        const existingRecord = previousLogs.find((item) => item.id === recordId && !item.deletedAt);
+        if (!existingRecord) {
+          return { changedKeys: [], result: undefined };
+        }
+        const nowIso = now();
+        const dayStartHour = normalizeDayStartHour(
+          getDayStartHour() ?? draft.settings?.schedule?.dayStartHour,
+        );
+        const resolvedSessionId = log.sessionId || existingRecord.sessionId;
+        const logsToInsert = materializeFocusLogs(
+          {
+            ...log,
+            sessionId: resolvedSessionId,
+          },
+          nowIso,
+          createId,
+          {
+            preserveFirstId: recordId,
+            preserveCreatedAt: existingRecord.createdAt,
+            dayStartHour,
+            dateKind: writeOptions?.dateKind ?? 'logical',
+            startAtMs: writeOptions?.startAtMs,
+            endAtMs: writeOptions?.endAtMs,
+          },
+        );
+        const nextFocusLogs = replaceFocusSessionLogs(
+          previousLogs,
+          recordId,
+          logsToInsert,
+          existingRecord.sessionId,
+        );
+        const mutation = computeFocusMutationDraft(draft, nextFocusLogs, previousLogs, nowIso, createId);
+        return applyDraftToDB(draft, mutation);
+      });
+    },
+    deleteFocusSession: async (recordId) => {
+      await runMainProcessMutation((draft) => {
+        const previousLogs = draft.focusLogs ?? [];
+        const existingRecord = previousLogs.find((item) => item.id === recordId && !item.deletedAt);
+        const nowIso = now();
+        const nextFocusLogs = removeFocusSessionLogs(previousLogs, existingRecord, recordId, nowIso);
+        const mutation = computeFocusMutationDraft(draft, nextFocusLogs, previousLogs, nowIso, createId);
+        return applyDraftToDB(draft, mutation);
+      });
+    },
+    restoreFocusSessions: async (logs) => {
+      if (logs.length === 0) {
         return;
       }
-
-      const slices = splitSegmentsIntoLogicalDaySlices(
-        sortedSegments,
-        baseLog.duration,
-        getDayStartHour(),
-      );
-      if (slices.length === 0) {
-        await persistFocusSessionDirect(baseLog);
-        return;
-      }
-
-      const sessionId = baseLog.sessionId || randomUUID();
-      for (const slice of slices) {
-        await persistFocusSessionDirect({
-          ...baseLog,
-          sessionId,
-          date: dayjs(slice.startMs).format('YYYY-MM-DD'),
-          startTime: dayjs(slice.startMs).format('HH:mm'),
-          endTime: dayjs(slice.endMs).format('HH:mm'),
-          duration: slice.minutes,
+      await runMainProcessMutation((draft) => {
+        const previousLogs = draft.focusLogs ?? [];
+        const snapshotById = new Map(logs.map((item) => [item.id, item]));
+        const restoredAt = now();
+        let changed = false;
+        const nextFocusLogs = previousLogs.map((item) => {
+          const snapshotLog = snapshotById.get(item.id);
+          if (!snapshotLog || (!item.deletedAt && snapshotLog.deletedAt === item.deletedAt)) {
+            return item;
+          }
+          changed = true;
+          return {
+            ...snapshotLog,
+            updatedAt: restoredAt,
+            deletedAt: null,
+          };
         });
-      }
+        if (!changed) {
+          return { changedKeys: [], result: undefined };
+        }
+        const mutation = computeFocusMutationDraft(draft, nextFocusLogs, previousLogs, restoredAt, createId);
+        return applyDraftToDB(draft, mutation);
+      });
     },
   };
 };

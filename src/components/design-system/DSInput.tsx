@@ -135,7 +135,14 @@ export const DSInput = React.forwardRef<HTMLInputElement, DSInputProps>(function
         className={['lm-ds-input-el', className].filter(Boolean).join(' ')}
         onChange={handleChange}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing) onPressEnter?.(event);
+          if (
+            event.key === 'Enter'
+            && !event.repeat
+            && !event.nativeEvent.isComposing
+            && event.nativeEvent.keyCode !== 229
+          ) {
+            onPressEnter?.(event);
+          }
           onKeyDown?.(event);
         }}
         {...rest}

@@ -54,6 +54,8 @@ export async function runExportWithDefaultPath(opts: {
   notify: (type: 'success' | 'error' | 'info', message: string) => void;
   dataUrl: string;
   fileName: string;
+  /** 为 true 时等待用户完成确认弹窗中的选路/仅导出动作后再 resolve，避免调用方提前解锁导出锁。 */
+  awaitConfirm?: boolean;
 }): Promise<void> {
   const normalized = normalizeExportDir(opts.exportPath);
 
@@ -83,6 +85,13 @@ export async function runExportWithDefaultPath(opts: {
   }
 
   let confirmRef: { destroy: () => void } | null = null;
+  let actionTaken = false;
+  let resolveConfirm: (() => void) | null = null;
+  const confirmDone = opts.awaitConfirm
+    ? new Promise<void>((resolve) => {
+        resolveConfirm = resolve;
+      })
+    : null;
 
   confirmRef = opts.confirm({
     title: '设置默认导出路径',
@@ -92,32 +101,48 @@ export async function runExportWithDefaultPath(opts: {
     okText: '设置路径',
     cancelText: '本次仅导出',
     onOk: async () => {
-      const res = await opts.selectFolder();
-      const dir = getSelectedDirFromMediaSelect(res);
-      if (!dir) {
-        opts.notify('info', '已取消选择');
-        return;
-      }
+      if (actionTaken) return;
+      actionTaken = true;
+      try {
+        const res = await opts.selectFolder();
+        const dir = getSelectedDirFromMediaSelect(res);
+        if (!dir) {
+          opts.notify('info', '已取消选择');
+          return;
+        }
 
-      await opts.persistExportPath(dir);
-      confirmRef?.destroy();
-      const result = await opts.saveImage(opts.dataUrl, opts.fileName, dir);
-      if (result.normalizedDir && result.normalizedDir !== dir) {
-        await opts.persistExportPath(result.normalizedDir);
+        await opts.persistExportPath(dir);
+        confirmRef?.destroy();
+        const result = await opts.saveImage(opts.dataUrl, opts.fileName, dir);
+        if (result.normalizedDir && result.normalizedDir !== dir) {
+          await opts.persistExportPath(result.normalizedDir);
+        }
+        notifySaveImageResult({
+          result,
+          successMessage: '设置成功并已导出！',
+          notify: opts.notify,
+        });
+      } finally {
+        resolveConfirm?.();
       }
-      notifySaveImageResult({
-        result,
-        successMessage: '设置成功并已导出！',
-        notify: opts.notify,
-      });
     },
     onCancel: async () => {
-      const result = await opts.saveImage(opts.dataUrl, opts.fileName);
-      notifySaveImageResult({
-        result,
-        successMessage: '导出成功！',
-        notify: opts.notify,
-      });
+      if (actionTaken) return;
+      actionTaken = true;
+      try {
+        const result = await opts.saveImage(opts.dataUrl, opts.fileName);
+        notifySaveImageResult({
+          result,
+          successMessage: '导出成功！',
+          notify: opts.notify,
+        });
+      } finally {
+        resolveConfirm?.();
+      }
     },
   });
+
+  if (confirmDone) {
+    await confirmDone;
+  }
 }

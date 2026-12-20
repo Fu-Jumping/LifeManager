@@ -436,10 +436,99 @@ const registerHandle = (channel: string, handler: Parameters<typeof ipcMain.hand
   ipcMain.handle(channel, handler);
 };
 
+const notesRootQueues = new Map<string, Promise<unknown>>();
+const normalizeNotesRootKey = (root: string): string => {
+  const resolved = path.resolve(root);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+};
+
+const runInNotesRootQueue = <T>(root: string, task: () => Promise<T>): Promise<T> => {
+  const key = normalizeNotesRootKey(root);
+  const previous = notesRootQueues.get(key) ?? Promise.resolve();
+  const next = previous.then(task, task);
+  const tracked = next.catch(() => undefined);
+  notesRootQueues.set(key, tracked);
+  void tracked.finally(() => {
+    if (notesRootQueues.get(key) === tracked) {
+      notesRootQueues.delete(key);
+    }
+  });
+  return next;
+};
+
+const RETRYABLE_FS_LOCK_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
+
+const getErrorCode = (error: unknown): string | undefined => {
+  if (error && typeof error === 'object' && 'code' in error && typeof (error as { code?: unknown }).code === 'string') {
+    return (error as { code: string }).code;
+  }
+  return undefined;
+};
+
+const isRetryableFsLockError = (error: unknown): boolean => {
+  const code = getErrorCode(error);
+  return Boolean(code && RETRYABLE_FS_LOCK_CODES.has(code));
+};
+
+const renameWithRetry = async (oldPath: string, newPath: string, attempts = 3): Promise<void> => {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      await fs.rename(oldPath, newPath);
+      return;
+    } catch (error) {
+      lastError = error;
+      if (!isRetryableFsLockError(error) || attempt >= attempts) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, attempt * 50));
+    }
+  }
+  throw lastError;
+};
+
+const normalizeMetaTagsSnapshot = (meta: NotesLibraryMeta | null | undefined): Map<string, string> => {
+  const map = new Map<string, string>();
+  const docs = meta?.docs;
+  if (!docs || typeof docs !== 'object') {
+    return map;
+  }
+  for (const [docKey, entry] of Object.entries(docs)) {
+    const posixKey = docKey.replace(/\\/g, '/');
+    const tags = Array.isArray(entry?.tags)
+      ? entry.tags.filter((tag): tag is string => typeof tag === 'string')
+      : [];
+    if (tags.length > 0) {
+      map.set(posixKey, JSON.stringify(tags));
+    }
+  }
+  return map;
+};
+
+const haveNoteTagsChanged = (
+  prevMeta: NotesLibraryMeta | null | undefined,
+  nextMeta: NotesLibraryMeta | null | undefined,
+): boolean => {
+  const prevMap = normalizeMetaTagsSnapshot(prevMeta);
+  const nextMap = normalizeMetaTagsSnapshot(nextMeta);
+  if (prevMap.size !== nextMap.size) {
+    return true;
+  }
+  for (const [key, value] of prevMap.entries()) {
+    if (nextMap.get(key) !== value) {
+      return true;
+    }
+  }
+  return false;
+};
+
+let isExportingPdf = false;
+
 export const setupNotesHandlers = () => {
   registerHandle('notes:read-meta', async () => {
     try {
-      const meta = await readNotesMeta();
+      const root = await ensureRootExists();
+      const meta = await runInNotesRootQueue(root, () => readNotesMetaFromRoot(root));
       return { success: true, meta };
     } catch (error) {
       return toErrorResult(error, 'Failed to read notes metadata');
@@ -450,8 +539,13 @@ export const setupNotesHandlers = () => {
     try {
       assertNoExternalWriteLease('notes:write-meta');
       const root = await ensureRootExists();
-      await writeNotesMeta(meta);
-      await syncAllNotesFtsBestEffort(root);
+      await runInNotesRootQueue(root, async () => {
+        const prevMeta = await readNotesMetaFromRoot(root).catch(() => null);
+        await writeNotesMetaToRoot(root, meta);
+        if (haveNoteTagsChanged(prevMeta, meta)) {
+          await syncAllNotesFtsBestEffort(root);
+        }
+      });
       return { success: true };
     } catch (error) {
       return toErrorResult(error, 'Failed to write notes metadata');
@@ -461,7 +555,7 @@ export const setupNotesHandlers = () => {
   registerHandle('notes:read-dir', async () => {
     try {
       const root = await ensureRootExists();
-      const tree = await buildFileTree(root);
+      const tree = await runInNotesRootQueue(root, () => buildFileTree(root));
       return { success: true, rootPath: root, data: tree };
     } catch (error) {
       console.error('notes:read-dir failed', error);
@@ -473,7 +567,7 @@ export const setupNotesHandlers = () => {
     try {
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(filePath, root);
-      const content = await fs.readFile(safePath, 'utf-8');
+      const content = await runInNotesRootQueue(root, () => fs.readFile(safePath, 'utf-8'));
       return { success: true, content };
     } catch (error) {
       return toErrorResult(error, 'Failed to read note');
@@ -485,9 +579,11 @@ export const setupNotesHandlers = () => {
       assertNoExternalWriteLease('notes:write-file');
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(filePath, root);
-      await assertWritableNoteTarget(safePath);
-      await atomicWriteFileSafe(safePath, content);
-      await syncSingleNoteFtsBestEffort(root, safePath, content);
+      await runInNotesRootQueue(root, async () => {
+        await assertWritableNoteTarget(safePath);
+        await atomicWriteFileSafe(safePath, content);
+        await syncSingleNoteFtsBestEffort(root, safePath, content);
+      });
       return { success: true };
     } catch (error) {
       return toErrorResult(error, 'Failed to write note');
@@ -500,18 +596,20 @@ export const setupNotesHandlers = () => {
       const root = await ensureRootExists();
       const safeTargetPath = resolveAndValidateTargetPath(targetPath, root);
 
-      if (type === 'directory') {
-        if (await pathExists(safeTargetPath)) {
-          throw createNotesError('TARGET_ALREADY_EXISTS', '目标文件夹已存在');
+      await runInNotesRootQueue(root, async () => {
+        if (type === 'directory') {
+          if (await pathExists(safeTargetPath)) {
+            throw createNotesError('TARGET_ALREADY_EXISTS', '目标文件夹已存在');
+          }
+          await fs.mkdir(safeTargetPath, { recursive: true });
+        } else {
+          if (await pathExists(safeTargetPath)) {
+            throw createNotesError('TARGET_ALREADY_EXISTS', 'Note already exists');
+          }
+          await atomicWriteFileSafe(safeTargetPath, '');
+          await syncSingleNoteFtsBestEffort(root, safeTargetPath, '');
         }
-        await fs.mkdir(safeTargetPath, { recursive: true });
-      } else {
-        if (await pathExists(safeTargetPath)) {
-          throw createNotesError('TARGET_ALREADY_EXISTS', 'Note already exists');
-        }
-        await atomicWriteFileSafe(safeTargetPath, '');
-        await syncSingleNoteFtsBestEffort(root, safeTargetPath, '');
-      }
+      });
 
       return { success: true };
     } catch (error) {
@@ -525,16 +623,18 @@ export const setupNotesHandlers = () => {
       const root = await ensureRootExists();
       const safeOldPath = resolvePathInRoot(oldPath, root);
       const safeNewPath = resolveAndValidateTargetPath(newPath, root);
-      await assertValidMoveTarget(safeOldPath, safeNewPath);
-      await fs.rename(safeOldPath, safeNewPath);
-      await migrateNotesMetaOnPathChange(root, safeOldPath, safeNewPath);
-      const renamedStat = await fs.stat(safeNewPath).catch(() => null);
-      if (renamedStat?.isDirectory()) {
-        await syncAllNotesFtsBestEffort(root);
-      } else {
-        removeNoteFtsBestEffort(root, safeOldPath);
-        await syncSingleNoteFtsBestEffort(root, safeNewPath);
-      }
+      await runInNotesRootQueue(root, async () => {
+        await assertValidMoveTarget(safeOldPath, safeNewPath);
+        await renameWithRetry(safeOldPath, safeNewPath);
+        await migrateNotesMetaOnPathChange(root, safeOldPath, safeNewPath);
+        const renamedStat = await fs.stat(safeNewPath).catch(() => null);
+        if (renamedStat?.isDirectory()) {
+          await syncAllNotesFtsBestEffort(root);
+        } else {
+          removeNoteFtsBestEffort(root, safeOldPath);
+          await syncSingleNoteFtsBestEffort(root, safeNewPath);
+        }
+      });
       return { success: true };
     } catch (error) {
       return toErrorResult(error, 'Failed to rename note');
@@ -551,37 +651,41 @@ export const setupNotesHandlers = () => {
     try {
       const root = await ensureRootExists();
       const safePath = resolvePathInRoot(filePath, root);
-      const deletingStat = await fs.stat(safePath).catch(() => null);
-      const isDir = deletingStat?.isDirectory() ?? false;
-      await shell.trashItem(safePath);
-      await cleanupNotesMetaOnDelete(root, safePath);
-      if (isDir) {
-        await syncAllNotesFtsBestEffort(root);
-      } else {
-        removeNoteFtsBestEffort(root, safePath);
-      }
-      return { success: true };
-    } catch {
-      try {
-        const root = await ensureRootExists();
-        const safePath = resolvePathInRoot(filePath, root);
-        const stat = await fs.stat(safePath);
-        const isDir = stat.isDirectory();
-        if (isDir) {
-          await fs.rm(safePath, { recursive: true, force: true });
-        } else {
-          await fs.unlink(safePath);
+      return await runInNotesRootQueue(root, async () => {
+        try {
+          const deletingStat = await fs.stat(safePath).catch(() => null);
+          const isDir = deletingStat?.isDirectory() ?? false;
+          await shell.trashItem(safePath);
+          await cleanupNotesMetaOnDelete(root, safePath);
+          if (isDir) {
+            await syncAllNotesFtsBestEffort(root);
+          } else {
+            removeNoteFtsBestEffort(root, safePath);
+          }
+          return { success: true };
+        } catch (trashError) {
+          // 文件被占用或无权限时禁止回退到永久删除，避免误删用户笔记。
+          if (isRetryableFsLockError(trashError)) {
+            return toErrorResult(trashError, '文件正被占用或无权限，暂时无法删除，请稍后重试');
+          }
+          const stat = await fs.stat(safePath);
+          const isDir = stat.isDirectory();
+          if (isDir) {
+            await fs.rm(safePath, { recursive: true, force: true });
+          } else {
+            await fs.unlink(safePath);
+          }
+          await cleanupNotesMetaOnDelete(root, safePath);
+          if (isDir) {
+            await syncAllNotesFtsBestEffort(root);
+          } else {
+            removeNoteFtsBestEffort(root, safePath);
+          }
+          return { success: true };
         }
-        await cleanupNotesMetaOnDelete(root, safePath);
-        if (isDir) {
-          await syncAllNotesFtsBestEffort(root);
-        } else {
-          removeNoteFtsBestEffort(root, safePath);
-        }
-        return { success: true };
-      } catch (error) {
-        return toErrorResult(error, 'Failed to delete note');
-      }
+      });
+    } catch (error) {
+      return toErrorResult(error, 'Failed to delete note');
     }
   });
 
@@ -591,16 +695,18 @@ export const setupNotesHandlers = () => {
       const root = await ensureRootExists();
       const safeSourcePath = resolvePathInRoot(sourcePath, root);
       const safeTargetPath = resolveAndValidateTargetPath(targetPath, root);
-      await assertValidMoveTarget(safeSourcePath, safeTargetPath);
-      await fs.rename(safeSourcePath, safeTargetPath);
-      await migrateNotesMetaOnPathChange(root, safeSourcePath, safeTargetPath);
-      const movedStat = await fs.stat(safeTargetPath).catch(() => null);
-      if (movedStat?.isDirectory()) {
-        await syncAllNotesFtsBestEffort(root);
-      } else {
-        removeNoteFtsBestEffort(root, safeSourcePath);
-        await syncSingleNoteFtsBestEffort(root, safeTargetPath);
-      }
+      await runInNotesRootQueue(root, async () => {
+        await assertValidMoveTarget(safeSourcePath, safeTargetPath);
+        await renameWithRetry(safeSourcePath, safeTargetPath);
+        await migrateNotesMetaOnPathChange(root, safeSourcePath, safeTargetPath);
+        const movedStat = await fs.stat(safeTargetPath).catch(() => null);
+        if (movedStat?.isDirectory()) {
+          await syncAllNotesFtsBestEffort(root);
+        } else {
+          removeNoteFtsBestEffort(root, safeSourcePath);
+          await syncSingleNoteFtsBestEffort(root, safeTargetPath);
+        }
+      });
       return { success: true };
     } catch (error) {
       return toErrorResult(error, 'Failed to move note');
@@ -643,23 +749,26 @@ export const setupNotesHandlers = () => {
       }
 
       const resolvedSourcePath = path.resolve(sourcePath);
-      await fs.mkdir(resolvedTargetDir, { recursive: true });
       const content = await fs.readFile(resolvedSourcePath, 'utf-8');
       const baseName = path.basename(resolvedSourcePath);
 
-      let destPath = path.join(resolvedTargetDir, baseName);
-      if (await pathExists(destPath)) {
-        const ext = path.extname(baseName);
-        const stem = baseName.slice(0, baseName.length - ext.length);
-        let index = 1;
-        while (await pathExists(path.join(resolvedTargetDir, `${stem} (${index})${ext}`))) {
-          index += 1;
+      const destPath = await runInNotesRootQueue(root, async () => {
+        await fs.mkdir(resolvedTargetDir, { recursive: true });
+        let nextDestPath = path.join(resolvedTargetDir, baseName);
+        if (await pathExists(nextDestPath)) {
+          const ext = path.extname(baseName);
+          const stem = baseName.slice(0, baseName.length - ext.length);
+          let index = 1;
+          while (await pathExists(path.join(resolvedTargetDir, `${stem} (${index})${ext}`))) {
+            index += 1;
+          }
+          nextDestPath = path.join(resolvedTargetDir, `${stem} (${index})${ext}`);
         }
-        destPath = path.join(resolvedTargetDir, `${stem} (${index})${ext}`);
-      }
 
-      await atomicWriteFileSafe(destPath, content);
-      await syncSingleNoteFtsBestEffort(root, destPath, content);
+        await atomicWriteFileSafe(nextDestPath, content);
+        await syncSingleNoteFtsBestEffort(root, nextDestPath, content);
+        return nextDestPath;
+      });
       return { success: true, importedPath: destPath };
     } catch (error) {
       return toErrorResult(error, 'Failed to import markdown');
@@ -675,6 +784,15 @@ export const setupNotesHandlers = () => {
       );
     }
 
+    if (isExportingPdf) {
+      return {
+        success: false as const,
+        code: 'EXPORT_IN_PROGRESS',
+        error: '正在导出 PDF，请稍候完成',
+      };
+    }
+
+    isExportingPdf = true;
     try {
       const root = await ensureRootExists();
       if (!options?.filePath) {
@@ -700,6 +818,8 @@ export const setupNotesHandlers = () => {
       });
     } catch (error) {
       return toErrorResult(error, 'Failed to export PDF');
+    } finally {
+      isExportingPdf = false;
     }
   });
 
@@ -715,9 +835,11 @@ export const setupNotesHandlers = () => {
       }
 
       const resolvedRoot = path.resolve(nextRootPath);
-      await fs.mkdir(resolvedRoot, { recursive: true });
-      getNotesConfigStore().set('notesRootPath', resolvedRoot);
-      await syncAllNotesFtsBestEffort(resolvedRoot);
+      await runInNotesRootQueue(resolvedRoot, async () => {
+        await fs.mkdir(resolvedRoot, { recursive: true });
+        getNotesConfigStore().set('notesRootPath', resolvedRoot);
+        await syncAllNotesFtsBestEffort(resolvedRoot);
+      });
       return { success: true, rootPath: resolvedRoot };
     } catch (error) {
       return toErrorResult(error, 'Failed to set notes root');

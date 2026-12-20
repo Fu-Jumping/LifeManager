@@ -121,7 +121,7 @@ export interface ExternalAgentLeaseManager extends ExternalBridgeExecutor {
   checkCleanSlate: () => Promise<CleanSlateCheckResult>;
   reportDirtyState: (report: DirtyRendererStateReport) => void;
   approveDeferredWrite: (options?: { clientId?: string }) => Promise<BridgeBatchOperationResult>;
-  rejectDeferredWrite: () => ExternalAgentLeaseState;
+  rejectDeferredWrite: () => Promise<ExternalAgentLeaseState>;
   heartbeat: (batchIdOrLeaseId?: string) => boolean;
   forceAbortAndRestore: (reason?: string) => Promise<ForceAbortResult>;
   listBatches: (limit?: number) => Promise<BatchUndoRecord[]>;
@@ -597,6 +597,18 @@ export const createExternalAgentLeaseManager = (
       };
     }
 
+    if (
+      options?.skipFocusPromptCheck
+      && (leaseState.mode !== 'deferred_focus_active' || pendingDeferred?.batchId !== request.batchId)
+    ) {
+      return {
+        ok: false,
+        batchId: request.batchId,
+        errorCode: 'DEFERRED_WRITE_CANCELLED',
+        errorMessage: '专注期延后写入请求已被暂缓或取消',
+      };
+    }
+
     const focusPolicy = deps.getFocusDeferralPolicy?.() ?? deps.focusDeferralPolicy ?? 'auto';
     const focusStatus = deps.getFocusSnapshot?.()?.status ?? 'idle';
     if (
@@ -846,13 +858,14 @@ export const createExternalAgentLeaseManager = (
       return acquired;
     });
 
-  const rejectDeferredWrite = (): ExternalAgentLeaseState => {
-    if (leaseState.mode === 'deferred_focus_active') {
-      resetToIdle('用户暂缓了本次专注期外部写入');
-      deps.onHubUpdated?.();
-    }
-    return snapshotLeaseState();
-  };
+  const rejectDeferredWrite = (): Promise<ExternalAgentLeaseState> =>
+    serializeTransition(async () => {
+      if (leaseState.mode === 'deferred_focus_active') {
+        resetToIdle('用户暂缓了本次专注期外部写入');
+        deps.onHubUpdated?.();
+      }
+      return snapshotLeaseState();
+    });
 
   const heartbeat = (batchIdOrLeaseId?: string): boolean => {
     if (leaseState.mode !== 'active_write_lease') {

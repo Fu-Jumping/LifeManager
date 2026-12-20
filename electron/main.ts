@@ -33,6 +33,7 @@ import {
   mutateMainDB,
   normalizeImportedDBSnapshot,
   replaceAllDBData,
+  setBackupOperationInFlight,
   setExternalWriteLeaseGuard as setDBExternalWriteLeaseGuard,
   setupDB,
   swapMainSqliteFile,
@@ -639,18 +640,56 @@ const applyMainWindowZoomFactor = (
   return normalized;
 };
 
+let uiZoomPersistTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingUiZoomFactor: number | null = null;
+
+const flushUiZoomFactorPersist = async (): Promise<void> => {
+  if (pendingUiZoomFactor === null) return;
+  const factorToPersist = pendingUiZoomFactor;
+  pendingUiZoomFactor = null;
+  if (leaseManager?.isWriteLeaseActive()) {
+    return;
+  }
+  await updateMainDBUiZoomFactor(factorToPersist);
+};
+
 const persistUiZoomFactor = async (
   targetWindow: ElectronBrowserWindow | null,
   factor: number,
-  options?: { silent?: boolean },
+  options?: { silent?: boolean; debounceMs?: number },
 ): Promise<number> => {
+  const current = targetWindow && !targetWindow.isDestroyed()
+    ? normalizeZoomFactor(targetWindow.webContents.getZoomFactor())
+    : getPersistedUiZoomFactor();
   const normalized = applyMainWindowZoomFactor(targetWindow, factor, {
     notify: true,
     silent: options?.silent,
   });
+  if (normalized === current && normalized === getPersistedUiZoomFactor()) {
+    return normalized;
+  }
   if (leaseManager?.isWriteLeaseActive()) {
     return normalized;
   }
+  const debounceMs = options?.debounceMs ?? 0;
+  if (debounceMs > 0) {
+    pendingUiZoomFactor = normalized;
+    if (uiZoomPersistTimer) {
+      clearTimeout(uiZoomPersistTimer);
+    }
+    uiZoomPersistTimer = setTimeout(() => {
+      uiZoomPersistTimer = null;
+      void flushUiZoomFactorPersist().catch((error) => {
+        console.error('Failed to persist debounced uiZoomFactor:', error);
+      });
+    }, debounceMs);
+    return normalized;
+  }
+  if (uiZoomPersistTimer) {
+    clearTimeout(uiZoomPersistTimer);
+    uiZoomPersistTimer = null;
+  }
+  pendingUiZoomFactor = null;
   await updateMainDBUiZoomFactor(normalized);
   return normalized;
 };
@@ -744,11 +783,18 @@ function createWindow () {
     });
 
     if (!action) return;
+    if (action === 'reset' && input.isAutoRepeat) {
+      event.preventDefault();
+      return;
+    }
 
     event.preventDefault();
     const current = win.webContents.getZoomFactor();
     const next = nextZoomFactor(current, action, ZOOM_STEP, MIN_ZOOM_FACTOR, MAX_ZOOM_FACTOR);
-    void persistUiZoomFactor(win, next).catch((error) => {
+    if (normalizeZoomFactor(next) === normalizeZoomFactor(current)) {
+      return;
+    }
+    void persistUiZoomFactor(win, next, { debounceMs: 300 }).catch((error) => {
       console.error('Failed to persist uiZoomFactor after shortcut:', error);
     });
   });
@@ -1004,7 +1050,7 @@ function registerExternalAgentIpc () {
           leaseState: leaseManager.getLeaseState(),
         };
       }
-      const nextState = leaseManager.rejectDeferredWrite();
+      const nextState = await leaseManager.rejectDeferredWrite();
       return {
         ok: true,
         batchId: '',
@@ -1380,6 +1426,29 @@ if (acquiredSingleInstanceLock) {
   agentService = buildAIAgentService();
   setupExternalAgentRuntime();
 
+  let dialogInFlight = false;
+  const runExclusiveDialog = async <T>(
+    senderWebContents: electron.WebContents | null | undefined,
+    task: (parentWindow: ElectronBrowserWindow | undefined) => Promise<T>,
+    busyFallback: T,
+  ): Promise<T> => {
+    if (dialogInFlight) {
+      return busyFallback;
+    }
+    dialogInFlight = true;
+    const senderWindow = senderWebContents ? BrowserWindow.fromWebContents(senderWebContents) : null;
+    const parentWindow = senderWindow && !senderWindow.isDestroyed()
+      ? senderWindow
+      : mainWindow && !mainWindow.isDestroyed()
+        ? mainWindow
+        : undefined;
+    try {
+      return await task(parentWindow);
+    } finally {
+      dialogInFlight = false;
+    }
+  };
+
   ipcMain.handle('media:select', async (event, opts?: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => {
     const senderWindow = BrowserWindow.fromWebContents(event.sender);
     if (!isTrustedMediaSender(senderWindow?.id, mainWindow?.id)) {
@@ -1391,10 +1460,14 @@ if (acquiredSingleInstanceLock) {
     const defaultPath = typeof opts?.defaultPath === 'string' && opts.defaultPath.length > 0 ? opts.defaultPath : undefined;
 
     if (mode === 'folder') {
-      const res = await dialog.showOpenDialog({
-        properties: ['openDirectory'],
-        defaultPath,
-      });
+      const res = await runExclusiveDialog(
+        event.sender,
+        (parent) =>
+          parent
+            ? dialog.showOpenDialog(parent, { properties: ['openDirectory'], defaultPath })
+            : dialog.showOpenDialog({ properties: ['openDirectory'], defaultPath }),
+        { canceled: true, filePaths: [] as string[] },
+      );
       if (res.canceled || res.filePaths.length === 0) {
         return { canceled: true, filePaths: [], baseDir: null as string | null };
       }
@@ -1414,11 +1487,14 @@ if (acquiredSingleInstanceLock) {
           { name: '所有文件', extensions: ['*'] },
         ];
 
-    const res = await dialog.showOpenDialog({
-      properties: ['openFile', 'multiSelections'],
-      filters,
-      defaultPath,
-    });
+    const res = await runExclusiveDialog(
+      event.sender,
+      (parent) =>
+        parent
+          ? dialog.showOpenDialog(parent, { properties: ['openFile', 'multiSelections'], filters, defaultPath })
+          : dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'], filters, defaultPath }),
+      { canceled: true, filePaths: [] as string[] },
+    );
     if (res.canceled || res.filePaths.length === 0) {
       return { canceled: true, filePaths: [], baseDir: null as string | null };
     }
@@ -1443,7 +1519,7 @@ if (acquiredSingleInstanceLock) {
     return addExtraRoots(collectAuthorizedMediaRoots({ filePaths: paths, baseDir: null }));
   });
 
-  ipcMain.handle('dialog:save-image', async (_, { data, fileName, defaultPath: explicitDefaultPath }) => {
+  ipcMain.handle('dialog:save-image', async (event, { data, fileName, defaultPath: explicitDefaultPath }) => {
     try {
       if (typeof data !== 'string' || data.length > MAX_SAVE_IMAGE_BASE64_LENGTH) {
         throw new Error('导出图片数据过大，无法保存');
@@ -1460,13 +1536,26 @@ if (acquiredSingleInstanceLock) {
       const lastPath = store.get('lastExportPath');
       const defaultDialogPath = lastPath ? path.join(lastPath as string, fileName) : fileName;
 
-      const { canceled, filePath: dialogPath } = await dialog.showSaveDialog({
-        defaultPath: defaultDialogPath,
-        filters: [
-          { name: '图片文件', extensions: ['png'] },
-          { name: '所有文件', extensions: ['*'] },
-        ],
-      });
+      const { canceled, filePath: dialogPath } = await runExclusiveDialog(
+        event.sender,
+        (parent) =>
+          parent
+            ? dialog.showSaveDialog(parent, {
+                defaultPath: defaultDialogPath,
+                filters: [
+                  { name: '图片文件', extensions: ['png'] },
+                  { name: '所有文件', extensions: ['*'] },
+                ],
+              })
+            : dialog.showSaveDialog({
+                defaultPath: defaultDialogPath,
+                filters: [
+                  { name: '图片文件', extensions: ['png'] },
+                  { name: '所有文件', extensions: ['*'] },
+                ],
+              }),
+        { canceled: true, filePath: '' },
+      );
 
       if (canceled || !dialogPath) {
         return { canceled: true };
@@ -1501,13 +1590,28 @@ if (acquiredSingleInstanceLock) {
   );
 
   // Auto Update IPC
+  let updateCheckInFlight: Promise<unknown> | null = null;
+  let quitAndInstallInFlight = false;
+
   ipcMain.handle('update:check', async () => {
     if (!UPDATES_ENABLED) return { ok: false, disabled: true };
-    return autoUpdater.checkForUpdates();
+    if (!updateCheckInFlight) {
+      updateCheckInFlight = Promise.resolve(autoUpdater.checkForUpdates()).finally(() => {
+        updateCheckInFlight = null;
+      });
+    }
+    return updateCheckInFlight;
   });
 
   ipcMain.handle('update:quit-and-install', () => {
     if (!UPDATES_ENABLED) return { ok: false, disabled: true };
+    if (quitAndInstallInFlight) return { ok: true, pending: true };
+    quitAndInstallInFlight = true;
+    setTimeout(() => {
+      if (!trayManager?.isQuitting()) {
+        quitAndInstallInFlight = false;
+      }
+    }, 5000).unref?.();
     autoUpdater.quitAndInstall();
     return { ok: true };
   });
@@ -1563,14 +1667,43 @@ if (acquiredSingleInstanceLock) {
       },
     });
 
+    let backupOperationInFlight = false;
+    const runExclusiveBackupOp = async <T>(task: () => Promise<T>): Promise<T> => {
+      if (backupOperationInFlight) {
+        throw new Error('已有备份或恢复任务正在进行，请稍候再试');
+      }
+      backupOperationInFlight = true;
+      setBackupOperationInFlight(true);
+      try {
+        return await task();
+      } finally {
+        backupOperationInFlight = false;
+        setBackupOperationInFlight(false);
+      }
+    };
+
+    const resolveAvailableBackupFilePath = (dir: string, baseName: string, extension: 'zip' | 'json'): string => {
+      let index = 1;
+      while (true) {
+        const suffix = index === 1 ? '' : `-${index}`;
+        const candidate = path.join(dir, `${baseName}${suffix}.${extension}`);
+        if (!fs.existsSync(candidate)) {
+          return candidate;
+        }
+        index += 1;
+      }
+    };
+
     const resolveTargetBackupPath = async (
+      senderWebContents: electron.WebContents | null | undefined,
       defaultDir: string | undefined,
       extension: 'zip' | 'json',
     ): Promise<string | null> => {
-      const fileName = `lifemanager-backup-${formatBackupTimestamp()}.${extension}`;
+      const baseName = `lifemanager-backup-${formatBackupTimestamp()}`;
+      const fileName = `${baseName}.${extension}`;
       const normalizedDefaultDir = typeof defaultDir === 'string' ? defaultDir.trim() : '';
       if (normalizedDefaultDir) {
-        return path.join(path.resolve(normalizedDefaultDir), fileName);
+        return resolveAvailableBackupFilePath(path.resolve(normalizedDefaultDir), baseName, extension);
       }
 
       const lastPath = store.get('lastExportPath');
@@ -1579,13 +1712,26 @@ if (acquiredSingleInstanceLock) {
           ? path.join(lastPath, fileName)
           : fileName;
       const filterName = extension === 'zip' ? 'LifeManager 完整备份包' : 'JSON 备份文件';
-      const { canceled, filePath: dialogPath } = await dialog.showSaveDialog({
-        defaultPath: defaultDialogPath,
-        filters: [
-          { name: filterName, extensions: [extension] },
-          { name: '所有文件', extensions: ['*'] },
-        ],
-      });
+      const { canceled, filePath: dialogPath } = await runExclusiveDialog(
+        senderWebContents,
+        (parent) =>
+          parent
+            ? dialog.showSaveDialog(parent, {
+                defaultPath: defaultDialogPath,
+                filters: [
+                  { name: filterName, extensions: [extension] },
+                  { name: '所有文件', extensions: ['*'] },
+                ],
+              })
+            : dialog.showSaveDialog({
+                defaultPath: defaultDialogPath,
+                filters: [
+                  { name: filterName, extensions: [extension] },
+                  { name: '所有文件', extensions: ['*'] },
+                ],
+              }),
+        { canceled: true, filePath: '' },
+      );
       if (canceled || !dialogPath) {
         return null;
       }
@@ -1601,59 +1747,77 @@ if (acquiredSingleInstanceLock) {
     ipcMain.handle(
       'backup:export-package',
       async (
-        _event,
+        event,
         options?: { defaultDir?: string; rendererPrefs?: BackupRendererPrefs },
-      ) => {
-        leaseManager?.assertCanHumanEdit('backup:export-package');
-        const targetPath = await resolveTargetBackupPath(options?.defaultDir, 'zip');
-        if (!targetPath) {
-          return { canceled: true, secretsExcluded: true as const };
-        }
-        leaseManager?.assertCanHumanEdit('backup:export-package');
-        return backupService.exportBackupPackage({
-          targetPath,
-          rendererPrefs: options?.rendererPrefs,
-        });
-      },
+      ) =>
+        runExclusiveBackupOp(async () => {
+          leaseManager?.assertCanHumanEdit('backup:export-package');
+          const targetPath = await resolveTargetBackupPath(event.sender, options?.defaultDir, 'zip');
+          if (!targetPath) {
+            return { canceled: true, secretsExcluded: true as const };
+          }
+          leaseManager?.assertCanHumanEdit('backup:export-package');
+          return backupService.exportBackupPackage({
+            targetPath,
+            rendererPrefs: options?.rendererPrefs,
+          });
+        }),
     );
 
     ipcMain.handle(
       'backup:export-json',
-      async (_event, options?: { defaultDir?: string }) => {
-        leaseManager?.assertCanHumanEdit('backup:export-json');
-        const targetPath = await resolveTargetBackupPath(options?.defaultDir, 'json');
-        if (!targetPath) {
-          return { canceled: true, secretsExcluded: true as const };
-        }
-        leaseManager?.assertCanHumanEdit('backup:export-json');
-        return backupService.exportJsonSnapshot({ targetPath });
-      },
+      async (event, options?: { defaultDir?: string }) =>
+        runExclusiveBackupOp(async () => {
+          leaseManager?.assertCanHumanEdit('backup:export-json');
+          const targetPath = await resolveTargetBackupPath(event.sender, options?.defaultDir, 'json');
+          if (!targetPath) {
+            return { canceled: true, secretsExcluded: true as const };
+          }
+          leaseManager?.assertCanHumanEdit('backup:export-json');
+          return backupService.exportJsonSnapshot({ targetPath });
+        }),
     );
 
-    ipcMain.handle('backup:pick-and-inspect', async () => {
-      const { canceled, filePaths } = await dialog.showOpenDialog({
-        properties: ['openFile'],
-        filters: [
-          { name: 'LifeManager 备份文件', extensions: ['zip', 'json'] },
-          { name: '所有文件', extensions: ['*'] },
-        ],
-      });
-      if (canceled || !Array.isArray(filePaths) || filePaths.length === 0) {
-        return null;
-      }
-      return backupService.inspectBackupFile(filePaths[0]);
-    });
+    ipcMain.handle('backup:pick-and-inspect', async (event) =>
+      runExclusiveBackupOp(async () => {
+        const { canceled, filePaths } = await runExclusiveDialog(
+          event.sender,
+          (parent) =>
+            parent
+              ? dialog.showOpenDialog(parent, {
+                  properties: ['openFile'],
+                  filters: [
+                    { name: 'LifeManager 备份文件', extensions: ['zip', 'json'] },
+                    { name: '所有文件', extensions: ['*'] },
+                  ],
+                })
+              : dialog.showOpenDialog({
+                  properties: ['openFile'],
+                  filters: [
+                    { name: 'LifeManager 备份文件', extensions: ['zip', 'json'] },
+                    { name: '所有文件', extensions: ['*'] },
+                  ],
+                }),
+          { canceled: true, filePaths: [] as string[] },
+        );
+        if (canceled || !Array.isArray(filePaths) || filePaths.length === 0) {
+          return null;
+        }
+        return backupService.inspectBackupFile(filePaths[0]);
+      }),
+    );
 
     ipcMain.handle(
       'backup:restore-package',
-      async (_event, payload: { filePath: string }) => {
-        const filePath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : '';
-        if (!filePath) {
-          throw new Error('请选择有效的备份文件路径');
-        }
-        leaseManager?.assertCanHumanEdit('backup:restore-package');
-        return backupService.restoreBackupFile(filePath);
-      },
+      async (_event, payload: { filePath: string }) =>
+        runExclusiveBackupOp(async () => {
+          const filePath = typeof payload?.filePath === 'string' ? payload.filePath.trim() : '';
+          if (!filePath) {
+            throw new Error('请选择有效的备份文件路径');
+          }
+          leaseManager?.assertCanHumanEdit('backup:restore-package');
+          return backupService.restoreBackupFile(filePath);
+        }),
     );
   }
 
@@ -1949,6 +2113,13 @@ app.on('before-quit', (event) => {
   }
 
   isAppQuitting = true;
+  if (uiZoomPersistTimer) {
+    clearTimeout(uiZoomPersistTimer);
+    uiZoomPersistTimer = null;
+  }
+  void flushUiZoomFactorPersist().catch((error) => {
+    console.error('Failed to flush pending uiZoomFactor on quit:', error);
+  });
   setDBExternalWriteLeaseGuard(null);
   setNotesExternalWriteLeaseGuard(null);
   setJournalExternalWriteLeaseGuard(null);

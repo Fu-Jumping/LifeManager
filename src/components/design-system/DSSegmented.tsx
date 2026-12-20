@@ -131,7 +131,7 @@ export function DSSegmented<T extends string = string>({
       : (enabledIndexes[0] ?? -1);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (disabled || enabledIndexes.length === 0) return;
+    if (disabled || enabledIndexes.length === 0 || event.repeat) return;
     if (!NAV_KEYS.includes(event.key as (typeof NAV_KEYS)[number])) return;
 
     const currentPosition = enabledIndexes.indexOf(selectedIndex);
@@ -151,7 +151,10 @@ export function DSSegmented<T extends string = string>({
     const targetIndex = enabledIndexes[targetPosition];
     event.preventDefault();
     itemRefs.current[targetIndex]?.focus();
-    onChange?.(options[targetIndex].value);
+    const nextValue = options[targetIndex].value;
+    if (nextValue !== value) {
+      onChange?.(nextValue);
+    }
   };
 
   return (
@@ -189,7 +192,7 @@ export function DSSegmented<T extends string = string>({
           testId={option.testId}
           ariaControls={option.ariaControls}
           onClick={() => {
-            if (disabled || option.disabled) return;
+            if (disabled || option.disabled || option.value === value) return;
             onChange?.(option.value);
           }}
         >

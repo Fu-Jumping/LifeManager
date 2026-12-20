@@ -41,6 +41,8 @@ export interface PaperModalProps {
   destroyOnHidden?: boolean;
   maskClosable?: boolean;
   keyboard?: boolean;
+  /** 保存/处理中禁止通过关闭按钮、蒙层或 Esc 关闭弹窗 */
+  closeDisabled?: boolean;
   dataTestId?: string;
   zIndex?: number;
   closeLabel?: string;
@@ -184,6 +186,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   destroyOnHidden = true,
   maskClosable = true,
   keyboard = true,
+  closeDisabled = false,
   dataTestId,
   zIndex,
   closeLabel = '关闭弹窗',
@@ -200,7 +203,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   const closeMotionFrameRef = useRef<number | null>(null);
   const measureFrameRef = useRef<number | null>(null);
   const heightTransitionReadyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const prevOpenRef = useRef(open);
+  const isClosingRef = useRef(false);
   const [isPresented, setIsPresented] = useState(open);
   const [isClosing, setIsClosing] = useState(false);
   const [isCloseActive, setIsCloseActive] = useState(false);
@@ -283,44 +286,14 @@ export const PaperModal: React.FC<PaperModalProps> = ({
   }, []);
 
   const requestClose = useCallback(() => {
-    if (isClosing) return;
+    if (closeDisabled || isClosingRef.current || !open) return;
     if (onBeforeClose && onBeforeClose() === false) return;
-
-    if (prefersReducedMotion()) {
-      clearCloseTimer();
-      setIsClosing(false);
-      setIsCloseActive(false);
-      onClose();
-      return;
-    }
-
-    setIsPresented(true);
-    setIsClosing(true);
-    setIsCloseActive(false);
-    clearCloseTimer();
-    closeActivateTimerRef.current = setTimeout(() => {
-      closeActivateTimerRef.current = null;
-      setIsCloseActive(true);
-    }, PAPER_MODAL_CLOSE_ACTIVATE_MS);
-    closeTimerRef.current = setTimeout(() => {
-      closeTimerRef.current = null;
-      clearCloseMotionFrame();
-      clearCloseMotionStyle();
-      onClose();
-      setIsPresented(false);
-      setIsClosing(false);
-      setIsCloseActive(false);
-    }, PAPER_MODAL_CLOSE_MOTION_MS);
-  }, [clearCloseMotionFrame, clearCloseMotionStyle, clearCloseTimer, isClosing, onBeforeClose, onClose, prefersReducedMotion]);
+    onClose();
+  }, [closeDisabled, onBeforeClose, onClose, open]);
 
   useEffect(() => {
-    const prevOpen = prevOpenRef.current;
-    prevOpenRef.current = open;
-    const reopened = !prevOpen && open;
-
     if (open) {
-      if (!reopened && isClosing && closeTimerRef.current) return;
-
+      isClosingRef.current = false;
       clearCloseTimer();
       clearCloseMotionStyle();
       setIsPresented(true);
@@ -329,9 +302,15 @@ export const PaperModal: React.FC<PaperModalProps> = ({
       return;
     }
 
-    if (!isPresented || isClosing) return;
+    if (!isPresented || isClosingRef.current) return;
+
+    const activeElement = typeof document !== 'undefined' ? document.activeElement : null;
+    if (activeElement instanceof HTMLElement && shellRef.current?.contains(activeElement)) {
+      activeElement.blur();
+    }
 
     if (prefersReducedMotion()) {
+      isClosingRef.current = false;
       clearCloseTimer();
       clearCloseMotionStyle();
       setIsClosing(false);
@@ -340,6 +319,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
       return;
     }
 
+    isClosingRef.current = true;
     setIsClosing(true);
     setIsCloseActive(false);
     clearCloseTimer();
@@ -349,13 +329,14 @@ export const PaperModal: React.FC<PaperModalProps> = ({
     }, PAPER_MODAL_CLOSE_ACTIVATE_MS);
     closeTimerRef.current = setTimeout(() => {
       closeTimerRef.current = null;
+      isClosingRef.current = false;
       clearCloseMotionFrame();
       clearCloseMotionStyle();
       setIsPresented(false);
       setIsClosing(false);
       setIsCloseActive(false);
     }, PAPER_MODAL_CLOSE_MOTION_MS);
-  }, [clearCloseMotionFrame, clearCloseMotionStyle, clearCloseTimer, isClosing, isPresented, open, prefersReducedMotion]);
+  }, [clearCloseMotionFrame, clearCloseMotionStyle, clearCloseTimer, isPresented, open, prefersReducedMotion]);
 
   useEffect(() => {
     if (!isCloseActive || prefersReducedMotion() || typeof window === 'undefined') return undefined;
@@ -484,7 +465,18 @@ export const PaperModal: React.FC<PaperModalProps> = ({
     return undefined;
   }, [open]);
 
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+    if (isClosing || !open) {
+      shell.setAttribute('inert', '');
+    } else {
+      shell.removeAttribute('inert');
+    }
+  }, [isClosing, open, isPresented]);
+
   useEffect(() => () => {
+    isClosingRef.current = false;
     clearCloseTimer();
     clearCloseMotionStyle();
     clearMeasureFrame();
@@ -495,6 +487,12 @@ export const PaperModal: React.FC<PaperModalProps> = ({
     ? { '--paper-modal-measured-height': `${measuredHeight}px`, height: `${measuredHeight}px` }
     : undefined;
   const antModalTransitionName = open ? PAPER_MODAL_MOTION_NAME : '';
+  const isInteractiveBlocked = isClosing || !open;
+  const blockClosingInteraction = useCallback((event: React.SyntheticEvent) => {
+    if (!isInteractiveBlocked) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, [isInteractiveBlocked]);
 
   return (
     <Modal
@@ -505,8 +503,8 @@ export const PaperModal: React.FC<PaperModalProps> = ({
       width={resolvedWidth}
       centered
       destroyOnHidden={destroyOnHidden}
-      maskClosable={maskClosable}
-      keyboard={keyboard}
+      maskClosable={closeDisabled ? false : maskClosable}
+      keyboard={closeDisabled ? false : keyboard}
       closable={false}
       zIndex={resolvedZIndex}
       transitionName={antModalTransitionName}
@@ -536,6 +534,10 @@ export const PaperModal: React.FC<PaperModalProps> = ({
         )}
         data-testid={dataTestId || 'paper-modal-shell'}
         style={shellStyle}
+        aria-hidden={isInteractiveBlocked || undefined}
+        onKeyDownCapture={isInteractiveBlocked ? blockClosingInteraction : undefined}
+        onKeyUpCapture={isInteractiveBlocked ? blockClosingInteraction : undefined}
+        onClickCapture={isInteractiveBlocked ? blockClosingInteraction : undefined}
       >
         <header ref={headerRef} className="paper-modal__header">
           <div className="paper-modal__title-group">
@@ -557,6 +559,7 @@ export const PaperModal: React.FC<PaperModalProps> = ({
                 shape="rounded"
                 iconOnly
                 icon={<FigmaIcon name="close" size={14} />}
+                disabled={closeDisabled}
                 onClick={requestClose}
                 aria-label={closeLabel}
                 className="paper-modal__header-action paper-modal__header-action--close"

@@ -74,6 +74,8 @@ export interface FocusSessionSnapshot {
   lastStopSaved?: boolean;
   /** 番茄钟循环跨轮累计的专注毫秒数（休息段保留、手动停止或整场完成归零）。 */
   cumulativeFocusMs?: number;
+  /** 主进程每次发布递增的单调序号，供主窗/悬浮窗丢弃乱序返回的旧 snapshot。 */
+  seq?: number;
 }
 
 export interface FocusSessionStopOptions {

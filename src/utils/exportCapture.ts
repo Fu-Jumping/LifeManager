@@ -164,26 +164,59 @@ const inlineSvgComputedColors = (rootElement: HTMLElement, doc: Document) => {
 // html2canvas 在渲染前无条件解析原文档 html/body 的计算背景色（bQ）；
 // 外壳底色（--lm-sidebar-bg 等 CSS Color 4 变量）的计算值是 color(srgb …)，
 // 它解析不了会中断整次导出。截图期间把两处内联背景烘焙为同色 rgba（视觉不变），结束即恢复。
+let backgroundFreezeCount = 0;
+let backgroundFreezeSnapshots: Array<{
+  root: HTMLElement;
+  previousInline: string;
+  previousTransition: string;
+}> = [];
+
 const freezeDocumentBackground = (): (() => void) => {
-  const roots: Array<HTMLElement> = [document.documentElement, document.body];
-  const restores: Array<() => void> = [];
+  if (backgroundFreezeCount === 0) {
+    const roots: Array<HTMLElement> = [document.documentElement, document.body];
+    backgroundFreezeSnapshots = roots
+      .filter((root): root is HTMLElement => Boolean(root))
+      .map((root) => {
+        const snapshot = {
+          root,
+          previousInline: root.style.background,
+          previousTransition: root.style.transition,
+        };
+        const computedBackground = getComputedStyle(root).backgroundColor;
+        // body 有 background-color 过渡（index.css 0.3s）：写内联后 computed 会停在
+        // 过渡插值帧（仍是 color(srgb …) 形式），必须同时关掉过渡让 computed 立即落纯色。
+        root.style.transition = 'none';
+        root.style.backgroundColor = neutralizeCssColorFunctions(computedBackground);
+        return snapshot;
+      });
+  }
+  backgroundFreezeCount += 1;
 
-  roots.forEach((root) => {
-    if (!root) return;
-    const previousInline = root.style.background;
-    const previousTransition = root.style.transition;
-    const computedBackground = getComputedStyle(root).backgroundColor;
-    // body 有 background-color 过渡（index.css 0.3s）：写内联后 computed 会停在
-    // 过渡插值帧（仍是 color(srgb …) 形式），必须同时关掉过渡让 computed 立即落纯色。
-    root.style.transition = 'none';
-    root.style.backgroundColor = neutralizeCssColorFunctions(computedBackground);
-    restores.push(() => {
-      root.style.background = previousInline;
-      root.style.transition = previousTransition;
-    });
-  });
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    backgroundFreezeCount = Math.max(0, backgroundFreezeCount - 1);
+    if (backgroundFreezeCount === 0) {
+      const snapshots = backgroundFreezeSnapshots;
+      backgroundFreezeSnapshots = [];
+      snapshots.forEach(({ root, previousInline, previousTransition }) => {
+        root.style.background = previousInline;
+        root.style.transition = previousTransition;
+      });
+    }
+  };
+};
 
-  return () => restores.forEach((restore) => restore());
+let exportCaptureQueue: Promise<unknown> = Promise.resolve();
+
+const enqueueExportCapture = <T>(task: () => Promise<T>): Promise<T> => {
+  const next = exportCaptureQueue.catch(() => undefined).then(() => task());
+  exportCaptureQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
 };
 
 // Leave headroom under Chromium's ~2^28 pixel canvas area cap.
@@ -262,10 +295,10 @@ export const waitForExportCaptureReady = async (
   }
 };
 
-export const captureElementToPngDataUrl = async (
+export const captureElementToPngDataUrl = (
   element: HTMLElement,
   options: ExportCaptureOptions = {},
-) => {
+) => enqueueExportCapture(async () => {
   const { frameCount = DEFAULT_FRAME_COUNT } = options;
   const html2canvasOptions = (options.html2canvas ?? {}) as Html2CanvasOptions;
   const userOnclone = html2canvasOptions.onclone;
@@ -390,7 +423,7 @@ export const captureElementToPngDataUrl = async (
       exportHost?.removeAttribute(EXPORT_CAPTURE_HOST_ACTIVE_ATTR);
     }
   }
-};
+});
 
 const resolveDefaultBackgroundColor = (element: HTMLElement): string => {
   if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {

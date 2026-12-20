@@ -11,6 +11,7 @@ export interface DSGhostButtonProps extends Omit<React.ButtonHTMLAttributes<HTML
   iconOnly?: boolean;
   icon?: React.ReactNode | FigmaIconName;
   active?: boolean;
+  loading?: boolean;
 }
 
 const GHOST_ICON_SIZE: Record<DSControlSize, number> = {
@@ -29,6 +30,7 @@ export const DSGhostButton = React.forwardRef<HTMLButtonElement, DSGhostButtonPr
       iconOnly = false,
       icon,
       active = false,
+      loading = false,
       disabled,
       className,
       children,
@@ -36,18 +38,20 @@ export const DSGhostButton = React.forwardRef<HTMLButtonElement, DSGhostButtonPr
     },
     ref
   ) {
-    const iconNode =
-      typeof icon === 'string' ? (
-        <FigmaIcon name={icon as FigmaIconName} size={GHOST_ICON_SIZE[size]} />
-      ) : (
-        icon
-      );
+    const iconNode = loading ? (
+      <FigmaIcon name="loader" size={GHOST_ICON_SIZE[size]} spin />
+    ) : typeof icon === 'string' ? (
+      <FigmaIcon name={icon as FigmaIconName} size={GHOST_ICON_SIZE[size]} />
+    ) : (
+      icon
+    );
 
     return (
       <button
         ref={ref}
         type={htmlType}
-        disabled={disabled}
+        disabled={disabled || loading}
+        aria-busy={loading || undefined}
         className={[
           'lm-ds-ghost-btn',
           `lm-ds-ghost-btn--${size}`,
