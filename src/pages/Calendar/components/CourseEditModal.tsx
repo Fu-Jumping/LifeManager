@@ -178,19 +178,44 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
     try {
       const values = await form.validateFields();
 
-      const schedules: CourseSchedule[] = values.schedule.map((schedule: any) => ({
-        id: schedule.id || uuidv4(),
-        dayOfWeek: schedule.dayOfWeek,
-        startTime: schedule.timeRange[0].format('HH:mm'),
-        endTime: schedule.timeRange[1].format('HH:mm'),
-        location:
-          schedule.locationBuilding || schedule.locationRoom
-            ? `${schedule.locationBuilding || ''} ${schedule.locationRoom || ''}`.trim()
-            : undefined,
-        weekType: schedule.weekType,
-        startWeek: schedule.startWeek,
-        endWeek: schedule.endWeek,
-      }));
+      const schedules: CourseSchedule[] = values.schedule.map((schedule: {
+        id?: string;
+        dayOfWeek: number;
+        timeRange: [dayjs.Dayjs, dayjs.Dayjs];
+        locationBuilding?: string;
+        locationRoom?: string;
+        weekType: CourseSchedule['weekType'];
+        startWeek: number;
+        endWeek: number;
+      }) => {
+        const start = schedule.timeRange?.[0];
+        const end = schedule.timeRange?.[1];
+        if (!dayjs.isDayjs(start) || !start.isValid() || !dayjs.isDayjs(end) || !end.isValid()) {
+          throw new Error('请选择有效的上课时间段');
+        }
+        if (
+          !Number.isInteger(schedule.startWeek)
+          || !Number.isInteger(schedule.endWeek)
+          || schedule.startWeek < 1
+          || schedule.endWeek < schedule.startWeek
+          || schedule.endWeek > maxScheduleWeek
+        ) {
+          throw new Error('周次必须为有效整数范围');
+        }
+        return {
+          id: schedule.id || uuidv4(),
+          dayOfWeek: schedule.dayOfWeek,
+          startTime: start.format('HH:mm'),
+          endTime: end.format('HH:mm'),
+          location:
+            schedule.locationBuilding || schedule.locationRoom
+              ? `${schedule.locationBuilding || ''} ${schedule.locationRoom || ''}`.trim()
+              : undefined,
+          weekType: schedule.weekType,
+          startWeek: schedule.startWeek,
+          endWeek: schedule.endWeek,
+        };
+      });
 
       const nowIso = new Date().toISOString();
       const targetCourse = course ?? snapshotCourse;
@@ -459,6 +484,9 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                                 if (!Array.isArray(value) || value.length !== 2 || !value[0] || !value[1]) {
                                   return Promise.resolve();
                                 }
+                                if (!dayjs.isDayjs(value[0]) || !value[0].isValid() || !dayjs.isDayjs(value[1]) || !value[1].isValid()) {
+                                  return Promise.reject(new Error('请选择有效的时间段'));
+                                }
                                 const startMin = (value[0].hour() * 60) + value[0].minute();
                                 const endMin = (value[1].hour() * 60) + value[1].minute();
                                 if (endMin <= startMin) {
@@ -493,12 +521,23 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                           {...restField}
                           name={[name, 'startWeek']}
                           initialValue={DEFAULT_COURSE_START_WEEK}
-                          rules={[{ required: true, message: '请输入开始周' }]}
+                          rules={[
+                            { required: true, message: '请输入开始周' },
+                            {
+                              validator(_, value) {
+                                if (value !== undefined && value !== null && !Number.isInteger(value)) {
+                                  return Promise.reject(new Error('周次必须为整数'));
+                                }
+                                return Promise.resolve();
+                              },
+                            },
+                          ]}
                           style={{ marginBottom: 0 }}
                         >
                           <InputNumber
                             min={1}
                             max={maxScheduleWeek}
+                            precision={0}
                             size="small"
                             style={{ width: 60 }}
                             className="course-edit-week-input"
@@ -514,6 +553,9 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                             { required: true, message: '请输入结束周' },
                             ({ getFieldValue }) => ({
                               validator(_, value) {
+                                if (value !== undefined && value !== null && !Number.isInteger(value)) {
+                                  return Promise.reject(new Error('周次必须为整数'));
+                                }
                                 const startWeek = getFieldValue(['schedule', name, 'startWeek']);
                                 if (
                                   typeof startWeek === 'number'
@@ -531,6 +573,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
                           <InputNumber
                             min={1}
                             max={maxScheduleWeek}
+                            precision={0}
                             size="small"
                             style={{ width: 60 }}
                             className="course-edit-week-input"

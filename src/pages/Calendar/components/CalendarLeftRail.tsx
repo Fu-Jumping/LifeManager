@@ -3,6 +3,7 @@ import dayjs from 'dayjs';
 import type { Course, CourseException, Semester, Task, TaskOccurrenceRecord } from '../../../types';
 import { type CalendarLayerKey, CAL_LAYERS, sceneColor, layerOfTask } from './calendarLayers';
 import { getSemesterWeek, isCourseScheduleActiveInSemesterWeek, resolveActiveCourseSessionsForWeek } from '../utils';
+import { clearActiveTaskDragPayload, setActiveTaskDragPayload } from '../utils/taskDragState';
 import { resolveTasksForDateRange } from '../../../services/recurringTasks';
 import { resolveLogicalDate } from '../../../utils/logicalDate';
 import { useTransientScrollbar } from '../../../hooks/useTransientScrollbar';
@@ -74,11 +75,13 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
 
   useEffect(() => {
     const clearBodyDragging = () => {
+      clearActiveTaskDragPayload();
       document.body.classList.remove('is-cal-dragging');
     };
     window.addEventListener('dragend', clearBodyDragging);
     return () => {
       window.removeEventListener('dragend', clearBodyDragging);
+      clearActiveTaskDragPayload();
       document.body.classList.remove('is-cal-dragging');
     };
   }, []);
@@ -100,7 +103,7 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
     const base = allTasks.filter((task) => !task.deletedAt && task.dateMode !== 'recurring');
     const recurring = resolveTasksForDateRange({ tasks: allTasks, taskOccurrences }, { startDate: startStr, endDate: endStr, startOfWeek });
     return [...base, ...recurring];
-  }, [allTasks, rows, taskOccurrences, weekTasks]);
+  }, [allTasks, rows, startOfWeek, taskOccurrences, weekTasks]);
 
   const cancelledCourseKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -259,17 +262,20 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
                 }
               }}
               onDragStart={(event) => {
-                event.dataTransfer.effectAllowed = 'copy';
-                event.dataTransfer.setData('application/x-lifemanager-task', JSON.stringify({
+                const payload = {
                   taskId: task.id,
                   duration: clampNumber(Math.round(task.estimatedTime || 45), 15, 180),
                   title: task.title,
-                }));
+                };
+                setActiveTaskDragPayload(payload);
+                event.dataTransfer.effectAllowed = 'copy';
+                event.dataTransfer.setData('application/x-lifemanager-task', JSON.stringify(payload));
                 event.dataTransfer.setData('text/plain', task.id);
                 event.currentTarget.classList.add('is-dragging');
                 document.body.classList.add('is-cal-dragging');
               }}
               onDragEnd={(event) => {
+                clearActiveTaskDragPayload();
                 event.currentTarget.classList.remove('is-dragging');
                 document.body.classList.remove('is-cal-dragging');
               }}

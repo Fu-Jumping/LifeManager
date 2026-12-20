@@ -12,6 +12,7 @@ import type {
   AgentToolValidationResult,
 } from './toolContract';
 import { resolveLogicalTodayDate } from './readTools';
+import { isCourseVisibleInSemester } from '../../../src/shared/courseVisibility';
 import { resolveSemesterWeekNumber } from '../../../src/utils/semesterWeek';
 import {
   CORRELATION_DIRECTION_LABELS,
@@ -492,13 +493,9 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
       const activeSemester = selectActiveSemester(snapshot.semesters ?? []);
       const startOfWeek = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
 
-      const activeCourses = (snapshot.courses ?? []).filter((course) => {
-        if (!isNotDeleted(course)) return false;
-        if (activeSemester && course.semesterId && course.semesterId !== activeSemester.id) {
-          return false;
-        }
-        return true;
-      });
+      const activeCourses = (snapshot.courses ?? []).filter((course) =>
+        isCourseVisibleInSemester(course, activeSemester, snapshot.semesters ?? []),
+      );
 
       const activeExceptions = (snapshot.courseExceptions ?? []).filter((ex) => isNotDeleted(ex));
       const exceptionsByDateAndCourse = new Map<string, CourseException[]>();
@@ -547,7 +544,7 @@ export const createSignatureTools = (deps: SignatureToolsDeps): AgentRegisteredT
           for (const course of activeCourses) {
             const exceptions = exceptionsByDateAndCourse.get(`${date}::${course.id}`) ?? [];
             const isCancelled = exceptions.some((ex) => ex.type === 'cancel');
-            const modifyException = exceptions.find((ex) => ex.type === 'modify');
+            const modifyException = [...exceptions].reverse().find((ex) => ex.type === 'modify');
 
             for (const slot of course.schedule ?? []) {
               const weekdayMatches = slot.dayOfWeek === isoWeekday

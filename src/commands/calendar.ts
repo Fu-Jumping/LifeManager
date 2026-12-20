@@ -4,6 +4,7 @@ import {
   calendarRepository,
   type CalendarRepository,
 } from '../repositories/calendarRepository';
+import { isValidCalendarDate } from '../utils/logicalDate';
 import { invalidateRawDbSnapshot } from '../services/dbSnapshot';
 import { enqueueCollectionOp } from '../utils/commandQueue';
 
@@ -114,7 +115,9 @@ const normalizeCourseExceptionForSave = (
   ...courseException,
   createdAt: courseException.createdAt ?? existingCourseException?.createdAt ?? nowIso,
   updatedAt: nowIso,
-  deletedAt: courseException.deletedAt ?? existingCourseException?.deletedAt ?? null,
+  deletedAt: courseException.deletedAt !== undefined
+    ? courseException.deletedAt
+    : existingCourseException?.deletedAt ?? null,
 });
 
 export const createCalendarCommands = (
@@ -127,6 +130,13 @@ export const createCalendarCommands = (
     nowIso = new Date().toISOString(),
     options?: { rejectIfDeleted?: boolean },
   ): Promise<SaveCourseResult> => enqueueCollectionOp('courses', async () => {
+    const trimmedName = course.name.trim();
+    if (!trimmedName) {
+      throw new Error('课程名称不能为空');
+    }
+    if (!Array.isArray(course.schedule)) {
+      throw new Error('课程安排格式无效');
+    }
     if (!deps.calendarRepository) {
       invalidateRawDbSnapshot();
     }
@@ -232,7 +242,7 @@ export const createCalendarCommands = (
   });
 
   const isSingleSlotExceptionType = (type: CourseException['type']) =>
-    type === 'cancel' || type === 'note';
+    type === 'cancel' || type === 'note' || type === 'modify';
 
   const saveCourseException = (
     courseException: Omit<CourseException, 'createdAt' | 'updatedAt' | 'deletedAt'> &
@@ -267,9 +277,11 @@ export const createCalendarCommands = (
     );
     const created = !existingCourseException;
     const duplicateSlotIds = new Set(
-      sameSlotActive
-        .filter((item) => item.id !== normalizedCourseException.id)
-        .map((item) => item.id),
+      normalizedCourseException.deletedAt == null
+        ? sameSlotActive
+            .filter((item) => item.id !== normalizedCourseException.id)
+            .map((item) => item.id)
+        : [],
     );
     const nextCourseExceptions = existingCourseException
       ? courseExceptions.map((item) => {
@@ -359,26 +371,38 @@ export const createCalendarCommands = (
     input: SaveSemesterConfigInput,
     nowIso = new Date().toISOString(),
   ): Promise<SaveSemesterConfigResult> => enqueueCollectionOp('semesters', async () => {
+    const trimmedName = input.name.trim();
+    if (!trimmedName) {
+      throw new Error('学期名称不能为空');
+    }
+    if (!isValidCalendarDate(input.startDate)) {
+      throw new Error('学期开始日期无效（需要 YYYY-MM-DD 有效日期）');
+    }
+    if (!Number.isInteger(input.totalWeeks) || input.totalWeeks < 1 || input.totalWeeks > 52) {
+      throw new Error('学期总周数必须是 1 到 52 之间的整数');
+    }
     if (!deps.calendarRepository) {
       invalidateRawDbSnapshot();
     }
     const semesters = await repository.readSemesters();
     const targetId = input.id ?? uuidv4();
     const existingSemester = semesters.find((semester) => semester.id === targetId);
-    const shouldBeCurrent = input.isCurrent ?? true;
+    const nextDeletedAt = input.deletedAt !== undefined
+      ? input.deletedAt
+      : existingSemester?.deletedAt ?? null;
+    const isSavedActive = nextDeletedAt == null;
+    const shouldBeCurrent = isSavedActive && (input.isCurrent ?? true);
     const normalizedSemester: Semester = {
       ...(existingSemester ?? {}),
       id: targetId,
-      name: input.name,
+      name: trimmedName,
       startDate: input.startDate,
       totalWeeks: input.totalWeeks,
       isCurrent: shouldBeCurrent,
       createdAt: existingSemester?.createdAt ?? nowIso,
       updatedAt: nowIso,
       // 与 wellness 保存命令同一约定：显式传入 deletedAt（含 null）时按传入值清写。
-      deletedAt: input.deletedAt !== undefined
-        ? input.deletedAt
-        : existingSemester?.deletedAt ?? null,
+      deletedAt: nextDeletedAt,
     };
 
     const nextSemesters = semesters.map((semester) => {

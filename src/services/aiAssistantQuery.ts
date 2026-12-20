@@ -13,6 +13,7 @@ import { getTaskDateRangeViews } from './recurringTaskRangeSummary';
 import { describeRecordDensity, summarizeRecordDensity } from './recordDensity';
 import { QUERY_EXCLUSION_ADVICE_OR_RECALL_PATTERN } from './aiChat/intentVocabulary';
 import { isValidCalendarDate } from '../utils/logicalDate';
+import { isCourseVisibleInSemester } from '../shared/courseVisibility';
 import { resolveSemesterWeekNumber } from '../utils/semesterWeek';
 
 export interface AIAssistantQueryInput {
@@ -763,14 +764,17 @@ const resolveCourseQuery = (
     });
 
   const segments: { startTime: string; line: string }[] = [];
+  const startOfWeek = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
   snapshot.courses
-    .filter((course) => !course.deletedAt)
+    .filter((course) => isCourseVisibleInSemester(course, null, snapshot.semesters))
     .forEach((course) => {
       const semester = semesterById.get(course.semesterId);
-      const startOfWeek = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
       const weekNumber = semester
         ? resolveSemesterWeekNumber(semester.startDate, date, startOfWeek)
         : null;
+      if (semester && weekNumber === null) {
+        return;
+      }
       if (semester && weekNumber !== null && (weekNumber < 1 || (semester.totalWeeks > 0 && weekNumber > semester.totalWeeks))) {
         return;
       }
@@ -793,8 +797,8 @@ const resolveCourseQuery = (
           return;
         }
 
-        const modify = exceptions.find((exception) => exception.type === 'modify');
-        const note = modify?.note ?? exceptions.find((exception) => exception.type === 'note')?.note;
+        const modify = [...exceptions].reverse().find((exception) => exception.type === 'modify');
+        const note = modify?.note ?? [...exceptions].reverse().find((exception) => exception.type === 'note')?.note;
         const startTime = modify?.newStartTime ?? schedule.startTime;
         const endTime = modify?.newEndTime ?? schedule.endTime;
         const location = modify?.newLocation ?? schedule.location ?? course.defaultLocation ?? '';

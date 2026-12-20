@@ -22,6 +22,11 @@ import {
   taskMatchesDate,
 } from '../../utils';
 import { type CalendarLayerKey, layerOfTask, sceneColor } from '../calendarLayers';
+import {
+  clearActiveTaskDragPayload,
+  getActiveTaskDragPayload,
+  setActiveTaskDragPayload,
+} from '../../utils/taskDragState';
 import { FigmaIcon } from '../../../../components/design-system';
 
 dayjs.extend(isoWeek);
@@ -98,10 +103,12 @@ type BlockItem = {
   displayTimeText?: string;
   compactTimeText?: string;
   overnightLabel?: string;
+  sessionDate?: string;
 };
 
 const parseMinutes = parseTimeToMinutes;
 const formatMinutes = formatMinutesToHHMM;
+const formatEdgeMinutes = (value: number): string => (value === 24 * 60 ? '24:00' : formatMinutes(value));
 
 const snapMinutes = (value: number): number => Math.round(value / SNAP_MINUTES) * SNAP_MINUTES;
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
@@ -112,23 +119,25 @@ const layoutItems = (items: BlockItem[]): BlockItem[] => {
   let cluster: { end: number; items: BlockItem[] } | null = null;
 
   sorted.forEach((item) => {
+    const effectiveEnd = Math.max(item.endMin, item.startMin + 1);
     if (!cluster || item.startMin >= cluster.end) {
-      cluster = { end: item.endMin, items: [] };
+      cluster = { end: effectiveEnd, items: [] };
       clusters.push(cluster);
     }
     cluster.items.push(item);
-    cluster.end = Math.max(cluster.end, item.endMin);
+    cluster.end = Math.max(cluster.end, effectiveEnd);
   });
 
   clusters.forEach((group) => {
     const columnEnds: number[] = [];
     group.items.forEach((item) => {
+      const effectiveEnd = Math.max(item.endMin, item.startMin + 1);
       let column = columnEnds.findIndex((end) => end <= item.startMin);
       if (column === -1) {
-        columnEnds.push(item.endMin);
+        columnEnds.push(effectiveEnd);
         column = columnEnds.length - 1;
       } else {
-        columnEnds[column] = item.endMin;
+        columnEnds[column] = effectiveEnd;
       }
       item.col = column;
     });
@@ -188,6 +197,7 @@ const WeekView: React.FC<WeekViewProps> = ({
 
   useEffect(() => {
     const clearDragVisuals = () => {
+      clearActiveTaskDragPayload();
       setDropGhost(null);
       gridRef.current?.querySelectorAll('.is-drop-target').forEach((el) => {
         el.classList.remove('is-drop-target');
@@ -290,17 +300,22 @@ const WeekView: React.FC<WeekViewProps> = ({
     event.preventDefault();
     setDropGhost(null);
     event.currentTarget.classList.remove('is-drop-target');
-    const raw = event.dataTransfer.getData(TASK_DRAG_MIME) || event.dataTransfer.getData('text/plain');
-    if (!raw) return;
+    const activePayload = getActiveTaskDragPayload();
+    const raw = event.dataTransfer.getData(TASK_DRAG_MIME);
+    clearActiveTaskDragPayload();
+    if (!raw && !activePayload) return;
     let payload: { taskId?: string; duration?: number } | null = null;
-    try {
-      payload = JSON.parse(raw);
-    } catch {
-      payload = { taskId: raw };
+    if (raw) {
+      try {
+        payload = JSON.parse(raw);
+      } catch {
+        payload = null;
+      }
     }
-    const taskId = payload?.taskId;
+    const resolvedPayload = payload?.taskId ? payload : activePayload;
+    const taskId = typeof resolvedPayload?.taskId === 'string' ? resolvedPayload.taskId.trim() : '';
     if (!taskId) return;
-    const duration = clamp(snapMinutes(Number(payload?.duration) || 45), 15, (24 * 60) - 15);
+    const duration = clamp(snapMinutes(Number(resolvedPayload?.duration) || 45), 15, (24 * 60) - 15);
     const anchor = snapMinutes(minutesFromY(event.currentTarget, event.clientY));
     const maxStart = Math.max(startHour * 60, (endHour * 60) - SNAP_MINUTES);
     const start = clamp(anchor, startHour * 60, maxStart);
@@ -315,17 +330,22 @@ const WeekView: React.FC<WeekViewProps> = ({
 
   const handleLaneDragOver = (event: React.DragEvent<HTMLDivElement>, dateStr: string) => {
     const types = Array.from(event.dataTransfer.types);
-    if (!types.includes(TASK_DRAG_MIME) && !types.includes('text/plain')) return;
+    const activePayload = getActiveTaskDragPayload();
+    if (!types.includes(TASK_DRAG_MIME) && !activePayload) return;
     event.preventDefault();
     event.currentTarget.classList.add('is-drop-target');
-    let duration = 45;
-    let title = '任务';
-    try {
-      const payload = JSON.parse(event.dataTransfer.getData(TASK_DRAG_MIME));
-      duration = clamp(snapMinutes(Number(payload.duration) || 45), 15, (24 * 60) - 15);
-      title = payload.title || title;
-    } catch {
-      // 拖拽数据在 dragover 阶段可能不可读，使用默认值。
+    let duration = activePayload?.duration ?? 45;
+    let title = activePayload?.title || '任务';
+    if (!activePayload) {
+      try {
+        const payload = JSON.parse(event.dataTransfer.getData(TASK_DRAG_MIME));
+        duration = clamp(snapMinutes(Number(payload.duration) || 45), 15, (24 * 60) - 15);
+        title = payload.title || title;
+      } catch {
+        // 拖拽数据在 dragover 阶段可能不可读，使用默认值。
+      }
+    } else {
+      duration = clamp(snapMinutes(Number(duration) || 45), 15, (24 * 60) - 15);
     }
     const anchor = snapMinutes(minutesFromY(event.currentTarget, event.clientY));
     const maxStart = Math.max(startHour * 60, (endHour * 60) - SNAP_MINUTES);
@@ -448,6 +468,7 @@ const WeekView: React.FC<WeekViewProps> = ({
   useEffect(() => () => {
     draftCleanupRef.current?.();
     resizeCleanupRef.current?.();
+    clearActiveTaskDragPayload();
     isResizingRef.current = false;
     document.body.classList.remove('is-cal-resizing');
   }, []);
@@ -460,15 +481,19 @@ const WeekView: React.FC<WeekViewProps> = ({
     event.preventDefault();
     event.stopPropagation();
     if (!onTaskResize || !task.startTime) return;
+    const range = resolveEffectiveTimeRange(task.startTime, task.endTime, task.estimatedTime);
+    if (!range || range.isOvernight) return;
     const originY = event.clientY;
-    const start0 = parseMinutes(task.startTime);
-    const end0 = task.endTime
-      ? parseMinutes(task.endTime)
-      : start0 + (task.estimatedTime && task.estimatedTime > 0 ? task.estimatedTime : 60);
+    const scrollContainer = gridRef.current?.closest('.cal-grid-scroll') as HTMLElement | null;
+    const originScrollTop = scrollContainer?.scrollTop ?? 0;
+    const start0 = range.startMin;
+    const end0 = range.endMin;
     const minBound = Math.max(0, Math.min(startHour * 60, start0));
     const maxBound = Math.min(24 * 60, Math.max(endHour * 60, end0));
-    const origStartStr = formatMinutes(start0);
-    const origEndStr = formatMinutes(end0);
+    const topMax = Math.max(minBound, end0 - SNAP_MINUTES);
+    const bottomMin = Math.min(maxBound, start0 + SNAP_MINUTES);
+    const origStartStr = formatEdgeMinutes(start0);
+    const origEndStr = formatEdgeMinutes(end0);
     let nextStart = start0;
     let nextEnd = end0;
     let finished = false;
@@ -477,7 +502,9 @@ const WeekView: React.FC<WeekViewProps> = ({
     setResizingPreview({ taskId: task.id, startMin: start0, endMin: end0 });
 
     const onMove = (moveEvent: PointerEvent) => {
-      const delta = snapMinutes(((moveEvent.clientY - originY) / HOUR_HEIGHT) * 60);
+      if (!Number.isFinite(moveEvent.clientY)) return;
+      const scrollDelta = (scrollContainer?.scrollTop ?? originScrollTop) - originScrollTop;
+      const delta = snapMinutes((((moveEvent.clientY - originY) + scrollDelta) / HOUR_HEIGHT) * 60);
       if (delta === 0) {
         nextStart = start0;
         nextEnd = end0;
@@ -485,9 +512,9 @@ const WeekView: React.FC<WeekViewProps> = ({
         return;
       }
       if (direction === 'top') {
-        nextStart = clamp(start0 + delta, minBound, end0 - SNAP_MINUTES);
+        nextStart = clamp(start0 + delta, minBound, topMax);
       } else {
-        nextEnd = clamp(end0 + delta, start0 + SNAP_MINUTES, maxBound);
+        nextEnd = clamp(end0 + delta, bottomMin, maxBound);
       }
       setResizingPreview({ taskId: task.id, startMin: nextStart, endMin: nextEnd });
     };
@@ -515,8 +542,8 @@ const WeekView: React.FC<WeekViewProps> = ({
       if (finished) return;
       finished = true;
       cleanup();
-      const nextStartStr = formatMinutes(nextStart);
-      const nextEndStr = formatMinutes(nextEnd);
+      const nextStartStr = formatEdgeMinutes(nextStart);
+      const nextEndStr = formatEdgeMinutes(nextEnd);
       if (nextStartStr !== origStartStr || nextEndStr !== origEndStr) {
         onTaskResize(task.id, nextStartStr, nextEndStr);
       }
@@ -577,7 +604,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                 role="gridcell"
                 onDragOver={(event) => {
                   const types = Array.from(event.dataTransfer.types);
-                  if (!types.includes(TASK_DRAG_MIME) && !types.includes('text/plain')) return;
+                  if (!types.includes(TASK_DRAG_MIME) && !getActiveTaskDragPayload()) return;
                   event.preventDefault();
                   event.currentTarget.classList.add('is-drop-target');
                 }}
@@ -587,16 +614,24 @@ const WeekView: React.FC<WeekViewProps> = ({
                 }}
                 onDrop={(event) => {
                   event.currentTarget.classList.remove('is-drop-target');
-                  const raw = event.dataTransfer.getData(TASK_DRAG_MIME) || event.dataTransfer.getData('text/plain');
-                  if (!raw) return;
+                  const activePayload = getActiveTaskDragPayload();
+                  const raw = event.dataTransfer.getData(TASK_DRAG_MIME);
+                  clearActiveTaskDragPayload();
+                  if (!raw && !activePayload) return;
                   event.preventDefault();
-                  try {
-                    const payload = JSON.parse(raw) as { taskId?: unknown } | null;
-                    if (typeof payload?.taskId === 'string' && payload.taskId.trim()) {
-                      onTaskDrop(payload.taskId.trim(), day.dateStr);
+                  if (raw) {
+                    try {
+                      const payload = JSON.parse(raw) as { taskId?: unknown } | null;
+                      if (typeof payload?.taskId === 'string' && payload.taskId.trim()) {
+                        onTaskDrop(payload.taskId.trim(), day.dateStr);
+                        return;
+                      }
+                    } catch {
+                      // 忽略非法 JSON，回退至应用内拖拽载荷。
                     }
-                  } catch {
-                    onTaskDrop(raw, day.dateStr);
+                  }
+                  if (activePayload?.taskId) {
+                    onTaskDrop(activePayload.taskId, day.dateStr);
                   }
                 }}
               >
@@ -792,6 +827,7 @@ const WeekView: React.FC<WeekViewProps> = ({
                     course,
                     schedule,
                     date: day.dateStr,
+                    sessionDate: prevDateStr,
                     col: 0,
                     colCount: 1,
                     isOvernight: true,
@@ -855,13 +891,10 @@ const WeekView: React.FC<WeekViewProps> = ({
               }
 
               if (!taskMatchesDate(task, day.dateStr)) return;
+              if (!range) return;
               const isResizing = resizingPreview?.taskId === task.id;
-              const startMin = isResizing ? resizingPreview.startMin : (range?.startMin ?? parseMinutes(task.startTime || '09:00'));
-              const endMin = isResizing
-                ? resizingPreview.endMin
-                : range
-                  ? range.endMin
-                  : startMin + (task.estimatedTime && task.estimatedTime > 0 ? task.estimatedTime : 60);
+              const startMin = isResizing ? resizingPreview.startMin : range.startMin;
+              const endMin = isResizing ? resizingPreview.endMin : range.endMin;
               items.push({
                 kind: 'task',
                 id: task.id,
@@ -884,8 +917,8 @@ const WeekView: React.FC<WeekViewProps> = ({
               .filter((item) => item.endMin > gridStart && item.startMin < gridEnd)
               .map((item) => ({
                 ...item,
-                displayTimeText: item.displayTimeText ?? `${formatCalendarTime(formatMinutes(item.startMin), timeFormat)} – ${formatCalendarTime(formatMinutes(item.endMin), timeFormat)}`,
-                compactTimeText: item.compactTimeText ?? formatCalendarTime(formatMinutes(item.startMin), timeFormat),
+                displayTimeText: item.displayTimeText ?? `${formatCalendarTime(formatEdgeMinutes(item.startMin), timeFormat)} – ${formatCalendarTime(formatEdgeMinutes(item.endMin), timeFormat)}`,
+                compactTimeText: item.compactTimeText ?? formatCalendarTime(formatEdgeMinutes(item.startMin), timeFormat),
                 startMin: Math.max(gridStart, item.startMin),
                 endMin: Math.min(gridEnd, item.endMin),
               }));
@@ -933,7 +966,7 @@ const WeekView: React.FC<WeekViewProps> = ({
 
                   const handleBlockClick = () => {
                     if (item.kind === 'course' && item.course && item.schedule) {
-                      onCourseClick(item.course, item.schedule, day.dateStr);
+                      onCourseClick(item.course, item.schedule, item.sessionDate ?? day.dateStr);
                     } else if (item.task) {
                       onTaskClick(item.task);
                     }
@@ -948,7 +981,9 @@ const WeekView: React.FC<WeekViewProps> = ({
 
                   const ariaRange = item.overnightLabel
                     ? `${item.overnightLabel}，当日 ${item.displayTimeText}`
-                    : `${formatCalendarTime(formatMinutes(item.startMin), timeFormat)} 到 ${formatCalendarTime(formatMinutes(item.endMin), timeFormat)}`;
+                    : (item.displayTimeText
+                      ? item.displayTimeText.replace(' – ', ' 到 ')
+                      : `${formatCalendarTime(formatEdgeMinutes(item.startMin), timeFormat)} 到 ${formatCalendarTime(formatEdgeMinutes(item.endMin), timeFormat)}`);
 
                   return (
                     <div
@@ -982,16 +1017,21 @@ const WeekView: React.FC<WeekViewProps> = ({
                               item.task.estimatedTime && item.task.estimatedTime > 0 ? item.task.estimatedTime : 60,
                             ))
                           : Math.max(15, item.endMin - item.startMin);
-                        event.dataTransfer.effectAllowed = 'move';
-                        event.dataTransfer.setData(TASK_DRAG_MIME, JSON.stringify({
+                        const dragPayload = {
                           taskId: item.task.id,
                           duration: taskDuration,
                           title: item.task.title,
-                        }));
+                        };
+                        setActiveTaskDragPayload(dragPayload);
+                        event.dataTransfer.effectAllowed = 'move';
+                        event.dataTransfer.setData(TASK_DRAG_MIME, JSON.stringify(dragPayload));
                         event.dataTransfer.setData('text/plain', item.task.id);
                         event.currentTarget.classList.add('is-dragging-ev');
                       }}
-                      onDragEnd={(event) => event.currentTarget.classList.remove('is-dragging-ev')}
+                      onDragEnd={(event) => {
+                        clearActiveTaskDragPayload();
+                        event.currentTarget.classList.remove('is-dragging-ev');
+                      }}
                       onClick={handleBlockClick}
                       onDoubleClick={() => {
                         if (item.task) onTaskEdit?.(item.task);

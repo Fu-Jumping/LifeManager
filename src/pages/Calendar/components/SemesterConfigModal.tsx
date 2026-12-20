@@ -67,11 +67,20 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
     let succeeded = false;
     try {
       const values = await form.validateFields();
+      const parsedStartDate = dayjs(values.startDate);
+      if (!parsedStartDate.isValid()) {
+        message.error('请选择有效的开始日期');
+        return;
+      }
+      if (!Number.isInteger(values.totalWeeks) || values.totalWeeks < 1 || values.totalWeeks > 52) {
+        message.error('总周数必须为 1–52 的整数');
+        return;
+      }
 
       await saveSemesterConfig({
         id: currentSemester?.id,
         name: values.name.trim(),
-        startDate: values.startDate.format('YYYY-MM-DD'),
+        startDate: parsedStartDate.format('YYYY-MM-DD'),
         totalWeeks: values.totalWeeks,
         isCurrent: true,
       });
@@ -132,7 +141,17 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
           <Form.Item
             name="startDate"
             label="开始日期（该周按第 1 周计算）"
-            rules={[{ required: true, message: '请选择开始日期' }]}
+            rules={[
+              { required: true, message: '请选择开始日期' },
+              {
+                validator(_, value) {
+                  if (value && !dayjs(value).isValid()) {
+                    return Promise.reject(new Error('请选择有效日期'));
+                  }
+                  return Promise.resolve();
+                },
+              },
+            ]}
           >
             <DatePicker
               style={{ width: '100%' }}
@@ -143,9 +162,19 @@ const SemesterConfigModal: React.FC<SemesterConfigModalProps> = ({
           <Form.Item
             name="totalWeeks"
             label="总周数"
-            rules={[{ required: true, message: '请输入总周数' }]}
+            rules={[
+              { required: true, message: '请输入总周数' },
+              {
+                validator(_, value) {
+                  if (value !== undefined && value !== null && (!Number.isInteger(value) || value < 1 || value > 52)) {
+                    return Promise.reject(new Error('总周数必须为 1–52 的整数'));
+                  }
+                  return Promise.resolve();
+                },
+              },
+            ]}
           >
-            <InputNumber min={1} max={52} placeholder="1–52" style={{ width: '100%' }} />
+            <InputNumber min={1} max={52} precision={0} placeholder="1–52" style={{ width: '100%' }} />
           </Form.Item>
           </section>
         </Form>

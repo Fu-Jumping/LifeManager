@@ -5,6 +5,7 @@ import type { AppSettings, Countdown, DBData } from '../types';
 import { DB_UPDATED_EVENT, getDB } from '../services/db';
 import { countdownRepository } from '../repositories/countdownRepository';
 import { deleteCountdown, saveCountdown, type CountdownSaveInput } from '../commands/countdowns';
+import { parseCountdownTarget } from '../services/countdownMetrics';
 import CountdownFormModal from '../components/countdown/CountdownFormModal';
 import CountdownTimerScene from './CountdownTimer/CountdownTimerScene';
 import { PROJECT_COMPANION_CREATE_EVENT, useProjectCompanionToast } from './ProjectCompanion/pcToastContext';
@@ -16,7 +17,15 @@ interface CountdownTimerProps {
   railVisible?: boolean;
 }
 
-const sortCountdowns = (items: Countdown[]) => [...items].sort((left, right) => dayjs(left.targetDate).diff(dayjs(right.targetDate)));
+const sortCountdowns = (items: Countdown[]) => [...items].sort((left, right) => {
+  const leftMs = parseCountdownTarget(left.targetDate).valueOf();
+  const rightMs = parseCountdownTarget(right.targetDate).valueOf();
+  const leftValid = Number.isFinite(leftMs);
+  const rightValid = Number.isFinite(rightMs);
+  if (leftValid !== rightValid) return leftValid ? -1 : 1;
+  if (!leftValid && !rightValid) return 0;
+  return leftMs - rightMs;
+});
 
 const CountdownTimer: React.FC<CountdownTimerProps> = ({
   embedded = false,
@@ -185,6 +194,7 @@ const CountdownTimer: React.FC<CountdownTimerProps> = ({
       <CountdownFormModal
         open={isModalVisible}
         countdown={editingCountdown}
+        dayStartHour={settings?.schedule?.dayStartHour}
         onClose={handleCloseModal}
         onSave={handleSave}
       />

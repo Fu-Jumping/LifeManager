@@ -4,10 +4,10 @@ import dayjs from 'dayjs';
 import { DSButton, FigmaIcon } from '../../components/design-system';
 import type { AppSettings, Countdown } from '../../types';
 import { formatTime } from '../../utils/dateFormatting';
-import { isValidCalendarDate } from '../../utils/logicalDate';
 import {
   getCountdownMetrics,
   getCountdownProgressSummary,
+  parseCountdownTarget,
   type CountdownMetrics,
   type CountdownProgressSummary,
 } from '../../services/countdownMetrics';
@@ -42,32 +42,13 @@ interface CountdownTimerSceneProps {
 // 全局 formatDate 随用户日期格式设置变化，此处场景固定用原型格式，不改公共函数。
 const formatSceneLongDate = (target: dayjs.Dayjs) => `${target.year()} 年 ${target.month() + 1} 月 ${target.date()} 日`;
 
-const PURE_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const UTC_MIDNIGHT_ISO_PATTERN = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.000)?Z$/;
-
-const parseTargetForDisplay = (targetDate: string): dayjs.Dayjs => {
-  const trimmed = targetDate.trim();
-  if (PURE_DATE_PATTERN.test(trimmed)) {
-    if (!isValidCalendarDate(trimmed)) return dayjs(NaN);
-    const [y, m, d] = trimmed.split('-').map(Number);
-    return dayjs(new Date(y, m - 1, d, 0, 0, 0, 0));
-  }
-  const utcMatch = UTC_MIDNIGHT_ISO_PATTERN.exec(trimmed);
-  if (utcMatch) {
-    if (!isValidCalendarDate(utcMatch[1])) return dayjs(NaN);
-    const [y, m, d] = utcMatch[1].split('-').map(Number);
-    return dayjs(new Date(y, m - 1, d, 0, 0, 0, 0));
-  }
-  return dayjs(trimmed);
-};
-
 // 展示排序（CTD-06 / CTD-10）：有效日期排前，未过去按剩余时间升序在前，已过去按已过时间升序在后。
-const sortCountdownsForDisplay = (items: Countdown[], now: dayjs.Dayjs): Countdown[] => (
+const sortCountdownsForDisplay = (items: Countdown[], now: dayjs.Dayjs, dayStartHour?: number): Countdown[] => (
   items
     .map((item) => ({
       item,
-      metrics: getCountdownMetrics(item.targetDate, now, item.isAllDay),
-      targetMs: parseTargetForDisplay(item.targetDate).valueOf(),
+      metrics: getCountdownMetrics(item.targetDate, now, item.isAllDay, dayStartHour ?? 0),
+      targetMs: parseCountdownTarget(item.targetDate).valueOf(),
     }))
     .sort((left, right) => {
       if (left.metrics.isValid !== right.metrics.isValid) {
@@ -278,12 +259,13 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
   }, [active, tick]);
 
   const effectiveTick = tick ?? internalTick;
+  const dayStartHour = settings?.schedule?.dayStartHour;
   const now = useMemo(() => dayjs(), [effectiveTick]);
   const timeSliceKey = `${effectiveTick}:${now.format('YYYY-MM-DD HH:mm:ss')}`;
 
   const categoryFor = (category: string) => COUNTDOWN_CATEGORIES.find((item) => item.value === category) || { label: category, value: 'Other', color: '#8d968b' };
   const targetLabel = (item: Countdown, metrics: CountdownMetrics) => {
-    const target = parseTargetForDisplay(item.targetDate);
+    const target = parseCountdownTarget(item.targetDate);
     if (!metrics.isValid || !target.isValid()) return '日期无效';
     const date = formatSceneLongDate(target);
     return metrics.isAllDay ? date : `${date} ${formatTime(target.format('HH:mm'), settings || undefined)}`;
@@ -291,12 +273,12 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
 
   // CTD-10：将秒级 tick 驱动的时间切片 key 纳入依赖，跨过到期时刻或午夜时自动重排。
   const ordered = useMemo(
-    () => sortCountdownsForDisplay(filteredCountdowns, now),
-    [filteredCountdowns, now, timeSliceKey],
+    () => sortCountdownsForDisplay(filteredCountdowns, now, dayStartHour),
+    [filteredCountdowns, now, dayStartHour, timeSliceKey],
   );
   const orderedAll = useMemo(
-    () => sortCountdownsForDisplay(countdowns, now),
-    [countdowns, now, timeSliceKey],
+    () => sortCountdownsForDisplay(countdowns, now, dayStartHour),
+    [countdowns, now, dayStartHour, timeSliceKey],
   );
 
   // 选中节点随筛选失效时回落列表第一项（原型行 33779-33780）。
@@ -332,7 +314,7 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
   };
 
   const selectedSummary = selected
-    ? getCountdownProgressSummary(selected.createdAt || now, selected.targetDate, { now, isAllDay: selected.isAllDay })
+    ? getCountdownProgressSummary(selected.createdAt || now, selected.targetDate, { now, isAllDay: selected.isAllDay, dayStartHour })
     : null;
   const selectedMetrics = selectedSummary?.metrics ?? null;
   const selectedCategoryMeta = selected ? categoryFor(selected.category) : null;
@@ -366,7 +348,7 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
             {orderedAll.length === 0 ? (
               <PcRailEmptyLine text="暂无节点" />
             ) : orderedAll.map((item) => {
-              const metrics = getCountdownMetrics(item.targetDate, now, item.isAllDay);
+              const metrics = getCountdownMetrics(item.targetDate, now, item.isAllDay, dayStartHour ?? 0);
               return (
                 <PcFeedRow
                   key={item.id}
@@ -472,7 +454,7 @@ const CountdownTimerScene: React.FC<CountdownTimerSceneProps> = ({
             {ordered.length === 0 ? (
               <div className="pc-empty">当前分类下没有重要日子，点击右上角「新建重要日子」添加</div>
             ) : ordered.map((item) => {
-              const summary = getCountdownProgressSummary(item.createdAt || now, item.targetDate, { now, isAllDay: item.isAllDay });
+              const summary = getCountdownProgressSummary(item.createdAt || now, item.targetDate, { now, isAllDay: item.isAllDay, dayStartHour });
               const { metrics, progress } = summary;
               const category = categoryFor(item.category);
               const isDeleting = deletingIds.has(item.id);

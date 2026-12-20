@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isCourseVisibleInSemester } from '../../../src/shared/courseVisibility';
 import { runWithReflectionLock } from '../reflectionLock';
 import { computeFocusMutationDraft } from '../../../src/commands/focus';
 import { buildDailyStatsFromFocusLogs } from '../../../src/commands/focusDerived';
@@ -3736,8 +3737,8 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             ...(isNonEmptyString(slot.location) ? { location: slot.location.trim() } : {}),
             weekType: (slot.weekType as CourseSchedule['weekType'] | undefined) ?? 'all',
             startWeek: (slot.startWeek as number | undefined) ?? 1,
-            endWeek: (slot.endWeek as number | undefined) ?? 16,
-          });
+            ...(slot.endWeek !== undefined ? { endWeek: slot.endWeek as number } : {}),
+          } as Omit<CourseSchedule, 'id'> & { id?: string; endWeek?: number });
         }
       }
 
@@ -3804,8 +3805,28 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         );
       }
 
-      const resolvedSemesterId = targetSemester.id;
-      const defaultTotalWeeks = targetSemester.totalWeeks || 16;
+      const resolvedSemesterId = args.semesterId
+        ? targetSemester.id
+        : (existing?.semesterId ?? targetSemester.id);
+      const defaultTotalWeeks = Math.min(52, Math.max(1, targetSemester.totalWeeks || 16));
+      const rawScheduleForCheck = args.schedule as
+        | Array<Omit<CourseSchedule, 'id' | 'endWeek'> & { id?: string; endWeek?: number }>
+        | undefined;
+      if (rawScheduleForCheck) {
+        for (const slot of rawScheduleForCheck) {
+          const resolvedEndWeek = slot.endWeek !== undefined ? slot.endWeek : defaultTotalWeeks;
+          if (resolvedEndWeek < slot.startWeek || resolvedEndWeek > 52) {
+            return {
+              ok: false,
+              outcome: blockedOutcome(
+                'invalid_args',
+                `课程周次范围无效（${slot.startWeek}-${resolvedEndWeek}），需满足 startWeek <= endWeek 且不超过 52 周。`,
+                true,
+              ),
+            };
+          }
+        }
+      }
 
       return {
         ok: true,
@@ -3820,13 +3841,13 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             const prev = idx >= 0 ? list[idx] : undefined;
 
             const rawSchedule = args.schedule as
-              | Array<Omit<CourseSchedule, 'id'> & { id?: string }>
+              | Array<Omit<CourseSchedule, 'id' | 'endWeek'> & { id?: string; endWeek?: number }>
               | undefined;
             const nextSchedule: CourseSchedule[] = rawSchedule
               ? rawSchedule.map((slot) => ({
                   ...slot,
                   id: slot.id ?? makeId(),
-                  endWeek: slot.endWeek >= slot.startWeek ? slot.endWeek : defaultTotalWeeks,
+                  endWeek: slot.endWeek !== undefined ? slot.endWeek : defaultTotalWeeks,
                 }))
               : prev?.schedule ?? [];
 
@@ -3978,6 +3999,18 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       if (args.newEndTime !== undefined && !newEndTime) {
         return { ok: false, error: 'newEndTime 必须为有效 HH:MM' };
       }
+      if (rawAction === 'modify') {
+        const hasPartialTime = (newStartTime !== undefined) !== (newEndTime !== undefined);
+        if (hasPartialTime) {
+          return {
+            ok: false,
+            error: '调课 modify 操作必须同时提供 newStartTime 与 newEndTime，避免产生跨夜异常时段',
+          };
+        }
+        if (!newStartTime && !newEndTime && !isNonEmptyString(args.newLocation) && !isNonEmptyString(args.note) && !isNonEmptyString(args.reason)) {
+          return { ok: false, error: '调课 modify 操作至少需提供一项变更内容（时间/地点/备注）' };
+        }
+      }
       if (newStartTime && newEndTime && newStartTime >= newEndTime) {
         return { ok: false, error: 'newStartTime 必须早于 newEndTime' };
       }
@@ -3998,7 +4031,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       };
     },
     prepare: (args, snapshot) => {
-      const activeCourses = (snapshot.courses ?? []).filter((c) => !c.deletedAt);
+      const activeCourses = (snapshot.courses ?? []).filter((c) =>
+        isCourseVisibleInSemester(c, null, snapshot.semesters ?? []),
+      );
       const courseId = args.courseId as string | undefined;
       let course = courseId ? activeCourses.find((c) => c.id === courseId) : undefined;
 
@@ -4070,8 +4105,18 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           label: '设置调课或停课',
           summary: `为课程「${course.name}」在 ${date} 登记${actionLabel}`,
           mutate: (draft, nowIso, makeId) => {
+            const list = draft.courseExceptions ?? [];
+            const prevIdx = list.findIndex(
+              (item) =>
+                !item.deletedAt
+                && item.courseId === course.id
+                && item.originalDate === date
+                && item.type === action,
+            );
+            const prev = prevIdx >= 0 ? list[prevIdx] : undefined;
             const exception: CourseException = {
-              id: makeId(),
+              ...(prev ?? {}),
+              id: prev?.id ?? makeId(),
               courseId: course.id,
               originalDate: date,
               type: action,
@@ -4084,20 +4129,30 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
                 : {}),
               ...(args.reason !== undefined ? { reason: args.reason as string } : {}),
               ...(args.note !== undefined ? { note: args.note as string } : {}),
-              createdAt: nowIso,
+              createdAt: prev?.createdAt ?? nowIso,
               updatedAt: nowIso,
               deletedAt: null,
             };
-            draft.courseExceptions = [...(draft.courseExceptions ?? []), exception];
+            draft.courseExceptions = prevIdx >= 0
+              ? list.map((item, i) => (i === prevIdx ? exception : item))
+              : [...list, exception];
             return {
               changedKeys: ['courseExceptions'],
               data: { courseException: exception },
               summary: `已为课程「${course.name}」设置 ${date} 调课/停课例外`,
-              undoToken: JSON.stringify({
-                kind: 'create-rollback',
-                domain: 'courseExceptions',
-                entityId: exception.id,
-              }),
+              undoToken: JSON.stringify(
+                prev
+                  ? {
+                      kind: 'snapshot-restore',
+                      domain: 'courseExceptions',
+                      previousCourseException: prev,
+                    }
+                  : {
+                      kind: 'create-rollback',
+                      domain: 'courseExceptions',
+                      entityId: exception.id,
+                    },
+              ),
               mutatedCollections: ['courseExceptions'],
             };
           },
@@ -4129,8 +4184,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
         typeof args.totalWeeks !== 'number'
         || !Number.isInteger(args.totalWeeks)
         || args.totalWeeks <= 0
+        || args.totalWeeks > 52
       ) {
-        return { ok: false, error: 'semester.upsert totalWeeks 必须为正整数' };
+        return { ok: false, error: 'semester.upsert totalWeeks 必须为 1–52 的正整数' };
       }
       if (args.semesterId !== undefined && !isNonEmptyString(args.semesterId)) {
         return { ok: false, error: 'semester.upsert semesterId 不能为空字符串' };
@@ -4146,7 +4202,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           name: args.name.trim(),
           startDate: args.startDate.trim(),
           totalWeeks: args.totalWeeks,
-          isCurrent: args.isCurrent === undefined ? true : args.isCurrent,
+          ...(args.isCurrent !== undefined ? { isCurrent: args.isCurrent } : {}),
         },
       };
     },
@@ -4176,7 +4232,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
           summary: `${existing ? '更新' : '创建'}学期「${args.name as string}」`,
           mutate: (draft, nowIso, makeId) => {
             const list = draft.semesters ?? [];
-            const isCurrent = args.isCurrent === true;
+            const isCurrent = args.isCurrent !== undefined
+              ? args.isCurrent === true
+              : (existing ? existing.isCurrent : true);
             const targetId = existing?.id ?? makeId();
             const semester: Semester = {
               id: targetId,
@@ -4244,6 +4302,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       countdownId: { type: 'string' },
       title: { type: 'string' },
       targetDate: { type: 'string' },
+      isAllDay: { type: 'boolean' },
       category: { type: 'string' },
       color: { type: 'string' },
       motto: { type: 'string' },
@@ -4252,11 +4311,18 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
       if (!isNonEmptyString(args.title)) {
         return { ok: false, error: 'countdown.upsert 缺少有效 title' };
       }
-      if (!isValidIsoDate(args.targetDate)) {
-        return { ok: false, error: 'countdown.upsert targetDate 必须为 YYYY-MM-DD' };
+      const rawTargetDate = typeof args.targetDate === 'string' ? args.targetDate.trim() : '';
+      const isDateOnly = isValidIsoDate(rawTargetDate);
+      const isDateTime = /^(\d{4}-\d{2}-\d{2})\s+(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(rawTargetDate)
+        && isValidIsoDate(rawTargetDate.slice(0, 10));
+      if (!isDateOnly && !isDateTime) {
+        return { ok: false, error: 'countdown.upsert targetDate 必须为 YYYY-MM-DD 或 YYYY-MM-DD HH:mm[:ss]' };
       }
       if (args.countdownId !== undefined && !isNonEmptyString(args.countdownId)) {
         return { ok: false, error: 'countdown.upsert countdownId 不能为空字符串' };
+      }
+      if (args.isAllDay !== undefined && typeof args.isAllDay !== 'boolean') {
+        return { ok: false, error: 'countdown.upsert isAllDay 必须为布尔值' };
       }
       return {
         ok: true,
@@ -4265,8 +4331,9 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             ? { countdownId: args.countdownId.trim() }
             : {}),
           title: args.title.trim(),
-          targetDate: args.targetDate.trim(),
-          category: isNonEmptyString(args.category) ? args.category.trim() : 'custom',
+          targetDate: rawTargetDate,
+          ...(args.isAllDay !== undefined ? { isAllDay: args.isAllDay } : {}),
+          ...(isNonEmptyString(args.category) ? { category: args.category.trim() } : {}),
           ...(isNonEmptyString(args.color) ? { color: args.color.trim() } : {}),
           ...(isNonEmptyString(args.motto) ? { motto: args.motto.trim() } : {}),
         },
@@ -4319,7 +4386,12 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
               id: prev?.id ?? makeId(),
               title: args.title as string,
               targetDate: args.targetDate as string,
-              category: (args.category as string | undefined) ?? prev?.category ?? 'custom',
+              ...(args.isAllDay !== undefined
+                ? { isAllDay: args.isAllDay as boolean }
+                : prev?.isAllDay !== undefined
+                  ? { isAllDay: prev.isAllDay }
+                  : {}),
+              category: (args.category as string | undefined) ?? prev?.category ?? 'Other',
               ...(args.color !== undefined
                 ? { color: args.color as string }
                 : prev?.color !== undefined
@@ -6095,6 +6167,7 @@ export const createWriteTools = (deps: WriteToolsDeps): AgentRegisteredTool[] =>
             const prev = list[idx];
             const deleted: Semester = {
               ...prev,
+              isCurrent: false,
               updatedAt: writeNowIso,
               deletedAt: writeNowIso,
             };

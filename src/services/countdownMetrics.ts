@@ -1,5 +1,5 @@
 import dayjs, { type Dayjs } from 'dayjs';
-import { isValidCalendarDate } from '../utils/logicalDate';
+import { isValidCalendarDate, normalizeDayStartHour } from '../utils/logicalDate';
 
 export interface CountdownMetrics {
   days: number;
@@ -17,6 +17,7 @@ export interface CountdownMetrics {
 export interface CountdownProgressOptions {
   now?: Dayjs | string | Date;
   isAllDay?: boolean;
+  dayStartHour?: number;
 }
 
 export interface CountdownProgressSummary {
@@ -28,6 +29,7 @@ export interface CountdownProgressSummary {
 
 const PURE_DATE_PATTERN = /^(\d{4}-\d{2}-\d{2})$/;
 const UTC_MIDNIGHT_ISO_PATTERN = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.000)?Z$/;
+const ISO_DATE_PREFIX_PATTERN = /^(\d{4}-\d{2}-\d{2})(?:[T\s]|$)/;
 
 const parseLocalDateOnly = (ymd: string): Dayjs => {
   if (!isValidCalendarDate(ymd)) {
@@ -37,7 +39,7 @@ const parseLocalDateOnly = (ymd: string): Dayjs => {
   return dayjs(new Date(year, month - 1, day, 0, 0, 0, 0));
 };
 
-const resolveDayjs = (value: Dayjs | string | Date | undefined): Dayjs => {
+export const parseCountdownTarget = (value: Dayjs | string | Date | undefined): Dayjs => {
   if (value === undefined) {
     return dayjs();
   }
@@ -50,10 +52,16 @@ const resolveDayjs = (value: Dayjs | string | Date | undefined): Dayjs => {
     if (utcMidnightMatch) {
       return parseLocalDateOnly(utcMidnightMatch[1]);
     }
+    const prefixMatch = ISO_DATE_PREFIX_PATTERN.exec(trimmed);
+    if (prefixMatch && !isValidCalendarDate(prefixMatch[1]!)) {
+      return dayjs(NaN);
+    }
     return dayjs(trimmed);
   }
   return dayjs(value);
 };
+
+const resolveDayjs = parseCountdownTarget;
 
 export const isCountdownAllDay = (
   targetDate: string | Dayjs | Date,
@@ -113,6 +121,7 @@ export const getCountdownMetrics = (
   targetDate: string | Dayjs | Date,
   nowValue?: Dayjs | string | Date,
   explicitIsAllDay?: boolean,
+  dayStartHour = 0,
 ): CountdownMetrics => {
   const parsedNow = resolveDayjs(nowValue);
   const now = parsedNow.isValid() ? parsedNow : dayjs();
@@ -123,11 +132,17 @@ export const getCountdownMetrics = (
   }
 
   const isAllDay = isCountdownAllDay(targetDate, explicitIsAllDay);
-  const isToday = target.isSame(now, 'day');
+  const normalizedHour = normalizeDayStartHour(dayStartHour);
+  const effectiveNowDay = normalizedHour > 0 && now.hour() < normalizedHour
+    ? now.subtract(1, 'day').startOf('day')
+    : now.startOf('day');
+  const isToday = isAllDay
+    ? target.startOf('day').isSame(effectiveNowDay, 'day')
+    : target.isSame(now, 'day');
 
   if (isAllDay) {
     const targetDay = target.startOf('day');
-    const nowDay = now.startOf('day');
+    const nowDay = effectiveNowDay;
     const calendarDayDiff = targetDay.diff(nowDay, 'day');
 
     if (calendarDayDiff === 0) {
@@ -203,7 +218,7 @@ export const getCountdownProgressSummary = (
   const parsedNow = resolveDayjs(options?.now);
   const now = parsedNow.isValid() ? parsedNow : dayjs();
   const resolvedIsAllDay = explicitIsAllDay ?? options?.isAllDay;
-  const metrics = getCountdownMetrics(targetDate, now, resolvedIsAllDay);
+  const metrics = getCountdownMetrics(targetDate, now, resolvedIsAllDay, options?.dayStartHour ?? 0);
 
   if (!metrics.isValid) {
     return {
@@ -230,7 +245,7 @@ export const getCountdownProgressSummary = (
     const total = end.diff(start);
     const current = now.diff(start);
     progress = total <= 0
-      ? 100
+      ? 0
       : Math.min(100, Math.max(0, Math.floor((current / total) * 100)));
   }
 

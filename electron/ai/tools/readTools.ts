@@ -1,3 +1,5 @@
+import { isCourseVisibleInSemester } from '../../../src/shared/courseVisibility';
+import { isValidCalendarDate } from '../../../src/utils/logicalDate';
 import type {
   AppSettings,
   AppSettingsPatch,
@@ -162,9 +164,34 @@ const addDays = (isoDate: string, deltaDays: number): string => {
   return new Date(utcMs).toISOString().slice(0, 10);
 };
 
-const diffDays = (fromDate: string, toDate: string): number => {
-  const [y1, m1, d1] = fromDate.split('-').map(Number);
-  const [y2, m2, d2] = toDate.split('-').map(Number);
+const normalizeCountdownTargetIsoDate = (rawTargetDate: unknown): string | null => {
+  if (typeof rawTargetDate !== 'string') {
+    return null;
+  }
+  const trimmed = rawTargetDate.trim();
+  const pureMatch = /^(\d{4}-\d{2}-\d{2})$/.exec(trimmed);
+  if (pureMatch) {
+    return isValidCalendarDate(pureMatch[1]!) ? pureMatch[1]! : null;
+  }
+  const utcMidnightMatch = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.000)?Z$/i.exec(trimmed);
+  if (utcMidnightMatch) {
+    return isValidCalendarDate(utcMidnightMatch[1]!) ? utcMidnightMatch[1]! : null;
+  }
+  const localPrefixMatch = /^(\d{4}-\d{2}-\d{2})[T\s]/.exec(trimmed);
+  if (localPrefixMatch) {
+    return isValidCalendarDate(localPrefixMatch[1]!) ? localPrefixMatch[1]! : null;
+  }
+  return null;
+};
+
+const diffDays = (fromDate: string, toDate: string): number | null => {
+  const fromNorm = normalizeCountdownTargetIsoDate(fromDate);
+  const toNorm = normalizeCountdownTargetIsoDate(toDate);
+  if (!fromNorm || !toNorm) {
+    return null;
+  }
+  const [y1, m1, d1] = fromNorm.split('-').map(Number);
+  const [y2, m2, d2] = toNorm.split('-').map(Number);
   return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / MS_PER_DAY);
 };
 
@@ -314,7 +341,7 @@ const matchesDateRange = (
       return inSpan(review.startDate, review.endDate);
     }
     case 'countdowns':
-      return inSingleDate((item as unknown as Countdown).targetDate);
+      return inSingleDate(normalizeCountdownTargetIsoDate((item as unknown as Countdown).targetDate));
     case 'courseExceptions':
       return inSingleDate((item as unknown as CourseException).originalDate);
     case 'semesters': {
@@ -393,13 +420,9 @@ const resolveScheduledCoursesForDate = (
     return [];
   }
 
-  const activeCourses = (snapshot.courses ?? []).filter((course) => {
-    if (!isNotDeleted(course)) return false;
-    if (activeSemester && course.semesterId && course.semesterId !== activeSemester.id) {
-      return false;
-    }
-    return true;
-  });
+  const activeCourses = (snapshot.courses ?? []).filter((course) =>
+    isCourseVisibleInSemester(course, activeSemester, snapshot.semesters ?? []),
+  );
 
   const activeExceptions = (snapshot.courseExceptions ?? []).filter((ex) => isNotDeleted(ex));
   const items: ResolvedDailyCourseItem[] = [];
@@ -409,8 +432,8 @@ const resolveScheduledCoursesForDate = (
       (ex) => ex.courseId === course.id && ex.originalDate === isoDate,
     );
     const isCancelled = courseExs.some((ex) => ex.type === 'cancel');
-    const modifyEx = courseExs.find((ex) => ex.type === 'modify');
-    const noteEx = courseExs.find((ex) => ex.type === 'note');
+    const modifyEx = [...courseExs].reverse().find((ex) => ex.type === 'modify');
+    const noteEx = [...courseExs].reverse().find((ex) => ex.type === 'note');
 
     for (const slot of course.schedule ?? []) {
       const weekdayMatches = slot.dayOfWeek === isoWeekday
@@ -1529,8 +1552,16 @@ export const createReadTools = (deps: ReadToolsDeps): AgentRegisteredTool[] => {
 
       const countdownEnd = addDays(date, 30);
       const upcomingCountdowns = (snapshot.countdowns ?? [])
-        .filter((item) => isNotDeleted(item) && item.targetDate >= date && item.targetDate <= countdownEnd)
-        .sort((a, b) => a.targetDate.localeCompare(b.targetDate))
+        .filter((item) => {
+          if (!isNotDeleted(item)) return false;
+          const normalized = normalizeCountdownTargetIsoDate(item.targetDate);
+          return Boolean(normalized && normalized >= date && normalized <= countdownEnd);
+        })
+        .sort((a, b) => (
+          (normalizeCountdownTargetIsoDate(a.targetDate) ?? a.targetDate).localeCompare(
+            normalizeCountdownTargetIsoDate(b.targetDate) ?? b.targetDate,
+          )
+        ))
         .map((item) => ({
           id: item.id,
           title: item.title,

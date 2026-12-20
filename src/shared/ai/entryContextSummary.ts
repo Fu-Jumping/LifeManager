@@ -290,7 +290,9 @@ export const buildCalendarAIContextSummary = (
   const parts = [
     `当前周：${input.weekStart} 至 ${input.weekEnd}`,
     `学期：${input.semesterName?.trim() || '未设置'}`,
-    input.currentWeekNumber ? `学期周次：第 ${input.currentWeekNumber} 周` : null,
+    typeof input.currentWeekNumber === 'number' && input.currentWeekNumber > 0
+      ? `学期周次：第 ${input.currentWeekNumber} 周`
+      : null,
     `本周课程 ${input.weeklyCourseCount} 门`,
     `本周任务 ${input.weeklyTaskCount} 项`,
     typeof input.studyTaskCount === 'number' ? `学业任务 ${input.studyTaskCount} 项` : null,

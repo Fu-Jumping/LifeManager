@@ -56,8 +56,17 @@ const findActiveWeeklyReview = (
 ) => reviews?.find(review => !review.deletedAt && review.startDate === startDate && review.endDate === endDate);
 
 const NEXT_WEEK_PLAN_NOTES_HEADER = '补充说明：';
-const NEXT_WEEK_TASK_LINE_REGEX = /^-\s\[\d{2}-\d{2}\]\s+/;
-const NEXT_WEEK_TASK_LINE_CAPTURE_REGEX = /^-\s\[(\d{2}-\d{2})\]\s+(.+)$/;
+const NEXT_WEEK_NOTES_HEADER_LINE_REGEX = /^补充说明：[ \t]*(?:\r?\n|$)/m;
+const NEXT_WEEK_TASK_LINE_REGEX = /^-\s\[(?:\d{2}-\d{2}|待定)\]\s+/;
+const NEXT_WEEK_TASK_LINE_CAPTURE_REGEX = /^-\s\[(\d{2}-\d{2}|待定)\]\s+(.+)$/;
+
+const findNotesHeaderRange = (raw: string): { start: number; end: number } | null => {
+    const match = NEXT_WEEK_NOTES_HEADER_LINE_REGEX.exec(raw);
+    if (!match || match.index === undefined) {
+        return null;
+    }
+    return { start: match.index, end: match.index + match[0].length };
+};
 
 interface SavedNextWeekTaskDraft {
     key: string;
@@ -81,9 +90,9 @@ const parseNextWeekPlanNotes = (value?: string): string => {
         return '';
     }
 
-    const markerIndex = raw.indexOf(NEXT_WEEK_PLAN_NOTES_HEADER);
-    if (markerIndex >= 0) {
-        return raw.slice(markerIndex + NEXT_WEEK_PLAN_NOTES_HEADER.length).trim();
+    const headerRange = findNotesHeaderRange(raw);
+    if (headerRange) {
+        return raw.slice(headerRange.end).trim();
     }
 
     const lines = raw.split(/\r?\n/);
@@ -114,22 +123,27 @@ const buildNextWeekPlanDocument = (tasks: Task[], notes: string): string => {
 };
 
 const parseNextWeekPlanTaskDrafts = (value?: string): SavedNextWeekTaskDraft[] => {
-    if (!value?.trim()) {
+    const raw = value?.trim() ?? '';
+    if (!raw) {
         return [];
     }
 
-    return value
+    const headerRange = findNotesHeaderRange(raw);
+    const taskSection = headerRange ? raw.slice(0, headerRange.start) : raw;
+
+    return taskSection
         .split(/\r?\n/)
-        .map((line) => {
+        .map((line, index) => {
             const match = line.trim().match(NEXT_WEEK_TASK_LINE_CAPTURE_REGEX);
             if (!match) {
                 return null;
             }
 
+            const title = match[2].trim();
             return {
-                key: `${match[1]}-${match[2]}`,
+                key: `${index}-${match[1]}-${title}`,
                 dateLabel: match[1],
-                title: match[2].trim(),
+                title,
             } satisfies SavedNextWeekTaskDraft;
         })
         .filter((item): item is SavedNextWeekTaskDraft => !!item);
@@ -338,8 +352,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
 
         // 1. Focus Time
         const weekLogs = data.focusLogs.filter(l => l.date >= startStr && l.date <= endStr && isActiveFocusLog(l));
-        const focusTime = weekLogs.reduce((acc, cur) => acc + cur.duration, 0);
-        const avgFocus = Math.round(focusTime / 7);
+        const focusTime = weekLogs.reduce((acc, cur) => acc + (Number.isFinite(cur.duration) ? cur.duration : 0), 0);
 
         // Daily Focus Breakdown
         const dailyFocus = [];
@@ -348,7 +361,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         while (curr.isBefore(viewEnd) || curr.isSame(viewEnd, 'day')) {
             const dateStr = curr.format('YYYY-MM-DD');
             const dayLogs = weekLogs.filter(l => l.date === dateStr);
-            const duration = dayLogs.reduce((acc, cur) => acc + cur.duration, 0);
+            const duration = dayLogs.reduce((acc, cur) => acc + (Number.isFinite(cur.duration) ? cur.duration : 0), 0);
             dailyFocus.push({
                 date: dateStr,
                 value: duration,
@@ -361,7 +374,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         const tagMap = new Map<string, number>();
         weekLogs.forEach(log => {
             const tag = log.tag || '无标签';
-            tagMap.set(tag, (tagMap.get(tag) || 0) + log.duration);
+            tagMap.set(tag, (tagMap.get(tag) || 0) + (Number.isFinite(log.duration) ? log.duration : 0));
         });
         const tagDistribution = Array.from(tagMap.entries())
             .map(([name, value]) => ({ name, value }))
@@ -394,10 +407,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         ) || [];
         const totalSleepRecords = weekSleepRecords.length;
         const avgDuration = totalSleepRecords > 0 
-            ? Math.round(weekSleepRecords.reduce((acc, cur) => acc + cur.duration, 0) / totalSleepRecords) 
+            ? Math.round(weekSleepRecords.reduce((acc, cur) => acc + (Number.isFinite(cur.duration) ? cur.duration : 0), 0) / totalSleepRecords) 
             : 0;
         const avgQuality = totalSleepRecords > 0
-            ? weekSleepRecords.reduce((acc, cur) => acc + cur.quality, 0) / totalSleepRecords
+            ? weekSleepRecords.reduce((acc, cur) => acc + (Number.isFinite(cur.quality) ? cur.quality : 0), 0) / totalSleepRecords
             : 0;
 
         // Detailed Habit Stats
@@ -442,7 +455,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                 totalRecords: totalSleepRecords
             }
         };
-    }, [currentViewReview, data, endStr, isReadOnly, startStr]);
+    }, [currentViewReview, data, endStr, isReadOnly, resolvedStartOfWeek, startStr]);
 
     // Next Week Tasks Logic
     const nextWeekStart = currentViewStart.add(1, 'week'); // Following week Monday
@@ -462,7 +475,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             const completedB = b.status === 'completed' ? 1 : 0;
             return completedA - completedB;
         });
-    }, [data, nextWeekEnd, nextWeekStart]);
+    }, [data, nextWeekEnd, nextWeekStart, resolvedStartOfWeek]);
 
     const nextWeekPlanDocument = useMemo(
         () => buildNextWeekPlanDocument(nextWeekTasks, nextWeekPlanNotes),
@@ -730,8 +743,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         
         // 1. Focus Stats
         const logs = data.focusLogs.filter(l => l.date >= lastWeekStartStr && l.date <= lastWeekEndStr && isActiveFocusLog(l));
-        const focusTime = logs.reduce((acc, cur) => acc + cur.duration, 0);
-        const avgFocus = Math.round(focusTime / 7);
+        const focusTime = logs.reduce((acc, cur) => acc + (Number.isFinite(cur.duration) ? cur.duration : 0), 0);
         
         // Daily Focus
         const dailyFocus = [];
@@ -739,7 +751,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         while (curr.isBefore(lastWeekEnd) || curr.isSame(lastWeekEnd, 'day')) {
             const dStr = curr.format('YYYY-MM-DD');
             const dLogs = logs.filter(l => l.date === dStr);
-            const val = dLogs.reduce((acc, cur) => acc + cur.duration, 0);
+            const val = dLogs.reduce((acc, cur) => acc + (Number.isFinite(cur.duration) ? cur.duration : 0), 0);
             dailyFocus.push({ date: dStr, value: val, label: formatWeekday(curr) });
             curr = curr.add(1, 'day');
         }
@@ -748,7 +760,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         const tagMap = new Map<string, number>();
         logs.forEach(log => {
             const tag = log.tag || '无标签';
-            tagMap.set(tag, (tagMap.get(tag) || 0) + log.duration);
+            tagMap.set(tag, (tagMap.get(tag) || 0) + (Number.isFinite(log.duration) ? log.duration : 0));
         });
         const tagDistribution = Array.from(tagMap.entries())
             .map(([name, value]) => ({ name, value }))
@@ -782,10 +794,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             (r) => r.date >= lastWeekStartStr && r.date <= lastWeekEndStr && isActiveSyncEntity(r),
         ) || [];
         const avgSleepDuration = sleepRecords.length > 0 
-            ? Math.round(sleepRecords.reduce((acc, cur) => acc + cur.duration, 0) / sleepRecords.length) 
+            ? Math.round(sleepRecords.reduce((acc, cur) => acc + (Number.isFinite(cur.duration) ? cur.duration : 0), 0) / sleepRecords.length) 
             : 0;
         const avgSleepQuality = sleepRecords.length > 0
-            ? sleepRecords.reduce((acc, cur) => acc + cur.quality, 0) / sleepRecords.length
+            ? sleepRecords.reduce((acc, cur) => acc + (Number.isFinite(cur.quality) ? cur.quality : 0), 0) / sleepRecords.length
             : 0;
             
         // Content
@@ -812,7 +824,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             nextWeekPlan: nextWeekPlanStr,
             progressTasks: getWeeklyProjectCollections(data.tasks || [], lastWeekStartStr, lastWeekEndStr)
         };
-    }, [data, currentViewStart, isCurrentWeek]);
+    }, [data, currentViewStart, isCurrentWeek, resolvedStartOfWeek]);
 
     const ensureExportTargetReady = React.useCallback(async (mode: 'current' | 'last-week') => {
         if (!weeklySummaryExportComponentRef.current) {
@@ -1247,7 +1259,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                     {previewNextWeekPlanDocument.split('\n').map((line, i) => (
                                         <div key={i} style={{ display: 'flex', alignItems: 'start', marginBottom: 4 }}>
                                             <span style={{ marginRight: 8, color: 'var(--lm-ds-label-tertiary)' }}>{line.startsWith('- [') ? '•' : ''}</span>
-                                            <span>{line.replace(/^- \[\d{2}-\d{2}\]\s/, '').replace(/^[-*]\s/, '')}</span>
+                                            <span>{line.replace(/^- \[(?:\d{2}-\d{2}|待定)\]\s/, '').replace(/^[-*]\s/, '')}</span>
                                         </div>
                                     ))}
                                 </div>

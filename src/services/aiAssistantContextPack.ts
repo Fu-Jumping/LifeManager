@@ -10,6 +10,8 @@ import type {
   AIMemoryEvidenceSourceType,
 } from '../types/ai';
 import type { DBData, Task } from '../types';
+import { isCourseVisibleInSemester } from '../shared/courseVisibility';
+import { resolveSemesterWeekNumber } from '../utils/semesterWeek';
 import type { RecallDateRange } from '../shared/ai/recallDateRange';
 import type { AIAssistantNoteEvidenceInput } from '../types/ai';
 import {
@@ -79,39 +81,41 @@ const isStudyTask = (task: DBData['tasks'][number]): boolean =>
 const getSemesterWeekByDate = (
   activeDate: string | undefined,
   semester: DBData['semesters'][number] | undefined,
+  startOfWeek: 0 | 1 = 1,
 ): number | null => {
   if (!activeDate || !semester) {
     return null;
   }
 
-  const activeDateValue = Date.parse(`${activeDate}T00:00:00Z`);
-  const semesterDateValue = Date.parse(`${semester.startDate}T00:00:00Z`);
-  if (Number.isNaN(activeDateValue) || Number.isNaN(semesterDateValue)) {
+  const week = resolveSemesterWeekNumber(semester.startDate, activeDate, startOfWeek);
+  if (week === null) {
     return null;
   }
-
-  const diffDays = Math.floor((activeDateValue - semesterDateValue) / (24 * 60 * 60 * 1000));
-  if (diffDays < 0) {
-    return 0;
-  }
-
-  return Math.floor(diffDays / 7) + 1;
+  return week < 1 ? 0 : week;
 };
 
 const getCurrentSemester = (
   semesters: DBData['semesters'],
   activeDate: string | undefined,
+  startOfWeek: 0 | 1 = 1,
 ): DBData['semesters'][number] | undefined => {
   const activeSemesters = semesters.filter((semester) => !semester.deletedAt);
+  const currentFlagged = activeSemesters.find((semester) => semester.isCurrent);
+  if (currentFlagged) {
+    const flaggedWeek = getSemesterWeekByDate(activeDate, currentFlagged, startOfWeek);
+    if (flaggedWeek !== null && flaggedWeek >= 1 && flaggedWeek <= currentFlagged.totalWeeks) {
+      return currentFlagged;
+    }
+  }
   const matchingSemester = activeSemesters.find((semester) => {
-    const week = getSemesterWeekByDate(activeDate, semester);
+    const week = getSemesterWeekByDate(activeDate, semester, startOfWeek);
     return week !== null && week >= 1 && week <= semester.totalWeeks;
   });
   if (matchingSemester) {
     return matchingSemester;
   }
 
-  return activeSemesters.find((semester) => semester.isCurrent) ?? activeSemesters[0];
+  return currentFlagged ?? activeSemesters[0];
 };
 
 const isCourseScheduleActiveInWeek = (
@@ -262,12 +266,11 @@ const buildAcademicContextSupport = (
   summaryLines: string[];
   evidence: AIAssistantContextEvidence[];
 } => {
-  const currentSemester = getCurrentSemester(snapshot.semesters, activeDate);
-  const currentWeekNumber = getSemesterWeekByDate(activeDate, currentSemester);
+  const startOfWeek: 0 | 1 = snapshot.settings?.schedule?.startOfWeek === 0 ? 0 : 1;
+  const currentSemester = getCurrentSemester(snapshot.semesters, activeDate, startOfWeek);
+  const currentWeekNumber = getSemesterWeekByDate(activeDate, currentSemester, startOfWeek);
   const activeCourses = snapshot.courses
-    .filter((course) =>
-      !course.deletedAt
-      && (!currentSemester || course.semesterId === currentSemester.id));
+    .filter((course) => isCourseVisibleInSemester(course, currentSemester, snapshot.semesters));
   const dayStartHour = snapshot.settings?.schedule?.dayStartHour;
   const openStudyTasks = snapshot.tasks
     .filter((task) =>

@@ -5,31 +5,11 @@ import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import type { Countdown } from '../../types';
 import type { CountdownSaveInput } from '../../commands/countdowns';
-import { isCountdownAllDay } from '../../services/countdownMetrics';
-import { isValidCalendarDate } from '../../utils/logicalDate';
+import { isCountdownAllDay, parseCountdownTarget } from '../../services/countdownMetrics';
+import { resolveLogicalDate } from '../../utils/logicalDate';
 
 import { PaperModal, paperFloatingPanelClassNames } from '../paper';
 import { DSButton, DSCheckbox, DSInput } from '../design-system';
-
-const PURE_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const UTC_MIDNIGHT_ISO_PATTERN = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.000)?Z$/;
-
-const parseCountdownTarget = (value: string): dayjs.Dayjs => {
-  const trimmed = value.trim();
-  if (PURE_DATE_PATTERN.test(trimmed)) {
-    if (!isValidCalendarDate(trimmed)) return dayjs(NaN);
-    const [year, month, day] = trimmed.split('-').map(Number);
-    return dayjs(new Date(year, month - 1, day, 0, 0, 0, 0));
-  }
-  const utcMidnightMatch = UTC_MIDNIGHT_ISO_PATTERN.exec(trimmed);
-  if (utcMidnightMatch) {
-    const ymd = utcMidnightMatch[1];
-    if (!isValidCalendarDate(ymd)) return dayjs(NaN);
-    const [year, month, day] = ymd.split('-').map(Number);
-    return dayjs(new Date(year, month - 1, day, 0, 0, 0, 0));
-  }
-  return dayjs(trimmed);
-};
 
 export const COUNTDOWN_CATEGORIES = [
   { label: '重要日', value: 'Anniversary', color: '#f50' },
@@ -46,6 +26,7 @@ export const COUNTDOWN_CATEGORIES = [
 interface CountdownFormModalProps {
   open: boolean;
   countdown?: Countdown | null;
+  dayStartHour?: number;
   onClose: () => void;
   onSave: (input: CountdownSaveInput) => Promise<void> | void;
 }
@@ -53,6 +34,7 @@ interface CountdownFormModalProps {
 const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
   open,
   countdown,
+  dayStartHour,
   onClose,
   onSave,
 }) => {
@@ -85,7 +67,7 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
 
     if (countdown) {
       const parsedTarget = parseCountdownTarget(countdown.targetDate);
-      const fallbackTarget = dayjs().add(1, 'day').startOf('day');
+      const fallbackTarget = resolveLogicalDate(undefined, dayStartHour).add(1, 'day').startOf('day');
       const target = parsedTarget.isValid() ? parsedTarget : fallbackTarget;
       const nextIsAllDay = parsedTarget.isValid()
         ? isCountdownAllDay(countdown.targetDate, countdown.isAllDay)
@@ -106,13 +88,13 @@ const CountdownFormModal: React.FC<CountdownFormModalProps> = ({
 
     setIsAllDay(true);
     form.setFieldsValue({
-      date: dayjs().add(1, 'day').startOf('day'),
+      date: resolveLogicalDate(undefined, dayStartHour).add(1, 'day').startOf('day'),
       time: dayjs().hour(9).minute(0).second(0).millisecond(0),
       isAllDay: true,
       category: 'Life',
       customCategory: '',
     });
-  }, [countdown, form, open]);
+  }, [countdown, dayStartHour, form, open]);
 
   const handleSave = async () => {
     if (!open || savingRef.current) return;

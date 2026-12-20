@@ -2,7 +2,11 @@
 import dayjs from 'dayjs';
 import type { AppSettings, Course, CourseException, CourseSchedule, Semester, Task } from '../../types';
 import { formatTime } from '../../utils/dateFormatting';
+import { isCourseVisibleInSemester } from '../../shared/courseVisibility';
 import { isValidCalendarDate, parseHourMinute } from '../../utils/logicalDate';
+import { resolveSemesterWeekNumber } from '../../utils/semesterWeek';
+
+export { isCourseVisibleInSemester };
 
 export const DEFAULT_START_HOUR = 7;
 export const DEFAULT_END_HOUR = 23;
@@ -18,6 +22,9 @@ export const parseTimeToMinutes = (value?: string): number => {
 };
 
 export const formatMinutesToHHMM = (value: number): string => {
+    if (!Number.isFinite(value)) {
+        return '00:00';
+    }
     const safe = Math.max(0, Math.min((23 * 60) + 59, Math.round(value)));
     const hour = Math.floor(safe / 60);
     const minute = safe % 60;
@@ -130,7 +137,11 @@ export const computeTimeRangeDurationMinutes = (
 };
 
 export const computeWrappedEndTime = (startTime: string, durationMinutes: number): string => {
-    const endTotal = parseTimeToMinutes(startTime) + Math.max(1, Math.round(durationMinutes));
+    if (!Number.isFinite(durationMinutes)) {
+        return formatMinutesToHHMM(parseTimeToMinutes(startTime) + 60);
+    }
+    const clampedDuration = Math.max(1, Math.min(MINUTES_PER_DAY - 1, Math.round(durationMinutes)));
+    const endTotal = parseTimeToMinutes(startTime) + clampedDuration;
     if (endTotal > MINUTES_PER_DAY) {
         return formatMinutesToHHMM(endTotal % MINUTES_PER_DAY);
     }
@@ -194,13 +205,9 @@ export const getSemesterWeek = (
     startOfWeek: 0 | 1 = 1,
 ): number => {
     if (!semester || !date.isValid() || !isValidCalendarDate(semester.startDate)) return 0;
-    const semesterStart = dayjs(semester.startDate);
-    if (!semesterStart.isValid()) return 0;
-    // Week 1 is the week containing startDate under the active week start day
-    const dateWeekStart = getWeekRange(date, startOfWeek).start;
-    const semesterWeekStart = getWeekRange(semesterStart, startOfWeek).start;
-    const diffDays = dateWeekStart.diff(semesterWeekStart, 'day');
-    return Math.floor(diffDays / 7) + 1;
+    const week = resolveSemesterWeekNumber(semester.startDate, date.format('YYYY-MM-DD'), startOfWeek);
+    if (week === null || week < 1) return 0;
+    return week;
 };
 
 export const isCourseActiveInWeek = (
@@ -278,20 +285,6 @@ export interface ResolvedCourseSession {
     endTime: string;
     location: string;
 }
-
-export const isCourseVisibleInSemester = (
-    course: Course,
-    currentSemester?: Semester | null,
-    semesters?: Semester[] | null,
-): boolean => {
-    if (course.deletedAt) return false;
-    if (course.semesterId && semesters?.some((semester) => semester.id === course.semesterId && Boolean(semester.deletedAt))) {
-        return false;
-    }
-    if (!currentSemester) return true;
-    if (!course.semesterId || course.semesterId === 'default') return true;
-    return course.semesterId === currentSemester.id;
-};
 
 export const resolveActiveCourseSessionsForWeek = (
     courses: Course[],
