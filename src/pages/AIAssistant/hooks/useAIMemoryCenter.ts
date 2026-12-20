@@ -34,11 +34,11 @@ export interface UseAIMemoryCenterResult {
   pendingProposalCount: number;
   refreshMemory: (query?: MemorySnapshotQueryInput) => Promise<void>;
   consolidateMemory: (req?: MemoryConsolidateRequest) => Promise<void>;
-  resolveProfileProposal: (req: ProfileResolveProposalRequest) => Promise<void>;
-  upsertProfileField: (req: ProfileFieldUpsertRequest) => Promise<void>;
-  setProfileLock: (req: ProfileSetLockRequest) => Promise<void>;
-  updateMemoryItem: (req: MemoryItemUpdateRequest) => Promise<void>;
-  forgetMemoryItem: (req: MemoryItemForgetRequest) => Promise<void>;
+  resolveProfileProposal: (req: ProfileResolveProposalRequest) => Promise<boolean>;
+  upsertProfileField: (req: ProfileFieldUpsertRequest) => Promise<boolean>;
+  setProfileLock: (req: ProfileSetLockRequest) => Promise<boolean>;
+  updateMemoryItem: (req: MemoryItemUpdateRequest) => Promise<boolean>;
+  forgetMemoryItem: (req: MemoryItemForgetRequest) => Promise<boolean>;
 }
 
 const formatErrorMessage = (error: unknown, fallback: string): string =>
@@ -114,21 +114,27 @@ export function useAIMemoryCenter(
       return;
     }
     void refreshMemory();
+    const unsubscribeHub = window.electronAPI?.externalAgentSubscribeHubUpdated?.(() => {
+      void refreshMemory();
+    });
+    return () => {
+      unsubscribeHub?.();
+    };
   }, [available, refreshMemory]);
 
   const executeMemoryMutation = useCallback(async (
     task: () => Promise<{ ok: boolean; error?: string; reason?: string }>,
     fallbackErrorMessage: string,
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     if (!availableRef.current || !isMemoryCenterAvailable() || mutationInFlightRef.current || consolidatingRef.current) {
-      return;
+      return false;
     }
 
     mutationInFlightRef.current = true;
     try {
       const result = await task();
       if (!mountedRef.current || !availableRef.current) {
-        return;
+        return false;
       }
       if (!result.ok) {
         optionsRef.current?.onError?.(
@@ -137,14 +143,16 @@ export function useAIMemoryCenter(
             fallbackErrorMessage,
           ),
         );
-        return;
+        return false;
       }
       await refreshMemory();
+      return true;
     } catch (error) {
       if (!mountedRef.current) {
-        return;
+        return false;
       }
       optionsRef.current?.onError?.(formatErrorMessage(error, fallbackErrorMessage));
+      return false;
     } finally {
       mutationInFlightRef.current = false;
     }
@@ -184,7 +192,7 @@ export function useAIMemoryCenter(
   }, [refreshMemory]);
 
   const resolveProfileProposal = useCallback(
-    (req: ProfileResolveProposalRequest): Promise<void> =>
+    (req: ProfileResolveProposalRequest): Promise<boolean> =>
       executeMemoryMutation(
         () => resolveProfileProposalViaBridge(req),
         '处理画像更新建议失败',
@@ -193,7 +201,7 @@ export function useAIMemoryCenter(
   );
 
   const upsertProfileField = useCallback(
-    (req: ProfileFieldUpsertRequest): Promise<void> =>
+    (req: ProfileFieldUpsertRequest): Promise<boolean> =>
       executeMemoryMutation(
         () => upsertProfileFieldViaBridge(req),
         '保存个人偏好失败',
@@ -202,7 +210,7 @@ export function useAIMemoryCenter(
   );
 
   const setProfileLock = useCallback(
-    (req: ProfileSetLockRequest): Promise<void> =>
+    (req: ProfileSetLockRequest): Promise<boolean> =>
       executeMemoryMutation(
         () => setProfileLockViaBridge(req),
         '更新画像锁定状态失败',
@@ -211,7 +219,7 @@ export function useAIMemoryCenter(
   );
 
   const updateMemoryItem = useCallback(
-    (req: MemoryItemUpdateRequest): Promise<void> =>
+    (req: MemoryItemUpdateRequest): Promise<boolean> =>
       executeMemoryMutation(
         () => updateMemoryItemViaBridge(req),
         '更新长期记忆失败',
@@ -220,7 +228,7 @@ export function useAIMemoryCenter(
   );
 
   const forgetMemoryItem = useCallback(
-    (req: MemoryItemForgetRequest): Promise<void> =>
+    (req: MemoryItemForgetRequest): Promise<boolean> =>
       executeMemoryMutation(
         () => forgetMemoryItemViaBridge(req),
         '删除长期记忆失败',

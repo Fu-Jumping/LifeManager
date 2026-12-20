@@ -286,8 +286,12 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
     }
     if (key === 'reveal') {
       void (async () => {
-        const res = await getNotesAPI().reveal(path);
-        if (!res.success) messageApi.error('打开失败');
+        try {
+          const res = await getNotesAPI().reveal(path);
+          if (!res.success) messageApi.error(res.error || '打开失败');
+        } catch {
+          messageApi.error('打开失败');
+        }
       })();
     }
     if (key === 'new-file-here' && isDirectory) onCreateInFolder?.(path, 'file');

@@ -26,17 +26,23 @@ const NotesExportApp: React.FC = () => {
         return;
       }
 
-      const res = await getNotesAPI().readFile(filePath);
-      if (disposed) return;
+      try {
+        const res = await getNotesAPI().readFile(filePath);
+        if (disposed) return;
 
-      if (!res.success || typeof res.content !== 'string') {
+        if (!res.success || typeof res.content !== 'string') {
+          setStatus('error');
+          setError(toAppUserFriendlyError(res.error, '加载笔记失败'));
+          return;
+        }
+
+        setMarkdown(res.content);
+        setStatus('ready');
+      } catch (err) {
+        if (disposed) return;
         setStatus('error');
-        setError(toAppUserFriendlyError(res.error, '加载笔记失败'));
-        return;
+        setError(toAppUserFriendlyError(err, '加载笔记失败'));
       }
-
-      setMarkdown(res.content);
-      setStatus('ready');
     };
 
     void loadNote();

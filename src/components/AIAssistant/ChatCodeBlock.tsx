@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { HLJSApi } from 'highlight.js';
+import { tryCopyTextSafely } from '../../utils/clipboard';
 import { CheckIcon, CopyIcon } from './aiWorkbenchIcons';
 import './chatRichContent.css';
 
@@ -110,15 +111,16 @@ export const ChatCodeBlock = ({
   closed?: boolean;
 }) => {
   const [highlightedHtml, setHighlightedHtml] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copied = copyStatus === 'copied';
 
   useEffect(() => {
-    if (!copied) {
+    if (copyStatus === 'idle') {
       return;
     }
-    const timer = window.setTimeout(() => setCopied(false), 1600);
+    const timer = window.setTimeout(() => setCopyStatus('idle'), 1600);
     return () => window.clearTimeout(timer);
-  }, [copied]);
+  }, [copyStatus]);
 
   useEffect(() => {
     if (!language || closed === false) {
@@ -150,23 +152,8 @@ export const ChatCodeBlock = ({
     if (!code) {
       return;
     }
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(code);
-      } else {
-        const area = document.createElement('textarea');
-        area.value = code;
-        area.style.position = 'fixed';
-        area.style.opacity = '0';
-        document.body.appendChild(area);
-        area.select();
-        document.execCommand('copy');
-        document.body.removeChild(area);
-      }
-      setCopied(true);
-    } catch {
-      // 剪贴板不可用时静默失败，不打断对话。
-    }
+    const ok = await tryCopyTextSafely(code);
+    setCopyStatus(ok ? 'copied' : 'failed');
   };
 
   const badgeLabel = language ? (LANGUAGE_LABELS[language] ?? language) : '代码';
@@ -183,7 +170,7 @@ export const ChatCodeBlock = ({
           onClick={() => void handleCopy()}
         >
           {copied ? <CheckIcon size={12} strokeWidth={2.2} /> : <CopyIcon size={12} strokeWidth={2.1} />}
-          <span>{copied ? '已复制' : '复制'}</span>
+          <span>{copyStatus === 'copied' ? '已复制' : copyStatus === 'failed' ? '复制失败' : '复制'}</span>
         </button>
       </div>
       <pre className="aiwb-codeblock__pre aiwb-scroll">

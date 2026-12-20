@@ -13,6 +13,8 @@ import NotesOutlineRail from './components/Outline/NotesOutlineRail';
 import { scrollToOutlineHeading, type NotesOutlineItem } from './utils/outline';
 import { PaperModal, paperFloatingPanelClassNames, paperModalCompatClassNames } from '../../components/paper';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
+import { copyTextSafely } from '../../utils/clipboard';
+import { safeLocalStorageSetItem } from '../../utils/storage';
 import { useFileSystem } from './hooks/useFileSystem';
 import {
   canMovePath,
@@ -271,6 +273,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const metaReadSeqRef = useRef(0);
   const skipInlineFolderBlurRef = useRef(false);
   const inlineFolderCreatingRef = useRef(false);
+  const deleteConfirmRef = useRef<{ destroy: () => void } | null>(null);
   const prevRootPathForSearchRef = useRef(rootPath);
   const editorSessionIdRef = useRef(0);
   const prevActiveFileRef = useRef<string | null>(activeFile);
@@ -472,8 +475,15 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   }, [fontSize]);
 
   useEffect(() => {
-    localStorage.setItem(NOTES_SHOW_TAGS_KEY, String(showTags));
+    safeLocalStorageSetItem(NOTES_SHOW_TAGS_KEY, String(showTags));
   }, [showTags]);
+
+  useEffect(() => () => {
+    deleteConfirmRef.current?.destroy();
+    deleteConfirmRef.current = null;
+    deleteConfirmOpenRef.current = false;
+    searchRequestIdRef.current += 1;
+  }, []);
 
   useEffect(() => {
     metaWorkspaceEpochRef.current += 1;
@@ -683,24 +693,34 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     setSearchState('loading');
 
     const timer = window.setTimeout(async () => {
-      const result = await notesAPI.search(trimmedSearchQuery, { limit: 50 });
-      if (requestId !== searchRequestIdRef.current) {
-        return;
-      }
+      try {
+        const result = await notesAPI.search(trimmedSearchQuery, { limit: 50 });
+        if (requestId !== searchRequestIdRef.current) {
+          return;
+        }
 
-      if (!result.success) {
+        if (!result.success) {
+          setSearchState('error');
+          setSearchResults([]);
+          messageApi.error(toAppUserFriendlyError(result.error, '搜索失败'));
+          return;
+        }
+
+        setSearchState('success');
+        setSearchResults(result.results || []);
+      } catch (error) {
+        if (requestId !== searchRequestIdRef.current) {
+          return;
+        }
         setSearchState('error');
         setSearchResults([]);
-        messageApi.error(toAppUserFriendlyError(result.error, '搜索失败'));
-        return;
+        messageApi.error(toAppUserFriendlyError(error, '搜索失败'));
       }
-
-      setSearchState('success');
-      setSearchResults(result.results || []);
     }, SEARCH_DEBOUNCE_MS);
 
     return () => {
       window.clearTimeout(timer);
+      searchRequestIdRef.current += 1;
     };
   }, [messageApi, notesAPI, trimmedSearchQuery]);
 
@@ -748,12 +768,14 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       const name = inlineFolderName.trim();
       const targetPath = joinPath(rootPath, name);
       const succeeded = await createFile(targetPath, 'directory');
-      setIsCreatingFolderInline(false);
-      setInlineFolderName('');
       if (succeeded !== false) {
+        setIsCreatingFolderInline(false);
+        setInlineFolderName('');
         await loadTree();
         messageApi.success(`已新建文件夹「${name}」`);
       }
+    } catch (error) {
+      messageApi.error(toAppUserFriendlyError(error, '新建文件夹失败'));
     } finally {
       inlineFolderCreatingRef.current = false;
     }
@@ -869,8 +891,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     deleteConfirmOpenRef.current = true;
     const clearConfirm = () => {
       deleteConfirmOpenRef.current = false;
+      deleteConfirmRef.current = null;
     };
-    modalApi.confirm({
+    const confirmModal = modalApi.confirm({
       title: '确认删除',
       icon: <FigmaIcon name="trash" size={18} />,
       content: '确定要将此项目移至回收站吗？',
@@ -894,6 +917,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         }
       },
     });
+    deleteConfirmRef.current = confirmModal;
   };
 
   const handleShareMenuClick = async ({ key }: { key: string }) => {
@@ -901,7 +925,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
     try {
       if (key === 'copy-path') {
-        await navigator.clipboard.writeText(activeFile);
+        await copyTextSafely(activeFile);
         messageApi.success('已复制文件路径');
       }
 
@@ -909,11 +933,14 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         const now = Date.now();
         if (now - lastOpenRootAtRef.current < 600) return;
         lastOpenRootAtRef.current = now;
-        await notesAPI.reveal(activeFile);
+        const res = await notesAPI.reveal(activeFile);
+        if (!res?.success) {
+          messageApi.error(toAppUserFriendlyError(res?.error, '打开失败'));
+        }
       }
 
       if (key === 'copy-markdown') {
-        await navigator.clipboard.writeText(fileContent);
+        await copyTextSafely(fileContent);
         messageApi.success('已复制 Markdown 内容');
       }
     } catch (error) {
@@ -972,9 +999,13 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     if (now - lastOpenRootAtRef.current < 600) return;
     lastOpenRootAtRef.current = now;
 
-    const res = await notesAPI.openPath(rootPath);
-    if (!res.success) {
-      messageApi.error(toAppUserFriendlyError(res.error, '打开失败'));
+    try {
+      const res = await notesAPI.openPath(rootPath);
+      if (!res.success) {
+        messageApi.error(toAppUserFriendlyError(res.error, '打开失败'));
+      }
+    } catch (error) {
+      messageApi.error(toAppUserFriendlyError(error, '打开失败'));
     }
   };
 
@@ -995,6 +1026,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       if (!changed) return;
       setIsWorkspacePanelOpen(false);
       messageApi.success('笔记主文件夹已更新');
+    } catch (error) {
+      messageApi.error(toAppUserFriendlyError(error, '更换笔记文件夹失败'));
     } finally {
       selectingRootRef.current = false;
     }
@@ -1004,7 +1037,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     if (!rootPath) return;
 
     try {
-      await navigator.clipboard.writeText(rootPath);
+      await copyTextSafely(rootPath);
       messageApi.success('已复制笔记文件夹路径');
     } catch (error) {
       void error;
@@ -1081,8 +1114,12 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       const now = Date.now();
       if (now - lastOpenRootAtRef.current < 600) return;
       lastOpenRootAtRef.current = now;
-      const res = await notesAPI.openPath(rootPath);
-      if (!res.success) messageApi.error(toAppUserFriendlyError(res.error, '打开失败'));
+      try {
+        const res = await notesAPI.openPath(rootPath);
+        if (!res.success) messageApi.error(toAppUserFriendlyError(res.error, '打开失败'));
+      } catch (error) {
+        messageApi.error(toAppUserFriendlyError(error, '打开失败'));
+      }
     }
 
     if (key === 'set-root') {
@@ -1101,6 +1138,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         const changed = await setRoot(picked.filePaths[0]);
         if (!changed) return;
         messageApi.success('笔记主文件夹已更新');
+      } catch (error) {
+        messageApi.error(toAppUserFriendlyError(error, '更换笔记文件夹失败'));
       } finally {
         selectingRootRef.current = false;
       }
@@ -1120,6 +1159,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         } else if (!res.canceled) {
           messageApi.error(toAppUserFriendlyError(res.error, '导出失败'));
         }
+      } catch (error) {
+        messageApi.error(toAppUserFriendlyError(error, '导出失败'));
       } finally {
         hideLoading?.();
         isExportingPdfRef.current = false;
@@ -1139,16 +1180,20 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     const runImport = async () => {
       const targetDir = activeFileRef.current ? getDirname(activeFileRef.current) : rootPath;
       for (const file of markdownFiles) {
-        const sourcePath = window.electronAPI!.getPathForFile(file);
-        const res = await notesAPI.importMarkdown(sourcePath, targetDir || undefined);
-        if (!res.success || !res.importedPath) {
-          message.error(toAppUserFriendlyError(res.error, '导入失败'));
-          continue;
-        }
+        try {
+          const sourcePath = window.electronAPI!.getPathForFile(file);
+          const res = await notesAPI.importMarkdown(sourcePath, targetDir || undefined);
+          if (!res.success || !res.importedPath) {
+            message.error(toAppUserFriendlyError(res.error, '导入失败'));
+            continue;
+          }
 
-        await loadTree();
-        await openFile(res.importedPath);
-        message.success('导入成功');
+          await loadTree();
+          await openFile(res.importedPath);
+          message.success('导入成功');
+        } catch (error) {
+          message.error(toAppUserFriendlyError(error, '导入失败'));
+        }
       }
     };
     importQueueRef.current = importQueueRef.current.then(runImport, runImport);
@@ -1172,9 +1217,13 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   };
 
   const handleImportInputChange: React.ChangeEventHandler<HTMLInputElement> = async (event) => {
-    const files = event.target.files ? Array.from(event.target.files) : [];
-    await importMarkdownFiles(files);
-    event.target.value = '';
+    const input = event.target;
+    const files = input.files ? Array.from(input.files) : [];
+    try {
+      await importMarkdownFiles(files);
+    } finally {
+      input.value = '';
+    }
   };
 
   const sidebarContextMenu: MenuProps = {
@@ -2043,12 +2092,12 @@ const NotesPage: React.FC<NotesPageProps> = ({
     }
 
     setCurrentLibraryMode(nextLibraryMode);
-    localStorage.setItem(LIBRARY_MODE_STORAGE_KEY, nextLibraryMode);
+    safeLocalStorageSetItem(LIBRARY_MODE_STORAGE_KEY, nextLibraryMode);
   }, [libraryMode, requestedLibraryMode]);
 
   const updateLibraryMode = (nextLibraryMode: LibraryMode) => {
     setCurrentLibraryMode(nextLibraryMode);
-    localStorage.setItem(LIBRARY_MODE_STORAGE_KEY, nextLibraryMode);
+    safeLocalStorageSetItem(LIBRARY_MODE_STORAGE_KEY, nextLibraryMode);
   };
 
   const handleLibraryNavigate = (key: string) => {

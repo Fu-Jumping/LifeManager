@@ -560,6 +560,8 @@ export function useAIAssistantSessionLifecycle({
     void persistChatSessionPatch({
       runtimeSettings: nextRuntime,
       toolState: chatToolStateRef.current,
+    }).catch((error) => {
+      console.error('Failed to persist chat model patch:', error);
     });
   }, [persistChatSessionPatch, setChatModel]);
 
@@ -573,6 +575,8 @@ export function useAIAssistantSessionLifecycle({
     void persistChatSessionPatch({
       runtimeSettings: nextRuntime,
       toolState: chatToolStateRef.current,
+    }).catch((error) => {
+      console.error('Failed to persist chat reasoningEffort patch:', error);
     });
   }, [persistChatSessionPatch, setChatReasoningEffort]);
 
@@ -587,6 +591,8 @@ export function useAIAssistantSessionLifecycle({
     void persistChatSessionPatch({
       runtimeSettings: nextRuntime,
       toolState: chatToolStateRef.current,
+    }).catch((error) => {
+      console.error('Failed to persist chat replyLength patch:', error);
     });
   }, [persistChatSessionPatch, setChatReplyLength]);
 
@@ -596,6 +602,8 @@ export function useAIAssistantSessionLifecycle({
     void persistChatSessionPatch({
       runtimeSettings: chatRuntimeSettingsRef.current,
       toolState,
+    }).catch((error) => {
+      console.error('Failed to persist chat toolState patch:', error);
     });
   }, [persistChatSessionPatch, setChatToolState]);
 

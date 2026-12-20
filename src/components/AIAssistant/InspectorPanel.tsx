@@ -115,11 +115,11 @@ export interface InspectorPanelProps {
   onRefreshMemory?: () => void | Promise<void>;
   onConsolidateMemory?: () => void | Promise<void>;
   consolidatingMemory?: boolean;
-  onResolveProfileProposal?: (req: ProfileResolveProposalRequest) => void | Promise<void>;
-  onUpsertProfileField?: (req: ProfileFieldUpsertRequest) => void | Promise<void>;
-  onSetProfileLock?: (req: ProfileSetLockRequest) => void | Promise<void>;
-  onUpdateMemoryItem?: (req: MemoryItemUpdateRequest) => void | Promise<void>;
-  onForgetMemoryItem?: (req: MemoryItemForgetRequest) => void | Promise<void>;
+  onResolveProfileProposal?: (req: ProfileResolveProposalRequest) => boolean | void | Promise<boolean | void>;
+  onUpsertProfileField?: (req: ProfileFieldUpsertRequest) => boolean | void | Promise<boolean | void>;
+  onSetProfileLock?: (req: ProfileSetLockRequest) => boolean | void | Promise<boolean | void>;
+  onUpdateMemoryItem?: (req: MemoryItemUpdateRequest) => boolean | void | Promise<boolean | void>;
+  onForgetMemoryItem?: (req: MemoryItemForgetRequest) => boolean | void | Promise<boolean | void>;
 }
 
 const TAB_LABELS: Record<AIInspectorSelection['tab'], string> = {

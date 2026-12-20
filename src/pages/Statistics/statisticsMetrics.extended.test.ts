@@ -620,6 +620,21 @@ describe('buildStatisticsViewModel（独立核对修复的集成口径）', () =
 
     const model = buildStatisticsViewModel({
       data: baseDb({
+        tasks: [
+          {
+            id: 'project-1',
+            title: '测试项目',
+            status: 'todo',
+            isDailyPlan: false,
+            dateMode: 'progress',
+            startDate: '2026-06-01',
+            projectMeta: { kind: 'continuous', status: 'in_progress' },
+            progressConfig: { type: 'count', total: 10, unit: '次', currentCount: 0 },
+            timeSpent: 0,
+            createdAt: '',
+            updatedAt: '',
+          },
+        ],
         progressRecords: [
           { id: 'p1', taskId: 'project-1', date: '2026-06-21', delta: -5, unitType: 'count', createdAt: '2026-06-21T09:00:00Z', updatedAt: '' },
           { id: 'p2', taskId: 'project-1', date: '2026-06-20', delta: 3, unitType: 'count', createdAt: '2026-06-20T09:00:00Z', updatedAt: '' },

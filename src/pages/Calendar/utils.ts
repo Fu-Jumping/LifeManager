@@ -279,16 +279,31 @@ export interface ResolvedCourseSession {
     location: string;
 }
 
+export const isCourseVisibleInSemester = (
+    course: Course,
+    currentSemester?: Semester | null,
+    semesters?: Semester[] | null,
+): boolean => {
+    if (course.deletedAt) return false;
+    if (course.semesterId && semesters?.some((semester) => semester.id === course.semesterId && Boolean(semester.deletedAt))) {
+        return false;
+    }
+    if (!currentSemester) return true;
+    if (!course.semesterId || course.semesterId === 'default') return true;
+    return course.semesterId === currentSemester.id;
+};
+
 export const resolveActiveCourseSessionsForWeek = (
     courses: Course[],
     weekDays: dayjs.Dayjs[],
     weekNum: number,
     courseExceptions: CourseException[] = [],
     semester?: Semester | null,
+    semesters?: Semester[] | null,
 ): ResolvedCourseSession[] => {
     const sessions: ResolvedCourseSession[] = [];
     courses.forEach((course) => {
-        if (course.deletedAt) return;
+        if (!isCourseVisibleInSemester(course, semester, semesters)) return;
         course.schedule.forEach((schedule) => {
             if (!isCourseScheduleActiveInSemesterWeek(schedule, weekNum, semester)) return;
             const day = weekDays.find((entry) => ((entry.day() + 6) % 7) + 1 === schedule.dayOfWeek);

@@ -847,8 +847,13 @@ export const buildStatisticsViewModel = ({
   const completionRate = taskSummary.total > 0 ? Math.round((taskSummary.completed / taskSummary.total) * 100) : 0;
   const habitRate = getAverageHabitRate(activeHabits, activeHabitRecords, elapsedDates, dayStartHour);
   const projectTasks = getProjectTasksForStats(data.tasks || []);
-  const activeProgressRecords = (data.progressRecords || []).filter((record) => !record.deletedAt && inRange(record.date, startStr, endStr));
-  const allProgressRecords = (data.progressRecords || []).filter((record) => !record.deletedAt);
+  const activeProjectTaskIds = new Set(projectTasks.map((task) => task.id));
+  const activeProgressRecords = (data.progressRecords || []).filter(
+    (record) => !record.deletedAt && activeProjectTaskIds.has(record.taskId) && inRange(record.date, startStr, endStr),
+  );
+  const allProgressRecords = (data.progressRecords || []).filter(
+    (record) => !record.deletedAt && activeProjectTaskIds.has(record.taskId),
+  );
   const activeSleepRecords = getActiveSleepRecords(data.sleepRecords || [], startStr, endStr);
   const sleepMetrics = calculateSleepTrendMetricsFromRecords(activeSleepRecords);
   const activeDietRecords = getActiveDietRecords(data.dietRecords || [], startStr, endStr);
@@ -973,7 +978,7 @@ export const buildStatisticsViewModel = ({
         deltaText: `${signPrefix}${record.delta} ${unitLabel}`,
       };
     });
-  const progressCompletedCount = projectTasks.filter((task) => getProjectStatus(task, elapsedEnd) === 'completed').length;
+  const progressCompletedCount = projectTasks.filter((task) => getProjectStatus(task, elapsedEnd, dayStartHour) === 'completed').length;
   // 进行中 / 总数用全量项目口径（列表卡 Top 8 截断不影响 KPI 与徽标读数）。
   const progressTotalCount = projectTasks.length;
   const progressActiveCount = Math.max(0, progressTotalCount - progressCompletedCount);
@@ -1154,8 +1159,8 @@ export const buildStatisticsViewModel = ({
   });
 
   const projectSummaryItems = projectTasks.slice(0, 8).map<ProjectSummaryItem>((task) => {
-    const metrics = resolveTaskProgressMetrics(task, elapsedEnd);
-    const status = getProjectStatus(task, elapsedEnd);
+    const metrics = resolveTaskProgressMetrics(task, elapsedEnd, dayStartHour);
+    const status = getProjectStatus(task, elapsedEnd, dayStartHour);
     return {
       id: task.id,
       title: task.title,
@@ -1220,7 +1225,7 @@ export const buildStatisticsViewModel = ({
   const projPercentAverage = projectTasks.length
     ? Math.round(
       projectTasks.reduce((sum, task) => {
-        const metrics = resolveTaskProgressMetrics(task, elapsedEnd);
+        const metrics = resolveTaskProgressMetrics(task, elapsedEnd, dayStartHour);
         return sum + Math.min(100, metrics?.percent ?? 0);
       }, 0) / projectTasks.length,
     )

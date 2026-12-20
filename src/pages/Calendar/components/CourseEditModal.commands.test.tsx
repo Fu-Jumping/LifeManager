@@ -89,6 +89,8 @@ describe('CourseEditModal command wiring', () => {
           color: '#1677ff',
           semesterId: 'semester-1',
         }),
+        expect.any(String),
+        { rejectIfDeleted: true },
       );
     });
     expect(updateDB).not.toHaveBeenCalled();

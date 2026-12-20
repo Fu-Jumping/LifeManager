@@ -45,6 +45,7 @@ type CalendarInspectorProps = {
   startHour: number;
   endHour: number;
   currentSemester?: Semester;
+  startOfWeek?: 0 | 1;
   dayStartHour?: number;
   logicalToday?: dayjs.Dayjs;
   now?: dayjs.Dayjs;
@@ -95,6 +96,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
   startHour,
   endHour,
   currentSemester,
+  startOfWeek = 1,
   dayStartHour,
   logicalToday: logicalTodayProp,
   now: nowProp,
@@ -156,7 +158,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
     if (prevWeekDayStr) {
       const prevRecurring = resolveTasksForDateRange(
         { tasks: allTasks, taskOccurrences },
-        { startDate: prevWeekDayStr, endDate: prevWeekDayStr },
+        { startDate: prevWeekDayStr, endDate: prevWeekDayStr, startOfWeek },
       );
       prevRecurring.forEach((item) => {
         if (
@@ -478,15 +480,16 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
                   aria-label="移除任务"
                   disabled={courseUpdating}
                   onClick={() => {
+                    const activeIdSet = new Set(allTasks.filter((t) => !t.deletedAt).map((t) => t.id));
                     if (onCoursePatch) {
                       void onCoursePatch(course.id, (latest) => ({
                         ...latest,
-                        linkedTaskIds: (latest.linkedTaskIds ?? []).filter((id) => id !== item.id),
+                        linkedTaskIds: (latest.linkedTaskIds ?? []).filter((id) => id !== item.id && activeIdSet.has(id)),
                       }));
                     } else {
                       onCourseUpdate({
                         ...course,
-                        linkedTaskIds: (course.linkedTaskIds ?? []).filter((id) => id !== item.id),
+                        linkedTaskIds: (course.linkedTaskIds ?? []).filter((id) => id !== item.id && activeIdSet.has(id)),
                       });
                     }
                   }}
@@ -496,7 +499,7 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
               </div>
             )) : <span className="cal-insp-sub">暂无关联任务</span>}
           </div>
-          {(course.linkedTaskIds?.length ?? 0) < 3 ? (
+          {linkedTasks.length < 3 ? (
             <div className="cal-course-task-add">
               <select
                 aria-label="选择要关联的任务"
@@ -515,17 +518,25 @@ const CalendarInspector: React.FC<CalendarInspectorProps> = ({
                 onClick={() => {
                   if (!linkedTaskId) return;
                   const targetTaskId = linkedTaskId;
+                  const activeIdSet = new Set(allTasks.filter((t) => !t.deletedAt).map((t) => t.id));
                   setLinkedTaskId('');
                   if (onCoursePatch) {
                     void onCoursePatch(course.id, (latest) => {
-                      const currentIds = latest.linkedTaskIds ?? [];
-                      if (currentIds.includes(targetTaskId) || currentIds.length >= 3) return latest;
+                      const currentIds = (latest.linkedTaskIds ?? []).filter((id) => activeIdSet.has(id));
+                      if (currentIds.includes(targetTaskId) || currentIds.length >= 3) {
+                        return currentIds.length !== (latest.linkedTaskIds?.length ?? 0)
+                          ? { ...latest, linkedTaskIds: currentIds }
+                          : latest;
+                      }
                       return { ...latest, linkedTaskIds: [...currentIds, targetTaskId] };
                     });
                   } else {
+                    const currentIds = (course.linkedTaskIds ?? []).filter((id) => activeIdSet.has(id));
                     onCourseUpdate({
                       ...course,
-                      linkedTaskIds: [...(course.linkedTaskIds ?? []), targetTaskId].slice(0, 3),
+                      linkedTaskIds: currentIds.includes(targetTaskId)
+                        ? currentIds
+                        : [...currentIds, targetTaskId].slice(0, 3),
                     });
                   }
                 }}

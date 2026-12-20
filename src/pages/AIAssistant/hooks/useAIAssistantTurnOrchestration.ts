@@ -15,6 +15,7 @@ import {
   writeLastWorkbenchAIChatSessionId,
 } from '../../../components/AIAssistant/conversationSidebarUtils';
 import { listActiveReflectionLetters, saveReflectionLetter } from '../../../commands/reflectionLetters';
+import { DB_UPDATED_EVENT } from '../../../services/dbEvents';
 import { aiChatRepository } from '../../../repositories/aiChatRepository';
 import { executeAIActionProposal, undoAIActionExecution } from '../../../services/aiActionExecutor';
 import {
@@ -320,6 +321,20 @@ export function useAIAssistantTurnOrchestration({
       setReflectionLetters([]);
     }
   }, []);
+
+  useEffect(() => {
+    const handleDbUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ key?: string; value?: unknown } | undefined>).detail;
+      if (detail?.key && detail.key !== 'reflectionLetters' && detail.key !== 'all') {
+        return;
+      }
+      void refreshReflectionLetters();
+    };
+    window.addEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+    return () => {
+      window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+    };
+  }, [refreshReflectionLetters]);
 
   useEffect(() => {
     void refreshReflectionLetters();

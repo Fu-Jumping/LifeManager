@@ -35,6 +35,7 @@ interface CourseDetailModalProps {
   exceptions: CourseException[];
   tasks?: Task[];
   taskOccurrences?: TaskOccurrenceRecord[];
+  startOfWeek?: 0 | 1;
   timeFormat?: '12h' | '24h';
   onEditCourse: (course: Course) => void;
   onAddTask: (date: string, startTime: string, endTime: string) => void;
@@ -50,6 +51,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
   exceptions,
   tasks = [],
   taskOccurrences = [],
+  startOfWeek = 1,
   timeFormat,
   onEditCourse,
   onAddTask,
@@ -107,7 +109,7 @@ const CourseDetailModal: React.FC<CourseDetailModalProps> = ({
     const linkedSet = new Set(course.linkedTaskIds ?? []);
     const recurring = resolveTasksForDateRange(
       { tasks, taskOccurrences },
-      { startDate: prevDateStr, endDate: date },
+      { startDate: prevDateStr, endDate: date, startOfWeek },
     );
     const byId = new Map<string, Task>();
     tasks.forEach((task) => {

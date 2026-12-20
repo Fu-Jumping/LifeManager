@@ -1,5 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
+import { tryCopyTextSafely } from '../../utils/clipboard';
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -586,37 +587,23 @@ const CopyButton = ({
   text: string;
   label?: string;
 }) => {
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copied = copyStatus === 'copied';
 
   useEffect(() => {
-    if (!copied) {
+    if (copyStatus === 'idle') {
       return;
     }
-    const timer = window.setTimeout(() => setCopied(false), 1600);
+    const timer = window.setTimeout(() => setCopyStatus('idle'), 1600);
     return () => window.clearTimeout(timer);
-  }, [copied]);
+  }, [copyStatus]);
 
   const handleCopy = async () => {
     if (!text) {
       return;
     }
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-      } else {
-        const area = document.createElement('textarea');
-        area.value = text;
-        area.style.position = 'fixed';
-        area.style.opacity = '0';
-        document.body.appendChild(area);
-        area.select();
-        document.execCommand('copy');
-        document.body.removeChild(area);
-      }
-      setCopied(true);
-    } catch {
-      // 剪贴板不可用时静默失败，不打断对话。
-    }
+    const ok = await tryCopyTextSafely(text);
+    setCopyStatus(ok ? 'copied' : 'failed');
   };
 
   return (
@@ -628,7 +615,7 @@ const CopyButton = ({
       onClick={() => void handleCopy()}
     >
       {copied ? <CheckIcon size={13} strokeWidth={2.2} /> : <CopyIcon size={13} strokeWidth={2.1} />}
-      <span>{copied ? '已复制' : '复制'}</span>
+      <span>{copyStatus === 'copied' ? '已复制' : copyStatus === 'failed' ? '复制失败' : '复制'}</span>
     </button>
   );
 };

@@ -3,6 +3,7 @@ import {
   normalizeAIAssistantParsePayload,
 } from '../shared/ai/schemas';
 import { getAIProviderPreset } from '../shared/ai/providerPresets';
+import { safeLocalStorageRemoveItem, safeLocalStorageSetItem } from '../utils/storage';
 import type {
   AIProviderKind,
   AIProviderPreset,
@@ -538,11 +539,11 @@ const normalizeDraftEnvelope = (
 
 const persistDraftEnvelope = (envelope: AIAssistantDraftStorageEnvelope): void => {
   if (Object.keys(envelope.scopes).length === 0) {
-    window.localStorage.removeItem(AI_ASSISTANT_DRAFT_STORAGE_KEY);
+    safeLocalStorageRemoveItem(AI_ASSISTANT_DRAFT_STORAGE_KEY);
     return;
   }
 
-  window.localStorage.setItem(
+  safeLocalStorageSetItem(
     AI_ASSISTANT_DRAFT_STORAGE_KEY,
     JSON.stringify(envelope),
   );
@@ -577,7 +578,7 @@ const migrateLegacyDraftIfNeeded = (
     persistDraftEnvelope(nextEnvelope);
     return nextEnvelope;
   } catch {
-    window.localStorage.removeItem(AI_ASSISTANT_DRAFT_STORAGE_KEY);
+    safeLocalStorageRemoveItem(AI_ASSISTANT_DRAFT_STORAGE_KEY);
     return {
       version: AI_ASSISTANT_DRAFT_STORAGE_VERSION,
       scopes: {},

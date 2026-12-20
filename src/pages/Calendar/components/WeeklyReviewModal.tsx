@@ -3,7 +3,11 @@ import React, { Suspense, lazy, useState, useEffect, useRef, useMemo } from 'rea
 import { Typography, Space, Row, Col, Tabs, Divider, Tooltip, Popconfirm, App } from 'antd';
 import { flushSync } from 'react-dom';
 import dayjs from 'dayjs';
-import { getDB } from '../../../services/db';
+import { getDB, DB_UPDATED_EVENT } from '../../../services/db';
+import {
+    clearRendererDirty,
+    markRendererDirty,
+} from '../../../services/externalAgentLeaseState';
 import { updateDeviceSettings } from '../../../commands/settings';
 import { setTaskCompleted, softDeleteTask } from '../../../commands/tasks';
 import { saveWeeklyReview } from '../../../commands/weeklyReviews';
@@ -160,6 +164,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     const exportingRef = useRef(false);
     const loadSeqRef = useRef(0);
     const dirtyConfirmOpenRef = useRef(false);
+    const dirtyConfirmRef = useRef<{ destroy: () => void } | null>(null);
     const pendingTaskIdsRef = useRef<Set<string>>(new Set());
     
     // View State
@@ -212,8 +217,53 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
     useEffect(() => {
         if (visible) {
             loadData();
+        } else {
+            loadSeqRef.current += 1;
+            dirtyConfirmRef.current?.destroy();
+            dirtyConfirmRef.current = null;
+            dirtyConfirmOpenRef.current = false;
+            clearRendererDirty('weekly-review');
         }
     }, [visible, startStr]); // Reload when view changes
+
+    useEffect(() => () => {
+        loadSeqRef.current += 1;
+        dirtyConfirmRef.current?.destroy();
+        dirtyConfirmRef.current = null;
+        dirtyConfirmOpenRef.current = false;
+        clearRendererDirty('weekly-review');
+    }, []);
+
+    useEffect(() => {
+        const handleDbUpdated = (event: Event) => {
+            const detail = (event as CustomEvent<{ key?: keyof DBData | 'all'; value?: unknown }>).detail;
+            if (!visible || (detail?.key && detail.key !== 'weeklyReviews' && detail.key !== 'all')) {
+                return;
+            }
+            if (detail?.key === 'weeklyReviews' && Array.isArray(detail.value)) {
+                const nextReviews = detail.value as WeeklyReview[];
+                setData((prev) => (prev ? { ...prev, weeklyReviews: nextReviews } : prev));
+                const existing = findActiveWeeklyReview(nextReviews, startStr, endStr);
+                const nextReviewId = existing?.id ?? null;
+                const isEditingDirty =
+                    contentRef.current !== initialContentRef.current
+                    || nextWeekPlanNotesRef.current !== initialNextWeekPlanNotesRef.current;
+                if (!isEditingDirty) {
+                    setReviewId(nextReviewId);
+                    const nextContent = existing?.content ?? '';
+                    const nextNotes = parseNextWeekPlanNotes(existing?.nextWeekPlan);
+                    setContent(nextContent);
+                    initialContentRef.current = nextContent;
+                    setNextWeekPlanNotes(nextNotes);
+                    initialNextWeekPlanNotesRef.current = nextNotes;
+                }
+                return;
+            }
+            void loadData({ preserveDraft: true });
+        };
+        window.addEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+        return () => window.removeEventListener(DB_UPDATED_EVENT, handleDbUpdated as EventListener);
+    }, [endStr, startStr, visible]);
 
     useEffect(() => {
         contentRef.current = content;
@@ -323,14 +373,17 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         const weekTaskSummary = buildNonProjectTaskRangeSummary(data, {
             startDate: startStr,
             endDate: endStr,
+            startOfWeek: resolvedStartOfWeek,
         });
         const completedTasks = weekTaskSummary.completed;
         const totalTasks = weekTaskSummary.total;
         const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
 
         // 3. Habits
+        const activeHabits = data.habits.filter(isActiveHabit);
+        const activeHabitIds = new Set(activeHabits.map((h) => h.id));
         const weekHabitRecords = data.habitRecords.filter(
-            r => r.date >= startStr && r.date <= endStr && r.completed && isActiveHabitRecord(r),
+            r => r.date >= startStr && r.date <= endStr && r.completed && isActiveHabitRecord(r) && activeHabitIds.has(r.habitId),
         );
         const habitCount = weekHabitRecords.length;
 
@@ -347,8 +400,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             : 0;
 
         // Detailed Habit Stats
-        const habits = data.habits
-            .filter(isActiveHabit)
+        const habits = activeHabits
             .map(h => {
                 const completedDays = data.habitRecords.filter(r => 
                     r.habitId === h.id && 
@@ -400,6 +452,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         return getTaskDateRangeViews(data, {
             startDate: nextWeekStart.format('YYYY-MM-DD'),
             endDate: nextWeekEnd.format('YYYY-MM-DD'),
+            startOfWeek: resolvedStartOfWeek,
         }).filter((task) => !task.deletedAt).sort((a, b) => {
             const dateA = a.startDate || a.planDate || '';
             const dateB = b.startDate || b.planDate || '';
@@ -434,6 +487,9 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             const result = await softDeleteTask(taskId);
             if (!result.changed) return;
             await loadData({ preserveDraft: true }); // Refresh tasks without clobbering unsaved review text
+        } catch (error) {
+            console.error(error);
+            message.error('删除任务失败，请重试');
         } finally {
             pendingTaskIdsRef.current.delete(taskId);
             setPendingTaskIds(new Set(pendingTaskIdsRef.current));
@@ -447,6 +503,9 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         try {
             await setTaskCompleted(taskId, checked);
             await loadData({ preserveDraft: true });
+        } catch (error) {
+            console.error(error);
+            message.error('更新任务状态失败，请重试');
         } finally {
             pendingTaskIdsRef.current.delete(taskId);
             setPendingTaskIds(new Set(pendingTaskIdsRef.current));
@@ -463,18 +522,30 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             const now = new Date().toISOString();
             const targetStartStr = startStr;
             const targetEndStr = endStr;
-            const result = await saveWeeklyReview({
-                id: reviewId || undefined,
-                startDate: targetStartStr,
-                endDate: targetEndStr,
-                content,
-                nextWeekPlan: nextWeekPlanDocument,
-                statsSnapshot: {
-                    totalFocusMinutes: stats.focusTime,
-                    completedTasks: stats.completedTasks,
-                    completionRate: stats.completionRate
-                }
-            }, now);
+            const result = reviewId
+                ? await saveWeeklyReview({
+                    id: reviewId,
+                    startDate: targetStartStr,
+                    endDate: targetEndStr,
+                    content,
+                    nextWeekPlan: nextWeekPlanDocument,
+                    statsSnapshot: {
+                        totalFocusMinutes: stats.focusTime,
+                        completedTasks: stats.completedTasks,
+                        completionRate: stats.completionRate
+                    }
+                }, now, { rejectIfDeleted: true })
+                : await saveWeeklyReview({
+                    startDate: targetStartStr,
+                    endDate: targetEndStr,
+                    content,
+                    nextWeekPlan: nextWeekPlanDocument,
+                    statsSnapshot: {
+                        totalFocusMinutes: stats.focusTime,
+                        completedTasks: stats.completedTasks,
+                        completionRate: stats.completionRate
+                    }
+                }, now);
 
             loadSeqRef.current += 1;
             setData(current => current ? {
@@ -505,6 +576,20 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         content !== initialContentRef.current
         || nextWeekPlanNotes !== initialNextWeekPlanNotesRef.current;
 
+    useEffect(() => {
+        if (visible && isDirty && !isReadOnly) {
+            markRendererDirty('weekly-review', '每周回顾');
+        } else {
+            clearRendererDirty('weekly-review');
+        }
+    }, [isDirty, isReadOnly, visible]);
+
+    const closeDirtyConfirm = () => {
+        dirtyConfirmRef.current?.destroy();
+        dirtyConfirmRef.current = null;
+        dirtyConfirmOpenRef.current = false;
+    };
+
     const navigateWeek = (nextViewStart: dayjs.Dayjs) => {
         if (savingRef.current || exportingRef.current) return;
         if (!isDirty || isReadOnly) {
@@ -516,29 +601,57 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         const confirmModal = modal.confirm({
             title: '未保存的内容',
             content: '您有未保存的复盘或下周计划补充内容，是否保存后再切换周次？',
-            okText: '保存并切换',
-            cancelText: '直接切换',
+            closable: true,
+            maskClosable: true,
+            keyboard: true,
             rootClassName: 'calendar-paper-confirm-root',
             className: 'calendar-paper-confirm',
-            onOk: async () => {
-                try {
-                    const saved = await handleSave();
-                    if (saved) {
-                        setCurrentViewStart(nextViewStart);
-                    }
-                } finally {
-                    dirtyConfirmOpenRef.current = false;
-                }
-            },
             onCancel: () => {
-                dirtyConfirmOpenRef.current = false;
-                confirmModal.destroy();
-                setCurrentViewStart(nextViewStart);
+                closeDirtyConfirm();
             },
             afterClose: () => {
+                dirtyConfirmRef.current = null;
                 dirtyConfirmOpenRef.current = false;
             },
+            footer: (
+                <Space>
+                    <DSButton
+                        mode="outlined"
+                        onClick={() => {
+                            closeDirtyConfirm();
+                        }}
+                    >
+                        继续编辑
+                    </DSButton>
+                    <DSButton
+                        intent="danger"
+                        mode="outlined"
+                        onClick={() => {
+                            closeDirtyConfirm();
+                            setCurrentViewStart(nextViewStart);
+                        }}
+                    >
+                        直接切换
+                    </DSButton>
+                    <DSButton
+                        onClick={async () => {
+                            try {
+                                const saved = await handleSave();
+                                if (saved) {
+                                    closeDirtyConfirm();
+                                    setCurrentViewStart(nextViewStart);
+                                }
+                            } catch {
+                                // handleSave 已提示错误，保留确认弹窗供重试或取消
+                            }
+                        }}
+                    >
+                        保存并切换
+                    </DSButton>
+                </Space>
+            ),
         });
+        dirtyConfirmRef.current = confirmModal;
     };
 
     const handleBeforeClose = () => {
@@ -549,31 +662,57 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
             const confirmModal = modal.confirm({
                 title: '未保存的内容',
                 content: '您有未保存的复盘或下周计划补充内容，是否保存？',
-                okText: '保存并关闭',
-                cancelText: '直接关闭',
                 closable: true,
+                maskClosable: true,
+                keyboard: true,
                 rootClassName: 'calendar-paper-confirm-root',
                 className: 'calendar-paper-confirm',
-                onOk: async () => {
-                    try {
-                        const saved = await handleSave();
-                        if (saved) {
-                            onCancel();
-                        }
-                    } finally {
-                        dirtyConfirmOpenRef.current = false;
-                    }
-                },
                 onCancel: () => {
-                    dirtyConfirmOpenRef.current = false;
-                    // Force destroy confirm modal then close parent
-                    confirmModal.destroy();
-                    onCancel();
+                    closeDirtyConfirm();
                 },
                 afterClose: () => {
+                    dirtyConfirmRef.current = null;
                     dirtyConfirmOpenRef.current = false;
                 },
+                footer: (
+                    <Space>
+                        <DSButton
+                            mode="outlined"
+                            onClick={() => {
+                                closeDirtyConfirm();
+                            }}
+                        >
+                            继续编辑
+                        </DSButton>
+                        <DSButton
+                            intent="danger"
+                            mode="outlined"
+                            onClick={() => {
+                                closeDirtyConfirm();
+                                onCancel();
+                            }}
+                        >
+                            直接关闭
+                        </DSButton>
+                        <DSButton
+                            onClick={async () => {
+                                try {
+                                    const saved = await handleSave();
+                                    if (saved) {
+                                        closeDirtyConfirm();
+                                        onCancel();
+                                    }
+                                } catch {
+                                    // handleSave 已提示错误，保留确认弹窗供重试或取消
+                                }
+                            }}
+                        >
+                            保存并关闭
+                        </DSButton>
+                    </Space>
+                ),
             });
+            dirtyConfirmRef.current = confirmModal;
             return false;
         }
         return true;
@@ -618,6 +757,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         const taskSummary = buildNonProjectTaskRangeSummary(data, {
             startDate: lastWeekStartStr,
             endDate: lastWeekEndStr,
+            startOfWeek: resolvedStartOfWeek,
         });
         const completedTasks = taskSummary.completed;
         const completionRate = taskSummary.total > 0 ? Math.round((completedTasks / taskSummary.total) * 100) : 0;
@@ -1115,7 +1255,7 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                                 </div>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                                     {weeklyProjects.map((task) => {
-                                        const projectStatus = getProjectStatus(task, endStr);
+                                        const projectStatus = getProjectStatus(task, endStr, resolvedDayStartHour);
                                         const statusMeta = PROJECT_STATUS_META[projectStatus];
                                         const kindMeta = PROJECT_KIND_META[getProjectKind(task)];
                                         return (

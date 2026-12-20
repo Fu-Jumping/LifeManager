@@ -468,21 +468,29 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       savingNoteMessageIdsRef.current.add(payload.messageId);
       setSavingNoteMessageIds(new Set(savingNoteMessageIdsRef.current));
       const filePath = `ai-note-${Date.now()}.md`;
-      void window.notesAPI
-        .writeFile(filePath, `# AI 助手整理笔记\n\n${trimmed}\n`)
-        .then(() => {
+      void (async () => {
+        try {
+          if (typeof window.notesAPI?.create === 'function') {
+            const createRes = await window.notesAPI.create(filePath, 'file');
+            if (!createRes?.success) {
+              throw new Error(createRes?.error || '创建本地笔记文件失败');
+            }
+          }
+          const writeRes = await window.notesAPI.writeFile(filePath, `# AI 助手整理笔记\n\n${trimmed}\n`);
+          if (!writeRes?.success) {
+            throw new Error(writeRes?.error || '写入本地笔记失败');
+          }
           showWriteSuccess('已保存到本地笔记');
-        })
-        .catch((error: unknown) => {
+        } catch (error: unknown) {
           setWriteFeedback({
             type: 'error',
             text: toUserFriendlyErrorMessage(error, '存入笔记失败'),
           });
-        })
-        .finally(() => {
+        } finally {
           savingNoteMessageIdsRef.current.delete(payload.messageId);
           setSavingNoteMessageIds(new Set(savingNoteMessageIdsRef.current));
-        });
+        }
+      })();
       return;
     }
     setWriteFeedback({ type: 'error', text: '当前运行环境暂不支持直接写入本地笔记' });

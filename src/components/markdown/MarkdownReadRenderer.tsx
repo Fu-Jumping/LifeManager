@@ -3,6 +3,7 @@ import { MDXEditor, type MDXEditorMethods } from '@mdxeditor/editor';
 import '@mdxeditor/editor/style.css';
 import './MarkdownReadRenderer.css';
 import { useTheme } from '../../context/ThemeContext';
+import { isSafeExternalLinkUrl, isSafeImageSrc } from '../../utils/urlUtils';
 import { createMarkdownReadPlugins } from './markdownRendererPlugins';
 
 export type MarkdownReadDisplayMode = 'narrow' | 'wide';
@@ -19,49 +20,18 @@ interface MarkdownReadRendererProps {
   onRendered?: () => void;
 }
 
-const SAFE_LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:', 'tel:']);
-const SAFE_IMAGE_PROTOCOLS = new Set(['http:', 'https:']);
-
-const getMarkdownResourceBaseUrl = (): string => {
-  if (typeof window === 'undefined' || !window.location?.href) {
-    return 'http://localhost/';
-  }
-
-  return window.location.href;
-};
-
-const isRelativeMarkdownResourceUrl = (rawValue: string): boolean => {
-  const trimmed = rawValue.trim();
-  return (
-    trimmed.startsWith('#') ||
-    trimmed.startsWith('/') ||
-    trimmed.startsWith('./') ||
-    trimmed.startsWith('../')
-  );
-};
-
 const parseMarkdownResourceUrl = (rawValue: string): URL | null => {
   const trimmed = rawValue.trim();
   if (!trimmed) return null;
 
   try {
-    return new URL(trimmed, getMarkdownResourceBaseUrl());
+    return new URL(trimmed);
   } catch {
     return null;
   }
 };
 
-const isSafeLinkHref = (rawValue: string): boolean => {
-  const parsed = parseMarkdownResourceUrl(rawValue);
-  return Boolean(
-    parsed && (SAFE_LINK_PROTOCOLS.has(parsed.protocol) || isRelativeMarkdownResourceUrl(rawValue)),
-  );
-};
-
-const isSafeImageSrc = (rawValue: string): boolean => {
-  const parsed = parseMarkdownResourceUrl(rawValue);
-  return Boolean(parsed && SAFE_IMAGE_PROTOCOLS.has(parsed.protocol));
-};
+const isSafeLinkHref = (rawValue: string): boolean => isSafeExternalLinkUrl(rawValue);
 
 const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
   markdown,
@@ -108,38 +78,66 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
 
     let cancelled = false;
 
-    root.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((anchor) => {
+    const sanitizeDom = (): HTMLImageElement[] => {
+      root.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((anchor) => {
+        const href = anchor.getAttribute('href') || '';
+        if (!isSafeLinkHref(href)) {
+          anchor.removeAttribute('href');
+          anchor.removeAttribute('target');
+          anchor.removeAttribute('rel');
+          return;
+        }
+
+        const parsed = parseMarkdownResourceUrl(href);
+        if (parsed?.protocol === 'http:' || parsed?.protocol === 'https:') {
+          anchor.setAttribute('target', '_blank');
+          anchor.setAttribute('rel', 'noopener noreferrer');
+        }
+      });
+
+      const images: HTMLImageElement[] = [];
+      root.querySelectorAll<HTMLImageElement>('img[src]').forEach((image) => {
+        const src = image.getAttribute('src') || '';
+        if (!isSafeImageSrc(src)) {
+          image.removeAttribute('src');
+          return;
+        }
+
+        if (isExportMode) {
+          image.setAttribute('loading', 'eager');
+        } else {
+          image.setAttribute('loading', 'lazy');
+        }
+        image.setAttribute('referrerpolicy', 'no-referrer');
+        images.push(image);
+      });
+      return images;
+    };
+
+    const handleClick = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null;
+      if (!anchor) return;
       const href = anchor.getAttribute('href') || '';
       if (!isSafeLinkHref(href)) {
+        event.preventDefault();
+        event.stopPropagation();
         anchor.removeAttribute('href');
         anchor.removeAttribute('target');
         anchor.removeAttribute('rel');
-        return;
       }
+    };
 
-      const parsed = parseMarkdownResourceUrl(href);
-      if (parsed?.protocol === 'http:' || parsed?.protocol === 'https:') {
-        anchor.setAttribute('target', '_blank');
-        anchor.setAttribute('rel', 'noopener noreferrer');
-      }
-    });
-
-    const validImages: HTMLImageElement[] = [];
-    root.querySelectorAll<HTMLImageElement>('img[src]').forEach((image) => {
-      const src = image.getAttribute('src') || '';
-      if (!isSafeImageSrc(src)) {
-        image.removeAttribute('src');
-        return;
-      }
-
-      if (isExportMode) {
-        image.setAttribute('loading', 'eager');
-      } else {
-        image.setAttribute('loading', 'lazy');
-      }
-      image.setAttribute('referrerpolicy', 'no-referrer');
-      validImages.push(image);
-    });
+    root.addEventListener('click', handleClick, true);
+    const validImages = sanitizeDom();
+    const observer = typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(() => {
+        if (!cancelled) {
+          sanitizeDom();
+        }
+      })
+      : null;
+    observer?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'src'] });
 
     const pendingImages = isExportMode
       ? validImages.filter((image) => !image.complete)
@@ -147,7 +145,11 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
 
     if (pendingImages.length === 0) {
       onRendered?.();
-      return undefined;
+      return () => {
+        cancelled = true;
+        observer?.disconnect();
+        root.removeEventListener('click', handleClick, true);
+      };
     }
 
     let remaining = pendingImages.length;
@@ -176,6 +178,8 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
 
     return () => {
       cancelled = true;
+      observer?.disconnect();
+      root.removeEventListener('click', handleClick, true);
       cleanups.forEach((cleanup) => cleanup());
     };
   }, [isExportMode, markdown, onRendered]);

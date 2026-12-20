@@ -432,7 +432,7 @@ export const useAIChatController = (
     };
 
     const handleStreamEvent = (event: AIChatStreamEvent) => {
-      if (runState.cancelled) {
+      if (runState.cancelled || !mountedRef.current) {
         return;
       }
       if (event.kind === 'text-delta') {
@@ -510,6 +510,9 @@ export const useAIChatController = (
         return;
       }
       runState.settled = true;
+      if (!mountedRef.current) {
+        return;
+      }
       if (result) {
         const normalizedAssistantMessage: AIChatMessage = (
           result.cancelled
@@ -566,6 +569,9 @@ export const useAIChatController = (
         return;
       }
       runState.settled = true;
+      if (!mountedRef.current) {
+        return;
+      }
       // 抛错回滚乐观消息与占位消息（页面对抛错路径只做回滚与输入还原，不追加
       // 失败消息；配置未就绪等「结果式失败」走上方 result 分支，失败消息复用
       // 同一 assistantMessageId 原地替换占位）。
@@ -579,7 +585,9 @@ export const useAIChatController = (
       if (activeRunRef.current === runState) {
         activeRunRef.current = null;
         chatBusyRef.current = false;
-        setChatBusy(false);
+        if (mountedRef.current) {
+          setChatBusy(false);
+        }
       }
     }
   }, [activeSession, composerText]);

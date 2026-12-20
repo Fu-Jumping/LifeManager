@@ -666,4 +666,45 @@ describe('WeeklyReviewModal sync semantics', () => {
       );
     });
   });
+
+  it('E-11: closing dirty confirmation dialog via Close/Cancel keeps editing without discarding draft', async () => {
+    const onCancel = vi.fn();
+    render(
+      <AntdApp>
+        <WeeklyReviewModal
+          visible
+          onCancel={onCancel}
+          startDate={dayjs('2026-03-09')}
+          endDate={dayjs('2026-03-15')}
+        />
+      </AntdApp>,
+    );
+
+    const editor = await screen.findByTestId('weekly-review-editor');
+    fireEvent.change(editor, { target: { value: 'Keep this draft safe' } });
+    fireEvent.click(screen.getAllByRole('button', { name: '关闭弹窗' })[0]);
+
+    const keepBtn = await screen.findByRole('button', { name: '继续编辑' }, { timeout: 3000 });
+    expect(screen.getByRole('button', { name: '直接关闭' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存并关闭' })).toBeInTheDocument();
+
+    const confirmCloseBtn = document.querySelector('.calendar-paper-confirm .ant-modal-close') as HTMLElement | null;
+    expect(confirmCloseBtn).not.toBeNull();
+    fireEvent.click(confirmCloseBtn!);
+
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(screen.getByTestId('weekly-review-editor')).toHaveValue('Keep this draft safe');
+
+    // Re-trigger close: a new confirm modal opens (proving dirtyConfirmOpenRef reset cleanly)
+    const countBefore = document.querySelectorAll('.calendar-paper-confirm').length;
+    fireEvent.click(screen.getAllByRole('button', { name: '关闭弹窗' })[0]);
+    await waitFor(() => {
+      expect(document.querySelectorAll('.calendar-paper-confirm').length).toBeGreaterThan(countBefore);
+    });
+    expect(onCancel).not.toHaveBeenCalled();
+
+    const discardButtons = await screen.findAllByRole('button', { name: '直接关闭' }, { timeout: 3000 });
+    fireEvent.click(discardButtons[discardButtons.length - 1]);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
 });

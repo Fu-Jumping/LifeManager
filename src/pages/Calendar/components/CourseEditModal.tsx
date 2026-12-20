@@ -78,10 +78,12 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
   timeFormat,
 }) => {
   const is12Hours = timeFormat === '12h';
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const submittingRef = useRef(false);
+  const dirtyRef = useRef(false);
+  const discardConfirmRef = useRef<ReturnType<typeof modal.confirm> | null>(null);
   const [snapshotCourse, setSnapshotCourse] = useState<Course | null>(course ?? null);
   const [currentSemesterId, setCurrentSemesterId] = useState('default');
   const [currentSemesterTotalWeeks, setCurrentSemesterTotalWeeks] = useState(DEFAULT_COURSE_END_WEEK);
@@ -97,10 +99,19 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
       }
 
       submittingRef.current = false;
+      dirtyRef.current = false;
       setLoading(false);
       setSnapshotCourse(course ?? null);
 
-      const currentSemester = await getCurrentSemester();
+      let currentSemester: Awaited<ReturnType<typeof getCurrentSemester>> = undefined;
+      try {
+        currentSemester = await getCurrentSemester();
+      } catch (error) {
+        console.error('Failed to load current semester:', error);
+        if (alive) {
+          message.error('加载学期信息失败，已使用默认配置');
+        }
+      }
       if (!alive) {
         return;
       }
@@ -192,7 +203,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
           color: values.color,
           defaultLocation: values.defaultLocation,
           schedule: schedules,
-        });
+        }, nowIso, { rejectIfDeleted: true });
         message.success('课程已更新');
       } else {
         await saveCourse({
@@ -211,6 +222,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
       }
 
       succeeded = true;
+      dirtyRef.current = false;
       onSuccess();
     } catch (error) {
       if ((error as { errorFields?: unknown[] } | null)?.errorFields) {
@@ -253,6 +265,48 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (!visible) {
+      discardConfirmRef.current?.destroy();
+      discardConfirmRef.current = null;
+      dirtyRef.current = false;
+    }
+  }, [visible]);
+
+  useEffect(() => () => {
+    discardConfirmRef.current?.destroy();
+    discardConfirmRef.current = null;
+  }, []);
+
+  const confirmBeforeClose = () => {
+    if (submittingRef.current) return false;
+    if (!dirtyRef.current && !form.isFieldsTouched()) return true;
+    if (!discardConfirmRef.current) {
+      discardConfirmRef.current = modal.confirm({
+        title: '尚未保存修改，是否直接关闭？',
+        content: '关闭后将丢失当前未保存的课程内容。',
+        okText: '直接关闭',
+        cancelText: '继续编辑',
+        okType: 'danger',
+        onOk: () => {
+          discardConfirmRef.current = null;
+          dirtyRef.current = false;
+          onCancel();
+        },
+        onCancel: () => {
+          discardConfirmRef.current = null;
+        },
+      });
+    }
+    return false;
+  };
+
+  const handleRequestClose = () => {
+    if (confirmBeforeClose()) {
+      onCancel();
+    }
+  };
+
   const selectClassNames = { popup: { root: CALENDAR_PAPER_FLOATING_PANEL_CLASS } };
   const timePickerClassNames = { popup: { root: CALENDAR_PAPER_FLOATING_PANEL_CLASS } };
 
@@ -264,6 +318,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
         title={course ? '编辑课程' : '新建课程'}
         open={visible}
         subtitle={course ? '调整课程信息与上课时间' : '添加课程到当前学期'}
+        onBeforeClose={confirmBeforeClose}
         onClose={onCancel}
         closeDisabled={loading}
         kind="form"
@@ -296,7 +351,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
               </DSButton>
             </Popconfirm>
           ) : null,
-          <DSButton key="cancel" mode="outlined" disabled={loading} onClick={onCancel}>
+          <DSButton key="cancel" mode="outlined" disabled={loading} onClick={handleRequestClose}>
             取消
           </DSButton>,
           <DSButton key="submit" loading={loading} disabled={loading} onClick={handleOk}>
@@ -304,7 +359,7 @@ const CourseEditModal: React.FC<CourseEditModalProps> = ({
           </DSButton>,
         ]}
       >
-        <Form form={form} layout="vertical" disabled={loading} className="paper-form-stack course-edit-paper-form">
+        <Form form={form} layout="vertical" disabled={loading} className="paper-form-stack course-edit-paper-form" onValuesChange={() => { dirtyRef.current = true; }}>
           <section className="paper-section-card">
             <div className="paper-form-row">
               <Form.Item

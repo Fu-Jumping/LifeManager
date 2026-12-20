@@ -13,7 +13,9 @@ import { useJournalLibrary } from './hooks/useJournalLibrary';
 import { useTransientScrollbar } from '../../hooks/useTransientScrollbar';
 import { hasVisibleAntdOverlay } from '../focus-timer/useFocusZenAndShortcuts';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
+import { copyTextSafely } from '../../utils/clipboard';
 import { formatLogicalDate } from '../../utils/logicalDate';
+import { safeLocalStorageSetItem } from '../../utils/storage';
 import { getJournalMoodColor, JOURNAL_MOODS, type JournalMood } from './journalMoods';
 import {
   WORKSPACE_SIDEBAR_KEYBOARD_STEP,
@@ -168,6 +170,11 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   const todayActionLockRef = useRef(false);
   const templateModalRef = useRef<ReturnType<typeof Modal.confirm> | null>(null);
   const treeScrollbar = useTransientScrollbar();
+
+  useEffect(() => () => {
+    templateModalRef.current?.destroy();
+    templateModalRef.current = null;
+  }, []);
 
   useEffect(() => {
     const clamped = writeSharedSidebarWidth(sidebarWidth);
@@ -577,7 +584,11 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       messageApi.warning('当前日记正文为空，无法保存为空模板');
       return;
     }
-    localStorage.setItem('dailyJournalTemplate', fileContent);
+    const saved = safeLocalStorageSetItem('dailyJournalTemplate', fileContent);
+    if (!saved) {
+      messageApi.error('保存日记模板失败，存储空间可能已满');
+      return;
+    }
     messageApi.success('已用当前内容更新日记模板');
   };
 
@@ -610,9 +621,13 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   };
 
   const handleOpenRoot = async () => {
-    const result = await openRoot();
-    if (!result.success) {
-      messageApi.error(toAppUserFriendlyError(result.error, '打开失败'));
+    try {
+      const result = await openRoot();
+      if (!result.success) {
+        messageApi.error(toAppUserFriendlyError(result.error, '打开失败'));
+      }
+    } catch (error) {
+      messageApi.error(toAppUserFriendlyError(error, '打开失败'));
     }
   };
 
@@ -620,7 +635,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     if (key === 'copy-markdown') {
       if (!activeFile) return;
       try {
-        await navigator.clipboard.writeText(fileContent);
+        await copyTextSafely(fileContent);
         messageApi.success('已复制全文');
       } catch {
         messageApi.error('复制失败');
@@ -685,9 +700,13 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
     }
     if (key === 'open-in-explorer') {
       if (!activeFile) return;
-      const result = await reveal(activeFile);
-      if (!result.success) {
-        messageApi.error(toAppUserFriendlyError(result.error, '打开失败'));
+      try {
+        const result = await reveal(activeFile);
+        if (!result.success) {
+          messageApi.error(toAppUserFriendlyError(result.error, '打开失败'));
+        }
+      } catch (error) {
+        messageApi.error(toAppUserFriendlyError(error, '打开失败'));
       }
       return;
     }

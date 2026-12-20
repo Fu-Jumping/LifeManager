@@ -13,6 +13,7 @@ import {
   getSemesterWeek,
   getWeekRange,
   isCourseScheduleActiveInSemesterWeek,
+  isCourseVisibleInSemester,
   parseTimeToMinutes,
   pickActiveCurrentSemester,
   resolveCourseExceptionsForDate,
@@ -171,6 +172,8 @@ const WeekView: React.FC<WeekViewProps> = ({
   const [resizingPreview, setResizingPreview] = useState<{ taskId: string; startMin: number; endMin: number } | null>(null);
   const composerClosingRef = useRef(false);
   const isResizingRef = useRef(false);
+  const draftCleanupRef = useRef<(() => void) | null>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const hasAutoScrolledRef = useRef(false);
 
@@ -259,9 +262,9 @@ const WeekView: React.FC<WeekViewProps> = ({
       }
       return false;
     });
-    const recurring = resolveTasksForDateRange(data, { startDate: prevDayStr, endDate: endStr });
+    const recurring = resolveTasksForDateRange(data, { startDate: prevDayStr, endDate: endStr, startOfWeek: weekStartDay });
     return [...baseTasks, ...recurring].filter((task) => visibleLayers.has(layerOfTask(task)));
-  }, [data, startOfWeek, showTasks, visibleLayers]);
+  }, [data, startOfWeek, showTasks, visibleLayers, weekStartDay]);
 
   const timedTasks = useMemo(() => tasksInWeek.filter((task) => Boolean(task.startTime)), [tasksInWeek]);
   const allDayTasks = useMemo(() => tasksInWeek.filter((task) => !task.startTime), [tasksInWeek]);
@@ -269,11 +272,11 @@ const WeekView: React.FC<WeekViewProps> = ({
   const courseItems = useMemo(() => {
     if (!visibleLayers.has('courses')) return [];
     return data.courses.flatMap((course) => (
-      course.deletedAt ? [] : course.schedule
+      !isCourseVisibleInSemester(course, currentSemester, data.semesters) ? [] : course.schedule
         .filter((schedule) => isCourseScheduleActiveInSemesterWeek(schedule, weekNumber, currentSemester))
         .map((schedule) => ({ course, schedule }))
     ));
-  }, [data.courses, currentSemester, weekNumber, visibleLayers]);
+  }, [data.courses, data.semesters, currentSemester, weekNumber, visibleLayers]);
 
   const minutesFromY = (lane: HTMLElement, clientY: number): number => {
     const rect = lane.getBoundingClientRect();
@@ -358,6 +361,9 @@ const WeekView: React.FC<WeekViewProps> = ({
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
       window.removeEventListener('blur', onCancel);
+      if (draftCleanupRef.current === cleanup) {
+        draftCleanupRef.current = null;
+      }
     };
 
     const onCancel = () => {
@@ -379,6 +385,8 @@ const WeekView: React.FC<WeekViewProps> = ({
       setDraftGhost(null);
     };
 
+    draftCleanupRef.current?.();
+    draftCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp, { once: true });
     window.addEventListener('pointercancel', onCancel, { once: true });
@@ -412,16 +420,23 @@ const WeekView: React.FC<WeekViewProps> = ({
       return;
     }
     if (onQuickCreate) {
-      await onQuickCreate({
-        title,
-        date: activeComposer.date,
-        startTime: activeComposer.kind === 'timed' && typeof activeComposer.startMin === 'number'
-          ? formatMinutes(activeComposer.startMin)
-          : undefined,
-        endTime: activeComposer.kind === 'timed' && typeof activeComposer.endMin === 'number'
-          ? formatMinutes(activeComposer.endMin)
-          : undefined,
-      });
+      try {
+        await onQuickCreate({
+          title,
+          date: activeComposer.date,
+          startTime: activeComposer.kind === 'timed' && typeof activeComposer.startMin === 'number'
+            ? formatMinutes(activeComposer.startMin)
+            : undefined,
+          endTime: activeComposer.kind === 'timed' && typeof activeComposer.endMin === 'number'
+            ? formatMinutes(activeComposer.endMin)
+            : undefined,
+        });
+      } catch (error) {
+        console.error('Quick create failed:', error);
+        composerClosingRef.current = false;
+        setComposer(activeComposer);
+        setComposerTitle(title);
+      }
     } else if (activeComposer.kind === 'timed' && typeof activeComposer.startMin === 'number' && typeof activeComposer.endMin === 'number') {
       onCreateRange?.(activeComposer.date, formatMinutes(activeComposer.startMin), formatMinutes(activeComposer.endMin));
     } else {
@@ -430,6 +445,8 @@ const WeekView: React.FC<WeekViewProps> = ({
   };
 
   useEffect(() => () => {
+    draftCleanupRef.current?.();
+    resizeCleanupRef.current?.();
     isResizingRef.current = false;
     document.body.classList.remove('is-cal-resizing');
   }, []);
@@ -482,6 +499,9 @@ const WeekView: React.FC<WeekViewProps> = ({
       isResizingRef.current = false;
       document.body.classList.remove('is-cal-resizing');
       setResizingPreview(null);
+      if (resizeCleanupRef.current === cleanup) {
+        resizeCleanupRef.current = null;
+      }
     };
 
     const onCancel = () => {
@@ -501,6 +521,8 @@ const WeekView: React.FC<WeekViewProps> = ({
       }
     };
 
+    resizeCleanupRef.current?.();
+    resizeCleanupRef.current = cleanup;
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp, { once: true });
     window.addEventListener('pointercancel', onCancel, { once: true });
@@ -568,8 +590,10 @@ const WeekView: React.FC<WeekViewProps> = ({
                   if (!raw) return;
                   event.preventDefault();
                   try {
-                    const payload = JSON.parse(raw);
-                    onTaskDrop(payload.taskId, day.dateStr);
+                    const payload = JSON.parse(raw) as { taskId?: unknown } | null;
+                    if (typeof payload?.taskId === 'string' && payload.taskId.trim()) {
+                      onTaskDrop(payload.taskId.trim(), day.dateStr);
+                    }
                   } catch {
                     onTaskDrop(raw, day.dateStr);
                   }
@@ -735,7 +759,7 @@ const WeekView: React.FC<WeekViewProps> = ({
 
             if (visibleLayers.has('courses')) {
               data.courses.forEach((course) => {
-                if (course.deletedAt) return;
+                if (!isCourseVisibleInSemester(course, currentSemester, data.semesters)) return;
                 course.schedule.forEach((schedule) => {
                   if (schedule.dayOfWeek !== prevIsoDay) return;
                   if (!isCourseScheduleActiveInSemesterWeek(schedule, prevWeekNumber, currentSemester)) return;

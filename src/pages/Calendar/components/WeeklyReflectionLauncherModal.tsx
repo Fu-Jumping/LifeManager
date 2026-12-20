@@ -141,8 +141,9 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                 if (typeof settings.schedule?.dayStartHour === 'number') {
                     setResolvedDayStartHour(settings.schedule.dayStartHour);
                 }
-            } catch {
-                // 设置读取失败时保持默认关闭，不打断主流程。
+            } catch (error) {
+                console.error('Failed to read reflection launcher settings:', error);
+                setActionError(toAppUserFriendlyError(error, '加载周复盘提醒设置失败，已保持默认状态'));
             }
         })();
     }, [visible, refreshLetters]);
@@ -270,15 +271,17 @@ export const WeeklyReflectionLauncherModal: React.FC<WeeklyReflectionLauncherMod
                     },
                 },
             });
-        } catch {
+        } catch (error) {
+            console.error('Failed to update weekly reflection schedule:', error);
+            setActionError(toAppUserFriendlyError(error, '保存周复盘提醒设置失败'));
             // 持久化失败时回读设置纠正界面。
             try {
                 const settings = await readSettingsSnapshot();
                 setScheduleEnabled(settings.ai.weeklyReflectionSchedule?.enabled ?? false);
                 setScheduleWeekday(settings.ai.weeklyReflectionSchedule?.weekday ?? 'sunday');
                 setScheduleLastPromptedDate(settings.ai.weeklyReflectionSchedule?.lastPromptedDate ?? null);
-            } catch {
-                // 忽略二次失败，保留当前界面值。
+            } catch (rereadError) {
+                console.error('Failed to reread reflection schedule:', rereadError);
             }
         } finally {
             scheduleSavingRef.current = false;

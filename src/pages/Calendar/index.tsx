@@ -29,12 +29,14 @@ import {
   formatCalendarTime,
   getSemesterWeek,
   getWeekRange,
+  isCourseVisibleInSemester,
   pickActiveCurrentSemester,
   resolveActiveCourseSessionsForWeek,
   resolveEffectiveTimeRange,
   resolveQuickSlotMinStartMinutes,
 } from './utils';
 import { formatLogicalDate, isValidCalendarDate, resolveLogicalDate } from '../../utils/logicalDate';
+import { safeLocalStorageSetItem } from '../../utils/storage';
 import { useLogicalToday } from '../../hooks/useLogicalToday';
 import PageLoadingState from '../../components/PageLoadingState';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
@@ -180,7 +182,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   }, [onRestoreStateApplied, restoreState]);
 
   useEffect(() => {
-    localStorage.setItem(LAYER_STORAGE_KEY, JSON.stringify(layers));
+    safeLocalStorageSetItem(LAYER_STORAGE_KEY, JSON.stringify(layers));
   }, [layers]);
 
   const fetchData = async () => {
@@ -319,9 +321,22 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   const timeFormat = data?.settings?.schedule?.timeFormat;
   const logicalTodayStr = useLogicalToday(dayStartHour);
   const logicalToday = useMemo(
-    () => resolveLogicalDate(now, dayStartHour),
-    [now, dayStartHour, logicalTodayStr],
+    () => dayjs(logicalTodayStr),
+    [logicalTodayStr],
   );
+  const prevLogicalTodayRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!hasLoadedOnceRef.current) {
+      return;
+    }
+    if (prevLogicalTodayRef.current && prevLogicalTodayRef.current !== logicalTodayStr && !hasUserNavigatedRef.current) {
+      const nextToday = dayjs(logicalTodayStr);
+      setCurrentDate(nextToday);
+      setWeeklyReviewDate(nextToday);
+      setMiniMonth(nextToday.startOf('month'));
+    }
+    prevLogicalTodayRef.current = logicalTodayStr;
+  }, [logicalTodayStr]);
   const weekStartDay = (data?.settings?.schedule.startOfWeek ?? 1) as 0 | 1;
   const weekRange = useMemo(() => getWeekRange(currentDate, weekStartDay), [currentDate, weekStartDay]);
   const weekStart = weekRange.start;
@@ -757,8 +772,8 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
   };
 
   const activeCourses = useMemo(() => (
-    (data?.courses ?? []).filter((course) => !course.deletedAt)
-  ), [data?.courses]);
+    (data?.courses ?? []).filter((course) => isCourseVisibleInSemester(course, currentSemester, data?.semesters))
+  ), [currentSemester, data?.courses, data?.semesters]);
 
   const weekTasks = useMemo(() => {
     if (!data) return [];
@@ -807,6 +822,37 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
       }
     }
   }, [activeCourses, data, selection, weekTasks]);
+
+  useEffect(() => {
+    if (!data) return;
+    if (editingCourse && !data.courses.some((item) => item.id === editingCourse.id && !item.deletedAt)) {
+      setIsCourseEditModalVisible(false);
+      setEditingCourse(null);
+    }
+    if (detailCourse && !data.courses.some((item) => item.id === detailCourse.id && !item.deletedAt)) {
+      setIsCourseDetailModalVisible(false);
+      setDetailCourse(null);
+      setDetailSchedule(null);
+      setDetailDate(null);
+    }
+    if (editingTask) {
+      const exists = editingTask.id.includes(':')
+        ? Boolean(resolveCalendarTask(editingTask.id))
+        : data.tasks.some((item) => item.id === editingTask.id && !item.deletedAt);
+      if (!exists) {
+        setIsTaskEditModalVisible(false);
+        setEditingTask(null);
+      }
+    }
+    if (viewingTask) {
+      const exists = viewingTask.id.includes(':')
+        ? Boolean(resolveCalendarTask(viewingTask.id))
+        : data.tasks.some((item) => item.id === viewingTask.id && !item.deletedAt);
+      if (!exists) {
+        setViewingTask(null);
+      }
+    }
+  }, [data, detailCourse, editingCourse, editingTask, viewingTask]);
 
   const weeklyReviewRange = useMemo(
     () => getWeekRange(weeklyReviewDate, weekStartDay),
@@ -884,7 +930,11 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
     const run = quickScheduleQueueRef.current.then(async () => {
       try {
         const latestDb = await getDB();
-        const latestTask = latestDb.tasks.find((item) => item.id === task.id && !item.deletedAt) ?? task;
+        const latestTask = latestDb.tasks.find((item) => item.id === task.id && !item.deletedAt);
+        if (!latestTask) {
+          message.warning('该任务已被删除');
+          return;
+        }
         if (latestTask.startTime) return;
         const targetDate = weekDays.some((day) => day.isSame(logicalToday, 'day'))
           ? logicalToday
@@ -899,14 +949,17 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
         const currentLogicalTodayStr = logicalToday.format('YYYY-MM-DD');
         const isTargetLogicalToday = dateStr === currentLogicalTodayStr;
 
-        const latestCourses = (latestDb.courses ?? []).filter((course) => !course.deletedAt);
         const latestSemester = pickActiveCurrentSemester(latestDb.semesters);
+        const latestCourses = (latestDb.courses ?? []).filter((course) => (
+          isCourseVisibleInSemester(course, latestSemester, latestDb.semesters)
+        ));
         const activeSessions = resolveActiveCourseSessionsForWeek(
           latestCourses,
           weekDays,
           weekNum,
           latestDb.courseExceptions || [],
           latestSemester,
+          latestDb.semesters,
         );
         const latestWeekBaseTasks = latestDb.tasks.filter((entry) => {
           if (entry.deletedAt || entry.dateMode === 'recurring') return false;
@@ -1201,6 +1254,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             startHour={data.settings?.schedule.startHour ?? 8}
             endHour={data.settings?.schedule.endHour ?? 22}
             currentSemester={currentSemester}
+            startOfWeek={weekStartDay}
             dayStartHour={dayStartHour}
             logicalToday={logicalToday}
             now={now}
@@ -1288,7 +1342,8 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             <ProgressTaskInfoModal
               open={!!viewingTask}
               task={viewingTask}
-              todayDate={formatLogicalDate(undefined, dayStartHour)}
+              todayDate={logicalTodayStr}
+              dayStartHour={dayStartHour}
               onClose={() => setViewingTask(null)}
               onEdit={(task) => {
                 setViewingTask(null);
@@ -1301,7 +1356,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             <TaskInfoModal
               open={!!viewingTask}
               task={viewingTask}
-              todayDate={formatLogicalDate(undefined, dayStartHour)}
+              todayDate={logicalTodayStr}
               onClose={() => setViewingTask(null)}
               onEdit={(task) => {
                 setViewingTask(null);
@@ -1345,6 +1400,7 @@ const CalendarPage: React.FC<CalendarPageProps> = ({
             exceptions={data.courseExceptions || []}
             tasks={data.tasks}
             taskOccurrences={data.taskOccurrences || []}
+            startOfWeek={weekStartDay}
             timeFormat={timeFormat}
             onEditCourse={(course) => {
               setIsCourseDetailModalVisible(false);

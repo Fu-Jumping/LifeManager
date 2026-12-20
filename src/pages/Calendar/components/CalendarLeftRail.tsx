@@ -98,7 +98,7 @@ const CalendarLeftRail: React.FC<CalendarLeftRailProps> = ({
     const endStr = rows[5]?.[6]?.format('YYYY-MM-DD');
     if (!startStr || !endStr) return weekTasks;
     const base = allTasks.filter((task) => !task.deletedAt && task.dateMode !== 'recurring');
-    const recurring = resolveTasksForDateRange({ tasks: allTasks, taskOccurrences }, { startDate: startStr, endDate: endStr });
+    const recurring = resolveTasksForDateRange({ tasks: allTasks, taskOccurrences }, { startDate: startStr, endDate: endStr, startOfWeek });
     return [...base, ...recurring];
   }, [allTasks, rows, taskOccurrences, weekTasks]);
 

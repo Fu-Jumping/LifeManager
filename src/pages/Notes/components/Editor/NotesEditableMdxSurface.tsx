@@ -30,6 +30,7 @@ import {
 } from '@mdxeditor/editor';
 import type { MDXEditorMethods } from '@mdxeditor/editor';
 import { markdownCodeBlockLanguages } from '../../../../components/markdown/markdownRendererPlugins';
+import { isSafeExternalLinkUrl } from '../../../../utils/urlUtils';
 import { NotesBlockTypeControls } from './NotesBlockTypeControls';
 import { notesCodeMirrorExtensions } from './notesCodeMirrorExtensions';
 import type { NotesEditorDisplayMode } from './notesEditorDisplayMode';
@@ -136,7 +137,7 @@ const NotesEditableMdxSurface: React.FC<NotesEditableMdxSurfaceProps> = ({
         listsPlugin(),
         quotePlugin(),
         thematicBreakPlugin(),
-        linkPlugin(),
+        linkPlugin({ validateUrl: isSafeExternalLinkUrl }),
         linkDialogPlugin(),
         imagePlugin(),
         tablePlugin(),

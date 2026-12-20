@@ -15,6 +15,10 @@ import {
 } from '../utils/workspacePreferences';
 import type { NotesSaveState } from '../types';
 import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
+import {
+  clearRendererDirty,
+  markRendererDirty,
+} from '../../../services/externalAgentLeaseState';
 
 type NotesNavigationState = {
   stack: string[];
@@ -90,6 +94,7 @@ export const useFileSystem = () => {
   const pendingSaveRef = useRef<Map<string, PendingSave>>(new Map());
   const currentWritePromiseRef = useRef<Promise<boolean> | null>(null);
   const currentWriteRef = useRef<PendingSave | null>(null);
+  const lastWriteLeaseBlockedRef = useRef(false);
 
   const syncActiveFile = useCallback((nextActiveFile: string | null) => {
     activeFileRef.current = nextActiveFile;
@@ -178,6 +183,7 @@ export const useFileSystem = () => {
   const scheduleSave = useCallback(
     (path: string, content: string) => {
       pendingSaveRef.current.set(normalizePathKey(path), { path, content });
+      markRendererDirty('notes-editor', '本地笔记');
       clearSaveTimer();
       saveTimerRef.current = window.setTimeout(() => {
         void flushPendingSave('debounce');
@@ -211,13 +217,18 @@ export const useFileSystem = () => {
           .writeFile(nextSave.path, nextSave.content)
           .then((res) => {
             if (!res.success) {
-              if (!pendingSaveRef.current.has(pathKey)) {
+              const isLeaseBlocked =
+                res.code === 'EXTERNAL_WRITE_LEASE_ACTIVE'
+                || String(res.error || '').includes('EXTERNAL_WRITE_LEASE_ACTIVE');
+              lastWriteLeaseBlockedRef.current = isLeaseBlocked;
+              if (!isLeaseBlocked && !pendingSaveRef.current.has(pathKey)) {
                 pendingSaveRef.current.set(pathKey, nextSave);
               }
               setSaveState('error');
               message.error(toAppUserFriendlyError(res.error, '保存文件失败'));
               return false;
             }
+            lastWriteLeaseBlockedRef.current = false;
 
             const reportedMtime = (res as { mtimeMs?: unknown }).mtimeMs;
             const savedMtimeMs = typeof reportedMtime === 'number' && Number.isFinite(reportedMtime)
@@ -234,9 +245,14 @@ export const useFileSystem = () => {
             if (activeFileRef.current && isSamePath(activeFileRef.current, nextSave.path)) {
               syncPersistedContent(nextSave.content);
               const hasNewerPending = pendingSaveRef.current.has(pathKey);
-              setSaveState(hasNewerPending || draftContentRef.current !== nextSave.content ? 'dirty' : 'idle');
+              const stillDirty = hasNewerPending || draftContentRef.current !== nextSave.content;
+              setSaveState(stillDirty ? 'dirty' : 'idle');
+              if (!stillDirty && pendingSaveRef.current.size === 0) {
+                clearRendererDirty('notes-editor');
+              }
             } else if (pendingSaveRef.current.size === 0) {
               setSaveState('idle');
+              clearRendererDirty('notes-editor');
             }
 
             return true;
@@ -263,6 +279,7 @@ export const useFileSystem = () => {
 
       if (draftContentRef.current === persistedContentRef.current && pendingSaveRef.current.size === 0) {
         setSaveState('idle');
+        clearRendererDirty('notes-editor');
       }
 
       return true;
@@ -366,7 +383,7 @@ export const useFileSystem = () => {
   );
 
   const openFile = useCallback(
-    async (path: string, pushHistory = true) => {
+    async (path: string, pushHistory = true): Promise<boolean> => {
       const pathKey = normalizePathKey(path);
       const switchingFiles = !activeFileRef.current || !isSamePath(activeFileRef.current, path);
       if (!switchingFiles) {
@@ -375,7 +392,7 @@ export const useFileSystem = () => {
           (currentWriteRef.current !== null && isSamePath(currentWriteRef.current.path, path));
         const isDirty = hasQueuedSave || draftContentRef.current !== persistedContentRef.current;
         if (isDirty) {
-          return;
+          return false;
         }
       }
 
@@ -383,50 +400,60 @@ export const useFileSystem = () => {
       openRequestIdRef.current = requestId;
       openingTargetPathRef.current = path;
 
-      if (switchingFiles) {
-        const flushed = await flushPendingSave('open-file');
+      try {
+        if (switchingFiles) {
+          const flushed = await flushPendingSave('open-file');
+          if (requestId !== openRequestIdRef.current) {
+            return false;
+          }
+          if (!flushed && !lastWriteLeaseBlockedRef.current) {
+            return false;
+          }
+        }
+
+        const res = await api.readFile(path);
         if (requestId !== openRequestIdRef.current) {
-          return;
+          return false;
         }
-        if (!flushed) {
-          if (openingTargetPathRef.current && isSamePath(openingTargetPathRef.current, path)) {
-            openingTargetPathRef.current = null;
+
+        if (res.success && typeof res.content === 'string') {
+          syncActiveFile(path);
+          syncDraftContent(res.content);
+          syncPersistedContent(res.content);
+          const hasPending = pendingSaveRef.current.has(pathKey);
+          setSaveState(hasPending ? 'dirty' : 'idle');
+          if (!hasPending && pendingSaveRef.current.size === 0) {
+            clearRendererDirty('notes-editor');
           }
-          return;
+          if (!isFigmaNotesPreview()) {
+            writeLastActiveFile('notes', path);
+          }
+          if (pushHistory) {
+            updateNavigation((prev) => {
+              const prefix = prev.stack.slice(0, prev.index + 1);
+              const lastPath = prefix[prefix.length - 1];
+              if (lastPath && isSamePath(lastPath, path)) {
+                return prev;
+              }
+              const stack = [...prefix, path];
+              return { stack, index: stack.length - 1 };
+            });
+          }
+          return true;
         }
-      }
 
-      const res = await api.readFile(path);
-      if (requestId !== openRequestIdRef.current) {
-        return;
-      }
-      if (openingTargetPathRef.current && isSamePath(openingTargetPathRef.current, path)) {
-        openingTargetPathRef.current = null;
-      }
-
-      if (res.success && typeof res.content === 'string') {
-        syncActiveFile(path);
-        syncDraftContent(res.content);
-        syncPersistedContent(res.content);
-        setSaveState(pendingSaveRef.current.has(pathKey) ? 'dirty' : 'idle');
-        if (!isFigmaNotesPreview()) {
-          writeLastActiveFile('notes', path);
-        }
-      } else {
         message.error(toAppUserFriendlyError(res.error, '读取笔记内容失败'));
-        return;
-      }
-
-      if (pushHistory) {
-        updateNavigation((prev) => {
-          const prefix = prev.stack.slice(0, prev.index + 1);
-          const lastPath = prefix[prefix.length - 1];
-          if (lastPath && isSamePath(lastPath, path)) {
-            return prev;
-          }
-          const stack = [...prefix, path];
-          return { stack, index: stack.length - 1 };
-        });
+        return false;
+      } catch (error) {
+        if (requestId !== openRequestIdRef.current) {
+          return false;
+        }
+        message.error(toAppUserFriendlyError(error, '读取笔记内容失败'));
+        return false;
+      } finally {
+        if (requestId === openRequestIdRef.current && openingTargetPathRef.current && isSamePath(openingTargetPathRef.current, path)) {
+          openingTargetPathRef.current = null;
+        }
       }
     },
     [api, flushPendingSave, syncActiveFile, syncDraftContent, syncPersistedContent, updateNavigation],
@@ -455,11 +482,13 @@ export const useFileSystem = () => {
         if (pendingSaveRef.current.size === 0) {
           clearSaveTimer();
           setSaveState(currentWritePromiseRef.current ? 'saving' : 'idle');
+          clearRendererDirty('notes-editor');
         }
         return;
       }
 
       setSaveState('dirty');
+      markRendererDirty('notes-editor', '本地笔记');
       scheduleSave(path, content);
     },
     [clearSaveTimer, scheduleSave, syncDraftContent],
@@ -487,11 +516,13 @@ export const useFileSystem = () => {
         if (pendingSaveRef.current.size === 0) {
           clearSaveTimer();
           setSaveState(currentWritePromiseRef.current ? 'saving' : 'idle');
+          clearRendererDirty('notes-editor');
         }
         return;
       }
 
       setSaveState('dirty');
+      markRendererDirty('notes-editor', '本地笔记');
       scheduleSave(path, content);
     },
     [clearSaveTimer, scheduleSave, syncDraftContent],
@@ -623,8 +654,10 @@ export const useFileSystem = () => {
     const path = currentNav.stack[nextIndex];
     if (!path) return;
 
-    updateNavigation({ stack: currentNav.stack, index: nextIndex });
-    await openFile(path, false);
+    const opened = await openFile(path, false);
+    if (opened) {
+      updateNavigation({ stack: currentNav.stack, index: nextIndex });
+    }
   }, [openFile, updateNavigation]);
 
   const forward = useCallback(async () => {
@@ -635,8 +668,10 @@ export const useFileSystem = () => {
     const path = currentNav.stack[nextIndex];
     if (!path) return;
 
-    updateNavigation({ stack: currentNav.stack, index: nextIndex });
-    await openFile(path, false);
+    const opened = await openFile(path, false);
+    if (opened) {
+      updateNavigation({ stack: currentNav.stack, index: nextIndex });
+    }
   }, [openFile, updateNavigation]);
 
   useEffect(() => {
@@ -644,8 +679,45 @@ export const useFileSystem = () => {
   }, [loadTree]);
 
   useEffect(() => {
+    const unsubscribe = api.onChanged?.(() => {
+      void (async () => {
+        try {
+          await loadTreeNodes();
+          const currentPath = activeFileRef.current;
+          const isClean =
+            draftContentRef.current === persistedContentRef.current
+            && pendingSaveRef.current.size === 0
+            && !currentWritePromiseRef.current;
+          if (!currentPath || !isClean) return;
+          const res = await api.readFile(currentPath);
+          if (
+            res.success
+            && typeof res.content === 'string'
+            && activeFileRef.current
+            && isSamePath(activeFileRef.current, currentPath)
+            && draftContentRef.current === persistedContentRef.current
+            && pendingSaveRef.current.size === 0
+            && !currentWritePromiseRef.current
+          ) {
+            if (res.content !== persistedContentRef.current) {
+              syncDraftContent(res.content);
+              syncPersistedContent(res.content);
+            }
+          }
+        } catch {
+          // 忽略后台外部变更同步时的瞬时错误
+        }
+      })();
+    });
+    return () => {
+      unsubscribe?.();
+    };
+  }, [api, loadTreeNodes, syncDraftContent, syncPersistedContent]);
+
+  useEffect(() => {
     return () => {
       clearSaveTimer();
+      clearRendererDirty('notes-editor');
       void flushPendingSave('unmount');
     };
   }, [clearSaveTimer, flushPendingSave]);

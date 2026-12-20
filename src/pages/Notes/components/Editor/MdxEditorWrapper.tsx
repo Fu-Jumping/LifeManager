@@ -7,6 +7,7 @@ import {
   type MarkdownPasteClipboardSnapshot,
 } from '../../../../components/markdown/markdownPastePolicy';
 import { useTheme } from '../../../../context/ThemeContext';
+import { safeLocalStorageSetItem } from '../../../../utils/storage';
 import type { NotesSaveState } from '../../types';
 import { countNotesCharacters } from '../../utils/outline';
 import { getBasename, validateNoteSegmentName } from '../../utils/path';
@@ -82,7 +83,7 @@ const MdxEditorWrapper: React.FC<Props> = ({
   }, [effectiveSessionKey]);
 
   useEffect(() => {
-    localStorage.setItem(NOTES_EDITOR_DISPLAY_MODE_KEY, displayMode);
+    safeLocalStorageSetItem(NOTES_EDITOR_DISPLAY_MODE_KEY, displayMode);
   }, [displayMode]);
 
   useEffect(() => {

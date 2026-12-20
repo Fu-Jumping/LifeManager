@@ -1,4 +1,5 @@
 import type { FileNode } from '../../../global';
+import { safeLocalStorageRemoveItem, safeLocalStorageSetItem } from '../../../utils/storage';
 import { isSamePath } from './path';
 
 export const WORKSPACE_SIDEBAR_MIN_WIDTH = 248;
@@ -45,7 +46,7 @@ const readWithMigration = (
   for (const legacyKey of legacyKeys) {
     const legacyValue = localStorage.getItem(legacyKey);
     if (legacyValue !== null) {
-      localStorage.setItem(canonicalKey, legacyValue);
+      safeLocalStorageSetItem(canonicalKey, legacyValue);
       return legacyValue;
     }
   }
@@ -58,14 +59,14 @@ export const readSharedSidebarWidth = (): number => {
   if (raw === null) return WORKSPACE_SIDEBAR_DEFAULT_WIDTH;
   const clamped = clampWorkspaceSidebarWidth(Number(raw));
   if (String(clamped) !== raw) {
-    localStorage.setItem(SHARED_WORKSPACE_KEYS.sidebarWidth, String(clamped));
+    safeLocalStorageSetItem(SHARED_WORKSPACE_KEYS.sidebarWidth, String(clamped));
   }
   return clamped;
 };
 
 export const writeSharedSidebarWidth = (width: number): number => {
   const clamped = clampWorkspaceSidebarWidth(width);
-  localStorage.setItem(SHARED_WORKSPACE_KEYS.sidebarWidth, String(clamped));
+  safeLocalStorageSetItem(SHARED_WORKSPACE_KEYS.sidebarWidth, String(clamped));
   return clamped;
 };
 
@@ -73,14 +74,14 @@ export const readSharedSidebarCollapsed = (): boolean =>
   readWithMigration(SHARED_WORKSPACE_KEYS.sidebarCollapsed, LEGACY_KEYS.sidebarCollapsed) === 'true';
 
 export const writeSharedSidebarCollapsed = (collapsed: boolean): void => {
-  localStorage.setItem(SHARED_WORKSPACE_KEYS.sidebarCollapsed, String(collapsed));
+  safeLocalStorageSetItem(SHARED_WORKSPACE_KEYS.sidebarCollapsed, String(collapsed));
 };
 
 export const readSharedOutlineOpen = (): boolean =>
   readWithMigration(SHARED_WORKSPACE_KEYS.outlineOpen, LEGACY_KEYS.outlineOpen) === 'true';
 
 export const writeSharedOutlineOpen = (open: boolean): void => {
-  localStorage.setItem(SHARED_WORKSPACE_KEYS.outlineOpen, String(open));
+  safeLocalStorageSetItem(SHARED_WORKSPACE_KEYS.outlineOpen, String(open));
 };
 
 export const readSharedFontFamily = (): WorkspaceFontFamily =>
@@ -89,7 +90,7 @@ export const readSharedFontFamily = (): WorkspaceFontFamily =>
     : 'sans';
 
 export const writeSharedFontFamily = (fontFamily: WorkspaceFontFamily): void => {
-  localStorage.setItem(SHARED_WORKSPACE_KEYS.fontFamily, fontFamily);
+  safeLocalStorageSetItem(SHARED_WORKSPACE_KEYS.fontFamily, fontFamily);
 };
 
 export const readSharedFontSize = (): WorkspaceFontSize => {
@@ -98,7 +99,7 @@ export const readSharedFontSize = (): WorkspaceFontSize => {
 };
 
 export const writeSharedFontSize = (fontSize: WorkspaceFontSize): void => {
-  localStorage.setItem(SHARED_WORKSPACE_KEYS.fontSize, fontSize);
+  safeLocalStorageSetItem(SHARED_WORKSPACE_KEYS.fontSize, fontSize);
 };
 
 const getLastActiveFileKey = (scope: WorkspaceDocumentScope): string =>
@@ -114,10 +115,10 @@ export const readLastActiveFile = (scope: WorkspaceDocumentScope): string | null
 export const writeLastActiveFile = (scope: WorkspaceDocumentScope, filePath: string | null): void => {
   const key = getLastActiveFileKey(scope);
   if (!filePath || !filePath.trim()) {
-    localStorage.removeItem(key);
+    safeLocalStorageRemoveItem(key);
     return;
   }
-  localStorage.setItem(key, filePath);
+  safeLocalStorageSetItem(key, filePath);
 };
 
 export const findMatchingLeafPath = (nodes: FileNode[], targetPath: string | null): string | null => {
