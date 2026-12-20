@@ -76,9 +76,23 @@ export const sanitizeExportFileName = (fileName: string): { name: string; ext: s
   return { name: safeName, ext };
 };
 
+const BASE64_PAYLOAD_RE = /^[A-Za-z0-9+/=\s]+$/;
+
 export const writeBase64ImageFile = async (filePath: string, data: string) => {
-  const base64Data = data.replace(DATA_URL_BASE64_PREFIX_RE, '');
+  if (typeof data !== 'string' || !DATA_URL_BASE64_PREFIX_RE.test(data)) {
+    throw new Error('导出图片数据无效或已超过画布尺寸上限');
+  }
+  const base64Data = data.replace(DATA_URL_BASE64_PREFIX_RE, '').trim();
+  if (!base64Data) {
+    throw new Error('导出图片数据为空');
+  }
+  if (!BASE64_PAYLOAD_RE.test(base64Data)) {
+    throw new Error('导出图片数据编码无效');
+  }
   const buffer = Buffer.from(base64Data, 'base64');
+  if (buffer.byteLength === 0) {
+    throw new Error('导出图片解码后为空');
+  }
   await atomicWriteFileSafe(filePath, buffer);
 };
 

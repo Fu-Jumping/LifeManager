@@ -165,12 +165,12 @@ describe('SleepCsvImportModal（CSV 弹窗化，决策 H-3）', () => {
 
     expect(await screen.findByText(/未能自动识别格式，请手动对应各列后生成预览/)).toBeInTheDocument();
 
-    // 手动映射区出现（7 列映射），且初始映射已按表头自动匹配（三个必填列全部命中，无占位符）
+    // 手动映射区出现（8 列映射，含备注列），且初始映射已按表头自动匹配（三个必填列全部命中，无占位符）
     await waitFor(() => {
       expect(document.querySelector('.sleep-csv-mapping-grid')).not.toBeNull();
     });
     const mappingGrid = document.querySelector('.sleep-csv-mapping-grid');
-    expect(mappingGrid?.querySelectorAll('.ant-select')).toHaveLength(7);
+    expect(mappingGrid?.querySelectorAll('.ant-select')).toHaveLength(8);
     expect(mappingGrid?.textContent).toContain('睡眠日期');
     expect(mappingGrid?.textContent).toContain('入睡时刻');
     expect(mappingGrid?.textContent).toContain('醒来时刻');

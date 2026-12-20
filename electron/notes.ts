@@ -9,7 +9,10 @@ import path from 'node:path';
 import Store from 'electron-store';
 import { fileURLToPath } from 'node:url';
 import { toAppUserFriendlyError } from '../src/shared/userFacingErrors';
+import { extractMarkdownImageSources } from '../src/utils/markdownUtils';
+import { localMediaSourceToFilePath } from '../src/utils/urlUtils';
 import * as dbModule from './db';
+import { addAuthorizedMediaRoots, collectAuthorizedMediaRoots } from './mediaAccess';
 import { atomicWriteFileSafe } from './external/atomicFile';
 import type { ExternalWriteLeaseGuard } from './external/bridgeContract';
 import { attachWindowNavigationGuards } from './windowNavigationGuard';
@@ -350,13 +353,39 @@ const loadNotesExportWindow = async (exportWindow: ElectronBrowserWindow, noteFi
   });
 };
 
+const EXPORT_VIEW_TIMEOUT_MS = 15_000;
+const EXPORT_PDF_PRINT_TIMEOUT_MS = 30_000;
+const activeExportWindows = new Set<ElectronBrowserWindow>();
+let exportBeforeQuitRegistered = false;
+
+const ensureExportBeforeQuitCleanup = () => {
+  if (exportBeforeQuitRegistered || typeof app?.once !== 'function') {
+    return;
+  }
+  exportBeforeQuitRegistered = true;
+  app.once('before-quit', () => {
+    activeExportWindows.forEach((win) => {
+      try {
+        if (!win.isDestroyed?.()) {
+          win.destroy?.();
+        }
+      } catch {
+        // Ignore teardown failures during app shutdown.
+      }
+    });
+    activeExportWindows.clear();
+  });
+};
+
 const createNotesExportWindow = (sourceWindow?: ElectronBrowserWindow | null) => {
+  ensureExportBeforeQuitCleanup();
+  const safeParent = sourceWindow && !(sourceWindow.isDestroyed?.()) ? sourceWindow : undefined;
   const exportWin = new BrowserWindow({
     width: 900,
     height: 1200,
     show: false,
     autoHideMenuBar: true,
-    parent: sourceWindow ?? undefined,
+    parent: safeParent,
     backgroundColor: '#ffffff',
     webPreferences: {
       preload: path.join(__dirname, 'preload.mjs'),
@@ -365,6 +394,10 @@ const createNotesExportWindow = (sourceWindow?: ElectronBrowserWindow | null) =>
       sandbox: true,
       webSecurity: true,
     },
+  });
+  activeExportWindows.add(exportWin);
+  exportWin.on?.('closed', () => {
+    activeExportWindows.delete(exportWin);
   });
   attachWindowNavigationGuards(exportWin, { allowExternalOpen: false });
   return exportWin;
@@ -386,11 +419,15 @@ const extractExportErrorMessage = (payload: unknown): string => {
   return '导出页面加载或渲染失败';
 };
 
-const createExportViewReadyWaiter = (exportWindow: ElectronBrowserWindow, timeoutMs = 5000) => {
+const createExportViewReadyWaiter = (exportWindow: ElectronBrowserWindow, timeoutMs = EXPORT_VIEW_TIMEOUT_MS) => {
+  const targetWebContents = exportWindow.webContents;
   let settled = false;
   let timeout: ReturnType<typeof setTimeout> | null = null;
   let readyListener: ((event: { sender: ElectronWebContents }, payload?: unknown) => void) | null = null;
   let errorListener: ((event: { sender: ElectronWebContents }, payload?: unknown) => void) | null = null;
+  let closedListener: (() => void) | null = null;
+  let goneListener: ((_event: unknown, details?: { reason?: string }) => void) | null = null;
+  let didFailLoadListener: ((_event: unknown, errorCode?: number, errorDescription?: string, _validatedURL?: string, isMainFrame?: boolean) => void) | null = null;
 
   const cleanup = () => {
     if (timeout !== null) {
@@ -405,11 +442,23 @@ const createExportViewReadyWaiter = (exportWindow: ElectronBrowserWindow, timeou
       ipcMain.removeListener('notes:export-view-error', errorListener);
       errorListener = null;
     }
+    if (closedListener) {
+      exportWindow.removeListener?.('closed', closedListener);
+      closedListener = null;
+    }
+    if (goneListener) {
+      targetWebContents.removeListener?.('render-process-gone', goneListener);
+      goneListener = null;
+    }
+    if (didFailLoadListener) {
+      targetWebContents.removeListener?.('did-fail-load', didFailLoadListener);
+      didFailLoadListener = null;
+    }
   };
 
   const promise = new Promise<void>((resolve, reject) => {
     readyListener = (event: { sender: ElectronWebContents }, payload?: unknown) => {
-      if (event.sender !== exportWindow.webContents || settled) return;
+      if (event.sender !== targetWebContents || settled) return;
       settled = true;
       cleanup();
       if (
@@ -425,10 +474,37 @@ const createExportViewReadyWaiter = (exportWindow: ElectronBrowserWindow, timeou
     };
 
     errorListener = (event: { sender: ElectronWebContents }, payload?: unknown) => {
-      if (event.sender !== exportWindow.webContents || settled) return;
+      if (event.sender !== targetWebContents || settled) return;
       settled = true;
       cleanup();
       reject(createNotesError('EXPORT_VIEW_FAILED', extractExportErrorMessage(payload)));
+    };
+
+    closedListener = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(createNotesError('EXPORT_VIEW_FAILED', '导出窗口已意外关闭'));
+    };
+
+    goneListener = (_event: unknown, details?: { reason?: string }) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(createNotesError('EXPORT_VIEW_FAILED', `导出页面进程异常退出${details?.reason ? `（${details.reason}）` : ''}`));
+    };
+
+    didFailLoadListener = (
+      _event: unknown,
+      errorCode?: number,
+      errorDescription?: string,
+      _validatedURL?: string,
+      isMainFrame?: boolean,
+    ) => {
+      if (settled || isMainFrame === false || errorCode === -3) return;
+      settled = true;
+      cleanup();
+      reject(createNotesError('EXPORT_VIEW_FAILED', errorDescription || '导出页面加载失败'));
     };
 
     timeout = setTimeout(() => {
@@ -440,6 +516,9 @@ const createExportViewReadyWaiter = (exportWindow: ElectronBrowserWindow, timeou
 
     ipcMain.on('notes:export-view-ready', readyListener);
     ipcMain.on('notes:export-view-error', errorListener);
+    exportWindow.on?.('closed', closedListener);
+    targetWebContents.on?.('render-process-gone', goneListener);
+    targetWebContents.on?.('did-fail-load', didFailLoadListener);
   });
 
   const cancel = () => {
@@ -450,8 +529,33 @@ const createExportViewReadyWaiter = (exportWindow: ElectronBrowserWindow, timeou
   return { promise, cancel };
 };
 
-export const waitForExportViewReady = (exportWindow: ElectronBrowserWindow, timeoutMs = 5000) => {
+export const waitForExportViewReady = (exportWindow: ElectronBrowserWindow, timeoutMs = EXPORT_VIEW_TIMEOUT_MS) => {
   return createExportViewReadyWaiter(exportWindow, timeoutMs).promise;
+};
+
+const printToPdfWithTimeout = async (
+  targetWebContents: ElectronWebContents,
+  timeoutMs = EXPORT_PDF_PRINT_TIMEOUT_MS,
+) => {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      targetWebContents.printToPDF({
+        printBackground: true,
+        pageSize: 'A4',
+        margins: { top: 0.4, bottom: 0.4, left: 0.4, right: 0.4 },
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(createNotesError('EXPORT_VIEW_TIMEOUT', 'PDF 生成超时，请稍后重试'));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+  }
 };
 
 export const exportNoteToPdf = async ({
@@ -464,6 +568,7 @@ export const exportNoteToPdf = async ({
   outputPath: string;
 }) => {
   const exportWindow = createNotesExportWindow(sourceWindow);
+  const targetWebContents = exportWindow.webContents;
   const { promise: readyPromise, cancel: cancelReadyWait } = createExportViewReadyWaiter(exportWindow);
   readyPromise.catch(() => undefined);
 
@@ -471,11 +576,7 @@ export const exportNoteToPdf = async ({
     await loadNotesExportWindow(exportWindow, noteFilePath);
     await readyPromise;
 
-    const data = await exportWindow.webContents.printToPDF({
-      printBackground: true,
-      pageSize: 'A4',
-      margins: { top: 0.4, bottom: 0.4, left: 0.4, right: 0.4 },
-    });
+    const data = await printToPdfWithTimeout(targetWebContents);
 
     await fs.writeFile(outputPath, data);
     return {
@@ -484,7 +585,10 @@ export const exportNoteToPdf = async ({
     };
   } finally {
     cancelReadyWait();
-    exportWindow.close();
+    activeExportWindows.delete(exportWindow);
+    if (!exportWindow.isDestroyed?.()) {
+      exportWindow.destroy();
+    }
   }
 };
 
@@ -878,6 +982,23 @@ export const setupNotesHandlers = () => {
 
       if (saveDialogResult.canceled || !saveDialogResult.filePath) {
         return { success: false, canceled: true };
+      }
+
+      try {
+        const markdown = await fs.readFile(safeFilePath, 'utf-8');
+        const localFilePaths = Array.from(
+          new Set(
+            extractMarkdownImageSources(markdown)
+              .map((src) => localMediaSourceToFilePath(src))
+              .filter((p): p is string => Boolean(p)),
+          ),
+        );
+        if (localFilePaths.length > 0) {
+          const mediaRootsPath = path.join(app.getPath('userData'), 'media-roots.json');
+          addAuthorizedMediaRoots(mediaRootsPath, collectAuthorizedMediaRoots({ filePaths: localFilePaths, baseDir: null }));
+        }
+      } catch {
+        // Best-effort pre-authorization; export still proceeds for notes without readable local media.
       }
 
       return await exportNoteToPdf({

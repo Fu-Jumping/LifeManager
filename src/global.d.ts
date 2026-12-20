@@ -295,6 +295,7 @@ declare global {
       getStartupThemeSnapshot?: () => StartupThemeSnapshot | null;
       getStartupSnapshot?: () => StartupSnapshot | null;
       getAppVersion?: () => Promise<string>;
+      selectDirectory?: (opts?: { defaultPath?: string; title?: string }) => Promise<{ canceled: boolean; dirPath: string | null; filePaths: string[]; baseDir: string | null }>;
       selectMedia?: (opts: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => Promise<{ canceled: boolean; filePaths: string[]; baseDir: string | null }>;
       authorizeMediaPaths?: (filePaths: string[]) => Promise<string[]>;
       saveImage?: (data: string, fileName: string, defaultPath?: string) => Promise<{ canceled: boolean; filePath?: string; error?: string; normalizedDir?: string }>;

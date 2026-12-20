@@ -263,6 +263,15 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
             dayStartHour,
           ).journal,
         );
+      } else if (exportTarget.exportTemplate === 'weekly') {
+        const startStr = exportTarget.effectiveRange.start.format('YYYY-MM-DD');
+        const endStr = exportTarget.effectiveRange.end.format('YYYY-MM-DD');
+        const matchingWeeklyReview = (data.weeklyReviews || []).find(
+          (review) => !review.deletedAt && review.startDate === startStr && review.endDate === endStr,
+        );
+        await authorizeLocalMarkdownMedia(
+          `${matchingWeeklyReview?.content || ''}\n${matchingWeeklyReview?.nextWeekPlan || ''}`,
+        );
       }
 
       const exportFileName = buildStatisticsExportFileName(rangeType, exportTarget.fileNameToken);
@@ -287,9 +296,11 @@ const Statistics: React.FC<StatisticsPageProps> = ({ initialCategoryKey, onIniti
           exportPath: data?.settings?.general?.exportPath,
           awaitConfirm: true,
           confirm: (config) => modal.confirm(config),
-          selectFolder: () => window.electronAPI?.selectMedia
-            ? window.electronAPI.selectMedia({ mode: 'folder' })
-            : Promise.resolve({ canceled: true, filePaths: [], baseDir: null }),
+          selectFolder: () => window.electronAPI?.selectDirectory
+            ? window.electronAPI.selectDirectory()
+            : window.electronAPI?.selectMedia
+              ? window.electronAPI.selectMedia({ mode: 'folder' })
+              : Promise.resolve({ canceled: true, filePaths: [], baseDir: null }),
           persistExportPath,
           saveImage: (dataUrl, name, defaultDir) => window.electronAPI!.saveImage!(dataUrl, name, defaultDir),
           notify: (type, msg) => {

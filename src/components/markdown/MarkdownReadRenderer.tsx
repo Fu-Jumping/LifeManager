@@ -3,7 +3,7 @@ import { MDXEditor, type MDXEditorMethods } from '@mdxeditor/editor';
 import '@mdxeditor/editor/style.css';
 import './MarkdownReadRenderer.css';
 import { useTheme } from '../../context/ThemeContext';
-import { isSafeExternalLinkUrl, isSafeImageSrc } from '../../utils/urlUtils';
+import { isSafeExternalLinkUrl, isSafeImageSrc, resolveLocalMediaDisplayUrl } from '../../utils/urlUtils';
 import { createMarkdownReadPlugins } from './markdownRendererPlugins';
 
 export type MarkdownReadDisplayMode = 'narrow' | 'wide';
@@ -77,6 +77,10 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
     if (!root) return;
 
     let cancelled = false;
+    let notifiedRendered = false;
+    const EXPORT_IMAGE_TIMEOUT_MS = 6_000;
+    const EXPORT_DOM_SETTLE_MS = 80;
+    const EXPORT_MAX_WAIT_MS = 8_000;
 
     const sanitizeDom = (): HTMLImageElement[] => {
       root.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((anchor) => {
@@ -97,10 +101,14 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
 
       const images: HTMLImageElement[] = [];
       root.querySelectorAll<HTMLImageElement>('img[src]').forEach((image) => {
-        const src = image.getAttribute('src') || '';
-        if (!isSafeImageSrc(src)) {
+        const rawSrc = image.getAttribute('src') || '';
+        const resolvedSrc = resolveLocalMediaDisplayUrl(rawSrc);
+        if (!isSafeImageSrc(resolvedSrc)) {
           image.removeAttribute('src');
           return;
+        }
+        if (resolvedSrc !== rawSrc) {
+          image.setAttribute('src', resolvedSrc);
         }
 
         if (isExportMode) {
@@ -130,20 +138,16 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
 
     root.addEventListener('click', handleClick, true);
     const validImages = sanitizeDom();
-    const observer = typeof MutationObserver !== 'undefined'
-      ? new MutationObserver(() => {
-        if (!cancelled) {
-          sanitizeDom();
-        }
-      })
-      : null;
-    observer?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'src'] });
 
-    const pendingImages = isExportMode
-      ? validImages.filter((image) => !image.complete)
-      : [];
-
-    if (pendingImages.length === 0) {
+    if (!isExportMode) {
+      const observer = typeof MutationObserver !== 'undefined'
+        ? new MutationObserver(() => {
+          if (!cancelled) {
+            sanitizeDom();
+          }
+        })
+        : null;
+      observer?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'src'] });
       onRendered?.();
       return () => {
         cancelled = true;
@@ -152,35 +156,110 @@ const MarkdownReadRenderer: React.FC<MarkdownReadRendererProps> = ({
       };
     }
 
-    let remaining = pendingImages.length;
-    const cleanups: Array<() => void> = [];
-    const handleSettled = () => {
-      if (cancelled) return;
-      remaining -= 1;
-      if (remaining <= 0) {
-        onRendered?.();
+    const pendingImages = new Map<HTMLImageElement, () => void>();
+    const settledImages = new WeakSet<HTMLImageElement>();
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    let maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const notifyRenderedOnce = () => {
+      if (cancelled || notifiedRendered) return;
+      notifiedRendered = true;
+      if (settleTimer !== null) {
+        clearTimeout(settleTimer);
+        settleTimer = null;
       }
+      if (maxWaitTimer !== null) {
+        clearTimeout(maxWaitTimer);
+        maxWaitTimer = null;
+      }
+      onRendered?.();
     };
 
-    pendingImages.forEach((image) => {
-      const onSettled = () => {
-        image.removeEventListener('load', onSettled);
-        image.removeEventListener('error', onSettled);
-        handleSettled();
-      };
-      image.addEventListener('load', onSettled);
-      image.addEventListener('error', onSettled);
-      cleanups.push(() => {
-        image.removeEventListener('load', onSettled);
-        image.removeEventListener('error', onSettled);
+    const scheduleSettleCheck = () => {
+      if (cancelled || notifiedRendered) return;
+      if (settleTimer !== null) {
+        clearTimeout(settleTimer);
+      }
+      if (pendingImages.size > 0) {
+        settleTimer = null;
+        return;
+      }
+      settleTimer = setTimeout(() => {
+        if (!cancelled && pendingImages.size === 0) {
+          notifyRenderedOnce();
+        }
+      }, EXPORT_DOM_SETTLE_MS);
+    };
+
+    const trackImages = (images: HTMLImageElement[]) => {
+      images.forEach((image) => {
+        if (settledImages.has(image) || pendingImages.has(image)) return;
+        if (image.complete) {
+          settledImages.add(image);
+          return;
+        }
+
+        let imageTimer: ReturnType<typeof setTimeout> | null = null;
+        const finishImage = () => {
+          const cleanupFn = pendingImages.get(image);
+          if (!cleanupFn) return;
+          pendingImages.delete(image);
+          settledImages.add(image);
+          cleanupFn();
+          scheduleSettleCheck();
+        };
+
+        const cleanupImage = () => {
+          if (imageTimer !== null) {
+            clearTimeout(imageTimer);
+            imageTimer = null;
+          }
+          image.removeEventListener('load', finishImage);
+          image.removeEventListener('error', finishImage);
+        };
+
+        pendingImages.set(image, cleanupImage);
+        image.addEventListener('load', finishImage, { once: true });
+        image.addEventListener('error', finishImage, { once: true });
+        imageTimer = setTimeout(finishImage, EXPORT_IMAGE_TIMEOUT_MS);
+
+        if (typeof image.decode === 'function') {
+          image.decode().then(finishImage, () => {
+            if (image.complete) {
+              finishImage();
+            }
+          });
+        } else if (image.complete) {
+          finishImage();
+        }
       });
-    });
+    };
+
+    trackImages(validImages);
+    const observer = typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(() => {
+        if (cancelled) return;
+        trackImages(sanitizeDom());
+        scheduleSettleCheck();
+      })
+      : null;
+    observer?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'src'] });
+
+    maxWaitTimer = setTimeout(notifyRenderedOnce, EXPORT_MAX_WAIT_MS);
+    scheduleSettleCheck();
 
     return () => {
       cancelled = true;
       observer?.disconnect();
       root.removeEventListener('click', handleClick, true);
-      cleanups.forEach((cleanup) => cleanup());
+      if (settleTimer !== null) {
+        clearTimeout(settleTimer);
+      }
+      if (maxWaitTimer !== null) {
+        clearTimeout(maxWaitTimer);
+      }
+      pendingImages.forEach((cleanupFn) => cleanupFn());
+      pendingImages.clear();
     };
   }, [isExportMode, markdown, onRendered]);
 

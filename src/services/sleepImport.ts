@@ -8,7 +8,7 @@ import type {
   SleepRecord,
   SleepRecordSource,
 } from '../types';
-import { isValidCalendarDate, parseHourMinute } from '../utils/logicalDate';
+import { formatLogicalDate, isValidCalendarDate, parseHourMinute } from '../utils/logicalDate';
 
 export interface ParsedCsvTable {
   headers: string[];
@@ -29,17 +29,31 @@ export interface SleepImportColumnMapping {
 const normalizeHeader = (value: string): string =>
   value.trim().toLowerCase().replace(/\s+/g, '');
 
-const parseCsvLine = (line: string): string[] => {
-  const values: string[] = [];
-  let current = '';
+const parseCsvRecords = (csvText: string): string[][] => {
+  const input = csvText.replace(/^\uFEFF/, '');
+  const records: string[][] = [];
+  let currentRow: string[] = [];
+  let currentField = '';
   let inQuotes = false;
 
-  for (let index = 0; index < line.length; index += 1) {
-    const char = line[index];
+  const pushField = () => {
+    currentRow.push(currentField.trim());
+    currentField = '';
+  };
+
+  const pushRowIfNonEmpty = () => {
+    if (currentRow.some((cell) => cell.length > 0)) {
+      records.push(currentRow);
+    }
+    currentRow = [];
+  };
+
+  for (let index = 0; index < input.length; index += 1) {
+    const char = input[index];
 
     if (char === '"') {
-      if (inQuotes && line[index + 1] === '"') {
-        current += '"';
+      if (inQuotes && input[index + 1] === '"') {
+        currentField += '"';
         index += 1;
       } else {
         inQuotes = !inQuotes;
@@ -48,32 +62,45 @@ const parseCsvLine = (line: string): string[] => {
     }
 
     if (char === ',' && !inQuotes) {
-      values.push(current.trim());
-      current = '';
+      pushField();
       continue;
     }
 
-    current += char;
+    if ((char === '\r' || char === '\n') && !inQuotes) {
+      if (char === '\r' && input[index + 1] === '\n') {
+        index += 1;
+      }
+      pushField();
+      pushRowIfNonEmpty();
+      continue;
+    }
+
+    currentField += char;
   }
 
-  values.push(current.trim());
-  return values;
+  pushField();
+  pushRowIfNonEmpty();
+  return records;
+};
+
+const normalizeCsvHeaders = (rawHeaders: string[]): string[] => {
+  const seenCounts = new Map<string, number>();
+  return rawHeaders.map((raw, index) => {
+    const base = raw.trim() || `列${index + 1}`;
+    const count = (seenCounts.get(base) ?? 0) + 1;
+    seenCounts.set(base, count);
+    return count === 1 ? base : `${base} (${count})`;
+  });
 };
 
 export const parseCsvTable = (csvText: string): ParsedCsvTable => {
-  const lines = csvText
-    .replace(/^\uFEFF/, '')
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-
-  if (lines.length < 2) {
+  const records = parseCsvRecords(csvText);
+  if (records.length < 2) {
     return { headers: [], rows: [] };
   }
 
-  const headers = parseCsvLine(lines[0]);
-  const rows = lines.slice(1).map((line) => {
-    const values = parseCsvLine(line);
+  const headers = normalizeCsvHeaders(records[0]);
+  const rows = records.slice(1).map((values) => {
     const row: Record<string, string> = {};
     headers.forEach((header, headerIndex) => {
       row[header] = values[headerIndex] ?? '';
@@ -273,22 +300,27 @@ const sanitizeNonNegativeInt = (number: number | undefined): number | undefined 
 const parseOptionalNonNegativeInt = (value?: string): number | undefined =>
   sanitizeNonNegativeInt(parseOptionalNumber(value));
 
+const MIN_SLEEP_IMPORT_DATE = '2000-01-01';
+
 const sanitizeSleepLatency = (
   value: number | undefined,
   durationMinutes: number,
 ): number | undefined => {
   const rounded = sanitizeNonNegativeInt(value);
-  if (rounded === undefined || durationMinutes <= 0) {
+  if (rounded === undefined || !Number.isFinite(durationMinutes) || durationMinutes <= 0) {
     return undefined;
   }
   return rounded < durationMinutes ? rounded : Math.max(0, durationMinutes - 1);
 };
 
 const resolveDurationMinutes = (bedTime: string, wakeTime: string): number => {
-  const [bedHour, bedMinute] = bedTime.split(':').map(Number);
-  const [wakeHour, wakeMinute] = wakeTime.split(':').map(Number);
-  const bedTotal = bedHour * 60 + bedMinute;
-  const wakeTotal = wakeHour * 60 + wakeMinute;
+  const bedParsed = parseHourMinute(bedTime, { allow24: false });
+  const wakeParsed = parseHourMinute(wakeTime, { allow24: false });
+  if (!bedParsed || !wakeParsed) {
+    return Number.NaN;
+  }
+  const bedTotal = bedParsed.hour * 60 + bedParsed.minute;
+  const wakeTotal = wakeParsed.hour * 60 + wakeParsed.minute;
   const rawDiff = wakeTotal - bedTotal;
   return rawDiff < 0 ? rawDiff + 24 * 60 : rawDiff;
 };
@@ -353,7 +385,13 @@ const parseDraftRows = (
     return [];
   }
   const durationMinutes = resolveDurationMinutes(bedTime, wakeTime);
-  if (bedTime === wakeTime || durationMinutes <= 0) {
+  if (
+    !Number.isFinite(durationMinutes)
+    || bedTime === wakeTime
+    || durationMinutes <= 0
+    || date < MIN_SLEEP_IMPORT_DATE
+    || date > formatLogicalDate(undefined, 0)
+  ) {
     return [];
   }
 
@@ -418,10 +456,26 @@ export const mergeSleepImportBatch = (
   let updated = 0;
   let skipped = 0;
 
+  const parsedNowMs = Date.parse(nowIso);
+  const maxImportDate = formatLogicalDate(Number.isFinite(parsedNowMs) ? parsedNowMs : undefined, 0);
+
   const dedupedDraftsByDate = new Map<string, SleepImportRowDraft>();
   drafts.forEach((rawDraft) => {
+    if (
+      !rawDraft
+      || !isValidCalendarDate(rawDraft.date)
+      || rawDraft.date < MIN_SLEEP_IMPORT_DATE
+      || rawDraft.date > maxImportDate
+    ) {
+      skipped += 1;
+      return;
+    }
     const draftDuration = resolveDurationMinutes(rawDraft.bedTime, rawDraft.wakeTime);
-    if (rawDraft.bedTime === rawDraft.wakeTime || draftDuration <= 0) {
+    if (
+      !Number.isFinite(draftDuration)
+      || rawDraft.bedTime === rawDraft.wakeTime
+      || draftDuration <= 0
+    ) {
       skipped += 1;
       return;
     }
@@ -493,9 +547,15 @@ export const mergeSleepImportBatch = (
 
     const isManual = (existing.source ?? 'manual') === 'manual';
     if (isManual) {
+      const existingDuration = Number.isFinite(existing.duration) && existing.duration > 0
+        ? existing.duration
+        : resolveDurationMinutes(existing.bedTime, existing.wakeTime);
       const merged: SleepRecord = {
         ...existing,
-        sleepLatencyMinutes: existing.sleepLatencyMinutes ?? draft.sleepLatencyMinutes,
+        sleepLatencyMinutes: sanitizeSleepLatency(
+          existing.sleepLatencyMinutes ?? draft.sleepLatencyMinutes,
+          existingDuration,
+        ),
         nightAwakenings: existing.nightAwakenings ?? draft.nightAwakenings,
         wakeEnergy: existing.wakeEnergy ?? draft.wakeEnergy,
         memo: existing.memo ?? draft.memo,
@@ -513,14 +573,18 @@ export const mergeSleepImportBatch = (
       return;
     }
 
+    const nextDuration = resolveDurationMinutes(draft.bedTime, draft.wakeTime);
     const next: SleepRecord = {
       ...existing,
       bedTime: draft.bedTime,
       wakeTime: draft.wakeTime,
-      duration: resolveDurationMinutes(draft.bedTime, draft.wakeTime),
+      duration: nextDuration,
       quality: draft.quality ?? existing.quality,
       memo: draft.memo ?? existing.memo,
-      sleepLatencyMinutes: draft.sleepLatencyMinutes ?? existing.sleepLatencyMinutes,
+      sleepLatencyMinutes: sanitizeSleepLatency(
+        draft.sleepLatencyMinutes ?? existing.sleepLatencyMinutes,
+        nextDuration,
+      ),
       nightAwakenings: draft.nightAwakenings ?? existing.nightAwakenings,
       wakeEnergy: draft.wakeEnergy ?? existing.wakeEnergy,
       source: draft.source ?? existing.source ?? 'import-mapped',

@@ -587,7 +587,7 @@ describe('electron notes handlers', () => {
       await expect(exportPromise).rejects.toThrow('加载笔记失败');
       expect(exportWindow.webContents.printToPDF).not.toHaveBeenCalled();
       expect(fsMock.writeFile).not.toHaveBeenCalled();
-      expect(exportWindow.close).toHaveBeenCalledTimes(1);
+      expect(exportWindow.destroy).toHaveBeenCalledTimes(1);
 
       await vi.advanceTimersByTimeAsync(6000);
       expect(unhandledRejections).toHaveLength(0);
@@ -617,7 +617,7 @@ describe('electron notes handlers', () => {
       }
 
       const secondExportWindow = browserWindowInstances[nextWindowIndex]!;
-      expect(secondExportWindow.close).toHaveBeenCalledTimes(1);
+      expect(secondExportWindow.destroy).toHaveBeenCalledTimes(1);
       expect(secondExportWindow.webContents.printToPDF).not.toHaveBeenCalled();
 
       await vi.advanceTimersByTimeAsync(6000);

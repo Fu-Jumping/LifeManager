@@ -224,6 +224,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('ai:web-search-config:save', config),
   getAppVersion: () => ipcRenderer.invoke('app:get-version'),
   // Media selection and file authorization expose local desktop capabilities only.
+  selectDirectory: (opts?: { defaultPath?: string; title?: string }) => ipcRenderer.invoke('dialog:select-directory', opts),
   selectMedia: (opts: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => ipcRenderer.invoke('media:select', opts),
   authorizeMediaPaths: (filePaths: string[]) => ipcRenderer.invoke('media:authorize-paths', filePaths),
   saveImage: (data: string, fileName: string, defaultPath?: string) => ipcRenderer.invoke('dialog:save-image', { data, fileName, defaultPath }),

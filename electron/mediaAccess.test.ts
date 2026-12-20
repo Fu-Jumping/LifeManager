@@ -85,7 +85,7 @@ describe('media access helpers', () => {
     );
   });
 
-  it('keeps fixed media roots scoped to userData only', () => {
+  it('keeps fixed media roots scoped to userData/media subdirectory only', () => {
     expect(typeof getFixedMediaRoots).toBe('function');
     if (typeof getFixedMediaRoots !== 'function') return;
 
@@ -94,7 +94,7 @@ describe('media access helpers', () => {
         userData: 'C:\\Users\\sky\\AppData\\Roaming\\LifeManager',
       }),
     ).toEqual([
-      path.resolve('C:\\Users\\sky\\AppData\\Roaming\\LifeManager'),
+      path.resolve(path.join('C:\\Users\\sky\\AppData\\Roaming\\LifeManager', 'media')),
     ]);
   });
 

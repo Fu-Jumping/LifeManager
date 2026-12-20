@@ -111,6 +111,7 @@ import {
   collectAuthorizedMediaRoots,
   createMediaThumbnailCacheKey,
   getFixedMediaRoots,
+  isAllowedLifemanagerMediaExtension,
   isPathAllowedByRoots,
   listMediaFilesRecursive,
   isTrustedMediaSender,
@@ -1512,6 +1513,29 @@ if (acquiredSingleInstanceLock) {
     }
   };
 
+  ipcMain.handle('dialog:select-directory', async (event, opts?: { defaultPath?: string; title?: string }) => {
+    const senderWindow = BrowserWindow.fromWebContents(event.sender);
+    if (!isTrustedMediaSender(senderWindow?.id, mainWindow?.id)) {
+      throw new Error('Unauthorized directory selection sender');
+    }
+
+    const defaultPath = typeof opts?.defaultPath === 'string' && opts.defaultPath.length > 0 ? opts.defaultPath : undefined;
+    const title = typeof opts?.title === 'string' && opts.title.length > 0 ? opts.title : undefined;
+    const res = await runExclusiveDialog(
+      event.sender,
+      (parent) =>
+        parent
+          ? dialog.showOpenDialog(parent, { properties: ['openDirectory'], defaultPath, title })
+          : dialog.showOpenDialog({ properties: ['openDirectory'], defaultPath, title }),
+      { canceled: true, filePaths: [] as string[] },
+    );
+    if (res.canceled || res.filePaths.length === 0) {
+      return { canceled: true, dirPath: null as string | null, filePaths: [] as string[], baseDir: null as string | null };
+    }
+    const dirPath = res.filePaths[0];
+    return { canceled: false, dirPath, filePaths: [dirPath], baseDir: dirPath };
+  });
+
   ipcMain.handle('media:select', async (event, opts?: { kind?: 'background' | 'audio'; mode?: 'files' | 'folder'; defaultPath?: string }) => {
     const senderWindow = BrowserWindow.fromWebContents(event.sender);
     if (!isTrustedMediaSender(senderWindow?.id, mainWindow?.id)) {
@@ -1944,7 +1968,7 @@ if (acquiredSingleInstanceLock) {
         ...readExtraRootsForProtocol(),
       ];
 
-      if (!isPathAllowedByRoots(resolved, allowedRoots)) {
+      if (!isPathAllowedByRoots(resolved, allowedRoots) || !isAllowedLifemanagerMediaExtension(resolved)) {
         console.error('Access denied or file not found:', resolved);
         return new Response('Access Denied', { status: 403, headers: withCorsHeaders({}) });
       }
@@ -1960,6 +1984,35 @@ if (acquiredSingleInstanceLock) {
         return new Response('Not Found', { status: 404, headers: withCorsHeaders({}) });
       }
 
+      if (!stat.isFile()) {
+        return new Response('Not Found', { status: 404, headers: withCorsHeaders({}) });
+      }
+
+      let realResolved: string;
+      try {
+        realResolved = await fs.promises.realpath(resolved);
+      } catch (e) {
+        console.error('File realpath failed:', resolved, e);
+        return new Response('Not Found', { status: 404, headers: withCorsHeaders({}) });
+      }
+
+      const realAllowedRoots = await Promise.all(
+        allowedRoots.map(async (root) => {
+          try {
+            return await fs.promises.realpath(root);
+          } catch {
+            return root;
+          }
+        }),
+      );
+      if (
+        !isAllowedLifemanagerMediaExtension(realResolved)
+        || !isPathAllowedByRoots(realResolved, realAllowedRoots)
+      ) {
+        console.error('Access denied after realpath check:', realResolved);
+        return new Response('Access Denied', { status: 403, headers: withCorsHeaders({}) });
+      }
+
       // Generate real thumbnail using nativeImage
       if (thumb === '1') {
         try {
@@ -1967,7 +2020,7 @@ if (acquiredSingleInstanceLock) {
           await fs.promises.mkdir(cacheDir, { recursive: true });
 
           const cacheKey = createMediaThumbnailCacheKey({
-            filePath: resolved,
+            filePath: realResolved,
             size: thumbSize,
             mtimeMs: stat.mtimeMs,
             fileSize: stat.size,
@@ -2005,7 +2058,7 @@ if (acquiredSingleInstanceLock) {
             let thumbnailPromise = pendingThumbnailBuffers.get(cachePath);
             if (!thumbnailPromise) {
               thumbnailPromise = (async () => {
-                const jpegBuf = await createJpegThumbnailBuffer(resolved, thumbSize);
+                const jpegBuf = await createJpegThumbnailBuffer(realResolved, thumbSize);
                 if (jpegBuf) {
                   await atomicWriteFileSafe(cachePath, jpegBuf);
                   await fs.promises.rm(failurePath, { force: true });
@@ -2038,11 +2091,7 @@ if (acquiredSingleInstanceLock) {
         }
       }
 
-      if (!stat.isFile()) {
-        return new Response('Not Found', { status: 404 });
-      }
-
-      const ext = path.extname(resolved).toLowerCase();
+      const ext = path.extname(realResolved).toLowerCase();
       const contentType = contentTypeForExt(ext);
 
       // Universal Range Support (essential for audio/video)
@@ -2062,7 +2111,7 @@ if (acquiredSingleInstanceLock) {
         }
         const { start, end } = parsedRange;
         const chunksize = (end - start) + 1;
-        const stream = fs.createReadStream(resolved, { start, end });
+        const stream = fs.createReadStream(realResolved, { start, end });
 
         return new Response(Readable.toWeb(stream) as any, {
           status: 206,
@@ -2075,7 +2124,7 @@ if (acquiredSingleInstanceLock) {
           }),
         });
       } else {
-        const stream = fs.createReadStream(resolved);
+        const stream = fs.createReadStream(realResolved);
         const isImage = contentType.startsWith('image/');
         return new Response(Readable.toWeb(stream) as any, {
           status: 200,

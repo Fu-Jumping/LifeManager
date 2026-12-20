@@ -453,6 +453,7 @@ vi.mock('./mediaAccess', () => ({
   collectAuthorizedMediaRoots: vi.fn(() => []),
   createMediaThumbnailCacheKey: vi.fn(() => 'thumb-key'),
   getFixedMediaRoots: vi.fn(() => []),
+  isAllowedLifemanagerMediaExtension: vi.fn(() => true),
   isPathAllowedByRoots: vi.fn(() => true),
   listMediaFilesRecursive: vi.fn(async () => []),
   isTrustedMediaSender: vi.fn(() => true),

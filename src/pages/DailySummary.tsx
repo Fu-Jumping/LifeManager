@@ -933,7 +933,7 @@ const DailySummary: React.FC<DailySummaryProps> = ({
       });
       const fileName = `LifeManager_DailySummary_${exportDate}.png`;
       
-      if (window.electronAPI?.saveImage && window.electronAPI?.selectMedia) {
+      if (window.electronAPI?.saveImage && (window.electronAPI?.selectDirectory || window.electronAPI?.selectMedia)) {
         const persistExportPath = async (dir: string) => {
           const result = await updateDeviceSettings({
             general: { exportPath: dir },
@@ -944,7 +944,11 @@ const DailySummary: React.FC<DailySummaryProps> = ({
         await runExportWithDefaultPath({
           exportPath: dataRef.current?.settings?.general?.exportPath,
           confirm: (config) => modal.confirm(config),
-          selectFolder: () => window.electronAPI!.selectMedia!({ mode: 'folder' }),
+          selectFolder: () => (
+            window.electronAPI?.selectDirectory
+              ? window.electronAPI.selectDirectory()
+              : window.electronAPI!.selectMedia!({ mode: 'folder' })
+          ),
           persistExportPath,
           saveImage: (dataUrl, name, defaultDir) => window.electronAPI!.saveImage!(dataUrl, name, defaultDir),
           notify: (type, msg) => {

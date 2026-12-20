@@ -1,4 +1,6 @@
 const WINDOWS_ABSOLUTE_PATH_RE = /^[a-zA-Z]:[\\/]/;
+const WINDOWS_UNC_PATH_RE = /^\/\/[^/]+\/[^/]+/;
+const UNC_HOST_SENTINEL = '__unc__';
 
 const safeDecodeURIComponent = (value: string) => {
   try {
@@ -7,6 +9,12 @@ const safeDecodeURIComponent = (value: string) => {
     return value;
   }
 };
+
+const safeDecodePathname = (pathname: string) =>
+  pathname.split('/').map(safeDecodeURIComponent).join('/');
+
+const encodeUriSegmentStrict = (segment: string) =>
+  encodeURIComponent(segment).replace(/\(/g, '%28').replace(/\)/g, '%29');
 
 const normalizeSlashes = (filePath: string) => String(filePath).replace(/\\/g, '/');
 
@@ -25,11 +33,21 @@ const isBundledAppAssetUrl = (value: string) => {
 const encodePathSegments = (filePath: string) =>
   normalizeSlashes(filePath)
     .split('/')
-    .map((segment) => encodeURIComponent(segment))
+    .map((segment) => encodeUriSegmentStrict(segment))
     .join('/');
 
 const toCanonicalLifeManagerUrl = (filePath: string) => {
   const normalized = normalizeSlashes(filePath);
+  if (WINDOWS_UNC_PATH_RE.test(normalized)) {
+    const uncRest = normalized
+      .replace(/^\/+/, '')
+      .split('/')
+      .filter(Boolean)
+      .map(encodeUriSegmentStrict)
+      .join('/');
+    return `lifemanager-file://${UNC_HOST_SENTINEL}/${uncRest}`;
+  }
+
   const driveMatch = /^([a-zA-Z]):\/?(.*)$/.exec(normalized);
 
   if (driveMatch) {
@@ -38,20 +56,20 @@ const toCanonicalLifeManagerUrl = (filePath: string) => {
       .replace(/^\/+/, '')
       .split('/')
       .filter(Boolean)
-      .map((segment) => encodeURIComponent(segment))
+      .map(encodeUriSegmentStrict)
       .join('/');
 
     return rest ? `lifemanager-file://${drive}/${rest}` : `lifemanager-file://${drive}`;
   }
 
   const encoded = normalized
+    .replace(/^\/+/, '')
     .split('/')
-    .map((segment) => encodeURIComponent(segment))
+    .filter(Boolean)
+    .map(encodeUriSegmentStrict)
     .join('/');
 
-  return encoded.startsWith('/')
-    ? `lifemanager-file://${encoded}`
-    : `lifemanager-file:///${encoded}`;
+  return `lifemanager-file:///${encoded}`;
 };
 
 const decodeUrlToPath = (urlString: string): string | null => {
@@ -62,7 +80,12 @@ const decodeUrlToPath = (urlString: string): string | null => {
     return null;
   }
   const host = safeDecodeURIComponent(url.host);
-  const pathname = safeDecodeURIComponent(url.pathname);
+  const pathname = safeDecodePathname(url.pathname);
+
+  if (host === UNC_HOST_SENTINEL) {
+    const cleanRest = pathname.replace(/^\/+/, '');
+    return cleanRest ? `//${cleanRest}` : null;
+  }
 
   if (/^[a-zA-Z]$/.test(host)) {
     return `${host.toUpperCase()}:${pathname}`;
@@ -70,6 +93,10 @@ const decodeUrlToPath = (urlString: string): string | null => {
 
   if (/^[a-zA-Z]:$/.test(host)) {
     return `${host[0].toUpperCase()}:${pathname}`;
+  }
+
+  if (host && url.protocol === 'file:' && !/^localhost$/i.test(host)) {
+    return `//${host}${pathname}`;
   }
 
   if (pathname.startsWith('/') && /^[a-zA-Z]:/.test(pathname.slice(1))) {
@@ -126,7 +153,18 @@ export const resolveAppAssetUrl = (relativePath: string) => {
 };
 
 export const filePathToLifeManagerFileUrl = (filePath: string) => {
-  return `file:///${encodePathSegments(filePath)}`;
+  const normalized = normalizeSlashes(filePath);
+  if (WINDOWS_UNC_PATH_RE.test(normalized)) {
+    const uncRest = normalized
+      .replace(/^\/+/, '')
+      .split('/')
+      .filter(Boolean)
+      .map(encodeUriSegmentStrict)
+      .join('/');
+    return `file://${uncRest}`;
+  }
+  const stripped = normalized.replace(/^\/+/, '');
+  return `file:///${encodePathSegments(stripped)}`;
 };
 
 export const localMediaSourceToFilePath = (source?: string | null) => {
@@ -134,6 +172,9 @@ export const localMediaSourceToFilePath = (source?: string | null) => {
   if (!value) return null;
   if (isBundledAppAssetUrl(value)) return null;
 
+  if (value.startsWith('\\\\')) {
+    return normalizeSlashes(value);
+  }
   if (WINDOWS_ABSOLUTE_PATH_RE.test(value) || value.startsWith('/')) {
     return normalizeSlashes(value);
   }

@@ -1011,18 +1011,22 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
   const handleSwitchWorkspace = async () => {
     if (selectingRootRef.current) return;
-    const picker = window.electronAPI?.selectMedia;
-    if (!picker) {
+    const selectDir = window.electronAPI?.selectDirectory;
+    const selectMedia = window.electronAPI?.selectMedia;
+    if (!selectDir && !selectMedia) {
       messageApi.error('当前环境不支持切换目录');
       return;
     }
 
     selectingRootRef.current = true;
     try {
-      const picked = await picker({ mode: 'folder', kind: 'background', defaultPath: rootPath || undefined });
-      if (picked.canceled || picked.filePaths.length === 0) return;
+      const picked = selectDir
+        ? await selectDir({ defaultPath: rootPath || undefined })
+        : await selectMedia!({ mode: 'folder', kind: 'background', defaultPath: rootPath || undefined });
+      const selectedRoot = (picked as { dirPath?: string | null }).dirPath ?? picked.baseDir;
+      if (picked.canceled || !selectedRoot) return;
 
-      const changed = await setRoot(picked.filePaths[0]);
+      const changed = await setRoot(selectedRoot);
       if (!changed) return;
       setIsWorkspacePanelOpen(false);
       messageApi.success('笔记主文件夹已更新');
@@ -1124,18 +1128,22 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
     if (key === 'set-root') {
       if (selectingRootRef.current) return;
-      const picker = window.electronAPI?.selectMedia;
-      if (!picker) {
+      const selectDir = window.electronAPI?.selectDirectory;
+      const selectMedia = window.electronAPI?.selectMedia;
+      if (!selectDir && !selectMedia) {
         messageApi.error('当前环境不支持切换目录');
         return;
       }
 
       selectingRootRef.current = true;
       try {
-        const picked = await picker({ mode: 'folder', kind: 'background', defaultPath: rootPath || undefined });
-        if (picked.canceled || picked.filePaths.length === 0) return;
+        const picked = selectDir
+          ? await selectDir({ defaultPath: rootPath || undefined })
+          : await selectMedia!({ mode: 'folder', kind: 'background', defaultPath: rootPath || undefined });
+        const selectedRoot = (picked as { dirPath?: string | null }).dirPath ?? picked.baseDir;
+        if (picked.canceled || !selectedRoot) return;
 
-        const changed = await setRoot(picked.filePaths[0]);
+        const changed = await setRoot(selectedRoot);
         if (!changed) return;
         messageApi.success('笔记主文件夹已更新');
       } catch (error) {

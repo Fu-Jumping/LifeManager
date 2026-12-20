@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { getNotesAPI } from '../../services/notes';
 import { getBasename } from './utils/path';
 import { toAppUserFriendlyError } from '../../shared/userFacingErrors';
@@ -116,6 +116,10 @@ const NotesExportApp: React.FC = () => {
     };
   }, [error, isRendererReady, markdown, status]);
 
+  const handleRendererReady = useCallback(() => {
+    setIsRendererReady(true);
+  }, []);
+
   const title = filePath ? getBasename(filePath).replace(/\.md$/i, '') : '笔记导出';
 
   return (
@@ -157,7 +161,7 @@ const NotesExportApp: React.FC = () => {
 
         {status === 'ready' && (
           <Suspense fallback={exportRendererLoadingFallback}>
-            <NotesExportRenderer markdown={markdown} onRendered={() => setIsRendererReady(true)} />
+            <NotesExportRenderer markdown={markdown} onRendered={handleRendererReady} />
           </Suspense>
         )}
       </div>

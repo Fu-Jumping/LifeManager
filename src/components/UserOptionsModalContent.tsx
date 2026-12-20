@@ -1786,14 +1786,16 @@ const UserOptionsModalContent: React.FC<UserOptionsModalProps> = ({ visible, onC
         if (selectingExportPathRef.current || backupBusyRef.current || savingRef.current) {
             return;
         }
-        if (!window.electronAPI?.selectMedia) {
+        if (!window.electronAPI?.selectDirectory && !window.electronAPI?.selectMedia) {
             message.warning('此功能仅在桌面端可用');
             return;
         }
 
         selectingExportPathRef.current = true;
         try {
-            const res = await window.electronAPI.selectMedia({ mode: 'folder' });
+            const res = window.electronAPI.selectDirectory
+                ? await window.electronAPI.selectDirectory()
+                : await window.electronAPI.selectMedia!({ mode: 'folder' });
             const dir = getSelectedDirFromMediaSelect(res);
             if (dir) {
                 form.setFields([{ name: 'exportPath', value: dir, touched: true }]);

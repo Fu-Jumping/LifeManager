@@ -205,7 +205,8 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
 
       await saveSleepRecordsBatch(toSave, nowIso);
       const conflictNote = result.conflicts.length > 0 ? `（冲突合并 ${result.conflicts.length} 条）` : '';
-      message.success(`导入完成：新增 ${result.created}，更新 ${result.updated}${conflictNote}`);
+      const skippedNote = result.skipped > 0 ? `，跳过 ${result.skipped}` : '';
+      message.success(`导入完成：新增 ${result.created}，更新 ${result.updated}${skippedNote}${conflictNote}`);
       clearImportSession();
       await fetchRecords();
       onClose();
@@ -356,6 +357,14 @@ const SleepCsvImportModal: React.FC<SleepCsvImportModalProps> = ({ open, onClose
                     options={getColumnOptions(parsedTable.headers)}
                     classNames={selectClassNames}
                     onChange={(value) => setColumnMapping((current) => ({ ...current, nightAwakenings: value }))}
+                  />
+                  <Select
+                    allowClear
+                    placeholder="备注列"
+                    value={columnMapping.memo}
+                    options={getColumnOptions(parsedTable.headers)}
+                    classNames={selectClassNames}
+                    onChange={(value) => setColumnMapping((current) => ({ ...current, memo: value }))}
                   />
                 </div>
                 <DSButton mode="outlined" intent="solid" onClick={buildMappedPreview} data-testid="sleep-csv-build-preview">

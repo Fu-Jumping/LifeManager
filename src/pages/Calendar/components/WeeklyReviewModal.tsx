@@ -27,6 +27,7 @@ import appIconUrl from '../../../assets/logo.ico';
 import { buildExportHtml2CanvasOptions, captureElementToPngDataUrl, ExportTooLargeError } from '../../../utils/exportCapture';
 import { runExportWithDefaultPath } from '../../../utils/defaultExportPathFlow';
 import { waitForExportContainerReady } from '../../../utils/exportRender';
+import { authorizeLocalMarkdownMedia } from '../../../services/mediaAuthorization';
 import { isActiveFocusLog, isActiveHabit, isActiveHabitRecord, isActiveSyncEntity } from '../../../utils/syncFilters';
 const CALENDAR_PAPER_FLOATING_PANEL_CLASS = 'paper-floating calendar-paper-floating-panel';
 
@@ -846,6 +847,10 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
         const loadingClose = message.loading ? message.loading('正在生成导出图片…', 0) : null;
 
         try {
+            const markdownToAuthorize = targetMode === 'last-week' && lastWeekExportData
+                ? `${lastWeekExportData.reviewContent}\n${lastWeekExportData.nextWeekPlan}`
+                : `${content}\n${previewNextWeekPlanDocument}`;
+            await authorizeLocalMarkdownMedia(markdownToAuthorize);
             const exportElement = await ensureExportTargetReady(targetMode);
             const url = await captureElementToPngDataUrl(exportElement, {
                 html2canvas: buildExportHtml2CanvasOptions(exportElement)
@@ -863,9 +868,11 @@ const WeeklyReviewModal: React.FC<WeeklyReviewModalProps> = ({
                     exportPath: data?.settings?.general?.exportPath,
                     awaitConfirm: true,
                     confirm: (config) => modal.confirm(config),
-                    selectFolder: () => window.electronAPI?.selectMedia
-                        ? window.electronAPI.selectMedia({ mode: 'folder' })
-                        : Promise.resolve({ canceled: true, filePaths: [], baseDir: null }),
+                    selectFolder: () => window.electronAPI?.selectDirectory
+                        ? window.electronAPI.selectDirectory()
+                        : window.electronAPI?.selectMedia
+                            ? window.electronAPI.selectMedia({ mode: 'folder' })
+                            : Promise.resolve({ canceled: true, filePaths: [], baseDir: null }),
                     persistExportPath,
                     saveImage: (dataUrl, name, defaultDir) => window.electronAPI!.saveImage!(dataUrl, name, defaultDir),
                     notify: (type, msg) => {

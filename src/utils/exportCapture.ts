@@ -161,15 +161,19 @@ const inlineSvgComputedColors = (rootElement: HTMLElement, doc: Document) => {
   });
 };
 
+interface BackgroundFreezeSnapshot {
+  root: HTMLElement;
+  previousBgColor: string;
+  previousBgPriority: string;
+  previousTransition: string;
+  previousTransitionPriority: string;
+}
+
 // html2canvas 在渲染前无条件解析原文档 html/body 的计算背景色（bQ）；
 // 外壳底色（--lm-sidebar-bg 等 CSS Color 4 变量）的计算值是 color(srgb …)，
 // 它解析不了会中断整次导出。截图期间把两处内联背景烘焙为同色 rgba（视觉不变），结束即恢复。
 let backgroundFreezeCount = 0;
-let backgroundFreezeSnapshots: Array<{
-  root: HTMLElement;
-  previousInline: string;
-  previousTransition: string;
-}> = [];
+let backgroundFreezeSnapshots: BackgroundFreezeSnapshot[] = [];
 
 const freezeDocumentBackground = (): (() => void) => {
   if (backgroundFreezeCount === 0) {
@@ -177,16 +181,18 @@ const freezeDocumentBackground = (): (() => void) => {
     backgroundFreezeSnapshots = roots
       .filter((root): root is HTMLElement => Boolean(root))
       .map((root) => {
-        const snapshot = {
+        const snapshot: BackgroundFreezeSnapshot = {
           root,
-          previousInline: root.style.background,
-          previousTransition: root.style.transition,
+          previousBgColor: root.style.getPropertyValue('background-color'),
+          previousBgPriority: root.style.getPropertyPriority('background-color'),
+          previousTransition: root.style.getPropertyValue('transition'),
+          previousTransitionPriority: root.style.getPropertyPriority('transition'),
         };
         const computedBackground = getComputedStyle(root).backgroundColor;
         // body 有 background-color 过渡（index.css 0.3s）：写内联后 computed 会停在
         // 过渡插值帧（仍是 color(srgb …) 形式），必须同时关掉过渡让 computed 立即落纯色。
-        root.style.transition = 'none';
-        root.style.backgroundColor = neutralizeCssColorFunctions(computedBackground);
+        root.style.setProperty('transition', 'none');
+        root.style.setProperty('background-color', neutralizeCssColorFunctions(computedBackground));
         return snapshot;
       });
   }
@@ -200,9 +206,17 @@ const freezeDocumentBackground = (): (() => void) => {
     if (backgroundFreezeCount === 0) {
       const snapshots = backgroundFreezeSnapshots;
       backgroundFreezeSnapshots = [];
-      snapshots.forEach(({ root, previousInline, previousTransition }) => {
-        root.style.background = previousInline;
-        root.style.transition = previousTransition;
+      snapshots.forEach(({ root, previousBgColor, previousBgPriority, previousTransition, previousTransitionPriority }) => {
+        if (previousBgColor) {
+          root.style.setProperty('background-color', previousBgColor, previousBgPriority);
+        } else {
+          root.style.removeProperty('background-color');
+        }
+        if (previousTransition) {
+          root.style.setProperty('transition', previousTransition, previousTransitionPriority);
+        } else {
+          root.style.removeProperty('transition');
+        }
       });
     }
   };
@@ -219,8 +233,11 @@ const enqueueExportCapture = <T>(task: () => Promise<T>): Promise<T> => {
   return next;
 };
 
-// Leave headroom under Chromium's ~2^28 pixel canvas area cap.
+// Leave headroom under Chromium's ~2^28 pixel canvas area cap and 32,767px single-axis cap.
 const MAX_EXPORT_PIXELS = 2 ** 26;
+const MAX_EXPORT_DIMENSION = 32_767;
+const EXPORT_FONT_TIMEOUT_MS = 3_000;
+const EXPORT_IMAGE_TIMEOUT_MS = 6_000;
 
 export class ExportTooLargeError extends Error {
   constructor() {
@@ -234,11 +251,15 @@ const resolveExportScale = (width: number, height: number, requestedScale: numbe
     return requestedScale;
   }
 
-  if (width * height * requestedScale * requestedScale <= MAX_EXPORT_PIXELS) {
+  const maxAreaScale = Math.sqrt(MAX_EXPORT_PIXELS / (width * height));
+  const maxAxisScale = Math.min(MAX_EXPORT_DIMENSION / width, MAX_EXPORT_DIMENSION / height);
+  const maxAllowed = Math.min(maxAreaScale, maxAxisScale);
+
+  if (requestedScale <= maxAllowed) {
     return requestedScale;
   }
 
-  const maxScale = Math.floor(Math.sqrt(MAX_EXPORT_PIXELS / (width * height)));
+  const maxScale = Math.floor(maxAllowed);
   if (maxScale < 1) {
     throw new ExportTooLargeError();
   }
@@ -257,8 +278,21 @@ const nextAnimationFrame = () =>
 
 const waitForDocumentFonts = async () => {
   const fonts = (document as Document & { fonts?: { ready?: Promise<unknown> } }).fonts;
-  if (fonts?.ready) {
-    await fonts.ready;
+  if (!fonts?.ready) {
+    return;
+  }
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    await Promise.race([
+      fonts.ready,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, EXPORT_FONT_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
   }
 };
 
@@ -267,19 +301,58 @@ const waitForImageReady = async (image: HTMLImageElement) => {
     return;
   }
 
+  try {
+    image.loading = 'eager';
+  } catch {
+    // Ignore read-only environments.
+  }
+
   if (typeof image.decode === 'function') {
+    let decodeTimer: ReturnType<typeof setTimeout> | null = null;
     try {
-      await image.decode();
+      await Promise.race([
+        image.decode(),
+        new Promise<never>((_, reject) => {
+          decodeTimer = setTimeout(() => reject(new Error('decode-timeout')), EXPORT_IMAGE_TIMEOUT_MS);
+        }),
+      ]);
       return;
     } catch {
-      // Fall back to load/error listeners when decode is unavailable or rejects.
+      if (image.complete) {
+        return;
+      }
+      // Fall back to load/error listeners when decode rejects before complete flips.
+    } finally {
+      if (decodeTimer !== null) {
+        clearTimeout(decodeTimer);
+      }
     }
   }
 
+  if (image.complete) {
+    return;
+  }
+
   await new Promise<void>((resolve) => {
-    const finish = () => resolve();
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      image.removeEventListener('load', finish);
+      image.removeEventListener('error', finish);
+      resolve();
+    };
+    timer = setTimeout(finish, EXPORT_IMAGE_TIMEOUT_MS);
     image.addEventListener('load', finish, { once: true });
     image.addEventListener('error', finish, { once: true });
+    if (image.complete) {
+      finish();
+    }
   });
 };
 
@@ -313,109 +386,112 @@ export const captureElementToPngDataUrl = (
       )
     : 0;
 
+  // Wait for fonts & images BEFORE measuring scrollHeight/scale (X-05).
+  await waitForExportCaptureReady(element, frameCount);
+
+  const measuredRect = element.getBoundingClientRect();
   const captureWidth = Number(html2canvasOptions.width)
     || exportHostWidth
-    || Math.ceil(element.getBoundingClientRect().width || 1600);
-  const captureHeight = Number(html2canvasOptions.height)
-    || Math.ceil(element.scrollHeight || element.getBoundingClientRect().height || 900);
+    || Math.ceil(measuredRect.width);
+  const dynamicHeight = Math.ceil(element.scrollHeight || measuredRect.height);
+  const captureHeight = Math.max(Number(html2canvasOptions.height) || 0, dynamicHeight);
   const requestedScale = Number(html2canvasOptions.scale) || 2;
   const safeScale = resolveExportScale(captureWidth, captureHeight, requestedScale);
 
   let captureId: string | null = null;
-  let nextHtml2canvasOptions = safeScale === requestedScale
-    ? html2canvasOptions
-    : { ...html2canvasOptions, scale: safeScale };
+  let nextHtml2canvasOptions: Html2CanvasOptions = {
+    ...html2canvasOptions,
+    ...(captureHeight > 0 && (html2canvasOptions.height !== undefined || dynamicHeight > 0)
+      ? {
+          height: captureHeight,
+          windowHeight: Math.max(Number(html2canvasOptions.windowHeight) || 0, captureHeight),
+        }
+      : {}),
+    ...(html2canvasOptions.scale !== undefined || safeScale !== requestedScale ? { scale: safeScale } : {}),
+  };
   const hasSvg = element.tagName.toLowerCase() === 'svg' || Boolean(element.querySelector('svg'));
 
-  if (exportHost || userOnclone || hasSvg) {
-    if (exportHost) {
-      captureId = `capture-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      element.setAttribute(EXPORT_CAPTURE_TARGET_ATTR, captureId);
-      exportHost.setAttribute(EXPORT_CAPTURE_HOST_ACTIVE_ATTR, captureId);
-    }
+  const restoreDocumentBackground = freezeDocumentBackground();
+  try {
+    if (exportHost || userOnclone || hasSvg) {
+      if (exportHost) {
+        captureId = `capture-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        element.setAttribute(EXPORT_CAPTURE_TARGET_ATTR, captureId);
+        exportHost.setAttribute(EXPORT_CAPTURE_HOST_ACTIVE_ATTR, captureId);
+      }
 
-    nextHtml2canvasOptions = {
-      ...nextHtml2canvasOptions,
-      onclone: async (clonedDocument, clonedElement) => {
-        const targetElement =
-          (clonedElement as HTMLElement | null | undefined)
-          ?? (captureId
-            ? clonedDocument.querySelector<HTMLElement>(`[${EXPORT_CAPTURE_TARGET_ATTR}="${captureId}"]`)
-            : null)
-          ?? (captureId
-            ? clonedDocument.querySelector<HTMLElement>(`[${EXPORT_CAPTURE_HOST_ACTIVE_ATTR}="${captureId}"]`)
-            : null)
-          ?? clonedDocument.body;
+      nextHtml2canvasOptions = {
+        ...nextHtml2canvasOptions,
+        onclone: async (clonedDocument, clonedElement) => {
+          const targetElement =
+            (clonedElement as HTMLElement | null | undefined)
+            ?? (captureId
+              ? clonedDocument.querySelector<HTMLElement>(`[${EXPORT_CAPTURE_TARGET_ATTR}="${captureId}"]`)
+              : null)
+            ?? (captureId
+              ? clonedDocument.querySelector<HTMLElement>(`[${EXPORT_CAPTURE_HOST_ACTIVE_ATTR}="${captureId}"]`)
+              : null)
+            ?? clonedDocument.body;
 
-        if (targetElement) {
-          inlineSvgComputedColors(targetElement, clonedDocument);
-        }
+          if (targetElement) {
+            inlineSvgComputedColors(targetElement, clonedDocument);
+          }
 
-        if (captureId) {
-          const clonedHost = clonedDocument.querySelector<HTMLElement>(
-            `[${EXPORT_CAPTURE_HOST_ACTIVE_ATTR}="${captureId}"]`,
-          );
+          if (captureId) {
+            const clonedHost = clonedDocument.querySelector<HTMLElement>(
+              `[${EXPORT_CAPTURE_HOST_ACTIVE_ATTR}="${captureId}"]`,
+            );
 
-          if (clonedHost) {
-            // 把导出宿主摘到克隆文档 body 顶层，并移除应用壳等其余节点：
-            // html2canvas 解析克隆文档元素的计算样式，页面与外壳使用的
-            // color-mix() 等新式颜色函数它无法解析，会中断整次导出；
-            // 截图目标只是宿主子树，移除其余节点不改变渲染结果。
-            clonedDocument.body.appendChild(clonedHost);
-            Array.from(clonedDocument.body.children).forEach((child) => {
-              if (child !== clonedHost) child.remove();
-            });
-            // html/body 自身的计算背景（如 --lm-sidebar-bg 的 color-mix）同样会被
-            // html2canvas 当作画布底色解析，显式改成纯色底并摘掉主题类。
-            clonedDocument.documentElement.className = '';
-            clonedDocument.body.className = '';
-            // 克隆 iframe 会复制原文档的动态样式表（antd cssinjs 等 66 张），
-            // 其中 html/body 级别规则的计算背景是 color-mix 的求值形式 color(srgb …)，
-            // 普通 background 简写写不过它们；html2canvas 渲染前无条件解析这两处背景，
-            // 必须用内联 !important（级联最高优先级）锁成它能解析的纯色。
-            const resolvedDocBg = typeof nextHtml2canvasOptions.backgroundColor === 'string' && nextHtml2canvasOptions.backgroundColor
-              ? neutralizeCssColorFunctions(nextHtml2canvasOptions.backgroundColor)
-              : '#ffffff';
-            clonedDocument.documentElement.style.setProperty('background-color', resolvedDocBg, 'important');
-            clonedDocument.documentElement.style.setProperty('transition', 'none', 'important');
-            clonedDocument.body.style.setProperty('background-color', 'transparent', 'important');
-            clonedDocument.body.style.setProperty('transition', 'none', 'important');
-            // html/body 根的内联样式里还有从原文档复制来的自定义属性
-            // （如 --lm-sidebar-bg 的计算值 color(srgb …)），渲染器做 var 替换时同样会解析它。
-            neutralizeCssColorFunctionsInRoot(clonedDocument.documentElement);
-            neutralizeCssColorFunctionsInRoot(clonedDocument.body);
-            if (clonedElement) {
-              neutralizeElementInlineColors(clonedElement as HTMLElement);
-            }
+            if (clonedHost) {
+              clonedDocument.body.appendChild(clonedHost);
+              Array.from(clonedDocument.body.children).forEach((child) => {
+                if (child !== clonedHost) child.remove();
+              });
+              clonedDocument.documentElement.className = '';
+              clonedDocument.body.className = '';
+              const resolvedDocBg = typeof nextHtml2canvasOptions.backgroundColor === 'string' && nextHtml2canvasOptions.backgroundColor
+                ? neutralizeCssColorFunctions(nextHtml2canvasOptions.backgroundColor)
+                : '#ffffff';
+              clonedDocument.documentElement.style.setProperty('background-color', resolvedDocBg, 'important');
+              clonedDocument.documentElement.style.setProperty('transition', 'none', 'important');
+              clonedDocument.body.style.setProperty('background-color', 'transparent', 'important');
+              clonedDocument.body.style.setProperty('transition', 'none', 'important');
+              neutralizeCssColorFunctionsInRoot(clonedDocument.documentElement);
+              neutralizeCssColorFunctionsInRoot(clonedDocument.body);
+              if (clonedElement) {
+                neutralizeElementInlineColors(clonedElement as HTMLElement);
+              }
 
-            clonedHost.style.position = 'fixed';
-            clonedHost.style.top = '0';
-            clonedHost.style.left = '0';
-            clonedHost.style.right = 'auto';
-            clonedHost.style.bottom = 'auto';
-            clonedHost.style.zIndex = '0';
-            clonedHost.style.transform = 'none';
-            clonedHost.style.margin = '0';
-            clonedHost.style.overflow = 'visible';
-            if (exportHostWidth > 0) {
-              clonedHost.style.width = `${exportHostWidth}px`;
+              clonedHost.style.position = 'fixed';
+              clonedHost.style.top = '0';
+              clonedHost.style.left = '0';
+              clonedHost.style.right = 'auto';
+              clonedHost.style.bottom = 'auto';
+              clonedHost.style.zIndex = '0';
+              clonedHost.style.transform = 'none';
+              clonedHost.style.margin = '0';
+              clonedHost.style.overflow = 'visible';
+              if (exportHostWidth > 0) {
+                clonedHost.style.width = `${exportHostWidth}px`;
+              }
             }
           }
-        }
 
-        await userOnclone?.(clonedDocument, clonedElement);
-      },
-    };
-  }
+          await userOnclone?.(clonedDocument, clonedElement);
+        },
+      };
+    }
 
-  await waitForExportCaptureReady(element, frameCount);
-
-  const restoreDocumentBackground = freezeDocumentBackground();
-
-  try {
     const { default: html2canvas } = await import('html2canvas');
     const canvas = await html2canvas(element, nextHtml2canvasOptions);
-    return canvas.toDataURL('image/png');
+    if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
+      throw new ExportTooLargeError();
+    }
+    const dataUrl = canvas.toDataURL('image/png');
+    if (!dataUrl || !dataUrl.startsWith('data:image/png;base64,') || dataUrl.length <= 'data:image/png;base64,'.length) {
+      throw new ExportTooLargeError();
+    }
+    return dataUrl;
   } finally {
     restoreDocumentBackground();
     if (captureId) {

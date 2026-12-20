@@ -185,13 +185,66 @@ export const extractMarkdownImageSources = (markdown: string): string[] => {
   }
 
   const sources: string[] = [];
-  const imagePattern = /!\[[^\]]*]\((.+?)\)/g;
+  let cursor = 0;
 
-  for (const match of markdown.matchAll(imagePattern)) {
-    const source = match[1]?.trim();
-    if (source) {
-      sources.push(source);
+  while (cursor < markdown.length) {
+    const bangIndex = markdown.indexOf('![', cursor);
+    if (bangIndex < 0) break;
+    const closeBracket = markdown.indexOf('](', bangIndex + 2);
+    if (closeBracket < 0) break;
+
+    let pos = closeBracket + 2;
+    while (pos < markdown.length && /\s/.test(markdown[pos]!)) {
+      pos += 1;
     }
+
+    if (markdown[pos] === '<') {
+      const closeAngle = markdown.indexOf('>', pos + 1);
+      if (closeAngle > pos + 1) {
+        const angleSrc = markdown.slice(pos + 1, closeAngle).trim();
+        if (angleSrc) {
+          sources.push(angleSrc);
+        }
+        const closeParen = markdown.indexOf(')', closeAngle + 1);
+        cursor = closeParen >= 0 ? closeParen + 1 : closeAngle + 1;
+        continue;
+      }
+    }
+
+    let depth = 0;
+    let endPos = pos;
+    let inTitleQuote: string | null = null;
+    while (endPos < markdown.length) {
+      const ch = markdown[endPos]!;
+      if (inTitleQuote) {
+        if (ch === '\\' && endPos + 1 < markdown.length) {
+          endPos += 2;
+          continue;
+        }
+        if (ch === inTitleQuote) {
+          inTitleQuote = null;
+        }
+        endPos += 1;
+        continue;
+      }
+      if (ch === '(') {
+        depth += 1;
+      } else if (ch === ')') {
+        if (depth === 0) break;
+        depth -= 1;
+      } else if ((ch === '"' || ch === "'") && endPos > pos && /\s/.test(markdown[endPos - 1]!)) {
+        inTitleQuote = ch;
+        break;
+      }
+      endPos += 1;
+    }
+
+    const rawCandidate = markdown.slice(pos, endPos).trim();
+    if (rawCandidate) {
+      sources.push(rawCandidate);
+    }
+    const nextParen = markdown.indexOf(')', endPos);
+    cursor = nextParen >= 0 ? nextParen + 1 : endPos + 1;
   }
 
   return sources;
