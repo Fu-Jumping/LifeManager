@@ -216,6 +216,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const [searchResults, setSearchResults] = useState<NoteSearchResult[]>([]);
   const [searchState, setSearchState] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [isCreating, setIsCreating] = useState(false);
   const [createType, setCreateType] = useState<'file' | 'directory'>('file');
   const [createParentPath, setCreateParentPath] = useState<string | null>(null);
   const [browsingExpandedKeys, setBrowsingExpandedKeys] = useState<React.Key[]>([]);
@@ -251,20 +252,29 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const sidebarResizeCleanupRef = useRef<(() => void) | null>(null);
   const internalTreeDragSourceRef = useRef<string | null>(null);
   const isExportingPdfRef = useRef(false);
+  const isCreatingRef = useRef(false);
+  const isRenamingTitleRef = useRef(false);
+  const selectingRootRef = useRef(false);
+  const deleteConfirmOpenRef = useRef(false);
+  const pendingPathOpsRef = useRef<Set<string>>(new Set());
+  const importQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const lastOpenRootAtRef = useRef(0);
+  const activeFileRef = useRef<string | null>(activeFile);
+  activeFileRef.current = activeFile;
+  const noteTagsRef = useRef<Record<string, string[]>>(noteTags);
+  const starredPathsRef = useRef<Set<string>>(starredPaths);
+  const metaQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const metaReadSeqRef = useRef(0);
   const skipInlineFolderBlurRef = useRef(false);
   const inlineFolderCreatingRef = useRef(false);
   const prevRootPathForSearchRef = useRef(rootPath);
-  const [editorSessionId, setEditorSessionId] = useState(0);
+  const editorSessionIdRef = useRef(0);
   const prevActiveFileRef = useRef<string | null>(activeFile);
   const pendingPathMigrationRef = useRef<{ from: string; to: string } | null>(null);
   const [createForm] = Form.useForm();
 
-  useEffect(() => {
+  if (prevActiveFileRef.current !== activeFile) {
     const prevActive = prevActiveFileRef.current;
-    if (prevActive === activeFile) {
-      return;
-    }
-
     const pendingMigration = pendingPathMigrationRef.current;
     const isMigratedInPlace = Boolean(
       prevActive &&
@@ -278,15 +288,12 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
     if (isMigratedInPlace) {
       pendingPathMigrationRef.current = null;
-      return;
+    } else if (!prevActive || !activeFile || !isSamePath(prevActive, activeFile)) {
+      editorSessionIdRef.current += 1;
     }
+  }
 
-    if (!prevActive || !activeFile || !isSamePath(prevActive, activeFile)) {
-      setEditorSessionId((current) => current + 1);
-    }
-  }, [activeFile]);
-
-  const editorSessionKey = `note-session-${editorSessionId}`;
+  const editorSessionKey = `note-session-${editorSessionIdRef.current}`;
 
   const trimmedSearchQuery = searchQuery.trim();
   const isSearchMode = trimmedSearchQuery.length > 0;
@@ -304,39 +311,70 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   }, [activeFile, noteTags]);
 
   const persistNoteMeta = useCallback(
-    async (nextTags: Record<string, string[]>, nextStarred: Set<string>) => {
+    async (
+      nextTags: Record<string, string[]>,
+      nextStarred: Set<string>,
+      previousTags?: Record<string, string[]>,
+      previousStarred?: Set<string>,
+    ) => {
+      const prevTagsSnapshot = previousTags ?? noteTagsRef.current;
+      const prevStarredSnapshot = previousStarred ?? starredPathsRef.current;
+      const mutationSeq = ++metaReadSeqRef.current;
+      noteTagsRef.current = nextTags;
+      starredPathsRef.current = nextStarred;
       setNoteTags(nextTags);
       setStarredPaths(nextStarred);
-      if (!rootPath) return;
-      const normalizedTagsMap = new Map<string, { path: string; tags: string[] }>();
-      Object.entries(nextTags).forEach(([absolutePath, tags]) => {
-        normalizedTagsMap.set(normalizePathKey(absolutePath), { path: absolutePath, tags });
-      });
-      const normalizedStarredMap = new Map<string, string>();
-      nextStarred.forEach((absolutePath) => {
-        normalizedStarredMap.set(normalizePathKey(absolutePath), absolutePath);
-      });
-      const allKeys = new Set([
-        ...Array.from(normalizedTagsMap.keys()),
-        ...Array.from(normalizedStarredMap.keys()),
-      ]);
-      const docs: Record<string, { tags: string[]; starred?: boolean }> = {};
-      allKeys.forEach((key) => {
-        const absolutePath = normalizedTagsMap.get(key)?.path ?? normalizedStarredMap.get(key);
-        if (!absolutePath) return;
-        const relativePath = getRelativePath(absolutePath, rootPath);
-        if (!relativePath) return;
-        const tags = normalizedTagsMap.get(key)?.tags ?? [];
-        const starred = normalizedStarredMap.has(key);
-        if (tags.length === 0 && !starred) return;
-        docs[relativePath] = {
-          tags,
-          ...(starred ? { starred: true } : {}),
-        };
-      });
-      if (notesAPI.writeMeta) await notesAPI.writeMeta({ version: 1, docs });
+      if (!rootPath || !notesAPI.writeMeta) return;
+      const buildDocs = (tagsMap: Record<string, string[]>, starredSet: Set<string>) => {
+        const normalizedTagsMap = new Map<string, { path: string; tags: string[] }>();
+        Object.entries(tagsMap).forEach(([absolutePath, tags]) => {
+          normalizedTagsMap.set(normalizePathKey(absolutePath), { path: absolutePath, tags });
+        });
+        const normalizedStarredMap = new Map<string, string>();
+        starredSet.forEach((absolutePath) => {
+          normalizedStarredMap.set(normalizePathKey(absolutePath), absolutePath);
+        });
+        const allKeys = new Set([
+          ...Array.from(normalizedTagsMap.keys()),
+          ...Array.from(normalizedStarredMap.keys()),
+        ]);
+        const docs: Record<string, { tags: string[]; starred?: boolean }> = {};
+        allKeys.forEach((key) => {
+          const absolutePath = normalizedTagsMap.get(key)?.path ?? normalizedStarredMap.get(key);
+          if (!absolutePath) return;
+          const relativePath = getRelativePath(absolutePath, rootPath);
+          if (!relativePath) return;
+          const tags = normalizedTagsMap.get(key)?.tags ?? [];
+          const starred = normalizedStarredMap.has(key);
+          if (tags.length === 0 && !starred) return;
+          docs[relativePath] = {
+            tags,
+            ...(starred ? { starred: true } : {}),
+          };
+        });
+        return docs;
+      };
+      const docs = buildDocs(nextTags, nextStarred);
+      const task = async () => {
+        try {
+          const res = await notesAPI.writeMeta!({ version: 1, docs });
+          if (res && typeof res === 'object' && 'success' in res && !res.success) {
+            throw new Error((res as { error?: string }).error || '保存笔记元数据失败');
+          }
+        } catch (error) {
+          if (metaReadSeqRef.current === mutationSeq) {
+            noteTagsRef.current = prevTagsSnapshot;
+            starredPathsRef.current = prevStarredSnapshot;
+            setNoteTags(prevTagsSnapshot);
+            setStarredPaths(prevStarredSnapshot);
+          }
+          messageApi.error(toAppUserFriendlyError(error, '保存标签或星标失败'));
+        }
+      };
+      metaQueueRef.current = metaQueueRef.current.then(task, task);
+      await metaQueueRef.current;
     },
-    [notesAPI, rootPath],
+    [messageApi, notesAPI, rootPath],
   );
 
   const migrateMetaForPathChange = useCallback(
@@ -355,35 +393,42 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         return entryPath;
       };
 
+      const prevTags = noteTagsRef.current;
+      const prevStarred = starredPathsRef.current;
       const nextTags: Record<string, string[]> = {};
-      Object.entries(noteTags).forEach(([key, tags]) => {
+      Object.entries(prevTags).forEach(([key, tags]) => {
         const nextKey = relocate(key);
         if (nextKey) nextTags[nextKey] = tags;
       });
 
       const nextStarred = new Set<string>();
-      starredPaths.forEach((item) => {
+      prevStarred.forEach((item) => {
         const nextItem = relocate(item);
         if (nextItem) nextStarred.add(nextItem);
       });
 
-      void persistNoteMeta(nextTags, nextStarred);
+      void persistNoteMeta(nextTags, nextStarred, prevTags, prevStarred);
     },
-    [noteTags, persistNoteMeta, starredPaths],
+    [persistNoteMeta],
   );
 
   const updateActiveTags = (updater: (tags: string[]) => string[]) => {
     if (!activeFile) return;
     const activeKey = normalizePathKey(activeFile);
+    const prevTags = noteTagsRef.current;
+    const prevStarred = starredPathsRef.current;
+    let currentActiveTags: string[] = [];
     const nextTagsMap: Record<string, string[]> = {};
-    Object.entries(noteTags).forEach(([entryPath, tags]) => {
-      if (normalizePathKey(entryPath) !== activeKey) {
+    Object.entries(prevTags).forEach(([entryPath, tags]) => {
+      if (normalizePathKey(entryPath) === activeKey) {
+        currentActiveTags = tags;
+      } else {
         nextTagsMap[entryPath] = tags;
       }
     });
-    const nextTags = updater(activeTags).slice(0, 20);
+    const nextTags = updater(currentActiveTags).slice(0, 20);
     nextTagsMap[activeFile] = nextTags;
-    void persistNoteMeta(nextTagsMap, starredPaths);
+    void persistNoteMeta(nextTagsMap, prevStarred, prevTags, prevStarred);
   };
 
   useEffect(() => {
@@ -416,6 +461,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   }, [showTags]);
 
   useEffect(() => {
+    const seq = ++metaReadSeqRef.current;
+    noteTagsRef.current = {};
+    starredPathsRef.current = new Set();
     setNoteTags({});
     setStarredPaths(new Set());
     if (!rootPath) {
@@ -424,7 +472,7 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     let cancelled = false;
     if (!notesAPI.readMeta) return undefined;
     void notesAPI.readMeta().then((result) => {
-      if (cancelled || !result.success || !result.meta) return;
+      if (cancelled || seq !== metaReadSeqRef.current || !result.success || !result.meta) return;
       const nextTags: Record<string, string[]> = {};
       const nextStarred = new Set<string>();
       Object.entries(result.meta.docs).forEach(([relativePath, entry]) => {
@@ -439,6 +487,8 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           nextStarred.add(absPath);
         }
       });
+      noteTagsRef.current = nextTags;
+      starredPathsRef.current = nextStarred;
       setNoteTags(nextTags);
       setStarredPaths(nextStarred);
     }).catch(() => undefined);
@@ -710,29 +760,52 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     };
     const nextPath = buildRenamedPath(target, nextName);
     if (isSamePath(nextPath, path)) return true;
-    pendingPathMigrationRef.current = { from: path, to: nextPath };
-    const succeeded = await renameNode(path, nextPath);
-    if (succeeded === false) {
-      pendingPathMigrationRef.current = null;
+    const lockKeys = [normalizePathKey(path), normalizePathKey(nextPath)];
+    if (lockKeys.some((key) => pendingPathOpsRef.current.has(key))) {
       return false;
     }
-    migrateMetaForPathChange(path, nextPath);
-    messageApi.success('已重命名');
-    return true;
+    lockKeys.forEach((key) => pendingPathOpsRef.current.add(key));
+    try {
+      pendingPathMigrationRef.current = { from: path, to: nextPath };
+      const succeeded = await renameNode(path, nextPath);
+      if (succeeded === false) {
+        pendingPathMigrationRef.current = null;
+        return false;
+      }
+      migrateMetaForPathChange(path, nextPath);
+      messageApi.success('已重命名');
+      return true;
+    } finally {
+      lockKeys.forEach((key) => pendingPathOpsRef.current.delete(key));
+    }
   };
 
   const handleMoveNode = async (source: string, target: string): Promise<boolean> => {
-    pendingPathMigrationRef.current = { from: source, to: target };
-    const succeeded = await moveNode(source, target);
-    if (succeeded === false) {
-      pendingPathMigrationRef.current = null;
+    const lockKeys = [normalizePathKey(source), normalizePathKey(target)];
+    if (lockKeys.some((key) => pendingPathOpsRef.current.has(key))) {
       return false;
     }
-    migrateMetaForPathChange(source, target);
-    return true;
+    lockKeys.forEach((key) => pendingPathOpsRef.current.add(key));
+    try {
+      pendingPathMigrationRef.current = { from: source, to: target };
+      const succeeded = await moveNode(source, target);
+      if (succeeded === false) {
+        pendingPathMigrationRef.current = null;
+        return false;
+      }
+      migrateMetaForPathChange(source, target);
+      return true;
+    } finally {
+      lockKeys.forEach((key) => pendingPathOpsRef.current.delete(key));
+    }
   };
 
   const handleCreateSubmit = async () => {
+    if (!isCreateModalOpen || isCreatingRef.current) {
+      return;
+    }
+    isCreatingRef.current = true;
+    setIsCreating(true);
     try {
       const values = await createForm.validateFields();
       const validationError = validateNoteSegmentName(values.name);
@@ -754,10 +827,21 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       }
     } catch (error) {
       void error;
+    } finally {
+      isCreatingRef.current = false;
+      setIsCreating(false);
     }
   };
 
   const handleDelete = (path: string) => {
+    const key = normalizePathKey(path);
+    if (deleteConfirmOpenRef.current || pendingPathOpsRef.current.has(key)) {
+      return;
+    }
+    deleteConfirmOpenRef.current = true;
+    const clearConfirm = () => {
+      deleteConfirmOpenRef.current = false;
+    };
     modalApi.confirm({
       title: '确认删除',
       icon: <FigmaIcon name="trash" size={18} />,
@@ -767,10 +851,19 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       cancelText: '取消',
       rootClassName: paperModalCompatClassNames.root,
       className: paperModalCompatClassNames.confirm,
+      onCancel: clearConfirm,
+      afterClose: clearConfirm,
       onOk: async () => {
-        const succeeded = await deleteNode(path);
-        if (succeeded === false) return;
-        migrateMetaForPathChange(path, null);
+        if (pendingPathOpsRef.current.has(key)) return;
+        pendingPathOpsRef.current.add(key);
+        try {
+          const succeeded = await deleteNode(path);
+          if (succeeded === false) return;
+          migrateMetaForPathChange(path, null);
+        } finally {
+          pendingPathOpsRef.current.delete(key);
+          clearConfirm();
+        }
       },
     });
   };
@@ -785,6 +878,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       }
 
       if (key === 'open-in-explorer') {
+        const now = Date.now();
+        if (now - lastOpenRootAtRef.current < 600) return;
+        lastOpenRootAtRef.current = now;
         await notesAPI.reveal(activeFile);
       }
 
@@ -844,6 +940,9 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
   const handleOpenRoot = async () => {
     if (!rootPath) return;
+    const now = Date.now();
+    if (now - lastOpenRootAtRef.current < 600) return;
+    lastOpenRootAtRef.current = now;
 
     const res = await notesAPI.openPath(rootPath);
     if (!res.success) {
@@ -852,18 +951,25 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   };
 
   const handleSwitchWorkspace = async () => {
+    if (selectingRootRef.current) return;
     const picker = window.electronAPI?.selectMedia;
     if (!picker) {
       messageApi.error('当前环境不支持切换目录');
       return;
     }
 
-    const picked = await picker({ mode: 'folder', kind: 'background', defaultPath: rootPath || undefined });
-    if (picked.canceled || picked.filePaths.length === 0) return;
+    selectingRootRef.current = true;
+    try {
+      const picked = await picker({ mode: 'folder', kind: 'background', defaultPath: rootPath || undefined });
+      if (picked.canceled || picked.filePaths.length === 0) return;
 
-    await setRoot(picked.filePaths[0]);
-    setIsWorkspacePanelOpen(false);
-    messageApi.success('笔记主文件夹已更新');
+      const changed = await setRoot(picked.filePaths[0]);
+      if (!changed) return;
+      setIsWorkspacePanelOpen(false);
+      messageApi.success('笔记主文件夹已更新');
+    } finally {
+      selectingRootRef.current = false;
+    }
   };
 
   const handleCopyRootPath = async () => {
@@ -944,22 +1050,32 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
 
     if (key === 'open-root') {
       if (!rootPath) return;
+      const now = Date.now();
+      if (now - lastOpenRootAtRef.current < 600) return;
+      lastOpenRootAtRef.current = now;
       const res = await notesAPI.openPath(rootPath);
       if (!res.success) messageApi.error(toAppUserFriendlyError(res.error, '打开失败'));
     }
 
     if (key === 'set-root') {
+      if (selectingRootRef.current) return;
       const picker = window.electronAPI?.selectMedia;
       if (!picker) {
         messageApi.error('当前环境不支持切换目录');
         return;
       }
 
-      const picked = await picker({ mode: 'folder', kind: 'background', defaultPath: rootPath || undefined });
-      if (picked.canceled || picked.filePaths.length === 0) return;
+      selectingRootRef.current = true;
+      try {
+        const picked = await picker({ mode: 'folder', kind: 'background', defaultPath: rootPath || undefined });
+        if (picked.canceled || picked.filePaths.length === 0) return;
 
-      await setRoot(picked.filePaths[0]);
-      messageApi.success('笔记主文件夹已更新');
+        const changed = await setRoot(picked.filePaths[0]);
+        if (!changed) return;
+        messageApi.success('笔记主文件夹已更新');
+      } finally {
+        selectingRootRef.current = false;
+      }
     }
 
     if (key === 'export-pdf') {
@@ -984,7 +1100,6 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   };
 
   const importMarkdownFiles = async (files: File[]) => {
-    const targetDir = activeFile ? getDirname(activeFile) : rootPath;
     const markdownFiles = files.filter((file) => file.name.toLowerCase().endsWith('.md'));
     if (markdownFiles.length === 0) return;
 
@@ -993,18 +1108,23 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       return;
     }
 
-    for (const file of markdownFiles) {
-      const sourcePath = window.electronAPI.getPathForFile(file);
-      const res = await notesAPI.importMarkdown(sourcePath, targetDir || undefined);
-      if (!res.success || !res.importedPath) {
-        message.error(toAppUserFriendlyError(res.error, '导入失败'));
-        continue;
-      }
+    const runImport = async () => {
+      const targetDir = activeFileRef.current ? getDirname(activeFileRef.current) : rootPath;
+      for (const file of markdownFiles) {
+        const sourcePath = window.electronAPI!.getPathForFile(file);
+        const res = await notesAPI.importMarkdown(sourcePath, targetDir || undefined);
+        if (!res.success || !res.importedPath) {
+          message.error(toAppUserFriendlyError(res.error, '导入失败'));
+          continue;
+        }
 
-      await loadTree();
-      await openFile(res.importedPath);
-      message.success('导入成功');
-    }
+        await loadTree();
+        await openFile(res.importedPath);
+        message.success('导入成功');
+      }
+    };
+    importQueueRef.current = importQueueRef.current.then(runImport, runImport);
+    await importQueueRef.current;
   };
 
   const handleImportDrop: React.DragEventHandler<HTMLElement> = async (event) => {
@@ -1087,9 +1207,11 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
   const toggleActiveStar = () => {
     if (!activeFile) return;
     const activeKey = normalizePathKey(activeFile);
+    const prevTags = noteTagsRef.current;
+    const prevStarred = starredPathsRef.current;
     const next = new Set<string>();
     let removed = false;
-    starredPaths.forEach((entryPath) => {
+    prevStarred.forEach((entryPath) => {
       if (normalizePathKey(entryPath) === activeKey) {
         removed = true;
       } else {
@@ -1099,13 +1221,14 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
     if (!removed) {
       next.add(activeFile);
     }
-    void persistNoteMeta(noteTags, next);
+    void persistNoteMeta(prevTags, next, prevTags, prevStarred);
   };
 
   const commitEditorTitle = async () => {
-    if (!activeFile) return;
+    const sourceFile = activeFileRef.current;
+    if (!sourceFile || isRenamingTitleRef.current) return;
     const nextTitle = editorTitle.trim();
-    const previousTitle = stripMarkdownExtension(getBasename(activeFile));
+    const previousTitle = stripMarkdownExtension(getBasename(sourceFile));
     if (!nextTitle) {
       setEditorTitle(previousTitle);
       return;
@@ -1117,17 +1240,24 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       return;
     }
     if (nextTitle === previousTitle) return;
-    const target: RenameTarget = { path: activeFile, type: 'file', name: previousTitle };
+    const target: RenameTarget = { path: sourceFile, type: 'file', name: previousTitle };
     const nextPath = buildRenamedPath(target, nextTitle);
-    if (isSamePath(nextPath, activeFile)) return;
-    pendingPathMigrationRef.current = { from: activeFile, to: nextPath };
-    const succeeded = await renameNode(activeFile, nextPath);
-    if (succeeded === false) {
-      pendingPathMigrationRef.current = null;
-      setEditorTitle(previousTitle);
-      return;
+    if (isSamePath(nextPath, sourceFile)) return;
+    isRenamingTitleRef.current = true;
+    try {
+      pendingPathMigrationRef.current = { from: sourceFile, to: nextPath };
+      const succeeded = await renameNode(sourceFile, nextPath);
+      if (succeeded === false) {
+        pendingPathMigrationRef.current = null;
+        if (activeFileRef.current === sourceFile) {
+          setEditorTitle(previousTitle);
+        }
+        return;
+      }
+      migrateMetaForPathChange(sourceFile, nextPath);
+    } finally {
+      isRenamingTitleRef.current = false;
     }
-    migrateMetaForPathChange(activeFile, nextPath);
   };
 
   useEffect(() => () => {
@@ -1611,26 +1741,37 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
                     updateDraft(activeFile, markdown);
                   }}
                   onRename={async (newName) => {
+                    const sourceFile = activeFileRef.current;
+                    if (!sourceFile || isRenamingTitleRef.current) return false;
                     const validationError = validateNoteSegmentName(newName);
                     if (validationError) {
                       messageApi.warning(validationError);
                       return false;
                     }
                     const target: RenameTarget = {
-                      path: activeFile,
+                      path: sourceFile,
                       type: 'file',
-                      name: stripMarkdownExtension(getBasename(activeFile)),
+                      name: stripMarkdownExtension(getBasename(sourceFile)),
                     };
                     const nextPath = buildRenamedPath(target, newName);
-                    if (isSamePath(nextPath, activeFile)) return true;
-                    pendingPathMigrationRef.current = { from: activeFile, to: nextPath };
-                    const succeeded = await renameNode(activeFile, nextPath);
-                    if (succeeded !== false) {
-                      migrateMetaForPathChange(activeFile, nextPath);
-                    } else {
-                      pendingPathMigrationRef.current = null;
+                    if (isSamePath(nextPath, sourceFile)) return true;
+                    const lockKeys = [normalizePathKey(sourceFile), normalizePathKey(nextPath)];
+                    if (lockKeys.some((key) => pendingPathOpsRef.current.has(key))) return false;
+                    isRenamingTitleRef.current = true;
+                    lockKeys.forEach((key) => pendingPathOpsRef.current.add(key));
+                    try {
+                      pendingPathMigrationRef.current = { from: sourceFile, to: nextPath };
+                      const succeeded = await renameNode(sourceFile, nextPath);
+                      if (succeeded !== false) {
+                        migrateMetaForPathChange(sourceFile, nextPath);
+                      } else {
+                        pendingPathMigrationRef.current = null;
+                      }
+                      return succeeded;
+                    } finally {
+                      lockKeys.forEach((key) => pendingPathOpsRef.current.delete(key));
+                      isRenamingTitleRef.current = false;
                     }
-                    return succeeded;
                   }}
                   saveState={saveState}
                   isSaving={saveState === 'saving'}
@@ -1795,7 +1936,11 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
       <PaperModal
         title={createType === 'file' ? '新建笔记' : '新建文件夹'}
         open={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
+        onClose={() => {
+          if (isCreatingRef.current) return;
+          setIsCreateModalOpen(false);
+        }}
+        closeDisabled={isCreating}
         kind="form"
         size="compact"
         width={520}
@@ -1803,10 +1948,10 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
         closeLabel={createType === 'file' ? '关闭新建笔记' : '关闭新建文件夹'}
         dataTestId="notes-create-paper-modal"
         footer={[
-          <DSButton key="cancel" htmlType="button" mode="secondary" onClick={() => setIsCreateModalOpen(false)}>
+          <DSButton key="cancel" htmlType="button" mode="secondary" disabled={isCreating} onClick={() => setIsCreateModalOpen(false)}>
             取消
           </DSButton>,
-          <DSButton key="submit" htmlType="button" mode="primary" onClick={handleCreateSubmit}>
+          <DSButton key="submit" htmlType="button" mode="primary" loading={isCreating} disabled={isCreating} onClick={handleCreateSubmit}>
             创建
           </DSButton>,
         ]}
@@ -1832,8 +1977,10 @@ const NotesWorkspace: React.FC<Pick<NotesPageProps, 'onNavigate'>> = ({ onNaviga
           >
             <DSInput
               autoFocus
+              disabled={isCreating}
               placeholder={createType === 'file' ? '输入笔记名称（自动补全 .md）' : '输入文件夹名称'}
               onPressEnter={() => {
+                if (isCreatingRef.current) return;
                 void handleCreateSubmit();
               }}
             />

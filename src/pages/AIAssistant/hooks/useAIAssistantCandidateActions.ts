@@ -75,6 +75,7 @@ export interface UseAIAssistantCandidateActionsOptions {
   confirmedTaskFingerprintsRef: MutableRefObject<Set<string>>;
   parseResult: AIAssistantParseResult | null;
   setParseResult: Dispatch<SetStateAction<AIAssistantParseResult | null>>;
+  candidateUiMeta: CandidateUiMeta;
   setCandidateUiMeta: Dispatch<SetStateAction<CandidateUiMeta>>;
   setInput: Dispatch<SetStateAction<string>>;
   setIsParsing: Dispatch<SetStateAction<boolean>>;
@@ -110,6 +111,7 @@ export interface UseAIAssistantCandidateActionsOptions {
     messages?: AIChatMessage[];
     executions?: AIActionExecution[];
   }) => void;
+  chatUpsertExecution?: (execution: AIActionExecution) => void;
   chatUndoExecution?: (executionId: string) => Promise<void>;
   setChatComposerText: (text: string) => void;
   removePoolCandidatesByEntity: (kind: 'tasks' | 'taskUpdates', label: string) => void;
@@ -135,6 +137,7 @@ export function useAIAssistantCandidateActions({
   confirmedTaskFingerprintsRef,
   parseResult,
   setParseResult,
+  candidateUiMeta,
   setCandidateUiMeta,
   setInput,
   setIsParsing,
@@ -161,6 +164,7 @@ export function useAIAssistantCandidateActions({
   chatMessages,
   chatExecutions,
   chatHydrate,
+  chatUpsertExecution,
   chatUndoExecution,
   setChatComposerText,
   removePoolCandidatesByEntity,
@@ -173,6 +177,30 @@ export function useAIAssistantCandidateActions({
   const lastParseAttemptRef = useRef<{
     input: string;
   } | null>(null);
+  const candidateUiMetaRef = useRef<CandidateUiMeta>(candidateUiMeta);
+  candidateUiMetaRef.current = candidateUiMeta;
+  const dismissedUiIdsRef = useRef<Set<string>>(new Set());
+
+  const isDismissBlocked = (): boolean =>
+    parseInFlightRef.current || Boolean(pendingActionRef?.current) || pendingActionKey !== null;
+
+  const dismissByStableId = (
+    ids: string[],
+    index: number,
+    removeFn: () => void,
+  ): void => {
+    if (isDismissBlocked()) {
+      return;
+    }
+    const stableId = ids[index];
+    if (stableId && dismissedUiIdsRef.current.has(stableId)) {
+      return;
+    }
+    if (stableId) {
+      dismissedUiIdsRef.current.add(stableId);
+    }
+    removeFn();
+  };
 
   /**
    * 阶段 2（H5）：候选确认后同步消息流 candidate-set 块——内存态 hydrate 与
@@ -239,6 +267,10 @@ export function useAIAssistantCandidateActions({
         if (!candidate.title.trim()) {
           continue;
         }
+        const fingerprint = createTaskCandidateFingerprint(candidate);
+        if (confirmedTaskFingerprintsRef.current.has(fingerprint)) {
+          continue;
+        }
         const proposal = buildTaskCandidateAuditProposal(
           candidate,
           chatActiveSessionId ?? chatSessionId,
@@ -250,7 +282,7 @@ export function useAIAssistantCandidateActions({
           executor: 'user-confirmed',
           nowIso: new Date().toISOString(),
         });
-        confirmedTaskFingerprintsRef.current.add(createTaskCandidateFingerprint(candidate));
+        confirmedTaskFingerprintsRef.current.add(fingerprint);
         // P4-S5：确认成功后从池中移除同实体任务候选。
         removePoolCandidatesByEntity('tasks', candidate.title);
         auditProposals.push(result.proposal);
@@ -265,9 +297,15 @@ export function useAIAssistantCandidateActions({
           for (const execution of auditExecutions) {
             await aiChatRepository.saveExecution(execution);
           }
-          chatHydrate({
-            executions: [...chatExecutions, ...auditExecutions],
-          });
+          if (chatUpsertExecution) {
+            for (const execution of auditExecutions) {
+              chatUpsertExecution(execution);
+            }
+          } else {
+            chatHydrate({
+              executions: [...chatExecutions, ...auditExecutions],
+            });
+          }
         } catch (auditError) {
           setWriteFeedback({
             type: 'error',
@@ -275,6 +313,15 @@ export function useAIAssistantCandidateActions({
           });
         }
         applyAvailableTasks(await taskRepository.readAll());
+        showWriteSuccess(`${confirmedCount} 条任务候选已写入任务管理`);
+      }
+    } catch (error) {
+      setWriteFeedback({
+        type: 'error',
+        text: toUserFriendlyErrorMessage(error, '批量确认保存失败'),
+      });
+    } finally {
+      if (confirmedCount > 0) {
         const keptTaskIndices = new Set<number>();
         payloadTasks.forEach((candidate, taskIndex) => {
           if (!confirmedTaskFingerprintsRef.current.has(createTaskCandidateFingerprint(candidate))) {
@@ -292,17 +339,8 @@ export function useAIAssistantCandidateActions({
           ...current,
           taskIds: current.taskIds.filter((_, taskIndex) => keptTaskIndices.has(taskIndex)),
         }));
-        // 同步消息流内的 candidate-set 块 payload（移除已确认候选，含持久化补丁——
-        // H5：恢复路径不再复活已确认候选）。
-        await syncCandidateSetBlocksAfterConfirm();
-        showWriteSuccess(`${confirmedCount} 条任务候选已写入任务管理`);
+        await syncCandidateSetBlocksAfterConfirm().catch(() => undefined);
       }
-    } catch (error) {
-      setWriteFeedback({
-        type: 'error',
-        text: toUserFriendlyErrorMessage(error, '批量确认保存失败'),
-      });
-    } finally {
       finishConfirmAction();
     }
   }, [
@@ -311,6 +349,7 @@ export function useAIAssistantCandidateActions({
     chatExecutions,
     chatHydrate,
     chatSessionId,
+    chatUpsertExecution,
     confirmedTaskFingerprintsRef,
     effectiveActiveDate,
     effectiveWeekRange,
@@ -604,9 +643,13 @@ export function useAIAssistantCandidateActions({
       confirmedTaskFingerprintsRef.current.add(createTaskCandidateFingerprint(candidate));
       // P4-S5：确认成功后从池中移除同实体任务候选。
       removePoolCandidatesByEntity('tasks', candidate.title);
-      chatHydrate({
-        executions: [...chatExecutions, result.execution],
-      });
+      if (chatUpsertExecution) {
+        chatUpsertExecution(result.execution);
+      } else {
+        chatHydrate({
+          executions: [...chatExecutions, result.execution],
+        });
+      }
       // 审计凭据持久化：失败不回滚已发生的写入，以可见反馈暴露。
       try {
         await aiChatRepository.saveProposals([result.proposal]);
@@ -1030,35 +1073,31 @@ export function useAIAssistantCandidateActions({
   };
 
   const handleDismissTask = (index: number) => {
-    if (interactionBusy) {
-      return;
-    }
-
-    updateParsedPayload((current) => ({
-      ...current,
-      tasks: current.tasks.filter((_, taskIndex) => taskIndex !== index),
-    }), (current) => ({
-      ...current,
-      taskIds: current.taskIds.filter((_, taskIndex) => taskIndex !== index),
-    }));
+    dismissByStableId(candidateUiMetaRef.current.taskIds, index, () => {
+      updateParsedPayload((current) => ({
+        ...current,
+        tasks: current.tasks.filter((_, taskIndex) => taskIndex !== index),
+      }), (current) => ({
+        ...current,
+        taskIds: current.taskIds.filter((_, taskIndex) => taskIndex !== index),
+      }));
+    });
   };
 
   const handleDismissTaskUpdate = (index: number) => {
-    if (interactionBusy) {
-      return;
-    }
-
-    updateParsedPayload((current) => ({
-      ...current,
-      taskUpdates: (current.taskUpdates ?? []).filter((_, candidateIndex) => candidateIndex !== index),
-    }), (current) => ({
-      ...current,
-      taskUpdateIds: current.taskUpdateIds.filter((_, candidateIndex) => candidateIndex !== index),
-    }));
+    dismissByStableId(candidateUiMetaRef.current.taskUpdateIds, index, () => {
+      updateParsedPayload((current) => ({
+        ...current,
+        taskUpdates: (current.taskUpdates ?? []).filter((_, candidateIndex) => candidateIndex !== index),
+      }), (current) => ({
+        ...current,
+        taskUpdateIds: current.taskUpdateIds.filter((_, candidateIndex) => candidateIndex !== index),
+      }));
+    });
   };
 
   const handleDismissDailySummary = () => {
-    if (interactionBusy) {
+    if (isDismissBlocked()) {
       return;
     }
 
@@ -1069,7 +1108,7 @@ export function useAIAssistantCandidateActions({
   };
 
   const handleDismissWeeklyReview = () => {
-    if (interactionBusy) {
+    if (isDismissBlocked()) {
       return;
     }
 
@@ -1080,7 +1119,7 @@ export function useAIAssistantCandidateActions({
   };
 
   const handleDismissSleep = () => {
-    if (interactionBusy) {
+    if (isDismissBlocked()) {
       return;
     }
 
@@ -1091,35 +1130,31 @@ export function useAIAssistantCandidateActions({
   };
 
   const handleDismissFocus = (index: number) => {
-    if (interactionBusy) {
-      return;
-    }
-
-    updateParsedPayload((current) => ({
-      ...current,
-      focusCandidates: current.focusCandidates.filter((_, itemIndex) => itemIndex !== index),
-    }), (current) => ({
-      ...current,
-      focusIds: current.focusIds.filter((_, itemIndex) => itemIndex !== index),
-    }));
+    dismissByStableId(candidateUiMetaRef.current.focusIds, index, () => {
+      updateParsedPayload((current) => ({
+        ...current,
+        focusCandidates: current.focusCandidates.filter((_, itemIndex) => itemIndex !== index),
+      }), (current) => ({
+        ...current,
+        focusIds: current.focusIds.filter((_, itemIndex) => itemIndex !== index),
+      }));
+    });
   };
 
   const handleDismissDiet = (index: number) => {
-    if (interactionBusy) {
-      return;
-    }
-
-    updateParsedPayload((current) => ({
-      ...current,
-      dietCandidates: current.dietCandidates.filter((_, itemIndex) => itemIndex !== index),
-    }), (current) => ({
-      ...current,
-      dietIds: current.dietIds.filter((_, itemIndex) => itemIndex !== index),
-    }));
+    dismissByStableId(candidateUiMetaRef.current.dietIds, index, () => {
+      updateParsedPayload((current) => ({
+        ...current,
+        dietCandidates: current.dietCandidates.filter((_, itemIndex) => itemIndex !== index),
+      }), (current) => ({
+        ...current,
+        dietIds: current.dietIds.filter((_, itemIndex) => itemIndex !== index),
+      }));
+    });
   };
 
   const handleDismissWater = () => {
-    if (interactionBusy) {
+    if (isDismissBlocked()) {
       return;
     }
 
@@ -1130,31 +1165,27 @@ export function useAIAssistantCandidateActions({
   };
 
   const handleDismissHabitRecord = (index: number) => {
-    if (interactionBusy) {
-      return;
-    }
-
-    updateParsedPayload((current) => ({
-      ...current,
-      habitRecordCandidates: current.habitRecordCandidates.filter((_, itemIndex) => itemIndex !== index),
-    }), (current) => ({
-      ...current,
-      habitRecordIds: current.habitRecordIds.filter((_, itemIndex) => itemIndex !== index),
-    }));
+    dismissByStableId(candidateUiMetaRef.current.habitRecordIds, index, () => {
+      updateParsedPayload((current) => ({
+        ...current,
+        habitRecordCandidates: current.habitRecordCandidates.filter((_, itemIndex) => itemIndex !== index),
+      }), (current) => ({
+        ...current,
+        habitRecordIds: current.habitRecordIds.filter((_, itemIndex) => itemIndex !== index),
+      }));
+    });
   };
 
   const handleDismissHabit = (index: number) => {
-    if (interactionBusy) {
-      return;
-    }
-
-    updateParsedPayload((current) => ({
-      ...current,
-      habitCandidates: current.habitCandidates.filter((_, itemIndex) => itemIndex !== index),
-    }), (current) => ({
-      ...current,
-      habitIds: current.habitIds.filter((_, itemIndex) => itemIndex !== index),
-    }));
+    dismissByStableId(candidateUiMetaRef.current.habitIds, index, () => {
+      updateParsedPayload((current) => ({
+        ...current,
+        habitCandidates: current.habitCandidates.filter((_, itemIndex) => itemIndex !== index),
+      }), (current) => ({
+        ...current,
+        habitIds: current.habitIds.filter((_, itemIndex) => itemIndex !== index),
+      }));
+    });
   };
 
   const handleTaskChange = (
@@ -1194,19 +1225,17 @@ export function useAIAssistantCandidateActions({
   };
 
   const handleDismissProjectProgress = (index: number) => {
-    if (interactionBusy) {
-      return;
-    }
-
-    updateParsedPayload((current) => ({
-      ...current,
-      projectProgressCandidates: (current.projectProgressCandidates ?? []).filter(
-        (_, candidateIndex) => candidateIndex !== index,
-      ),
-    }), (current) => ({
-      ...current,
-      projectProgressIds: current.projectProgressIds.filter((_, candidateIndex) => candidateIndex !== index),
-    }));
+    dismissByStableId(candidateUiMetaRef.current.projectProgressIds, index, () => {
+      updateParsedPayload((current) => ({
+        ...current,
+        projectProgressCandidates: (current.projectProgressCandidates ?? []).filter(
+          (_, candidateIndex) => candidateIndex !== index,
+        ),
+      }), (current) => ({
+        ...current,
+        projectProgressIds: current.projectProgressIds.filter((_, candidateIndex) => candidateIndex !== index),
+      }));
+    });
   };
 
   const handleDailySummaryChange = (
@@ -1369,22 +1398,24 @@ export function useAIAssistantCandidateActions({
   };
 
   const handleRemoveWaterIntake = (index: number) => {
-    updateParsedPayload((current) => {
-      if (!current.waterCandidate) {
-        return current;
-      }
+    dismissByStableId(candidateUiMetaRef.current.waterIntakeIds, index, () => {
+      updateParsedPayload((current) => {
+        if (!current.waterCandidate) {
+          return current;
+        }
 
-      return {
+        return {
+          ...current,
+          waterCandidate: {
+            ...current.waterCandidate,
+            intakes: current.waterCandidate.intakes.filter((_, intakeIndex) => intakeIndex !== index),
+          },
+        };
+      }, (current) => ({
         ...current,
-        waterCandidate: {
-          ...current.waterCandidate,
-          intakes: current.waterCandidate.intakes.filter((_, intakeIndex) => intakeIndex !== index),
-        },
-      };
-    }, (current) => ({
-      ...current,
-      waterIntakeIds: current.waterIntakeIds.filter((_, intakeIndex) => intakeIndex !== index),
-    }));
+        waterIntakeIds: current.waterIntakeIds.filter((_, intakeIndex) => intakeIndex !== index),
+      }));
+    });
   };
 
   return {

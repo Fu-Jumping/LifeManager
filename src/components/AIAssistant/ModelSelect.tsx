@@ -267,7 +267,11 @@ export const ModelSelect = ({
                   <button
                     type="button"
                     data-testid="ai-chat-model-retry"
-                    onClick={() => onRefresh()}
+                    disabled={loading}
+                    onClick={() => {
+                      if (loading) return;
+                      onRefresh();
+                    }}
                   >
                     重试
                   </button>

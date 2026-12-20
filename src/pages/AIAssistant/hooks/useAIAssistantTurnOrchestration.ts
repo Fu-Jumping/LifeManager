@@ -246,6 +246,9 @@ export function useAIAssistantTurnOrchestration({
   const [workbenchState, setWorkbenchState] = useState<AgentWorkbenchStateSnapshot | null>(null);
   const pendingWorkbenchDeltaSummaryRef = useRef<string | null>(null);
   const pendingWeeklyReflectionTextRef = useRef<string | null>(null);
+  const reflectionStartingRef = useRef(false);
+  const clarificationSubmittingRef = useRef(false);
+  const chatBusyRef = useRef(false);
   const incognitoRef = useRef(incognito);
   const onMemoryChangedRef = useRef(onMemoryChanged);
   useEffect(() => {
@@ -964,13 +967,11 @@ export function useAIAssistantTurnOrchestration({
       (execution) => execution.proposalId === proposalId,
     );
     if (existingExecution) {
-      chatController.hydrate({
-        proposals: chatController.proposals.map((item) => (
-          item.id === proposalId ? { ...item, status: 'executed' as const } : item)),
-        ...(chatController.executions.some((execution) => execution.id === existingExecution.id)
-          ? {}
-          : { executions: [...chatController.executions, existingExecution] }),
-      });
+      chatController.patchProposal(proposalId, (item) => ({
+        ...item,
+        status: 'executed' as const,
+      }));
+      chatController.upsertExecution(existingExecution);
       setWriteFeedback({
         type: 'success',
         text: '该操作此前已执行，未重复写入。',
@@ -997,11 +998,8 @@ export function useAIAssistantTurnOrchestration({
           await refreshReflectionLetters();
         }
       }
-      chatController.hydrate({
-        proposals: chatController.proposals.map((item) => (
-          item.id === proposalId ? result.proposal : item)),
-        executions: [...chatController.executions, result.execution],
-      });
+      chatController.patchProposal(proposalId, () => result.proposal);
+      chatController.upsertExecution(result.execution);
       setWriteFeedback({
         type: 'success',
         text: result.execution.resultSummary,
@@ -1014,12 +1012,11 @@ export function useAIAssistantTurnOrchestration({
           failureMessage: failureText,
         });
       }
-      chatController.hydrate({
-        proposals: chatController.proposals.map((item) => (
-          item.id === proposalId
-            ? { ...item, status: 'failed', failureMessage: failureText }
-            : item)),
-      });
+      chatController.patchProposal(proposalId, (item) => ({
+        ...item,
+        status: 'failed',
+        failureMessage: failureText,
+      }));
       setWriteFeedback({ type: 'error', text: failureText });
     }
   };
@@ -1116,12 +1113,10 @@ export function useAIAssistantTurnOrchestration({
             await refreshReflectionLetters();
           }
         }
-        chatController.hydrate({
-          proposals: chatController.proposals.map((item) => (
-            item.id === proposalId
-              ? { ...item, status: 'rejected' }
-              : item)),
-        });
+        chatController.patchProposal(proposalId, (item) => ({
+          ...item,
+          status: 'rejected',
+        }));
       } catch (error) {
         setWriteFeedback({
           type: 'error',
@@ -1167,11 +1162,7 @@ export function useAIAssistantTurnOrchestration({
                 ? current.map((item) => (item.id === executionId ? undone : item))
                 : [undone, ...current]);
           }
-          chatController.hydrate({
-            executions: chatController.executions.some((item) => item.id === executionId)
-              ? chatController.executions.map((item) => (item.id === executionId ? undone : item))
-              : [undone, ...chatController.executions],
-          });
+          chatController.upsertExecution(undone);
           setLatestUndoableAction((current) =>
             current
             && (current.id === executionId
@@ -1200,15 +1191,11 @@ export function useAIAssistantTurnOrchestration({
             await refreshReflectionLetters();
           }
         }
-        chatController.hydrate({
-          proposals: chatController.proposals.map((item) => (
-            item.id === execution.proposalId
-              ? { ...item, status: 'undone' }
-              : item)),
-          executions: chatController.executions.some((item) => item.id === executionId)
-            ? chatController.executions.map((item) => (item.id === executionId ? undone : item))
-            : [undone, ...chatController.executions],
-        });
+        chatController.patchProposal(execution.proposalId, (item) => ({
+          ...item,
+          status: 'undone',
+        }));
+        chatController.upsertExecution(undone);
         setWriteFeedback({ type: 'success', text: '已撤销该动作' });
       } catch (error) {
         const failureText = toUserFriendlyErrorMessage(error, '撤销失败');
@@ -1218,59 +1205,74 @@ export function useAIAssistantTurnOrchestration({
       }
     },
     onAnswerClarification: async (input) => {
-      // 状态生命周期：命中会话澄清集合的 pending 状态标记 answered 并随会话留存。
-      const answeredState = await markChatClarificationAnswered(input);
-
-      // 外搜确认闭环（选项回答）：授权已随 answered 留存，自动重发原查询——
-      // 重发的轮次由 readWebSearchConsent 注入会话级授权，编排器直接执行搜索。
-      if (
-        answeredState?.id === WEB_SEARCH_CONSENT_CLARIFICATION_ID
-        && input.optionId
-        && answeredState.originTurnText?.trim()
-      ) {
-        await sendChatMessageSafely(answeredState.originTurnText.trim());
+      if (clarificationSubmittingRef.current || chatBusyRef.current) {
         return;
       }
+      clarificationSubmittingRef.current = true;
+      try {
+        // 状态生命周期：命中会话澄清集合的 pending 状态标记 answered 并随会话留存。
+        const answeredState = await markChatClarificationAnswered(input);
+        if (!answeredState) {
+          return;
+        }
 
-      // risk-confirm 闭环：「取消操作」直接拒绝关联提案（不发消息）；「解释风险」
-      // 带上提案标题与摘要发送，让模型有据可解释（该分支提案无流内动作卡）。
-      if (answeredState?.kind === 'risk-confirm' && input.optionId) {
-        if (input.optionId === 'reject') {
-          for (const proposalId of answeredState.relatedProposalIds) {
-            await chatController.rejectProposal(proposalId);
+        // 外搜确认闭环（选项回答）：授权已随 answered 留存，自动重发原查询——
+        // 重发的轮次由 readWebSearchConsent 注入会话级授权，编排器直接执行搜索。
+        if (
+          answeredState.id === WEB_SEARCH_CONSENT_CLARIFICATION_ID
+          && input.optionId
+          && answeredState.originTurnText?.trim()
+        ) {
+          await sendChatMessageSafely(answeredState.originTurnText.trim());
+          return;
+        }
+
+        // risk-confirm 闭环：「取消操作」直接拒绝关联提案（不发消息）；「解释风险」
+        // 带上提案标题与摘要发送，让模型有据可解释（该分支提案无流内动作卡）。
+        if (answeredState.kind === 'risk-confirm' && input.optionId) {
+          if (input.optionId === 'reject') {
+            for (const proposalId of answeredState.relatedProposalIds) {
+              await chatController.rejectProposal(proposalId);
+            }
+            setWriteFeedback({ type: 'success', text: '已取消该操作' });
+            return;
           }
-          setWriteFeedback({ type: 'success', text: '已取消该操作' });
-          return;
+          if (input.optionId === 'explain') {
+            const relatedProposals = chatController.proposals.filter((proposal) =>
+              answeredState.relatedProposalIds.includes(proposal.id));
+            const explainText = relatedProposals.length > 0
+              ? `请解释这个操作的风险：${relatedProposals
+                .map((proposal) => `「${proposal.title}」（${proposal.summary}）`)
+                .join('；')}`
+              : '请解释刚才那个操作的风险。';
+            await sendChatMessageSafely(explainText);
+            return;
+          }
         }
-        if (input.optionId === 'explain') {
-          const relatedProposals = chatController.proposals.filter((proposal) =>
-            answeredState.relatedProposalIds.includes(proposal.id));
-          const explainText = relatedProposals.length > 0
-            ? `请解释这个操作的风险：${relatedProposals
-              .map((proposal) => `「${proposal.title}」（${proposal.summary}）`)
-              .join('；')}`
-            : '请解释刚才那个操作的风险。';
-          await sendChatMessageSafely(explainText);
-          return;
-        }
-      }
 
-      // 对话式澄清：选项/补充作为新的对话消息发送，走既有 runAIChatTurn 重新解析。
-      if (input.text && input.text.trim()) {
-        dispatchUserChatMessage(input.text.trim());
-        return;
-      }
-      if (input.optionId) {
-        // 选项 label 优先取自澄清 state 自身的 options（消息可能已被清空，
-        // 且跨消息同 optionId 时翻消息流可能找错）。
-        const optionLabel = answeredState?.question.options
-          .find((option) => option.id === input.optionId)?.label;
-        if (optionLabel?.trim()) {
-          dispatchUserChatMessage(optionLabel);
+        // 对话式澄清：选项/补充作为新的对话消息发送，走既有 runAIChatTurn 重新解析。
+        if (input.text && input.text.trim()) {
+          dispatchUserChatMessage(input.text.trim());
+          return;
         }
+        if (input.optionId) {
+          // 选项 label 优先取自澄清 state 自身的 options（消息可能已被清空，
+          // 且跨消息同 optionId 时翻消息流可能找错）。
+          const optionLabel = answeredState.question.options
+            .find((option) => option.id === input.optionId)?.label;
+          if (optionLabel?.trim()) {
+            dispatchUserChatMessage(optionLabel);
+          }
+        }
+      } finally {
+        clarificationSubmittingRef.current = false;
       }
     },
   });
+
+  useEffect(() => {
+    chatBusyRef.current = chatController.chatBusy;
+  }, [chatController.chatBusy]);
 
   // P4-S5：候选池 state → ref 镜像（回合落库链读取）。
   useEffect(() => {
@@ -1312,7 +1314,7 @@ export function useAIAssistantTurnOrchestration({
 
   // 发起一次复盘对话：同会话内已确认过外发范围则直接发送，否则打开一次性确认弹层。
   const startWeeklyReflectionConversation = useCallback(async (requestedText?: string) => {
-    if (reflectionBusy) {
+    if (reflectionStartingRef.current || reflectionBusy || chatBusyRef.current) {
       return;
     }
 
@@ -1324,6 +1326,7 @@ export function useAIAssistantTurnOrchestration({
       return;
     }
 
+    reflectionStartingRef.current = true;
     pendingWeeklyReflectionTextRef.current = targetText;
     setReflectionBusy(true);
     try {
@@ -1342,6 +1345,7 @@ export function useAIAssistantTurnOrchestration({
         text: toUserFriendlyErrorMessage(error, '无法准备本周复盘数据，请稍后重试'),
       });
     } finally {
+      reflectionStartingRef.current = false;
       setReflectionBusy(false);
     }
   }, [
@@ -1356,6 +1360,10 @@ export function useAIAssistantTurnOrchestration({
   ]);
 
   const handleReflectionConsentConfirm = (includeJournalExcerpts: boolean) => {
+    if (reflectionStartingRef.current || chatBusyRef.current) {
+      return;
+    }
+    reflectionStartingRef.current = true;
     const activeChatId = chatController.activeSession?.id ?? chatSession.id;
     const targetText = pendingWeeklyReflectionTextRef.current?.trim() || WEEKLY_REFLECTION_COMMAND_TEXT;
     pendingWeeklyReflectionTextRef.current = null;
@@ -1365,7 +1373,9 @@ export function useAIAssistantTurnOrchestration({
       includeJournalExcerpts,
     });
     setReflectionConsentOpen(false);
-    void sendChatMessageSafely(targetText);
+    void sendChatMessageSafely(targetText).finally(() => {
+      reflectionStartingRef.current = false;
+    });
   };
 
   const handleReflectionConsentCancel = useCallback(() => {
@@ -1482,10 +1492,7 @@ export function useAIAssistantTurnOrchestration({
           result: res,
         });
         if (chatController.messages.some((msg) => msg.id === targetAssistantMsgId)) {
-          chatController.hydrate({
-            messages: chatController.messages.map((msg) =>
-              msg.id === targetAssistantMsgId ? mapped.assistantMessage : msg),
-          });
+          chatController.patchMessage(targetAssistantMsgId, () => mapped.assistantMessage);
           if (!incognitoRef.current) {
             await aiChatRepository.patchMessage(targetAssistantMsgId, {
               text: mapped.assistantMessage.text,
@@ -1515,13 +1522,9 @@ export function useAIAssistantTurnOrchestration({
               ...current.filter((item) => !seen.has(item.id)),
             ]);
           }
-          const seen = new Set(agentExecBundle.executions.map((item) => item.id));
-          chatController.hydrate({
-            executions: [
-              ...agentExecBundle.executions,
-              ...chatController.executions.filter((item) => !seen.has(item.id)),
-            ],
-          });
+          for (const exec of agentExecBundle.executions) {
+            chatController.upsertExecution(exec);
+          }
         }
         setWriteFeedback({ type: 'success', text: '已确认并执行选定操作' });
         if (!incognitoRef.current) {

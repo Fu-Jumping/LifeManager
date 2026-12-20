@@ -140,6 +140,25 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const dragSourceRef = useRef<string | null>(null);
+  const inFlightOpsRef = useRef<Set<string>>(new Set());
+
+  const runPathOp = <T extends boolean | void>(
+    paths: string[],
+    fn: () => T | Promise<T>,
+  ): T | Promise<T> | false => {
+    const keys = paths.map(normalizePathKey);
+    if (keys.some((key) => inFlightOpsRef.current.has(key))) {
+      return false;
+    }
+    const result = fn();
+    if (result && typeof (result as Promise<unknown>).then === 'function') {
+      keys.forEach((key) => inFlightOpsRef.current.add(key));
+      return (result as Promise<T>).finally(() => {
+        keys.forEach((key) => inFlightOpsRef.current.delete(key));
+      });
+    }
+    return result;
+  };
   const skipRenameBlurRef = useRef(false);
   const renameHandledRef = useRef(false);
   const prevRootPathRef = useRef<string | undefined>(rootPath);
@@ -221,7 +240,8 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
     const node = findNodeInTree(treeData, path);
     const isDirectory = Boolean(node && !node.isLeaf);
     const nextPath = joinPath(getDirname(path), nextName);
-    const commitResult = onRenameCommit?.(path, nextName);
+    const commitResult = runPathOp([path, nextPath], () => onRenameCommit?.(path, nextName));
+    if (commitResult === false) return;
     if (!isDirectory) return;
     if (commitResult && typeof (commitResult as Promise<unknown>).then === 'function') {
       void (commitResult as Promise<boolean | void>).then((resolved) => {
@@ -229,7 +249,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
           setCollapsed((previous) => rewriteCollapsedPrefix(previous, path, nextPath));
         }
       });
-    } else if (commitResult !== false) {
+    } else {
       setCollapsed((previous) => rewriteCollapsedPrefix(previous, path, nextPath));
     }
   };
@@ -249,7 +269,10 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
       handleDropTo(targetFolder, path);
       return;
     }
-    if (key === 'delete') onDelete(path);
+    if (key === 'delete') {
+      if (inFlightOpsRef.current.has(normalizePathKey(path))) return;
+      onDelete(path);
+    }
     if (key === 'reveal') {
       void (async () => {
         const res = await getNotesAPI().reveal(path);
@@ -321,7 +344,8 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
     if (isSamePath(source, nextPath)) return;
     const node = findNodeInTree(treeData, source);
     const isDirectory = Boolean(node && !node.isLeaf);
-    const moveResult = onMove(source, nextPath);
+    const moveResult = runPathOp([source, nextPath], () => onMove(source, nextPath));
+    if (moveResult === false) return;
     if (!isDirectory) return;
     if (moveResult && typeof (moveResult as Promise<unknown>).then === 'function') {
       void (moveResult as Promise<boolean | void>).then((resolved) => {
@@ -329,7 +353,7 @@ const PrototypeFileTree: React.FC<PrototypeFileTreeProps> = ({
           setCollapsed((previous) => rewriteCollapsedPrefix(previous, source, nextPath));
         }
       });
-    } else if (moveResult !== false) {
+    } else {
       setCollapsed((previous) => rewriteCollapsedPrefix(previous, source, nextPath));
     }
   };

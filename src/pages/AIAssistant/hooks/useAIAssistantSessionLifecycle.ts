@@ -39,6 +39,7 @@ export const AI_SURFACE_SYNC_EVENT = 'lifemanager:ai-surface-sync';
 export interface UseAIAssistantSessionLifecycleOptions {
   settingsLoaded?: boolean;
   surfaceMode?: 'workbench' | 'drawer';
+  isSurfaceActive?: boolean;
   entryRequestId?: string | null;
   incognito?: boolean;
   hasExplicitEntryIntent?: boolean;
@@ -78,6 +79,7 @@ export interface UseAIAssistantSessionLifecycleOptions {
 export function useAIAssistantSessionLifecycle({
   settingsLoaded = false,
   surfaceMode = 'workbench',
+  isSurfaceActive = true,
   entryRequestId = null,
   incognito = false,
   hasExplicitEntryIntent = false,
@@ -119,6 +121,10 @@ export function useAIAssistantSessionLifecycle({
   const activeSessionRef = useRef(chatController.activeSession);
   const messagesRef = useRef(chatController.messages);
   const surfaceModeRef = useRef(surfaceMode);
+  const isSurfaceActiveRef = useRef(isSurfaceActive);
+  const sessionLoadSeqRef = useRef(0);
+  const chatRuntimeSettingsRef = useRef(chatRuntimeSettings);
+  const chatToolStateRef = useRef(chatToolState);
   const hasExplicitEntryIntentRef = useRef(hasExplicitEntryIntent);
   const chatTopicKeyRef = useRef(chatTopicKey);
   const chatTopicKeysRef = useRef(chatTopicKeys);
@@ -135,6 +141,9 @@ export function useAIAssistantSessionLifecycle({
     activeSessionRef.current = chatController.activeSession;
     messagesRef.current = chatController.messages;
     surfaceModeRef.current = surfaceMode;
+    isSurfaceActiveRef.current = isSurfaceActive;
+    chatRuntimeSettingsRef.current = chatRuntimeSettings;
+    chatToolStateRef.current = chatToolState;
     hasExplicitEntryIntentRef.current = hasExplicitEntryIntent;
     chatTopicKeyRef.current = chatTopicKey;
     chatTopicKeysRef.current = chatTopicKeys;
@@ -180,8 +189,12 @@ export function useAIAssistantSessionLifecycle({
     userSelectedReplyLengthRef.current = false;
 
     const hydrateChatState = async () => {
+      const seq = ++sessionLoadSeqRef.current;
       try {
         const sessions = await aiChatRepository.readActiveSessions();
+        if (cancelled || seq !== sessionLoadSeqRef.current || chatBusyRef.current) {
+          return;
+        }
         // 工作台无显式带指令跳转时优先恢复最近活跃工作台会话（避免重启后被默认页 scope 盖回）；
         // 抽屉模式保持按来源 scope 严格隔离不串台。
         const lastWorkbenchSessionId =
@@ -213,7 +226,7 @@ export function useAIAssistantSessionLifecycle({
           aiChatRepository.readExecutions(selectedSession.id),
         ]);
 
-        if (cancelled) {
+        if (cancelled || seq !== sessionLoadSeqRef.current || chatBusyRef.current) {
           return;
         }
 
@@ -261,7 +274,7 @@ export function useAIAssistantSessionLifecycle({
           executions,
         });
       } catch {
-        if (!cancelled) {
+        if (!cancelled && seq === sessionLoadSeqRef.current && !chatBusyRef.current) {
           applyChatClarifications([]);
           chatController.hydrate({
             session: chatSession,
@@ -280,13 +293,14 @@ export function useAIAssistantSessionLifecycle({
   // 双形态同步（工作台 ↔ 抽屉）：收到同步事件或形态/入口请求切换时，
   // 若当前实例非生成中且非无痕模式，完整重新拉取当前会话最新消息/提案/澄清/待审批动作。
   const syncCurrentSurfaceSession = useCallback(async () => {
-    if (chatBusyRef.current || incognitoRef.current) {
+    if (!isSurfaceActiveRef.current || chatBusyRef.current || incognitoRef.current) {
       return;
     }
 
+    const seq = ++sessionLoadSeqRef.current;
     try {
       const sessions = await aiChatRepository.readActiveSessions();
-      if (chatBusyRef.current || incognitoRef.current) {
+      if (seq !== sessionLoadSeqRef.current || chatBusyRef.current || incognitoRef.current) {
         return;
       }
       setChatSessions(sessions);
@@ -332,7 +346,7 @@ export function useAIAssistantSessionLifecycle({
         aiChatRepository.readAllExecutions().catch(() => null),
       ]);
 
-      if (chatBusyRef.current || incognitoRef.current) {
+      if (seq !== sessionLoadSeqRef.current || chatBusyRef.current || incognitoRef.current) {
         return;
       }
 
@@ -432,16 +446,21 @@ export function useAIAssistantSessionLifecycle({
 
   // 切换会话：历史内容整组替换；上下文注入仍跟随当前页面（计划 §2.2）。
   const handleSelectConversation = async (session: AIChatSession) => {
-    if (chatController.chatBusy || session.id === chatController.activeSession?.id) {
+    if (chatBusyRef.current || chatController.chatBusy || session.id === chatController.activeSession?.id) {
       return;
     }
 
+    const seq = ++sessionLoadSeqRef.current;
     try {
       const [messages, proposals, executions] = await Promise.all([
         aiChatRepository.readMessages(session.id),
         aiChatRepository.readProposals(session.id),
         aiChatRepository.readExecutions(session.id),
       ]);
+
+      if (seq !== sessionLoadSeqRef.current || chatBusyRef.current) {
+        return;
+      }
 
       setActiveChatSession(session);
       onResetSessionTransientStateRef.current?.();
@@ -480,10 +499,11 @@ export function useAIAssistantSessionLifecycle({
   };
 
   const handleNewConversation = () => {
-    if (chatController.chatBusy || chatController.messages.length === 0) {
+    if (chatBusyRef.current || chatController.chatBusy || chatController.messages.length === 0) {
       return;
     }
 
+    sessionLoadSeqRef.current += 1;
     const nextSession = createTransientAIChatSession({
       id: createEphemeralAIChatSessionId(chatTopicKey),
       topicKey: chatTopicKey,
@@ -531,46 +551,53 @@ export function useAIAssistantSessionLifecycle({
 
   const handleChatModelChange = useCallback((model: string) => {
     userSelectedModelRef.current = true;
+    const nextRuntime: AIModelRuntimeSettings = {
+      ...chatRuntimeSettingsRef.current,
+      model,
+    };
+    chatRuntimeSettingsRef.current = nextRuntime;
     setChatModel(model);
     void persistChatSessionPatch({
-      runtimeSettings: {
-        ...chatRuntimeSettings,
-        model,
-      },
-      toolState: chatToolState,
+      runtimeSettings: nextRuntime,
+      toolState: chatToolStateRef.current,
     });
-  }, [chatRuntimeSettings, chatToolState, persistChatSessionPatch, setChatModel]);
+  }, [persistChatSessionPatch, setChatModel]);
 
   const handleChatReasoningEffortChange = useCallback((effort: AIModelReasoningEffort) => {
+    const nextRuntime: AIModelRuntimeSettings = {
+      ...chatRuntimeSettingsRef.current,
+      reasoningEffort: effort,
+    };
+    chatRuntimeSettingsRef.current = nextRuntime;
     setChatReasoningEffort(effort);
     void persistChatSessionPatch({
-      runtimeSettings: {
-        ...chatRuntimeSettings,
-        reasoningEffort: effort,
-      },
-      toolState: chatToolState,
+      runtimeSettings: nextRuntime,
+      toolState: chatToolStateRef.current,
     });
-  }, [chatRuntimeSettings, chatToolState, persistChatSessionPatch, setChatReasoningEffort]);
+  }, [persistChatSessionPatch, setChatReasoningEffort]);
 
   const handleChatReplyLengthChange = useCallback((replyLength: AIReplyLength) => {
     userSelectedReplyLengthRef.current = true;
+    const nextRuntime: AIModelRuntimeSettings = {
+      ...chatRuntimeSettingsRef.current,
+      replyLength,
+    };
+    chatRuntimeSettingsRef.current = nextRuntime;
     setChatReplyLength?.(replyLength);
     void persistChatSessionPatch({
-      runtimeSettings: {
-        ...chatRuntimeSettings,
-        replyLength,
-      },
-      toolState: chatToolState,
+      runtimeSettings: nextRuntime,
+      toolState: chatToolStateRef.current,
     });
-  }, [chatRuntimeSettings, chatToolState, persistChatSessionPatch, setChatReplyLength]);
+  }, [persistChatSessionPatch, setChatReplyLength]);
 
   const handleChatToolStateChange = useCallback((toolState: AIAssistantDefaultToolState) => {
+    chatToolStateRef.current = toolState;
     setChatToolState(toolState);
     void persistChatSessionPatch({
-      runtimeSettings: chatRuntimeSettings,
+      runtimeSettings: chatRuntimeSettingsRef.current,
       toolState,
     });
-  }, [chatRuntimeSettings, persistChatSessionPatch, setChatToolState]);
+  }, [persistChatSessionPatch, setChatToolState]);
 
   const handleQuickPhrase = useCallback((phrase: string) => {
     const prefillComposer = (text: string) => {

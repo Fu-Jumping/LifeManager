@@ -68,6 +68,10 @@ const MdxEditorWrapper: React.FC<Props> = ({
   const resolvedSaveState: NotesSaveState = saveState ?? (isSaving ? 'saving' : 'idle');
   const charCount = useMemo(() => countNotesCharacters(markdown), [markdown]);
 
+  const fileNameRef = useRef(fileName);
+  const isRenamingRef = useRef(false);
+  fileNameRef.current = fileName;
+
   useEffect(() => {
     setTitle(getDisplayTitle(fileName));
   }, [fileName]);
@@ -99,10 +103,11 @@ const MdxEditorWrapper: React.FC<Props> = ({
   };
 
   const handleTitleBlur = async () => {
-    const previousTitle = getDisplayTitle(fileName);
+    const sourceFileName = fileNameRef.current;
+    const previousTitle = getDisplayTitle(sourceFileName);
     const nextTitle = title.trim();
 
-    if (!fileName) return;
+    if (!sourceFileName || isRenamingRef.current) return;
 
     if (!onRename) {
       setTitle(nextTitle || previousTitle);
@@ -121,16 +126,25 @@ const MdxEditorWrapper: React.FC<Props> = ({
       return;
     }
 
+    isRenamingRef.current = true;
     try {
       const result = await onRename(nextTitle);
       if (result === false) {
-        setTitle(previousTitle);
+        if (fileNameRef.current === sourceFileName) {
+          setTitle(previousTitle);
+        }
         return;
       }
 
-      setTitle(nextTitle);
+      if (fileNameRef.current === sourceFileName) {
+        setTitle(nextTitle);
+      }
     } catch {
-      setTitle(previousTitle);
+      if (fileNameRef.current === sourceFileName) {
+        setTitle(previousTitle);
+      }
+    } finally {
+      isRenamingRef.current = false;
     }
   };
 

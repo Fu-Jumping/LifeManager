@@ -9,7 +9,7 @@ import { readSettingsSnapshot } from '../../../services/settingsSnapshot';
 import type { NotesSaveState } from '../../Notes/types';
 import { toAppUserFriendlyError } from '../../../shared/userFacingErrors';
 import { formatLogicalDate } from '../../../utils/logicalDate';
-import { getBasename, isSamePath } from '../../Notes/utils/path';
+import { getBasename, isSamePath, normalizePathKey } from '../../Notes/utils/path';
 import {
   findMatchingLeafPath,
   readLastActiveFile,
@@ -95,9 +95,11 @@ export const useJournalLibrary = () => {
   const persistedContentRef = useRef('');
   const navRef = useRef<NotesNavigationState>(EMPTY_NAVIGATION);
   const openRequestIdRef = useRef(0);
+  const openingTargetPathRef = useRef<string | null>(null);
+  const treeLoadSeqRef = useRef(0);
   const externalRefreshSeqRef = useRef(0);
   const saveTimerRef = useRef<number | null>(null);
-  const pendingSaveRef = useRef<PendingSave | null>(null);
+  const pendingSaveRef = useRef<Map<string, PendingSave>>(new Map());
   const currentWritePromiseRef = useRef<Promise<boolean> | null>(null);
   const currentWriteRef = useRef<PendingSave | null>(null);
   const openFileRef = useRef<(path: string, pushHistory?: boolean) => Promise<boolean>>(async () => false);
@@ -209,7 +211,11 @@ export const useJournalLibrary = () => {
   }, []);
 
   const syncTreeState = useCallback(async () => {
+    const seq = ++treeLoadSeqRef.current;
     const result = await api.readDir();
+    if (seq !== treeLoadSeqRef.current) {
+      return null;
+    }
     if (!result.success) {
       message.error(toAppUserFriendlyError(result.error, '加载日记库失败'));
       return null;
@@ -320,9 +326,13 @@ export const useJournalLibrary = () => {
         }
       }
 
-      while (pendingSaveRef.current) {
-        const nextSave = pendingSaveRef.current;
-        pendingSaveRef.current = null;
+      while (pendingSaveRef.current.size > 0) {
+        const nextEntry = pendingSaveRef.current.entries().next().value as [string, PendingSave] | undefined;
+        if (!nextEntry) {
+          break;
+        }
+        const [pathKey, nextSave] = nextEntry;
+        pendingSaveRef.current.delete(pathKey);
         currentWriteRef.current = nextSave;
         setSaveState('saving');
 
@@ -330,8 +340,8 @@ export const useJournalLibrary = () => {
           .writeFile(nextSave.path, nextSave.content)
           .then((result) => {
             if (!result.success) {
-              if (!pendingSaveRef.current) {
-                pendingSaveRef.current = nextSave;
+              if (!pendingSaveRef.current.has(pathKey)) {
+                pendingSaveRef.current.set(pathKey, nextSave);
               }
               setSaveState('error');
               message.error(toAppUserFriendlyError(result.error, '保存日记失败'));
@@ -340,11 +350,9 @@ export const useJournalLibrary = () => {
 
             if (activeFileRef.current && isSamePath(activeFileRef.current, nextSave.path)) {
               syncPersistedContent(nextSave.content);
-              const hasNewerPending = Boolean(
-                pendingSaveRef.current && isSamePath(pendingSaveRef.current.path, nextSave.path),
-              );
+              const hasNewerPending = pendingSaveRef.current.has(pathKey);
               setSaveState(hasNewerPending || draftContentRef.current !== nextSave.content ? 'dirty' : 'idle');
-            } else if (!pendingSaveRef.current) {
+            } else if (pendingSaveRef.current.size === 0) {
               setSaveState('idle');
             }
 
@@ -374,8 +382,8 @@ export const useJournalLibrary = () => {
             return true;
           })
           .catch((error: unknown) => {
-            if (!pendingSaveRef.current) {
-              pendingSaveRef.current = nextSave;
+            if (!pendingSaveRef.current.has(pathKey)) {
+              pendingSaveRef.current.set(pathKey, nextSave);
             }
             setSaveState('error');
             message.error(toAppUserFriendlyError(error, '保存日记失败'));
@@ -394,7 +402,7 @@ export const useJournalLibrary = () => {
 
         const nextTree = await syncTreeState();
         if (!nextTree) {
-          return false;
+          continue;
         }
 
         const currentPath = activeFileRef.current;
@@ -410,7 +418,7 @@ export const useJournalLibrary = () => {
         }
       }
 
-      if (draftContentRef.current === persistedContentRef.current) {
+      if (draftContentRef.current === persistedContentRef.current && pendingSaveRef.current.size === 0) {
         setSaveState('idle');
       }
 
@@ -421,20 +429,41 @@ export const useJournalLibrary = () => {
 
   const openFile = useCallback(
     async (path: string, pushHistory = true) => {
+      const pathKey = normalizePathKey(path);
       const switchingFiles = !activeFileRef.current || !isSamePath(activeFileRef.current, path);
-      if (switchingFiles) {
-        const flushed = await flushPendingSave('open-file');
-        if (!flushed) {
+      if (!switchingFiles) {
+        const hasQueuedSave =
+          pendingSaveRef.current.has(pathKey) ||
+          (currentWriteRef.current !== null && isSamePath(currentWriteRef.current.path, path));
+        const isDirty = hasQueuedSave || draftContentRef.current !== persistedContentRef.current;
+        if (isDirty) {
           return false;
         }
       }
 
       const requestId = openRequestIdRef.current + 1;
       openRequestIdRef.current = requestId;
+      openingTargetPathRef.current = path;
+
+      if (switchingFiles) {
+        const flushed = await flushPendingSave('open-file');
+        if (requestId !== openRequestIdRef.current) {
+          return false;
+        }
+        if (!flushed) {
+          if (openingTargetPathRef.current && isSamePath(openingTargetPathRef.current, path)) {
+            openingTargetPathRef.current = null;
+          }
+          return false;
+        }
+      }
 
       const result = await api.readFile(path);
       if (requestId !== openRequestIdRef.current) {
         return false;
+      }
+      if (openingTargetPathRef.current && isSamePath(openingTargetPathRef.current, path)) {
+        openingTargetPathRef.current = null;
       }
 
       if (!result || !result.success || typeof result.content !== 'string') {
@@ -445,7 +474,7 @@ export const useJournalLibrary = () => {
       syncActiveFile(path);
       syncDraftContent(result.content);
       syncPersistedContent(result.content);
-      setSaveState('idle');
+      setSaveState(pendingSaveRef.current.has(pathKey) ? 'dirty' : 'idle');
       writeLastActiveFile('journals', path);
 
       if (pushHistory) {
@@ -510,7 +539,7 @@ export const useJournalLibrary = () => {
 
   const scheduleSave = useCallback(
     (path: string, content: string) => {
-      pendingSaveRef.current = { path, content };
+      pendingSaveRef.current.set(normalizePathKey(path), { path, content });
       clearSaveTimer();
       saveTimerRef.current = window.setTimeout(() => {
         void flushPendingSave('debounce');
@@ -521,12 +550,16 @@ export const useJournalLibrary = () => {
 
   const updateDraft = useCallback(
     (path: string, content: string) => {
+      if (openingTargetPathRef.current && !isSamePath(openingTargetPathRef.current, path)) {
+        return;
+      }
       if (!activeFileRef.current || !isSamePath(activeFileRef.current, path)) {
         return;
       }
 
       syncDraftContent(content);
 
+      const pathKey = normalizePathKey(path);
       const activeWriteMatches = Boolean(
         currentWriteRef.current && isSamePath(currentWriteRef.current.path, path),
       );
@@ -534,9 +567,11 @@ export const useJournalLibrary = () => {
         content === persistedContentRef.current &&
         (!activeWriteMatches || content === currentWriteRef.current?.content)
       ) {
-        pendingSaveRef.current = null;
-        clearSaveTimer();
-        setSaveState(activeWriteMatches ? 'saving' : 'idle');
+        pendingSaveRef.current.delete(pathKey);
+        if (pendingSaveRef.current.size === 0) {
+          clearSaveTimer();
+          setSaveState(activeWriteMatches ? 'saving' : 'idle');
+        }
         return;
       }
 
@@ -752,7 +787,7 @@ export const useJournalLibrary = () => {
 
         const isClean =
           draftContentRef.current === persistedContentRef.current &&
-          !pendingSaveRef.current &&
+          pendingSaveRef.current.size === 0 &&
           !currentWritePromiseRef.current;
 
         if (!isClean) {
@@ -778,7 +813,7 @@ export const useJournalLibrary = () => {
             activeFileRef.current &&
             isSamePath(activeFileRef.current, currentPath) &&
             draftContentRef.current === persistedContentRef.current &&
-            !pendingSaveRef.current &&
+            pendingSaveRef.current.size === 0 &&
             !currentWritePromiseRef.current
           ) {
             if (incomingEntry.lifeLog !== persistedContentRef.current) {
@@ -803,7 +838,7 @@ export const useJournalLibrary = () => {
 
         const stillClean =
           draftContentRef.current === persistedContentRef.current &&
-          !pendingSaveRef.current &&
+          pendingSaveRef.current.size === 0 &&
           !currentWritePromiseRef.current;
         if (!stillClean || !fileResult?.success || typeof fileResult.content !== 'string') {
           return;

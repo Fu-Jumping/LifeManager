@@ -165,6 +165,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
   const sidebarWidthRef = useRef(sidebarWidth);
   const sidebarResizeCleanupRef = useRef<(() => void) | null>(null);
   const todayActionLockRef = useRef(false);
+  const templateModalRef = useRef<ReturnType<typeof Modal.confirm> | null>(null);
   const treeScrollbar = useTransientScrollbar();
 
   useEffect(() => {
@@ -493,6 +494,13 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       return;
     }
 
+    if (templateModalRef.current) {
+      return;
+    }
+    let actionTaken = false;
+    const clearModalRef = () => {
+      templateModalRef.current = null;
+    };
     const confirmModal = modalApi.confirm({
       title: '套用日记模板',
       icon: <FigmaIcon name="file-text" size={18} />,
@@ -501,6 +509,8 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
       className: paperModalCompatClassNames.confirm,
       maskClosable: true,
       closable: true,
+      onCancel: clearModalRef,
+      afterClose: clearModalRef,
       footer: () => (
         <div className="paper-compact-actions">
           <DSButton
@@ -508,6 +518,9 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
             mode="secondary"
             icon={<FigmaIcon name="close" size={14} />}
             onClick={() => {
+              if (actionTaken) return;
+              actionTaken = true;
+              clearModalRef();
               confirmModal.destroy();
             }}
           >
@@ -518,6 +531,9 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
             mode="secondary"
             icon={<FigmaIcon name="plus" size={14} />}
             onClick={() => {
+              if (actionTaken) return;
+              actionTaken = true;
+              clearModalRef();
               confirmModal.destroy();
               const separator = fileContent.endsWith('\n\n')
                 ? ''
@@ -536,6 +552,9 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
             intent="warning"
             icon={<FigmaIcon name="file-text" size={14} />}
             onClick={() => {
+              if (actionTaken) return;
+              actionTaken = true;
+              clearModalRef();
               confirmModal.destroy();
               updateDraft(targetFile, template);
               messageApi.success('已用模板覆盖当前内容');
@@ -546,6 +565,7 @@ const JournalLibraryWorkspace: React.FC<JournalLibraryWorkspaceProps> = ({ onNav
         </div>
       ),
     });
+    templateModalRef.current = confirmModal;
   };
 
   const handleSaveTemplate = () => {

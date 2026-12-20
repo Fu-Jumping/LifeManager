@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AIClarificationState } from '../../types/ai';
 import type { AIClarificationAnswerInput } from './useAIChatController';
 import './aiAssistantClarificationDock.css';
@@ -38,6 +38,16 @@ export const ClarificationDock = ({
   // 草稿 key 用 state.id：question.id 可能跨轮重复（哈希合成 id 同题同 id），
   // 同题新一轮澄清不应继承旧轮草稿。
   const [drafts, setDrafts] = useState<Record<string, QuestionDraft>>({});
+  const submittingQuestionIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const activeIds = new Set(states.map((state) => state.id));
+    for (const id of Array.from(submittingQuestionIdsRef.current)) {
+      if (!activeIds.has(id) || !busy) {
+        submittingQuestionIdsRef.current.delete(id);
+      }
+    }
+  }, [busy, states]);
 
   const getDraft = (stateId: string): QuestionDraft => drafts[stateId] ?? EMPTY_DRAFT;
 
@@ -71,21 +81,28 @@ export const ClarificationDock = ({
   };
 
   const submitQuestion = (state: AIClarificationState) => {
+    if (busy || submittingQuestionIdsRef.current.has(state.id)) {
+      return;
+    }
     const draft = getDraft(state.id);
     const freeformText = draft.freeformText.trim();
     // 提交语义与计划一致：自由文本优先；multi 合并已选 label；single 回传 optionId。
+    let payload: AIClarificationAnswerInput | null = null;
     if (freeformText) {
-      onAnswer({ questionId: state.question.id, text: freeformText });
+      payload = { questionId: state.question.id, text: freeformText };
     } else if (state.question.selectionMode === 'multiple' && draft.selectedOptionIds.length > 0) {
       const labels = draft.selectedOptionIds
         .map((optionId) => state.question.options.find((option) => option.id === optionId)?.label)
         .filter((label): label is string => Boolean(label));
-      onAnswer({ questionId: state.question.id, text: labels.join('、') });
+      payload = { questionId: state.question.id, text: labels.join('、') };
     } else if (draft.selectedOptionIds.length === 1) {
-      onAnswer({ questionId: state.question.id, optionId: draft.selectedOptionIds[0] });
-    } else {
+      payload = { questionId: state.question.id, optionId: draft.selectedOptionIds[0] };
+    }
+    if (!payload) {
       return;
     }
+    submittingQuestionIdsRef.current.add(state.id);
+    onAnswer(payload);
     // 提交后清空该题本地草稿；状态移除由页面驱动（pending→answered 后 dock 不再渲染该题）。
     setDrafts((current) => ({
       ...current,
@@ -161,7 +178,7 @@ export const ClarificationDock = ({
                     ) {
                       return;
                     }
-                    if (event.key !== 'Enter') {
+                    if (event.repeat || event.key !== 'Enter') {
                       return;
                     }
                     if (!canSubmit) {

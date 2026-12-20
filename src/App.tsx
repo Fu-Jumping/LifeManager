@@ -2022,6 +2022,7 @@ const AppInner: React.FC = () => {
         <Suspense fallback={pageLoadingFallback}>
           <AIAssistantPage
             surfaceMode="drawer"
+            isSurfaceActive={isAIDrawerOpen}
             entryContext={aiAssistantEntry}
             onOpenSettings={() => openUserOptions('ai')}
             onReturnToSource={handleReturnFromAIAssistant}

@@ -26,6 +26,7 @@ import {
 
 export interface CandidateGroupCardProps {
   payload: AIAssistantParsePayload;
+  busy?: boolean;
   onConfirmAll: () => void;
   onIgnoreAll: () => void;
   onInspect: () => void;
@@ -33,6 +34,7 @@ export interface CandidateGroupCardProps {
 
 export const CandidateGroupCard = ({
   payload,
+  busy = false,
   onConfirmAll,
   onIgnoreAll,
   onInspect,
@@ -63,7 +65,11 @@ export const CandidateGroupCard = ({
             className="aiwb-btn aiwb-btn--primary"
             title={midHighRisk ? '包含任务更新或睡眠修改，请逐条确认' : undefined}
             aria-label={confirmLabel}
-            onClick={primaryAction}
+            disabled={canConfirmAll && busy}
+            onClick={() => {
+              if (canConfirmAll && busy) return;
+              primaryAction();
+            }}
           >
             {confirmLabel}
           </button>
@@ -71,7 +77,11 @@ export const CandidateGroupCard = ({
             type="button"
             className="aiwb-btn aiwb-btn--soft"
             aria-label="忽略"
-            onClick={onIgnoreAll}
+            disabled={busy}
+            onClick={() => {
+              if (busy) return;
+              onIgnoreAll();
+            }}
           >
             忽略
           </button>
@@ -116,10 +126,11 @@ export const CandidateGroupCard = ({
 
 export interface ClarificationCardProps {
   questions: AIAssistantClarificationQuestion[];
+  busy?: boolean;
   onAnswer: (input: AIClarificationAnswerInput) => void;
 }
 
-export const ClarificationCard = ({ questions, onAnswer }: ClarificationCardProps) => (
+export const ClarificationCard = ({ questions, busy = false, onAnswer }: ClarificationCardProps) => (
   <div className="aiwb-card-stack">
     {questions.map((question) => (
       <section
@@ -143,7 +154,11 @@ export const ClarificationCard = ({ questions, onAnswer }: ClarificationCardProp
                 key={option.id}
                 type="button"
                 className="aiwb-chip"
-                onClick={() => onAnswer({ questionId: question.id, optionId: option.id })}
+                disabled={busy}
+                onClick={() => {
+                  if (busy) return;
+                  onAnswer({ questionId: question.id, optionId: option.id });
+                }}
               >
                 {option.label}
               </button>
@@ -153,9 +168,12 @@ export const ClarificationCard = ({ questions, onAnswer }: ClarificationCardProp
             className="aiwb-freeform"
             onSubmit={(event) => {
               event.preventDefault();
+              if (busy) return;
               const input = event.currentTarget.elements.namedItem('freeform');
               if (input instanceof HTMLInputElement && input.value.trim()) {
-                onAnswer({ questionId: question.id, text: input.value.trim() });
+                const value = input.value.trim();
+                input.value = '';
+                onAnswer({ questionId: question.id, text: value });
               }
             }}
           >
@@ -163,12 +181,15 @@ export const ClarificationCard = ({ questions, onAnswer }: ClarificationCardProp
               name="freeform"
               placeholder="或直接补充说明…"
               aria-label={`补充回答 ${question.question}`}
+              disabled={busy}
             />
             <button
               type="button"
               className="aiwb-btn aiwb-btn--soft"
               aria-label="提交补充"
+              disabled={busy}
               onClick={(event) => {
+                if (busy) return;
                 const form = (event.currentTarget as HTMLButtonElement).form;
                 if (form) {
                   form.requestSubmit();
@@ -186,6 +207,7 @@ export const ClarificationCard = ({ questions, onAnswer }: ClarificationCardProp
 
 export interface ExecutionCardProps {
   execution: AIActionExecution;
+  undoBusy?: boolean;
   onUndo: (executionId: string) => void;
 }
 
@@ -245,7 +267,7 @@ export const ClarificationStaticCard = ({
   </div>
 );
 
-export const ExecutionCard = ({ execution, onUndo }: ExecutionCardProps) => {
+export const ExecutionCard = ({ execution, undoBusy = false, onUndo }: ExecutionCardProps) => {
   const undone = Boolean(execution.undoneAt);
   const failed = Boolean(execution.failureMessage);
 
@@ -271,7 +293,11 @@ export const ExecutionCard = ({ execution, onUndo }: ExecutionCardProps) => {
               type="button"
               className="aiwb-btn aiwb-btn--undo"
               aria-label="撤销"
-              onClick={() => onUndo(execution.id)}
+              disabled={undoBusy}
+              onClick={() => {
+                if (undoBusy) return;
+                onUndo(execution.id);
+              }}
             >
               撤销
             </button>

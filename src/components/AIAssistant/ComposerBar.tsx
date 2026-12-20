@@ -162,7 +162,7 @@ export const ComposerBar = memo(function ComposerBar ({
     ) {
       return;
     }
-    if (event.key !== 'Enter' || event.shiftKey) {
+    if (event.repeat || event.key !== 'Enter' || event.shiftKey) {
       return;
     }
     event.preventDefault();
@@ -248,7 +248,11 @@ export const ComposerBar = memo(function ComposerBar ({
               type="button"
               className="aiwb-chip-toggle"
               aria-label={phrase}
-              onClick={() => onQuickPhrase(phrase)}
+              disabled={busy}
+              onClick={() => {
+                if (busy) return;
+                onQuickPhrase(phrase);
+              }}
             >
               <span>{phrase}</span>
             </button>
@@ -284,6 +288,7 @@ export const ComposerBar = memo(function ComposerBar ({
               aria-busy={busy}
               data-busy={busy || undefined}
               data-empty={!draft.trim() || undefined}
+              disabled={busy}
               onMouseDown={(event) => {
                 // 阻止按下发送键瞬间触发输入框 onBlur 引起父级重渲染，从而中断同一次鼠标 click。
                 event.preventDefault();

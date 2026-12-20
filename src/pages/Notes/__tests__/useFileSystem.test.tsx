@@ -70,7 +70,7 @@ describe('useFileSystem', () => {
     vi.useRealTimers();
   });
 
-  it('keeps only the latest open result when concurrent reads resolve out of order', async () => {
+  it('keeps only the latest open result when concurrent open calls happen', async () => {
     vi.useRealTimers();
     readFileMock.mockImplementation(async (path: string) => {
       const isFirstFile = path.endsWith('a.md');
@@ -85,6 +85,29 @@ describe('useFileSystem', () => {
         result.current.openFile('C:\\notes\\a.md'),
         result.current.openFile('C:\\notes\\b.md'),
       ]);
+    });
+
+    expect(readFileMock).toHaveBeenCalledTimes(1);
+    expect(readFileMock).toHaveBeenCalledWith('C:\\notes\\b.md');
+    expect(result.current.activeFile).toBe('C:\\notes\\b.md');
+    expect(result.current.fileContent).toBe('B');
+  });
+
+  it('keeps only the latest open result when concurrent reads resolve out of order', async () => {
+    vi.useRealTimers();
+    readFileMock.mockImplementation(async (path: string) => {
+      const isFirstFile = path.endsWith('a.md');
+      await new Promise((resolve) => setTimeout(resolve, isFirstFile ? 30 : 10));
+      return { success: true, content: isFirstFile ? 'A' : 'B' };
+    });
+
+    const { result } = renderHook(() => useFileSystem());
+
+    await act(async () => {
+      const firstOpen = result.current.openFile('C:\\notes\\a.md');
+      await Promise.resolve();
+      const secondOpen = result.current.openFile('C:\\notes\\b.md');
+      await Promise.all([firstOpen, secondOpen]);
     });
 
     expect(readFileMock).toHaveBeenCalledTimes(2);

@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useMemo, useRef, useState } from 'react';
 import { DSButton, DSCheckbox, DSInput, DSTag, FigmaIcon, type DSTagColor } from '../design-system';
 import { PinIcon, PinOffIcon, ShieldIcon } from './aiWorkbenchIcons';
 import {
@@ -201,6 +201,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
   onForgetMemory,
 }: ProfileAndMemoryPanelProps) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const busyKeyRef = useRef<string | null>(null);
   const [proposalDrafts, setProposalDrafts] = useState<Record<string, string>>({});
   const [editingField, setEditingField] = useState<EditingProfileDraft | null>(null);
   const [isAddFormOpen, setIsAddFormOpen] = useState(false);
@@ -211,17 +212,32 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
 
   const controlsBusy = loading || consolidating || busyKey !== null;
 
-  const runAction = (actionKey: string, task: (() => void | Promise<void>) | undefined): void => {
-    if (!task) {
-      return;
+  const isActionBlocked = (): boolean => loading || consolidating || busyKeyRef.current !== null;
+
+  const runAction = (actionKey: string, task: (() => void | Promise<void>) | undefined): boolean => {
+    if (!task || isActionBlocked()) {
+      return false;
     }
-    const result = task();
+    busyKeyRef.current = actionKey;
+    let result: void | Promise<void>;
+    try {
+      result = task();
+    } catch (error) {
+      busyKeyRef.current = null;
+      throw error;
+    }
     if (isThenable(result)) {
       setBusyKey(actionKey);
       void result.finally(() => {
+        if (busyKeyRef.current === actionKey) {
+          busyKeyRef.current = null;
+        }
         setBusyKey((current) => (current === actionKey ? null : current));
       });
+    } else {
+      busyKeyRef.current = null;
     }
+    return true;
   };
 
   const pendingProposals = useMemo(
@@ -256,7 +272,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
     decision: 'accepted' | 'rejected',
     mode: 'accept' | 'edit' | 'reject',
   ): void => {
-    if (!onResolveProposal) {
+    if (!onResolveProposal || isActionBlocked()) {
       return;
     }
 
@@ -283,6 +299,10 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
               decision,
             };
 
+    if (!runAction(`proposal:${proposal.id}`, () => onResolveProposal(request))) {
+      return;
+    }
+
     setProposalDrafts((prev) => {
       if (!(proposal.id in prev)) {
         return prev;
@@ -291,12 +311,10 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
       delete next[proposal.id];
       return next;
     });
-
-    runAction(`proposal:${proposal.id}`, () => onResolveProposal(request));
   };
 
   const handleSaveFieldEdit = (field: UserProfileFieldView): void => {
-    if (!editingField || !onUpsertProfile) {
+    if (!editingField || !onUpsertProfile || isActionBlocked()) {
       return;
     }
     const nextValue = editingField.valueText.trim();
@@ -305,8 +323,7 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
     }
 
     const nextPrivacy = editingField.privacyLevel;
-    setEditingField(null);
-    runAction(`profile:${field.fieldKey}`, () =>
+    if (!runAction(`profile:${field.fieldKey}`, () =>
       onUpsertProfile({
         fieldKey: field.fieldKey,
         category: field.category,
@@ -315,11 +332,14 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
         privacyLevel: nextPrivacy,
         lock: field.authority === 'user_locked',
       }),
-    );
+    )) {
+      return;
+    }
+    setEditingField(null);
   };
 
   const handleAddFieldSubmit = (): void => {
-    if (!onUpsertProfile) {
+    if (!onUpsertProfile || isActionBlocked()) {
       return;
     }
     const label = newProfileDraft.label.trim();
@@ -338,9 +358,11 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
       lock: newProfileDraft.lock,
     };
 
+    if (!runAction(`profile:add:${fieldKey}`, () => onUpsertProfile(request))) {
+      return;
+    }
     setNewProfileDraft(DEFAULT_NEW_PROFILE_DRAFT);
     setIsAddFormOpen(false);
-    runAction(`profile:add:${fieldKey}`, () => onUpsertProfile(request));
   };
 
   const renderHeaderControls = () => (
@@ -1269,10 +1291,12 @@ export const ProfileAndMemoryPanel = memo(function ProfileAndMemoryPanel({
                         icon={<FigmaIcon name="trash" size={12} />}
                         disabled={controlsBusy || !onForgetMemory}
                         onClick={() => {
-                          setConfirmingForgetId(null);
-                          runAction(`forget:${memory.id}`, () =>
+                          if (!runAction(`forget:${memory.id}`, () =>
                             onForgetMemory?.({ id: memory.id }),
-                          );
+                          )) {
+                            return;
+                          }
+                          setConfirmingForgetId(null);
                         }}
                       >
                         确认彻底遗忘

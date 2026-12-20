@@ -81,6 +81,12 @@ export interface ChatMessageListProps {
   onEditUserMessage?: (text: string) => void;
   /** 将已完成的助手回复一键存入笔记。 */
   onSaveToNote?: (input: { messageId: string; content: string }) => void;
+  /** 回合进行中禁用重试、澄清与存入笔记等触发新请求的按钮。 */
+  busy?: boolean;
+  /** 候选处理中禁用候选组批量确认与忽略。 */
+  candidateBusy?: boolean;
+  /** 正在写入本地笔记的消息 ID 集合。 */
+  savingNoteMessageIds?: ReadonlySet<string>;
   /** 待审批 Agent 运行列表（按 assistantMessageId 归属到对应回复气泡下方）。 */
   pendingAgentRuns?: AgentPendingRunSummary[];
   busyAgentRunIds?: ReadonlySet<string>;
@@ -119,6 +125,9 @@ export interface ChatMessageRowSharedProps {
   onApproveAgentRun?: (input: AgentPendingApprovalApproveInput) => void;
   onRejectAgentRun?: (runId: string) => void;
   onRefreshAgentConflict?: (runId: string) => void;
+  busy?: boolean;
+  candidateBusy?: boolean;
+  savingNoteMessageIds?: ReadonlySet<string>;
   busyAgentRunIds?: ReadonlySet<string>;
   busyProposalIds?: ReadonlySet<string>;
   busyExecutionIds?: ReadonlySet<string>;
@@ -670,6 +679,7 @@ const renderBlock = (
       <CandidateGroupCard
         key={`${message.id}-candidates`}
         payload={block.payload}
+        busy={shared.candidateBusy}
         onConfirmAll={() => shared.onConfirmAllCandidates()}
         onIgnoreAll={() => shared.onIgnoreAllCandidates(block.payload)}
         onInspect={() => shared.onInspect({ tab: 'candidates', blockId: message.id })}
@@ -708,6 +718,7 @@ const renderBlock = (
             <ExecutionCard
               key={execution.id}
               execution={execution}
+              undoBusy={shared.busyExecutionIds?.has(execution.id)}
               onUndo={shared.onUndoExecution}
             />
           ))}
@@ -734,6 +745,7 @@ const renderBlock = (
       <ClarificationCard
         key={`${message.id}-clarification`}
         questions={block.questions}
+        busy={shared.busy}
         onAnswer={shared.onAnswerClarification}
       />
     );
@@ -946,12 +958,14 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
                 className="aiwb-msg__action aiwb-msg__action--save aiwb-btn--outline"
                 aria-label="存入笔记"
                 data-testid="ai-msg-save-to-note"
-                onClick={() =>
+                disabled={Boolean(shared.busy || shared.savingNoteMessageIds?.has(message.id))}
+                onClick={() => {
+                  if (shared.busy || shared.savingNoteMessageIds?.has(message.id)) return;
                   shared.onSaveToNote?.({
                     messageId: message.id,
                     content: savableText,
-                  })
-                }
+                  });
+                }}
               >
                 <FileTextIcon size={13} strokeWidth={2.1} />
                 <span>存入笔记</span>
@@ -962,7 +976,11 @@ export const ChatMessageItem = memo(function ChatMessageItem (item: {
                 type="button"
                 className="aiwb-msg__action"
                 aria-label="重试"
-                onClick={() => shared.onRetry?.(retryText)}
+                disabled={shared.busy}
+                onClick={() => {
+                  if (shared.busy) return;
+                  shared.onRetry?.(retryText);
+                }}
               >
                 <RetryIcon size={13} strokeWidth={2.1} />
                 <span>重试</span>
@@ -1022,6 +1040,9 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     onApproveAgentRun: props.onApproveAgentRun,
     onRejectAgentRun: props.onRejectAgentRun,
     onRefreshAgentConflict: props.onRefreshAgentConflict,
+    busy: props.busy,
+    candidateBusy: props.candidateBusy,
+    savingNoteMessageIds: props.savingNoteMessageIds,
     busyAgentRunIds: props.busyAgentRunIds,
     busyProposalIds: props.busyProposalIds,
     busyExecutionIds: props.busyExecutionIds,
@@ -1044,6 +1065,9 @@ export const ChatMessageList = memo(function ChatMessageList (props: ChatMessage
     props.onApproveAgentRun,
     props.onRejectAgentRun,
     props.onRefreshAgentConflict,
+    props.busy,
+    props.candidateBusy,
+    props.savingNoteMessageIds,
     props.busyAgentRunIds,
     props.busyProposalIds,
     props.busyExecutionIds,

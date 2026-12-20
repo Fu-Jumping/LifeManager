@@ -60,6 +60,8 @@ export function useAIMemoryCenter(
 
   const mountedRef = useRef(true);
   const snapshotSeqRef = useRef(0);
+  const consolidatingRef = useRef(false);
+  const mutationInFlightRef = useRef(false);
   const optionsRef = useRef(options);
   const availableRef = useRef(available);
 
@@ -118,10 +120,11 @@ export function useAIMemoryCenter(
     task: () => Promise<{ ok: boolean; error?: string; reason?: string }>,
     fallbackErrorMessage: string,
   ): Promise<void> => {
-    if (!availableRef.current || !isMemoryCenterAvailable()) {
+    if (!availableRef.current || !isMemoryCenterAvailable() || mutationInFlightRef.current || consolidatingRef.current) {
       return;
     }
 
+    mutationInFlightRef.current = true;
     try {
       const result = await task();
       if (!mountedRef.current || !availableRef.current) {
@@ -142,14 +145,17 @@ export function useAIMemoryCenter(
         return;
       }
       optionsRef.current?.onError?.(formatErrorMessage(error, fallbackErrorMessage));
+    } finally {
+      mutationInFlightRef.current = false;
     }
   }, [refreshMemory]);
 
   const consolidateMemory = useCallback(async (req?: MemoryConsolidateRequest): Promise<void> => {
-    if (!availableRef.current || !isMemoryCenterAvailable()) {
+    if (!availableRef.current || !isMemoryCenterAvailable() || consolidatingRef.current || mutationInFlightRef.current) {
       return;
     }
 
+    consolidatingRef.current = true;
     if (mountedRef.current) {
       setConsolidatingMemory(true);
     }
@@ -170,6 +176,7 @@ export function useAIMemoryCenter(
       }
       optionsRef.current?.onError?.(formatErrorMessage(error, '整理沉淀记忆失败'));
     } finally {
+      consolidatingRef.current = false;
       if (mountedRef.current) {
         setConsolidatingMemory(false);
       }

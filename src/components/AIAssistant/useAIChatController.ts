@@ -148,6 +148,15 @@ export interface UseAIChatControllerResult {
   inspectorOpen: boolean;
   inspectorSelection: AIInspectorSelection | null;
   hydrate: (input: AIChatHydrationInput) => void;
+  patchProposal: (
+    proposalId: string,
+    updater: (proposal: AIActionProposal) => AIActionProposal,
+  ) => void;
+  upsertExecution: (execution: AIActionExecution) => void;
+  patchMessage: (
+    messageId: string,
+    updater: (message: AIChatMessage) => AIChatMessage,
+  ) => void;
   setComposerText: (value: string) => void;
   sendMessage: (overrideText?: string) => Promise<void>;
   cancelTurn: () => void;
@@ -198,6 +207,7 @@ export const useAIChatController = (
   const runGenerationRef = useRef(0);
   const activeRunRef = useRef<ActiveChatRunState | null>(null);
   const chatBusyRef = useRef(false);
+  const clearingContextRef = useRef(false);
 
   // 挂载态（流式#5）：flush 定时器回调与轮次收口在卸载后不再触发 setState。
   const mountedRef = useRef(true);
@@ -246,6 +256,30 @@ export const useAIChatController = (
     }
   }, []);
 
+  const patchProposal = useCallback((
+    proposalId: string,
+    updater: (proposal: AIActionProposal) => AIActionProposal,
+  ) => {
+    setProposals((current) =>
+      current.map((item) => (item.id === proposalId ? updater(item) : item)));
+  }, []);
+
+  const upsertExecution = useCallback((execution: AIActionExecution) => {
+    setExecutions((current) => (
+      current.some((item) => item.id === execution.id)
+        ? current.map((item) => (item.id === execution.id ? execution : item))
+        : [...current, execution]
+    ));
+  }, []);
+
+  const patchMessage = useCallback((
+    messageId: string,
+    updater: (message: AIChatMessage) => AIChatMessage,
+  ) => {
+    setMessages((current) =>
+      current.map((item) => (item.id === messageId ? updater(item) : item)));
+  }, []);
+
   const openInspector = useCallback((selection: AIInspectorSelection) => {
     // 打开具体项时才用合并语义：新 selection 未显式给出的定位字段
     // （citationId/blockId/proposalId 等）从当前 selection 保留。
@@ -265,9 +299,13 @@ export const useAIChatController = (
 
   const sendMessage = useCallback(async (overrideText?: string) => {
     const text = (typeof overrideText === 'string' ? overrideText : composerText).trim();
-    if (!text || chatBusy) {
+    if (!text || chatBusyRef.current || activeRunRef.current) {
       return;
     }
+
+    // 同步加锁，拦截同一帧内的连击/回车重入。
+    chatBusyRef.current = true;
+    setChatBusy(true);
 
     // 乐观上屏（2026-10-12 主流智能体第二轮）：发送瞬间用户气泡进流、输入框立即清空，
     // 完成后用编排器返回的正式消息替换乐观消息；抛错时回滚并还原输入内容。
@@ -290,8 +328,6 @@ export const useAIChatController = (
       blocks: [{ kind: 'text', text }],
     };
 
-    chatBusyRef.current = true;
-    setChatBusy(true);
     setMessages((current) => [...current, optimisticMessage]);
     if (typeof overrideText !== 'string') {
       setComposerText('');
@@ -546,7 +582,7 @@ export const useAIChatController = (
         setChatBusy(false);
       }
     }
-  }, [activeSession, chatBusy, composerText]);
+  }, [activeSession, composerText]);
 
   const cancelTurn = useCallback(() => {
     const runState = activeRunRef.current;
@@ -590,17 +626,22 @@ export const useAIChatController = (
   }, []);
 
   const clearContext = useCallback(async () => {
-    if (chatBusyRef.current || activeRunRef.current) {
+    if (chatBusyRef.current || activeRunRef.current || clearingContextRef.current) {
       return;
     }
-    await optionsRef.current.onClearContext?.();
-    setMessages((current) => current.map((message) => ({
-      ...message,
-      contextExcluded: true,
-    })));
-    // S2：清空上下文同时清空候选池——被排除候选不再进入模型上下文与沿用。
-    setPendingCandidates([]);
-    setLastRouteId(null);
+    clearingContextRef.current = true;
+    try {
+      await optionsRef.current.onClearContext?.();
+      setMessages((current) => current.map((message) => ({
+        ...message,
+        contextExcluded: true,
+      })));
+      // S2：清空上下文同时清空候选池——被排除候选不再进入模型上下文与沿用。
+      setPendingCandidates([]);
+      setLastRouteId(null);
+    } finally {
+      clearingContextRef.current = false;
+    }
   }, []);
 
   const removePendingCandidates = useCallback(
@@ -643,6 +684,9 @@ export const useAIChatController = (
     inspectorOpen,
     inspectorSelection,
     hydrate,
+    patchProposal,
+    upsertExecution,
+    patchMessage,
     setComposerText,
     sendMessage,
     cancelTurn,

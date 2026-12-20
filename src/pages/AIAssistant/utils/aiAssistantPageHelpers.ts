@@ -60,6 +60,7 @@ export interface CandidateUiMeta {
   dietIds: string[];
   habitRecordIds: string[];
   habitIds: string[];
+  memoryDraftIds: string[];
   waterIntakeIds: string[];
 }
 
@@ -110,6 +111,7 @@ export const EMPTY_CANDIDATE_UI_META: CandidateUiMeta = {
   dietIds: [],
   habitRecordIds: [],
   habitIds: [],
+  memoryDraftIds: [],
   waterIntakeIds: [],
 };
 

@@ -1560,5 +1560,93 @@ describe('useAIChatController 会话级候选池（P4-S2）', () => {
       expect(result.current.messages[1]?.text).toBe('本次生成已取消。');
       expect(result.current.lastRouteId).toBe('advice');
     });
+
+    it('drops same-frame duplicate sendMessage calls synchronously (A-01)', async () => {
+      let releaseTurn: (() => void) | null = null;
+      const onSendMessage = vi.fn(async () => {
+        await new Promise<void>((resolve) => {
+          releaseTurn = resolve;
+        });
+        return {
+          userMessage: { ...message, id: 'u-double', role: 'user' as const, text: '你好' },
+          assistantMessage: { ...message, id: 'a-double', text: '收到' },
+        };
+      });
+      const { result } = renderHook(() => useAIChatController({
+        initialSession: session,
+        runtimeSettings,
+        toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+        onSendMessage,
+      }));
+
+      let p1!: Promise<void>;
+      let p2!: Promise<void>;
+      act(() => {
+        p1 = result.current.sendMessage('你好');
+        p2 = result.current.sendMessage('你好');
+      });
+
+      expect(onSendMessage).toHaveBeenCalledTimes(1);
+
+      releaseTurn?.();
+      await act(async () => {
+        await Promise.all([p1, p2]);
+      });
+    });
+
+    it('preserves concurrent patchProposal and upsertExecution updates without stale overwrite (A-02)', () => {
+      const p1 = {
+        id: 'prop-1',
+        sessionId: session.id,
+        messageId: 'm-1',
+        title: '提案 1',
+        summary: '摘要 1',
+        riskLevel: 'low' as const,
+        executionMode: 'confirm' as const,
+        status: 'pending' as const,
+        commandName: 'tasks.create',
+        payload: {},
+        createdAt: NOW,
+      };
+      const p2 = { ...p1, id: 'prop-2', title: '提案 2' };
+      const e1 = {
+        id: 'exec-1',
+        proposalId: 'prop-1',
+        sessionId: session.id,
+        commandName: 'tasks.create',
+        executor: 'user-confirmed' as const,
+        executedAt: NOW,
+        resultSummary: '已创建 1',
+        undoAvailable: true,
+      };
+      const e2 = { ...e1, id: 'exec-2', proposalId: 'prop-2', resultSummary: '已创建 2' };
+
+      const { result } = renderHook(() => useAIChatController({
+        initialSession: session,
+        initialProposals: [p1, p2],
+        initialExecutions: [],
+        runtimeSettings,
+        toolState: { localRecords: true, webSearch: false, knowledgeBase: false, mcp: false },
+        onSendMessage: vi.fn(async () => undefined),
+      }));
+
+      act(() => {
+        result.current.patchProposal('prop-1', (item) => ({ ...item, status: 'executed' }));
+        result.current.patchProposal('prop-2', (item) => ({ ...item, status: 'rejected' }));
+        result.current.upsertExecution(e1);
+        result.current.upsertExecution(e2);
+      });
+
+      expect(result.current.proposals.find((item) => item.id === 'prop-1')?.status).toBe('executed');
+      expect(result.current.proposals.find((item) => item.id === 'prop-2')?.status).toBe('rejected');
+      expect(result.current.executions.map((item) => item.id)).toEqual(['exec-1', 'exec-2']);
+
+      act(() => {
+        result.current.upsertExecution({ ...e1, undoAvailable: false, undoneAt: NOW });
+      });
+
+      expect(result.current.executions.find((item) => item.id === 'exec-1')?.undoneAt).toBe(NOW);
+      expect(result.current.executions.find((item) => item.id === 'exec-2')?.resultSummary).toBe('已创建 2');
+    });
   });
 });

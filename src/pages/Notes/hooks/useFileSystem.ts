@@ -84,6 +84,7 @@ export const useFileSystem = () => {
   const persistedContentRef = useRef('');
   const navRef = useRef<NotesNavigationState>(EMPTY_NAVIGATION);
   const openRequestIdRef = useRef(0);
+  const treeLoadSeqRef = useRef(0);
   const openingTargetPathRef = useRef<string | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<Map<string, PendingSave>>(new Map());
@@ -124,9 +125,13 @@ export const useFileSystem = () => {
   }, []);
 
   const loadTreeNodes = useCallback(async (): Promise<FileNode[] | null> => {
+    const seq = ++treeLoadSeqRef.current;
     setIsLoading(true);
     try {
       const res = await api.readDir();
+      if (seq !== treeLoadSeqRef.current) {
+        return null;
+      }
       if (res.success && res.data) {
         fileTreeRef.current = res.data;
         setFileTree(res.data);
@@ -141,6 +146,9 @@ export const useFileSystem = () => {
             ?? findMatchingLeafPath(res.data, readLastActiveFile('notes'));
           if (targetDefaultFile) {
             const fileRes = await api.readFile(targetDefaultFile);
+            if (seq !== treeLoadSeqRef.current) {
+              return null;
+            }
             if (fileRes.success && typeof fileRes.content === 'string' && !activeFileRef.current) {
               syncActiveFile(targetDefaultFile);
               syncDraftContent(fileRes.content);
@@ -156,7 +164,9 @@ export const useFileSystem = () => {
       message.error(toAppUserFriendlyError(res.error, '加载笔记失败'));
       return null;
     } finally {
-      setIsLoading(false);
+      if (seq === treeLoadSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   }, [api, syncActiveFile, syncDraftContent, syncPersistedContent, updateNavigation]);
 
@@ -364,9 +374,17 @@ export const useFileSystem = () => {
         if (isDirty) {
           return;
         }
-      } else {
-        openingTargetPathRef.current = path;
+      }
+
+      const requestId = openRequestIdRef.current + 1;
+      openRequestIdRef.current = requestId;
+      openingTargetPathRef.current = path;
+
+      if (switchingFiles) {
         const flushed = await flushPendingSave('open-file');
+        if (requestId !== openRequestIdRef.current) {
+          return;
+        }
         if (!flushed) {
           if (openingTargetPathRef.current && isSamePath(openingTargetPathRef.current, path)) {
             openingTargetPathRef.current = null;
@@ -375,15 +393,13 @@ export const useFileSystem = () => {
         }
       }
 
-      const requestId = openRequestIdRef.current + 1;
-      openRequestIdRef.current = requestId;
-      openingTargetPathRef.current = path;
-
       const res = await api.readFile(path);
       if (requestId !== openRequestIdRef.current) {
         return;
       }
-      openingTargetPathRef.current = null;
+      if (openingTargetPathRef.current && isSamePath(openingTargetPathRef.current, path)) {
+        openingTargetPathRef.current = null;
+      }
 
       if (res.success && typeof res.content === 'string') {
         syncActiveFile(path);
@@ -517,6 +533,8 @@ export const useFileSystem = () => {
       }
 
       cancelPendingSaveForPrefix(path);
+      openRequestIdRef.current += 1;
+      openingTargetPathRef.current = null;
       clearSelectionForPrefix(path);
       const nextTree = await loadTreeNodes();
       if (wasActiveAffected && nextTree) {
@@ -561,6 +579,7 @@ export const useFileSystem = () => {
       }
 
       pendingSaveRef.current.clear();
+      openRequestIdRef.current += 1;
       openingTargetPathRef.current = null;
       clearSaveTimer();
       setRootPath(res.rootPath || nextRoot);

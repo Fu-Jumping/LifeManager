@@ -487,4 +487,28 @@ describe('ProfileAndMemoryPanel', () => {
     );
     expect(onForgetMemory).toHaveBeenCalledWith({ id: 'mem-1' });
   });
+
+  it('blocks same-frame double-clicks on async actions via ref lock (A-07)', async () => {
+    let resolveConsolidate: (() => void) | null = null;
+    const onConsolidate = vi.fn(
+      () => new Promise<void>((resolve) => {
+        resolveConsolidate = resolve;
+      }),
+    );
+
+    render(
+      <ProfileAndMemoryPanel
+        snapshot={createMockSnapshot()}
+        onConsolidate={onConsolidate}
+      />,
+    );
+
+    const consolidateBtn = screen.getByRole('button', { name: '整理沉淀' });
+    fireEvent.click(consolidateBtn);
+    fireEvent.click(consolidateBtn);
+    expect(onConsolidate).toHaveBeenCalledTimes(1);
+
+    resolveConsolidate?.();
+    await Promise.resolve();
+  });
 });

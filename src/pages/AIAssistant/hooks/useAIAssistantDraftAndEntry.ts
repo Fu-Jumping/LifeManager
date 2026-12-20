@@ -69,6 +69,7 @@ export interface UseAIAssistantDraftAndEntryOptions {
   dayStartHour?: number;
   logicalToday?: string;
   isDrawerSurface?: boolean;
+  isSurfaceActive?: boolean;
   incognito?: boolean;
 }
 
@@ -105,6 +106,7 @@ export function useAIAssistantDraftAndEntry({
   dayStartHour = 0,
   logicalToday,
   isDrawerSurface = false,
+  isSurfaceActive = true,
   incognito = false,
 }: UseAIAssistantDraftAndEntryOptions) {
   // 2026-11-12 跨日草稿提示：日记草稿候选没有日期字段，确认恒写入当前生效日期。
@@ -265,6 +267,9 @@ export function useAIAssistantDraftAndEntry({
   ]);
 
   useEffect(() => {
+    if (!isSurfaceActive) {
+      return;
+    }
     if (!entryContext) {
       if (hasMeaningfulWorkingDraftContent({
         input,
@@ -350,6 +355,7 @@ export function useAIAssistantDraftAndEntry({
     recallResult,
     workingEntryContext,
     activeEntryContext,
+    isSurfaceActive,
     setChatComposerText,
   ]);
 

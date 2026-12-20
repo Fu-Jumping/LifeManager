@@ -26,18 +26,40 @@ export const ReflectionConsentModal: React.FC<ReflectionConsentModalProps> = ({
   onCancel,
 }) => {
   const [includeJournalExcerpts, setIncludeJournalExcerpts] = React.useState(false);
+  const submittingRef = React.useRef(false);
 
   React.useEffect(() => {
     if (open) {
       setIncludeJournalExcerpts(false);
+      submittingRef.current = false;
+    } else {
+      submittingRef.current = false;
     }
   }, [open]);
+
+  React.useEffect(() => {
+    if (!loading) {
+      submittingRef.current = false;
+    }
+  }, [loading]);
+
+  const handleConfirm = () => {
+    if (!open || loading || submittingRef.current) {
+      return;
+    }
+    submittingRef.current = true;
+    onConfirm(includeJournalExcerpts);
+  };
 
   return (
     <PaperModal
       title="发起本周复盘前确认"
       open={open}
-      onClose={onCancel}
+      onClose={() => {
+        if (loading || submittingRef.current) return;
+        onCancel();
+      }}
+      closeDisabled={loading}
       kind="form"
       size="standard"
       closeLabel="先不复盘"
@@ -57,6 +79,7 @@ export const ReflectionConsentModal: React.FC<ReflectionConsentModalProps> = ({
         </ul>
         <DSCheckbox
           checked={includeJournalExcerpts}
+          disabled={loading}
           onChange={setIncludeJournalExcerpts}
           data-testid="reflection-consent-journal-toggle"
         >
@@ -73,14 +96,15 @@ export const ReflectionConsentModal: React.FC<ReflectionConsentModalProps> = ({
           </p>
         )}
         <div className="weekly-reflection-preview-actions">
-          <DSButton htmlType="button" mode="secondary" onClick={onCancel}>
+          <DSButton htmlType="button" mode="secondary" disabled={loading} onClick={onCancel}>
             先不复盘
           </DSButton>
           <DSButton
             htmlType="button"
             mode="primary"
             loading={loading}
-            onClick={() => onConfirm(includeJournalExcerpts)}
+            disabled={loading}
+            onClick={handleConfirm}
             data-testid="reflection-consent-confirm"
           >
             确认并发起复盘

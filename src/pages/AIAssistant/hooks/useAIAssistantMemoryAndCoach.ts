@@ -118,6 +118,8 @@ export function useAIAssistantMemoryAndCoach({
   const [recallError, setRecallError] = useState<string | null>(null);
   const [isRecalling, setIsRecalling] = useState(false);
   const coachInFlightRef = useRef(false);
+  const recallInFlightRef = useRef(false);
+  const recallSeqRef = useRef(0);
 
   const visibleMemoryCards = memoryCards.filter((card) => !card.deletedAt);
   const activeMemoryCards = visibleMemoryCards.filter((card) => card.status === 'active');
@@ -232,7 +234,7 @@ export function useAIAssistantMemoryAndCoach({
   };
 
   const handleDismissMemoryDraft = (index: number) => {
-    if (interactionBusy) {
+    if (interactionBusy || parseInFlightRef.current || pendingActionKey !== null) {
       return;
     }
 
@@ -419,10 +421,12 @@ export function useAIAssistantMemoryAndCoach({
 
   const handleRecallSearch = async () => {
     const normalizedQuery = recallQuery.trim();
-    if (!normalizedQuery || isRecalling || interactionBusy) {
+    if (!normalizedQuery || recallInFlightRef.current || isRecalling || interactionBusy || parseInFlightRef.current || pendingActionKey !== null) {
       return;
     }
 
+    const seq = ++recallSeqRef.current;
+    recallInFlightRef.current = true;
     setIsRecalling(true);
     setRecallError(null);
 
@@ -430,6 +434,9 @@ export function useAIAssistantMemoryAndCoach({
       const snapshot = await getDB();
       // 笔记证据（2026-11-17 F4）：回看检索可见笔记材料；读取失败降级为空。
       const notesEvidence = await collectAIAssistantNotesEvidence();
+      if (seq !== recallSeqRef.current) {
+        return;
+      }
       const result = searchAIAssistantContextPack(
         buildAIAssistantContextPack(snapshot, {
           source: activeEntryContextSource ?? 'ai-assistant',
@@ -458,13 +465,20 @@ export function useAIAssistantMemoryAndCoach({
             }
           }),
         );
-
+        if (seq !== recallSeqRef.current) {
+          return;
+        }
         touchedCards.forEach((card) => maybeUpsertMemoryCard(card));
       }
     } catch (error) {
-      setRecallError(toUserFriendlyErrorMessage(error, '本地回看失败'));
+      if (seq === recallSeqRef.current) {
+        setRecallError(toUserFriendlyErrorMessage(error, '本地回看失败'));
+      }
     } finally {
-      setIsRecalling(false);
+      if (seq === recallSeqRef.current) {
+        recallInFlightRef.current = false;
+        setIsRecalling(false);
+      }
     }
   };
 

@@ -559,7 +559,7 @@ export function useAIAssistantInspectorContent({
         <Button
           type="primary"
           onClick={handleRecallSearch}
-          disabled={!recallQuery.trim() || interactionBusy}
+          disabled={!recallQuery.trim() || interactionBusy || isRecalling}
           loading={isRecalling}
         >
           开始回看

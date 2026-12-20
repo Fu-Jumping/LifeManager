@@ -78,6 +78,7 @@ import './index.css';
 
 export interface AIAssistantPageProps {
   surfaceMode?: AIAssistantSurfaceMode;
+  isSurfaceActive?: boolean;
   onOpenSettings?: () => void;
   onReturnToSource?: (entryContext?: AIAssistantEntryContext | null) => void;
   entryContext?: AIAssistantEntryContext | null;
@@ -85,6 +86,7 @@ export interface AIAssistantPageProps {
 
 const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   surfaceMode = 'workbench',
+  isSurfaceActive = true,
   onOpenSettings,
   onReturnToSource,
   entryContext = null,
@@ -119,8 +121,12 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   );
   const [memoryCards, setMemoryCards] = useState<AIMemoryCard[]>([]);
   const [incognito, setIncognito] = useState(false);
+  const [savingNoteMessageIds, setSavingNoteMessageIds] = useState<Set<string>>(() => new Set());
+  const [retryingPersist, setRetryingPersist] = useState(false);
   const parseInFlightRef = useRef(false);
   const pendingActionRef = useRef<string | null>(null);
+  const savingNoteMessageIdsRef = useRef<Set<string>>(new Set());
+  const retryingPersistRef = useRef(false);
   const nextUiIdRef = useRef(0);
   const confirmedTaskFingerprintsRef = useRef<Set<string>>(new Set());
 
@@ -312,6 +318,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     dietIds: (payload.dietCandidates ?? []).map(() => createUiId('diet')),
     habitRecordIds: (payload.habitRecordCandidates ?? []).map(() => createUiId('habit-record')),
     habitIds: (payload.habitCandidates ?? []).map(() => createUiId('habit')),
+    memoryDraftIds: (payload.memoryDrafts ?? []).map(() => createUiId('memory-draft')),
     waterIntakeIds: payload.waterCandidate?.intakes.map(() => createUiId('water-intake')) ?? [],
   }), [createUiId]);
 
@@ -435,6 +442,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
     if (isAgentRuntimeAvailable()) {
+      if (chatController.chatBusy) {
+        return;
+      }
       const snippet = trimmed.length > 1500 ? `${trimmed.slice(0, 1500)}\n...` : trimmed;
       handleSendComposerMessage(
         `请将以下内容整理并存成一篇本地笔记，直接发起保存确认卡片：\n\n${snippet}`,
@@ -442,6 +452,11 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
       return;
     }
     if (typeof window !== 'undefined' && typeof window.notesAPI?.writeFile === 'function') {
+      if (savingNoteMessageIdsRef.current.has(payload.messageId)) {
+        return;
+      }
+      savingNoteMessageIdsRef.current.add(payload.messageId);
+      setSavingNoteMessageIds(new Set(savingNoteMessageIdsRef.current));
       const filePath = `ai-note-${Date.now()}.md`;
       void window.notesAPI
         .writeFile(filePath, `# AI 助手整理笔记\n\n${trimmed}\n`)
@@ -453,11 +468,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             type: 'error',
             text: toUserFriendlyErrorMessage(error, '存入笔记失败'),
           });
+        })
+        .finally(() => {
+          savingNoteMessageIdsRef.current.delete(payload.messageId);
+          setSavingNoteMessageIds(new Set(savingNoteMessageIdsRef.current));
         });
       return;
     }
     setWriteFeedback({ type: 'error', text: '当前运行环境暂不支持直接写入本地笔记' });
-  }, [handleSendComposerMessage, showWriteSuccess]);
+  }, [chatController.chatBusy, handleSendComposerMessage, showWriteSuccess]);
 
   const {
     sidebarOpen,
@@ -475,6 +494,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
   } = useAIAssistantSessionLifecycle({
     settingsLoaded: settings !== null,
     surfaceMode,
+    isSurfaceActive,
     entryRequestId: entryContext?.requestId ?? null,
     incognito,
     hasExplicitEntryIntent: Boolean(activeEntryContext?.suggestedInput?.trim()),
@@ -587,6 +607,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     dayStartHour,
     logicalToday,
     isDrawerSurface,
+    isSurfaceActive,
     incognito,
   });
 
@@ -606,6 +627,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     confirmedTaskFingerprintsRef,
     parseResult,
     setParseResult,
+    candidateUiMeta,
     setCandidateUiMeta,
     setInput,
     setIsParsing,
@@ -632,6 +654,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
     chatMessages: chatController.messages,
     chatExecutions: chatController.executions,
     chatHydrate: chatController.hydrate,
+    chatUpsertExecution: chatController.upsertExecution,
     chatUndoExecution: chatController.undoExecution,
     setChatComposerText: chatController.setComposerText,
     removePoolCandidatesByEntity,
@@ -736,8 +759,15 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
               type="button"
               className="aiwb-btn aiwb-btn--undo"
               data-testid="ai-chat-persist-retry"
+              disabled={retryingPersist}
               onClick={() => {
-                void retryChatPersist();
+                if (retryingPersistRef.current) return;
+                retryingPersistRef.current = true;
+                setRetryingPersist(true);
+                void retryChatPersist().finally(() => {
+                  retryingPersistRef.current = false;
+                  setRetryingPersist(false);
+                });
               }}
             >
               重试保存
@@ -905,6 +935,7 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
                 type="button"
                 className="aiwb-startup-card"
                 aria-label="发起本周复盘"
+                disabled={chatController.chatBusy || reflectionBusy}
                 onClick={() => handleQuickPhrase('本周复盘')}
               >
                 <span className="aiwb-startup-card__icon" aria-hidden="true">
@@ -986,6 +1017,9 @@ const AIAssistantPage: React.FC<AIAssistantPageProps> = ({
             onRejectAgentRun={handleRejectAgentRun}
             agentConflictByRunId={agentConflictByRunId}
             onRefreshAgentConflict={handleRefreshAgentConflict}
+            busy={chatController.chatBusy}
+            candidateBusy={interactionBusy}
+            savingNoteMessageIds={savingNoteMessageIds}
           />
         )}
         inspector={(
